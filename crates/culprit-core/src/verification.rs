@@ -1,184 +1,101 @@
-//! Did the fix work? Compare the report from before a change with a fresh one, finding by finding: fixed, still there,
-//! can't tell (the check couldn't run), and what's new. Pure, so the CLI, the app and agents read the same answer.
+//! Bind the admitted scans and engine-specific evidence to portable report verification.
+use crate::finding::Report;
+use culprit_checks::views::verification::{History, ReportPair, Scan};
+use culprit_model::reports::verification::Verification;
 
-use crate::finding::{Finding, Report};
-use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus, summary};
-use culprit_model::{format, t};
-
-/// Compare `after` (a fresh scan) with `before`. `ids` picks the findings to check; empty means every finding `before`
-/// had.
-pub fn compare_reports(before: &Report, after: &Report, ids: &[String]) -> Verification {
-    let targets: Vec<String> = if ids.is_empty() {
-        before.findings.iter().filter(|f| f.is_actionable()).map(|f| f.id.to_string()).collect()
-    } else {
-        ids.to_vec()
-    };
-    let find = |report: &'_ Report, id: &str| report.findings.iter().find(|f| f.id == id).cloned();
-    let identity = before.snapshot.database_comparison(&after.snapshot);
-    let measurement = before.snapshot.report_comparison(&after.snapshot);
-    let mut findings = Vec::new();
-    for id in &targets {
-        let (was, now) = (find(before, id), find(after, id));
-        let query_evidence = was
-            .as_ref()
-            .or(now.as_ref())
-            .is_some_and(|f| !f.queries.is_empty() || f.subject.kind == culprit_model::finding::SubjectKind::Query);
-        let incompatible = identity.reason().or_else(|| {
-            (query_evidence && before.snapshot.workload.is_some() && after.snapshot.workload.is_some())
-                .then(|| measurement.reason())
-                .flatten()
-        });
-        if let Some(reason) = incompatible {
-            findings.push(VerifiedFinding {
-                id: id.clone(),
-                title: now.as_ref().or(was.as_ref()).map(|f| f.title.clone()).unwrap_or_else(|| id.clone()),
-                status: VerifyStatus::Unknown,
-                before: was.map(|f| f.base.impact.label),
-                after: now.map(|f| f.base.impact.label),
-                note: Some(reason.explanation()),
-            });
-            continue;
-        }
-        let item = match (was, now) {
-            (Some(was), Some(now)) => VerifiedFinding {
-                id: id.clone(),
-                title: now.title.clone(),
-                status: VerifyStatus::StillPresent,
-                before: Some(was.impact.label.clone()),
-                after: Some(now.impact.label.clone()),
-                note: still_present_note(&was, &now, after),
-            },
-            // A finding about statements can't be confirmed gone by a scan that read no statements (the history was
-            // switched off, or the earlier scan read a query log this one didn't).
-            (Some(was), None) if !was.queries.is_empty() && before.snapshot.workload.is_some() && after.snapshot.workload.is_none() => {
-                VerifiedFinding {
-                    id: id.clone(),
-                    title: was.title.clone(),
-                    status: VerifyStatus::Unknown,
-                    before: Some(was.impact.label.clone()),
-                    after: None,
-                    note: Some(t!(
-                        "model.verify.no_query_history",
-                        why = after
-                            .summary
-                            .no_workload
-                            .as_deref()
-                            .map(|why| why.trim_end_matches('.').to_string())
-                            .unwrap_or_else(|| t!("model.verify.no_statement_statistics"))
-                    )),
-                }
-            }
-            (Some(was), None) if was.verification_basis == culprit_model::finding::VerificationBasis::CounterChange => VerifiedFinding {
-                id: id.clone(), title: was.title.clone(), status: VerifyStatus::Unknown,
-                before: Some(was.impact.label.clone()), after: None,
-                note: Some(t!("model.verify.cumulative_counters")),
-            },
-            (Some(was), None) => match after.finding_absence_problem_with_baseline(
-                &was.id, &was.check, &was.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), was.facts.plan_baseline.as_ref()
-            ) {
-                Some(missing) => VerifiedFinding {
-                    id: id.clone(),
-                    title: was.title.clone(),
-                    status: VerifyStatus::Unknown,
-                    before: Some(was.impact.label.clone()),
-                    after: None,
-                    note: Some([t!("model.verify.cannot_establish_fixed"), missing].join(" ")),
-                },
-                None => VerifiedFinding {
-                    id: id.clone(),
-                    title: was.title.clone(),
-                    status: VerifyStatus::Fixed,
-                    before: Some(was.impact.label.clone()),
-                    after: None,
-                    note: None,
-                },
-            },
-            (None, Some(now)) => VerifiedFinding {
-                id: id.clone(),
-                title: now.title.clone(),
-                status: VerifyStatus::StillPresent,
-                before: None,
-                after: Some(now.impact.label.clone()),
-                note: Some(t!("model.verify.newly_reported")),
-            },
-            (None, None) => VerifiedFinding {
-                id: id.clone(),
-                title: id.clone(),
-                status: VerifyStatus::Unknown,
-                before: None,
-                after: None,
-                note: Some(
-                    "Neither the latest scan nor the new one reports it: it may have been fixed before the latest scan. \
-                     Current ids come from `culprit findings`."
-                        .into(),
-                ),
-            },
-        };
-        findings.push(item);
-    }
-    let new_findings: Vec<VerifiedFinding> = after
-        .findings
-        .iter()
-        .filter(|f| {
-            identity.allows_comparison()
-                && (measurement.allows_comparison()
-                    || (f.queries.is_empty() && f.subject.kind != culprit_model::finding::SubjectKind::Query))
-                && f.is_actionable()
-                && !before.findings.iter().any(|b| b.id == f.id)
-                && !targets.iter().any(|id| id == f.id.as_str())
-        })
-        .map(|f| VerifiedFinding {
-            id: f.id.to_string(),
-            title: f.title.clone(),
-            status: VerifyStatus::New,
-            before: None,
-            after: Some(f.impact.label.clone()),
-            note: None,
-        })
-        .collect();
-    Verification {
-        before_report_id: (!before.snapshot.id.is_empty()).then(|| before.snapshot.id.clone()),
-        after_report_id: (!after.snapshot.id.is_empty()).then(|| after.snapshot.id.clone()),
-        connection: after.snapshot.connection.clone(),
-        before_taken_at: before.snapshot.taken_at.clone(),
-        after_taken_at: after.snapshot.taken_at.clone(),
-        summary: summary(&findings, new_findings.len()),
-        findings,
-        new_findings,
+fn scan(report: &Report) -> Scan<'_, crate::FindingFacts> {
+    Scan {
+        id: &report.snapshot.id,
+        taken_at: &report.snapshot.taken_at,
+        connection: &report.snapshot.connection,
+        findings: report.findings.iter().map(|finding| &finding.base).collect(),
+        history: report.snapshot.workload.as_ref().map(History::from),
+        no_workload: report.summary.no_workload.as_deref(),
     }
 }
 
-fn still_present_note(was: &Finding, now: &Finding, after: &Report) -> Option<String> {
-    if !now.is_actionable() {
-        let kind = match now.actionability {
-            culprit_model::finding::Actionability::History => "history",
-            _ => "information",
-        };
-        return Some(t!("model.verify.retained_as_context", kind = kind));
-    }
-    if !now.queries.is_empty()
-        && let Some(w) = after.snapshot.workload.as_ref()
-    {
-        let span = format::duration(w.measurement_hours().unwrap_or_default() * 3_600_000.0);
-        return Some(if let Some(log) = &w.log {
-            t!("model.verify.still_in_the_log", log = log)
-        } else if w.is_windowed() {
-            t!("model.verify.still_in_the_window", span = span)
-        } else {
-            // A week moves a years-long total by a hair: the difference between two scans shows the change.
-            // The connection's name in the command, or its placeholder (command syntax, said as it is).
-            let connection =
-                if after.snapshot.connection.trim().is_empty() { "<connection>" } else { &after.snapshot.connection };
-            t!("model.verify.still_in_the_totals", source = w.source_name(), span = span, connection = connection)
-        });
-    }
-    let (b, a) = (was.impact.score, now.impact.score);
-    (b > 0.0 && a < b * 0.5).then(|| t!("model.verify.smaller", before = &was.impact.label, now = &now.impact.label))
+/// Check the requested findings, or every actionable finding in the earlier report when the selection is empty.
+pub fn compare_reports(before: &Report, after: &Report, ids: &[String]) -> Verification {
+    let pair = ReportPair {
+        before: scan(before),
+        after: scan(after),
+        identity: before.snapshot.database_comparison(&after.snapshot),
+        measurement: before.snapshot.report_comparison(&after.snapshot),
+    };
+    pair.verify(ids, |was| {
+        after.finding_absence_problem_with_baseline(
+            &was.id,
+            &was.check,
+            &was.queries.iter().map(|query| query.id.as_str()).collect::<Vec<_>>(),
+            was.facts.plan_baseline.as_ref(),
+        )
+    })
 }
 
 #[cfg(test)]
 mod counter_verification_tests {
-    use super::{Report, VerifiedFinding, VerifyStatus, compare_reports, still_present_note, summary};
+    use super::{Report, ReportPair, Scan, compare_reports, scan};
+    use culprit_model::reports::verification::{VerifiedFinding, VerifyStatus, summary};
+    use culprit_model::time::Comparison;
+
+    // Exercise the same view as a scan after identity and measurement comparison have passed.
+    fn still_present_note(was: &crate::Finding, now: &crate::Finding, report: &Report) -> Option<String> {
+        let pair = ReportPair {
+            before: Scan { findings: vec![&was.base], ..scan(report) },
+            after: Scan { findings: vec![&now.base], ..scan(report) },
+            identity: Comparison::Compatible,
+            measurement: Comparison::Compatible,
+        };
+        let result = pair.verify(&[was.id.to_string()], |_| panic!("present finding"));
+        assert_eq!(result.findings[0].status, VerifyStatus::StillPresent);
+        result.findings.into_iter().next().unwrap().note
+    }
+
+    #[test]
+    fn unknown_and_duplicate_ids_cannot_establish_a_fix_or_a_new_finding() {
+        let mut before: Report =
+            serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+        before.findings.truncate(1);
+        let id = before.findings[0].id.to_string();
+        let mut empty = before.clone();
+        empty.findings.clear();
+        let absent = compare_reports(&empty, &empty, &["absent".into()]);
+        assert_eq!(absent.findings[0].status, VerifyStatus::Unknown);
+        assert_eq!(
+            absent.findings[0].note.as_deref(),
+            Some(
+                "Neither the latest scan nor the new one reports it: it may have been fixed before the latest scan. Current ids come from `culprit findings`."
+            )
+        );
+        before.findings.push(before.findings[0].clone());
+        for (first, last) in [(&before, &empty), (&empty, &before)] {
+            let comparison = compare_reports(first, last, std::slice::from_ref(&id));
+            let item = &comparison.findings[0];
+            assert_eq!(item.status, VerifyStatus::Unknown);
+            assert!(item.before.is_none() && item.after.is_none());
+            assert!(compare_reports(first, last, &[]).new_findings.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_query_subject_without_links_still_requires_statement_history() {
+        let mut before: Report =
+            serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+        let mut query = before.findings.iter().find(|f| f.id == "failing-query:263").unwrap().clone();
+        query.subject.kind = culprit_model::finding::SubjectKind::Query;
+        query.queries.clear();
+        query.verification_basis = culprit_model::finding::VerificationBasis::Rescan;
+        let id = query.id.to_string();
+        before.findings = vec![query];
+        let mut after = before.clone();
+        after.findings.clear();
+        after.snapshot.workload = None;
+        after.summary.no_workload = Some("Missing query evidence.".into());
+        let result = compare_reports(&before, &after, &[id]);
+        assert_eq!(result.findings[0].status, VerifyStatus::Unknown);
+        assert!(result.findings[0].note.as_deref().unwrap().contains("Missing query evidence"));
+    }
+
     #[test]
     fn losing_counters_never_proves_a_fix_on_any_provider() {
         for engine in [

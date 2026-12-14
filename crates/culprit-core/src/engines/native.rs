@@ -19,6 +19,15 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
+    /// An engine must opt into comparing its retained plan measurements.
+    fn plan_recovery(
+        &self,
+        _baseline: &culprit_model::reports::digest::PlanBaseline,
+        _current: &crate::SnapshotDraft,
+    ) -> culprit_checks::views::verification::PlanRecovery {
+        culprit_checks::views::verification::PlanRecovery::Unsupported
+    }
+
     /// Only owners with a request-scoped page counter may interpret a live value.
     fn explain_request_pages(&self, _pages: &str) -> culprit_model::Result<crate::actual::RequestPageReport> {
         Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")))

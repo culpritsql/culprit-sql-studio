@@ -46,6 +46,18 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     };
 
 impl NativeEngineSpec for Mssql {
+    fn plan_recovery(
+        &self,
+        baseline: &culprit_model::reports::digest::PlanBaseline,
+        current: &crate::SnapshotDraft,
+    ) -> culprit_checks::views::verification::PlanRecovery {
+        use culprit_checks::views::verification::PlanRecovery;
+        match culprit_mssql::plan_replacement::recovery_problem(baseline, current.workload.as_ref(), &current.sources) {
+            Some(reason) => PlanRecovery::Unproven(reason),
+            None => PlanRecovery::Confirmed,
+        }
+    }
+
     fn explain_request_pages(&self, pages: &str) -> culprit_model::Result<crate::actual::RequestPageReport> {
         culprit_mssql::query_store::page_server_reads::report::explain_request(pages)
     }

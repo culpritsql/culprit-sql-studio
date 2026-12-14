@@ -2,10 +2,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::SnapshotDraft;
-use culprit_model::t;
 
 mod telemetry_finding {
-    use super::{Deserialize, Serialize, SnapshotDraft, TS, t};
+    use super::{Deserialize, Serialize, SnapshotDraft, TS};
     use culprit_model::finding::{LockedCheck, Summary};
     use culprit_model::reports::digest::PlanBaseline;
 
@@ -131,29 +130,17 @@ mod telemetry_finding {
             self.evidence.as_ref().map_or(&self.snapshot, |e| e.input.as_ref())
         }
 
-        /// Why a missing finding cannot establish a clean result for this check. A partial source can still yield
-        /// positive findings, so a `Findings` assessment with a reason retains that incomplete-evidence account.
+        fn coverage(&self) -> culprit_checks::views::verification::Coverage<'_> {
+            culprit_checks::views::verification::Coverage {
+                locked: &self.locked,
+                assessments: &self.assessments,
+                refinement: &self.refinement,
+                capability_label: crate::engines::recorded_capability_label,
+            }
+        }
+
         pub fn check_absence_problem(&self, check: &str) -> Option<String> {
-            if let Some(lock) = self.locked.iter().find(|l| l.check.id.as_str() == check) {
-                let names: Vec<_> =
-                    lock.missing.iter().copied().map(crate::engines::recorded_capability_label).collect();
-                return Some(if names.is_empty() {
-                    t!("model.absence.capability_missing")
-                } else {
-                    t!("model.absence.needs", capabilities = culprit_model::format::list(&names))
-                });
-            }
-            let Some(assessment) = self.assessments.iter().find(|a| a.check == check) else {
-                return Some(t!("model.absence.check_not_run"));
-            };
-            use culprit_model::check_evidence::CheckStatus;
-            match assessment.status {
-                CheckStatus::Unavailable | CheckStatus::InsufficientEvidence => {
-                    Some(assessment.reason.clone().unwrap_or_else(|| t!("model.absence.evidence_incomplete")))
-                }
-                CheckStatus::Findings => assessment.reason.clone(),
-                CheckStatus::Assessed | CheckStatus::NotApplicable => None,
-            }
+            self.coverage().check_absence_problem(check)
         }
 
         /// A finding reclassified under another cause did not disappear because a fix was verified.
@@ -169,56 +156,9 @@ mod telemetry_finding {
             queries: &[&str],
             baseline: Option<&PlanBaseline>,
         ) -> Option<String> {
-            if let Some(baseline) = baseline {
-                // This bypasses only the missing historical comparison, never a locked, unrun or failed check.
-                if queries != [baseline.query.as_str()]
-                    || self.locked.iter().any(|l| l.check.id.as_str() == check)
-                    || !self.assessments.iter().any(|a| {
-                        a.check == check && a.status != culprit_model::check_evidence::CheckStatus::Unavailable
-                    })
-                {
-                    return Some(t!("model.absence.plan_regression_unassessed"));
-                }
-                return culprit_mssql::plan_replacement::recovery_problem(
-                    baseline,
-                    self.snapshot.workload.as_ref(),
-                    &self.snapshot.sources,
-                )
-                .or_else(|| self.refinement_absence_problem(finding));
-            }
-            if self.assessments.iter().any(|a| {
-                a.check == check
-                    && !a.assessed_queries.is_empty()
-                    && queries.iter().any(|q| !a.assessed_queries.iter().any(|id| id == q))
-            }) {
-                return Some(t!("model.absence.statement_unmeasured"));
-            }
-            let measured = !queries.is_empty()
-                && !self.locked.iter().any(|l| l.check.id.as_str() == check)
-                && self.assessments.iter().any(|a| {
-                    a.check == check
-                        && matches!(
-                            a.status,
-                            culprit_model::check_evidence::CheckStatus::InsufficientEvidence
-                                | culprit_model::check_evidence::CheckStatus::Findings
-                        )
-                        && queries.iter().all(|q| a.assessed_queries.iter().any(|id| id == q))
-                });
-            self.check_absence_problem(check).filter(|_| !measured).or_else(|| self.refinement_absence_problem(finding))
-        }
-
-        fn refinement_absence_problem(&self, finding: &str) -> Option<String> {
-            self.refinement
-                .iter()
-                .any(|decision| {
-                    decision.finding.as_deref() == Some(finding)
-                        && matches!(
-                            decision.outcome,
-                            culprit_model::refinement::RefinementOutcome::Absorbed { .. }
-                                | culprit_model::refinement::RefinementOutcome::Covered { .. }
-                        )
-                })
-                .then(|| t!("model.absence.combined"))
+            self.coverage().finding_absence_problem(finding, check, queries, baseline, |baseline| {
+                crate::engines::native_spec_for_id(&self.snapshot.server.engine).plan_recovery(baseline, &self.snapshot)
+            })
         }
     }
 }

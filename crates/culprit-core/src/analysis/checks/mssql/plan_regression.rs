@@ -54,6 +54,34 @@ mod tests {
     }
 
     #[test]
+    fn only_the_engine_that_owns_the_retained_measurement_can_confirm_plan_recovery() {
+        let mut report: crate::Report =
+            serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.report.json")).unwrap();
+        report.snapshot = replaced();
+        let workload = report.snapshot.workload.as_mut().unwrap();
+        workload.queries.iter_mut().find(|query| query.id == "8").unwrap().plans.truncate(1);
+        let baseline = culprit_model::reports::digest::PlanBaseline {
+            query: "8".into(),
+            mean_ms: 9.0,
+            observed_until: "2026-10-11T07:41:00Z".into(),
+        };
+        let check = culprit_mssql::workload_advice::plan_regression::ID;
+        let problem = |report: &crate::Report| {
+            report.finding_absence_problem_with_baseline("plan-regression:8", check, &["8"], Some(&baseline))
+        };
+        assert_eq!(problem(&report), None, "fresh fast runs establish recovery for this owner");
+        for engine in culprit_portable_roster::builtin_roster().engines() {
+            report.snapshot.server.engine = engine.id();
+            assert_eq!(
+                problem(&report).is_none(),
+                engine.id() == culprit_portable_roster::engine_ids::MSSQL,
+                "unexpected recovery for {:?}",
+                engine.id()
+            );
+        }
+    }
+
+    #[test]
     fn missing_workload_leaves_plan_recovery_unverified_in_the_requested_language() {
         let mut snapshot = replaced();
         snapshot.workload = None;
