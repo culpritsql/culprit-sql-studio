@@ -88,7 +88,7 @@ RecordedSourceAcquisition.ts
 ReferenceCoverage.ts
 Replica.ts ReplicaCondition.ts ReplicaRole.ts
 ReplicationFact.ts
-ReplicationGauge.ts ReplicationIncident.ts
+ReplicationGauge.ts
 ReplicationObservation.ts
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts
 ResourceDiscoveryRequest.ts

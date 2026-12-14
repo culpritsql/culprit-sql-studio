@@ -346,6 +346,10 @@ pub enum NativeRecordIdentity {
 }
 
 impl NativeRecordIdentity {
+    pub fn is_operational_from(&self, expected: &str) -> bool {
+        matches!(self, Self::Operational { source, .. } if source == expected)
+    }
+
     pub fn stream(&self) -> TelemetryStream {
         match self {
             Self::Runtime(_) => TelemetryStream::QueryRuntime,

@@ -2,6 +2,7 @@
 //! original source, route, partition and measurement on capture and on replay.
 use super::{CollectionDescription, Deserialize, MeasurementScope, Serialize, TS};
 use crate::telemetry::{DiagnosticScope, SnapshotCaptureHeader, SnapshotDataset, SourceObservation};
+use culprit_mssql::diagnostic_incident::MssqlIncidentFamily;
 use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
 use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 use culprit_protocol::{CollectionTarget, SourcePartition};
@@ -12,9 +13,9 @@ use culprit_protocol::{CollectionTarget, SourcePartition};
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]
 pub enum ProviderIncidentSource {
-    AvailabilityGroups,
     YsqlOperational,
-    AgentJobs,
+    #[serde(untagged)]
+    Mssql(MssqlIncidentFamily),
     #[serde(untagged)]
     Postgres(PostgresIncidentFamily),
     #[serde(untagged)]
@@ -25,7 +26,7 @@ impl ProviderIncidentSource {
         match self {
             Self::Postgres(_) => Some(crate::engines::admission_ids::POSTGRES),
             Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
-            Self::AvailabilityGroups | Self::AgentJobs => Some(crate::engines::admission_ids::MSSQL),
+            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
             Self::YsqlOperational => Some(crate::engines::admission_ids::YUGABYTE),
         }
     }
@@ -47,7 +48,7 @@ impl ProviderIncidentSource {
                     Self::Postgres(PostgresIncidentFamily::Archiver),
                     Self::YsqlOperational,
                 ],
-                SnapshotDataset::Replication => &[Self::AvailabilityGroups],
+                SnapshotDataset::Replication => &[Self::Mssql(MssqlIncidentFamily::AvailabilityGroups)],
                 _ => return None,
             },
             SourceObservation::Snapshot {
@@ -62,7 +63,7 @@ impl ProviderIncidentSource {
                 _ => return None,
             },
             _ if source.timescale_original().is_some() => &[Self::Postgres(PostgresIncidentFamily::TimescaleJobs)],
-            _ if source.agent_original().is_some() => &[Self::AgentJobs],
+            _ if source.agent_original().is_some() => &[Self::Mssql(MssqlIncidentFamily::AgentJobs)],
             _ => match source.replication_original()?.scope {
                 culprit_mysql_knowledge::replication_trends::ReplicationCaptureScope::Galera(..) => {
                     &[Self::Mysql(MysqlIncidentFamily::Galera)]
@@ -89,8 +90,7 @@ impl ProviderIncidentSource {
         match self {
             Self::Mysql(family) => family.measurement(target, partition, source),
             Self::Postgres(family) => family.measurement(target, partition, source),
-            Self::AvailabilityGroups => culprit_mssql::replication::incident_measurement(target, partition, source),
-            Self::AgentJobs => culprit_mssql::agent_jobs::incidents::measurement(target, partition, source),
+            Self::Mssql(family) => family.measurement(target, partition, source),
             Self::YsqlOperational => {
                 culprit_yugabyte_knowledge::evidence::incidents::incident_measurement(target, partition, source)
             }

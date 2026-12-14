@@ -3,15 +3,17 @@ use super::{
     DiagnosticEpisode, DiagnosticPopulation, DiagnosticScope, DiagnosticSignal, NativeRecordIdentity, SnapshotDataset,
     TelemetryStream, reference,
 };
-use crate::telemetry::{
-    DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, ReplicationIncident, TelemetryCollection,
-};
+use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, TelemetryCollection};
 use culprit_model::{
     EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, identity::DatabaseIdentity,
 };
 use culprit_mssql::diagnostic_incident::MssqlDiagnosticIncident;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
+use culprit_mysql_knowledge::{diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlChannelFailure};
 use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};
+use culprit_postgres_knowledge::{
+    diagnostic_incident::PostgresDiagnosticIncident, replication::slot::PostgresSlotLoss,
+};
 use culprit_protocol::{SourcePartition, TelemetryRange, batch_id};
 
 fn database_queue(
@@ -154,9 +156,11 @@ fn a_lost_replication_slot_cannot_borrow_the_receipt_of_a_different_slot() {
     let source = culprit_postgres_knowledge::replication::slot_source();
     let matches = |name| {
         accepts_native_row(
-            ProviderIncident::Replication {
-                problem: ReplicationIncident::SlotLost { slot: "ledger".into(), reason: None },
-            },
+            ProviderIncident::Postgres(PostgresDiagnosticIncident::SlotLost(PostgresSlotLoss {
+                slot: "ledger".into(),
+                reason: None,
+                backend_start: None,
+            })),
             NativeRecordIdentity::Replication {
                 source: source.into(),
                 key: NativeIdentity::new(source).qualified("native_id", name).key().unwrap(),
@@ -171,13 +175,11 @@ fn a_lost_replication_slot_cannot_borrow_the_receipt_of_a_different_slot() {
 fn a_stopped_default_channel_cannot_borrow_another_replication_channel_receipt() {
     let matches = |name: &str| {
         accepts_native_row(
-            ProviderIncident::Replication {
-                problem: ReplicationIncident::ChannelStopped {
-                    channel: "".into(),
-                    receiver: Some(1236),
-                    applier: None,
-                },
-            },
+            ProviderIncident::Mysql(MysqlDiagnosticIncident::ChannelStopped(MysqlChannelFailure {
+                channel: String::new(),
+                receiver: Some(1236),
+                applier: None,
+            })),
             NativeRecordIdentity::Replication {
                 source: culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE.into(),
                 key: NativeIdentity::new(serde_json::to_string(name).unwrap()).key().unwrap(),
@@ -195,14 +197,12 @@ fn suspended_movement_requires_its_exact_group_database_and_replica() {
     let replica = "cc300000-0000-0000-0000-000000000003";
     let matches = |a, b, c| {
         accepts_native_row(
-            ProviderIncident::Replication {
-                problem: ReplicationIncident::MovementSuspended {
-                    group: group.into(),
-                    database: database.into(),
-                    replica: replica.into(),
-                    reason: None,
-                },
-            },
+            ProviderIncident::Mssql(MssqlDiagnosticIncident::MovementSuspended {
+                group: group.into(),
+                database: database.into(),
+                replica: replica.into(),
+                reason: None,
+            }),
             NativeRecordIdentity::Replication {
                 source: culprit_mssql::replication::samples::AVAILABILITY_STATE_SOURCE.into(),
                 key: format!("ag:{a}:{b}:{c}"),
@@ -250,6 +250,9 @@ fn saved_incident_families_dispatch_to_one_native_owner_without_changing_their_w
 fn native_incidents_cannot_borrow_a_different_familys_fields() {
     for value in [
         serde_json::json!({"kind":"checksum-failure","at":"2026-03-05T00:00:00Z"}),
+        serde_json::json!({"kind":"slot-lost","slot":"ledger","reason":"wal_removed"}),
+        serde_json::json!({"kind":"channel-stopped","channel":"","receiver":1236,"applier":null}),
+        serde_json::json!({"kind":"movement-suspended","group":"g","database":"d","replica":"r","reason":null}),
         serde_json::json!({"kind":"agent-job-failed","job":"aa100000-0000-0000-0000-000000000001","run":"431"}),
         serde_json::json!({"kind":"tserver-memory-limit","node":"yb-1"}),
         serde_json::json!({"kind":"thread-pool-group-stalled","group":1}),

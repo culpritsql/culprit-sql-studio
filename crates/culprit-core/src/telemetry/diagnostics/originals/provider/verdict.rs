@@ -37,7 +37,10 @@ impl OriginalObservationVerdict {
 
     fn subject(self, incident: &ProviderIncident) -> Option<MysqlPurgedGtids<'_>> {
         match (self, incident) {
-            (Self::MysqlSourcePurgedGtids, ProviderIncident::Replication { problem }) => problem.purged_gtid_subject(),
+            (
+                Self::MysqlSourcePurgedGtids,
+                ProviderIncident::Mysql(super::MysqlDiagnosticIncident::ChannelStopped(failure)),
+            ) => failure.purged_gtid_subject(),
             _ => None,
         }
     }
@@ -62,7 +65,9 @@ impl ProviderIncident {
         record: &TelemetryRecord,
     ) -> Option<OriginalObservationVerdict> {
         match (self, record) {
-            (Self::Replication { problem }, TelemetryRecord::Replication(row)) => problem.receiver_verdict(source, row),
+            (Self::Mysql(super::MysqlDiagnosticIncident::ChannelStopped(_)), TelemetryRecord::Replication(row)) => {
+                self.receiver_verdict(source, row)
+            }
             _ => None,
         }
     }

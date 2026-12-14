@@ -1,48 +1,109 @@
 //! Incidents, their original evidence and operator guidance belong to the same native owner.
 use crate::agent_jobs::{MssqlAgentHistory, incidents::FailedAgentRun};
+use crate::replication::samples::{AvailabilityMovement, AvailabilityReplicaSample, Sample};
 use culprit_model::{i18n::Message, message};
-use culprit_protocol::NativeRecordIdentity;
+use culprit_protocol::{CollectionTarget, NativeRecordIdentity, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum MssqlIncidentFamily {
+    AvailabilityGroups,
+    AgentJobs,
+}
+
+impl MssqlIncidentFamily {
+    pub fn measurement(
+        self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+    ) -> Option<culprit_model::MeasurementScope> {
+        match self {
+            Self::AvailabilityGroups => crate::replication::incident_measurement(target, partition, source),
+            Self::AgentJobs => crate::agent_jobs::incidents::measurement(target, partition, source),
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum MssqlDiagnosticIncident {
+    MovementSuspended { group: String, database: String, replica: String, reason: Option<String> },
     AgentJobFailed { job: String, run: String },
 }
 
 impl MssqlDiagnosticIncident {
+    pub fn family(&self) -> MssqlIncidentFamily {
+        match self {
+            Self::MovementSuspended { .. } => MssqlIncidentFamily::AvailabilityGroups,
+            Self::AgentJobFailed { .. } => MssqlIncidentFamily::AgentJobs,
+        }
+    }
+
+    pub fn from_movement(sample: Sample<'_>, source: &str) -> Option<Self> {
+        let AvailabilityMovement::Suspended { group, database, replica, reason } =
+            sample.availability_movement(source)?
+        else {
+            return None;
+        };
+        Some(Self::MovementSuspended {
+            group: group.into(),
+            database: database.into(),
+            replica: replica.into(),
+            reason: reason.map(str::to_owned),
+        })
+    }
+
+    pub fn tracks_current_state(&self) -> bool {
+        matches!(self, Self::MovementSuspended { .. })
+    }
+
     pub fn from_run(run: FailedAgentRun<'_>) -> Self {
         Self::AgentJobFailed { job: run.job.into(), run: run.run.into() }
     }
 
     pub fn is_valid(&self) -> bool {
         match self {
+            Self::MovementSuspended { group, database, replica, reason } => {
+                AvailabilityReplicaSample::valid_replica(group, database, replica)
+                    && reason.as_deref().is_none_or(culprit_model::ids::valid_evidence_key)
+            }
             Self::AgentJobFailed { job, run } => MssqlAgentHistory::valid_run(job, run),
         }
     }
 
     pub fn accepts_identity(&self, identity: &NativeRecordIdentity) -> bool {
         match self {
+            Self::MovementSuspended { group, database, replica, .. } => {
+                AvailabilityReplicaSample::matches_replica(group, database, replica, identity)
+            }
             Self::AgentJobFailed { run, .. } => MssqlAgentHistory::matches_run(run, identity),
         }
     }
 
     pub fn title(&self) -> Message {
         match self {
+            Self::MovementSuspended { replica, reason, .. } => {
+                crate::replication::movement_suspended_title(replica, reason.as_deref())
+            }
             Self::AgentJobFailed { job, run } => message!("incident.native.agent.failure", job = job, run = run),
         }
     }
 
     pub fn guidance(&self) -> Message {
         match self {
+            Self::MovementSuspended { .. } => crate::replication::movement_suspended_guidance(),
             Self::AgentJobFailed { .. } => message!("incident.native.agent.next"),
         }
     }
 
     pub fn verification(&self) -> Message {
         match self {
+            Self::MovementSuspended { .. } => message!("incident.native.ag.verify"),
             Self::AgentJobFailed { .. } => message!("incident.native.job.verify"),
         }
     }

@@ -90,17 +90,24 @@ impl MysqlIncidentFamily {
     }
 }
 
-pub struct ChannelFailure<'a> {
-    pub channel: &'a str,
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct MysqlChannelFailure {
+    pub channel: String,
     pub receiver: Option<u32>,
     pub applier: Option<u32>,
 }
 
-pub fn channel_failure(data: &impl ChannelMeasurements) -> Option<ChannelFailure<'_>> {
+pub fn channel_failure(data: &impl ChannelMeasurements) -> Option<MysqlChannelFailure> {
     let channel = channel_name(data)?;
     let receiver = stopped_thread(data, "io_running", "io-error-code", "last_io_errno");
     let applier = stopped_thread(data, "sql_running", "sql-error-code", "last_sql_errno");
-    (receiver.is_some() || applier.is_some()).then_some(ChannelFailure { channel, receiver, applier })
+    (receiver.is_some() || applier.is_some()).then(|| MysqlChannelFailure {
+        channel: channel.to_owned(),
+        receiver,
+        applier,
+    })
 }
 
 fn stopped_thread(data: &impl ChannelMeasurements, state: &str, key: &str, field: &str) -> Option<u32> {
@@ -114,44 +121,69 @@ pub fn channel_is_running(data: &impl ChannelMeasurements) -> bool {
     crate::replication_trends::running_channel(data).is_some()
 }
 
-pub fn valid_channel_failure(channel: &str, receiver: Option<u32>, applier: Option<u32>) -> bool {
-    (channel.is_empty() || valid_key(channel))
-        && (receiver.is_some() || applier.is_some())
-        && receiver != Some(0)
-        && applier != Some(0)
+impl MysqlChannelFailure {
+    pub fn is_valid(&self) -> bool {
+        (self.channel.is_empty() || valid_key(&self.channel))
+            && (self.receiver.is_some() || self.applier.is_some())
+            && self.receiver != Some(0)
+            && self.applier != Some(0)
+    }
+
+    pub fn accepts_identity(&self, identity: &culprit_protocol::NativeRecordIdentity) -> bool {
+        let culprit_protocol::NativeRecordIdentity::Replication { source, key } = identity else { return false };
+        source == crate::replication_trends::CHANNEL_SOURCE
+            && crate::replication_trends::channel_identity(&self.channel)
+                .and_then(|identity| identity.key().ok())
+                .as_ref()
+                == Some(key)
+    }
+
+    pub fn purged_gtid_subject(&self) -> Option<MysqlPurgedGtids<'_>> {
+        MysqlPurgedGtids::for_receiver(&self.channel, self.receiver)
+    }
 }
 
 pub(crate) fn channel_label(channel: &str) -> MessageValue {
     if channel.is_empty() { message!("incident.native.channel.default").into() } else { channel.into() }
 }
 
-pub fn channel_failure_title(channel: &str, receiver: Option<u32>, applier: Option<u32>) -> Message {
-    let name = channel_label(channel);
-    match (receiver, applier) {
-        (Some(r), Some(a)) => {
-            message!(
-                "incident.native.channel.both",
-                channel = name,
-                receiver = MessageValue::Digits(r.to_string()),
-                applier = MessageValue::Digits(a.to_string())
-            )
+impl MysqlChannelFailure {
+    pub fn title(&self) -> Message {
+        let name = channel_label(&self.channel);
+        match (self.receiver, self.applier) {
+            (Some(r), Some(a)) => {
+                message!(
+                    "incident.native.channel.both",
+                    channel = name,
+                    receiver = MessageValue::Digits(r.to_string()),
+                    applier = MessageValue::Digits(a.to_string())
+                )
+            }
+            (Some(code), _) => {
+                message!(
+                    "incident.native.channel.receiver",
+                    channel = name,
+                    code = MessageValue::Digits(code.to_string())
+                )
+            }
+            (_, Some(code)) => {
+                message!(
+                    "incident.native.channel.applier",
+                    channel = name,
+                    code = MessageValue::Digits(code.to_string())
+                )
+            }
+            _ => message!("incident.native.channel.unknown", channel = name),
         }
-        (Some(code), _) => {
-            message!("incident.native.channel.receiver", channel = name, code = MessageValue::Digits(code.to_string()))
-        }
-        (_, Some(code)) => {
-            message!("incident.native.channel.applier", channel = name, code = MessageValue::Digits(code.to_string()))
-        }
-        _ => message!("incident.native.channel.unknown", channel = name),
     }
-}
 
-pub fn channel_failure_guidance(receiver: Option<u32>, applier: Option<u32>) -> Message {
-    match (receiver, applier) {
-        (_, Some(1062)) => message!("incident.native.channel.duplicate"),
-        (_, Some(1032)) => message!("incident.native.channel.missing"),
-        (Some(1045), _) => message!("incident.native.channel.denied"),
-        _ => message!("incident.native.channel.next"),
+    pub fn guidance(&self) -> Message {
+        match (self.receiver, self.applier) {
+            (_, Some(1062)) => message!("incident.native.channel.duplicate"),
+            (_, Some(1032)) => message!("incident.native.channel.missing"),
+            (Some(1045), _) => message!("incident.native.channel.denied"),
+            _ => message!("incident.native.channel.next"),
+        }
     }
 }
 
