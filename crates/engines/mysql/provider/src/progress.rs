@@ -1,16 +1,13 @@
-//! One bounded current-request acquisition feeds interactive progress and retained native evidence.
+//! Hold a current-request capture open until the native profile and connection generation verify.
 #[cfg(any(test, feature = "native-test-support"))]
 use crate::native as source_native;
 use crate::{
     connect::{Connector, Scope},
-    read::{OwnedRead, ReadSession, confirmed_result},
+    read::{OwnedRead, ReadSession},
 };
 use culprit_model::Result;
 use culprit_mysql_knowledge::{
-    frozen_capture::FrozenCapture,
-    read_request::progress_session_id,
-    reads::capture::progress::{MAX_LIVE_QUERIES, bounded, current_request, interactive},
-    request_work::MysqlProgress,
+    frozen_capture::FrozenCapture, read_request::progress_session_id, reads::capture::progress::current_request,
 };
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, NativeReadContext, SourceShutdown, request_work::NativeRequestOrigin};
@@ -115,25 +112,4 @@ impl<R: OwnedRead> NativeFrozenCapture for Reader<R> {
     async fn close(&mut self) -> SourceShutdown {
         self.io.close().await
     }
-}
-
-pub(crate) async fn query_progress(
-    connector: &Arc<Connector>,
-    session: &str,
-    with_plan: bool,
-) -> Result<MysqlProgress> {
-    let session_id = progress_session_id(session)?;
-    let budget = bounded(&culprit_read::application_budget(std::time::Duration::ZERO), MAX_LIVE_QUERIES);
-    let mut reader = ReadSession::new(connector.clone(), budget.clone(), Scope::Server);
-    acquire_progress(&mut reader, connector, session_id, &budget, with_plan).await
-}
-async fn acquire_progress<R: OwnedRead>(
-    reader: &mut R,
-    connector: &Connector,
-    session: u64,
-    budget: &CollectionBudget,
-    with_plan: bool,
-) -> Result<MysqlProgress> {
-    let result = interactive(reader, connector, session, budget, with_plan).await;
-    confirmed_result(reader, result).await
 }

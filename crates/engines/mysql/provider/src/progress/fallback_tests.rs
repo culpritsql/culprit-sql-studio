@@ -1,11 +1,13 @@
 use super::*;
+use crate::execution::{MAX_LIVE_QUERIES, live_budget, query_progress_from};
 use crate::rows::Value;
 use crate::{read::test_support::Read, rows::Rec};
 use culprit_model::{Error, ErrorCode};
+use culprit_mysql_knowledge::request_work::MysqlProgress;
 use test_support::*;
 
 async fn live(io: &mut Read) -> Result<MysqlProgress> {
-    query_progress_from(io, &connector(), 7, &bounded(&CollectionBudget::default(), MAX_LIVE_QUERIES), true).await
+    query_progress_from(io, &connector(), 7, &live_budget(&CollectionBudget::default()), true).await
 }
 fn phase_reader(rows: Vec<Result<Vec<Rec>>>) -> Read {
     Read::with(rows).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7)

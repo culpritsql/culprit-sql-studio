@@ -94,14 +94,3 @@ pub async fn acquire_current_request_fixture() -> Result<(
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     Ok((original, observed.snapshot))
 }
-
-#[cfg(test)]
-pub(super) async fn query_progress_from<R: super::OwnedRead>(
-    reader: &mut R,
-    connector: &super::Connector,
-    session: u64,
-    budget: &CollectionBudget,
-    with_plan: bool,
-) -> Result<MysqlProgress> {
-    super::acquire_progress(reader, connector, session, budget, with_plan).await
-}
