@@ -3,7 +3,7 @@ import type { Report } from "../gen/Report";
 import type { Snapshot } from "../gen/Snapshot";
 import type { TableDdl } from "../gen/TableDdl";
 import type { TableStat } from "../gen/TableStat";
-import { nextColumnSort, relations, tableDdl, tableKey, tableLabel } from "./schema-model";
+import { nextColumnSort, referenceOf, relations, tableDdl, tableKey, tableLabel } from "./schema-model";
 import nativeSnapshot from "../../../fixtures/yugabyte-demo.json";
 import { t } from "./i18n";
 import { fromRust, partial } from "../test/fixtures";
@@ -67,4 +67,35 @@ test("Schema preserves foreign-key verdicts and sort transitions", () => {
   const descending = nextColumnSort(ascending, "id");
   check(ascending?.direction === "asc" && descending?.direction === "desc" && nextColumnSort(descending, "id") === null, "Sorting cycles through ascending, descending, then unsorted");
   check(nextColumnSort(descending, "other")?.direction === "asc", "A new column starts ascending");
+});
+
+test("DDL uses the exact catalog table even when a case sibling appears first", () => {
+  const selected = { schema: "sales", name: "orders", definition: "CREATE TABLE orders (id int)" };
+  const sibling = { schema: "sales", table: "Orders", original: true, items: [{ sql: 'CREATE TABLE "Orders" (other int);' }] };
+  const otherSchema = { ...sibling, schema: "Sales", table: "orders" };
+  const exact = { ...sibling, table: "orders", items: [{ sql: "CREATE TABLE orders (id integer);" }] };
+  const ddl = (...entries: TableDdl[]) => tableDdl(partial<Report>({ summary: { table_ddls: entries } }), selected);
+  expect(ddl(sibling, otherSchema, exact)).toBe(exact.items[0]!.sql);
+  expect(ddl(exact, otherSchema, sibling)).toBe(exact.items[0]!.sql);
+  expect(ddl(otherSchema, sibling)).toBe(selected.definition + ";");
+});
+
+test("foreign keys and their column links stay on the exact catalog endpoint", () => {
+  const selected = partial<TableStat>({ schema: "sales", name: "orders" });
+  const key = { schema: "sales", table: "orders", name: "buyer_fk", columns: ["Buyer"], ref_schema: "crm", ref_table: "customers" };
+  const incoming = { schema: "sales", table: "items", name: "order_fk", ref_schema: "sales", ref_table: "orders" };
+  const report = partial<Report>({
+    snapshot: {
+      foreign_keys: [
+        { ...key, schema: "Sales" }, { ...key, table: "Orders" }, key,
+        { ...incoming, ref_schema: "Sales" }, { ...incoming, ref_table: "Orders" }, incoming,
+      ],
+    },
+    summary: { foreign_key_indexes: [{ schema: key.schema, table: key.table, name: key.name, indexed: false }] },
+  });
+  const links = relations(report, selected);
+  expect(links.outgoing).toEqual([{ fk: key, indexed: false }]);
+  expect(links.incoming).toEqual([incoming]);
+  expect(referenceOf(links.outgoing, "Buyer")).toBe(key);
+  expect(referenceOf(links.outgoing, "buyer")).toBeNull();
 });
