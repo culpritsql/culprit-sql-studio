@@ -31,9 +31,12 @@ check!(
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> UnstableDiagnosis {
     let snapshot = source.wire();
     let plans = source.plans();
+    let workload_owner = scan.engine().spec().id;
     let plan_owners = scan
         .application_queries()
-        .filter_map(|(position, _)| Some((position, admitted_plan_owner(snapshot.queries().get(position)?, plans)?)))
+        .filter_map(|(position, _)| {
+            Some((position, local_plan_owner(snapshot.queries().get(position)?, plans, workload_owner)?))
+        })
         .collect();
     UnstableDiagnosis::bind(
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
@@ -54,13 +57,16 @@ pub(crate) fn unstable_query(snapshot: &Snapshot) -> Vec<Finding> {
     crate::analysis::checks::test_kit_run(&UnstableQueryCheck, snapshot)
 }
 
-fn admitted_plan_owner(query: &QueryStat, plans: CheckPlans<'_>) -> Option<EngineId> {
-    check_query_plan(query, Some(plans)).map(|plan| plan.wire().engine.clone())
+/// Run variation belongs to the measured workload. A pasted plan remains
+/// available to its own parser but cannot establish what this writer waited on.
+fn local_plan_owner(query: &QueryStat, plans: CheckPlans<'_>, owner: &EngineId) -> Option<EngineId> {
+    let plan = check_query_plan(query, Some(plans))?;
+    (&plan.wire().engine == owner).then(|| owner.clone())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Finding, admitted_plan_owner, bind, unstable_query};
+    use super::{Finding, bind, local_plan_owner, unstable_query};
     use crate::SnapshotDraft as Snapshot;
 
     fn fixture(name: &str) -> Snapshot {
@@ -79,7 +85,7 @@ mod tests {
         });
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let plans = crate::CheckEngines::Admitted(&roster).plans();
-        assert!(admitted_plan_owner(&snapshot.queries()[0], plans).is_none());
+        assert!(local_plan_owner(&snapshot.queries()[0], plans, &snapshot.server.engine).is_none());
         snapshot.workload.as_mut().unwrap().queries[0].plan = None;
         let findings = unstable_query(&snapshot);
         assert_eq!(findings.len(), 1);
