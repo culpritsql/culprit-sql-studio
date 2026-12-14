@@ -12,7 +12,8 @@ pub mod presentation;
 pub mod queries;
 pub mod writes;
 
-use crate::table_catalog::{TableCatalogIndex, TableMatch};
+use crate::table_catalog::TableCatalogIndex;
+use culprit_model::catalog::TableMatch;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
@@ -1052,7 +1053,12 @@ pub(crate) fn table_subject(finding: &impl RefinableFinding) -> Option<(&str, &s
     if subject.kind != SubjectKind::Table {
         return None;
     }
-    let (schema, table) = crate::table_catalog::table_reference(&finding.facts().catalog_refs)?;
+    let facts = finding.facts();
+    let (schema, table) = if facts.refine_role == Some(FindingRole::UnindexedForeignKey) {
+        crate::table_catalog::foreign_key_table(&facts.catalog_refs)?
+    } else {
+        crate::table_catalog::table_reference(&facts.catalog_refs)?
+    };
     let name = subject.name.strip_prefix(schema)?.strip_prefix('.')?;
     (name == table).then_some((schema, table))
 }

@@ -4,8 +4,9 @@ use super::{
     catalog_columns, mark_parallel_settings, parallel_settings,
 };
 use crate::indexes::catalog::{KeyLayout, SearchIndex};
-use crate::table_catalog::{TableCatalogIndex, TableMatch, folded_key};
+use crate::table_catalog::{TableCatalogIndex, folded_key};
 use culprit_check_kit::engine_policy::AnalysisPolicies;
+use culprit_model::catalog::TableMatch;
 use culprit_model::catalog::{ColumnInfo, Setting, TableStat};
 use culprit_model::plan::{
     NativePlanFacts, NodeKind, PlanIndexColumns, PlanNode, PlanRelationName, PlanWire, SqlIdent,

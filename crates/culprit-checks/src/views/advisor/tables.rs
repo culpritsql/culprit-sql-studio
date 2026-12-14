@@ -22,7 +22,8 @@ use crate::{
     workload_evidence::RecordedStatements,
 };
 
-use crate::table_catalog::{TableCatalogIndex, TableMatch, folded_key};
+use crate::table_catalog::{TableCatalogIndex, folded_key};
+use culprit_model::catalog::TableMatch;
 
 pub struct ObservedTables<'a, T> {
     rows: &'a [T],

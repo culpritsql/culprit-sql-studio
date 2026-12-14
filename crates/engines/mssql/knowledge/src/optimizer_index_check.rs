@@ -11,7 +11,7 @@ use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric, m
 use culprit_check_kit::index_remedy::IndexFix;
 use culprit_check_kit::workload_finding::QueryImpact;
 use culprit_check_kit::{Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words};
-use culprit_model::catalog::{IndexStat, MissingIndex};
+use culprit_model::catalog::{IndexStat, MissingIndex, TableStat};
 use culprit_model::finding::{
     Actionability, Category, Confidence, ElapsedTimeExplanation, FindingRole, IndexAdviceRole, NothingToCheck,
     QueryRef, Subject, SubjectKind, WorkloadDependency,
@@ -98,9 +98,13 @@ impl<'a, M: Measurements<'a>> Diagnosis for OptimizerIndexes<'a, M> {
         let workload = m.workload();
         Ok(candidates
             .into_iter()
-            .map(|candidate| {
+            .filter_map(|candidate| {
+                let table = match self.base.table_match(Some(&candidate.schema), &candidate.table) {
+                    Some(found) => self.base.fields().tables.get(found.position()?),
+                    None => None,
+                };
                 let linked = workload.asking(&candidate);
-                decision(decide(self.base, m, candidate, linked))
+                Some(decision(decide(self.base, table, m, candidate, linked), table))
             })
             .collect())
     }
@@ -311,11 +315,11 @@ enum Shape<'s> {
 
 fn decide<'s>(
     base: &'s SnapshotBase,
+    table: Option<&'s TableStat>,
     m: &dyn Measurements<'s>,
     mut c: Candidate,
     linked: Vec<&'s QueryStat>,
 ) -> IndexRequest<'s> {
-    let table = base.table(&c.schema, &c.table);
     let trim = |candidate: &mut Candidate| {
         trim_includes(
             candidate,
@@ -438,7 +442,7 @@ fn decide<'s>(
     })
 }
 
-fn decision(case: IndexRequest<'_>) -> Decision<IndexCase<IndexRequest<'_>>> {
+fn decision<'s>(case: IndexRequest<'s>, observed: Option<&TableStat>) -> Decision<IndexCase<IndexRequest<'s>>> {
     let (candidate, linked, severity, confidence, score) = match &case {
         IndexRequest::Literal(literal) => {
             (&literal.c, &literal.linked, literal.severity, literal.confidence, literal.score)
@@ -454,6 +458,9 @@ fn decision(case: IndexRequest<'_>) -> Decision<IndexCase<IndexRequest<'_>>> {
     out.confidence = confidence;
     out.evidence.impact.score = ScoreBasis::Explicit(score);
     out.facts.workload_dependency = Some(WorkloadDependency::CurrentStatements);
+    if let Some(table) = observed {
+        out.facts.catalog_refs = vec![table.into()];
+    }
     out.facts.index_keys = keys;
     out.facts.focuses_plan_view = true;
     out.evidence.queries =

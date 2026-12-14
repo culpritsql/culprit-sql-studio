@@ -143,12 +143,14 @@ impl Diagnosis for HistogramDiagnosis {
         });
         Ok(cases
             .into_iter()
-            .map(|case| {
-                let subject_key = format!("{}.{}", case.schema, case.table);
+            .filter_map(|case| {
+                let table = scan.base().table(&case.schema, &case.table)?;
+                let subject_key = table.qualified();
                 let subject = Subject { kind: SubjectKind::Table, name: subject_key.clone() };
                 let facts = FindingFacts {
                     focuses_plan_view: true,
                     histogram_columns: case.columns.clone(),
+                    catalog_refs: vec![table.into()],
                     ..Default::default()
                 };
                 let impact = case.impact.as_ref().map_or_else(ImpactEvidence::default, |impact| ImpactEvidence {
@@ -196,7 +198,7 @@ impl Diagnosis for HistogramDiagnosis {
                     impact: case.impact,
                     handles,
                 };
-                Decision {
+                Some(Decision {
                     case,
                     subject_key,
                     subject,
@@ -204,7 +206,7 @@ impl Diagnosis for HistogramDiagnosis {
                     facts,
                     rate_basis: Default::default(),
                     tense: Default::default(),
-                }
+                })
             })
             .collect())
     }

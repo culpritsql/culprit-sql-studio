@@ -87,14 +87,17 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
         let f = f_entry.finding();
         let f_facts = f_entry.facts();
         let action = match policy {
-            Policy::MissingScan if f_facts.refine_role == Some(FindingRole::FilteredScan) => findings
-                .iter()
-                .position(|g| {
-                    g.facts().refine_role == Some(FindingRole::MissingIndex)
-                        && g.finding().subject.name.eq_ignore_ascii_case(&f.subject.name)
-                        && missing_index_serves_scan(&g.facts().index_keys, &f_facts.index_keys)
-                })
-                .map(|into| Action::Move { into, missing_plan_node: true }),
+            Policy::MissingScan if f_facts.refine_role == Some(FindingRole::FilteredScan) => {
+                let Some(table) = super::table_subject(f_entry) else { continue };
+                findings
+                    .iter()
+                    .position(|g| {
+                        g.facts().refine_role == Some(FindingRole::MissingIndex)
+                            && super::table_subject(g) == Some(table)
+                            && missing_index_serves_scan(&g.facts().index_keys, &f_facts.index_keys)
+                    })
+                    .map(|into| Action::Move { into, missing_plan_node: true })
+            }
             Policy::PlanRequest if f_facts.cause == Some(FindingCause::IndexRequest) => {
                 let leads: Option<Vec<_>> = f
                     .queries
@@ -146,7 +149,7 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     let g_facts = g.facts();
                     let row = &tables[*position];
                     !g_facts.index_keys.is_empty()
-                        && crate::table_catalog::table_reference(&g_facts.catalog_refs) == Some(row.identity())
+                        && super::table_subject(g) == Some(row.identity())
                         && keys.len() >= g_facts.index_keys.len()
                         && keys.iter().zip(&g_facts.index_keys).all(|(a, b)| a.eq_ignore_ascii_case(b))
                 };
@@ -182,6 +185,7 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                 Some(Action::Automatic { into, queries, remaining })
             }
             Policy::Histogram if f_facts.refine_role == Some(FindingRole::MissingHistogram) => {
+                let Some(table) = super::table_subject(f_entry) else { continue };
                 let wanted = &f_facts.histogram_columns;
                 if wanted.is_empty() {
                     continue;
@@ -190,11 +194,10 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     .iter()
                     .enumerate()
                     .filter(|(_, g_entry)| {
-                        let g = g_entry.finding();
                         matches!(
                             g_entry.facts().refine_role,
                             Some(FindingRole::MissingIndex | FindingRole::FilteredScan)
-                        ) && g.subject.name.eq_ignore_ascii_case(&f.subject.name)
+                        ) && super::table_subject(*g_entry) == Some(table)
                             && lifecycle::recommends_unfiltered_index_in(s, *g_entry, grammar)
                     })
                     .collect();

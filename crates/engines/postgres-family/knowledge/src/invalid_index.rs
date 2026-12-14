@@ -65,15 +65,14 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
                 i.is_disabled
                     && !i.is_primary_key
                     && i.partition_of.is_none()
+                    && self.base.table_match(Some(&i.schema), &i.table)
+                        != Some(culprit_model::catalog::TableMatch::Ambiguous)
                     && !facts.covered_or_rebuilt.contains(pos)
             })
             .map(|(_, i)| {
                 let size = i.size_bytes.unwrap_or(0.0);
                 let table = self.base.table(&i.schema, &i.table);
-                let writes = i.writes.or_else(|| {
-                    let table = table?;
-                    Some(table.inserts? + table.updates.unwrap_or(0.0) + table.deletes.unwrap_or(0.0))
-                });
+                let writes = i.writes.or_else(|| table.and_then(culprit_check_kit::index_findings::table_row_writes));
                 let writes_a_day = writes.zip(facts.rate_days).map(|(writes, days)| writes / days);
                 let maintained = i.maintained != Some(false);
                 let severity = if maintained
