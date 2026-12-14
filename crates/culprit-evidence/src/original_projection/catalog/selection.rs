@@ -4,7 +4,7 @@ use super::{CatalogPolicy, CatalogSource};
 use crate::{
     analytical::evidence::EvidenceDomain,
     original_projection::{
-        ExportProjection, OriginalProjection, SelectedOriginals, admit_records_in, invalid,
+        OriginalProjection, SelectedOriginals, admit_records_in, invalid,
         references::verified_range,
         settings::{self, projection::SettingSource, recorded::RecordedSettings},
         state::{SnapshotEnvelope, SnapshotRow, complete_catalog},
@@ -17,7 +17,7 @@ use culprit_protocol::{
     synthesis_catalog::CatalogRole,
 };
 
-type Original<'a, Row> = &'a dyn OriginalProjection<ExportProjection<Row>>;
+type Original<'a, Row> = &'a OriginalProjection<'a, Row>;
 
 struct Candidate<'a, Row: RetainedRecord, Dataset> {
     input: usize,
@@ -27,7 +27,7 @@ struct Candidate<'a, Row: RetainedRecord, Dataset> {
 
 pub struct ReplayCatalog<'a, Row: RetainedRecord> {
     pub selection: CatalogSelection<'a, Row>,
-    pub changes: settings::Selection<'a, ExportProjection<Row>>,
+    pub changes: settings::Selection<'a, Row>,
     pub primary_settings: Option<RecordedSettings<'a, Row>>,
 }
 
@@ -90,7 +90,7 @@ where
 
     /// A replay interprets catalog coverage and settings intervals from the very same originals.
     pub fn replay(
-        originals: &SelectedOriginals<'a, ExportProjection<D::Row>>,
+        originals: &SelectedOriginals<'a, D::Row>,
         policy: CatalogPolicy,
         roster: &Roster,
     ) -> Result<ReplayCatalog<'a, D::Row>>
@@ -126,7 +126,7 @@ where
         self,
         policy: CatalogPolicy,
         roster: &Roster,
-        mut settings: Option<&mut settings::Candidates<'a, ExportProjection<D::Row>>>,
+        mut settings: Option<&mut settings::Candidates<'a, D::Row>>,
     ) -> Result<CatalogSelection<'a, D::Row>> {
         let mut heads = match self.role {
             CatalogRole::Primary => {

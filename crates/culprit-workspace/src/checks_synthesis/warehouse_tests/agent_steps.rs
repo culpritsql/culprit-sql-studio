@@ -2,7 +2,7 @@
 
 use super::*;
 use culprit_core::evidence::NativeProjection;
-use culprit_evidence::original_projection::{OriginalProjection, references::ReferenceIndex};
+use culprit_evidence::original_projection::references::ReferenceIndex;
 use culprit_mssql::agent_jobs::HISTORY as MSSQL_AGENT_HISTORY_SOURCE;
 
 #[tokio::test]
@@ -66,7 +66,7 @@ async fn failed_agent_summary_cites_the_recorded_step_without_reopening_the_data
     .unwrap();
     assert_eq!(update.revisions.len(), 1);
     let episode = update.revisions[0].episode.finish_original_observation_planning().unwrap();
-    let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&original];
+    let originals: &[&NativeProjection<'_>] = &[&original];
     let result = explanations::IncidentExplanations::new(originals)
         .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
         .unwrap();

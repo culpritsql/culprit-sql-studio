@@ -548,11 +548,10 @@ async fn native_interval_edges_are_expanded_not_prorated_and_uncovered_gaps_rema
 }
 #[tokio::test]
 async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopening_originals() {
-    use culprit_evidence::original_projection::OriginalProjection;
     use std::cell::Cell;
     let capture = standard(6, 1).await;
     let original = capture.verified_original().unwrap();
-    let originals: [&dyn OriginalProjection<culprit_core::evidence::NativeProjection>; 1] = [&original];
+    let originals: [&culprit_core::evidence::NativeProjection<'_>; 1] = [&original];
     let calls = Cell::new(0);
     let error = analyze_originals(
         &originals,
@@ -574,10 +573,9 @@ async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopen
 
 #[tokio::test]
 async fn borrowed_window_inputs_enforce_the_same_window_and_capacity_before_grouping() {
-    use culprit_evidence::original_projection::OriginalProjection;
     let capture = standard(6, 1).await;
     let verified = capture.verified_original().unwrap();
-    let original = &verified as &dyn OriginalProjection<culprit_core::evidence::NativeProjection>;
+    let original = &verified;
     let analyze = |count, requested: &PublishedResourceWindow| {
         analyze_originals(
             &vec![original; count],

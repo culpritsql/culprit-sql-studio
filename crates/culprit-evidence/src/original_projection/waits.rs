@@ -1,6 +1,6 @@
 //! Native wait meaning comes only from the selected authenticated capture. Sparse waits are lower bounds.
 
-use super::{OriginalProjection, OriginalProjectionTypes, invalid};
+use super::{OriginalProjection, invalid};
 use culprit_model::{
     Result,
     derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation, runtime::window::admit_limit},
@@ -26,8 +26,8 @@ pub struct WaitProjection<'a> {
 }
 
 impl<'a> WaitProjection<'a> {
-    pub fn new<D: OriginalProjectionTypes>(
-        capture: &dyn OriginalProjection<D>,
+    pub fn new<D: culprit_protocol::RetainedRecord>(
+        capture: &OriginalProjection<'_, D>,
         semantics: Option<&'a QueryWaitSemantics>,
         joins_complete: bool,
         limitations: &mut Vec<CollectedAnalysisLimitation>,

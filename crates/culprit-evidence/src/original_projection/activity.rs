@@ -1,6 +1,6 @@
 //! Authentication and window projection of original activity observations.
 use super::{
-    ExportProjection, OriginalProjection, VerifiedOriginal, invalid,
+    OriginalProjection, invalid,
     references::{ReferencedRows, validate_capture, verified_range},
 };
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceFamily};
@@ -54,7 +54,7 @@ where
     D::Source: ActivityFocusSource,
 {
     /// Distinguish an unsupported selection from a malformed activity population.
-    pub fn activity_original(&self) -> Result<VerifiedOriginal<'_, D>> {
+    pub fn activity_original(&self) -> Result<OriginalProjection<'_, D::Row>> {
         if !self.families().contains(&EvidenceFamily::ActivityObservations)
             || self.source().activity_snapshot().is_none()
         {
@@ -75,7 +75,7 @@ pub struct RecordedActivity<'a, Source, Point> {
 
 impl<'a, Source: ActivityFocusSource, Point> RecordedActivity<'a, Source, Point> {
     pub fn bind<D>(
-        original: &'a dyn OriginalProjection<ExportProjection<D::Row>>,
+        original: &'a OriginalProjection<'a, D::Row>,
         observe: impl Fn(&'a D::Row) -> Option<&'a Point>,
     ) -> Result<Self>
     where

@@ -64,7 +64,7 @@ pub(super) fn set_native_clock(source: &mut CollectionDescription, at: &str) {
         (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339();
 }
 fn source(
-    primary: &dyn OriginalProjection<NativeProjection>,
+    primary: &NativeProjection<'_>,
     dataset: SnapshotDataset,
     name: &str,
     at: &str,
@@ -101,7 +101,7 @@ fn native_table() -> MssqlTableSnapshot {
     *table
 }
 pub(super) fn table_rows(
-    primary: &dyn OriginalProjection<NativeProjection>,
+    primary: &NativeProjection<'_>,
     at: &str,
     partial: bool,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
@@ -118,17 +118,12 @@ pub(super) fn table_rows(
         records,
     )
 }
-pub(super) async fn table(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    at: &str,
-    sequence: u64,
-    partial: bool,
-) -> EvidenceCapture {
+pub(super) async fn table(primary: &NativeProjection<'_>, at: &str, sequence: u64, partial: bool) -> EvidenceCapture {
     let (source, rows) = table_rows(primary, at, partial);
     capture(source, rows, sequence, at, EvidenceFamily::OperationalSamples).await
 }
 pub(super) async fn index(
-    primary: &dyn OriginalProjection<NativeProjection>,
+    primary: &NativeProjection<'_>,
     at: &str,
     sequence: u64,
     other_literal: bool,
@@ -172,10 +167,7 @@ pub(super) async fn index(
         source(primary, SnapshotDataset::Indexes, culprit_model::coverage::sources::INDEXES, at, rows.len(), false);
     capture(source, rows, sequence, at, EvidenceFamily::OperationalSamples).await
 }
-pub(super) fn column_rows(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    at: &str,
-) -> (CollectionDescription, Vec<TelemetryRecord>) {
+pub(super) fn column_rows(primary: &NativeProjection<'_>, at: &str) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let table = native_table();
     let column = MssqlColumnDefinition {
         table: table.identity,
@@ -210,19 +202,11 @@ pub(super) fn column_rows(
         source(primary, SnapshotDataset::Columns, culprit_model::coverage::sources::COLUMNS, at, rows.len(), false);
     (source, rows)
 }
-pub(super) async fn columns(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    at: &str,
-    sequence: u64,
-) -> EvidenceCapture {
+pub(super) async fn columns(primary: &NativeProjection<'_>, at: &str, sequence: u64) -> EvidenceCapture {
     let (source, rows) = column_rows(primary, at);
     capture(source, rows, sequence, at, EvidenceFamily::ObjectDefinitions).await
 }
-pub(super) async fn statistics(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    at: &str,
-    sequence: u64,
-) -> EvidenceCapture {
+pub(super) async fn statistics(primary: &NativeProjection<'_>, at: &str, sequence: u64) -> EvidenceCapture {
     let table = native_table();
     let statistic = MssqlStatisticsSnapshot {
         table: table.identity,
@@ -262,7 +246,7 @@ pub(super) async fn statistics(
     capture(source, rows, sequence, &collected_at, EvidenceFamily::OperationalSamples).await
 }
 pub(super) fn settings_rows(
-    primary: &dyn OriginalProjection<NativeProjection>,
+    primary: &NativeProjection<'_>,
     at: &str,
     value: Option<&str>,
     partial: bool,
@@ -290,7 +274,7 @@ pub(super) fn settings_rows(
     )
 }
 pub(super) async fn settings(
-    primary: &dyn OriginalProjection<NativeProjection>,
+    primary: &NativeProjection<'_>,
     at: &str,
     sequence: u64,
     value: Option<&str>,

@@ -7,11 +7,11 @@ use crate::capture_fixtures::{
     assert_operational_capture,
     performance_counters::database::{DatabasePerformanceCounterCase, database_performance_counter_evidence},
 };
-use culprit_core::evidence::{CommittedRange, EvidenceCapture, VerifiedOriginal};
+use culprit_core::evidence::{CommittedRange, EvidenceCapture, NativeProjection};
 use culprit_core::telemetry::NativeDataset;
 use culprit_evidence::{
     analytical::evidence::EvidenceFamily,
-    original_projection::{OriginalProjection, admit_records_in, validate_native_records},
+    original_projection::{admit_records_in, validate_native_records},
 };
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_mssql::suspect_pages::CAPTURE_SOURCE as SUSPECT_PAGES_CAPTURE;
@@ -26,7 +26,7 @@ pub fn verify_readback<'a>(
     case: SuspectPageHistoryCase,
     capture: &'a EvidenceCapture,
     range: &CommittedRange,
-) -> VerifiedOriginal<'a> {
+) -> NativeProjection<'a> {
     let (source, rows) = suspect_page_history_evidence(case);
     assert_suspect_page_history_capture(capture, &source, &rows);
     let manifest = range.manifest();

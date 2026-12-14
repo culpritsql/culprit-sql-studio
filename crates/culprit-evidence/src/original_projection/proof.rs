@@ -1,10 +1,10 @@
 //! Typed original membership, owner traversal and borrowed interpretation.
 use super::CaptureDomain;
 use culprit_model::{
-    CaptureIdentity, EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkError, Result, Roster,
-    error_detail::DeliveryProblem, locate_error,
+    EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkError, Result, Roster, error_detail::DeliveryProblem,
+    locate_error,
 };
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, ReferenceCoverage, TelemetryStream};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, ExportedRecord, RetainedRecord};
 
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, owner = Self::admission_owner)]
@@ -98,6 +98,7 @@ where
     Ok(())
 }
 
+#[derive(Clone)]
 pub struct OriginalProjectionRecord<'a, Row> {
     row: &'a Row,
     original_ordinal: u32,
@@ -118,69 +119,28 @@ impl<'a, Row> OriginalProjectionRecord<'a, Row> {
         &self.payload_sha256
     }
 }
-impl<Row> OriginalProjectionRecord<'_, culprit_protocol::ExportedRecord<Row>> {
+impl<Row> OriginalProjectionRecord<'_, ExportedRecord<Row>> {
     pub fn batch_id(&self) -> &str {
         &self.row.batch_id
     }
 }
 
-/// Native interpretation for a borrowed projection. The authenticated reference stays portable.
-pub trait OriginalProjectionTypes {
-    type Source;
-    type Row;
-
-    fn reference(
-        source: &Self::Source,
+impl<Row: RetainedRecord> OriginalProjectionRecord<'_, ExportedRecord<Row>> {
+    /// Issue a receipt for this exact row at its native stream ordinal, independent of delivery order.
+    pub(super) fn reference(
+        &self,
+        source: &Row::Source,
         original: &DiagnosticCaptureRef,
-        row: &OriginalProjectionRecord<'_, Self::Row>,
-    ) -> Result<DiagnosticEvidenceRef>;
-}
-
-/// The source owner qualifies references to an exported row.
-pub struct ExportProjection<Row>(std::marker::PhantomData<fn() -> Row>);
-
-impl<Row: culprit_protocol::RetainedRecord> OriginalProjectionTypes for ExportProjection<Row> {
-    type Source = <Row as culprit_protocol::CaptureExport>::Source;
-    type Row = culprit_protocol::ExportedRecord<Row>;
-
-    fn reference(
-        source: &Self::Source,
-        original: &DiagnosticCaptureRef,
-        row: &OriginalProjectionRecord<'_, Self::Row>,
     ) -> Result<DiagnosticEvidenceRef> {
         let reference =
-            DiagnosticEvidenceRef::from_export(source, &original.manifest_sha256, row.row(), row.row_ordinal())?;
-        if reference.capture_ref() != *original || reference.payload_sha256 != row.native_payload_sha256() {
+            DiagnosticEvidenceRef::from_export(source, &original.manifest_sha256, self.row(), self.row_ordinal())?;
+        if reference.capture_ref() != *original || reference.payload_sha256 != self.native_payload_sha256() {
             return Err(locate_error!(invalid()));
         }
         Ok(reference)
     }
 }
 
-/// Borrowed pure-analysis input. Only the existing custody carriers establish original-read authority.
-pub trait OriginalProjection<D: OriginalProjectionTypes> {
-    fn source(&self) -> &D::Source;
-    fn original(&self) -> &DiagnosticCaptureRef;
-    fn records(&self) -> &[OriginalProjectionRecord<'_, D::Row>];
-    fn reference_coverage(&self) -> &ReferenceCoverage;
-    fn captured_rows(&self, stream: TelemetryStream) -> Option<u32>;
-    fn selected_streams(&self) -> Box<dyn Iterator<Item = TelemetryStream> + '_>;
-    fn collected_from(&self) -> &str;
-    fn collected_until(&self) -> &str;
-    fn gaps(&self) -> &[EvidenceGap];
-    fn capture(&self) -> &CaptureIdentity {
-        &self.original().capture
-    }
-    fn capture_manifest_sha256(&self) -> &str {
-        &self.original().manifest_sha256
-    }
-    fn is_read_complete(&self) -> bool {
-        self.gaps().is_empty()
-    }
-    fn reference(&self, position: usize) -> Result<DiagnosticEvidenceRef> {
-        super::references::reference_at(self, position)
-    }
-}
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

@@ -265,7 +265,7 @@ impl crate::retained_synthesis::collected_evidence::native_operations::Operation
 
     fn representative(
         &self,
-        _original: &dyn culprit_evidence::original_projection::OriginalProjection<crate::evidence::NativeProjection>,
+        _original: &crate::evidence::NativeProjection<'_>,
         _finding: &crate::Finding,
     ) -> Result<Option<culprit_protocol::derived_diagnosis::DerivedQuery>> {
         Ok(None)

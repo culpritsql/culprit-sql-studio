@@ -1,21 +1,19 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, and Cleanup captures.
 use crate::evidence::NativeProjection;
+use crate::telemetry::TelemetryRecord;
 use culprit_model::resources::OpenTransaction;
 mod mssql;
 use super::{Finding, FindingContext, Result};
 use crate::retained_synthesis::collected_evidence::catalogs::CatalogContext;
-use culprit_evidence::original_projection::{
-    OriginalProjection,
-    finding::{FindingEvidence, OperationalEvidence},
-};
+use culprit_evidence::original_projection::finding::{FindingEvidence, OperationalEvidence};
 use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::DerivedFindingScope};
 
-pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {
+pub(super) fn supports(original: &NativeProjection<'_>) -> bool {
     crate::retained_synthesis::collected_evidence::supports_operational(original)
 }
 
 pub(super) fn findings(
-    selection: &super::SelectedOriginals<'_, NativeProjection>,
+    selection: &super::SelectedOriginals<'_, TelemetryRecord>,
     catalogs: &CatalogContext,
     meaning: Option<&dyn crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection>,
     context: &mut FindingContext<'_>,
@@ -46,7 +44,7 @@ pub(super) fn findings(
 }
 
 fn references(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     finding: &Finding,
     native: Option<&dyn crate::retained_synthesis::collected_evidence::native_operations::OperationalProjection>,
     holder: Option<&OpenTransaction>,

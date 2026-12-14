@@ -4,8 +4,8 @@ use std::sync::atomic::Ordering;
 
 use super::*;
 use crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
+use culprit_core::evidence::NativeProjection;
 use culprit_evidence::original_projection::state::CapturedRows;
-use culprit_evidence::original_projection::{OriginalProjection, VerifiedOriginal};
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 pub async fn original_retained_history_counts_and_unavailable_states_survive_the_physical_codec<
     H: StoreEvidenceHarness,
@@ -20,7 +20,7 @@ pub async fn original_retained_history_counts_and_unavailable_states_survive_the
 
 /// A composition-root test can attach the declared read's meaning after this physical custody proof.
 pub async fn for_each_verified_suspect_page_history<H: StoreEvidenceHarness>(
-    mut verify: impl FnMut(SuspectPageHistoryCase, &VerifiedOriginal<'_, culprit_core::telemetry::NativeRange>),
+    mut verify: impl FnMut(SuspectPageHistoryCase, &NativeProjection<'_>),
 ) {
     for case in SuspectPageHistoryCase::ALL {
         let (source, rows) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);

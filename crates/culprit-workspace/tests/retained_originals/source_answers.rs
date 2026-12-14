@@ -5,7 +5,6 @@ use culprit_core::telemetry::{
     PostgresAnswer, SnapshotCaptureHeader, SourceObservation, SourceReadAnswer, SourceReadFocus,
     SourceReadPrerequisite, SourceReadStageState, TelemetryRecord,
 };
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
@@ -182,7 +181,7 @@ async fn retained_metadata_lock_answer_uses_the_admitted_presenter() {
         .unwrap();
     assert!(matches!(answer, SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(_))));
     let episode = answered(&fixture.episode, &focus, answer);
-    let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&original, &result];
+    let originals: [&NativeProjection<'_>; 2] = [&original, &result];
     let explanations = IncidentExplanations::new(&originals);
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     let output = explanations.for_episode_in(&episode, &roster).unwrap();
@@ -253,7 +252,7 @@ async fn a_retained_answer_without_its_original_does_not_supply_native_wording()
     assert!(explained.mechanism.is_none());
     assert!(explained.context_evidence.is_empty());
 
-    let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
+    let originals: [&NativeProjection<'_>; 1] = [&original];
     let explanations = IncidentExplanations::new(&originals);
     let saved = explanations.for_episode_in(&episode, &culprit_portable_roster::builtin_roster()).unwrap();
     let admitted = explanations

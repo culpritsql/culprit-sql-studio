@@ -3,7 +3,6 @@ use super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDat
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use crate::{collected_resource_analysis::CollectedJobsAnalysis, facts::EngineFact};
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::locate_error;
 pub fn jobs_in(capture: &EvidenceCapture, roster: &culprit_model::Roster) -> Result<CollectedJobsAnalysis> {
     CapturedState::sources(capture, SnapshotDataset::Jobs)?;
@@ -29,7 +28,7 @@ pub fn jobs_in(capture: &EvidenceCapture, roster: &culprit_model::Roster) -> Res
     })
 }
 /// Recover a typed read from its authenticated original for structural validation.
-pub fn from_original(original: &dyn OriginalProjection<NativeProjection>) -> Result<EngineFact> {
+pub fn from_original(original: &NativeProjection<'_>) -> Result<EngineFact> {
     if original.source().observation.snapshot().is_none_or(|snapshot| snapshot.dataset != SnapshotDataset::Jobs) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }

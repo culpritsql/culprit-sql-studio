@@ -4,7 +4,7 @@ mod roster;
 pub use roster::{CounterRoster, SelectedDefinitions, StatementRecord};
 
 use super::{
-    ExportProjection, OriginalProjection,
+    OriginalProjection,
     catalog::{CatalogSource, ReadOwner},
     state::SnapshotEnvelope,
 };
@@ -18,7 +18,7 @@ enum Companion {
     PrecedingCounters,
 }
 
-type Original<'a, Row> = &'a dyn OriginalProjection<ExportProjection<Row>>;
+type Original<'a, Row> = &'a OriginalProjection<'a, Row>;
 
 impl Companion {
     /// The caller orders originals with the primary capture first. A second interval can

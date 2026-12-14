@@ -1,7 +1,7 @@
 //! A settings change needs two complete native observations. Clock order alone
 //! cannot establish a common source, physical owner, or configuration roster.
 use super::{
-    ExportProjection, OriginalProjection, OriginalProjectionTypes,
+    OriginalProjection,
     catalog::CatalogScope,
     invalid,
     state::{SnapshotEnvelope, SnapshotRow},
@@ -23,8 +23,8 @@ use std::collections::BTreeMap;
 pub mod projection;
 pub mod recorded;
 
-struct Candidate<'a, D: OriginalProjectionTypes> {
-    original: &'a dyn OriginalProjection<D>,
+struct Candidate<'a, D: RetainedRecord> {
+    original: &'a OriginalProjection<'a, D>,
     input: usize,
     until: DateTime<FixedOffset>,
     key: (&'a str, &'a SourcePartition),
@@ -32,14 +32,14 @@ struct Candidate<'a, D: OriginalProjectionTypes> {
     observed_until: &'a str,
 }
 
-pub struct Selection<'a, D: OriginalProjectionTypes> {
+pub struct Selection<'a, D: RetainedRecord> {
     pair: Option<SettingsPair<'a, D>>,
     issues: Vec<Issue>,
 }
 
-struct SettingsPair<'a, D: OriginalProjectionTypes> {
-    previous: &'a dyn OriginalProjection<D>,
-    current: &'a dyn OriginalProjection<D>,
+struct SettingsPair<'a, D: RetainedRecord> {
+    previous: &'a OriginalProjection<'a, D>,
+    current: &'a OriginalProjection<'a, D>,
     previous_input: u16,
     current_input: u16,
     observed_after: String,
@@ -48,13 +48,13 @@ struct SettingsPair<'a, D: OriginalProjectionTypes> {
 
 /// Settings share the authenticated catalog candidates and their qualified native owners.
 /// The comparison still ends at the primary start, including for a standalone catalog.
-pub(super) struct Candidates<'a, D: OriginalProjectionTypes> {
+pub(super) struct Candidates<'a, D: RetainedRecord> {
     cutoff: CatalogCutoff,
     records: Vec<Candidate<'a, D>>,
     selected: Selection<'a, D>,
 }
 
-impl<'a, D: OriginalProjectionTypes> Candidates<'a, D> {
+impl<'a, D: RetainedRecord> Candidates<'a, D> {
     pub(super) fn new(start: &str) -> Result<Self> {
         Ok(Self {
             cutoff: CatalogCutoff::at(start)?,
@@ -66,7 +66,7 @@ impl<'a, D: OriginalProjectionTypes> Candidates<'a, D> {
     pub(super) fn consider<Dataset>(
         &mut self,
         input: usize,
-        original: &'a dyn OriginalProjection<D>,
+        original: &'a OriginalProjection<'a, D>,
         header: &'a StateSnapshotDescription<Dataset>,
         scope: Option<CatalogScope<'a>>,
     ) -> Result<()> {
@@ -118,7 +118,7 @@ impl<'a, D: OriginalProjectionTypes> Candidates<'a, D> {
     }
 }
 
-impl<'a, D: OriginalProjectionTypes> Selection<'a, D> {
+impl<'a, D: RetainedRecord> Selection<'a, D> {
     fn issue(&mut self, issue: Issue) {
         if !self.issues.contains(&issue) {
             self.issues.push(issue);
@@ -126,12 +126,12 @@ impl<'a, D: OriginalProjectionTypes> Selection<'a, D> {
     }
 }
 
-impl<'a, Row: RetainedRecord> Selection<'a, ExportProjection<Row>>
+impl<'a, Row: RetainedRecord> Selection<'a, Row>
 where
     Row::Source: SettingSource,
     SettingObservation: SnapshotRow<Row>,
 {
-    pub fn compare(mut self, owner: &culprit_model::EngineId) -> ComparisonPlan<'a, ExportProjection<Row>> {
+    pub fn compare(mut self, owner: &culprit_model::EngineId) -> ComparisonPlan<'a, Row> {
         let comparison = self.pair.take().and_then(|pair| match pair.compare(owner) {
             Ok(valid) => Some(valid),
             Err(issue) => {
@@ -187,15 +187,12 @@ impl Configurations {
     }
 }
 
-impl<'a, Row: RetainedRecord> SettingsPair<'a, ExportProjection<Row>>
+impl<'a, Row: RetainedRecord> SettingsPair<'a, Row>
 where
     Row::Source: SettingSource,
     SettingObservation: SnapshotRow<Row>,
 {
-    fn compare(
-        self,
-        owner: &culprit_model::EngineId,
-    ) -> std::result::Result<Comparison<'a, ExportProjection<Row>>, Issue> {
+    fn compare(self, owner: &culprit_model::EngineId) -> std::result::Result<Comparison<'a, Row>, Issue> {
         let previous = self.previous.source().target().database().ok_or(Issue::UnqualifiedCatalogScope)?;
         let current = self.current.source().target().database().ok_or(Issue::UnqualifiedCatalogScope)?;
         if previous.engine != *owner || !previous.comparison(current).allows_comparison() {
@@ -210,18 +207,18 @@ where
     }
 }
 
-pub struct ComparisonPlan<'a, D: OriginalProjectionTypes> {
+pub struct ComparisonPlan<'a, D: RetainedRecord> {
     pub comparison: Option<Comparison<'a, D>>,
     pub issues: Vec<Issue>,
 }
 
-pub struct Comparison<'a, D: OriginalProjectionTypes> {
+pub struct Comparison<'a, D: RetainedRecord> {
     pair: SettingsPair<'a, D>,
     before: Configurations,
     after: Configurations,
 }
 
-impl<'a, D: OriginalProjectionTypes> Comparison<'a, D> {
+impl<'a, D: RetainedRecord> Comparison<'a, D> {
     pub fn evaluation(&self) -> DerivedChangeEvaluation {
         DerivedChangeEvaluation::Settings {
             previous_input: self.pair.previous_input,

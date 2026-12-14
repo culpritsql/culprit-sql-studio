@@ -309,7 +309,7 @@ async fn evaluate_arm(
         .unwrap();
     let rev = history(episode, seq + 1).await;
     let rev_orig = rev.verified_original().unwrap();
-    let borrowed: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&rev_orig, &orig, &before_orig, &after_orig];
+    let borrowed: Vec<&NativeProjection<'_>> = vec![&rev_orig, &orig, &before_orig, &after_orig];
     let inputs = super::super::commit_pipeline::inputs(&borrowed[1..], orig.original()).unwrap();
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let owner = roster.require(&orig.source().target.engine()).unwrap();

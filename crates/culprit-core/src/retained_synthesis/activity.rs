@@ -2,12 +2,12 @@
 use crate::BlockingReport;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, CollectionDescription, TelemetryRecord};
-use culprit_evidence::original_projection::{OriginalProjection, activity::RecordedActivity};
+use culprit_evidence::original_projection::activity::RecordedActivity;
 use culprit_model::{Result, Roster};
 
 pub(super) type Activity<'a> = RecordedActivity<'a, CollectionDescription, ActivityObservation>;
 
-pub(super) fn recorded(original: &dyn OriginalProjection<NativeProjection>) -> Result<Activity<'_>> {
+pub(super) fn recorded<'a>(original: &'a NativeProjection<'a>) -> Result<Activity<'a>> {
     Activity::bind::<NativeRange>(original, TelemetryRecord::activity_observation)
 }
 

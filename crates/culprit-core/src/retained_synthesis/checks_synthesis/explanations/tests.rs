@@ -1,6 +1,4 @@
-use super::{
-    DiagnosticEpisode, DiagnosticSignal, IncidentExplanations, NativeProjection, OriginalProjection, TelemetryRecord,
-};
+use super::{DiagnosticEpisode, DiagnosticSignal, IncidentExplanations, NativeProjection, TelemetryRecord};
 use crate::telemetry::{SessionNativeContext, SourceObservation};
 use crate::test_support::captures::{self, ReadOnlyFixture};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -8,7 +6,7 @@ use culprit_model::NativeActivityIdentity;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_protocol::{ActivityCondition, collector_fleet::ActivityPolicy};
 
-fn opening(first: &dyn OriginalProjection<NativeProjection>) -> DiagnosticEpisode {
+fn opening(first: &NativeProjection<'_>) -> DiagnosticEpisode {
     let TelemetryRecord::Activity(actor) = &first.records()[0].row().record else { panic!("expected activity") };
     DiagnosticEpisode::start(
         first.source().diagnostic_scope().unwrap(),
@@ -43,8 +41,8 @@ async fn scheduled_activity(sequence: u64, empty: bool) -> crate::evidence::Evid
 }
 
 fn assert_substitution_refused(
-    first: &dyn OriginalProjection<NativeProjection>,
-    later: &dyn OriginalProjection<NativeProjection>,
+    first: &NativeProjection<'_>,
+    later: &NativeProjection<'_>,
     original: &DiagnosticEpisode,
     changed: &DiagnosticEpisode,
 ) {
@@ -125,7 +123,7 @@ async fn a_complete_recovery_roster_cannot_still_contain_the_original_request() 
     episode.recovery = Some(DiagnosticRecoveryProof::CompleteScope { capture: later.original().clone() });
     assert!(episode.is_valid());
 
-    let inputs: [&dyn OriginalProjection<NativeProjection>; 2] = [&first, &later];
+    let inputs: [&NativeProjection<'_>; 2] = [&first, &later];
     let explanations = IncidentExplanations::new(&inputs);
     let roster = culprit_portable_roster::builtin_roster();
     assert!(explanations.for_episode_in(&episode, &roster).is_err());
@@ -148,7 +146,7 @@ async fn a_matching_manifest_cannot_upgrade_a_partial_activity_frame_to_complete
 
     let roster = culprit_portable_roster::builtin_roster();
     IncidentExplanations::new(&[&first]).for_episode_in(&episode, &roster).unwrap();
-    let inputs: [&dyn OriginalProjection<NativeProjection>; 2] = [&first, &partial];
+    let inputs: [&NativeProjection<'_>; 2] = [&first, &partial];
     let explanations = IncidentExplanations::new(&inputs);
     assert!(explanations.for_episode_in(&episode, &roster).is_err());
     assert!(explanations.explanation_started.get().is_none());
@@ -188,7 +186,7 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
 
     let full = culprit_portable_roster::builtin_roster();
     let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
-    let only_valid: [&dyn OriginalProjection<NativeProjection>; 1] = [&first];
+    let only_valid: [&NativeProjection<'_>; 1] = [&first];
     let admitted = IncidentExplanations::new(&only_valid);
     admitted.for_episode_in(&episode, &full).unwrap();
     assert!(admitted.explanation_started.get().is_some());
@@ -199,8 +197,7 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
     assert!(excluded.explanation_started.get().is_none());
 
     for order in [[&first, &later], [&later, &first]] {
-        let originals: [&dyn OriginalProjection<NativeProjection>; 2] =
-            order.map(|original| original as &dyn OriginalProjection<NativeProjection>);
+        let originals: [&NativeProjection<'_>; 2] = order.map(|original| original);
         for roster in [&full, &excluding] {
             let explanations = IncidentExplanations::new(&originals);
             let error = explanations.for_episode_in(&episode, roster).err().expect("invalid typed session owner");

@@ -236,7 +236,6 @@ async fn native_generation_and_unknown_population_never_create_a_cross_section_c
 async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopening_originals() {
     use culprit_core::evidence::NativeProjection;
     use culprit_core::retained_synthesis::collected_evidence::window::analyze_originals;
-    use culprit_evidence::original_projection::OriginalProjection;
     use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
     use culprit_protocol::MAX_COLLECTED_WINDOW_INPUTS;
     use std::cell::Cell;
@@ -244,7 +243,7 @@ async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopen
     let owner = capture.source().target.engine();
     let roster = culprit_portable_roster::builtin_subset(&[owner]).unwrap();
     let original = capture.verified_original().unwrap();
-    let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
+    let originals: [&NativeProjection<'_>; 1] = [&original];
     let calls = Cell::new(0);
     let error =
         analyze_originals(&originals, &window(6, 7), &culprit_core::analysis::Pipeline::builtin(), &roster, &|| {

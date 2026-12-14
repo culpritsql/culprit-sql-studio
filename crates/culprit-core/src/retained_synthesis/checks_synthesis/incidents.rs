@@ -9,7 +9,7 @@ use culprit_protocol::{
     DiagnosticEvidenceRef, IncidentDatabaseSelector, TelemetryRange, derived_diagnosis::DerivedDiagnosisDescription,
 };
 
-use culprit_evidence::original_projection::{OriginalProjection, references::ReferencedRows};
+use culprit_evidence::original_projection::references::ReferencedRows;
 use culprit_model::locate_error;
 
 pub(super) struct Batch<'a> {
@@ -20,7 +20,7 @@ pub(super) struct Batch<'a> {
 impl<'a> Batch<'a> {
     pub(super) fn prepare(
         revisions: ReferencedRows<'a, DiagnosticRevision>,
-        originals: &'a [&'a dyn OriginalProjection<NativeProjection>],
+        originals: &'a [&'a NativeProjection<'a>],
     ) -> Result<Self> {
         let explanations = explanations::IncidentExplanations::new(originals);
         validate_contributing_originals(&revisions, &explanations)?;

@@ -8,11 +8,7 @@ use super::super::{
 use super::{BoundDefinitions, Plan, RuntimeRow, measurements::Measurements};
 use crate::{
     analytical::evidence::EvidenceDomain,
-    original_projection::{
-        ExportProjection, OriginalProjection,
-        finding::FindingEvidence,
-        references::{reference_at, verified_range},
-    },
+    original_projection::{OriginalProjection, finding::FindingEvidence, references::verified_range},
 };
 use culprit_model::{
     Error, Result,
@@ -65,7 +61,7 @@ pub(in super::super) enum DefinitionBody<'a> {
     Plan(&'a PlanDefinition),
 }
 
-pub type HistoryOriginal<'a, D> = &'a dyn OriginalProjection<ExportProjection<<D as EvidenceDomain>::Row>>;
+pub type HistoryOriginal<'a, D> = &'a OriginalProjection<'a, <D as EvidenceDomain>::Row>;
 
 /// Retain the exact source whose interval and row positions were qualified before
 /// revision selection. Non-history originals can still supply catalog context.
@@ -194,7 +190,7 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
         };
         let references = &runtime.key.references;
         let Some(query) = references.query_identity() else { return Ok(None) };
-        let mut evidence = vec![reference_at(self.original(), position)?];
+        let mut evidence = vec![self.original().reference(position)?];
         let sql = match self.link(references)? {
             Some(definition) => {
                 evidence.push(definition.reference);
@@ -235,7 +231,7 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
                 [input] => self.link(&input.references),
                 _ => Ok(None),
             },
-            positions.into_iter().map(|position| reference_at(self.original(), position)),
+            positions.into_iter().map(|position| self.original().reference(position)),
         )
     }
 
@@ -244,7 +240,7 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
         let &(position, _) = self.queries.get(query.id.as_str()).ok_or_else(|| locate_error!(invalid()))?;
         Ok(Some(DerivedQuery {
             identity: query.identity.clone(),
-            reference: reference_at(self.original(), position)?,
+            reference: self.original().reference(position)?,
             sql: query.sql.clone(),
         }))
     }

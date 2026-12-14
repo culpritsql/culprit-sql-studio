@@ -1,6 +1,6 @@
 //! A pair of complete originals grants one exact observation window. Gauge identity includes the
 //! engine's native qualifiers, and only the owner may describe an unnamed subject.
-use super::{ChangeRows, ExportProjection, NativeJobIdentity, OriginalProjection, RetainedRecord, invalid};
+use super::{ChangeRows, NativeJobIdentity, OriginalProjection, RetainedRecord, invalid};
 use crate::original_projection::SelectedOriginals;
 use culprit_model::{
     LocalizedText, Result,
@@ -17,7 +17,7 @@ use culprit_protocol::{
     },
 };
 
-type Original<'a, Row> = &'a dyn OriginalProjection<ExportProjection<Row>>;
+type Original<'a, Row> = &'a OriginalProjection<'a, Row>;
 
 pub(super) struct ReplicationComparison<'a, Row: RetainedRecord> {
     before: Original<'a, Row>,
@@ -31,7 +31,7 @@ impl<'a, Row: RetainedRecord> ReplicationComparison<'a, Row>
 where
     Row::Source: ReplicationSource<Record = Row>,
 {
-    pub(super) fn select(selection: &SelectedOriginals<'a, ExportProjection<Row>>) -> Result<Option<Self>> {
+    pub(super) fn select(selection: &SelectedOriginals<'a, Row>) -> Result<Option<Self>> {
         let after = selection.primary();
         let originals = selection.all();
         let history = replication_history(

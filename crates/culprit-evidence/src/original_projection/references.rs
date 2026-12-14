@@ -1,8 +1,5 @@
 //! Receipt validation binds an exact historical position to its authenticated capture.
-use super::{
-    CaptureDomain, ExportCapture, ExportProjection, OriginalProjection, OriginalProjectionRecord,
-    OriginalProjectionTypes, invalid,
-};
+use super::{CaptureDomain, ExportCapture, OriginalProjection, OriginalProjectionRecord, invalid};
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, VerifiedEvidenceRecord};
 use culprit_model::{
     CaptureIdentity, Result, error_detail::DeliveryProblem, locate_error, time::ObservationBounds, valid_digest,
@@ -30,7 +27,7 @@ pub fn validate_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Resu
 /// Validate all selected streams, positions and digests before borrowing any retained payload.
 /// This works identically on warehouse and local proofs, including non-head catalog inputs.
 pub fn verified_range<D: EvidenceDomain>(
-    original: &dyn OriginalProjection<ExportProjection<D::Row>>,
+    original: &OriginalProjection<'_, D::Row>,
 ) -> Result<culprit_protocol::CapturedRange> {
     let source = original.source();
     let range = D::captured_range(source)?;
@@ -95,7 +92,7 @@ pub fn selected_record<'a, D: EvidenceDomain>(
     Ok(Some(record))
 }
 
-type Original<'a, Row> = &'a dyn OriginalProjection<ExportProjection<Row>>;
+type Original<'a, Row> = &'a OriginalProjection<'a, Row>;
 type ResolvedPosition<'a, Row> = (Original<'a, Row>, usize);
 
 /// A replay selects immutable originals in caller order. Only streams used by a receipt
@@ -255,7 +252,7 @@ impl<'a, Row: RetainedRecord + 'a> IndexedCapture<'a, Row> {
         let matches = positions.lookup(reference)?.into_iter();
         let count = original.captured_rows(reference.stream);
         let Some(position) = unique_position(reference, count, original.gaps(), matches)? else { return Ok(None) };
-        let actual = reference_at(original, position).map_err(|_| locate_error!(invalid()))?;
+        let actual = original.reference(position).map_err(|_| locate_error!(invalid()))?;
         if &actual != reference {
             return Err(locate_error!(invalid()));
         }
@@ -292,29 +289,19 @@ fn unique_position<T>(
 }
 
 /// An unrequested family has no measurement. A gap in another family leaves this one intact.
-pub(crate) fn stream_complete<D: OriginalProjectionTypes>(
-    original: &dyn OriginalProjection<D>,
+pub(crate) fn stream_complete<D: RetainedRecord>(
+    original: &OriginalProjection<'_, D>,
     stream: TelemetryStream,
 ) -> bool {
     original.selected_streams().any(|selected| selected == stream)
         && !original.gaps().iter().any(|gap| gap.stream.is_none_or(|missing| missing == stream))
 }
 
-/// Issue the canonical receipt from the original row, preserving its stream ordinal
-/// even if a custom projection supplies a different convenience lookup.
-pub fn reference_at<D: OriginalProjectionTypes>(
-    original: &(impl OriginalProjection<D> + ?Sized),
-    position: usize,
-) -> Result<DiagnosticEvidenceRef> {
-    let row = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
-    D::reference(original.source(), original.original(), row)
-}
-
 /// Replay the original positions and payloads under their authenticated source.
 /// A physically valid fragment can lack a diagnostic record ID, so use the row
 /// receipt directly instead of requiring a resolved diagnostic reference.
 pub fn validate_projection<Row: RetainedRecord>(
-    original: &dyn OriginalProjection<ExportProjection<Row>>,
+    original: &OriginalProjection<'_, Row>,
     scope_id: &str,
     streams: &[TelemetryStream],
 ) -> Result<()> {
@@ -355,10 +342,10 @@ pub(super) type SelectedRows<'a, Row> = Vec<(usize, &'a OriginalProjectionRecord
 
 /// Order one selected stream by the original zero-based ordinal. A gap can withhold positions,
 /// but cannot renumber them, supply another capture's row, or turn a missing stream into an empty one.
-pub(crate) fn ordered_stream<Row: RetainedRecord>(
-    original: &dyn OriginalProjection<ExportProjection<Row>>,
+pub(crate) fn ordered_stream<'a, Row: RetainedRecord>(
+    original: &'a OriginalProjection<'a, Row>,
     stream: TelemetryStream,
-) -> Result<SelectedRows<'_, Row>> {
+) -> Result<SelectedRows<'a, Row>> {
     if !original.selected_streams().any(|selected| selected == stream) {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
@@ -391,7 +378,7 @@ impl<'a, Row> AnswerRows<'a, Row> {
 /// Authenticate each selected stream before applying the same native row
 /// selection used by the local journal. Missing streams provide no evidence.
 pub fn answer_rows<'a, D, P>(
-    original: &'a dyn OriginalProjection<ExportProjection<D::Row>>,
+    original: &'a OriginalProjection<'a, D::Row>,
     focus: &P::Focus,
 ) -> Result<Option<AnswerRows<'a, D::Row>>>
 where
@@ -412,7 +399,7 @@ where
         for (_, row) in ordered_stream(original, stream)? {
             examined += 1;
             if P::retains_record(focus, &row.row().record) {
-                let receipt = ExportProjection::<D::Row>::reference(original.source(), original.original(), row)?;
+                let receipt = row.reference(original.source(), original.original())?;
                 rows.push((receipt, row.row()));
             }
         }
@@ -459,7 +446,7 @@ impl<'a, T> ReferencedRows<'a, T> {
     }
 
     pub fn bind<Row: RetainedRecord + 'a>(
-        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+        original: &'a OriginalProjection<'a, Row>,
         stream: TelemetryStream,
         declared_rows: u32,
         project: impl Fn(&'a ExportedRecord<Row>) -> Result<&'a T>,
@@ -478,7 +465,7 @@ impl<'a, T> ReferencedRows<'a, T> {
         )?;
         let mut entries = Vec::with_capacity(rows.len());
         for (_, row) in rows {
-            let receipt = ExportProjection::<Row>::reference(original.source(), original.original(), row)?;
+            let receipt = row.reference(original.source(), original.original())?;
             entries.push((project(row.row())?, receipt));
         }
         Self::selected(entries, original.is_read_complete())
@@ -530,10 +517,10 @@ impl<'a, T> ReferencedRows<'a, T> {
     }
 }
 
-fn ordered_positions<Row: RetainedRecord>(
-    original: &dyn OriginalProjection<ExportProjection<Row>>,
+fn ordered_positions<'a, Row: RetainedRecord>(
+    original: &'a OriginalProjection<'a, Row>,
     stream: TelemetryStream,
-) -> Result<SelectedRows<'_, Row>> {
+) -> Result<SelectedRows<'a, Row>> {
     let count = original.captured_rows(stream).ok_or_else(|| locate_error!(invalid()))?;
     let mut selected = original
         .records()

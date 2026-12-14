@@ -8,7 +8,6 @@ use super::{
 use crate::capture_fixtures::current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence};
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer};
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::MeasurementScope;
 use culprit_model::plan::NodeKind;
 use culprit_model::{

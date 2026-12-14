@@ -6,7 +6,6 @@ use culprit_postgres_knowledge::family::activity_point::BackendSample;
 use super::{ChecksSynthesizer, EvidenceCapture, EvidenceFamily, settings_source};
 use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::telemetry::*;
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::Roster;
 use culprit_model::{
     NativeActivityIdentity,
@@ -41,7 +40,7 @@ fn replay_with_both_policies(
         .map(EvidenceCapture::verified_original)
         .collect::<culprit_model::Result<Vec<_>>>()
         .unwrap();
-    let originals = culprit_evidence::original_projection::borrow_originals(&proofs);
+    let originals = proofs.iter().collect::<Vec<_>>();
     let roster = culprit_portable_roster::builtin_subset(&[primary.source().target.engine()]).unwrap();
     let scoped = analyzer(roster).analyze_originals(&originals, recorded_at, &display, vec![]).unwrap();
     assert_eq!(

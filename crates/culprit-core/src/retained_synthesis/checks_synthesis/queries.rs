@@ -2,15 +2,14 @@ use super::{DerivedIncidentQuery, DerivedQueryIdentity, FindingContext, Result, 
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::telemetry::StatementCounterEvidence as _;
 use culprit_evidence::original_projection::{
-    OriginalProjection, analysis::AnalysisBudget, finding::FindingEvidence, references::reference_at,
-    window::history::index::HistoryInput,
+    analysis::AnalysisBudget, finding::FindingEvidence, window::history::index::HistoryInput,
 };
 use culprit_model::locate_error;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
 pub(super) fn findings(
-    selection: &super::SelectedOriginals<'_, NativeProjection>,
+    selection: &super::SelectedOriginals<'_, TelemetryRecord>,
     catalogs: &crate::retained_synthesis::collected_evidence::catalogs::CatalogContext,
     context: &mut FindingContext<'_>,
 ) -> Result<()> {
@@ -48,10 +47,7 @@ pub(super) fn findings(
     Ok(())
 }
 
-pub fn from_record(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-) -> Result<Option<DerivedIncidentQuery>> {
+pub fn from_record(original: &NativeProjection<'_>, position: usize) -> Result<Option<DerivedIncidentQuery>> {
     let record = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
     match &record.row().record {
         TelemetryRecord::Activity(observation) => {
@@ -66,7 +62,7 @@ pub fn from_record(
             identity: Some(DerivedQueryIdentity::StatementCounters(sample.identity.clone())),
             sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
             caller: None,
-            evidence: vec![reference_at(original, position)?],
+            evidence: vec![original.reference(position)?],
         })),
         TelemetryRecord::QueryRuntime(_) => {
             let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
@@ -88,7 +84,6 @@ mod tests {
     async fn a_history_incident_links_its_measurement_and_only_the_definition_that_supplied_its_statement() {
         use super::{DefinitionPayload, PayloadUnavailable, TelemetryRecord, from_record};
         use culprit_evidence::analytical::evidence::EvidenceReadBudget;
-        use culprit_evidence::original_projection::OriginalProjection;
 
         let (source, rows) = captures::orders_history();
         let fixture =

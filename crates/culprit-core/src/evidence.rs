@@ -26,6 +26,5 @@ pub type EvidenceCaptureMetadata = analytical::evidence::EvidenceCaptureMetadata
 pub type SelectedEvidenceRecords = analytical::evidence::SelectedEvidenceRecords<NativeRange>;
 pub type VerifiedEvidenceRecord = analytical::evidence::VerifiedEvidenceRecord<TelemetryRecord>;
 pub type EvidenceDefinitionLink = analytical::evidence::EvidenceDefinitionLink<NativeRange>;
-pub type VerifiedOriginal<'a> = original_projection::VerifiedOriginal<'a, NativeRange>;
-pub type NativeProjection = original_projection::ExportProjection<TelemetryRecord>;
+pub type NativeProjection<'a> = original_projection::OriginalProjection<'a, TelemetryRecord>;
 pub type OriginalProjectionRecord<'a> = original_projection::OriginalProjectionRecord<'a, ExportedRecord>;

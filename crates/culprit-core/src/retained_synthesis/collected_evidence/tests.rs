@@ -1,5 +1,5 @@
 use super::{
-    AnalysisOrigin, AnalysisPolicy, DeliveryProblem, OriginalProjection, Result, RetainedAccess, Roster, SourceState,
+    AnalysisOrigin, AnalysisPolicy, DeliveryProblem, Result, RetainedAccess, Roster, SourceState,
     analyze_catalog_originals_in, analyze_in, analyze_operational_original_in, analyze_original_for_findings,
     analyze_original_with_catalogs_in, catalogs, operational, settings, snapshot, source_id, statement_counters,
 };
@@ -26,7 +26,7 @@ use culprit_mssql::{
 };
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::EvidenceGap;
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, ReferenceCoverage, SourcePartition, TelemetryStream};
+use culprit_protocol::{CollectionTarget, SourcePartition, TelemetryStream};
 use std::sync::Arc;
 
 use crate::test_support::captures::{self, ReadOnlyFixture};
@@ -414,7 +414,7 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
     assert!(!inconsistent_source.partition_is_consistent());
     // The writer cannot seal an inconsistent partition. Exercise the reader's structural gate
     // with an authenticated receipt whose decoded header has been substituted.
-    let inconsistent = BorrowedProjection::header_only(&partial, &inconsistent_source);
+    let inconsistent = NativeProjection { source: &inconsistent_source, ..partial.clone() };
     let pipeline = culprit_core::analysis::Pipeline::builtin();
     let full = culprit_portable_roster::builtin_roster();
     let tables_only = analyze_catalog_originals_in(
@@ -435,7 +435,7 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
     for (roster, matches_saved_catalog) in [(&full, true), (&narrow, false)] {
         let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let primary_only = analyze_catalog_originals_in(&tables, &[&tables], &pipeline, roster, owner).unwrap();
-        let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&tables, &partial];
+        let originals: [&NativeProjection<'_>; 2] = [&tables, &partial];
         let context = catalogs::CatalogContext::from_catalog_primary_in(&tables, &originals, roster).unwrap();
         assert_eq!(context.issues(), [culprit_model::derived_diagnosis::DerivedContextIssue::UnqualifiedCatalogScope]);
         assert_eq!(context.inputs(), [0]);
@@ -449,7 +449,7 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
             assert_eq!(report, expected_report);
         }
 
-        let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&tables, &qualified];
+        let originals: [&NativeProjection<'_>; 2] = [&tables, &qualified];
         let context = catalogs::CatalogContext::from_catalog_primary_in(&tables, &originals, roster).unwrap();
         assert_eq!(context.inputs(), [0, 1]);
         assert!(context.issues().is_empty());
@@ -457,7 +457,7 @@ async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion()
         assert_eq!(analysis.companion_inputs, [1]);
         assert_eq!(analysis.report.snapshot.columns[0].name, "order_id");
 
-        let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&tables, &inconsistent];
+        let originals: [&NativeProjection<'_>; 2] = [&tables, &inconsistent];
         let expected = Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity));
         let error = catalogs::CatalogContext::from_catalog_primary_in(&tables, &originals, roster).err().unwrap();
         assert_eq!(error.detail, expected);
@@ -802,93 +802,6 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
     assert!(calls.iter().all(|scope| scope.as_slice() == [culprit_portable_roster::engine_ids::POSTGRES]), "{calls:?}");
 }
 
-struct BorrowedProjection<'a> {
-    proof: &'a dyn OriginalProjection<NativeProjection>,
-    streams: Option<Vec<(TelemetryStream, u32)>>,
-    source: &'a CollectionDescription,
-    receipt: DiagnosticCaptureRef,
-    rows: Option<Vec<crate::evidence::OriginalProjectionRecord<'a>>>,
-    gaps: Vec<EvidenceGap>,
-}
-
-impl<'a> BorrowedProjection<'a> {
-    fn header_only(proof: &'a dyn OriginalProjection<NativeProjection>, source: &'a CollectionDescription) -> Self {
-        Self {
-            proof,
-            streams: None,
-            source,
-            receipt: proof.original().clone(),
-            rows: None,
-            gaps: proof.gaps().to_vec(),
-        }
-    }
-
-    fn from_proof(proof: &'a dyn OriginalProjection<NativeProjection>) -> Self {
-        let rows = proof
-            .records()
-            .iter()
-            .map(|record| {
-                crate::evidence::OriginalProjectionRecord::new(
-                    record.row(),
-                    record.row_ordinal(),
-                    record.native_payload_sha256().into(),
-                )
-            })
-            .collect();
-        Self { rows: Some(rows), ..Self::header_only(proof, proof.source()) }
-    }
-}
-
-impl OriginalProjection<NativeProjection> for BorrowedProjection<'_> {
-    fn source(&self) -> &CollectionDescription {
-        self.source
-    }
-
-    fn original(&self) -> &DiagnosticCaptureRef {
-        &self.receipt
-    }
-
-    fn records(&self) -> &[crate::evidence::OriginalProjectionRecord<'_>] {
-        self.rows.as_deref().expect("catalog projection read an unrelated activity body")
-    }
-
-    fn reference_coverage(&self) -> &ReferenceCoverage {
-        self.proof.reference_coverage()
-    }
-
-    fn captured_rows(&self, stream: TelemetryStream) -> Option<u32> {
-        match &self.streams {
-            Some(streams) => streams.iter().find(|(selected, _)| *selected == stream).map(|(_, count)| *count),
-            None => self.proof.captured_rows(stream),
-        }
-    }
-
-    fn selected_streams(&self) -> Box<dyn Iterator<Item = TelemetryStream> + '_> {
-        match &self.streams {
-            Some(streams) => Box::new(streams.iter().map(|(stream, _)| *stream)),
-            None => self.proof.selected_streams(),
-        }
-    }
-
-    fn collected_from(&self) -> &str {
-        self.proof.collected_from()
-    }
-
-    fn collected_until(&self) -> &str {
-        self.proof.collected_until()
-    }
-
-    fn gaps(&self) -> &[EvidenceGap] {
-        &self.gaps
-    }
-
-    // A transport can return its own position order while its convenient receipt
-    // accessor still uses the original order. Only the supplied record is authoritative.
-    fn reference(&self, position: usize) -> Result<culprit_protocol::DiagnosticEvidenceRef> {
-        self.proof.reference(position)
-    }
-}
-
 async fn revision_capture() -> EvidenceCapture {
     let revision = crate::analysis::views::incident_history::tests::first();
     let scope = &revision.episode.scope;
@@ -1027,19 +940,19 @@ async fn revision_preparation_verifies_the_borrowed_digest_before_owner_admissio
     let capture = revision_capture().await;
     let original = capture.verified_original().unwrap();
     let service = ChecksSynthesizer::new(Arc::new(crate::analysis::Pipeline::builtin()), "revision-proof").unwrap();
-    let prepare = |input: &BorrowedProjection<'_>, roster: &Roster| {
-        let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [input];
+    let prepare = |input: &NativeProjection<'_>, roster: &Roster| {
+        let originals: [&NativeProjection<'_>; 1] = [input];
         let selected = SelectedOriginals::check(&originals).unwrap();
         service.prepare(selected, roster).map(drop)
     };
     let admitted = culprit_portable_roster::builtin_roster();
     let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-    let mut borrowed = BorrowedProjection::from_proof(&original);
+    let mut borrowed = original.clone();
     prepare(&borrowed, &admitted).unwrap();
     assert_owner_refusal(prepare(&borrowed, &excluded).unwrap_err(), &excluded, original.source().target.engine());
 
     let row = &original.records()[0];
-    borrowed.rows.as_mut().unwrap()[0] =
+    borrowed.rows[0] =
         crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"unrelated payload"));
     for roster in [&admitted, &excluded] {
         let error = prepare(&borrowed, roster).expect_err("the invalid receipt must fail before roster admission");
@@ -1060,17 +973,18 @@ async fn referenced_rows_keep_exact_ordinals_across_reordering_and_explicit_gaps
     let second = original.reference(1).unwrap();
     let stream = TelemetryStream::QueryRuntime;
     let count = original.captured_rows(stream).unwrap();
-    let mut borrowed = BorrowedProjection::from_proof(&original);
-    borrowed.rows.as_mut().unwrap().remove(0);
-    borrowed.rows.as_mut().unwrap().reverse();
+    let mut borrowed = original.clone();
+    borrowed.rows.remove(0);
+    borrowed.rows.reverse();
     assert!(ReferencedRows::bind(&borrowed, stream, count, |row| Ok(&row.record)).is_err());
 
-    borrowed.gaps.push(EvidenceGap {
+    let gaps = [EvidenceGap {
         stream: Some(stream),
         batch_id: Some(first.batch_id.clone()),
         row_ordinal: Some(first.row_ordinal + 1),
         reason: culprit_protocol::EvidenceGapReason::MissingRows,
-    });
+    }];
+    borrowed.gaps = &gaps;
     let selected = ReferencedRows::bind(&borrowed, stream, count, |row| Ok(&row.record)).unwrap();
     assert!(!selected.is_read_complete());
     assert_eq!(selected.entries()[0].1, second);
@@ -1140,8 +1054,8 @@ async fn commit_inputs_use_the_native_row_ordinal_even_when_delivery_reorders_th
     let capture =
         ReadOnlyFixture::capture_selected(source, rows, 478, &at, &[EvidenceFamily::ActivityObservations]).await;
     let original = capture.verified_original().unwrap();
-    let mut reordered = BorrowedProjection::from_proof(&original);
-    reordered.rows.as_mut().unwrap().reverse();
+    let mut reordered = original.clone();
+    reordered.rows.reverse();
     let inputs = commit_pipeline::inputs(&[&reordered], original.original()).unwrap();
     assert_eq!(inputs.len(), 1);
     let input = &inputs[0];
@@ -1162,8 +1076,8 @@ async fn reordered_activity_incidents_keep_the_actor_statement_and_caller_on_the
     let capture =
         ReadOnlyFixture::capture_selected(source, rows, 479, &at, &[EvidenceFamily::ActivityObservations]).await;
     let original = capture.verified_original().unwrap();
-    let mut reordered = BorrowedProjection::from_proof(&original);
-    reordered.rows.as_mut().unwrap().reverse();
+    let mut reordered = original.clone();
+    reordered.rows.reverse();
     assert_eq!(original.records().len(), 2);
     for position in [0, 1] {
         let observation = original.records()[position].row().record.activity_observation().unwrap();
@@ -1183,7 +1097,7 @@ async fn reordered_activity_incidents_keep_the_actor_statement_and_caller_on_the
         assert_eq!(caller.session_context, observation.session_context);
         assert_eq!(caller.client, observation.client);
     }
-    reordered.rows.as_mut().unwrap().pop();
+    reordered.rows.pop();
     assert!(from_record(&reordered, 0).is_err());
 }
 
@@ -1201,10 +1115,10 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
     let reference = original.reference(0).unwrap();
     let row = &original.records()[0];
     assert_eq!(skipped.original(), original.original());
-    let absent: &[&dyn OriginalProjection<NativeProjection>] = &[];
+    let absent: &[&NativeProjection<'_>] = &[];
     assert!(ReferenceIndex::new(absent).resolve(&reference).unwrap().is_none());
     assert!(ReferenceIndex::new(&[&skipped]).resolve(&reference).unwrap().is_none());
-    let selected: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
+    let selected: [&NativeProjection<'_>; 1] = [&original];
     let index = ReferenceIndex::new(&selected);
     assert_eq!(index.resolve(&reference).unwrap().unwrap().1, 0);
     let response = index.capture(original.original()).unwrap().unwrap();
@@ -1235,24 +1149,24 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
     assert!(index.capture(&replaced).is_err());
     assert_eq!(index.resolve(&reference).unwrap().unwrap().1, 0);
     assert!(ReferenceIndex::new(&[&original, &original]).resolve(&reference).is_err());
-    let mut reordered = BorrowedProjection::from_proof(&original);
-    reordered.rows.as_mut().unwrap().reverse();
+    let mut reordered = original.clone();
+    reordered.rows.reverse();
     let (_, position) = ReferenceIndex::new(&[&reordered]).resolve(&reference).unwrap().unwrap();
     assert_eq!(position, reordered.records().len() - 1);
 
     let mut accepted = Vec::new();
-    let mut reject = |case, input: &BorrowedProjection<'_>, pointer: &DiagnosticEvidenceRef| {
+    let mut reject = |case, input: &NativeProjection<'_>, pointer: &DiagnosticEvidenceRef| {
         if ReferenceIndex::new(&[input]).resolve(pointer).is_ok() {
             accepted.push(case);
         }
     };
-    let valid = || BorrowedProjection::from_proof(&original);
+    let valid = || original.clone();
     let mut outside = reference.clone();
     outside.row_ordinal = original.captured_rows(reference.stream).unwrap();
     reject("out of range", &valid(), &outside);
 
     let mut duplicate = valid();
-    duplicate.rows.as_mut().unwrap().push(crate::evidence::OriginalProjectionRecord::new(
+    duplicate.rows.push(crate::evidence::OriginalProjectionRecord::new(
         row.row(),
         row.row_ordinal(),
         row.native_payload_sha256().into(),
@@ -1264,7 +1178,7 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
     let mut repeated = valid();
     let next = original.records()[1].row_ordinal();
     assert_ne!(next, row.row_ordinal());
-    repeated.rows.as_mut().unwrap()[1] =
+    repeated.rows[1] =
         crate::evidence::OriginalProjectionRecord::new(row.row(), next, row.native_payload_sha256().into());
     reject("repeated record at another ordinal", &repeated, &reference);
     let at_next = repeated.reference(1).unwrap();
@@ -1275,22 +1189,24 @@ async fn incident_resolution_requires_one_canonical_row_at_a_possible_original_p
     let TelemetryRecord::QueryRuntime(measurement) = &mut changed.record else { panic!("runtime") };
     measurement.executions = "4567".into();
     let mut substituted = valid();
-    substituted.rows.as_mut().unwrap()[0] =
+    substituted.rows[0] =
         crate::evidence::OriginalProjectionRecord::new(&changed, row.row_ordinal(), row.native_payload_sha256().into());
     reject("substituted body with copied digest", &substituted, &reference);
 
     let mut missing = valid();
-    missing.rows.as_mut().unwrap().remove(0);
+    missing.rows.remove(0);
     reject("missing complete row", &missing, &reference);
-    missing.gaps.push(EvidenceGap {
+    let gaps = [EvidenceGap {
         stream: Some(reference.stream),
         batch_id: Some(reference.batch_id.clone()),
         row_ordinal: Some(reference.row_ordinal + 1),
         reason: culprit_protocol::EvidenceGapReason::MissingRows,
-    });
+    }];
+    missing.gaps = &gaps;
     assert!(ReferenceIndex::new(&[&missing]).resolve(&reference).unwrap().is_none());
     reject("out of range despite gap", &missing, &outside);
-    missing.gaps[0].row_ordinal = Some(reference.row_ordinal + 2);
+    let wrong_gap = [EvidenceGap { row_ordinal: Some(reference.row_ordinal + 2), ..gaps[0].clone() }];
+    missing.gaps = &wrong_gap;
     reject("unrelated gap", &missing, &reference);
     assert!(accepted.is_empty(), "accepted invalid incident evidence: {accepted:?}");
 }
@@ -1343,14 +1259,14 @@ async fn counter_only_replay_still_requires_the_issued_scope_positions_and_diges
     let roster = culprit_portable_roster::builtin_roster();
     let catalogs = catalogs::CatalogContext::default();
     let analyze =
-        |input: &BorrowedProjection<'_>| analyze_statement_counters_in(input, &[input], &pipeline, &catalogs, &roster);
-    let valid = || BorrowedProjection::from_proof(&original);
+        |input: &NativeProjection<'_>| analyze_statement_counters_in(input, &[input], &pipeline, &catalogs, &roster);
+    let valid = || original.clone();
     let StatementCounterOutcome::CounterOnly { limitations } = analyze(&valid()).unwrap() else { panic!() };
     assert!(limitations.contains(&CollectedAnalysisLimit::MissingQueryDefinition));
     assert!(!limitations.contains(&CollectedAnalysisLimit::RuntimeBounds));
 
     let mut accepted = Vec::new();
-    let mut refuse = |case, input: &BorrowedProjection<'_>| match analyze(input) {
+    let mut refuse = |case, input: &NativeProjection<'_>| match analyze(input) {
         Ok(_) => accepted.push(case),
         Err(error) => {
             assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)))
@@ -1362,22 +1278,23 @@ async fn counter_only_replay_still_requires_the_issued_scope_positions_and_diges
     refuse("foreign scope", &foreign);
     let row = &original.records()[0];
     let mut input = valid();
-    input.rows.as_mut().unwrap()[0] = crate::evidence::OriginalProjectionRecord::new(
+    input.rows[0] = crate::evidence::OriginalProjectionRecord::new(
         row.row(),
         original.records()[1].row_ordinal(),
         row.native_payload_sha256().into(),
     );
     refuse("duplicate position", &input);
-    input.rows.as_mut().unwrap()[0] =
+    input.rows[0] =
         crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"another payload"));
     refuse("wrong payload", &input);
-    input.rows.as_mut().unwrap().remove(0);
-    input.gaps.push(EvidenceGap {
+    input.rows.remove(0);
+    let gaps = [EvidenceGap {
         stream: Some(TelemetryStream::OperationalSamples),
         batch_id: Some(row.batch_id().into()),
         row_ordinal: Some(row.row_ordinal() + 1),
         reason: culprit_protocol::EvidenceGapReason::MissingRows,
-    });
+    }];
+    input.gaps = &gaps;
     let StatementCounterOutcome::CounterOnly { limitations } = analyze(&input).unwrap() else { panic!() };
     assert!(limitations.contains(&CollectedAnalysisLimit::RuntimeBounds));
     assert!(accepted.is_empty(), "counter-only replay accepted: {accepted:?}");
@@ -1402,7 +1319,7 @@ async fn distinct_valid_positions_cannot_count_the_same_native_runtime_or_wait_t
     let original = capture.verified_original().unwrap();
     let pipeline = crate::analysis::Pipeline::builtin();
     let roster = culprit_portable_roster::builtin_roster();
-    let analyze = |input: &BorrowedProjection<'_>| {
+    let analyze = |input: &NativeProjection<'_>| {
         analyze_original_with_catalogs_in(
             input,
             capture.range_id(),
@@ -1411,7 +1328,7 @@ async fn distinct_valid_positions_cannot_count_the_same_native_runtime_or_wait_t
             &roster,
         )
     };
-    let valid = analyze(&BorrowedProjection::from_proof(&original)).unwrap();
+    let valid = analyze(&original.clone()).unwrap();
     assert!(valid[0].runtime_totals.is_some());
     let mut admitted = Vec::new();
     for stream in [TelemetryStream::QueryRuntime, TelemetryStream::QueryWaits] {
@@ -1419,8 +1336,8 @@ async fn distinct_valid_positions_cannot_count_the_same_native_runtime_or_wait_t
         let (_, first) = rows.next().unwrap();
         let (position, next) = rows.next().unwrap();
         assert_ne!(first.row_ordinal(), next.row_ordinal());
-        let mut replay = BorrowedProjection::from_proof(&original);
-        replay.rows.as_mut().unwrap()[position] = crate::evidence::OriginalProjectionRecord::new(
+        let mut replay = original.clone();
+        replay.rows[position] = crate::evidence::OriginalProjectionRecord::new(
             first.row(),
             next.row_ordinal(),
             first.native_payload_sha256().into(),
@@ -1452,7 +1369,7 @@ async fn borrowed_query_analysis_requires_the_original_scope_runtime_receipts_an
     let original = capture.verified_original().unwrap();
     let pipeline = culprit_core::analysis::Pipeline::builtin();
     let roster = culprit_portable_roster::builtin_roster();
-    let analyze = |input: &BorrowedProjection<'_>| {
+    let analyze = |input: &NativeProjection<'_>| {
         analyze_original_with_catalogs_in(
             input,
             capture.range_id(),
@@ -1461,10 +1378,10 @@ async fn borrowed_query_analysis_requires_the_original_scope_runtime_receipts_an
             &roster,
         )
     };
-    let valid = || BorrowedProjection::from_proof(&original);
+    let valid = || original.clone();
     assert!(analyze(&valid()).unwrap()[0].runtime_totals.is_some());
     let mut invalid = Vec::new();
-    let mut refuse = |case, input: &BorrowedProjection<'_>| match analyze(input) {
+    let mut refuse = |case, input: &NativeProjection<'_>| match analyze(input) {
         Ok(_) => invalid.push(case),
         Err(error) => {
             assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)))
@@ -1483,24 +1400,25 @@ async fn borrowed_query_analysis_requires_the_original_scope_runtime_receipts_an
         .collect();
     let (index, row) = runtime[0];
     let mut input = valid();
-    input.rows.as_mut().unwrap()[index] = crate::evidence::OriginalProjectionRecord::new(
+    input.rows[index] = crate::evidence::OriginalProjectionRecord::new(
         row.row(),
         runtime[1].1.row_ordinal(),
         row.native_payload_sha256().into(),
     );
     refuse("duplicate position", &input);
-    input.rows.as_mut().unwrap()[index] =
+    input.rows[index] =
         crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"another payload"));
     refuse("wrong payload", &input);
-    input.rows.as_mut().unwrap().remove(index);
+    input.rows.remove(index);
     refuse("unreported omission", &input);
 
-    input.gaps.push(EvidenceGap {
+    let gaps = [EvidenceGap {
         stream: Some(TelemetryStream::QueryRuntime),
         batch_id: Some(row.batch_id().into()),
         row_ordinal: Some(row.row_ordinal() + 1),
         reason: culprit_protocol::EvidenceGapReason::MissingRows,
-    });
+    }];
+    input.gaps = &gaps;
     let partial = analyze(&input).unwrap();
     assert!(partial[0].runtime_totals.is_none());
     assert!(partial[0].workload.is_none());
@@ -1533,14 +1451,15 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
     assert_eq!(retained[0].0, original.reference(0).unwrap());
     assert!(std::ptr::eq(retained[0].1, point));
     assert!(CapturedRows::<crate::Observation>::verified_observations(&original, "unrelated").is_err());
-    let mut partial = BorrowedProjection::from_proof(&original);
-    let omitted = partial.rows.as_mut().unwrap().remove(0);
-    partial.gaps.push(EvidenceGap {
+    let mut partial = original.clone();
+    let omitted = partial.rows.remove(0);
+    let gaps = [EvidenceGap {
         stream: Some(stream),
         batch_id: Some(omitted.batch_id().into()),
         row_ordinal: Some(omitted.row_ordinal() + 1),
         reason: culprit_protocol::EvidenceGapReason::MissingRows,
-    });
+    }];
+    partial.gaps = &gaps;
     let accepted = CapturedRows::<crate::Observation>::reconstruct(&partial).unwrap();
     assert!(!accepted.read_complete);
     assert_eq!(accepted.description.observation.snapshot().unwrap().records, count);
@@ -1563,7 +1482,7 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
         ("repeated", vec![(stream, count), (stream, count)]),
         ("unrelated", vec![(stream, count), (TelemetryStream::QueryRuntime, 0)]),
     ] {
-        partial.streams = Some(streams);
+        partial.streams = streams;
         if CapturedRows::<crate::Observation>::reconstruct(&partial).is_ok()
             || CapturedRows::<crate::Observation>::verified_observations(&partial, name).is_ok()
             || CapturedRows::<crate::Observation>::verified_receipts(&partial).is_ok()
@@ -1589,7 +1508,7 @@ async fn operational_analysis_requires_the_selected_native_scope_and_payload() {
     let original = capture.verified_original().unwrap();
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    let analyze = |input: &dyn OriginalProjection<NativeProjection>| {
+    let analyze = |input: &NativeProjection<'_>| {
         analyze_operational_original_in(
             input,
             &catalogs::CatalogContext::default(),
@@ -1598,13 +1517,13 @@ async fn operational_analysis_requires_the_selected_native_scope_and_payload() {
             owner,
         )
     };
-    let mut input = BorrowedProjection::from_proof(&original);
+    let mut input = original.clone();
     analyze(&input).unwrap();
     input.receipt.source_scope_id = digest(b"foreign backup database");
     assert_eq!(analyze(&input).err().unwrap().detail, DeliveryProblem::Integrity.error().detail);
     input.receipt = original.original().clone();
     let row = &original.records()[0];
-    input.rows.as_mut().unwrap()[0] =
+    input.rows[0] =
         crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"another backup"));
     assert!(CapturedRows::<crate::Observation>::verified_observations(&input, &original.source().source).is_err());
     assert_eq!(analyze(&input).err().unwrap().detail, DeliveryProblem::Integrity.error().detail);
@@ -1620,19 +1539,19 @@ async fn borrowed_catalogs_require_the_issued_scope_and_payload_in_both_roles() 
     let query = query.verified_original().unwrap();
     let catalog = catalog.verified_original().unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let analyze = |input: &BorrowedProjection<'_>| {
+    let analyze = |input: &NativeProjection<'_>| {
         [
             catalogs::CatalogContext::from_catalog_primary_in(input, &[input], &roster),
             catalogs::CatalogContext::from_originals_in(&query, &[input], &roster),
         ]
     };
-    let mut input = BorrowedProjection::from_proof(&catalog);
+    let mut input = catalog.clone();
     for result in analyze(&input) {
         assert_eq!(result.unwrap().inputs(), [0]);
     }
 
     let mut accepted = Vec::new();
-    let mut check = |case, input: &BorrowedProjection<'_>| {
+    let mut check = |case, input: &NativeProjection<'_>| {
         for (role, result) in ["primary", "companion"].into_iter().zip(analyze(input)) {
             match result {
                 Ok(_) => accepted.push((role, case)),
@@ -1647,7 +1566,7 @@ async fn borrowed_catalogs_require_the_issued_scope_and_payload_in_both_roles() 
     check("foreign scope", &input);
     input.receipt = catalog.original().clone();
     let row = &catalog.records()[0];
-    input.rows.as_mut().unwrap()[0] =
+    input.rows[0] =
         crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"another column"));
     check("wrong payload", &input);
     assert!(accepted.is_empty(), "accepted invalid catalog receipts: {accepted:?}");
@@ -1667,7 +1586,7 @@ async fn a_catalog_cannot_displace_a_valid_head_or_hide_behind_the_primary_with_
     let left = left.verified_original().unwrap();
     let right = right.verified_original().unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let mut candidate = BorrowedProjection::from_proof(&right);
+    let mut candidate = right.clone();
 
     let tied = catalogs::CatalogContext::from_originals_in(&query, &[&left, &candidate], &roster).unwrap();
     assert!(tied.inputs().is_empty());
@@ -1676,7 +1595,7 @@ async fn a_catalog_cannot_displace_a_valid_head_or_hide_behind_the_primary_with_
     assert_eq!(standalone.inputs(), [0]);
 
     let row = &right.records()[0];
-    candidate.rows.as_mut().unwrap()[0] =
+    candidate.rows[0] =
         crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"unrelated column"));
     let refused = [
         catalogs::CatalogContext::from_originals_in(&query, &[&left, &candidate], &roster),
@@ -1727,7 +1646,7 @@ async fn a_matching_catalog_total_does_not_establish_the_declared_source_populat
     )
     .await;
     let original = capture.verified_original().unwrap();
-    let mut input = BorrowedProjection::from_proof(&original);
+    let mut input = original.clone();
     assert!(complete_catalog(&input));
     let mut source = input.source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("snapshot") };
@@ -1767,7 +1686,7 @@ async fn settings_decline_ties_at_either_selected_endpoint_but_preserve_earlier_
     for hour in [9, 10, 11] {
         let duplicate = settings_interval(target.clone(), hour, 473).await;
         let duplicate = duplicate.verified_original().unwrap();
-        let inputs: [&dyn OriginalProjection<NativeProjection>; 5] = [&query, &after, &older, &duplicate, &before];
+        let inputs: [&NativeProjection<'_>; 5] = [&query, &after, &older, &duplicate, &before];
         let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster).unwrap();
         let changes = plan.change_evaluations().unwrap();
         if hour == 9 {
@@ -1827,7 +1746,7 @@ async fn session_settings_cannot_grant_catalog_coverage_or_an_interval_across_ca
         let after = settings_capture(target.clone(), 11, 487, work_mem("8192")).await;
         let before = before.verified_original().unwrap();
         let after = after.verified_original().unwrap();
-        let inputs: [&dyn OriginalProjection<NativeProjection>; 3] = [&query, &before, &after];
+        let inputs: [&NativeProjection<'_>; 3] = [&query, &before, &after];
         let context = catalogs::CatalogContext::from_originals_in(&query, &inputs, &roster).unwrap();
         let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster).unwrap();
         let changes = plan.change_evaluations().unwrap();
@@ -1864,17 +1783,17 @@ async fn a_settings_primary_requires_its_receipt_even_if_a_tie_withholds_the_com
     let analyzer = ChecksSynthesizer::new(pipeline, BUILTIN_RULES_VERSION).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
 
-    let mut primary = BorrowedProjection::from_proof(&latest);
-    let inputs: [&dyn OriginalProjection<NativeProjection>; 3] = [&primary, &first, &second];
+    let mut primary = latest.clone();
+    let inputs: [&NativeProjection<'_>; 3] = [&primary, &first, &second];
     let plan = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster).unwrap();
     assert!(plan.change_evaluations().unwrap().is_empty());
     assert!(plan.context_issues().contains(&DerivedContextIssue::AmbiguousCatalog));
     drop(plan);
 
     let row = &latest.records()[0];
-    primary.rows.as_mut().unwrap()[0] =
+    primary.rows[0] =
         crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"unrelated settings"));
-    let inputs: [&dyn OriginalProjection<NativeProjection>; 3] = [&primary, &first, &second];
+    let inputs: [&NativeProjection<'_>; 3] = [&primary, &first, &second];
     let rejected = analyzer.prepare(SelectedOriginals::check(&inputs).unwrap(), &roster);
     assert_eq!(rejected.err().and_then(|error| error.detail), DeliveryProblem::Integrity.error().detail);
 }
@@ -1897,11 +1816,11 @@ async fn borrowed_settings_require_receipts_for_direct_analysis_and_both_compari
     let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin());
     let analyzer = ChecksSynthesizer::new(pipeline.clone(), BUILTIN_RULES_VERSION).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let analyze = |input: &BorrowedProjection<'_>, baseline: bool| {
+    let analyze = |input: &NativeProjection<'_>, baseline: bool| {
         // The head is already checked by the catalog projection. The older member and
         // a primary settings capture are selected independently by change evaluation.
-        let pair: [&dyn OriginalProjection<NativeProjection>; 2] = [input, &before];
-        let trio: [&dyn OriginalProjection<NativeProjection>; 3] = [&query, &after, input];
+        let pair: [&NativeProjection<'_>; 2] = [input, &before];
+        let trio: [&NativeProjection<'_>; 3] = [&query, &after, input];
         let inputs = if baseline { trio.as_slice() } else { pair.as_slice() };
         let changes = SelectedOriginals::check(inputs)
             .and_then(|selection| analyzer.prepare(selection, &roster))
@@ -1911,7 +1830,7 @@ async fn borrowed_settings_require_receipts_for_direct_analysis_and_both_compari
     };
     let mut accepted = Vec::new();
     for (proof, baseline, positions) in [(&before, true, (2, 1)), (&after, false, (1, 0))] {
-        let mut input = BorrowedProjection::from_proof(proof);
+        let mut input = proof.clone();
         let (direct, changes) = analyze(&input, baseline);
         direct.unwrap();
         let changes = changes.unwrap();
@@ -1919,7 +1838,7 @@ async fn borrowed_settings_require_receipts_for_direct_analysis_and_both_compari
             panic!("expected a settings comparison")
         };
         assert_eq!((*previous_input, *current_input), positions);
-        let mut reject = |cause, input: &BorrowedProjection<'_>| {
+        let mut reject = |cause, input: &NativeProjection<'_>| {
             let (direct, changes) = analyze(input, baseline);
             for (role, error) in [("direct", direct.err()), ("comparison", changes.err())] {
                 match error {
@@ -1935,7 +1854,7 @@ async fn borrowed_settings_require_receipts_for_direct_analysis_and_both_compari
         reject("foreign scope", &input);
         input.receipt = proof.original().clone();
         let row = &proof.records()[0];
-        input.rows.as_mut().unwrap()[0] = crate::evidence::OriginalProjectionRecord::new(
+        input.rows[0] = crate::evidence::OriginalProjectionRecord::new(
             row.row(),
             row.row_ordinal(),
             digest(b"a different configuration"),
@@ -1982,12 +1901,15 @@ async fn standalone_catalog_checks_the_dataset_and_ignores_non_catalog_context_b
     let columns = column_catalog(pg.into(), "name", 421).await;
     let columns = columns.verified_original().unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-    let context = catalogs::CatalogContext::from_catalog_primary_in(
-        &columns,
-        &[&columns, &BorrowedProjection::header_only(&activity, activity.source())],
-        &roster,
-    )
-    .unwrap();
+    // A non-catalog body must not enter the catalog admission walk, even when
+    // its source is excluded and its first receipt is unusable.
+    let mut unrelated = activity.clone();
+    let row = &activity.records()[0];
+    unrelated.rows[0] =
+        crate::evidence::OriginalProjectionRecord::new(row.row(), row.row_ordinal(), digest(b"unrelated activity row"));
+    assert!(unrelated.reference(0).is_err());
+    let context =
+        catalogs::CatalogContext::from_catalog_primary_in(&columns, &[&columns, &unrelated], &roster).unwrap();
     assert_eq!(context.inputs(), [0]);
     assert_eq!(context.projected_datasets(), [SnapshotDataset::Columns]);
 }
@@ -2111,7 +2033,7 @@ async fn standalone_catalog_requires_companion_ownership_before_reporting_qualif
     let companion = foreign_column_catalog().await;
     let primary = primary.verified_original().unwrap();
     let companion = companion.verified_original().unwrap();
-    let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&primary, &companion];
+    let originals: [&NativeProjection<'_>; 2] = [&primary, &companion];
     let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let full = culprit_portable_roster::builtin_roster();
     let owner = full.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
@@ -2150,7 +2072,7 @@ async fn registered_operational_meaning_is_exact_and_runs_after_owner_and_catalo
         }
         fn representative(
             &self,
-            _: &dyn OriginalProjection<NativeProjection>,
+            _: &NativeProjection<'_>,
             _: &crate::Finding,
         ) -> Result<Option<culprit_protocol::derived_diagnosis::DerivedQuery>> {
             Ok(None)

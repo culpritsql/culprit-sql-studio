@@ -1,7 +1,7 @@
 //! Counter-only originals retain an explicit application-analysis limitation instead of a healthy empty result.
 //! When qualified same-owner SQL definitions accompany a guarded PostgreSQL counter roster, the shared pipeline
 //! evaluates ordinary performance checks without inventing intervals, origins or executable schema SQL.
-use super::{FindingContext, OriginalProjection, Result, SnapshotDataset};
+use super::{FindingContext, Result, SnapshotDataset};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::{
     catalogs::CatalogContext,
@@ -10,13 +10,13 @@ use crate::retained_synthesis::collected_evidence::{
 use culprit_evidence::original_projection::finding::FindingEvidence;
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
-pub(super) fn supports(original: &dyn OriginalProjection<NativeProjection>) -> bool {
+pub(super) fn supports(original: &NativeProjection<'_>) -> bool {
     original.source().observation.snapshot().is_some_and(|header| header.dataset == SnapshotDataset::StatementCounters)
 }
 
 pub(super) fn project(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    primary: &NativeProjection<'_>,
+    originals: &[&NativeProjection<'_>],
     catalogs: &CatalogContext,
     context: &mut FindingContext<'_>,
 ) -> Result<()> {

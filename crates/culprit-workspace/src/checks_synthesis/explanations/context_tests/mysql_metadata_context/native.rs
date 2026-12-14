@@ -9,9 +9,7 @@ use crate::collector::{
     synthesis::{SynthesisInput, SynthesisRequest},
 };
 use culprit_core::Provider;
-use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MetadataLockContextReceipt;
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{
     blocking::{MetadataQueueIssue, MetadataQueueStatus},
@@ -322,9 +320,7 @@ async fn gold(
     let history = history_revision(revision, sequence).await;
     let history_original = history.verified_original()?;
     let native = input.captures().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
-    let originals = std::iter::once(&history_original as &dyn OriginalProjection<NativeProjection>)
-        .chain(native.iter().map(|capture| capture as &dyn OriginalProjection<NativeProjection>))
-        .collect::<Vec<_>>();
+    let originals = std::iter::once(&history_original).chain(native.iter()).collect::<Vec<_>>();
     ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),
         culprit_core::retained_synthesis::checks_synthesis::BUILTIN_RULES_VERSION,

@@ -890,7 +890,7 @@ async fn a_counter_projection_can_only_issue_receipts_for_the_selected_native_en
     let primary = primary.verified_original().unwrap();
     let definitions = definitions.verified_original().unwrap();
     let counters = CounterRoster::open::<NativeRange>(&primary).unwrap();
-    let originals = [&primary as &dyn OriginalProjection<NativeProjection>, &definitions];
+    let originals = [&primary, &definitions];
     let selected = counters.definitions::<NativeRange>(&originals).unwrap().unwrap();
     assert!(selected.earlier().is_none());
     assert!(selected.open_baseline::<NativeRange>().unwrap().is_none());

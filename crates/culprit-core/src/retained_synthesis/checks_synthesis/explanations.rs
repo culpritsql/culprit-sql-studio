@@ -15,7 +15,7 @@ use super::{
     DiagnosticSignal, ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
-use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in, references::reference_at};
+use culprit_evidence::original_projection::admit_originals_in;
 use culprit_model::locate_error;
 use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::DiagnosticLifecycle;
@@ -37,7 +37,7 @@ pub struct IncidentExplanations<'a> {
 
 struct SelectedReport<'a, 'r> {
     input: ReportInput<'a, 'r>,
-    original: &'a dyn OriginalProjection<NativeProjection>,
+    original: &'a NativeProjection<'a>,
     position: usize,
 }
 
@@ -61,7 +61,7 @@ enum OriginalObservation<'a> {
 }
 
 impl<'a> IncidentExplanations<'a> {
-    pub fn new(originals: &'a [&'a dyn OriginalProjection<NativeProjection>]) -> Self {
+    pub fn new(originals: &'a [&'a NativeProjection<'a>]) -> Self {
         Self {
             originals: IncidentReferences::new(originals),
             jobs: job_history::JobHistory::new(originals),
@@ -172,10 +172,7 @@ fn from_report<'a>(
     }
 }
 
-fn operational_point(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-) -> Result<&crate::Observation> {
+fn operational_point<'a>(original: &'a NativeProjection<'a>, position: usize) -> Result<&'a crate::Observation> {
     original
         .records()
         .get(position)
@@ -184,7 +181,7 @@ fn operational_point(
 }
 
 pub fn current_work(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     position: usize,
     owner: ResolvedEngine,
     roster: &Roster,
@@ -198,7 +195,7 @@ pub fn current_work(
     Ok(culprit_checks::views::current_request_work::incident(report, &point.key))
 }
 
-pub fn blocking_in(original: &dyn OriginalProjection<NativeProjection>, roster: &Roster) -> Result<Explanation> {
+pub fn blocking_in(original: &NativeProjection<'_>, roster: &Roster) -> Result<Explanation> {
     let source = original.source();
     culprit_evidence::original_projection::admit_records_in(
         source,
@@ -221,7 +218,7 @@ fn blocking_impl(activity: &activity::Activity<'_>, engine: RetainedAccess<'_>) 
 }
 
 pub fn original_observation_in(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     position: usize,
     roster: &Roster,
 ) -> Result<Explanation> {
@@ -236,7 +233,7 @@ pub fn original_observation_in(
 }
 
 impl<'a> OriginalObservation<'a> {
-    fn select(original: &'a dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Self> {
+    fn select(original: &'a NativeProjection<'a>, position: usize) -> Result<Self> {
         let source = original.source();
         let records = original.records();
         let record = &records.get(position).ok_or_else(|| locate_error!(invalid()))?.row().record;
@@ -267,14 +264,14 @@ impl<'a> OriginalObservation<'a> {
 
     fn explain(
         self,
-        original: &dyn OriginalProjection<NativeProjection>,
+        original: &NativeProjection<'_>,
         position: usize,
         engine: RetainedAccess<'_>,
     ) -> Result<Explanation> {
         match self {
             Self::Deadlock(event) => {
                 let graph = crate::deadlock::retained(original.source(), engine.owner())?.graph(event)?;
-                culprit_checks::deadlocks::incident::retained(graph, engine.owner(), reference_at(original, position)?)
+                culprit_checks::deadlocks::incident::retained(graph, engine.owner(), original.reference(position)?)
             }
             Self::Cleanup => {
                 let report = crate::retained_synthesis::collected_resources::cleanup::from_original(original)?;
@@ -282,7 +279,7 @@ impl<'a> OriginalObservation<'a> {
             }
             Self::Failure(point) => {
                 let report = crate::retained_synthesis::collected_resources::native_failures_from_original(original)?;
-                Ok(point.incident(report, reference_at(original, position)?))
+                Ok(point.incident(report, original.reference(position)?))
             }
             Self::Operational(owner) => Ok(owner.explain_original(original, position)?.unwrap_or_default()),
             Self::Native(sample) => sample.explain(original, position, engine),
@@ -292,7 +289,7 @@ impl<'a> OriginalObservation<'a> {
 }
 
 /// A selected failure is meaningful only in an original made entirely of failure points.
-fn failure_point(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<FailurePoint<'_>> {
+fn failure_point<'a>(original: &'a NativeProjection<'a>, position: usize) -> Result<FailurePoint<'a>> {
     let mut selected = None;
     for (index, row) in original.records().iter().enumerate() {
         let point = row

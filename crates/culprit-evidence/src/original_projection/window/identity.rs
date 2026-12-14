@@ -1,6 +1,6 @@
 //! A section's workload key binds the ordered original measurements and catalog receipts.
 //! Its final identity also binds preparation, normalization, comparison and analysis rules.
-use super::{OriginalProjection, OriginalProjectionTypes, invalid, time};
+use super::{OriginalProjection, invalid, time};
 use crate::analytical::{prepared::PREPARATION_VERSION, projection::PROJECTION_NORMALIZATION_VERSION};
 use culprit_model::{
     Result,
@@ -84,7 +84,9 @@ fn fingerprint(value: &impl serde::Serialize) -> Result<String> {
     Ok(digest(&serde_json::to_vec(value).map_err(|_| locate_error!(invalid()))?))
 }
 
-pub fn catalog_input<D: OriginalProjectionTypes>(original: &dyn OriginalProjection<D>) -> Result<DerivedInputReference>
+pub fn catalog_input<D: culprit_protocol::RetainedRecord>(
+    original: &OriginalProjection<'_, D>,
+) -> Result<DerivedInputReference>
 where
     D::Source: ReplaySource,
 {

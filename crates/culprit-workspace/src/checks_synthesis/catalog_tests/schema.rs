@@ -9,7 +9,7 @@ use culprit_core::evidence::NativeProjection;
 use culprit_model::derived_diagnosis::DerivedInputRole;
 use culprit_model::{Capability, coverage::SourceState, derived_diagnosis::DerivedContextIssue};
 
-async fn schemas(primary: &dyn OriginalProjection<NativeProjection>, case: Case) -> Vec<EvidenceCapture> {
+async fn schemas(primary: &NativeProjection<'_>, case: Case) -> Vec<EvidenceCapture> {
     let mut originals = Vec::new();
     for (position, (mut source, rows)) in
         crate::capture_fixtures::mssql_schema_catalogs::mssql_schema_catalog_evidence(case).into_iter().enumerate()
@@ -22,10 +22,7 @@ async fn schemas(primary: &dyn OriginalProjection<NativeProjection>, case: Case)
     }
     originals
 }
-fn project(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    originals: &[&dyn OriginalProjection<NativeProjection>],
-) -> (CatalogContext, SnapshotDraft) {
+fn project(primary: &NativeProjection<'_>, originals: &[&NativeProjection<'_>]) -> (CatalogContext, SnapshotDraft) {
     let context =
         CatalogContext::from_originals_in(primary, originals, crate::fixture_admission::fixture_roster()).unwrap();
     let mut snapshot = crate::collected_evidence::settings_snapshot_in(
@@ -56,8 +53,8 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
     let columns = columns.verified_original().unwrap();
     let frames = schemas(&primary, Case::Exact).await;
     let frames = frames.iter().map(|frame| frame.verified_original().unwrap()).collect::<Vec<_>>();
-    let mut originals: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&primary, &table, &columns];
-    originals.extend(frames.iter().map(|frame| frame as &dyn OriginalProjection<NativeProjection>));
+    let mut originals: Vec<&NativeProjection<'_>> = vec![&primary, &table, &columns];
+    originals.extend(frames.iter());
     let raw = originals
         .iter()
         .map(|original| {
@@ -157,8 +154,8 @@ async fn a_retained_table_keeps_its_native_options_when_the_table_capture_arrive
     let table = table.verified_original().unwrap();
     let captures = schemas(&primary, Case::Exact).await;
     let frames = captures.iter().map(|frame| frame.verified_original().unwrap()).collect::<Vec<_>>();
-    let mut originals: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&primary];
-    originals.extend(frames.iter().map(|frame| frame as &dyn OriginalProjection<NativeProjection>));
+    let mut originals: Vec<&NativeProjection<'_>> = vec![&primary];
+    originals.extend(frames.iter());
     let (missing, without_parent) = project(&primary, &originals);
     assert!(missing.issues().contains(&DerivedContextIssue::PartialCatalog));
     assert!(without_parent.tables.is_empty());
@@ -186,8 +183,8 @@ async fn partial_or_incoherent_native_rosters_withhold_only_their_context_and_ne
     ] {
         let frames = schemas(&primary, case).await;
         let frames = frames.iter().map(|frame| frame.verified_original().unwrap()).collect::<Vec<_>>();
-        let mut originals: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&primary, &table];
-        originals.extend(frames.iter().map(|frame| frame as &dyn OriginalProjection<NativeProjection>));
+        let mut originals: Vec<&NativeProjection<'_>> = vec![&primary, &table];
+        originals.extend(frames.iter());
         let (context, snapshot) = project(&primary, &originals);
         assert!(context.issues().contains(&DerivedContextIssue::PartialCatalog), "{case:?}");
         assert!(!snapshot.server.has(Capability::TableStats));
@@ -217,8 +214,8 @@ async fn hidden_check_text_preserves_native_trust_flags_without_reconstructing_a
     let table = table.verified_original().unwrap();
     let frames = schemas(&primary, Case::UnavailableCheckText).await;
     let frames = frames.iter().map(|frame| frame.verified_original().unwrap()).collect::<Vec<_>>();
-    let mut originals: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&primary, &table];
-    originals.extend(frames.iter().map(|frame| frame as &dyn OriginalProjection<NativeProjection>));
+    let mut originals: Vec<&NativeProjection<'_>> = vec![&primary, &table];
+    originals.extend(frames.iter());
     let (_, snapshot) = project(&primary, &originals);
     assert_eq!(snapshot.constraints.len(), 2);
     assert_eq!(state(&snapshot, source_id::CONSTRAINTS), SourceState::Collected);
@@ -239,8 +236,8 @@ async fn contradictory_parent_generation_or_object_kind_withdraws_schema_while_s
     for case in [Case::ChangedParent, Case::ChangedObjectKind] {
         let frames = schemas(&primary, case).await;
         let frames = frames.iter().map(|frame| frame.verified_original().unwrap()).collect::<Vec<_>>();
-        let mut originals: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&primary, &table, &setting];
-        originals.extend(frames.iter().map(|frame| frame as &dyn OriginalProjection<NativeProjection>));
+        let mut originals: Vec<&NativeProjection<'_>> = vec![&primary, &table, &setting];
+        originals.extend(frames.iter());
         let (context, snapshot) = project(&primary, &originals);
         assert!(context.issues().contains(&DerivedContextIssue::ChangedCatalogSubject), "{case:?}");
         assert!(snapshot.tables.is_empty() && snapshot.foreign_keys.is_empty() && snapshot.constraints.is_empty());
@@ -267,11 +264,8 @@ async fn weak_statistic_reference_never_hides_a_later_conflicting_modification_w
     table.modified_without_offset = "2020-01-01T09:00:00.007".into();
     let changed = capture(source, rows, 152, "2020-01-01T10:02:00Z", EvidenceFamily::OperationalSamples).await;
     let changed = changed.verified_original().unwrap();
-    for ordered in [
-        [&statistic as &dyn OriginalProjection<NativeProjection>, &index, &changed],
-        [&statistic as &dyn OriginalProjection<NativeProjection>, &changed, &index],
-    ] {
-        let mut originals = vec![&primary as &dyn OriginalProjection<NativeProjection>];
+    for ordered in [[&statistic, &index, &changed], [&statistic, &changed, &index]] {
+        let mut originals = vec![&primary];
         originals.extend(ordered);
         let (context, snapshot) = project(&primary, &originals);
         assert!(context.issues().contains(&DerivedContextIssue::ChangedCatalogSubject));
@@ -335,8 +329,8 @@ async fn disabled_triggers_and_nonbase_index_boundaries_never_become_active_base
     for case in [Case::DisabledTrigger, Case::NonbasePartition] {
         let frames = schemas(&primary, case).await;
         let frames = frames.iter().map(|frame| frame.verified_original().unwrap()).collect::<Vec<_>>();
-        let mut originals: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&primary, &table];
-        originals.extend(frames.iter().map(|frame| frame as &dyn OriginalProjection<NativeProjection>));
+        let mut originals: Vec<&NativeProjection<'_>> = vec![&primary, &table];
+        originals.extend(frames.iter());
         let (_, snapshot) = project(&primary, &originals);
         let prefix = if case == Case::DisabledTrigger { "trigger=" } else { "partition_bound=" };
         assert!(!options(&snapshot).iter().any(|option| option.starts_with(prefix)), "{case:?}");
@@ -350,8 +344,8 @@ async fn native_trusted_and_replication_only_constraints_match_the_ordinary_issu
     for case in [Case::TrustedConstraints, Case::ReplicationConstraints] {
         let frames = schemas(&primary, case).await;
         let frames = frames.iter().map(|frame| frame.verified_original().unwrap()).collect::<Vec<_>>();
-        let mut originals: Vec<&dyn OriginalProjection<NativeProjection>> = vec![&primary];
-        originals.extend(frames.iter().map(|frame| frame as &dyn OriginalProjection<NativeProjection>));
+        let mut originals: Vec<&NativeProjection<'_>> = vec![&primary];
+        originals.extend(frames.iter());
         let (_, snapshot) = project(&primary, &originals);
         assert!(snapshot.constraints.is_empty(), "{case:?}");
         assert_eq!(state(&snapshot, source_id::CONSTRAINTS), SourceState::Empty);
