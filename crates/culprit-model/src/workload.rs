@@ -19,6 +19,7 @@ mod measurement;
 pub use map::QueryEvidence;
 mod population;
 mod ranking;
+mod selection;
 mod statement_distribution;
 mod temporary_work;
 mod values;
@@ -26,6 +27,7 @@ mod values;
 pub use distribution::*;
 pub use population::*;
 pub use ranking::QueryOrder;
+pub use selection::{QueryMatch, QueryPositions, select_query};
 pub use statement_distribution::StatementRuntimeDistribution;
 pub use temporary_work::StatementTemporaryWork;
 pub use values::*;
@@ -680,7 +682,7 @@ impl<P, C, V, W> Workload<P, C, V, W> {
     }
 
     pub fn query(&self, id: &str) -> Option<&QueryStat<P, C, V, W>> {
-        self.queries.iter().find(|q| q.id == id)
+        select_query(&self.queries, id, |query| &query.id).unique()
     }
 }
 

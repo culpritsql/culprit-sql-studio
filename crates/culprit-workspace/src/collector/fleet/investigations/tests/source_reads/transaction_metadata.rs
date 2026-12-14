@@ -2,7 +2,9 @@
 //! This proves lifecycle ownership, not a native metadata wait or production cost qualification.
 
 use culprit_core::telemetry::PostgresDiagnosticSignal;
-use culprit_postgres_knowledge::transaction_metadata::TransactionMetadataWait;
+use culprit_postgres_knowledge::transaction_metadata::{
+    MAX_TRANSACTION_METADATA_OBSERVATIONS, TransactionMetadataWait,
+};
 
 use super::*;
 use crate::capture_fixtures::transaction_metadata::continuation::TransactionMetadataContinuationCase as Case;

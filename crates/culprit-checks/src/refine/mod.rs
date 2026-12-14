@@ -1152,7 +1152,7 @@ mod tests {
     }
 
     #[test]
-    fn refinement_positions_preserve_the_first_query_and_reject_missing_links() {
+    fn refinement_positions_preserve_unique_queries_and_reject_ambiguous_or_missing_links() {
         let (server, _, mut workload) = statement_fixture();
         let mut later = workload.queries[0].clone();
         later.text = "SELECT 2".into();
@@ -1162,12 +1162,15 @@ mod tests {
         workload.queries.push(third);
         let snapshot: RefineSnapshot = RefineSnapshot::new(&server, &[], &[], None, "", Some(&workload), &[]);
         assert!(!snapshot.statements.is_indexed());
-        assert_eq!(snapshot.statements.position("q1"), Some(0));
+        assert!(snapshot.statements.position("q1").is_none());
+        assert!(snapshot.statements.is_indexed());
+        assert!(snapshot.statements.query("q1").is_none());
+        assert!(workload.query("q1").is_none());
         assert_eq!(snapshot.statements.position("q2"), Some(2));
-        assert_eq!(snapshot.statements.query("q1").unwrap().text, workload.query("q1").unwrap().text);
+        assert!(std::ptr::eq(snapshot.statements.query("q2").unwrap(), workload.query("q2").unwrap()));
         assert!(snapshot.statements.query("q3").is_none());
-        assert_eq!(snapshot.statements.linked(["q1", "q2"].into_iter()).unwrap().len(), 2);
-        for ids in [["q1", "q3"], ["q3", "q2"]] {
+        assert_eq!(snapshot.statements.linked(["q2"].into_iter()).unwrap().len(), 1);
+        for ids in [["q1", "q2"], ["q2", "q1"], ["q1", "q3"], ["q3", "q2"]] {
             assert!(snapshot.statements.linked(ids.into_iter()).is_none());
             assert!(snapshot.statements.share(ids.into_iter()).is_none());
             assert!(!snapshot.statements.has_index_work(ids.into_iter()));

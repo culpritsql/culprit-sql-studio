@@ -3,7 +3,7 @@ use super::{CollectionDescription, NativeSettingsFormat};
 use culprit_evidence::original_projection::settings::projection::{SettingSource, SettingUse};
 use culprit_model::catalog::Setting;
 use culprit_model::derived_diagnosis::DerivedContextIssue as Issue;
-use culprit_postgres_knowledge::settings::cohort::{PostgresSettingsAdviceLimit, configuration_for_role};
+use culprit_postgres_knowledge::settings::cohort::catalog_advice_setting;
 use culprit_protocol::settings::SettingObservation;
 
 impl SettingSource for CollectionDescription {
@@ -23,14 +23,7 @@ impl SettingSource for CollectionDescription {
             }
             if purpose == SettingUse::Advice && context.format == NativeSettingsFormat::PostgresSettings {
                 let role = self.observation.snapshot_acquisition_context().and_then(|ctx| ctx.database_writable);
-                return match configuration_for_role(value, role) {
-                    Ok(setting) => Ok(Some(setting)),
-                    Err(
-                        PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive
-                        | PostgresSettingsAdviceLimit::UnqualifiedAcquisition,
-                    ) => Ok(None),
-                    Err(_) => Err(Issue::PartialCatalog),
-                };
+                return catalog_advice_setting(value, role).map_err(|_| Issue::PartialCatalog);
             }
             return context.project(value).map(Some).ok_or(Issue::PartialCatalog);
         }

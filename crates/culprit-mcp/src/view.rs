@@ -1071,6 +1071,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn imported_query_selection_refuses_blank_and_ambiguous_ids_without_exposing_them() {
+        let mut report: Report =
+            serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut planned = report.snapshot.queries()[0].clone();
+        assert!(planned.plan.is_some());
+        planned.id = "private-query-selector".into();
+        let mut peer = planned.clone();
+        peer.plan = None;
+        let mut distinct = peer.clone();
+        distinct.id = planned.id.to_uppercase();
+        let mut blank = peer.clone();
+        blank.id = "  ".into();
+        let id = planned.id.clone();
+        report.snapshot.workload.as_mut().unwrap().queries = vec![planned, peer, distinct, blank];
+        for _ in 0..2 {
+            let expected = missing_query(culprit_model::REDACTED_PLACEHOLDER);
+            for selector in [id.as_str(), "  "] {
+                let refusal = query_in(&report, selector, AgentAccess::Stats, &roster).unwrap_err();
+                assert_eq!(refusal.code, expected.code);
+                assert_eq!(refusal.message, expected.message);
+            }
+            let (_, selected) = select_query(&report, &id.to_uppercase(), "public").unwrap();
+            assert_eq!(selected.id, id.to_uppercase());
+            report.snapshot.workload.as_mut().unwrap().queries.reverse();
+        }
+    }
+
+    #[test]
     fn query_view_admits_the_report_before_rendering_but_after_selection() {
         let report: Report = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
         let id = &report.snapshot.queries()[0].id;

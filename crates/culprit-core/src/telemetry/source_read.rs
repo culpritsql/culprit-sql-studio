@@ -5,6 +5,7 @@ use super::{
 };
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
+use culprit_postgres_knowledge::transaction_metadata::MAX_TRANSACTION_METADATA_OBSERVATIONS;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 
 mod question;
@@ -18,7 +19,7 @@ pub type SourceReadStageState = culprit_protocol::source_read::SourceReadStageSt
 pub type SourceReadStage = culprit_protocol::source_read::SourceReadStage<SourceReadFocus, SourceReadAnswer>;
 pub type SourceReadStages = culprit_protocol::source_read::SourceReadStages<SourceReadFocus, SourceReadAnswer>;
 
-pub const MAX_TRANSACTION_METADATA_OBSERVATIONS: usize = 2;
+/// The initial stage for each question is already counted once.
 pub const MAX_SOURCE_READ_STAGES: usize = SourceReadQuestion::COUNT + MAX_TRANSACTION_METADATA_OBSERVATIONS - 1;
 
 mod followup;
