@@ -1146,27 +1146,83 @@ verify: Nothing to change: once Azure lets the recommendation expire, this findi
     );
 }
 
+fn ticket_workload(heavy: bool, plan: bool, score: f64, estimate: f64, rows: f64) -> Snapshot {
+    let text = "SELECT [id], [subject] FROM [shop].[support_tickets] WHERE [customer_id] = @P1 AND [status] = @P2";
+    let mut s = recommended(vec![recommend("support_tickets", &["customer_id", "status"], &[], score)]);
+    ticket_statement(&mut s, "777", text, if heavy { 40_000.0 } else { 40.0 }, plan);
+    let w = s.workload.as_mut().unwrap();
+    if heavy {
+        w.total_time_ms = 400_000.0;
+    }
+    let q = w.queries.iter_mut().find(|q| q.id == "777").unwrap();
+    (q.logical_reads, q.rows) = (Some(1_500_000.0), Some(rows));
+    if let Some(plan) = q.plan.as_mut() {
+        crate::check_analysis::plan_fixture::edit(plan, |plan| {
+            if let Some(seek) = node_mut(&mut plan.root, 2) {
+                seek.est_rows = estimate;
+            }
+        });
+    }
+    s
+}
+
+#[test]
+fn a_tuning_recommendation_cannot_use_another_database_seek_on_the_same_named_table() {
+    fn observed(foreign: bool, estimate: f64) -> culprit_core::Finding {
+        let mut snapshot = ticket_workload(true, true, 3.0, estimate, 0.0);
+        let catalog = if foreign { "another_database" } else { snapshot.server.database.as_str() };
+        let catalog = culprit_model::SqlIdent::new(catalog).unwrap();
+        let workload = snapshot.workload.as_mut().unwrap();
+        let plan = workload.queries.iter_mut().find(|query| query.id == "777").unwrap().plan.as_mut().unwrap();
+        crate::check_analysis::plan_fixture::edit(plan, |plan| {
+            let seek = node_mut(&mut plan.root, 2).unwrap();
+            seek.names.relation.as_mut().unwrap().catalog = Some(catalog);
+            // The lookup still names the local table, but it does not supply a local seek.
+            let lookup = node_mut(&mut plan.root, 4).unwrap();
+            assert!(lookup.names.relation.as_ref().unwrap().catalog.is_none());
+        });
+        advice(&snapshot)
+            .into_iter()
+            .find(|finding| finding.queries.iter().any(|reference| reference.id == "777"))
+            .unwrap()
+    }
+    let local = observed(false, 1.0);
+    let unrelated = observed(true, 1.0);
+    assert!(local.fix.unwrap().sql.is_none(), "a local seek can establish a better existing access path");
+    assert!(unrelated.fix.unwrap().sql.is_some(), "a foreign index cannot suppress the local proposal");
+
+    let local = observed(false, 288.0);
+    let unrelated = observed(true, 288.0);
+    let name = "ix_support_tickets_priority";
+    assert!(local.caveats.iter().any(|word| word.contains(name)));
+    assert!(
+        !unrelated.caveats.iter().any(|word| word.contains(name)),
+        "an unrelated access must not be reported as local"
+    );
+}
+
+#[test]
+fn tuning_cannot_choose_between_conflicting_definitions_of_the_same_named_index() {
+    let mut drop = recommend("orders", &[], &[], 20.0);
+    drop.kind = "DropIndex".into();
+    drop.index.as_mut().unwrap().name = Some("ix_orders_channel".into());
+    let mut snapshot = recommended(vec![drop]);
+    snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::AllReadMembers));
+    assert!(advice(&snapshot)[0].fix.as_ref().unwrap().sql.is_some());
+
+    let mut other = snapshot.indexes.iter().find(|index| index.name == "ix_orders_channel").unwrap().clone();
+    other.columns = vec!["customer_id".into(), "channel".into()];
+    snapshot.indexes.push(other);
+    for _ in 0..2 {
+        assert!(advice(&snapshot).is_empty(), "a name alone cannot identify either captured index");
+        snapshot.indexes.reverse();
+    }
+}
+
 #[test]
 fn a_low_azure_score_gives_way_to_a_heavy_statement() {
-    let text = "SELECT [id], [subject] FROM [shop].[support_tickets] WHERE [customer_id] = @P1 AND [status] = @P2";
-    let with_statement = |heavy: bool, plan: bool, score: f64, estimate: f64, rows: f64| {
-        let mut s = recommended(vec![recommend("support_tickets", &["customer_id", "status"], &[], score)]);
-        ticket_statement(&mut s, "777", text, if heavy { 40_000.0 } else { 40.0 }, plan);
-        let w = s.workload.as_mut().unwrap();
-        if heavy {
-            w.total_time_ms = 400_000.0;
-        }
-        let q = w.queries.iter_mut().find(|q| q.id == "777").unwrap();
-        (q.logical_reads, q.rows) = (Some(1_500_000.0), Some(rows));
-        if let Some(plan) = q.plan.as_mut() {
-            crate::check_analysis::plan_fixture::edit(plan, |plan| {
-                if let Some(seek) = node_mut(&mut plan.root, 2) {
-                    seek.est_rows = estimate;
-                }
-            });
-        }
-        advice(&s)
-    };
+    let with_statement =
+        |heavy, plan, score, estimate, rows| advice(&ticket_workload(heavy, plan, score, estimate, rows));
     let mut all = Vec::new();
     for (heavy, plan, score, estimate, rows) in [
         (true, false, 3.0, 1.0, 0.0),
