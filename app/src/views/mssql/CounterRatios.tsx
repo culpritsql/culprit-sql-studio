@@ -1,9 +1,9 @@
-import type { CounterRatioReport } from "../gen/CounterRatioReport";
-import { t } from "../lib/i18n";
-import { NativeValue } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import type { CounterRatioReport } from "../../gen/CounterRatioReport";
+import { t } from "../../lib/i18n";
+import { NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
 
-/** The shared Rust view owns pairing, integer arithmetic and qualifications. */
+/** The native report owns pairing, integer arithmetic and qualifications. */
 export function CounterRatios({ report }: { report: CounterRatioReport }) {
   return <ObservationList collapseEntries source={t("ui.counter_ratios.source")} report={report}
     scope={t("view.counter_ratios.scope")}

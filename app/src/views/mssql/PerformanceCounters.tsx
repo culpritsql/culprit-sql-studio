@@ -1,4 +1,4 @@
-import { CounterRatios } from "../../components/CounterRatios";
+import { CounterRatios } from "./CounterRatios";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
 import type { PerformanceCounterReport } from "./reports";

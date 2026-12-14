@@ -1,5 +1,5 @@
 import { sectionBody } from "../../lib/report-sections";
-import { CounterRatios } from "../../components/CounterRatios";
+import { CounterRatios } from "./CounterRatios";
 import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIssue } from "../../components/ObservationList";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
