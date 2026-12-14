@@ -422,7 +422,6 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         culprit_portable_roster::builtin_roster(),
         culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
     ] {
-        let admits_optional = roster.require(&engine_ids::MYSQL).is_ok();
         ws.roster = Arc::new(roster);
         progress.plan = Some(simple.clone());
         *state.progress.lock().unwrap() = Some(progress.clone());
@@ -435,8 +434,9 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         *state.progress.lock().unwrap() = Some(progress.clone());
         PLAN_PRESENTATIONS.with(|count| count.set(0));
         let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap();
-        assert_eq!(reply.plan.is_some(), admits_optional);
-        assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), usize::from(admits_optional));
+        assert!(reply.plan.is_none(), "installing both engines cannot make a foreign plan part of this request");
+        assert!(reply.nodes.is_empty() && reply.request_key.is_none());
+        assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 0);
 
         for (invalid, expected) in
             [(&at_nominal_limit, Error::from(EngineRefusal::DepthLimit)), (&deep, culprit_model::plan::too_deep())]

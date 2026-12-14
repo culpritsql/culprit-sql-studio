@@ -155,7 +155,7 @@ impl<F: FixtureBinding> Recovery<F> {
     }
 
     /// Only a capture refused by the admitted writer may exercise the historical reader path.
-    pub(super) fn capture_for_refusal(
+    pub fn capture_for_refusal(
         expected: OriginalRefusal,
         destination: &str,
         schema: &str,

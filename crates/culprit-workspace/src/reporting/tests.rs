@@ -467,14 +467,6 @@ fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     let path = home.path().join("snapshot.json");
     let store = crate::store::Store::new(&paths);
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
-    snapshot.observations.push(Observation::database(
-        "multixacts",
-        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(FreezeAge {
-            subject: snapshot.server.database.clone(),
-            age: 1000.0,
-            freeze_max_age: Some(400_000_000.0),
-        }))),
-    ));
     let mysql: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
     let plan = mysql.queries().iter().find_map(|query| query.plan.clone()).unwrap();
     snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
@@ -495,6 +487,21 @@ fn digest_preserves_plan_owner_priority_after_structural_preflight() {
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("mysql"));
     assert_eq!(digest(&full).unwrap().taken_at, snapshot.taken_at);
+
+    // An attached plan can have a separate owner. An embedded observation cannot.
+    snapshot.observations.push(Observation::database(
+        "multixacts",
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(FreezeAge {
+            subject: snapshot.server.database.clone(),
+            age: 1000.0,
+            freeze_max_age: Some(400_000_000.0),
+        }))),
+    ));
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let error = digest(&full).unwrap_err();
+    assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
+    assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
+    snapshot.observations.pop();
 
     snapshot.identity = Some(snapshot.database_identity());
     snapshot.identity.as_mut().unwrap().engine = engine_ids::MYSQL;

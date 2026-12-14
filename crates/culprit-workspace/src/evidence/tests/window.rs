@@ -579,7 +579,10 @@ async fn open_clickhouse_window(
     rows: Vec<TelemetryRecord>,
     roster: Roster,
 ) -> Result<WarehouseWindowReport> {
-    let mut fixture = Fixture::capture(source, rows).await;
+    read_clickhouse_window(Fixture::capture(source, rows).await, roster).await
+}
+
+async fn read_clickhouse_window(mut fixture: Fixture, roster: Roster) -> Result<WarehouseWindowReport> {
     let budget = EvidenceReadBudget::default();
     let cancel = CancellationToken::new();
     let resources = fixture.service.resources(&PublishedResourceRequest::default(), budget, &cancel).await.unwrap();
@@ -627,8 +630,9 @@ async fn clickhouse_window_requires_the_declared_observation_from_every_original
         "jobs",
         "pending",
     ));
-    let roster = culprit_portable_roster::builtin_roster();
-    let error = open_clickhouse_window(source, rows, roster).await.unwrap_err();
+    use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
+    let fixture = Fixture::capture_after_refusal(source, rows, OriginalRefusal::NormalizedRecord).await;
+    let error = read_clickhouse_window(fixture, culprit_portable_roster::builtin_roster()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
