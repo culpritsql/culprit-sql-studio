@@ -71,6 +71,15 @@ pub fn retained_parameter_mechanism<F: NativePlanFacts>(view: PlanView<'_, F>) -
     (!scan_nodes.is_empty()).then_some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes })
 }
 
+fn has_runtime_evidence(cx: &Cx) -> bool {
+    cx.nodes.iter().any(|node| {
+        node.act_rows.is_some_and(|rows| rows.is_finite() && rows >= 0.0)
+            && node
+                .act_executions
+                .is_some_and(|executions| executions.is_finite() && executions >= 1.0 && executions.fract() == 0.0)
+    })
+}
+
 fn cached_selective_scan(node: &PlanNode, context: &PlanParameterContext, grammar: &GrammarProfile) -> bool {
     if node.kind != NodeKind::Scan
         || !node.children.is_empty()

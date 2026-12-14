@@ -45,15 +45,6 @@ fn parameter_label(parameter: &PlanParameter) -> Message {
     }
 }
 
-fn has_runtime_evidence(cx: &Cx) -> bool {
-    cx.nodes.iter().any(|node| {
-        node.act_rows.is_some_and(|rows| rows.is_finite() && rows >= 0.0)
-            && node
-                .act_executions
-                .is_some_and(|executions| executions.is_finite() && executions >= 1.0 && executions.fract() == 0.0)
-    })
-}
-
 pub(super) struct AccessComparison {
     estimated: f64,
     actual: f64,
