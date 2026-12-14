@@ -1,6 +1,9 @@
 //! A recorded read advances from admission to a single immutable outcome.
 //! The diagnostic owner binds a question, its answer and the episode that admitted it.
-use crate::{DiagnosticCaptureRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue, invalid_page};
+use crate::{
+    DiagnosticCaptureRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
+    diagnostic_revision::RevisionEpisode, invalid_page,
+};
 use culprit_model::Result;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -67,21 +70,46 @@ pub trait ReadQuestion: Copy + Eq {
     }
 }
 
+/// Bind an observed source question to the authority that can execute it.
+pub trait SelectedRead {
+    type Dataset;
+    type Question: ReadQuestion<Dataset = crate::DatasetFields<Self::Dataset>>;
+    type Scope;
+    fn question(&self) -> Self::Question;
+    fn basis(&self) -> &crate::DiagnosticEvidenceRef;
+    fn target(&self) -> &crate::CollectionTarget;
+    fn is_valid(&self) -> bool;
+
+    fn validated_target(&self) -> Option<&crate::CollectionTarget> {
+        self.is_valid().then(|| self.target())
+    }
+    fn selection_key(&self) -> culprit_model::Result<String>;
+    fn matches_activity_scope(&self, scope: &Self::Scope) -> bool;
+}
+
+/// Use the actual revision for both the original receipts and the enrolled reads.
+pub trait ReadEpisode<Focus, Answer>: RevisionEpisode<Self::Event> {
+    type Event;
+
+    fn read_stages(&self) -> &SourceReadStages<Focus, Answer>;
+    fn has_reusable_context(&self, focus: &Focus) -> bool;
+}
+
 /// Native proof required to attach an observation to its owner.
-pub trait ReadFocus<Answer>: Clone + PartialEq {
-    type Question: ReadQuestion;
-    type Episode;
+pub trait ReadFocus<Answer>: SelectedRead + Clone + PartialEq {
+    type Episode: ReadEpisode<Self, Answer>;
     const STAGE_LIMIT: usize;
 
-    fn question(&self) -> Self::Question;
     fn observation_ordinal(&self) -> ObservationOrdinal;
     fn position(&self) -> (usize, ObservationOrdinal) {
         (self.question().policy().order, self.observation_ordinal())
     }
     fn stage_key(&self, episode_id: &str) -> Result<String>;
     fn follows(&self, stages: &SourceReadStages<Self, Answer>) -> bool;
-    fn accepts(&self, state: &SourceReadStageState<Answer>) -> bool;
-    fn matches_episode(&self, state: &SourceReadStageState<Answer>, episode: &Self::Episode) -> bool;
+    fn accepts_answer(&self, answer: &Answer) -> bool;
+    fn retains_result_rows(&self) -> bool;
+    fn matches_prerequisite(&self, episode: &Self::Episode) -> bool;
+    fn requires_latest_original(&self) -> bool;
 }
 
 pub trait ReadAnswer {
@@ -109,6 +137,24 @@ pub enum SourceReadStageState<Answer> {
     Stopped { issue: DiagnosticAnalysisIssue },
 }
 
+impl<Answer> SourceReadStageState<Answer> {
+    /// An answered question owns its full proof. A capture alone can settle only
+    /// questions that never need original result rows for offline interpretation.
+    fn accepts_focus(&self, focus: &impl ReadFocus<Answer>) -> bool {
+        match self {
+            Self::Answered { answer } => focus.accepts_answer(answer),
+            _ if !focus.is_valid() => false,
+            Self::Captured { capture } => !focus.retains_result_rows() && capture.is_source_result_for(focus.basis()),
+            Self::Recovered => focus.question().requires_live_episode(),
+            _ => true,
+        }
+    }
+}
+
+fn belongs_to_episode<Focus: ReadFocus<Answer>, Answer>(focus: &Focus, episode: &Focus::Episode) -> bool {
+    focus.target().same_resource(&episode.history().scope.target) && focus.matches_prerequisite(episode)
+}
+
 impl<Answer: PartialEq> SourceReadStageState<Answer> {
     fn permits(&self, next: &Self) -> bool {
         self == next
@@ -126,11 +172,14 @@ impl<Answer: PartialEq> SourceReadStageState<Answer> {
 
 impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
     pub fn is_valid(&self) -> bool {
-        self.focus.accepts(&self.state)
+        self.state.accepts_focus(&self.focus)
     }
 
     pub fn matches_episode(&self, episode: &Focus::Episode) -> bool {
-        self.is_valid() && self.focus.matches_episode(&self.state, episode)
+        self.is_valid()
+            && belongs_to_episode(&self.focus, episode)
+            && (!matches!(self.state, SourceReadStageState::Recovered)
+                || episode.history().lifecycle == DiagnosticLifecycle::Resolved)
     }
 
     /// Check the stable identity before recovering original bodies or cost artifacts.
@@ -185,7 +234,10 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStage<Focus, Answer> {
     where
         Answer: PartialEq,
     {
-        if !self.is_valid() || !self.permits(state, lifecycle) || self.state != *state && !self.focus.accepts(state) {
+        if !self.is_valid()
+            || !self.permits(state, lifecycle)
+            || self.state != *state && !state.accepts_focus(&self.focus)
+        {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         Ok(())

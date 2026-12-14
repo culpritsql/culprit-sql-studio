@@ -1,12 +1,12 @@
 //! Operational selections share one envelope with declared engine requests.
 //! Native types decide only which of their own subjects and inputs are admissible.
-use super::{CollectionSelection, SelectedRead, SelectionTarget, SnapshotInput};
+use super::{CollectionSelection, SelectionTarget, SnapshotInput};
 use crate::{
     CollectionRequestFields, CollectionSubject, DatasetFields, NativeDatasetRules, RequestBinding, SourcePartition,
     TelemetryCollection,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, SnapshotSelectionFocus},
     history_bounds, invalid_page,
-    source_read::{ReadQuestion, SharedReadAuthority, SourceReadExecutionScope},
+    source_read::{ReadQuestion, SelectedRead, SharedReadAuthority, SourceReadExecutionScope},
     valid_key,
 };
 use chrono::{DateTime, Utc};
@@ -34,7 +34,7 @@ impl<D, Row, Target, Focus, Execution> CollectionRequestFields<CollectionSelecti
     pub fn collection(&self) -> TelemetryCollection<DatasetFields<D>>
     where
         D: Copy,
-        Focus: SelectedRead<D>,
+        Focus: SelectedRead<Dataset = D>,
     {
         self.selection.collection()
     }
@@ -56,7 +56,7 @@ where
     L: ActivityLock,
     D: SnapshotAdmission<RequestPoint<N, L>>,
     Target: SelectionTarget<RequestPoint<N, L>, Dataset = D>,
-    Focus: SelectedRead<D, Question: ReadQuestion<SharedAuthority = Shared>>,
+    Focus: SelectedRead<Dataset = D, Question: ReadQuestion<SharedAuthority = Shared>>,
     Shared: SharedReadAuthority,
 {
     /// Establish request and target ownership before any family-specific check runs.
@@ -85,7 +85,7 @@ where
             CollectionSelection::SourceRead { focus, execution } => {
                 if self.subject != execution.subject()
                     || !focus.validated_target().is_some_and(|target| {
-                        execution.accepts_question(focus.selected_question()) && execution.matches_target(target)
+                        execution.accepts_question(focus.question()) && execution.matches_target(target)
                     })
                 {
                     return Err(locate_error!(invalid_page(), "telemetry.request.source_read_binding"));

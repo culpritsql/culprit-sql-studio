@@ -2,13 +2,13 @@
 use super::mysql::MysqlPrerequisiteReceipts;
 use super::{
     MAX_SOURCE_READ_STAGES, ObservationOrdinal, Result, SourceReadAnswer, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion, SourceReadStageState, SourceReadStages, invalid,
+    SourceReadQuestion, SourceReadStages, invalid,
 };
 use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
+use crate::telemetry::{DiagnosticEpisode, DiagnosticInvestigationEvent, DiagnosticSignal};
 use culprit_protocol::{
-    ActivityCondition, DiagnosticCaptureRef, DiagnosticLifecycle,
-    source_read::{ReadAnswer, ReadFocus, ReadQuestion},
+    ActivityCondition, CollectionTarget, DiagnosticCaptureRef,
+    source_read::{ReadAnswer, ReadEpisode, ReadFocus, SelectedRead},
 };
 
 impl SourceReadFocus {
@@ -28,20 +28,57 @@ impl SourceReadFocus {
     }
 }
 
+impl SelectedRead for SourceReadFocus {
+    type Dataset = crate::telemetry::NativeDataset;
+    type Question = SourceReadQuestion;
+    type Scope = crate::facts::EngineFact;
+
+    fn question(&self) -> Self::Question {
+        self.question
+    }
+
+    fn basis(&self) -> &culprit_protocol::DiagnosticEvidenceRef {
+        &self.basis
+    }
+
+    fn target(&self) -> &CollectionTarget {
+        &self.target
+    }
+
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
+    }
+
+    fn selection_key(&self) -> Result<String> {
+        self.key()
+    }
+
+    fn matches_activity_scope(&self, scope: &Self::Scope) -> bool {
+        scope.metadata_lock_context().is_some_and(|result| self.metadata_lock_request() == Some(&result.request.focus))
+    }
+}
+
 impl ReadAnswer for SourceReadAnswer {
     fn capture(&self) -> &DiagnosticCaptureRef {
         self.result()
     }
 }
 
+impl ReadEpisode<SourceReadFocus, SourceReadAnswer> for DiagnosticEpisode {
+    type Event = DiagnosticInvestigationEvent;
+
+    fn read_stages(&self) -> &SourceReadStages {
+        &self.source_reads
+    }
+
+    fn has_reusable_context(&self, focus: &SourceReadFocus) -> bool {
+        self.source_read_context_reuse(focus).is_some()
+    }
+}
+
 impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
-    type Question = SourceReadQuestion;
     type Episode = DiagnosticEpisode;
     const STAGE_LIMIT: usize = MAX_SOURCE_READ_STAGES;
-
-    fn question(&self) -> Self::Question {
-        self.question
-    }
 
     fn observation_ordinal(&self) -> ObservationOrdinal {
         match &self.prerequisite {
@@ -63,22 +100,20 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
         }
     }
 
-    fn accepts(&self, state: &SourceReadStageState) -> bool {
-        match state {
-            SourceReadStageState::Answered { answer } => answer.matches_focus(self),
-            _ if !self.is_valid() => false,
-            SourceReadStageState::Captured { capture } => {
-                !self.retains_result_rows() && capture.is_source_result_for(&self.basis)
-            }
-            SourceReadStageState::Recovered => self.question.requires_live_episode(),
-            _ => true,
-        }
+    fn accepts_answer(&self, answer: &SourceReadAnswer) -> bool {
+        answer.matches_focus(self)
     }
 
-    fn matches_episode(&self, state: &SourceReadStageState, episode: &DiagnosticEpisode) -> bool {
+    fn retains_result_rows(&self) -> bool {
+        Self::retains_result_rows(self)
+    }
+
+    fn requires_latest_original(&self) -> bool {
+        matches!(&self.prerequisite, SourceReadPrerequisite::Mssql(proof) if proof.requires_latest_original())
+    }
+
+    fn matches_prerequisite(&self, episode: &DiagnosticEpisode) -> bool {
         self.basis_matches_episode(episode)
-            && self.target.same_resource(&episode.scope.target)
-            && (!matches!(state, SourceReadStageState::Recovered) || episode.lifecycle == DiagnosticLifecycle::Resolved)
             && match &self.prerequisite {
                 SourceReadPrerequisite::Mssql(proof) => episode.matches_mssql_prerequisite(proof),
                 SourceReadPrerequisite::Postgres(proof) => episode.matches_postgres_prerequisite(proof),
@@ -96,20 +131,6 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
 }
 
 impl SourceReadFocus {
-    pub(super) fn qualifies_for_enrollment(&self, existing: &SourceReadStages, episode: &DiagnosticEpisode) -> bool {
-        if existing.get_focus(self).is_some() {
-            // The episode has already verified this immutable receipt. A newer observation cannot replace it.
-            return true;
-        }
-        self.matches_episode(&SourceReadStageState::Pending, episode)
-            && match &self.prerequisite {
-                SourceReadPrerequisite::Mssql(proof) if proof.requires_latest_original() => {
-                    self.basis.as_ref() == &episode.latest
-                }
-                _ => true,
-            }
-    }
-
     fn basis_matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
         match &self.prerequisite {
             SourceReadPrerequisite::Postgres(proof) => proof.continuation().map_or_else(

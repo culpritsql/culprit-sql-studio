@@ -49,6 +49,27 @@ fn the_single_transaction_metadata_receipt_keeps_its_source_ordinal_and_nullable
 }
 
 #[test]
+fn an_authentic_capture_cannot_replace_the_required_transaction_metadata_answer() {
+    let trial = trial();
+    let question = SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata);
+    let answered = trial.checkpoint.episodes.iter().find_map(|episode| episode.source_reads.get(question)).unwrap();
+    let capture = trial.answer.result;
+    assert!(capture.is_source_result_for(&answered.focus.basis));
+    assert_eq!(answered.result(), Some(&capture));
+    let mut collecting = answered.clone();
+    collecting.state = SourceReadStageState::Collecting;
+    let mut stages = SourceReadStages::from_stages(vec![collecting.clone()]).unwrap();
+    let bare_capture = SourceReadStageState::Captured { capture };
+    assert!(stages.transition(&answered.focus, bare_capture.clone(), DiagnosticLifecycle::Active).is_err());
+    assert_eq!(stages.get(question), Some(&collecting));
+    collecting.state = bare_capture;
+    let wire = serde_json::to_vec(&[collecting]).unwrap();
+    assert!(serde_json::from_slice::<SourceReadStages>(&wire).is_err());
+    stages.transition(&answered.focus, answered.state.clone(), DiagnosticLifecycle::Active).unwrap();
+    assert_eq!(stages.get(question), Some(answered));
+}
+
+#[test]
 fn a_second_exact_observation_preserves_initial_answer_and_stage_identity_across_roundtrip() {
     let trial = trial();
     let (episode, source, row, reference) = fresh(&trial, "2020-01-01T12:01:10Z", 3);
