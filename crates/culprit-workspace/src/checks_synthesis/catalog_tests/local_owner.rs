@@ -27,7 +27,7 @@ async fn primary(known_role: bool) -> EvidenceCapture {
     capture(source, records, 90, "2020-01-01T12:01:00Z", EvidenceFamily::ActivityObservations).await
 }
 
-fn local_table(primary: &dyn OriginalProjection<NativeProjection>) -> (CollectionDescription, Vec<TelemetryRecord>) {
+fn local_table(primary: &NativeProjection<'_>) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (mut source, rows) = table_rows(primary, "2020-01-01T10:00:00Z", false);
     source.partition = primary.source().partition.clone();
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = source.observation else { panic!() };

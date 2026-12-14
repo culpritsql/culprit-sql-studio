@@ -20,7 +20,6 @@ use crate::capture_fixtures::{
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::source_id;
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::plan::digest;
 use culprit_model::{
@@ -627,5 +626,5 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     let _ = TaskAllocationActivity::InternalObjects;
     let _ = EvidenceGapReason::MissingRows;
     let _ = reference(&shared_cap, 0);
-    let _: &dyn OriginalProjection<NativeProjection> = &shared_orig;
+    let _: &NativeProjection<'_> = &shared_orig;
 }

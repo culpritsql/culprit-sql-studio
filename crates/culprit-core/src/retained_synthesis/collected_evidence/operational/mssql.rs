@@ -1,6 +1,5 @@
 use super::{
-    OriginalProjection, Pressure, Result, StorageRead, TelemetryRecord, invalid, record_posture_collected,
-    set_source_state, source_id,
+    Pressure, Result, StorageRead, TelemetryRecord, invalid, record_posture_collected, set_source_state, source_id,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
@@ -14,7 +13,7 @@ use culprit_mssql::dataset::{DatabaseAnalysis, DatasetRules};
 use culprit_mssql::operations::reads::cleanup::RetainedCleanup;
 
 fn populate_backup_history(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     snapshot: &mut Snapshot,
     measured: &mut OperationalEvidence,
 ) -> Result<()> {
@@ -39,10 +38,10 @@ fn populate_backup_history(
     Ok(())
 }
 
-type Projection = fn(&dyn OriginalProjection<NativeProjection>, &mut Snapshot, &mut OperationalEvidence) -> Result<()>;
+type Projection = fn(&NativeProjection<'_>, &mut Snapshot, &mut OperationalEvidence) -> Result<()>;
 
 fn populate_plan_cache(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     snapshot: &mut Snapshot,
     measured: &mut OperationalEvidence,
 ) -> Result<()> {
@@ -73,7 +72,7 @@ fn populate_plan_cache(
 }
 
 fn populate_wait_counters(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     snapshot: &mut Snapshot,
     measured: &mut OperationalEvidence,
 ) -> Result<()> {
@@ -109,7 +108,7 @@ impl NativeDataset {
 impl Snapshot {
     pub(super) fn apply_operational_population(
         &mut self,
-        original: &dyn OriginalProjection<NativeProjection>,
+        original: &NativeProjection<'_>,
         header: &StateSnapshotDescription,
         measured: &mut OperationalEvidence,
     ) -> Result<()> {

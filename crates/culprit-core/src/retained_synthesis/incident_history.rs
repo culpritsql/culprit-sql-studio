@@ -3,7 +3,7 @@
 use crate::evidence::NativeProjection;
 use crate::telemetry::*;
 use culprit_checks::views::incident_history::{HistoryRevision, explain};
-use culprit_evidence::original_projection::{OriginalProjection, references::ReferencedRows};
+use culprit_evidence::original_projection::references::ReferencedRows;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{error::Result, locate_error};
 use culprit_protocol::reports::incident_history_report::{IncidentHistoryProvenance, IncidentHistoryReport};
@@ -78,9 +78,7 @@ pub(crate) fn bind_original<'a>(
     ReferencedRows::from_exports(source, original, population, rows, read_complete, revision)
 }
 
-pub(super) fn retained(
-    original: &dyn OriginalProjection<NativeProjection>,
-) -> Result<ReferencedRows<'_, DiagnosticRevision>> {
+pub(super) fn retained<'a>(original: &'a NativeProjection<'a>) -> Result<ReferencedRows<'a, DiagnosticRevision>> {
     let header = qualified_header(original.source())?;
     ReferencedRows::bind(original, TelemetryStream::OperationalSamples, header.records, revision)
 }

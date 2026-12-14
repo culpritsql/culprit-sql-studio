@@ -4,7 +4,6 @@ use super::*;
 use crate::capture_fixtures::current_execution_profile::{
     ExecutionProfileCase, current_execution_profile_fixture, current_execution_profile_result,
 };
-use culprit_core::evidence::NativeProjection;
 use culprit_model::t;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
@@ -220,7 +219,7 @@ async fn tampered_answer_ranges_cannot_override_authenticated_operator_rows() {
         profile.verified_original().unwrap(),
         history.verified_original().unwrap(),
     ];
-    let refs = originals.iter().map(|input| input as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
+    let refs = originals.iter().collect::<Vec<_>>();
     if let Ok(stages) = SourceReadStages::from_stages(stages) {
         episode.source_reads = stages;
         assert!(

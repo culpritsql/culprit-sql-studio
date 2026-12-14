@@ -5,7 +5,6 @@ use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_model::{coverage::SourceOutcome, locate_error};
 mod incident_history;

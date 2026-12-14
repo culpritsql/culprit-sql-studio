@@ -306,7 +306,6 @@ async fn the_default_channel_keeps_its_native_label_recipe_in_saved_changes() {
 
 #[tokio::test]
 async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_options_without_another_read() {
-    use culprit_evidence::original_projection::OriginalProjection;
     let (source, records) = crate::capture_fixtures::replication::replication_evidence(
         crate::capture_fixtures::replication::ReplicationCase::MySqlPurgedGtids,
     );
@@ -345,7 +344,7 @@ async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_option
     let [entry] = history.entries.as_slice() else { panic!("expected the incident in Studio history") };
     assert!(entry.title.contains("purged binary logs") && entry.next_step.contains("another source"));
     let episode = revision.episode.finish_original_observation_planning().unwrap();
-    let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&original];
+    let originals: &[&NativeProjection<'_>] = &[&original];
     let answer = explanations::IncidentExplanations::new(originals)
         .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
         .unwrap();

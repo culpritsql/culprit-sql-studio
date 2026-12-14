@@ -4,7 +4,6 @@ use crate::collector::analytical::test_support::LocalCaptureFixture;
 use crate::collector::outbox::CompletedCaptureBudget;
 use crate::collector::synthesis::SynthesisRequest;
 use culprit_core::SnapshotDraft;
-use culprit_core::evidence::NativeProjection;
 use culprit_model::{
     check_evidence::CheckStatus,
     coverage::StateSourceCoverage,
@@ -346,10 +345,7 @@ async fn missing_context_adds_plain_reasons_without_changing_native_lifecycle_or
             move |input| {
                 let originals =
                     input.captures().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
-                let borrowed = originals
-                    .iter()
-                    .map(|original| original as &dyn OriginalProjection<NativeProjection>)
-                    .collect::<Vec<_>>();
+                let borrowed = originals.iter().map(|original| original).collect::<Vec<_>>();
                 let output = synthesizer().analyze_originals(
                     &borrowed,
                     input.recorded_at(),

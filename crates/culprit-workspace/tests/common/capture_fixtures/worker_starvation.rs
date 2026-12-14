@@ -9,7 +9,6 @@ use crate::capture_fixtures::{
     investigations::{memory::request_memory_investigation_fixture, shared::shared_investigation_fixture},
 };
 use culprit_core::telemetry::NativeDataset;
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::MeasurementScope;
 use culprit_model::{
     ActivityScopeBasis, CaptureIdentity, CaptureRevision,

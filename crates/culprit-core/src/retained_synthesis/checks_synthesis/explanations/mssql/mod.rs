@@ -1,7 +1,4 @@
-use super::{
-    EngineFact, Explanation, OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster, invalid,
-    operational_point,
-};
+use super::{EngineFact, Explanation, ResolvedEngine, Result, RetainedAccess, Roster, invalid, operational_point};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::operational_reports::SingleSource;
 use crate::retained_synthesis::remap_integrity;
@@ -21,7 +18,7 @@ use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
 
 pub fn request_memory(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     position: usize,
     owner: ResolvedEngine,
     roster: &Roster,
@@ -57,17 +54,17 @@ pub(super) fn grant_rows<'a>(
 
 fn bind_participants(
     incident: IncidentExplanation<RequestParticipant<'_, ActivityObservation>>,
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     position: usize,
 ) -> Result<Explanation> {
-    let reference = culprit_evidence::original_projection::references::reference_at(original, position)?;
+    let reference = original.reference(position)?;
     let mut resolved: Explanation = incident.try_map_queries(|participant| participant.bind(&reference))?;
     deduplicate(&mut resolved.candidates)?;
     deduplicate(&mut resolved.culprits)?;
     Ok(resolved)
 }
 
-pub fn compilation(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
+pub fn compilation(original: &NativeProjection<'_>, position: usize) -> Result<Explanation> {
     let point = operational_point(original, position)?;
     let (outcome, observations) = CapturedRows::<crate::Observation>::verified_observations(original, &point.source)?;
     let context = original.source().snapshot_read_context()?;
@@ -76,7 +73,7 @@ pub fn compilation(original: &dyn OriginalProjection<NativeProjection>, position
     Ok(compiler::incident(report, &point.key))
 }
 
-fn page(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
+fn page(original: &NativeProjection<'_>, position: usize) -> Result<Explanation> {
     let point = operational_point(original, position)?;
     let (outcome, observations) = CapturedRows::<crate::Observation>::verified_observations(original, &point.source)?;
     let rows = observations
@@ -87,10 +84,10 @@ fn page(original: &dyn OriginalProjection<NativeProjection>, position: usize) ->
 }
 
 /// A focused answer can only be the single authenticated row in the selected original.
-fn page_followup(
-    original: &dyn OriginalProjection<NativeProjection>,
+fn page_followup<'a>(
+    original: &'a NativeProjection<'a>,
     position: usize,
-) -> Result<(NativeReadContext, PageFollowup<'_, ActivityObservation>, culprit_model::SourceOutcome)> {
+) -> Result<(NativeReadContext, PageFollowup<'a, ActivityObservation>, culprit_model::SourceOutcome)> {
     let source = original.source();
     let coverage = SingleSource::coverage(source)?;
     let (outcome, observations) =
@@ -101,11 +98,7 @@ fn page_followup(
     Ok((context, result, outcome))
 }
 
-pub fn writers(
-    original: &dyn OriginalProjection<NativeProjection>,
-    position: usize,
-    owner: ResolvedEngine,
-) -> Result<Explanation> {
+pub fn writers(original: &NativeProjection<'_>, position: usize, owner: ResolvedEngine) -> Result<Explanation> {
     let (context, PageFollowup::Writers { focus, observation: Some(point) }, outcome) =
         page_followup(original, position)?
     else {
@@ -115,7 +108,7 @@ pub fn writers(
     bind_participants(explanation, original, position)
 }
 
-pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
+pub fn holders(original: &NativeProjection<'_>, position: usize) -> Result<Explanation> {
     let (context, PageFollowup::Holders { focus, observation: Some(point) }, outcome) =
         page_followup(original, position)?
     else {
@@ -156,7 +149,7 @@ impl NativeDataset {
 impl IncidentSample<'_> {
     pub(super) fn explain(
         self,
-        original: &dyn OriginalProjection<NativeProjection>,
+        original: &NativeProjection<'_>,
         position: usize,
         access: RetainedAccess<'_>,
     ) -> Result<Explanation> {
@@ -169,7 +162,7 @@ impl IncidentSample<'_> {
             Self::MemoryFailure(failure) => {
                 let report = crate::retained_synthesis::collected_resources::memory_failures_from_original(original)?;
                 let point = culprit_checks::views::retained_failures::FailurePoint::without_context(failure);
-                Ok(point.incident(report, super::reference_at(original, position)?))
+                Ok(point.incident(report, original.reference(position)?))
             }
             Self::NoExplanation => Ok(Explanation::default()),
         }
@@ -177,7 +170,7 @@ impl IncidentSample<'_> {
 }
 
 pub(super) fn task_space_report(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     access: RetainedAccess<'_>,
 ) -> Result<TaskSpaceReport> {
     SingleSource::original(original, access.owner(), access.roster())?.task_space()

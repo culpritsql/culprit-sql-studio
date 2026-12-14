@@ -15,7 +15,6 @@ use culprit_model::{coverage::StateSourceCoverage, plan::DefinitionPayload};
 #[tokio::test]
 async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row() {
     use culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in;
-    use culprit_evidence::original_projection::OriginalProjection;
 
     let (mut source, mut records) = clickhouse_failure_with_family();
     let mut repeated = records[0].clone();
@@ -126,7 +125,6 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
 
 #[tokio::test]
 async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
-    use culprit_evidence::original_projection::OriginalProjection;
     let (source, records) = clickhouse_archive_capture();
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -164,8 +162,6 @@ async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
 
 #[tokio::test]
 async fn retained_clickhouse_object_findings_keep_their_evidence_without_private_labels() {
-    use culprit_evidence::original_projection::OriginalProjection;
-
     let (mut source, mut records) = crate::capture_fixtures::clickhouse::clickhouse_incident_capture();
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     for point in [
@@ -269,7 +265,6 @@ async fn retained_clickhouse_object_findings_keep_their_evidence_without_private
 #[tokio::test]
 async fn retained_clickhouse_explanation_caps_context_in_original_receipt_order() {
     use culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in;
-    use culprit_evidence::original_projection::OriginalProjection;
 
     let (mut source, failure) = crate::capture_fixtures::clickhouse::clickhouse_failure();
     let mut records = vec![failure];
@@ -347,7 +342,6 @@ fn synthesize(capture: &EvidenceCapture) -> culprit_core::DerivedDiagnosis {
 }
 
 fn verify_incident_journal(capture: &EvidenceCapture) {
-    use culprit_evidence::original_projection::OriginalProjection;
     let original = capture.verified_original().unwrap();
     let references = (0..original.records().len()).map(|index| original.reference(index).unwrap()).collect::<Vec<_>>();
     let rows = original

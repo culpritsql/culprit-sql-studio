@@ -4,7 +4,7 @@ use super::projection::SettingSource;
 use crate::{
     analytical::evidence::EvidenceDomain,
     original_projection::{
-        ExportProjection, OriginalProjection,
+        OriginalProjection,
         catalog::{CatalogSource, ReadOwner},
         invalid,
         references::verified_range,
@@ -19,7 +19,7 @@ use culprit_protocol::{
 use std::collections::BTreeSet;
 
 pub struct RecordedSettings<'a, Row: RetainedRecord> {
-    original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+    original: &'a OriginalProjection<'a, Row>,
     acquisition: &'a NativeReadContext,
     observed_until: &'a str,
     rows: Vec<&'a SettingObservation>,
@@ -31,7 +31,7 @@ where
     Row::Source: SettingSource,
     SettingObservation: SnapshotRow<Row>,
 {
-    pub fn read<D>(original: &'a dyn OriginalProjection<ExportProjection<Row>>) -> Result<Self>
+    pub fn read<D>(original: &'a OriginalProjection<'a, Row>) -> Result<Self>
     where
         D: EvidenceDomain<Row = Row, Source = Row::Source>,
     {
@@ -77,7 +77,7 @@ where
         })
     }
 
-    pub fn original(&self) -> &'a dyn OriginalProjection<ExportProjection<Row>> {
+    pub fn original(&self) -> &'a OriginalProjection<'a, Row> {
         self.original
     }
 

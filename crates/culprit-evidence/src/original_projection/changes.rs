@@ -1,7 +1,5 @@
 //! Bind interpreted changes to authenticated rows before applying the common disclosure and output budget.
-use super::{
-    ExportProjection, OriginalProjection, SelectedOriginals, invalid, settings::Comparison, state::SnapshotEnvelope,
-};
+use super::{OriginalProjection, SelectedOriginals, invalid, settings::Comparison, state::SnapshotEnvelope};
 use culprit_model::{
     Result,
     dialect::grammar::GrammarProfile,
@@ -21,7 +19,7 @@ use replication::ReplicationComparison;
 
 /// A settings projection keeps its authenticated pair even if the interpreter observed no changes.
 pub struct SettingChanges<'a, Row: RetainedRecord, Identity> {
-    pub comparison: Comparison<'a, ExportProjection<Row>>,
+    pub comparison: Comparison<'a, Row>,
     pub events: Vec<ChangeEvent<Identity>>,
 }
 
@@ -41,7 +39,7 @@ where
     Row::Source: SnapshotEnvelope + ReplicationSource<Record = Row>,
 {
     pub fn select<Time, Diagnostics>(
-        selection: &SelectedOriginals<'a, ExportProjection<Row>>,
+        selection: &SelectedOriginals<'a, Row>,
         settings: Option<SettingChanges<'a, Row, Identity>>,
         jobs: Option<JobExecutionProjection<Identity, Time, Diagnostics>>,
     ) -> Result<Self> {
@@ -96,7 +94,7 @@ where
 /// The job interpreter has already selected actual UTC events. Keep its assessment and the
 /// original together so publication cannot use an identical job key on a different capture.
 struct JobChanges<'a, Row: RetainedRecord, Identity> {
-    original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+    original: &'a OriginalProjection<'a, Row>,
     assessment: JobExecutionAssessment,
     events: Vec<ChangeEvent<Identity>>,
 }

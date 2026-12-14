@@ -652,7 +652,7 @@ impl RetainedCaptureBuffer {
         }
     }
 
-    fn projection(&self) -> RetainedProjection<'_> {
+    fn projection(&self) -> NativeProjection<'_> {
         let mut ordinals = std::collections::BTreeMap::<&'static str, u32>::new();
         let rows = self
             .exported
@@ -664,49 +664,24 @@ impl RetainedCaptureBuffer {
                 culprit_core::evidence::OriginalProjectionRecord::new(row, current, row.payload_sha256().unwrap())
             })
             .collect();
-        RetainedProjection { buffer: self, rows, gaps: vec![] }
-    }
-}
-
-struct RetainedProjection<'a> {
-    gaps: Vec<culprit_protocol::EvidenceGap>,
-    buffer: &'a RetainedCaptureBuffer,
-    rows: Vec<culprit_core::evidence::OriginalProjectionRecord<'a>>,
-}
-
-impl OriginalProjection<NativeProjection> for RetainedProjection<'_> {
-    fn source(&self) -> &CollectionDescription {
-        &self.buffer.source
-    }
-    fn original(&self) -> &DiagnosticCaptureRef {
-        &self.buffer.original
-    }
-    fn records(&self) -> &[culprit_core::evidence::OriginalProjectionRecord<'_>] {
-        &self.rows
-    }
-    fn reference_coverage(&self) -> &ReferenceCoverage {
-        &self.buffer.coverage
-    }
-    fn captured_rows(&self, stream: TelemetryStream) -> Option<u32> {
-        self.buffer
+        let streams = self
             .source
             .observation
             .collection()
             .streams()
-            .contains(&stream)
-            .then(|| self.buffer.exported.iter().filter(|row| row.record.stream() == stream).count() as u32)
-    }
-    fn selected_streams(&self) -> Box<dyn Iterator<Item = TelemetryStream> + '_> {
-        Box::new(self.buffer.source.observation.collection().streams().iter().copied())
-    }
-    fn collected_from(&self) -> &str {
-        "2020-01-01T12:00:00Z"
-    }
-    fn collected_until(&self) -> &str {
-        "2020-01-01T12:00:01Z"
-    }
-    fn gaps(&self) -> &[culprit_protocol::EvidenceGap] {
-        &self.gaps
+            .iter()
+            .map(|stream| (*stream, ordinals.get(stream.file_name()).copied().unwrap_or_default()))
+            .collect();
+        NativeProjection {
+            source: &self.source,
+            receipt: self.original.clone(),
+            rows,
+            coverage: &self.coverage,
+            streams,
+            collected_from: "2020-01-01T12:00:00Z",
+            collected_until: "2020-01-01T12:00:01Z",
+            gaps: &[],
+        }
     }
 }
 
@@ -832,7 +807,7 @@ fn complete_deadlock_history(until: &str) -> RetainedCaptureBuffer {
     )
 }
 
-fn replay_deadlocks(proof: &RetainedProjection<'_>) -> culprit_model::deadlock::DeadlockReport {
+fn replay_deadlocks(proof: &NativeProjection<'_>) -> culprit_model::deadlock::DeadlockReport {
     let roster = crate::fixture_admission::fixture_roster();
     let result = crate::collected_evidence::analyze_operational_original_in(
         proof,
@@ -914,12 +889,13 @@ fn retained_deadlocks_keep_observed_graphs_without_claiming_a_complete_count_ove
     let mut proof = buffer.projection();
     let complete = replay_deadlocks(&proof);
     proof.rows.pop();
-    proof.gaps.push(culprit_protocol::EvidenceGap {
+    let gaps = [culprit_protocol::EvidenceGap {
         stream: Some(TelemetryStream::DeadlockEvents),
         batch_id: None,
         row_ordinal: Some(2),
         reason: culprit_protocol::EvidenceGapReason::MissingRows,
-    });
+    }];
+    proof.gaps = &gaps;
     let partial = replay_deadlocks(&proof);
     assert_eq!(partial.deadlocks.len(), 1);
     assert_eq!(partial.deadlocks[0].id, complete.deadlocks[0].id);
@@ -1014,17 +990,8 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
         environment: None,
         database_name: None,
     };
-    let incident_gold = policy()
-        .analyze_originals(
-            &[
-                &diag_projection as &dyn OriginalProjection<NativeProjection>,
-                &shared_basis as &dyn OriginalProjection<NativeProjection>,
-            ],
-            RECORDED_AT,
-            &shared_display,
-            vec![],
-        )
-        .unwrap();
+    let incident_gold =
+        policy().analyze_originals(&[&diag_projection, &shared_basis], RECORDED_AT, &shared_display, vec![]).unwrap();
     incident_gold.validate().unwrap();
     assert_eq!(incident_gold.incidents.len(), 1);
     let incident = &incident_gold.incidents[0];
@@ -1055,9 +1022,7 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     );
     let db_buf = RetainedCaptureBuffer::new(db_source, "db-deadlock-capture-1", vec![sample_deadlock_record()]);
     let db_basis = db_buf.projection();
-    let finding_gold = policy()
-        .analyze_originals(&[&db_basis as &dyn OriginalProjection<NativeProjection>], RECORDED_AT, &display(), vec![])
-        .unwrap();
+    let finding_gold = policy().analyze_originals(&[&db_basis], RECORDED_AT, &display(), vec![]).unwrap();
     finding_gold.validate().unwrap();
     let deadlock_finding =
         finding_gold.findings.iter().find(|row| row.finding.check == "deadlocks").expect("deadlocks finding");
@@ -1355,14 +1320,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
     let backup_row = backup_history_row(backup_obs);
     let backup_buf = RetainedCaptureBuffer::new(backup_source, "azure-stale-backup-1", vec![backup_row]);
     let backup_proj = backup_buf.projection();
-    let backup_gold = policy()
-        .analyze_originals(
-            &[&backup_proj as &dyn OriginalProjection<NativeProjection>],
-            "2026-03-25T12:02:00Z",
-            &display(),
-            vec![],
-        )
-        .unwrap();
+    let backup_gold = policy().analyze_originals(&[&backup_proj], "2026-03-25T12:02:00Z", &display(), vec![]).unwrap();
     backup_gold.validate().unwrap();
     let stale_finding = backup_gold
         .findings
@@ -1410,14 +1368,7 @@ async fn backup_history_and_database_properties_captures_synthesize_posture_find
     };
     let hs_buf = RetainedCaptureBuffer::new(hs_source, "azure-hyperscale-backup-1", vec![]);
     let hs_proj = hs_buf.projection();
-    let hs_gold = policy()
-        .analyze_originals(
-            &[&hs_proj as &dyn OriginalProjection<NativeProjection>],
-            "2026-03-25T12:02:00Z",
-            &display(),
-            vec![],
-        )
-        .unwrap();
+    let hs_gold = policy().analyze_originals(&[&hs_proj], "2026-03-25T12:02:00Z", &display(), vec![]).unwrap();
     hs_gold.validate().unwrap();
     assert!(!hs_gold.findings.iter().any(|row| row.finding.check == "backup-retention-short"));
 
@@ -1540,9 +1491,7 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
     let TelemetryRecord::Deadlock(retained) = &db_buf.exported[0].record else { panic!("expected retained graph") };
     assert!(retained.processes.iter().all(|process| process.database.is_none()));
     let db_basis = db_buf.projection();
-    let finding_gold = policy()
-        .analyze_originals(&[&db_basis as &dyn OriginalProjection<NativeProjection>], RECORDED_AT, &display(), vec![])
-        .unwrap();
+    let finding_gold = policy().analyze_originals(&[&db_basis], RECORDED_AT, &display(), vec![]).unwrap();
     finding_gold.validate().unwrap();
     let deadlock_finding =
         finding_gold.findings.iter().find(|row| row.finding.check == "deadlocks").expect("deadlocks finding");

@@ -1,7 +1,5 @@
 //! Select eligible originals and publish one bounded replay over the registered native projection.
-use culprit_evidence::original_projection::{
-    OriginalProjection, OriginalProjectionTypes, SelectedOriginals, borrow_originals,
-};
+use culprit_evidence::original_projection::{OriginalProjection, SelectedOriginals};
 use culprit_model::{
     AnalysisOrigin, ComponentVersion, Result, Roster,
     derived_diagnosis::{
@@ -26,8 +24,8 @@ pub type SynthesisOutput<P> = DerivedDiagnosis<
     <P as SynthesisProjection>::JobIdentity,
 >;
 
-pub struct SynthesisRequest<'a, D: OriginalProjectionTypes> {
-    pub originals: &'a [&'a dyn OriginalProjection<D>],
+pub struct SynthesisRequest<'a, D: culprit_protocol::RetainedRecord> {
+    pub originals: &'a [&'a OriginalProjection<'a, D>],
     pub recorded_at: &'a str,
     pub display: &'a DerivedDisplayContext,
     pub context_issues: Vec<DerivedContextIssue>,
@@ -43,7 +41,7 @@ pub fn analyze_originals_in<'a, D, P>(
     prepare: impl FnOnce(SelectedOriginals<'a, D>, &'a Roster) -> Result<P>,
 ) -> Result<SynthesisOutput<P>>
 where
-    D: OriginalProjectionTypes + 'a,
+    D: culprit_protocol::RetainedRecord + 'a,
     D::Source: ReplaySource,
     P: SynthesisProjection,
 {
@@ -94,7 +92,9 @@ fn publish<P: SynthesisProjection>(
     Ok(output)
 }
 
-fn description<D: OriginalProjectionTypes>(request: SynthesisRequest<'_, D>) -> Result<DerivedDiagnosisDescription>
+fn description<D: culprit_protocol::RetainedRecord>(
+    request: SynthesisRequest<'_, D>,
+) -> Result<DerivedDiagnosisDescription>
 where
     D::Source: ReplaySource,
 {
@@ -158,44 +158,30 @@ fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
-pub fn synthesize_captures_in<'a, Capture, Proof, Reply>(
+/// Resolve the primary first, then its supplied context, before running any analysis.
+pub fn replay_captures_in<'a, Capture, Proof, Reply>(
     primary: &'a Capture,
     context: &[&'a Capture],
     verify: impl Fn(&'a Capture) -> Result<Proof>,
-    analyze: impl FnOnce(&[Proof]) -> Result<Reply>,
+    analyze: impl FnOnce(&[&Proof]) -> Result<Reply>,
 ) -> Result<Reply> {
     if context.len() >= MAX_SYNTHESIS_CAPTURES {
         return Err(DeliveryProblem::Capacity.error());
     }
     let originals = std::iter::once(primary).chain(context.iter().copied()).map(verify).collect::<Result<Vec<_>>>()?;
-    analyze(&originals)
-}
-
-/// Replay a bounded set of immutable originals. Only the reader can produce a proof.
-/// Resolve the primary first, then its supplied context, before running any analysis.
-pub fn replay_captures_in<'a, D, Capture, Proof, Reply>(
-    primary: &'a Capture,
-    context: &[&'a Capture],
-    verify: impl Fn(&'a Capture) -> Result<Proof>,
-    analyze: impl FnOnce(&[&dyn OriginalProjection<D>]) -> Result<Reply>,
-) -> Result<Reply>
-where
-    D: OriginalProjectionTypes,
-    Proof: OriginalProjection<D>,
-{
-    synthesize_captures_in(primary, context, verify, |proofs| analyze(&borrow_originals(proofs)))
+    analyze(&originals.iter().collect::<Vec<_>>())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SYNTHESIS_CAPTURES, synthesize_captures_in};
+    use super::{MAX_SYNTHESIS_CAPTURES, replay_captures_in};
     use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
     use std::cell::RefCell;
 
     #[test]
     fn replay_keeps_caller_order_and_qualifies_every_original_before_analysis() {
         let visits = RefCell::new(Vec::new());
-        let reply = synthesize_captures_in(
+        let reply = replay_captures_in(
             &7,
             &[&42, &11],
             |item| {
@@ -204,7 +190,7 @@ mod tests {
             },
             |proofs| {
                 assert_eq!(visits.borrow().as_slice(), [7, 42, 11]);
-                assert_eq!(proofs, visits.borrow().as_slice());
+                assert_eq!(proofs, [&7, &42, &11]);
                 Ok(proofs.len())
             },
         )
@@ -217,7 +203,7 @@ mod tests {
         let private = "PRIVATE-RETAINED-ORIGINAL-925";
         for failure in [CollectionStop::Cancelled.error(), DeliveryProblem::Integrity.error()] {
             let visits = RefCell::new(Vec::new());
-            let result = synthesize_captures_in(
+            let result = replay_captures_in(
                 &"primary",
                 &[&private, &"later"],
                 |item| {
@@ -239,7 +225,7 @@ mod tests {
     #[test]
     fn the_primary_counts_toward_capacity_before_proofs_are_requested() {
         let context = vec![&1; MAX_SYNTHESIS_CAPTURES];
-        let error = synthesize_captures_in(
+        let error = replay_captures_in(
             &1,
             &context,
             |_| -> culprit_model::Result<()> { panic!("read past budget") },
@@ -248,7 +234,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.detail, DeliveryProblem::Capacity.error().detail);
         assert_eq!(
-            synthesize_captures_in(&1, &context[1..], |item| Ok(*item), |proofs| Ok(proofs.len())).unwrap(),
+            replay_captures_in(&1, &context[1..], |item| Ok(*item), |proofs| Ok(proofs.len())).unwrap(),
             MAX_SYNTHESIS_CAPTURES
         );
     }

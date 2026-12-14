@@ -1,8 +1,7 @@
 //! Standalone database catalog, index, constraint, sequence, and statistics captures feed pure schema/maintenance
 //! checks without requiring a QueryHistory or StatementCounters capture.
 use super::{
-    AnalysisOrigin, AnalysisPolicy, OriginalProjection, Result, RetainedAccess, Roster, catalogs,
-    finish_retained_report, invalid,
+    AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
 };
 use crate::Report;
 use crate::evidence::NativeProjection;
@@ -20,13 +19,13 @@ pub struct RetainedCatalogAnalysis {
     pub provenance: CatalogProvenance,
 }
 
-pub fn supports_catalog_findings(original: &dyn OriginalProjection<NativeProjection>) -> bool {
+pub fn supports_catalog_findings(original: &NativeProjection<'_>) -> bool {
     original.source().supports_standalone_catalog()
 }
 
 pub fn analyze_catalog_originals_in(
-    primary: &dyn OriginalProjection<NativeProjection>,
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    primary: &NativeProjection<'_>,
+    originals: &[&NativeProjection<'_>],
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
     owner: culprit_model::ResolvedEngine,
@@ -41,7 +40,7 @@ pub fn analyze_catalog_originals_in(
 }
 
 pub(in crate::retained_synthesis) fn analyze_selected(
-    primary: &dyn OriginalProjection<NativeProjection>,
+    primary: &NativeProjection<'_>,
     context: catalogs::CatalogContext,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     engine: RetainedAccess<'_>,

@@ -1,6 +1,6 @@
 //! A finding names typed catalog objects. Only their projected native positions can
 //! supply receipts. A display subject, category or sibling object never supplies one.
-use super::super::{ExportProjection, OriginalProjection, invalid, references::reference_at};
+use super::super::{OriginalProjection, invalid};
 use super::rows::CatalogRows;
 use culprit_model::{Result, error_detail::DeliveryProblem, finding::CatalogObjectRef, locate_error};
 use culprit_protocol::{
@@ -23,11 +23,7 @@ pub struct CatalogProvenance {
 }
 
 impl CatalogProvenance {
-    pub fn bind<Row: RetainedRecord>(
-        &mut self,
-        input: u16,
-        original: &dyn OriginalProjection<ExportProjection<Row>>,
-    ) -> Result<()> {
+    pub fn bind<Row: RetainedRecord>(&mut self, input: u16, original: &OriginalProjection<'_, Row>) -> Result<()> {
         let Entry::Vacant(slot) = self.inputs.entry(input) else {
             return Err(locate_error!(invalid()));
         };
@@ -91,7 +87,7 @@ impl CatalogProvenance {
     /// establish the finding's explicitly named objects. The bound covers both.
     pub fn complete_inputs<Row: RetainedRecord>(
         &self,
-        originals: &[&dyn OriginalProjection<ExportProjection<Row>>],
+        originals: &[&OriginalProjection<'_, Row>],
         objects: &[CatalogObjectRef],
         mut inputs: Vec<DiagnosticEvidenceRef>,
     ) -> Result<Vec<DiagnosticEvidenceRef>> {
@@ -105,7 +101,7 @@ impl CatalogProvenance {
 
     pub fn references<Row: RetainedRecord>(
         &self,
-        originals: &[&dyn OriginalProjection<ExportProjection<Row>>],
+        originals: &[&OriginalProjection<'_, Row>],
         objects: &[CatalogObjectRef],
     ) -> Result<Vec<DiagnosticEvidenceRef>> {
         self.positions(objects)?
@@ -117,7 +113,7 @@ impl CatalogProvenance {
                 {
                     return Err(locate_error!(invalid()));
                 }
-                reference_at(*original, position)
+                original.reference(position)
             })
             .collect()
     }

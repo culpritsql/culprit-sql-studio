@@ -4,10 +4,7 @@
 use super::{AnalysisPolicy, EvidenceCapture, Result, RetainedAccess, Roster, catalogs, finish_population};
 use crate::CollectedQueryWindowAnalysis;
 use crate::evidence::{NativeProjection, NativeRange};
-use culprit_evidence::original_projection::{
-    OriginalProjection,
-    window::{WindowCatalog, WindowRequest, identity::catalog_input},
-};
+use culprit_evidence::original_projection::window::{WindowCatalog, WindowRequest, identity::catalog_input};
 use culprit_protocol::PublishedResourceWindow;
 
 /// No source or archive I/O. The caller authenticates every capture using its one cumulative EvidenceSession.
@@ -31,13 +28,12 @@ pub fn analyze_window_with_in(
         }
     }
     let originals = captures.iter().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
-    let borrowed =
-        originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
+    let borrowed = originals.iter().collect::<Vec<_>>();
     analyze_admitted(&borrowed, request, pipeline, roster, check)
 }
 
 pub fn analyze_originals(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &[&NativeProjection<'_>],
     window: &PublishedResourceWindow,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
@@ -52,7 +48,7 @@ pub fn analyze_originals(
 }
 
 fn analyze_admitted(
-    originals: &[&dyn OriginalProjection<NativeProjection>],
+    originals: &[&NativeProjection<'_>],
     request: WindowRequest<'_>,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,

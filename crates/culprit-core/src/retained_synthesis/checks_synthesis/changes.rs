@@ -2,14 +2,14 @@
 use super::{Result, SourceObservation, TelemetryRecord};
 use crate::{JobExecutionIdentity, JobExecutionProjection, evidence::NativeProjection};
 use culprit_evidence::original_projection::{
-    OriginalProjection, SelectedOriginals,
+    SelectedOriginals,
     changes::{ChangePlan, SettingChanges},
     settings::Comparison,
 };
 
 pub(super) fn plan<'a>(
-    selection: &SelectedOriginals<'a, NativeProjection>,
-    comparison: Option<Comparison<'a, NativeProjection>>,
+    selection: &SelectedOriginals<'a, TelemetryRecord>,
+    comparison: Option<Comparison<'a, TelemetryRecord>>,
     measurements: &[&str],
 ) -> Result<ChangePlan<'a, TelemetryRecord, JobExecutionIdentity>> {
     let settings = comparison.map(|comparison| {
@@ -24,7 +24,7 @@ pub(super) fn plan<'a>(
     ChangePlan::select(selection, settings, jobs(selection.primary())?)
 }
 
-fn jobs(primary: &dyn OriginalProjection<NativeProjection>) -> Result<Option<JobExecutionProjection>> {
+fn jobs(primary: &NativeProjection<'_>) -> Result<Option<JobExecutionProjection>> {
     if !matches!(&primary.source().observation, SourceObservation::Snapshot { header: None, scope: Some(scope), .. } if scope.is_jobs_scope())
     {
         return Ok(None);

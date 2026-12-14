@@ -1,6 +1,6 @@
 //! Correlated job evidence is scoped to the exact selected capture. Index
 //! the original row positions only if an incident needs that history.
-use super::{Explanation, OriginalProjection, Result, SnapshotDataset, operational_point};
+use super::{Explanation, Result, SnapshotDataset, operational_point};
 use crate::evidence::NativeProjection;
 use culprit_model::CaptureIdentity;
 use culprit_mssql::synthesis::agent_steps::FailedSteps;
@@ -19,7 +19,7 @@ enum JobContext<'a> {
 }
 
 impl<'a> JobContext<'a> {
-    fn from_original(original: &'a dyn OriginalProjection<NativeProjection>) -> Option<Self> {
+    fn from_original(original: &'a NativeProjection<'a>) -> Option<Self> {
         let source = original.source();
         let rows = original
             .records()
@@ -34,7 +34,7 @@ impl<'a> JobContext<'a> {
 }
 
 impl<'a> JobHistory<'a> {
-    pub(super) fn new(originals: &[&'a dyn OriginalProjection<NativeProjection>]) -> Self {
+    pub(super) fn new(originals: &[&'a NativeProjection<'a>]) -> Self {
         let captures = originals
             .iter()
             .filter(|original| original.source().observation.snapshot_dataset() == Some(SnapshotDataset::Jobs))
@@ -45,7 +45,7 @@ impl<'a> JobHistory<'a> {
 
     pub(super) fn annotate(
         &self,
-        original: &'a dyn OriginalProjection<NativeProjection>,
+        original: &'a NativeProjection<'a>,
         position: usize,
         answer: &mut Explanation,
     ) -> Result<()> {

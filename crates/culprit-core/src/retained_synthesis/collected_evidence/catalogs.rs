@@ -1,6 +1,6 @@
 //! Authenticated catalogs are acquisition-time context. They never reconstruct a historical execution schema.
 
-use super::{DeliveryProblem, OriginalProjection, Result, RetainedAccess, Roster};
+use super::{DeliveryProblem, Result, RetainedAccess, Roster};
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{IndexStat, TableStat, telemetry::*};
@@ -27,8 +27,8 @@ pub struct CatalogContext {
 }
 impl CatalogContext {
     pub fn from_originals_in(
-        primary: &dyn OriginalProjection<NativeProjection>,
-        originals: &[&dyn OriginalProjection<NativeProjection>],
+        primary: &NativeProjection<'_>,
+        originals: &[&NativeProjection<'_>],
         roster: &Roster,
     ) -> Result<Self> {
         Self::from_originals_with(
@@ -39,8 +39,8 @@ impl CatalogContext {
     }
 
     pub(crate) fn from_originals_with(
-        primary: &dyn OriginalProjection<NativeProjection>,
-        originals: &[&dyn OriginalProjection<NativeProjection>],
+        primary: &NativeProjection<'_>,
+        originals: &[&NativeProjection<'_>],
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
         let selection = CatalogInputs::<NativeRange>::companions(primary, originals)
@@ -49,8 +49,8 @@ impl CatalogContext {
     }
 
     pub fn from_catalog_primary_in(
-        primary: &dyn OriginalProjection<NativeProjection>,
-        originals: &[&dyn OriginalProjection<NativeProjection>],
+        primary: &NativeProjection<'_>,
+        originals: &[&NativeProjection<'_>],
         roster: &Roster,
     ) -> Result<Self> {
         Self::select_catalog_primary(primary, originals, || {
@@ -60,8 +60,8 @@ impl CatalogContext {
     }
 
     pub(super) fn select_catalog_primary<'r>(
-        primary: &dyn OriginalProjection<NativeProjection>,
-        originals: &[&dyn OriginalProjection<NativeProjection>],
+        primary: &NativeProjection<'_>,
+        originals: &[&NativeProjection<'_>],
         admit: impl FnOnce() -> Result<RetainedAccess<'r>>,
     ) -> Result<(Self, RetainedAccess<'r>)> {
         let inputs = CatalogInputs::<NativeRange>::standalone(primary, originals)?;
@@ -95,7 +95,7 @@ impl CatalogContext {
         }
         Ok(context)
     }
-    pub(super) fn require_primary(&self, original: &dyn OriginalProjection<NativeProjection>) -> Result<()> {
+    pub(super) fn require_primary(&self, original: &NativeProjection<'_>) -> Result<()> {
         if self
             .primary
             .as_ref()
