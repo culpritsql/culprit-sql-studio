@@ -86,3 +86,26 @@ pub fn signal_backend_parameters(
     }
     Ok(params)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::scripted::row;
+
+    #[test]
+    fn dated_index_requires_every_original_identifier() {
+        let change = |schema, table, index| {
+            decode_index_created(&row(&[
+                ("schema", schema),
+                ("table_name", table),
+                ("index_name", index),
+                ("at", Some("2026-01-01T00:00:00Z")),
+            ]))
+        };
+
+        assert!(change(Some("public"), Some("orders"), Some("idx")).is_some());
+        assert!(change(None, Some("orders"), Some("idx")).is_none());
+        assert!(change(Some("public"), Some(""), Some("idx")).is_none());
+        assert!(change(Some("public"), Some("orders"), None).is_none());
+    }
+}

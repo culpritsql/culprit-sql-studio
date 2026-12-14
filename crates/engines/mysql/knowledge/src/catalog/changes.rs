@@ -180,6 +180,24 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_native_names_cannot_create_unqualified_or_lossy_catalog_events() {
+        use crate::reads::session::{Rec, Value};
+
+        let row = Rec::from_values(vec![
+            ("s", "sales".into()),
+            ("n", "orders".into()),
+            ("t", "orders".into()),
+            ("kind", "BASE TABLE".into()),
+            ("at", "2026-01-01T00:00:00Z".into()),
+        ]);
+        assert!(decode_table_change(&row).is_some());
+        assert!(decode_table_change(&row.with_fields(&[("s", Value::Null)])).is_none());
+        assert!(decode_table_change(&row.with_fields(&[("n", "".into())])).is_none());
+        assert!(decode_trigger_change(&row.with_fields(&[("t", Value::Bytes(vec![0xff]))])).is_none());
+        assert!(decode_trigger_change(&row.with_fields(&[("n", Value::Null)])).is_none());
+    }
+
+    #[test]
     fn native_mysql_tables_and_triggers_keep_the_original_identifier_components() {
         use crate::reads::session::Rec;
         use culprit_model::events::ChangeEvent;
