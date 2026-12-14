@@ -373,10 +373,7 @@ pub(crate) fn inflated_lock_time(
     if !table || !logging {
         return None;
     }
-    let logging_ms = setting("long_query_time")
-        .and_then(|v| v.parse::<f64>().ok())
-        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
-        .map(|seconds| seconds * 1_000.0);
+    let logging_ms = crate::settings::slow_log_threshold_ms(settings);
     const WHOLE_RUN_SHARE: f64 = 0.99;
     const HEAVY_READS: f64 = 10_000.0;
     Some(InflatedLockTime::new(

@@ -22,6 +22,15 @@ pub const SOURCE: &str = "global-variables";
 pub const NAMESPACE: &str = "global";
 pub const MAX_ROWS: u32 = 23;
 
+/// Global long_query_time is measured in seconds. A session override or another recorded
+/// value with the same name cannot establish the server's logging threshold.
+pub(crate) fn slow_log_threshold_ms(settings: &[Setting]) -> Option<f64> {
+    let threshold = Setting::unique_server(settings, "long_query_time")?;
+    let seconds = threshold.value.trim().parse::<f64>().ok()?;
+    let milliseconds = seconds * 1_000.0;
+    (seconds >= 0.0 && milliseconds.is_finite()).then_some(milliseconds)
+}
+
 /// Only named public configuration and statement-coverage rows enter a shared snapshot.
 /// Other global status rows include arbitrary strings and native node identities.
 pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {
@@ -251,6 +260,23 @@ pub fn normalize_version(flavor: Flavor, raw_version: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_log_seconds_preserve_zero_and_fractional_milliseconds_without_guessing_invalid_values() {
+        let threshold = |value: &str| {
+            slow_log_threshold_ms(&[Setting {
+                name: "long_query_time".into(),
+                scope: "server".into(),
+                value: value.into(),
+                default_value: Some("10".into()),
+            }])
+        };
+        assert_eq!(threshold("0"), Some(0.0));
+        assert_eq!(threshold(" 0.000125 "), Some(0.125));
+        for value in ["", "-1", "unknown", "NaN", "inf", "1e308"] {
+            assert_eq!(threshold(value), None, "{value}");
+        }
+    }
 
     #[test]
     fn variable_set_query_enforces_closed_allowlist_at_runtime() {

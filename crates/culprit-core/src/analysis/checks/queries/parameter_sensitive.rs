@@ -12,31 +12,17 @@ check!(ParameterSensitiveCheck: culprit_checks::runtime_variation::DECLARATION, 
 pub(crate) fn bind<'a>(source: crate::ResolvedSnapshot<'a>, base: &'a SnapshotBase) -> ParameterSensitiveDiagnosis<'a> {
     let snapshot = source.wire();
     let roster = source.roster();
-    ParameterSensitiveDiagnosis::bind(
-        base,
-        snapshot.setting("long_query_time").and_then(|setting| threshold_ms(&setting.value)),
-        move |position| {
-            let query = snapshot.queries().get(position).ok_or(culprit_model::EngineRefusal::InvalidSource)?;
-            let Some(plan) = &query.plan else { return Ok(None) };
-            roster.admit_value(plan).map_err(culprit_model::EngineRefusal::from)?;
-            roster.require(&plan.engine)?;
-            Ok(plan.facts().compiled_parameters.clone())
-        },
-    )
+    ParameterSensitiveDiagnosis::bind(base, source.policies(), move |position| {
+        let query = snapshot.queries().get(position).ok_or(culprit_model::EngineRefusal::InvalidSource)?;
+        let Some(plan) = &query.plan else { return Ok(None) };
+        roster.admit_value(plan).map_err(culprit_model::EngineRefusal::from)?;
+        roster.require(&plan.engine)?;
+        Ok(plan.facts().compiled_parameters.clone())
+    })
 }
 
 fn run(context: &CheckContext<'_>) -> Result<Vec<Finding>> {
     context.evaluate(&bind(context.source, context.base()))
-}
-
-fn threshold_ms(value: &str) -> Option<f64> {
-    value
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
-        .map(|seconds| seconds * 1000.0)
-        .filter(|milliseconds| milliseconds.is_finite())
 }
 
 #[cfg(test)]
