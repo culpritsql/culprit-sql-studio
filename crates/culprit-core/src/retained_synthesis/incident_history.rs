@@ -2,7 +2,7 @@
 
 use crate::evidence::NativeProjection;
 use crate::telemetry::*;
-use culprit_core::analysis::incident_history::{HistoryRevision, explain};
+use culprit_checks::views::incident_history::{HistoryRevision, explain};
 use culprit_evidence::original_projection::{OriginalProjection, references::ReferencedRows};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{error::Result, locate_error};

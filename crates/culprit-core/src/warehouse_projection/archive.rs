@@ -4,16 +4,14 @@ use super::{BuiltinWarehouseProjection, BuiltinWarehouseReplies};
 use crate::{
     CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, DerivedIncident, WarehouseAnalysisLimitations,
     WindowPublishedAnalysis, WindowTelemetry,
-    analysis::{
-        Pipeline,
-        incident_history::{HistoryRevision, explain},
-    },
+    analysis::Pipeline,
     evidence::EvidenceCapture,
     retained_synthesis::{collected_evidence::analyze_window_with_in, incident_history},
     telemetry::{
         CollectionDescription, DiagnosticRevision, ExportedRecord, NativeRange, TelemetryCollection, TelemetryRecord,
     },
 };
+use culprit_checks::views::incident_history::{HistoryRevision, explain};
 use culprit_evidence::reader_contract::archive::{
     ArchiveDomain, ArchiveSource, ArchivedRow, RetainedPlan, WindowReport,
 };

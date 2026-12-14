@@ -1,4 +1,4 @@
-use super::MssqlAnswer;
+use crate::telemetry::MssqlAnswer;
 use culprit_model::i18n::Message;
 
 impl MssqlAnswer {

@@ -1,12 +1,14 @@
-use super::{
+use crate::telemetry::{
     DIAGNOSTICS_SOURCE, DiagnosticEpisode, DiagnosticPopulation, DiagnosticRecoveryProof, DiagnosticRevision,
-    DiagnosticScope, DiagnosticSignal, HistoryRevision, IncidentHistoryProvenance, IncidentHistoryReport, Result,
-    SourceState, explain, issue_message, t,
+    DiagnosticScope, DiagnosticSignal,
 };
+use culprit_checks::views::incident_history::{HistoryRevision, explain};
 use culprit_model::{
-    ActivityKey, CaptureIdentity, CaptureRevision, NativeActivityIdentity, error_detail::DeliveryProblem, plan::digest,
+    ActivityKey, CaptureIdentity, CaptureRevision, NativeActivityIdentity, Result, SourceState,
+    error_detail::DeliveryProblem, plan::digest, t,
 };
 use culprit_protocol::reports::incident_history_report::MAX_INCIDENT_HISTORY_REVISIONS;
+use culprit_protocol::reports::incident_history_report::{IncidentHistoryProvenance, IncidentHistoryReport};
 use culprit_protocol::{
     ActivityCondition, ActivityPopulation, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
     NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream, batch_id,
@@ -104,7 +106,15 @@ fn resolved_lifecycle_keeps_unresolved_analysis_original_clocks_and_references_w
     assert!(
         last.evidence.iter().all(|evidence| evidence.availability == t!("view.incident_history.evidence.unverified"))
     );
-    assert!(last.reasons.contains(&issue_message(&DiagnosticAnalysisIssue::EvidenceUnavailable).into()));
+    assert!(
+        last.reasons.contains(
+            &culprit_model::message!(
+                "view.incident_history.issue",
+                reason = culprit_model::i18n::MessageValue::keyword("evidence")
+            )
+            .into()
+        )
+    );
     let json = serde_json::to_string(&report).unwrap();
     assert!(!json.contains("private-host"));
     assert!(!json.contains("private-db"));
@@ -151,9 +161,24 @@ fn authenticated_revision_receipts_must_match_original_kind_identity_and_source(
     let report = explain_row(&reference).unwrap();
     assert_eq!(report.source_state, Some(SourceState::Collected));
     assert_eq!(report.entries[0].original.as_ref(), Some(&reference));
+    let description = crate::derived_diagnosis::tests::description();
+    let matches_recorded =
+        |reference: &DiagnosticEvidenceRef,
+         entry: &culprit_protocol::reports::incident_history_report::IncidentHistoryEntry| {
+            HistoryRevision { revision: &row, original: Some(reference) }
+                .matches_recorded_entry(entry, &description)
+                .unwrap()
+        };
+    let mut entry = report.entries.into_iter().next().unwrap();
+    assert!(matches_recorded(&reference, &entry));
+    entry.scope = culprit_model::MeasurementScope::Server;
+    assert!(!matches_recorded(&reference, &entry));
+    entry.scope = row.episode.scope.measurement_scope;
     reference.native_key =
         NativeRecordIdentity::Operational { source: DIAGNOSTICS_SOURCE.into(), key: digest(b"different") };
     assert!(explain_row(&reference).is_err());
+    entry.original = Some(reference.clone());
+    assert!(!matches_recorded(&reference, &entry));
     assert!(
         explain(
             &[HistoryRevision { revision: &row, original: None }],

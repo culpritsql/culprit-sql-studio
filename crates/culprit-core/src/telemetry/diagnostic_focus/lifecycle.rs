@@ -50,6 +50,10 @@ impl FocusIntent for DiagnosticInvestigationIntent {
         }
     }
 
+    fn recorded_recipe(&self) -> (&str, u32) {
+        (self.qualification.recipe_id(), self.qualification.recipe_version())
+    }
+
     fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef> {
         self.shared_owner.as_deref()
     }

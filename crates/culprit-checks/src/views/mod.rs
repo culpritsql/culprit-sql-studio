@@ -13,6 +13,7 @@ pub mod drift;
 pub mod focused_blocking;
 mod focused_request;
 pub mod history_diff;
+pub mod incident_history;
 pub mod jobs;
 pub mod maintenance;
 pub mod maintenance_progress;
