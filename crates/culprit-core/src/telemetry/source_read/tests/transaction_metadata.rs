@@ -276,9 +276,13 @@ fn completed_second_observation_keeps_both_receipts_and_cannot_nominate_a_third(
     let TelemetryRecord::Activity(actor) = &row.record else { panic!() };
     let (result_source, result, receipt) =
         point(&focus, &source, actor, "2020-01-01T12:01:12Z", "2020-01-01T12:01:13Z", "2020-01-01T12:01:14Z", 4);
-    let answer = focus
-        .transaction_metadata_answer(&source, &row, &result_source, &receipt.capture_ref(), &[(&receipt, &result)])
-        .unwrap();
+    let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(answer)) = focus
+        .answer_from_originals(&source, &row, &result_source, &receipt.capture_ref(), &[(&receipt, &result)])
+        .unwrap()
+    else {
+        panic!("expected TransactionMetadata")
+    };
+    let answer = *answer;
     let enrolled = episode.enroll_source_read(focus.clone()).unwrap();
     let execution =
         SourceReadExecutionScope::from_context(focus.question, &source.activity_read_context().unwrap()).unwrap();

@@ -132,9 +132,13 @@ async fn scenario_with_grants(
         (0..result.records().len()).map(|position| captured.reference(position).unwrap()).collect::<Vec<_>>();
     let pairs =
         references.iter().zip(result.records()).map(|(reference, row)| (reference, row.row())).collect::<Vec<_>>();
-    let answer = focus
-        .output_grant_answer(basis.source(), basis.records()[0].row(), result.source(), captured.original(), &pairs)
-        .unwrap();
+    let SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(answer)) = focus
+        .answer_from_originals(basis.source(), basis.records()[0].row(), result.source(), captured.original(), &pairs)
+        .unwrap()
+    else {
+        panic!("expected OutputGrantRetention")
+    };
+    let answer = *answer;
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()

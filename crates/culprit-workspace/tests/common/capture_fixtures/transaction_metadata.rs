@@ -7,6 +7,7 @@ use super::{
 };
 use crate::capture_fixtures::{activity::activity_observation, observations::retention_evidence};
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::{PostgresAnswer, SourceReadAnswer};
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity,
     coverage::StateSourceCoverage,
@@ -444,10 +445,12 @@ pub fn transaction_metadata_answer(
         })
         .collect::<Vec<_>>();
     let pairs = references.iter().zip(&exports).collect::<Vec<_>>();
-    let answer = original
-        .focus
-        .transaction_metadata_answer(&original.source, &original.original, &source, &result, &pairs)
-        .unwrap();
+    let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(answer)) =
+        original.focus.answer_from_originals(&original.source, &original.original, &source, &result, &pairs).unwrap()
+    else {
+        panic!("expected TransactionMetadata")
+    };
+    let answer = *answer;
     let point = exports.first().map(|row| {
         let TelemetryRecord::Operational(culprit_core::Observation {
             body:

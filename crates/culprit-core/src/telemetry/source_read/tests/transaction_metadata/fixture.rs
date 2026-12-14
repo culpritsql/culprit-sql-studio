@@ -232,9 +232,13 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
     };
     native.request_end = end;
     let (point, result) = exported(&point_source, point.record, 2);
-    let answer = focus
-        .transaction_metadata_answer(&source, &original, &point_source, &result.capture_ref(), &[(&result, &point)])
-        .unwrap();
+    let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(answer)) = focus
+        .answer_from_originals(&source, &original, &point_source, &result.capture_ref(), &[(&result, &point)])
+        .unwrap()
+    else {
+        panic!("expected TransactionMetadata")
+    };
+    let answer = *answer;
     update.checkpoint.episodes[index] = episode
         .enroll_source_read(focus.clone())
         .unwrap()

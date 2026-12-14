@@ -216,7 +216,7 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
     let res_refs = (0..res_orig.records().len()).map(|i| res_orig.reference(i).unwrap()).collect::<Vec<_>>();
     let selected = res_refs.iter().zip(res_orig.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
     let answer = focus
-        .temporary_resource_answer(
+        .answer_from_originals(
             basis_orig.source(),
             basis_orig.records()[0].row(),
             res_orig.source(),
@@ -224,17 +224,13 @@ async fn synthesize_tempdb_followup(case: TaskFollowupCase, seq: u64) -> Derived
             &selected,
         )
         .unwrap();
+    assert!(matches!(answer, SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(_))));
     let answered = episode
         .enroll_source_read(focus.clone())
         .unwrap()
         .transition_source_read(&focus, SourceReadStageState::Collecting)
         .unwrap()
-        .transition_source_read(
-            &focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(Box::new(answer)))),
-            },
-        )
+        .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
     let revision = DiagnosticRevision::between(None, answered, "2020-01-01T12:00:12Z").unwrap().unwrap();
     let mut checkpoint = DiagnosticCheckpointPart {

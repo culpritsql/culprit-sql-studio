@@ -1,11 +1,12 @@
 use super::{
-    CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus, SourceReadOriginals,
+    CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus,
+    answer::response::SourceReadResponse,
 };
 use crate::telemetry::DiagnosticEpisode;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 
 pub(super) trait MysqlQuestionReceipts {
-    fn answer(self, originals: &SourceReadOriginals<'_>) -> Result<MysqlAnswer>;
+    fn answer(self, response: SourceReadResponse<'_>) -> Result<MysqlAnswer>;
     fn nominate_followup(
         self,
         episode: &DiagnosticEpisode,
@@ -16,17 +17,11 @@ pub(super) trait MysqlQuestionReceipts {
 }
 
 impl MysqlQuestionReceipts for MysqlQuestion {
-    fn answer(self, originals: &SourceReadOriginals<'_>) -> Result<MysqlAnswer> {
+    fn answer(self, response: SourceReadResponse<'_>) -> Result<MysqlAnswer> {
         match self {
-            Self::MetadataLockContext => reopen_mysql_metadata_lock_answer(
-                originals.focus,
-                originals.original_source,
-                originals.original,
-                originals.source,
-                originals.capture,
-                originals.rows,
-            )
-            .map(|answer| MysqlAnswer::MetadataLockContext(Box::new(answer))),
+            Self::MetadataLockContext => {
+                response.metadata_lock_answer().map(|answer| MysqlAnswer::MetadataLockContext(Box::new(answer)))
+            }
         }
     }
 
@@ -44,7 +39,7 @@ impl MysqlQuestionReceipts for MysqlQuestion {
 }
 
 mod metadata_locks;
-pub use metadata_locks::{MetadataLockContextAnswer, reopen_mysql_metadata_lock_answer};
+pub use metadata_locks::MetadataLockContextAnswer;
 
 pub type MysqlAnswer = culprit_mysql_knowledge::source_question::MysqlAnswer<crate::blocking::MetadataQueueEvidence>;
 

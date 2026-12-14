@@ -2,35 +2,10 @@
 //! It never turns a newly observed cache into the historical victim's plan or claims complete profiling.
 use super::{CurrentExecutionPrerequisite, MssqlPrerequisite};
 use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
-use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, ExportedRecord, SourceReadFocus, SourceReadPrerequisite,
-    SourceReadQuestion,
-};
+use crate::telemetry::{ActivityRequestFocus, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion};
 use culprit_model::error::Result;
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
-
-impl SourceReadFocus {
-    pub fn current_execution_profile_answer(
-        &self,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<CurrentExecutionProfileAnswer> {
-        let result = self.read_result(
-            SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
-            original_source,
-            original,
-            source,
-            capture,
-            rows,
-        )?;
-        result.current_execution_profile(self)
-    }
-}
 
 impl SourceReadResponse<'_> {
     pub(super) fn current_execution_profile(self, focus: &SourceReadFocus) -> Result<CurrentExecutionProfileAnswer> {

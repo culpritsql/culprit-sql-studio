@@ -179,21 +179,15 @@ pub fn transaction_metadata_continuation_history(
     );
     let (capture, rows, refs) = original(&first_source, &first_rows, 2);
     let pairs = refs.iter().zip(&rows).collect::<Vec<_>>();
-    let answer = first
-        .focus
-        .transaction_metadata_answer(&first.source, &first.original, &first_source, &capture, &pairs)
-        .unwrap();
+    let answer =
+        first.focus.answer_from_originals(&first.source, &first.original, &first_source, &capture, &pairs).unwrap();
+    assert!(matches!(answer, SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(_))));
     let pending = first.episode.enroll_source_read(first.focus.clone()).unwrap();
     let episode = revise(&first.episode, pending, "2020-01-01T12:00:01Z");
     let collecting = episode.transition_source_read(&first.focus, SourceReadStageState::Collecting).unwrap();
     let episode = revise(&episode, collecting, "2020-01-01T12:00:02Z");
     let answered = episode
-        .transition_source_read(
-            &first.focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
-            },
-        )
+        .transition_source_read(&first.focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
     let episode = revise(&episode, answered, "2020-01-01T12:00:04Z");
     let fresh = transaction_metadata_original_at(mechanism, "2020-01-01T12:01:10Z", "2020-01-01T12:01:11Z");
@@ -240,19 +234,14 @@ pub fn transaction_metadata_continuation_history(
         transaction_metadata_continuation_result(&focus, &execution, case, TransactionMetadataObservation::Continued);
     let (capture, results, refs) = original(&source, &values, 4);
     let pairs = refs.iter().zip(&results).collect::<Vec<_>>();
-    let answer = focus.transaction_metadata_answer(&fresh.source, &rows[0], &source, &capture, &pairs).unwrap();
+    let answer = focus.answer_from_originals(&fresh.source, &rows[0], &source, &capture, &pairs).unwrap();
+    assert!(matches!(answer, SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(_))));
     let pending = episode.enroll_source_read(focus.clone()).unwrap();
     let episode = revise(&episode, pending, "2020-01-01T12:01:11Z");
     let collecting = episode.transition_source_read(&focus, SourceReadStageState::Collecting).unwrap();
     let episode = revise(&episode, collecting, "2020-01-01T12:01:12Z");
-    let answered = episode
-        .transition_source_read(
-            &focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
-            },
-        )
-        .unwrap();
+    let answered =
+        episode.transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) }).unwrap();
     let revision = DiagnosticRevision::between(Some(&episode), answered, "2020-01-01T12:02:00Z").unwrap().unwrap();
     assert_eq!(revision.previous_revision.as_ref(), Some(&episode.revision));
     assert_eq!(revision.episode.first, first.episode.first);

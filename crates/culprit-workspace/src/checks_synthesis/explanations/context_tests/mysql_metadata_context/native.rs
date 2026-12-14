@@ -214,14 +214,12 @@ fn native_answer(basis: &Captured, result: &Captured, focus: &SourceReadFocus) -
         basis.records.iter().find(|row| row.record.native_identity() == focus.basis.native_key).ok_or_else(invalid)?;
     let refs = (0..result.records.len()).map(|position| result.reference(position)).collect::<Result<Vec<_>>>()?;
     let rows = refs.iter().zip(&result.records).collect::<Vec<_>>();
-    culprit_core::telemetry::reopen_mysql_metadata_lock_answer(
-        focus,
-        basis.source()?,
-        original,
-        result.source()?,
-        &result.capture_ref()?,
-        &rows,
-    )
+    let SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(answer)) =
+        focus.answer_from_originals(basis.source()?, original, result.source()?, &result.capture_ref()?, &rows)?
+    else {
+        panic!("expected MetadataLockContext")
+    };
+    Ok(*answer)
 }
 fn require_native_context(
     fixture: &BlockingFixture,

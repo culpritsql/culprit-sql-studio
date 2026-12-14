@@ -322,13 +322,17 @@ fn build_profile_answer(
         b_orig.records().iter().find(|r| r.row().record.native_identity() == focus.basis.native_key).unwrap().row();
     let r_orig = result.verified_original()?;
     let r_ref = r_orig.reference(0)?;
-    focus.current_execution_profile_answer(
+    let SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(answer)) = focus.answer_from_originals(
         b_orig.source(),
         b_row,
         r_orig.source(),
         r_orig.original(),
         &[(&r_ref, r_orig.records()[0].row())],
-    )
+    )?
+    else {
+        panic!("expected CurrentExecutionProfile")
+    };
+    Ok(*answer)
 }
 
 fn resolve_episode(

@@ -96,7 +96,7 @@ async fn answered(
     let output = result.verified_original().unwrap();
     let reference = output.reference(0).unwrap();
     let answer = focus
-        .worker_starvation_answer(
+        .answer_from_originals(
             input.source(),
             input.records()[0].row(),
             output.source(),
@@ -104,17 +104,13 @@ async fn answered(
             &[(&reference, output.records()[0].row())],
         )
         .unwrap();
+    assert!(matches!(answer, SourceReadAnswer::Mssql(MssqlAnswer::WorkerStarvation(_))));
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()
         .transition_source_read(&focus, SourceReadStageState::Collecting)
         .unwrap()
-        .transition_source_read(
-            &focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::WorkerStarvation(Box::new(answer)))),
-            },
-        )
+        .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
     drop(input);
     drop(output);
@@ -128,7 +124,7 @@ async fn worker_answer_rejects_an_identical_point_in_a_foreign_capture() {
     let output = result.verified_original().unwrap();
     let reference = output.reference(0).unwrap();
     let admit = |row: &ExportedRecord| {
-        focus.worker_starvation_answer(
+        focus.answer_from_originals(
             input.source(),
             input.records()[0].row(),
             output.source(),
@@ -137,7 +133,7 @@ async fn worker_answer_rejects_an_identical_point_in_a_foreign_capture() {
         )
     };
     let row = output.records()[0].row();
-    assert!(admit(row).is_ok());
+    assert!(matches!(admit(row), Ok(SourceReadAnswer::Mssql(MssqlAnswer::WorkerStarvation(_)))));
     let mut foreign = row.clone();
     foreign.capture = input.records()[0].row().capture.clone();
     assert_ne!(row.capture, foreign.capture);
@@ -157,15 +153,19 @@ async fn detached_worker_answer_requires_the_only_position_in_its_capture() {
     let input = original.verified_original().unwrap();
     let output = result.verified_original().unwrap();
     let reference = output.reference(0).unwrap();
-    let mut answer = focus
-        .worker_starvation_answer(
+    let SourceReadAnswer::Mssql(MssqlAnswer::WorkerStarvation(answer)) = focus
+        .answer_from_originals(
             input.source(),
             input.records()[0].row(),
             output.source(),
             output.original(),
             &[(&reference, output.records()[0].row())],
         )
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("expected WorkerStarvation")
+    };
+    let mut answer = *answer;
     assert!(answer.is_valid());
     let mut other = answer.clone();
     let culprit_protocol::NativeRecordIdentity::Operational { key, .. } = &mut other.point.native_key else { panic!() };

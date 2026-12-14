@@ -420,7 +420,7 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
     let refs = result_cap.records().iter().enumerate().map(|(i, _)| reference(&result_cap, i)).collect::<Vec<_>>();
     let selected = refs.iter().zip(result_cap.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
     let answer = focus
-        .relational_input_answer(
+        .answer_from_originals(
             activity.source(),
             activity.records()[0].row(),
             result_cap.source(),
@@ -428,17 +428,13 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
             &selected,
         )
         .unwrap();
+    assert!(matches!(answer, SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(_))));
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()
         .transition_source_read(&focus, SourceReadStageState::Collecting)
         .unwrap()
-        .transition_source_read(
-            &focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(Box::new(answer)))),
-            },
-        )
+        .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
     let revision = DiagnosticRevision::between(None, episode, "2020-01-01T12:00:05Z").unwrap().unwrap();
     let mut checkpoint = DiagnosticCheckpointPart {
@@ -613,15 +609,19 @@ async fn a_reopened_compilation_response_proves_its_own_counters_selection_and_c
     let result = capture.verified_original().unwrap();
     let [row] = result.records() else { panic!("expected exactly the selected native query") };
     let receipt = result.reference(0).unwrap();
-    let observed = focus
-        .query_compilation_answer(
+    let SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(observed)) = focus
+        .answer_from_originals(
             &basis.source,
             &basis.original,
             result.source(),
             result.original(),
             &[(&receipt, row.row())],
         )
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("expected QueryCompilation")
+    };
+    let observed = *observed;
     let collecting = basis
         .episode
         .enroll_source_read(focus.clone())
@@ -746,7 +746,7 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
             .map(|(r, row)| (r, row.row()))
             .collect::<Vec<_>>();
         let answer = focus
-            .query_compilation_answer(
+            .answer_from_originals(
                 full_history.source(),
                 full_history.records()[runtime_pos].row(),
                 comp_cap.source(),
@@ -754,17 +754,13 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
                 &selected,
             )
             .unwrap();
+        assert!(matches!(answer, SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(_))));
         let answered = episode
             .enroll_source_read(focus.clone())
             .unwrap()
             .transition_source_read(&focus, SourceReadStageState::Collecting)
             .unwrap()
-            .transition_source_read(
-                &focus,
-                SourceReadStageState::Answered {
-                    answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(Box::new(answer)))),
-                },
-            )
+            .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
             .unwrap();
         let revision = DiagnosticRevision::between(None, answered, "2020-01-01T12:00:04Z").unwrap().unwrap();
         let mut checkpoint = DiagnosticCheckpointPart {

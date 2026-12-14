@@ -345,11 +345,15 @@ fn build_worker_answer(
         b_orig.records().iter().find(|r| r.row().record.native_identity() == focus.basis.native_key).unwrap().row();
     let w_orig = worker_cap.verified_original()?;
     let w_ref = w_orig.reference(0)?;
-    focus.worker_starvation_answer(
+    let SourceReadAnswer::Mssql(MssqlAnswer::WorkerStarvation(answer)) = focus.answer_from_originals(
         b_orig.source(),
         b_row,
         w_orig.source(),
         w_orig.original(),
         &[(&w_ref, w_orig.records()[0].row())],
-    )
+    )?
+    else {
+        panic!("expected WorkerStarvation")
+    };
+    Ok(*answer)
 }

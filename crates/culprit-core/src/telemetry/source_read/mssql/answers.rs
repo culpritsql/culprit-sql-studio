@@ -9,13 +9,13 @@ use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
 use culprit_mssql::source_read::{query_compilation::QueryCompilationAnswer, temporary::TemporaryResourceAnswer};
 use culprit_mssql_portable::capture::MssqlQuestion;
 
-native_answers!(MssqlAnswer, MssqlQuestion, capture_only = [HyperscaleLogComponents],
-    TemporaryResources(TemporaryResourceAnswer) => TemporarySpaceContributors(temporary_resource_answer),
-    QueryCompilation(QueryCompilationAnswer) => CompilationHistory(query_compilation_answer),
-    WorkerStarvation(WorkerStarvationAnswer) => WorkerStarvation(worker_starvation_answer),
-    RelationalInputs(RelationalInputAnswer) => RelationalInputContext(relational_input_answer),
-    CurrentExecutionProfile(CurrentExecutionProfileAnswer) => CurrentExecutionProfile(current_execution_profile_answer),
-    OutputGrantRetention(OutputGrantRetentionAnswer) => OutputGrantRetention(output_grant_answer),
+native_answers!(MssqlAnswer, MssqlQuestion, read, capture_only = [HyperscaleLogComponents],
+    TemporaryResources(TemporaryResourceAnswer) => TemporarySpaceContributors(read.response.temporary_resources(read.original)),
+    QueryCompilation(QueryCompilationAnswer) => CompilationHistory(read.response.query_compilation(read.focus, read.original_source, read.original)),
+    WorkerStarvation(WorkerStarvationAnswer) => WorkerStarvation(read.response.worker_starvation()),
+    RelationalInputs(RelationalInputAnswer) => RelationalInputContext(read.response.relational_input(read.focus)),
+    CurrentExecutionProfile(CurrentExecutionProfileAnswer) => CurrentExecutionProfile(read.response.current_execution_profile(read.focus)),
+    OutputGrantRetention(OutputGrantRetentionAnswer) => OutputGrantRetention(read.response.output_grant(read.focus)),
 );
 
 impl MssqlAnswer {

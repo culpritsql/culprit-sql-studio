@@ -105,7 +105,7 @@ async fn captures_from_fixture(
     let output = captured.verified_original().unwrap();
     let selected = output.reference(0).unwrap();
     let answer = focus
-        .current_execution_profile_answer(
+        .answer_from_originals(
             original.source(),
             original.records()[0].row(),
             output.source(),
@@ -113,17 +113,13 @@ async fn captures_from_fixture(
             &[(&selected, output.records()[0].row())],
         )
         .unwrap();
+    assert!(matches!(answer, SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(_))));
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()
         .transition_source_read(&focus, SourceReadStageState::Collecting)
         .unwrap()
-        .transition_source_read(
-            &focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(answer)))),
-            },
-        )
+        .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
     drop(original);
     drop(detail);

@@ -540,7 +540,7 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
     let reference = original.reference(0).unwrap();
     let answer = fixture
         .focus
-        .current_execution_profile_answer(
+        .answer_from_originals(
             &fixture.basis_source,
             &fixture.basis,
             original.source(),
@@ -548,6 +548,7 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
             &[(&reference, original.records()[0].row())],
         )
         .unwrap();
+    assert!(matches!(answer, SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(_))));
     let focus = fixture.focus;
     let mut episode = fixture
         .episode
@@ -555,12 +556,7 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
         .unwrap()
         .transition_source_read(&focus, SourceReadStageState::Collecting)
         .unwrap()
-        .transition_source_read(
-            &focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(answer)))),
-            },
-        )
+        .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
     episode.report = None;
     let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];

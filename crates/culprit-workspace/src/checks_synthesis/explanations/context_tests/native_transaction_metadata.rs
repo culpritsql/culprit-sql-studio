@@ -496,19 +496,15 @@ async fn evaluate_single_point(
     let refs = (0..result.records().len()).map(|i| cur.reference(i).unwrap()).collect::<Vec<_>>();
     let pairs = refs.iter().zip(result.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
     let answer = focus
-        .transaction_metadata_answer(basis.source(), basis.records()[0].row(), result.source(), cur.original(), &pairs)
+        .answer_from_originals(basis.source(), basis.records()[0].row(), result.source(), cur.original(), &pairs)
         .unwrap();
+    assert!(matches!(answer, SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(_))));
     let answered = episode
         .enroll_source_read(focus.clone())
         .unwrap()
         .transition_source_read(focus, SourceReadStageState::Collecting)
         .unwrap()
-        .transition_source_read(
-            focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
-            },
-        )
+        .transition_source_read(focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
     let revisions = history(answered, seq).await;
     let out = project_at(&[&revisions, basis, result], vec![], &chrono::Utc::now().to_rfc3339()).unwrap();
@@ -527,15 +523,19 @@ async fn evaluate_with_prior_slru(
     let before_orig = before.verified_original().unwrap();
     let after_orig = after.verified_original().unwrap();
     let after_ref = after_orig.reference(0).unwrap();
-    let answer = focus
-        .transaction_metadata_answer(
+    let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(answer)) = focus
+        .answer_from_originals(
             basis.source(),
             basis.records()[0].row(),
             after.source(),
             after_orig.original(),
             &[(&after_ref, after.records()[0].row())],
         )
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("expected TransactionMetadata")
+    };
+    let answer = *answer;
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
             culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(

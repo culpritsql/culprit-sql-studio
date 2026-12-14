@@ -1,31 +1,7 @@
 //! An authenticated point answers one worker-resource question without declaring exclusive cause or recovery.
 use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
-use crate::telemetry::{CollectionDescription, ExportedRecord, SourceReadFocus, SourceReadQuestion};
 use culprit_model::error::Result;
 use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
-use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
-
-impl SourceReadFocus {
-    pub fn worker_starvation_answer(
-        &self,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<WorkerStarvationAnswer> {
-        let result = self.read_result(
-            SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
-            original_source,
-            original,
-            source,
-            capture,
-            rows,
-        )?;
-        result.worker_starvation()
-    }
-}
 
 impl SourceReadResponse<'_> {
     pub(super) fn worker_starvation(self) -> Result<WorkerStarvationAnswer> {
