@@ -3,6 +3,7 @@
 use super::{Category, CheckInfo, Finding, QueryStat, check_query_plan, log_lock_waits, t};
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
@@ -48,8 +49,8 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Unst
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan))
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.scan()))
 }
 
 #[cfg(test)]
@@ -106,7 +107,7 @@ mod tests {
             let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
             let contributions = culprit_check_kit::Contributions::default();
             let scan = inputs.scan(&contributions).unwrap();
-            super::run(source, &scan)
+            super::run(&super::CheckContext::new(source, &scan).unwrap())
                 .unwrap()
                 .into_iter()
                 .find(|f| f.id == "unstable-query:3432126458605143571")
@@ -213,11 +214,10 @@ mod tests {
             let contributions = culprit_check_kit::Contributions::default();
             let scan = inputs.scan(&contributions).unwrap();
             let diagnosis = bind(admitted, &scan);
-            let finding = culprit_model::i18n::scope("en", || {
-                crate::analysis::checks::findings_from_diagnosis(admitted, &scan, &diagnosis)
-            })
-            .unwrap()
-            .remove(0);
+            let finding =
+                culprit_model::i18n::scope("en", || super::CheckContext::new(admitted, &scan)?.evaluate(&diagnosis))
+                    .unwrap()
+                    .remove(0);
             assert!(finding.summary.contains("the referenced row is looked up and share-locked"), "{engine:?}");
             assert_eq!(finding.summary.contains("share-locked (FOR KEY SHARE)"), key_share, "{engine:?}");
             let caveat = finding

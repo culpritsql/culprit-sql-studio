@@ -1,5 +1,7 @@
 //! Bind the portable write-upkeep diagnosis to the registered check slot.
+
 use super::{Capability, Category, CheckInfo, Finding};
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::checks::indexes::diagnosis::catalog_check;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::CatalogRule;
@@ -30,9 +32,6 @@ check!(
     evidence = &[Evidence::IndexCatalog, Evidence::Tables(culprit_check_kit::evidence::requirements::TableMeasure::Writes)],
 );
 
-fn run(
-    source: crate::ResolvedSnapshot<'_>,
-    scan: &culprit_check_kit::Scan<'_>,
-) -> culprit_model::error::Result<Vec<Finding>> {
-    catalog_check(source, scan, CatalogRule::OverIndexed, over_indexed_declaration())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    catalog_check(context, CatalogRule::OverIndexed, over_indexed_declaration())
 }

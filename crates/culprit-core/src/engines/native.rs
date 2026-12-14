@@ -236,13 +236,6 @@ pub trait NativeEngineSpec: Send + Sync {
         )
     }
 
-    fn bind_scan_checks<'a>(
-        &self,
-        _snapshot: &'a crate::SnapshotDraft,
-    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        Ok(Vec::new())
-    }
-
     fn check_plan_warnings(
         &self,
         _plan: culprit_plans::insights::PlanInput<'_>,
@@ -252,15 +245,6 @@ pub trait NativeEngineSpec: Send + Sync {
         _tables: &[culprit_model::catalog::TableStat],
     ) -> culprit_check_kit::plan_warnings::NativeWarnings {
         Default::default()
-    }
-
-    fn prepared_owner_checks<'a>(
-        &self,
-        _source: crate::ResolvedSnapshot<'a>,
-        _scan: &culprit_check_kit::Scan<'a>,
-        _catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
-    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        Ok(Vec::new())
     }
 
     fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {

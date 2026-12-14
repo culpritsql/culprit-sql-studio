@@ -71,7 +71,7 @@ fn bound_file_diagnoses_reject_evidence_from_another_scan() {
     let source = snapshot("SQLITE_NOMEM", Some("2026-10-20T11:59:00Z"));
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&source.server.engine)).unwrap();
     let owner = roster.require(&source.server.engine).unwrap();
-    let checks = crate::native_spec(owner).bind_scan_checks(&source).unwrap();
+    let checks = [&super::LOGGED_ERRORS_CHECK, &super::WAL_CHECK].map(|check| check.for_snapshot(&source).unwrap());
     assert_eq!(checks.len(), 2);
 
     let contributions = culprit_check_kit::Contributions::default();

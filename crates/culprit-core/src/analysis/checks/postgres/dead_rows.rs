@@ -1,9 +1,10 @@
 //! Register the PostgreSQL owner's dead-row diagnosis with this snapshot's cleanup evidence.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::Contributed;
 use culprit_check_kit::evidence::requirements::TableMeasure;
-use culprit_check_kit::{Contributed, Scan};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{Capability, CheckId, SnapshotBase, t};
 use culprit_postgres_knowledge::dead_rows::DeadRowsDiagnosis;
@@ -37,11 +38,8 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source, scan.base())])?
-        .into_iter()
-        .map(Finding::from)
-        .collect())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.base()))
 }
 
 #[cfg(test)]
@@ -50,5 +48,6 @@ pub(crate) fn dead_rows(snapshot: &crate::SnapshotDraft) -> Vec<Finding> {
     let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
     let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
     let contributions = culprit_check_kit::Contributions::default();
-    run(source, &inputs.scan(&contributions).unwrap()).unwrap()
+    run(&crate::analysis::checks::context::CheckContext::new(source, &inputs.scan(&contributions).unwrap()).unwrap())
+        .unwrap()
 }

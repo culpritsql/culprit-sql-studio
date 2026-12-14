@@ -1,9 +1,10 @@
 use super::{
     EngineAccess, Finding, HeavyDiagnosis, HeavyQueryCheck, Observations, QueryStat, ReadUnit, Readings,
-    ResolvedSnapshot, Scan, StatementKind, bind, find_lock_holder_in, heavy_query, idle_time, late_filter_rewrite_in,
+    ResolvedSnapshot, StatementKind, bind, find_lock_holder_in, heavy_query, idle_time, late_filter_rewrite_in,
     slow_log_only,
 };
 use crate::SnapshotDraft as Snapshot;
+use culprit_check_kit::Scan;
 use culprit_checks::heavy_query as portable;
 use culprit_checks::heavy_query::{
     Context, DominantWait, Expect, HeavyCase, IdleKind, Lead, QueryProof, Remedy, RunsLever, TitleForm, Verify, WaitOn,

@@ -1,10 +1,12 @@
 //! The `filtered-scan` check: Heavy queries whose plan reads a large table in full and keeps only the rows matching a filter that no index supports.
 
+use crate::analysis::checks::context::CheckContext;
+
 #[cfg(test)]
 use super::IndexStat;
 use super::{
-    Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, Snapshot, check_query_plan, diagnosis,
-    large_includes_in, widen_fix_in,
+    Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, Snapshot, check_query_plan, large_includes_in,
+    widen_fix_in,
 };
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::{filter_groups::ScanGroup, filtered_scan as portable};
@@ -100,13 +102,8 @@ pub(crate) fn filtered_scan_finding_id(group: &ScanGroup<'_>) -> Option<culprit_
     portable::filtered_scan_finding_id(&declared_id(), group)
 }
 
-fn run(
-    source: crate::ResolvedSnapshot<'_>,
-    scan: &culprit_check_kit::Scan<'_>,
-) -> culprit_model::error::Result<Vec<Finding>> {
-    let scans = diagnosis::admitted_scans(source, scan)?;
-    let check = bind_filtered(source, &scans);
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind_filtered(context.source, context.scans()?))
 }
 
 pub(crate) fn bind_filtered<'a>(

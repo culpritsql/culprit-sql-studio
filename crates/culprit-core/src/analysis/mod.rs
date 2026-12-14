@@ -14,7 +14,6 @@ pub mod evidence;
 pub mod history;
 pub(crate) mod partition_tail;
 pub mod pipeline;
-use culprit_checks as plugin_scan;
 mod portable;
 #[cfg(test)]
 #[path = "test_fixtures/postgres_settings_fixture.rs"]

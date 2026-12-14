@@ -2,11 +2,11 @@
 
 use super::{Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, t};
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::checks::context::CheckContext;
 use crate::{
     ResolvedSnapshot,
     analysis::{evidence::Requirement as Evidence, plan_presentation::PlanInput},
 };
-use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::heavy_query::{self as portable, HeavyDiagnosis, Observations, RewriteCatalog, StatementPlan};
 use culprit_checks::indexes::AdmittedCatalog;
@@ -58,9 +58,8 @@ pub(crate) fn bind<'a>(
     ))
 }
 
-fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, scan)?;
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, catalog)?)
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.catalog()?)?)
 }
 
 struct Readings<'a> {

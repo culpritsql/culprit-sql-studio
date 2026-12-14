@@ -1,8 +1,8 @@
 //! Register PostgreSQL's worker diagnosis against the admitted application statements.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, t};
@@ -31,6 +31,6 @@ pub(crate) fn bind() -> ParallelWorkerShortfallDiagnosis {
     ParallelWorkerShortfallDiagnosis::bind(CheckId::parse(ID).expect("declared check ID"))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind()])?.into_iter().map(Finding::from).collect())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind())
 }

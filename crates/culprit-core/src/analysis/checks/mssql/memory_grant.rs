@@ -1,5 +1,6 @@
 //! Attach the qualified original native statement-cache row to its Kit finding.
 
+use crate::analysis::checks::context::CheckContext;
 use culprit_model::{
     finding::{Category, CheckInfo},
     key, t,
@@ -7,7 +8,6 @@ use culprit_model::{
 
 use crate::analysis::checks::pressure::*;
 use crate::{analysis::evidence::Requirement as Evidence, source_id};
-use culprit_check_kit::Scan;
 use culprit_mssql::memory_grant::MemoryGrantDiagnosis;
 
 const ID: &str = "memory-grant";
@@ -42,9 +42,9 @@ pub(crate) fn bind<'a>(
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    Ok(bind(source, scan.base())
-        .run_with_receipts(scan)?
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    Ok(bind(context.source, context.base())
+        .run_with_receipts(context.scan())?
         .into_iter()
         .map(|(finding, reference)| {
             let mut finding = Finding::from(finding);

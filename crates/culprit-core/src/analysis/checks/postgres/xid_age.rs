@@ -1,9 +1,10 @@
 //! Project qualified data-holder evidence for the PostgreSQL age diagnosis.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::Contributed;
 use culprit_check_kit::evidence::requirements::TableMeasure;
-use culprit_check_kit::{Contributed, Scan};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{Capability, CheckId, t};
 use culprit_postgres_knowledge::xid_age::XidAgeDiagnosis;
@@ -33,9 +34,6 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::Sn
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source, scan.base())])?
-        .into_iter()
-        .map(Finding::from)
-        .collect())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.base()))
 }

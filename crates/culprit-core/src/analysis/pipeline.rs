@@ -399,16 +399,18 @@ impl Pipeline {
         for section in scan.sections() {
             sections.contribute(section.clone())?;
         }
+        let checks = super::checks::context::CheckContext::new(source, &scan)?;
         let Detection { mut findings, locked, mut assessments } = detect(
             &self.checks,
             &snapshot.server,
             roster,
             |check| engines.restrict(check.info_in(engines)),
             |check| check.evidence_in(&snapshot, engine),
-            |check| check.run_prepared(source, &scan),
+            |check| check.run_prepared(&checks),
         )?;
         let mut refinement =
-            crate::analysis::refine::with_context(source, &scan, |cx| refine_all(cx, &mut findings, roster))?;
+            crate::analysis::refine::with_context(&checks, |cx| refine_all(cx, &mut findings, roster))?;
+        drop(checks);
         for rule in &self.refine_extensions {
             let decisions = rule.refine_traced_in(&snapshot, &mut findings, engine, engines);
             roster.admit_value(&(&findings, &decisions))?;

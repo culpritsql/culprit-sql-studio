@@ -1,5 +1,7 @@
 //! Supply admitted relation, plan, and counter evidence to the portable foreign-key rule.
+
 use super::{Capability, Category, CheckInfo, Finding, Snapshot, diagnosis};
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::foreign_keys as portable;
 #[cfg(test)]
@@ -32,12 +34,8 @@ check!(
     evidence = &[Evidence::IndexCatalog, Evidence::ForeignKeys],
 );
 
-fn run(
-    source: crate::ResolvedSnapshot<'_>,
-    scan: &culprit_check_kit::Scan<'_>,
-) -> culprit_model::error::Result<Vec<Finding>> {
-    let check = bind_foreign_keys(source, diagnosis::admitted_catalog(source, scan)?);
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind_foreign_keys(context.source, context.catalog()?))
 }
 
 pub(crate) fn bind_foreign_keys<'a>(

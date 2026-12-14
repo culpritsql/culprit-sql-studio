@@ -95,21 +95,6 @@ impl NativeEngineSpec for Mysql {
         }
     }
 
-    fn prepared_owner_checks<'a>(
-        &self,
-        source: crate::ResolvedSnapshot<'a>,
-        _scan: &culprit_check_kit::Scan<'a>,
-        catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
-    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        use crate::analysis::checks::mysql::{cluster_health, missing_histogram, row_lock_waits};
-        let base = catalog.base();
-        Ok(vec![
-            Box::new(cluster_health::bind(source, base)),
-            Box::new(row_lock_waits::bind()),
-            Box::new(missing_histogram::bind(source, base)?),
-        ])
-    }
-
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(culprit_mysql_knowledge::catalog::TableEngines::default())
     }

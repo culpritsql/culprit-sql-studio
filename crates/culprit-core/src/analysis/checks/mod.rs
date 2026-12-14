@@ -30,18 +30,18 @@ macro_rules! check {
                 crate::analysis::evidence::assess_in($requirements, snapshot, engine)
             }
 
-            fn run(
+            fn diagnose(
                 &self,
-                source: crate::ResolvedSnapshot<'_>,
-                scan: &culprit_check_kit::Scan<'_>,
+                context: &crate::analysis::checks::context::CheckContext<'_>,
             ) -> culprit_model::error::Result<Vec<crate::Finding>> {
-                $run(source, scan)
+                $run(context)
             }
         }
     };
 }
 
 pub(crate) mod config;
+pub(crate) mod context;
 pub(crate) mod deadlocks;
 pub(crate) mod index_health;
 pub(crate) mod indexes;
@@ -63,19 +63,7 @@ pub(crate) trait KitCheck: Send + Sync {
         snapshot: &crate::SnapshotDraft,
         engine: culprit_model::engine_access::EngineAccess,
     ) -> culprit_model::check_evidence::CheckEvidence;
-    fn run(
-        &self,
-        source: crate::ResolvedSnapshot<'_>,
-        scan: &culprit_check_kit::Scan<'_>,
-    ) -> culprit_model::error::Result<Vec<crate::Finding>>;
-}
-
-pub(crate) fn findings_from_diagnosis(
-    source: crate::ResolvedSnapshot<'_>,
-    scan: &culprit_check_kit::Scan<'_>,
-    check: &dyn culprit_check_kit::Check,
-) -> culprit_model::error::Result<Vec<crate::Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[check])?.into_iter().map(crate::Finding::from).collect())
+    fn diagnose(&self, context: &context::CheckContext<'_>) -> culprit_model::error::Result<Vec<crate::Finding>>;
 }
 
 #[cfg(test)]
@@ -85,7 +73,7 @@ pub(crate) fn test_kit_run(check: &dyn KitCheck, snapshot: &crate::SnapshotDraft
     let inputs = super::portable::ScanInputs::new(source).unwrap();
     let supplied = culprit_check_kit::Contributions::default();
     let scan = inputs.scan(&supplied).unwrap();
-    check.run(source, &scan).unwrap()
+    check.diagnose(&context::CheckContext::new(source, &scan).unwrap()).unwrap()
 }
 
 pub(crate) type BuiltinCheck = &'static dyn KitCheck;
@@ -106,28 +94,4 @@ pub(crate) fn builtins() -> Vec<BuiltinCheck> {
         mssql::actual::CHECKS,
     ]
     .concat()
-}
-
-/// Reuse the shipped ordering for portable diagnoses. Plug-ins with new IDs follow the built-ins.
-pub(crate) fn ordered_portable<'a>(
-    roster: &culprit_model::Roster,
-    candidates: impl IntoIterator<Item = &'a dyn culprit_check_kit::Check>,
-) -> Vec<&'a dyn culprit_check_kit::Check> {
-    let engines = crate::CheckEngines::Admitted(roster);
-    let mut pending = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for check in candidates {
-        if seen.insert(check.declaration().id.clone()) {
-            pending.push(check);
-        }
-    }
-    let mut ordered = Vec::with_capacity(pending.len());
-    for check in crate::analysis::all() {
-        let id = check.info_in(engines).id;
-        if let Some(position) = pending.iter().position(|candidate| candidate.declaration().id == id) {
-            ordered.push(pending.remove(position));
-        }
-    }
-    ordered.extend(pending);
-    ordered
 }

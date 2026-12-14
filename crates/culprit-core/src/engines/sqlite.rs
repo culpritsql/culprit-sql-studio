@@ -87,13 +87,6 @@ impl NativeEngineSpec for Sqlite {
         Some(culprit_sqlite_knowledge::checks::CLEANUP_CHECK_WORDS)
     }
 
-    fn bind_scan_checks<'a>(
-        &self,
-        snapshot: &'a crate::SnapshotDraft,
-    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        Ok(vec![LOGGED_ERRORS_CHECK.for_snapshot(snapshot)?, WAL_CHECK.for_snapshot(snapshot)?])
-    }
-
     fn configuration_check<'s>(
         &self,
         _snapshot: &'s crate::SnapshotDraft,

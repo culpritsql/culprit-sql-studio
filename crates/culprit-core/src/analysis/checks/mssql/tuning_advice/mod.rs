@@ -1,7 +1,8 @@
 //! Attach the SQL Server owner's tuning diagnosis to the paired scan.
-use crate::analysis::checks::{findings_from_diagnosis, indexes::diagnosis::admitted_catalog};
+
+use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::{Finding, ResolvedSnapshot};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{Capability, Result, t};
 use culprit_mssql::workload_advice::tuning::{ID, TuningCheck};
@@ -24,7 +25,6 @@ check!(
     evidence = &[Evidence::Source(crate::source_id::TUNING)],
 );
 
-fn run(source: ResolvedSnapshot<'_>, scan: &culprit_check_kit::Scan<'_>) -> Result<Vec<Finding>> {
-    let inputs = super::optimizer_inputs(source, admitted_catalog(source, scan)?)?;
-    findings_from_diagnosis(source, scan, &TuningCheck::bind(inputs))
+fn run(context: &CheckContext<'_>) -> Result<Vec<Finding>> {
+    context.evaluate(&TuningCheck::bind(context.optimizer()?))
 }

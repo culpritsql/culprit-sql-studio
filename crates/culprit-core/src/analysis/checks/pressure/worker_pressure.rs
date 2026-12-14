@@ -1,10 +1,12 @@
 //! Bind the qualified worker observation to the portable pressure check.
 
+use crate::analysis::checks::context::CheckContext;
+
 #[cfg(test)]
 use super::Snapshot;
 use super::{EngineAccess, Finding};
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::{CheckDecl, Contributed, Scan};
+use culprit_check_kit::{CheckDecl, Contributed};
 use culprit_checks::worker_pressure::{WordsPolicy, WorkerPressureDiagnosis, declaration};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, SectionProvenance, UtcInstant, t};
@@ -64,8 +66,8 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> culprit_model::error:
     Ok(WorkerPressureDiagnosis::new(declared_id(), queue, policy))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source)?])?.into_iter().map(Finding::from).collect())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source)?)
 }
 
 /// The worker-pressure findings of the admitted test scan.
@@ -77,5 +79,5 @@ pub(crate) fn worker_pressure(snapshot: &Snapshot) -> Vec<Finding> {
     let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
     let contributions = culprit_check_kit::Contributions::default();
     let scan = inputs.scan(&contributions).unwrap();
-    run(source, &scan).unwrap()
+    run(&crate::analysis::checks::context::CheckContext::new(source, &scan).unwrap()).unwrap()
 }

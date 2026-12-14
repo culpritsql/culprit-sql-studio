@@ -1,8 +1,8 @@
 //! Qualify indexable lock-wait attribution with the admitted grammar and native timing source.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::Scan;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::resources::signal_id;
 use culprit_model::{CheckId, t};
@@ -31,8 +31,8 @@ pub(crate) fn bind() -> RowLockWaitsDiagnosis {
     RowLockWaitsDiagnosis::bind()
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind())
 }
 
 #[cfg(test)]

@@ -1,9 +1,10 @@
 //! Register the shared deadlock diagnosis with the production evidence assessment.
+
 use crate::Finding;
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::Scan;
 use culprit_checks::deadlocks::DeadlocksDiagnosis;
 use culprit_model::{
     CheckId,
@@ -36,8 +37,8 @@ pub fn deadlocks_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 
 check!(DeadlocksCheck: deadlocks_info, kit = run, evidence = &[Evidence::Deadlocks]);
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind()])?.into_iter().map(Finding::from).collect())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind())
 }
 
 /// The findings the check makes of `snapshot`.
@@ -49,7 +50,7 @@ fn deadlocks(snapshot: &Snapshot) -> Vec<Finding> {
     let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
     let contributions = culprit_check_kit::Contributions::default();
     let scan = inputs.scan(&contributions).unwrap();
-    run(source, &scan).unwrap()
+    run(&crate::analysis::checks::context::CheckContext::new(source, &scan).unwrap()).unwrap()
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 //! Register the portable log-request rule on the admitted scan.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::Observation;
 use culprit_checks::repeated_request::RepeatedRequestDiagnosis;
 use culprit_model::finding::{Category, CheckInfo};
@@ -31,8 +31,8 @@ check!(
     evidence = &[Evidence::Observed(Observation::RequestCounts, &[])],
 );
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind()])?.into_iter().map(Finding::from).collect())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind())
 }
 
 #[cfg(test)]
