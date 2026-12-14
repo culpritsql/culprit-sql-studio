@@ -83,9 +83,9 @@ impl RegisteredCheck {
                 let contributions = inputs.contributions(Contributions::default())?;
                 check.diagnose(&CheckContext::new(source, &inputs.scan(&contributions)?)?)
             }
-            Registration::Extension { check, .. } => {
+            Registration::Extension { id, check } => {
                 self.admitted_info_in(CheckEngines::Admitted(plans.roster()))?;
-                let findings = check.run_in(snapshot, access, plans);
+                let findings = run_extension(check.as_ref(), id, source)?;
                 plans.roster().admit_value(&findings)?;
                 Ok(findings)
             }
@@ -93,16 +93,17 @@ impl RegisteredCheck {
     }
 
     pub(super) fn run_prepared(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
-        let source = context.source;
         match &self.0 {
             Registration::Builtin(check) => check.diagnose(context),
-            Registration::Extension { check, .. } => Ok(check.run_in(
-                source.wire(),
-                EngineAccess::admitted(source.engine()),
-                CheckEngines::Admitted(source.roster()).plans(),
-            )),
+            Registration::Extension { id, check } => run_extension(check.as_ref(), id, context.source),
         }
     }
+}
+
+fn run_extension(check: &dyn Check, id: &CheckId, source: ResolvedSnapshot<'_>) -> Result<Vec<Finding>> {
+    let findings = check.run_in(source.wire(), source.access(), CheckPlans::new(source.roster()));
+    culprit_checks::pipeline::verify_finding_owners(id, findings.iter().map(|finding| &finding.base))?;
+    Ok(findings)
 }
 
 #[cfg(test)]

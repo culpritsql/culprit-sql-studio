@@ -1,7 +1,9 @@
 //! The pure analysis edge for a replay, remote receipt, or embedded check.
 
-use culprit_check_kit::{Check, Contributions, Scan};
-use culprit_model::{Result, Roster, SnapshotBase, finding::Finding, roster::collect_claims};
+use std::collections::BTreeSet;
+
+use culprit_check_kit::{Check, CheckDecl, Contributions, Scan};
+use culprit_model::{CheckId, Result, Roster, SnapshotBase, finding::Finding, roster::collect_claims};
 
 /// The host authenticates the original, reconstructs the base, and attaches only proven contributions.
 pub fn open_scan<'s>(roster: &Roster, base: &'s SnapshotBase, contributions: &'s Contributions) -> Result<Scan<'s>> {
@@ -37,26 +39,39 @@ impl<'s> AdmittedScan<'s> {
 
     /// Check the owner before running foreign code and its findings before another check starts.
     pub fn evaluate(&self, check: &dyn Check) -> Result<Vec<Finding>> {
-        if !check.declaration().applies(self.scan.engine()) {
+        self.evaluate_declared(check, check.declaration())
+    }
+
+    /// The first registration owns its slot, even if it is ineligible for this particular scan.
+    pub fn evaluate_extensions<'c>(
+        &self,
+        checks: &[&'c dyn Check],
+        mut claimed: BTreeSet<&'c CheckId>,
+    ) -> Result<Vec<Finding>> {
+        let mut findings = Vec::new();
+        for &check in checks {
+            let declaration = check.declaration();
+            if claimed.insert(&declaration.id) {
+                findings.extend(self.evaluate_declared(check, declaration)?);
+            }
+        }
+        Ok(findings)
+    }
+
+    fn evaluate_declared(&self, check: &dyn Check, declaration: &CheckDecl) -> Result<Vec<Finding>> {
+        if !declaration.applies(self.scan.engine()) {
             return Ok(Vec::new());
         }
         let returned = check.run(self.scan)?;
         self.roster.admit_value(&returned)?;
+        crate::pipeline::verify_finding_owners(&declaration.id, &returned)?;
         Ok(returned)
     }
 }
 
 /// Run the composition's ordered registry for a portable scan. The first registration of each ID owns its slot.
 pub fn analyze(scan: &Scan<'_>, roster: &Roster, checks: &[&dyn Check]) -> Result<Vec<Finding>> {
-    let admitted = AdmittedScan::open(scan, roster)?;
-    let mut findings = Vec::new();
-    let mut ids = std::collections::BTreeSet::new();
-    for check in checks {
-        if ids.insert(&check.declaration().id) {
-            findings.extend(admitted.evaluate(*check)?);
-        }
-    }
-    Ok(findings)
+    AdmittedScan::open(scan, roster)?.evaluate_extensions(checks, BTreeSet::new())
 }
 
 /// Order portable and concrete findings with the same stable comparison, after refinement.
