@@ -199,9 +199,18 @@ async fn removed_or_renamed_connections_still_allow_inspection_and_revoke_withou
 
 #[tokio::test]
 async fn trusted_issuer_without_an_independent_native_acceptance_policy_cannot_install() {
+    assert_approval_withheld(QualificationFixtureCase::Approve, false).await;
+}
+
+#[tokio::test]
+async fn compilation_client_accounting_alone_cannot_qualify_the_native_reader() {
+    assert_approval_withheld(QualificationFixtureCase::ClientAccountingOnly, true).await;
+}
+
+async fn assert_approval_withheld(case: QualificationFixtureCase, verifier: bool) {
     let root = tempfile::tempdir().unwrap();
-    let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
-    let ws = workspace(root.path(), &fixture, false);
+    let fixture = QualificationFixture::new(case);
+    let ws = workspace(root.path(), &fixture, verifier);
     saved(&ws, "measured");
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &root.path().join("outbox"), Default::default()).unwrap();
@@ -211,6 +220,7 @@ async fn trusted_issuer_without_an_independent_native_acceptance_policy_cannot_i
             .is_err()
     );
     assert!(fixture.closed());
+    assert_eq!((fixture.opens(), fixture.assessments()), (1, 1));
     assert!(!measured(&ws, "measured"));
     assert!(
         ws.recipe_qualification_status("measured", &outbox.delivery(), &CancellationToken::new())
