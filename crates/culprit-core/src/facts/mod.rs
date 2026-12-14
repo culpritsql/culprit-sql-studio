@@ -10,6 +10,9 @@ export_bindings!(EngineFact,);
 
 use culprit_model::i18n::ReportText;
 pub mod clickhouse;
+mod failures;
+pub(crate) use failures::FailureHistory;
+pub use failures::NativeFailureRead;
 pub mod mssql;
 pub mod mysql;
 mod observation;
@@ -100,28 +103,6 @@ impl From<SqliteFact> for EngineFact {
     }
 }
 
-/// The same event binding selects an archive decoder and the owners that
-/// can supply a diagnostic history. Empty histories still require this proof.
-pub(crate) enum FailureHistory {
-    ExtendedEvents,
-    PostgresLog,
-    MysqlErrorLog,
-}
-
-impl FailureHistory {
-    pub(crate) fn for_engine(engine: &culprit_model::EngineId) -> Option<Self> {
-        if culprit_mssql::native_failures::owns_failure_history(engine) {
-            Some(Self::ExtendedEvents)
-        } else if culprit_postgres_knowledge::native_failures::owns_failure_history(engine) {
-            Some(Self::PostgresLog)
-        } else if culprit_mysql_knowledge::native_failures::owns_failure_history(engine) {
-            Some(Self::MysqlErrorLog)
-        } else {
-            None
-        }
-    }
-}
-
 pub(crate) fn native_failure_rows<'a, T: Clone + 'a>(
     source: &str,
     observations: impl IntoIterator<Item = &'a crate::Observation>,
@@ -130,7 +111,10 @@ pub(crate) fn native_failure_rows<'a, T: Clone + 'a>(
     observations
         .into_iter()
         .map(|observation| {
-            if observation.source != source || !observation.is_valid_sample() {
+            if observation.source != source
+                || !observation.observed_sample().is_plain()
+                || !observation.is_valid_sample()
+            {
                 return Err(CollectionStop::InvalidPage.error());
             }
             observation.body.engine_fact().and_then(&point).cloned().ok_or_else(|| CollectionStop::InvalidPage.error())
@@ -318,61 +302,6 @@ impl EngineFact {
             Self::Postgres(fact) => fact.jobs_context(),
             Self::Mysql(fact) => fact.jobs_context(),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
-        }
-    }
-
-    pub fn native_failures_from_observations<'a>(
-        engine: culprit_model::EngineId,
-        source: String,
-        observed_from: String,
-        observed_until: String,
-        resource: Option<culprit_model::identity::SharedResourceIdentity>,
-        observations: impl IntoIterator<Item = &'a crate::Observation>,
-    ) -> culprit_model::error::Result<Self> {
-        let family = FailureHistory::for_engine(&engine).ok_or_else(|| {
-            if culprit_portable_roster::profile_for_id(&engine).is_some() {
-                CollectionStop::InvalidPage.error()
-            } else {
-                culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source"))
-            }
-        })?;
-        match family {
-            FailureHistory::ExtendedEvents => {
-                let rows = native_failure_rows(&source, observations, |fact| {
-                    let Self::Mssql(native) = fact else { return None };
-                    native.failure_point()
-                })?;
-                culprit_model::native_failures::NativeFailureBatch::from_observations(
-                    source,
-                    observed_from,
-                    observed_until,
-                    resource,
-                    rows,
-                )
-                .map(Self::from)
-            }
-            FailureHistory::PostgresLog => {
-                let rows = native_failure_rows(&source, observations, Self::postgres_failure_point)?;
-                culprit_model::native_failures::NativeFailureBatch::from_observations(
-                    source,
-                    observed_from,
-                    observed_until,
-                    resource,
-                    rows,
-                )
-                .map(Self::from)
-            }
-            FailureHistory::MysqlErrorLog => {
-                let rows = native_failure_rows(&source, observations, Self::mysql_failure_point)?;
-                culprit_model::native_failures::NativeFailureBatch::from_observations(
-                    source,
-                    observed_from,
-                    observed_until,
-                    resource,
-                    rows,
-                )
-                .map(Self::from)
-            }
         }
     }
 

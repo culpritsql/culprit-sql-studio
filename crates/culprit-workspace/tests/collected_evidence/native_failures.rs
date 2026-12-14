@@ -26,15 +26,7 @@ fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snap
             observation.clone()
         })
         .collect();
-    let fact = culprit_core::facts::EngineFact::native_failures_from_observations(
-        resource.engine.clone(),
-        native.sources[0].source.clone(),
-        native.observed_from.clone(),
-        native.observed_until.clone(),
-        Some(resource.clone()),
-        &observations,
-    )
-    .unwrap();
+    let fact = culprit_core::facts::NativeFailureRead::bind(source).unwrap().restore(&observations).unwrap();
     snapshot.set_native_failures_fact(Some(fact));
     snapshot.sources.retain(|source| source.source.as_str() != native.sources[0].source);
     snapshot.sources.push(SourceOutcome {
