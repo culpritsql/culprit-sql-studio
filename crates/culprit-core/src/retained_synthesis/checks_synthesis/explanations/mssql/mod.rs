@@ -1,11 +1,9 @@
 use super::{
-    DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact, Explanation, LocalSnapshotReport,
-    OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster, invalid, operational_point,
+    DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact, Explanation, OriginalProjection, ResolvedEngine,
+    Result, RetainedAccess, Roster, invalid, operational_point,
 };
-use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
-use crate::local_capture_analysis::MssqlCaptureAnalysis;
-use crate::local_capture_analysis::MssqlSnapshotReport;
+use crate::retained_synthesis::operational_reports::SingleSource;
 use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
@@ -28,20 +26,9 @@ pub fn request_memory(
     owner: ResolvedEngine,
     roster: &Roster,
 ) -> Result<Explanation> {
-    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
+    let report = SingleSource::original(original, owner, roster)?.request_memory()?;
     let point = operational_point(original, position)?;
-    let LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(report)) =
-        crate::retained_synthesis::operational_reports::explain_in(
-            Kind::Mssql(MssqlCaptureAnalysis::RequestMemory),
-            &read,
-            owner,
-            roster,
-            &Default::default(),
-        )?
-    else {
-        return Err(locate_error!(invalid()));
-    };
-    bind_grants(original, memory::incident::reservations(*report, &point.key, grant_rows(original)?)?)
+    bind_grants(original, memory::incident::reservations(report, &point.key, grant_rows(original)?)?)
 }
 
 pub(super) fn grant_rows(
@@ -175,7 +162,7 @@ impl IncidentSample<'_> {
         match self {
             Self::TaskSpace(task) => {
                 let report = task_space_report(original, access)?;
-                let incident = task.retained_incident(*report)?;
+                let incident = task.retained_incident(report)?;
                 super::super::causal_actors::mssql::bind(incident, original, position)
             }
             Self::MemoryFailure(failure) => {
@@ -191,20 +178,8 @@ impl IncidentSample<'_> {
 pub(super) fn task_space_report(
     original: &dyn OriginalProjection<NativeProjection>,
     access: RetainedAccess<'_>,
-) -> Result<Box<TaskSpaceReport>> {
-    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
-    let LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(report)) =
-        crate::retained_synthesis::operational_reports::explain_in(
-            Kind::Mssql(MssqlCaptureAnalysis::TaskSpace),
-            &read,
-            access.owner(),
-            access.roster(),
-            &Default::default(),
-        )?
-    else {
-        return Err(locate_error!(invalid()));
-    };
-    Ok(report)
+) -> Result<TaskSpaceReport> {
+    SingleSource::original(original, access.owner(), access.roster())?.task_space()
 }
 
 // The selected page is independently authenticated and remains distinct from the focused report body.

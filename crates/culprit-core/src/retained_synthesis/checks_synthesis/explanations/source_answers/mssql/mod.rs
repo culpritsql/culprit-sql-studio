@@ -27,7 +27,7 @@ fn temporary(
         let task = point.body.task_allocation().ok_or_else(|| locate_error!(invalid()))?;
         tasks.push((position, task));
     }
-    let incident = answer.retained_explanation(*report, tasks)?;
+    let incident = answer.retained_explanation(report, tasks)?;
     explanation.merge_followup(
         incident.try_map_queries(|(position, participant)| bind_request(original, position, participant))?,
     );

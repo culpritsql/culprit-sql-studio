@@ -137,14 +137,14 @@ impl OutputGrantRetentionAnswer {
         grants: &[Grant<'_, N, L>],
         engine: EngineAccess,
     ) -> Result<OutputGrantRetentionReport> {
-        if coverage.source != crate::sources::CURRENT_REQUEST_MEMORY.name || coverage.state != self.source_state {
+        if coverage.state != self.source_state {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let subject = self.verify_selection(request, coverage.records, complete, grants)?;
         let source = read_outcome(coverage, grants.len(), complete)?;
         let observations = grants.iter().map(|(_, grant)| *grant).collect::<Vec<_>>();
         let memory = RequestMemoryEvidence { context: &self.result_context, observations: &observations }
-            .explain_in(Some(&source), engine)?;
+            .explain_capture(&source, engine)?;
         Ok(output_retention::render(
             memory,
             subject.map(ExecutionGrantObservation::key).transpose()?,

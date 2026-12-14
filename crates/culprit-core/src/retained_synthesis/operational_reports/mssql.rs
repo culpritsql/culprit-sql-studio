@@ -1,71 +1,47 @@
 use super::{
-    CapturedOperationalRead, CompilationEvidence, DeliveryProblem, EngineAccess, LocalSnapshotReport, OwnerVisitor,
-    Result, configured_log_rate_read, database_properties_read, invalid, required_source, rows_for, single_source,
+    CapturedOperationalRead, CompilationEvidence, DeliveryProblem, EngineAccess, LocalSnapshotReport, Result,
+    SingleSource, configured_log_rate_read, database_properties_read, invalid, required_source, rows_for,
 };
-use crate::local_capture_analysis::MssqlSnapshotReport;
-use crate::telemetry::{ExecutionGrantObservation, TaskSpaceObservation};
+use crate::LocalCaptureAnalysisKind;
+use crate::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
 use culprit_model::locate_error;
-use culprit_model::time::ObservationBounds;
+use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_mssql::{
     catalog::database_properties::DATABASE_PROPERTIES_SOURCE, resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
 };
+use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::NativeReadContext;
 
-pub(in crate::retained_synthesis) fn task_allocations<'a>(
-    rows: Vec<&'a crate::Observation>,
-    database: &str,
-    bounds: &ObservationBounds,
-) -> Result<Vec<&'a TaskSpaceObservation>> {
-    rows.into_iter()
-        .map(|row| {
-            row.body
-                .task_allocation()
-                .filter(|point| point.within_bounds(bounds) && point.fits_database_capture(database))
-                .ok_or_else(|| locate_error!(invalid()))
-        })
-        .collect()
-}
-
-pub(in crate::retained_synthesis) fn execution_grants(
-    rows: Vec<&crate::Observation>,
-) -> Result<Vec<&ExecutionGrantObservation>> {
-    rows.into_iter().map(|row| row.body.execution_grant().ok_or_else(|| locate_error!(invalid()))).collect()
-}
-
-pub(super) fn task_space(read: &CapturedOperationalRead, access: EngineAccess) -> Result<LocalSnapshotReport> {
-    let (coverage, rows) = single_source(read)?;
-    let context = read.context()?;
-    let database = context.target.database().ok_or_else(|| locate_error!(invalid()))?;
-    let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until)
-        .ok_or_else(|| locate_error!(invalid()))?;
-    let observations = task_allocations(rows, &database.database, &bounds)?;
-    let source = culprit_model::coverage::read_outcome(coverage, observations.len(), read.read_complete)?;
-    Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(Box::new(
-        culprit_mssql::request_work::task_space::report::explain(&observations, Some(&source), access.grammar())?,
-    ))))
-}
-
-pub(super) fn request_memory(read: &CapturedOperationalRead, access: EngineAccess) -> Result<LocalSnapshotReport> {
-    let context = crate::telemetry::request_memory_acquisition_context(&read.description)?;
-    let owner = read.description.target.engine();
-    if context.target.engine() != owner {
-        return Err(locate_error!(invalid()));
+impl SingleSource<'_> {
+    pub(in crate::retained_synthesis) fn task_space(self) -> Result<TaskSpaceReport> {
+        let header = self.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+        if !LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::TaskSpace).accepts_snapshot_dataset(header.dataset) {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
+        }
+        let context = self.description.snapshot_read_context()?;
+        let tasks = self
+            .rows
+            .into_iter()
+            .map(|row| row.body.task_allocation().ok_or_else(|| locate_error!(invalid())))
+            .collect::<Result<Vec<_>>>()?;
+        culprit_mssql::request_work::task_space::report::explain_capture(&tasks, &self.outcome, &context, self.access)
+            .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))
     }
-    // The dataset declares its owner even when this acquisition returned no grants.
-    OwnerVisitor::walk(&read.description.observation.collection(), &mut |engine| *engine == owner)
-        .map_err(|_| locate_error!(invalid()))?;
-    let (coverage, rows) = single_source(read)?;
-    let observations = execution_grants(rows)?;
-    let source = culprit_model::coverage::read_outcome(coverage, observations.len(), read.read_complete)?;
-    let report = culprit_core::analysis::request_memory::RequestMemoryEvidence {
-        context: &context,
-        observations: &observations,
-    }
-    .explain_in(Some(&source), access)?;
-    Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(Box::new(report))))
-}
 
-use crate::local_capture_analysis::MssqlCaptureAnalysis;
+    pub(in crate::retained_synthesis) fn request_memory(self) -> Result<MemoryParticipantsReport> {
+        let context = crate::telemetry::request_memory_acquisition_context(self.description)
+            .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))?;
+        self.access.require_owner(context.target.engine())?;
+        let grants = self
+            .rows
+            .into_iter()
+            .map(|row| row.body.execution_grant().ok_or_else(|| locate_error!(invalid())))
+            .collect::<Result<Vec<_>>>()?;
+        culprit_core::analysis::request_memory::RequestMemoryEvidence { context: &context, observations: &grants }
+            .explain_capture(&self.outcome, self.access)
+            .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))
+    }
+}
 
 fn recorded_tables(
     read: &CapturedOperationalRead,
@@ -136,8 +112,7 @@ impl MssqlCaptureAnalysis {
                 ))))
             }
             MssqlCaptureAnalysis::Compilation => {
-                let (coverage, rows) = single_source(read)?;
-                let outcome = culprit_model::coverage::read_outcome(coverage, rows.len(), read.read_complete)?;
+                let SingleSource { rows, outcome, .. } = SingleSource::local(read, access)?;
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Compilation(Box::new(
                     culprit_core::analysis::compilation::explain(CompilationEvidence {
                         engine: access,
@@ -177,8 +152,12 @@ impl MssqlCaptureAnalysis {
             MssqlCaptureAnalysis::Cdc => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Cdc(Box::new(
                 culprit_core::telemetry::cdc_from_capture(read)?,
             )))),
-            MssqlCaptureAnalysis::RequestMemory => request_memory(read, access),
-            MssqlCaptureAnalysis::TaskSpace => task_space(read, access),
+            MssqlCaptureAnalysis::RequestMemory => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::RequestMemory(
+                Box::new(SingleSource::local(read, access)?.request_memory()?),
+            ))),
+            MssqlCaptureAnalysis::TaskSpace => Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::TaskSpace(
+                Box::new(SingleSource::local(read, access)?.task_space()?),
+            ))),
             MssqlCaptureAnalysis::CompletedSpills => {
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::CompletedSpills(Box::new(
                     culprit_mssql::plan_cache::runtime::spills_report::explain_captured(read)?,
