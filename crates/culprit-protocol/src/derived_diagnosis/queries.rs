@@ -113,6 +113,24 @@ impl<Session: NativeSessionDetails + Clone> DerivedCaller<Session> {
     }
 }
 
+impl<Session, Cached> DerivedIncidentQuery<Session, Cached> {
+    /// An event can establish a statement and a reported client. It cannot
+    /// establish a live session, query identity or a causal role by itself.
+    pub fn from_event(sql: DefinitionPayload, client: Option<ActivityClient>, receipt: DiagnosticEvidenceRef) -> Self {
+        Self {
+            causal_role: None,
+            identity: None,
+            sql,
+            caller: client.map(|client| DerivedCaller {
+                client: Some(client),
+                session_context: None,
+                evidence: receipt.clone(),
+            }),
+            evidence: vec![receipt],
+        }
+    }
+}
+
 impl<Session: Clone, Cached> DerivedIncidentQuery<Session, Cached> {
     /// The native owner selected the participant. A captured statement or label
     /// alone grants no causal role in this incident.
