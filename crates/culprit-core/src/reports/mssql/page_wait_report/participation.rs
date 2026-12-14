@@ -3,7 +3,6 @@
 use super::PageWaitActivityEvidence;
 use crate::telemetry::*;
 use culprit_model::error::Result;
-use culprit_mssql::request_work::page_waits::focus::PageActivityFrame;
 use culprit_mssql::request_work::page_waits::report::PageWaitBlockingParticipation;
 
 pub fn page_wait_blocking_participation(
@@ -13,7 +12,7 @@ pub fn page_wait_blocking_participation(
     frame: &ActivityFrameEvidence<'_>,
 ) -> Result<PageWaitBlockingParticipation> {
     PageWaitActivityEvidence::Focused { source, original, frame }.admit(&[page])?;
-    frame.page_activity().participation(&original.original.key, page.task_wait.is_some())
+    culprit_mssql::page_wait_blocking::participation(frame, &original.original.key, page.task_wait.is_some())
 }
 
 #[cfg(test)]

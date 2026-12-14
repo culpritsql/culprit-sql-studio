@@ -160,10 +160,10 @@ enum IndexPoint<'a> {
 
 /// Use only the admitted original Activity frame. A page scan without one cannot reconstruct
 /// SQL, owner context or a recorded incident from the later sample.
-pub fn explain_observations<N: NativeSessionDetails, L: ActivityLock>(
+pub fn explain_observations<N: NativeSessionDetails, L: ActivityLock, Source>(
     observations: &[&PageWaitObservation<RequestPoint<N, L>>],
     source: Option<&SourceOutcome>,
-    activity: Option<activity::PageActivity<'_, RequestPoint<N, L>>>,
+    activity: Option<activity::PageActivity<'_, RequestPoint<N, L>, Source>>,
 ) -> Result<PageWaitReport> {
     let cases = validate(observations, source)?;
     let recorded_incident = activity.as_ref().and_then(activity::PageActivity::recorded_incident);
@@ -610,7 +610,7 @@ mod tests {
                 target: None,
             };
             assert!(row.is_valid());
-            let report = explain_observations(&[&row], Some(&source), None).unwrap();
+            let report = explain_observations::<_, _, ()>(&[&row], Some(&source), None).unwrap();
             assert_eq!(report.entries[0].observation_key, row.key().unwrap());
             assert_eq!(report.entries[0].request_key, row.request.key);
             assert!(
