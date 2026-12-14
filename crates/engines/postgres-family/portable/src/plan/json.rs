@@ -48,7 +48,7 @@ pub fn from_value(
         .ok_or_else(|| Error::internal(t!("provider.postgres.plan.no_root")))?;
 
     let mut next_id = 0;
-    let (root, _) = node(root, &mut next_id, 1.0, None);
+    let (root, _) = node(root, &mut next_id, 1.0, None, None);
     let mut props = BTreeMap::new();
     for (key, value) in top {
         if key == "Plan" {
@@ -155,15 +155,79 @@ fn parallel_divisor(workers: f64) -> f64 {
     workers + if leader > 0.0 { leader } else { 0.0 }
 }
 
+/// A bitmap heap reads one outer bitmap. Unions and intersections pass its
+/// relation to their members. Subplans have their own independent inputs.
+#[derive(Clone, Copy)]
+enum BitmapInput<'a> {
+    Outer(&'a PlanRelationName),
+    Member(&'a PlanRelationName),
+}
+
+impl<'a> BitmapInput<'a> {
+    fn outer(parent: &Map<String, Value>, names: &'a PlanNodeNames) -> Option<Self> {
+        let heap = names.relation.as_ref()?;
+        if parent.contains_key("Schema") && heap.schema.is_none() {
+            return None;
+        }
+        let mut inputs = parent.get("Plans")?.as_array()?.iter().filter(|child| {
+            !matches!(child.get("Parent Relationship").and_then(Value::as_str), Some("SubPlan" | "InitPlan"))
+        });
+        inputs.next()?;
+        inputs.next().is_none().then_some(Self::Outer(heap))
+    }
+
+    fn relation(self, child: &Map<String, Value>) -> Option<&'a PlanRelationName> {
+        let (expected, heap) = match self {
+            Self::Outer(heap) => ("Outer", heap),
+            Self::Member(heap) => ("Member", heap),
+        };
+        // Text EXPLAIN omits ordinary input roles. Never fill gaps in an
+        // explicitly supplied binding, even when it failed identifier validation.
+        if child.get("Parent Relationship").is_some_and(|role| role.as_str() != Some(expected))
+            || ["Subplan Name", "Relation Name", "Schema", "Alias"].iter().any(|key| child.contains_key(*key))
+        {
+            return None;
+        }
+        Some(heap)
+    }
+}
+
 /// `parallelism`: how many processes share the loops of this node (the workers a Gather launched plus the leader), so
 /// loops that ran side by side don't add up to more time than the query took. `divisor`: below a Gather, the
 /// [`parallel_divisor`] of its planned workers. Returns the node and whether it is partial: one process's share of a
 /// parallel scan (a parallel-aware node, or one fed by a partial outer input), whose `Plan Rows` PostgreSQL gives per
 /// process. An estimated plan's partial nodes are scaled to all processes, like every other row count Culprit shows;
 /// an analyzed plan's runs (`Actual Loops`, one per process) do that already.
-fn node(map: &Map<String, Value>, next_id: &mut u32, parallelism: f64, divisor: Option<f64>) -> (PlanNode, bool) {
+fn node(
+    map: &Map<String, Value>,
+    next_id: &mut u32,
+    parallelism: f64,
+    divisor: Option<f64>,
+    bitmap: Option<BitmapInput<'_>>,
+) -> (PlanNode, bool) {
     let id = *next_id;
     *next_id += 1;
+    let native_type = map.get("Node Type").and_then(Value::as_str);
+    let bitmap_operation = match native_type {
+        Some("BitmapAnd") => Some(PlanBitmapOperation::And),
+        Some("BitmapOr") => Some(PlanBitmapOperation::Or),
+        _ => None,
+    };
+    let mut names = names(map);
+    let inherited = bitmap.and_then(|edge| edge.relation(map));
+    if native_type == Some("Bitmap Index Scan")
+        && names.index.is_some()
+        && let Some(heap) = inherited
+    {
+        names.relation = Some(heap.clone());
+    }
+    let bitmap_input = if native_type == Some("Bitmap Heap Scan") {
+        BitmapInput::outer(map, &names)
+    } else if bitmap_operation.is_some() && !map.contains_key("Index Name") {
+        inherited.map(BitmapInput::Member)
+    } else {
+        None
+    };
     let op = text(map, "Node Type").unwrap_or_else(|| "Unknown".to_string());
     let loops = number(map, "Actual Loops");
     let analyzed = loops.is_some();
@@ -229,7 +293,7 @@ fn node(map: &Map<String, Value>, next_id: &mut u32, parallelism: f64, divisor: 
     let mut children = Vec::new();
     let mut outer_partial = None;
     for child in map.get("Plans").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object) {
-        let (built, partial) = node(child, next_id, below, children_divisor);
+        let (built, partial) = node(child, next_id, below, children_divisor, bitmap_input);
         // The outer input decides: a join's first input, an aggregate's only one; a SubPlan or InitPlan doesn't.
         let side = child.get("Parent Relationship").and_then(Value::as_str);
         if outer_partial.is_none() && !matches!(side, Some("SubPlan" | "InitPlan")) {
@@ -265,14 +329,10 @@ fn node(map: &Map<String, Value>, next_id: &mut u32, parallelism: f64, divisor: 
     });
     let result = PlanNode {
         facts: PlanNodeFacts {
-            locks_rows: (map.get("Node Type").and_then(Value::as_str) == Some("LockRows")).then_some(true),
+            locks_rows: (native_type == Some("LockRows")).then_some(true),
             join_kind,
             inner_join: join_kind.map(|kind| kind == PlanJoinKind::Inner),
-            bitmap_operation: match op.as_str() {
-                "BitmapAnd" => Some(PlanBitmapOperation::And),
-                "BitmapOr" => Some(PlanBitmapOperation::Or),
-                _ => None,
-            },
+            bitmap_operation,
             estimated_row_bytes: number(map, "Plan Width").and_then(nonnegative),
             join_filter: text(map, "Join Filter"),
             conditions: ["Filter", "Join Filter", "Index Cond", "Recheck Cond", "Hash Cond", "Merge Cond"]
@@ -306,7 +366,7 @@ fn node(map: &Map<String, Value>, next_id: &mut u32, parallelism: f64, divisor: 
             ..Default::default()
         },
         id,
-        names: names(map),
+        names,
         kind: kind_of(&op),
         detail: detail(map),
         op,
@@ -466,7 +526,7 @@ mod tests {
     use serde_json::json;
 
     fn operator(value: Value) -> PlanNode {
-        node(value.as_object().unwrap(), &mut 0, 1.0, None).0
+        node(value.as_object().unwrap(), &mut 0, 1.0, None, None).0
     }
 
     #[test]
@@ -494,6 +554,18 @@ mod tests {
     }
 
     #[test]
+    fn bitmap_heap_selects_its_single_outer_input_among_independent_subplans() {
+        let heap = operator(json!({
+            "Node Type": "Bitmap Heap Scan", "Relation Name": "orders", "Plans": [
+                {"Node Type": "Bitmap Index Scan", "Parent Relationship": "InitPlan", "Index Name": "ix"},
+                {"Node Type": "Bitmap Index Scan", "Parent Relationship": "Outer", "Index Name": "ix"}
+            ]
+        }));
+        assert!(heap.children[0].names.relation.is_none());
+        assert_eq!(heap.children[1].names.relation, heap.names.relation);
+    }
+
+    #[test]
     fn bitmap_relation_does_not_cross_subplans_or_malformed_native_inputs() {
         let leaf = json!({"Node Type": "Bitmap Index Scan", "Index Name": "ix"});
         for invalid in [
@@ -518,6 +590,8 @@ mod tests {
             json!({"Node Type": ["Bitmap Heap Scan"], "Relation Name": "orders", "Plans": [leaf]}),
             json!({"Node Type": "Seq Scan", "Relation Name": "orders", "Plans": [leaf]}),
             json!({"Node Type": "Bitmap Heap Scan", "Relation Name": "orders", "Schema": [], "Plans": [leaf]}),
+            json!({"Node Type": "Bitmap Heap Scan", "Relation Name": "orders", "Schema": null, "Plans": [leaf]}),
+            json!({"Node Type": "Bitmap Heap Scan", "Relation Name": "orders", "Plans": [leaf, leaf]}),
             json!({"Node Type": "Bitmap Heap Scan", "Plans": [leaf]}),
         ] {
             assert!(operator(parent).children[0].names.relation.is_none());
