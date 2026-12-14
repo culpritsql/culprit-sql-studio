@@ -95,6 +95,18 @@ fn revision() -> DiagnosticRevision {
     revision
 }
 #[test]
+fn one_observation_cannot_move_the_episode_clock_on_a_detached_revision() {
+    let mut row = revision();
+    assert!(row.is_valid());
+    row.episode.last_seen_at = culprit_model::UtcInstant::parse("2026-11-14T08:00:00.000000001Z").unwrap();
+    row.id = row.expected_id().unwrap();
+    let reopened: DiagnosticRevision = serde_json::from_slice(&serde_json::to_vec(&row).unwrap()).unwrap();
+    assert!(!reopened.episode.is_valid());
+    assert!(!reopened.is_valid());
+    assert!(reopened.referenced_evidence().is_err());
+}
+
+#[test]
 fn latest_and_peak_must_still_belong_to_the_original_scope_after_round_trip() {
     let mut current = episode();
     current.latest = reference("later");
