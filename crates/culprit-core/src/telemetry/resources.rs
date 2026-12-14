@@ -1,16 +1,16 @@
 //! Provider-neutral resource samples. Native adapters supply explicit units, scope and aggregation.
 use super::{CollectionDescription, Deserialize, Serialize, SourceObservation, TS, require_rule};
 use culprit_model::error::Result;
+use culprit_model::error_detail::CollectionStop;
 #[cfg(test)]
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::time::canonical_time;
-use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
-use culprit_protocol::{SampleHistoryHeader, source_observation::SampleScope};
+use culprit_protocol::SampleHistoryHeader;
 #[cfg(test)]
 use {
     super::{ExportedRecord, TelemetryRecord},
     culprit_model::{
-        CaptureRevision,
+        CaptureIdentity, CaptureRevision,
         identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
         plan::digest,
         time::SourceContinuity,
@@ -92,19 +92,6 @@ impl ResourceSampleRecord {
                 .accepts(sample)
                 .then_some(())
                 .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
-        }
-    }
-
-    /// The row is already normalized against the source before its stored identity is computed.
-    pub(super) fn record_id(&self, source: &CollectionDescription, capture: &CaptureIdentity) -> Result<String> {
-        match &source.observation {
-            SourceObservation::SampleHistory { header, scope: Some(scope) }
-                if scope.sample_proof(header).is_some_and(|history| history.capture_local()) =>
-            {
-                // A captured view of an unknown historical member cannot identify a native execution.
-                source.scoped_id("readable-resource-observation-v1", &(capture, self.at()))
-            }
-            _ => source.scoped_id("resource-sample-v1", &(self.at(), self.replica_id())),
         }
     }
 }

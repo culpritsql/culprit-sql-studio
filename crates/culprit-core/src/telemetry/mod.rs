@@ -452,53 +452,7 @@ impl TelemetryRecord {
     }
 
     pub fn native_identity(&self) -> NativeRecordIdentity {
-        match self {
-            Self::CollectorConnection(row) => {
-                NativeRecordIdentity::CollectorConnection { attempt: row.original.capture.observation_id.clone() }
-            }
-            Self::DerivedIncident(row) => {
-                NativeRecordIdentity::DerivedIncident { analysis_id: row.analysis_id.clone(), key: row.key() }
-            }
-            Self::DerivedFinding(row) => {
-                NativeRecordIdentity::DerivedFinding { analysis_id: row.analysis_id.clone(), key: row.key() }
-            }
-            Self::DerivedChange(row) => {
-                NativeRecordIdentity::DerivedChange { analysis_id: row.analysis_id.clone(), key: row.key() }
-            }
-            Self::QueryRuntime(record) => NativeRecordIdentity::Runtime(record.key.native.clone()),
-            Self::QueryWaits(record) => {
-                NativeRecordIdentity::Waits { key: record.key.native.clone(), category: record.category.clone() }
-            }
-            Self::QueryDefinition(record) => NativeRecordIdentity::QueryDefinition(record.id.clone()),
-            Self::PlanDefinition(record) => NativeRecordIdentity::PlanDefinition(record.id.clone()),
-            Self::ResourceSample(row) => NativeRecordIdentity::ResourceSample {
-                at: row.at().into(),
-                replica_id: row.replica_id().map(str::to_owned),
-            },
-            Self::Activity(row) => NativeRecordIdentity::Activity(row.key.clone()),
-            Self::DiagnosticCheckpoint(row) => NativeRecordIdentity::DiagnosticCheckpoint(row.id.clone()),
-            Self::Deadlock(row) => {
-                NativeRecordIdentity::Deadlock { position: row.position.clone(), ordinal: row.graph_ordinal }
-            }
-            Self::Operational(row) => {
-                NativeRecordIdentity::Operational { source: row.source.to_string(), key: row.key.clone() }
-            }
-            Self::WaitCounter(row) => {
-                NativeRecordIdentity::WaitCounter { source: row.source.clone(), wait_type: row.wait_type.clone() }
-            }
-            Self::Replication(row) => {
-                NativeRecordIdentity::Replication { source: row.source.clone(), key: row.fact.key() }
-            }
-            Self::Tuning(row) => NativeRecordIdentity::Tuning { source: row.source.clone(), key: row.fact.key() },
-            Self::ObjectDefinition(row) => {
-                NativeRecordIdentity::ObjectDefinition { source: row.source.clone(), key: row.key.clone() }
-            }
-            Self::Setting(row) => NativeRecordIdentity::Setting {
-                source: row.source.clone(),
-                namespace: row.namespace.clone(),
-                name: row.name.clone(),
-            },
-        }
+        self.record_key().into()
     }
 
     pub fn is_valid(&self) -> bool {

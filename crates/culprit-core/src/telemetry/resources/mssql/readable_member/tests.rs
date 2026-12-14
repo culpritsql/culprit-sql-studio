@@ -212,6 +212,12 @@ fn capture_observation_identity_never_aliases_same_clock_members_or_claims_disti
         crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
+    let TelemetryRecord::ResourceSample(readable) = &a.record else { panic!("resource sample") };
+    let expected = source
+        .partition
+        .scoped_id("readable-resource-observation-v1", &source.target, &source.source, &(&first, readable.at()))
+        .unwrap();
+    assert_eq!(a.record_id, Some(expected));
     assert_eq!(a.record_id, repeated.record_id);
     assert_ne!(a.record_id, b.record_id);
     assert_eq!(a.record.native_identity(), b.record.native_identity());
@@ -263,6 +269,12 @@ fn original_primary_resource_sample_identity_remains_independent_of_capture_repl
         crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
+    let TelemetryRecord::ResourceSample(primary) = &a.record else { panic!("resource sample") };
+    let expected = source
+        .partition
+        .scoped_id("resource-sample-v1", &source.target, &source.source, &(primary.at(), primary.replica_id()))
+        .unwrap();
+    assert_eq!(a.record_id, Some(expected));
     assert_eq!(a.record_id, b.record_id);
 }
 
