@@ -48,6 +48,7 @@ pub struct QualificationFixture {
 #[derive(Default)]
 struct FixtureState {
     opens: AtomicUsize,
+    pages: AtomicUsize,
     finishes: AtomicUsize,
     assessments: AtomicUsize,
     closed: AtomicBool,
@@ -123,6 +124,9 @@ impl QualificationFixture {
     }
     pub fn closed(&self) -> bool {
         self.state.closed.load(Ordering::SeqCst)
+    }
+    pub fn pages(&self) -> usize {
+        self.state.pages.load(Ordering::SeqCst)
     }
     pub fn finishes(&self) -> usize {
         self.state.finishes.load(Ordering::SeqCst)
@@ -215,6 +219,7 @@ impl CaptureSource<BuiltinCaptureFiles> for FixtureRead {
         if matches!(self.fixture.case, QualificationFixtureCase::Cancelled) {
             return Err(CollectionStop::Cancelled.error());
         }
+        self.fixture.state.pages.fetch_add(1, Ordering::SeqCst);
         Ok(CollectionRead::Page { records: self.rows.take().unwrap(), next_cursor: None })
     }
     async fn finish(&mut self) -> Result<SourceCompletion> {

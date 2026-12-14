@@ -148,6 +148,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn revoking_the_original_approval_during_a_page_withholds_its_rows_and_settles_the_same_reader() {
+        for native in [false, true] {
+            let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Unconfirmed);
+            let request = fixture.request();
+            let context = fixture.source.activity_read_context().unwrap();
+            let progress = fixture.clone();
+            let admission = baseline_profile_expectation(&request, &context, move || progress.pages() == 0);
+            let mut source: Box<TelemetrySource> = if native {
+                let guard = admission.open_guard(&request).unwrap();
+                guard.check_connection(Some(1)).unwrap();
+                culprit_core::read_adapter::bind_profiled_source(fixture.reader(), Some(guard))
+            } else {
+                Box::new(ProfileSource::new(fixture.telemetry_source(), admission.clone()))
+            };
+            source.describe().await.unwrap();
+            let page = source.read_page(TelemetryStream::ActivityObservations, None).await;
+            assert_eq!(fixture.pages(), 1);
+            let error = page.err().expect("revoked page");
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+            assert!(source.finish().await.is_err());
+            assert_eq!(fixture.finishes(), 0);
+            assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
+            assert!(fixture.closed());
+        }
+    }
+
+    #[tokio::test]
+    async fn retirement_during_completion_withholds_the_verified_witness_without_repeating_the_call() {
+        let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Unconfirmed);
+        let request = fixture.request();
+        let context = fixture.source.activity_read_context().unwrap();
+        let progress = fixture.clone();
+        let admission = baseline_profile_expectation(&request, &context, move || progress.finishes() == 0);
+        let mut source = ProfileSource::new(fixture.telemetry_source(), admission);
+        source.describe().await.unwrap();
+        source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap();
+        let error = source.finish().await.err().expect("revoked completion");
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        assert!(source.finish().await.is_err());
+        assert_eq!(fixture.finishes(), 1);
+        assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
+        assert!(fixture.closed());
+    }
+
+    #[tokio::test]
     async fn retirement_observed_by_the_outer_gate_cannot_be_healed_before_the_native_guard_or_close() {
         let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Unconfirmed);
         let request = fixture.request();

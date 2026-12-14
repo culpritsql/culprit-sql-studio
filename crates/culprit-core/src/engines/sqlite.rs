@@ -89,9 +89,9 @@ impl NativeEngineSpec for Sqlite {
 
     fn configuration_check<'s>(
         &self,
-        _snapshot: &'s crate::SnapshotDraft,
-        _access: culprit_model::engine_access::EngineAccess,
+        source: crate::ResolvedSnapshot<'s>,
     ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        source.access().require_owner(culprit_sqlite_knowledge::ID)?;
         Ok(Some(Box::new(culprit_sqlite_knowledge::checks::ConfigDiagnosis)))
     }
 
