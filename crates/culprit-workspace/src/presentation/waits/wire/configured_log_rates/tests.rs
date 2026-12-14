@@ -43,7 +43,7 @@ fn report() -> Report {
             })),
         }));
     let section = culprit_core::analysis::configured_log_rates::explain_snapshot(&report.snapshot).unwrap();
-    set_section!(report, Shared::ConfiguredLogRates, section.map(Box::new));
+    set_section!(report, Native::ConfiguredLogRates, section.map(Box::new));
     report
 }
 
