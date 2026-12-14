@@ -1,4 +1,7 @@
 //! Keep a previously admitted read bound to the same authority and native connection.
+mod admission;
+pub use admission::{ProfileSelection, SourceProfileAdmission};
+
 use culprit_model::{Error, ObservationBounds, Result};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 use std::sync::{

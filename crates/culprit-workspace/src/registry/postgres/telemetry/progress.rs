@@ -4,7 +4,7 @@ use culprit_model::error::Result;
 
 use super::*;
 use culprit_core::read_adapter::{
-    BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_focused_frame, postgres_progress_focus,
+    BoundFrozenReader, FrozenSource, bind_postgres_focused_frame, postgres_progress_focus,
 };
 
 pub(crate) fn source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
@@ -24,13 +24,13 @@ pub(crate) fn profile_source(
     if expected != request.budget {
         return Err(invalid());
     }
-    open(driver, request, Some(culprit_core::read_adapter::SourceProfileGuard::new(request, admission)?))
+    open(driver, request, Some(admission.open_guard(request)?))
 }
 
 fn open(
     driver: &PostgresProvider,
     request: &CollectionRequest,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<culprit_read::NativeProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
@@ -41,12 +41,7 @@ fn open(
         FocusedProgress::CurrentWork => current_work_budget(&request.budget),
         FocusedProgress::Maintenance => progress_budget(&request.budget),
     };
-    let reader = driver.read_progress(
-        mode,
-        origin,
-        request.budget.clone(),
-        profile.as_ref().map(SourceProfileGuard::native_guard),
-    )?;
+    let reader = driver.read_progress(mode, origin, request.budget.clone(), profile.clone())?;
     let frozen = FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_focused_frame), &request)?;
     Ok(match profile {
         Some(guard) => Box::new(culprit_core::read_adapter::GuardedTelemetrySource::new(frozen, guard)),

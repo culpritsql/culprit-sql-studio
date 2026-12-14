@@ -25,13 +25,9 @@ async fn capture_with_profile<R: QueryRead>(
     host: &str,
     port: u16,
     request: &CollectionRequest,
-    profile: Option<&SourceProfileGuard>,
+    profile: Option<&ReadProfile>,
 ) -> Result<FrozenObservation> {
-    let required_major = profile
-        .and_then(SourceProfileGuard::builtin_policy)
-        .map(crate::registry::postgres::builtin_safety::validated_major)
-        .transpose()?;
-    let guard = profile.map(SourceProfileGuard::native_guard);
+    let (guard, required_major) = ReadProfile::into_reader(profile.cloned());
     bind_postgres_activity(
         culprit_postgres_provider::native_test_support::inspection::capture_activity(
             io,
@@ -39,7 +35,7 @@ async fn capture_with_profile<R: QueryRead>(
             port,
             &request.budget,
             guard.as_ref().map(|guard| guard as &dyn culprit_protocol::text_query::ReadBinding),
-            required_major,
+            required_major?,
         )
         .await?,
         request,

@@ -1,7 +1,7 @@
 //! One selected readonly request uses the existing held connection, recovery decoder and native bounds.
 
 use super::*;
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_recovery};
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_recovery};
 use culprit_model::error::Result;
 #[cfg(test)]
 use culprit_pgwire_host::read::QueryRead;
@@ -23,7 +23,7 @@ pub(in crate::registry::postgres) fn profile_source(
     if bounded_budget(&request.budget) != request.budget {
         return Err(invalid());
     }
-    open(driver, request, Some(SourceProfileGuard::new(request, admission)?))
+    open(driver, request, Some(ReadProfile::bind(request, admission)?))
 }
 fn selection(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceReadExecutionScope)> {
     request.validate()?;
@@ -53,17 +53,13 @@ fn selection(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceRe
 fn open(
     driver: &PostgresProvider,
     request: &CollectionRequest,
-    profile: Option<SourceProfileGuard>,
+    profile: Option<ReadProfile>,
 ) -> Result<Box<dyn TelemetrySource>> {
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
     request.budget.validate()?;
-    let reader = driver.read_focused(
-        selected(&request)?,
-        request.budget.clone(),
-        profile.as_ref().map(SourceProfileGuard::native_guard),
-        super::required_major(profile.as_ref()),
-    );
+    let (guard, required_major) = ReadProfile::into_reader(profile);
+    let reader = driver.read_focused(selected(&request)?, request.budget.clone(), guard, required_major);
     Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_recovery), &request)?))
 }
 fn selected(request: &CollectionRequest) -> Result<RecoveryRequest> {
