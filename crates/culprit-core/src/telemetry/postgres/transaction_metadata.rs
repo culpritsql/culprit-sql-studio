@@ -8,14 +8,11 @@ pub type PostgresTransactionMetadata =
     culprit_postgres_knowledge::transaction_metadata::PostgresTransactionMetadata<ActivityObservation>;
 
 pub fn transaction_metadata_fits_source(point: &PostgresTransactionMetadata, source: &CollectionDescription) -> bool {
-    crate::telemetry::SourceObservation::bound_read_snapshot(
+    crate::telemetry::SourceObservation::bound_read_point(
         source,
         SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
     )
-    .is_some_and(|(snapshot, header)| {
-        header.execution.target == source.target
-            && snapshot.coverage_state().is_ok_and(|state| point.matches_result(&header.execution, state))
-    })
+    .is_some_and(|(execution, state)| source.target == execution.target && point.matches_result(execution, state))
 }
 
 impl crate::Observation {

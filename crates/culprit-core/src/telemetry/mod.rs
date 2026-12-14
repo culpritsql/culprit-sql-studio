@@ -151,7 +151,6 @@ mod runtime_distributions;
 mod settings;
 mod source_partition;
 mod source_read;
-use source_read::same_time;
 pub use source_read::{
     CurrentExecutionPrerequisite, MAX_SOURCE_READ_STAGES, MAX_TRANSACTION_METADATA_OBSERVATIONS,
     MetadataLockContextAnswer, MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, PostgresAnswer,

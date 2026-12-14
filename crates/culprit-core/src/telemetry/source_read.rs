@@ -3,7 +3,7 @@ use super::{
     ActivityRequestFocus, CollectionDescription, Deserialize, Error, ExportedRecord, RequestFocusPolicy, Result,
     Serialize, TS, TelemetryRecord,
 };
-use culprit_model::{error_detail::CollectionStop, time::canonical_time};
+use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 
@@ -303,12 +303,6 @@ impl SourceReadFocus {
     }
 }
 
-/// The completed waiter/gateway answer stays immutable. This separately owed question transitions only through
-/// revision/event history, and retains one successful capture rather than a per-row compiler roster.
-
-pub(in crate::telemetry) fn same_time(left: &str, right: &str) -> bool {
-    canonical_time(left).ok().zip(canonical_time(right).ok()).is_some_and(|(left, right)| left == right)
-}
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
