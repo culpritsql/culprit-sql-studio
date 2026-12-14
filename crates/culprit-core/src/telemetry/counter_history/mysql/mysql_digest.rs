@@ -1,8 +1,8 @@
 //! Bind the host's authenticated statement-counter record to its native digest.
-use super::super::CounterIncidentFrame;
+use super::super::{CounterHistorySource, CounterIncidentFrame};
 use super::{CollectionDescription, DiagnosticOriginalRow, Result};
 use crate::telemetry::StatementCounterEvidence as _;
-use culprit_mysql_knowledge::digest_history::{DigestOriginal, MysqlDigestFrame};
+use culprit_mysql_knowledge::digest_history::{DigestOriginal, MysqlDigestFrame, MysqlDigestRegression};
 
 fn recorded_digest<'a>(row: &DiagnosticOriginalRow<'a>, source: &CollectionDescription) -> Option<DigestOriginal<'a>> {
     let op = row.record.operational()?;
@@ -14,17 +14,21 @@ fn recorded_digest<'a>(row: &DiagnosticOriginalRow<'a>, source: &CollectionDescr
     })
 }
 
-pub(in crate::telemetry::counter_history) fn matches_after(
-    regression: &culprit_mysql_knowledge::digest_history::MysqlDigestRegression,
-    source: &CollectionDescription,
-    record: &super::TelemetryRecord,
-) -> bool {
-    let row = DiagnosticOriginalRow { reference: &regression.end.reference, record };
-    source
-        .observation
-        .snapshot_acquisition_context()
-        .zip(recorded_digest(&row, source))
-        .is_some_and(|(context, original)| regression.confirms_after(context, &original))
+impl CollectionDescription {
+    pub(in crate::telemetry::counter_history) fn confirms_digest(
+        &self,
+        regression: &MysqlDigestRegression,
+        record: &super::TelemetryRecord,
+    ) -> bool {
+        if CounterHistorySource::for_capture(self) != Some(CounterHistorySource::MysqlDigests) {
+            return false;
+        }
+        let row = DiagnosticOriginalRow { reference: &regression.end.reference, record };
+        self.observation
+            .snapshot_acquisition_context()
+            .zip(recorded_digest(&row, self))
+            .is_some_and(|(context, original)| regression.confirms_after(context, &original))
+    }
 }
 
 impl CounterIncidentFrame {
