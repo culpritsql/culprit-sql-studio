@@ -161,9 +161,9 @@ mod tests {
             .into(),
         };
         let gauge = |header: &StateSnapshotDescription<()>, set: &NativeCounterSet| {
-            InnodbMetric::from_capture(header, set)?.gauge(INNODB_METRICS, INNODB_HISTORY_LENGTH).map(str::to_owned)
+            InnodbMetric::from_capture(header, set)?.gauge(INNODB_METRICS, INNODB_HISTORY_LENGTH)
         };
-        assert_eq!(gauge(&header, &set), Some(u64::MAX.to_string()));
+        assert_eq!(gauge(&header, &set), Some(culprit_model::Counter::new(u64::MAX)));
         set.counters[0].native_instance = Some("other".into());
         assert!(gauge(&header, &set).is_none());
         set.counters[0].native_instance = None;
