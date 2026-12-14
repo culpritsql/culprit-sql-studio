@@ -11,7 +11,9 @@ use culprit_model::{
         facts::RelationalInputKind,
     },
 };
+use culprit_plans::PlanScope;
 use culprit_plans::insights::{PlanInsights, coverage_note_in};
+use culprit_protocol::query_definitions::{NativeRetainedPlan, ObjectDefinitionRecord};
 use culprit_protocol::reports::cached_plans::{
     CachedPlanEntry, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
 };
@@ -33,24 +35,81 @@ pub fn report<I, P>(sources: Vec<SourceOutcome>, mut entries: Vec<CachedPlanEntr
     }
 }
 
+/// Both native statements and portable retained plans use this capture's
+/// admitted policy. Only a supplied payload may invoke a parser.
+pub struct Presentation<'a, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static> {
+    pub policy: PlanPolicy,
+    pub scope: PlanScope<'a, F, E>,
+}
+
+impl<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static> Presentation<'_, F, E> {
+    pub fn statement<I>(
+        &self,
+        original: &ObjectDefinitionRecord<impl Sized>,
+        identity: I,
+        statement: &DefinitionPayload,
+        (kind, payload): (CachedPlanPayload, &DefinitionPayload),
+        read: impl FnOnce() -> Result<Option<PlanWire<F>>>,
+    ) -> Result<CachedPlanEntry<I, PlanWire<F>>> {
+        let mut entry = entry(original, Some(identity));
+        let _ = available(statement, CachedPlanPayload::Statement, &mut entry);
+        if available(payload, kind, &mut entry).is_some() {
+            parsed(&mut entry, read()?);
+        }
+        present(entry, self.policy, self.scope.registrations)
+    }
+
+    pub fn retained<I>(
+        &self,
+        original: &ObjectDefinitionRecord<impl Sized>,
+        plan: &NativeRetainedPlan,
+        identity: I,
+    ) -> Result<CachedPlanEntry<I, PlanWire<F>>> {
+        let definition = &plan.definition;
+        let mut entry = entry(original, Some(identity));
+        if let Some(text) = available(&definition.plan, CachedPlanPayload::RetainedPlan, &mut entry) {
+            parsed(&mut entry, self.scope.read_cache_definition(text, &self.policy.id())?);
+        }
+        present(entry, self.policy, self.scope.registrations)
+    }
+
+    pub fn unsupported<I>(
+        &self,
+        original: &ObjectDefinitionRecord<impl Sized>,
+    ) -> Result<CachedPlanEntry<I, PlanWire<F>>> {
+        present(entry(original, None), self.policy, self.scope.registrations)
+    }
+}
+
+fn entry<I, P>(original: &ObjectDefinitionRecord<impl Sized>, identity: Option<I>) -> CachedPlanEntry<I, P> {
+    CachedPlanEntry {
+        source: original.source.clone(),
+        definition_key: original.key.clone(),
+        definition_version: original.version.clone(),
+        identity,
+        plan: None,
+        limitations: Vec::new(),
+    }
+}
+
 /// Missing payloads retain the reader's exact reason, independently of parser availability.
-pub fn payload_available<I, P>(
-    payload: &DefinitionPayload,
+fn available<'a, I, P>(
+    payload: &'a DefinitionPayload,
     field: CachedPlanPayload,
     entry: &mut CachedPlanEntry<I, P>,
-) -> bool {
+) -> Option<&'a str> {
     match payload {
-        DefinitionPayload::Available { .. } => true,
+        DefinitionPayload::Available { text, .. } => Some(text),
         DefinitionPayload::Unavailable { reason } => {
             add_limit(entry, CachedPlanLimit::PayloadUnavailable { payload: field, reason: *reason });
-            false
+            None
         }
     }
 }
 
 /// A parse attempt is distinct from a missing payload. Record this at the
 /// point where the source-specific parser returned its result.
-pub fn parsed<I, P>(entry: &mut CachedPlanEntry<I, P>, plan: Option<P>) {
+fn parsed<I, P>(entry: &mut CachedPlanEntry<I, P>, plan: Option<P>) {
     if plan.is_none() {
         add_limit(entry, CachedPlanLimit::UnusablePlan);
     }
@@ -58,7 +117,7 @@ pub fn parsed<I, P>(entry: &mut CachedPlanEntry<I, P>, plan: Option<P>) {
 }
 
 /// The lack of a current database context always withholds executable changes.
-pub fn present<I, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+fn present<I, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     mut entry: CachedPlanEntry<I, PlanWire<F>>,
     policy: PlanPolicy,
     registrations: &[PlanRegistration<F, E>],
