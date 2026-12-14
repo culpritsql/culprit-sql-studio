@@ -1,7 +1,7 @@
 //! Bind the advisor to the same admitted catalog and plan handles as the missing-index check.
 use super::{
     MISSING_INDEX_DECLARATION,
-    candidates::{asking_queries, merge_candidates},
+    candidates::{merge_candidates, request_workload},
 };
 use crate::analysis::indexes::{catalog, write_cost_in};
 use crate::analysis::support::{since_phrase_in, writes_per_day};
@@ -20,25 +20,33 @@ pub(crate) fn candidates(
     plans: CheckPlans<'_>,
     findings: &HashSet<&FindingId>,
 ) -> Vec<IndexCandidate> {
-    merge_candidates(source.wire())
+    let candidates = merge_candidates(source.wire());
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let snapshot = source.wire();
+    let workload = request_workload(snapshot.queries(), snapshot, plans);
+    candidates
         .into_iter()
-        .filter_map(|candidate| bind(source, plans, findings, candidate))
+        .filter_map(|candidate| {
+            let linked = workload.asking(&candidate);
+            bind(source, findings, candidate, &linked)
+        })
         .collect()
 }
 
 fn bind(
     source: crate::ResolvedSnapshot<'_>,
-    plans: CheckPlans<'_>,
     findings: &HashSet<&FindingId>,
     mut candidate: Candidate,
+    linked: &[&crate::QueryStat],
 ) -> Option<IndexCandidate> {
     let snapshot = source.wire();
     let engine = source.access();
-    let linked = asking_queries(snapshot.queries(), snapshot, &candidate, plans);
     let assessment = Assessment::measure(
         &candidate,
         snapshot.workload.as_ref(),
-        &linked,
+        linked,
         snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
         snapshot.tuning.as_ref(),
     );
@@ -47,7 +55,7 @@ fn bind(
         &candidate,
         snapshot.indexes.iter().map(|index| &index.base),
         table.and_then(|table| table.kind.as_deref()),
-        &linked,
+        linked,
     );
     let table_rows = table.and_then(|table| table.rows);
     if !assessment.permits_advice(table_rows, filter.as_ref()) {
@@ -70,7 +78,7 @@ fn bind(
                 snapshot,
                 candidate.shape(),
                 snapshot.workload.as_ref(),
-                &linked,
+                linked,
                 engine,
                 source.policies(),
             );

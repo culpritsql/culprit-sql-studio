@@ -201,7 +201,7 @@ fn activity_header_and_frame_share_one_native_context_without_changing_unknown_o
     let source = super::super::activity_frame::tests::source(0);
     let expected = source.activity_read_context().unwrap();
     let frame = ActivityFrameEvidence::new(&source, &[], true).unwrap();
-    assert_eq!(expected, frame.context());
+    assert_eq!(&expected, frame.context());
     assert_eq!(expected.partition, SourcePartition::Target);
     assert!(!expected.has_qualified_local_owner());
     let mut changed = source.clone();

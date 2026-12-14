@@ -1,29 +1,12 @@
 //! Retained Query Store compilation totals supply bounded per-query compiler context and limitations,
 //! never a historical execution's caller, runtime inputs or a harmful plan-reuse verdict.
-use super::super::{Explanation, Result, Roster, invalid};
+use super::super::{Explanation, Result, Roster};
 use super::AnswerCapture;
 use crate::retained_synthesis::remap_integrity;
-use crate::telemetry::{CollectionDescription, TelemetryRecord, compilation_counter_point};
 use culprit_core::analysis::compilation::CompilationEvidence;
-use culprit_evidence::original_projection::references::AnswerRows;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{engine_access::EngineAccess, locate_error};
 use culprit_mssql::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationSelection};
-
-pub(super) fn verify_selection(
-    answer: &QueryCompilationAnswer,
-    source: &CollectionDescription,
-    rows: &AnswerRows<'_, TelemetryRecord>,
-) -> Result<()> {
-    let snapshot = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    let candidates = rows.entries().map(|(reference, row)| {
-        let TelemetryRecord::Operational(point) = &row.record else { return Err(locate_error!(invalid())) };
-        Ok((reference, compilation_counter_point(point)?))
-    });
-    answer
-        .verify_selection(snapshot.records, rows.is_complete(), candidates)
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
-}
 
 pub fn append(
     result: &AnswerCapture<'_>,

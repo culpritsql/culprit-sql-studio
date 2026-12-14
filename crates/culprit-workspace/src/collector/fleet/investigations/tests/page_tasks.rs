@@ -159,7 +159,7 @@ async fn incident_uses_its_first_authenticated_frame_and_existing_queue_then_ret
         .diagnostic_input(&focus.parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
         .await
         .unwrap();
-    assert_eq!(**original_context, original_input.activity_frame().unwrap().context());
+    assert_eq!(original_context.as_ref(), original_input.activity_frame().unwrap().context());
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;
     assert_eq!(result.event.status, CollectionStatus::Complete);
@@ -365,7 +365,7 @@ async fn pending_question_reopens_with_its_exact_first_frame_context_and_pin_wit
     else {
         panic!()
     };
-    assert_eq!(**original_context, original.activity_frame().unwrap().context());
+    assert_eq!(original_context.as_ref(), original.activity_frame().unwrap().context());
     let mut restarted = Harness { _directory, inventory, outbox, journal, bindings, backend };
     assert!(
         restarted.prepare(&CollectionCancellation::default()).await.unwrap().is_empty(),

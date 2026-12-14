@@ -3,6 +3,16 @@ use crate::dataset::MssqlDataset;
 pub use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 pub mod diagnostic;
 
+pub fn page_recipe(investigation: culprit_protocol::PageInvestigation) -> MssqlFocusedRecipeKind {
+    use culprit_protocol::PageInvestigation;
+    match investigation {
+        PageInvestigation::Wait => MssqlFocusedRecipeKind::PageWait,
+        PageInvestigation::Tasks => MssqlFocusedRecipeKind::PageWaitTasks,
+        PageInvestigation::Writers => MssqlFocusedRecipeKind::PageWaitWriters,
+        PageInvestigation::Holders => MssqlFocusedRecipeKind::PageTaskHolders,
+    }
+}
+
 /// A target and an activity question must choose the same native dataset as the recipe.
 pub fn dataset(kind: MssqlFocusedRecipeKind) -> MssqlDataset {
     match kind {

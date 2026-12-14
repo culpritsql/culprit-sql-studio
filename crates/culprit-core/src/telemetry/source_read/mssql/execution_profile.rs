@@ -1,7 +1,7 @@
 //! One shared current-execution acquisition can answer parallel-worker questions and later TVP interpretation.
 //! It never turns a newly observed cache into the historical victim's plan or claims complete profiling.
 use super::{CurrentExecutionPrerequisite, MssqlPrerequisite};
-use crate::telemetry::source_read::invalid;
+use crate::telemetry::source_read::{answer::snapshot::SourceReadSnapshot, invalid};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, ExportedRecord, SourceReadFocus, SourceReadPrerequisite,
     SourceReadQuestion,
@@ -20,7 +20,6 @@ impl SourceReadFocus {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<CurrentExecutionProfileAnswer> {
-        let proof = self.execution_prerequisite().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let result = self.snapshot_result(
             SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
             original_source,
@@ -29,16 +28,25 @@ impl SourceReadFocus {
             capture,
             rows,
         )?;
-        let (reference, observation) = result.single_point()?;
+        result.current_execution_profile(self)
+    }
+}
+
+impl SourceReadSnapshot<'_> {
+    pub(super) fn current_execution_profile(self, focus: &SourceReadFocus) -> Result<CurrentExecutionProfileAnswer> {
+        let proof = focus.execution_prerequisite().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        let (reference, observation) = self.single_point()?;
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
         )) = &observation.body
         else {
             return Err(culprit_model::locate_error!(invalid()));
         };
-        CurrentExecutionProfileAnswer::from_point(result.receipts, proof, reference, point)
+        CurrentExecutionProfileAnswer::from_point(self.receipts, proof, reference, point)
     }
+}
 
+impl SourceReadFocus {
     pub(super) fn execution_prerequisite(&self) -> Option<&CurrentExecutionPrerequisite> {
         match (&self.prerequisite, self.question) {
             (

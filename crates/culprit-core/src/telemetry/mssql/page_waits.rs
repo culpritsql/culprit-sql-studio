@@ -53,7 +53,7 @@ impl PageActivityFrame<ActivityObservation> for ActivityFrameEvidence<'_> {
         OriginalFrame {
             source: &self.source().source,
             native: self.native(),
-            context: self.native_context(),
+            context: self.context(),
             index: self.index(),
             references: self.references(),
             read_complete: self.read_complete(),

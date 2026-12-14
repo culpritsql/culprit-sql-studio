@@ -1,10 +1,10 @@
 //! A result-output request can ask about its reservation; the answer never identifies a slow client or network cause.
 use super::MssqlPrerequisite;
 use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::source_read::invalid;
+use crate::telemetry::source_read::{answer::snapshot::SourceReadSnapshot, invalid};
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, ExportedRecord, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion,
+    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, ExecutionGrantObservation, ExportedRecord,
+    SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
 };
 use culprit_model::{error::Result, waits::WaitMechanism};
 use culprit_mssql::request_work::memory::MAX_REQUEST_MEMORY_OBSERVATIONS;
@@ -92,25 +92,27 @@ impl SourceReadFocus {
             capture,
             rows,
         )?;
-        if rows.len() > MAX_REQUEST_MEMORY_OBSERVATIONS {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let mut grants = Vec::with_capacity(rows.len());
-        for point in result.points() {
-            let (receipt, original) = point?;
-            let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::ExecutionGrant(grant),
-            )) = &original.body
-            else {
-                return Err(culprit_model::locate_error!(invalid()));
-            };
-            grants.push((receipt, grant.as_ref()));
-        }
+        let grants = result.grant_rows()?;
         OutputGrantRetentionAnswer::from_grants(result.receipts, request, &grants)
     }
 
     pub fn matches_output_grant_answer(&self, answer: &OutputGrantRetentionAnswer) -> bool {
         matches!(&self.prerequisite, SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request })
             if answer.matches_request(request))
+    }
+}
+
+impl<'a> SourceReadSnapshot<'a> {
+    pub(super) fn grant_rows(&self) -> Result<Vec<(&'a DiagnosticEvidenceRef, &'a ExecutionGrantObservation)>> {
+        if self.records as usize > MAX_REQUEST_MEMORY_OBSERVATIONS {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        self.points()
+            .map(|row| {
+                let (receipt, point) = row?;
+                let grant = point.body.execution_grant().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+                Ok((receipt, grant))
+            })
+            .collect()
     }
 }

@@ -80,8 +80,8 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
         &self.requests
     }
 
-    fn linked(&self, candidate: &Candidate) -> Vec<&'a PortableQuery> {
-        candidates::asking_queries(self.base.queries(), self.source.wire(), candidate, self.source.plans())
+    fn workload(&self) -> culprit_mssql::optimizer_requests::workload::RequestWorkload<'a, PortableQuery> {
+        candidates::request_workload(self.base.queries(), self.source.wire(), self.source.plans())
     }
 
     fn tuning(&self) -> Option<&culprit_mssql::workload_advice::TuningAdvice> {

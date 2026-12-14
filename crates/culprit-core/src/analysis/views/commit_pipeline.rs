@@ -117,7 +117,7 @@ pub fn explain_in(
         primary,
         native: frame.native(),
         actor,
-        context: frame.context(),
+        context: frame.context().clone(),
         read_complete: frame.read_complete(),
         frame_qualified: frame.is_qualified(),
         session_qualified: frame.has_session_generation_authority(&actor.key.session),

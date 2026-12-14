@@ -7,8 +7,8 @@ use crate::telemetry::MetadataLockContextReceipt;
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CurrentRequestWorkProfile, Deserialize,
     DiagnosticFocus, DiagnosticScope, FocusedRequestResult, NativeSettingsContext, PagedSnapshotDescription, Result,
-    Serialize, SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus, StateSnapshotDescription,
-    TS,
+    Serialize, SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus,
+    StateSnapshotDescription, TS,
 };
 use culprit_model::{error_detail::CollectionStop, runtime_measurement::NativeMeasurementKey, time::SourceContinuity};
 use culprit_protocol::{
@@ -201,10 +201,38 @@ impl CollectionDescription {
             })
     }
 
-    pub fn completed(&self, completion: SourceCompletion) -> Result<Option<Self>> {
+    fn require_consistent_partition(&self) -> Result<()> {
         if !self.partition_is_consistent() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
+        Ok(())
+    }
+
+    /// A live reader can report an owner change. It must validate a successful
+    /// completion before handing its source inventory to the caller.
+    pub(crate) fn finish_page(
+        mut self,
+        snapshot: StateSnapshotDescription,
+        header: Option<SnapshotCompletionHeader>,
+    ) -> Result<SourceCompletion> {
+        self.require_consistent_partition()?;
+        let Some(observation) =
+            self.observation.completed_snapshot(&self.target, &self.partition, snapshot, header.clone())?
+        else {
+            return Ok(SourceCompletion::Changed);
+        };
+        self.observation = observation;
+        self.require_consistent_partition()?;
+        let SourceObservation::Snapshot { snapshot, .. } = self.observation else {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        };
+        Ok(SourceCompletion::Snapshot { snapshot, header })
+    }
+
+    /// A supplied final snapshot is a positive claim. A changed owner cannot
+    /// substantiate it, even when a live recheck could have reported that change.
+    pub fn completed(&self, completion: SourceCompletion) -> Result<Option<Self>> {
+        self.require_consistent_partition()?;
         let observation = match completion {
             SourceCompletion::Changed => return Ok(None),
             SourceCompletion::Verified if !self.observation.requires_completion() => return Ok(Some(self.clone())),
@@ -212,9 +240,10 @@ impl CollectionDescription {
                 return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
             }
             SourceCompletion::QueryHistory(history) => self.observation.completed_history(*history)?,
-            SourceCompletion::Snapshot { snapshot, header } => {
-                self.observation.completed_snapshot(&self.target, &self.partition, snapshot, header)?
-            }
+            SourceCompletion::Snapshot { snapshot, header } => self
+                .observation
+                .completed_snapshot(&self.target, &self.partition, snapshot, header)?
+                .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?,
         };
         let completed = Self {
             target: self.target.clone(),
@@ -223,9 +252,7 @@ impl CollectionDescription {
             continuity: self.continuity.clone(),
             observation,
         };
-        if !completed.partition_is_consistent() {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
+        completed.require_consistent_partition()?;
         Ok(Some(completed))
     }
 

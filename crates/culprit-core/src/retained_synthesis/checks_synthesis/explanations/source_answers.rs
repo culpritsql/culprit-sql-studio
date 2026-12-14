@@ -4,6 +4,7 @@ use super::{
     locate_error,
 };
 use crate::evidence::NativeProjection;
+use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::{MssqlAnswer, PostgresAnswer, SourceReadAnswer, SourceReadFocus};
 mod metadata_locks;
 mod mssql;
@@ -84,14 +85,16 @@ pub(in crate::retained_synthesis::checks_synthesis) fn verify_answer(
         return Ok(());
     };
     let result = result.projection();
-    let Some((basis, position)) = basis.filter(|_| result.is_read_complete()) else {
+    let Some(rows) = response_rows(result, focus)? else { return Ok(()) };
+    let selected = rows.entries().collect::<Vec<_>>();
+    let Some((basis, position)) = basis.filter(|_| rows.is_complete()) else {
         if let SourceReadAnswer::Mssql(value) = answer {
-            value.verify_reopened_selection(focus, result)?;
+            value
+                .verify_reopened_selection(focus, result.source(), &selected, rows.is_complete())
+                .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
         }
         return Ok(());
     };
-    let Some(rows) = response_rows(result, focus)? else { return Ok(()) };
-    let selected = rows.entries().collect::<Vec<_>>();
     let expected = focus
         .answer_from_originals(
             basis.source(),

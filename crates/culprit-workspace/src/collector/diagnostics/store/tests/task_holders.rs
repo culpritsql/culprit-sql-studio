@@ -83,7 +83,7 @@ fn paired_population_authenticates_actual_original_manifest_and_native_scope_bef
             "fixture",
             &request(
                 reference,
-                input.activity_frame().unwrap().context(),
+                input.activity_frame().unwrap().context().clone(),
                 input.activity_frame().unwrap().page_wait_task_requests().unwrap(),
             ),
         ) {
@@ -106,7 +106,7 @@ fn paired_population_pins_its_original_before_native_start_and_keeps_the_pin_for
     let input = original(&mut files, None);
     let request = request(
         input.parent.clone(),
-        input.activity_frame().unwrap().context(),
+        input.activity_frame().unwrap().context().clone(),
         input.activity_frame().unwrap().page_wait_task_requests().unwrap(),
     );
     let reservation = files.reserve("fixture", &request).unwrap();
@@ -159,7 +159,7 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
         &mut files,
         request(
             input.parent.clone(),
-            input.activity_frame().unwrap().context(),
+            input.activity_frame().unwrap().context().clone(),
             input.activity_frame().unwrap().page_wait_task_requests().unwrap(),
         ),
         fixture.page_source,
@@ -235,7 +235,7 @@ fn paired_population_cannot_substitute_original_context_even_when_every_field_is
     )
     .unwrap();
     let input = original(&mut files, None);
-    let context = input.activity_frame().unwrap().context();
+    let context = input.activity_frame().unwrap().context().clone();
     for field in ["target", "member", "epoch", "role", "from", "until"] {
         let mut changed = context.clone();
         match field {
@@ -296,11 +296,11 @@ fn paired_reservation_rejects_omitted_injected_or_changed_original_requests_befo
         requests.sort_by(|left, right| left.key.cmp(&right.key));
         assert!(ActivityRequestSelector::is_canonical(&requests), "{change}: structurally valid is not authenticated");
         let before = files.journal.ids().unwrap();
-        let request = request(input.parent.clone(), frame.context(), requests);
+        let request = request(input.parent.clone(), frame.context().clone(), requests);
         assert!(files.reserve("fixture", &request).is_err(), "{change}");
         assert_eq!(files.journal.ids().unwrap(), before, "{change}: no native reservation");
     }
-    let accepted = request(input.parent.clone(), frame.context(), expected);
+    let accepted = request(input.parent.clone(), frame.context().clone(), expected);
     assert!(files.reserve("fixture", &accepted).is_ok());
 }
 
@@ -354,7 +354,7 @@ fn an_oversized_complete_original_roster_is_refused_before_reservation_without_t
     let requests = frame.page_wait_task_requests().unwrap();
     assert_eq!(requests.len(), original_rows);
     assert!(ActivityRequestSelector::is_canonical(&requests));
-    let request = request(input.parent.clone(), frame.context(), requests);
+    let request = request(input.parent.clone(), frame.context().clone(), requests);
     request.validate().unwrap();
     assert!(serde_json::to_vec(&request).unwrap().len() > crate::collector::outbox::MAX_REQUEST_BYTES);
     let before = files.journal.ids().unwrap();

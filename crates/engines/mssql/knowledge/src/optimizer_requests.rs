@@ -1,8 +1,9 @@
 //! Merge captured index requests and qualify their query links.
-use culprit_check_kit::index_findings::{lower_set, relation_target_in, same_key_set};
+use culprit_check_kit::index_findings::{lower_set, same_key_set};
 use culprit_check_kit::index_remedy::IndexShape;
-use culprit_model::{SqlIdent, catalog::MissingIndex, plan::PlanIndexHint, workload::QueryStat};
-use std::collections::BTreeSet;
+use culprit_model::{SqlIdent, catalog::MissingIndex, plan::PlanIndexHint};
+
+pub mod workload;
 
 const MIN_LOOKUPS: f64 = 10.0;
 const MIN_IMPACT_PERCENT: f64 = 10.0;
@@ -154,31 +155,7 @@ fn same_lookup<'a>(
 }
 
 impl Candidate {
-    /// Hash matches come first. Plan matches retain the original workload order
-    /// and never contribute a second copy of an already matched statement.
-    pub fn linked_queries<'a, P, C, V, W>(
-        &self,
-        database: &str,
-        queries: &'a [QueryStat<P, C, V, W>],
-        hints: impl Fn(usize) -> Option<&'a [PlanIndexHint]>,
-    ) -> Vec<&'a QueryStat<P, C, V, W>> {
-        let hashes = queries.iter().filter(|query| {
-            query
-                .query_hash
-                .as_deref()
-                .is_some_and(|hash| self.query_hashes.iter().any(|candidate| candidate.eq_ignore_ascii_case(hash)))
-        });
-        let plans = queries.iter().enumerate().filter_map(|(position, query)| {
-            hints(position)?.iter().any(|hint| self.matches_hint(database, hint)).then_some(query)
-        });
-        let mut seen = BTreeSet::new();
-        hashes.chain(plans).filter(|&query| seen.insert(query.id.as_str())).collect()
-    }
-
-    fn matches_hint(&self, database: &str, hint: &PlanIndexHint) -> bool {
-        let Some((schema, table)) = hint.target.as_ref().and_then(|name| relation_target_in(database, name)) else {
-            return false;
-        };
+    fn matches_lookup(&self, hint: &PlanIndexHint) -> bool {
         let same = |equality: &[String], inequality: &[String]| {
             same_lookup(
                 hint.equality.iter().map(SqlIdent::as_str),
@@ -187,9 +164,8 @@ impl Candidate {
                 inequality,
             )
         };
-        self.shape().targets(schema, table)
-            && (same(&self.equality, &self.inequality)
-                || self.requests.iter().any(|request| same(&request.equality, &request.inequality)))
+        same(&self.equality, &self.inequality)
+            || self.requests.iter().any(|request| same(&request.equality, &request.inequality))
     }
 }
 
@@ -279,9 +255,9 @@ mod tests {
             include: Vec::new(),
             impact_pct: 50.0,
         };
-        assert!(candidate.matches_hint("billing", &hint));
+        assert!(candidate.matches_lookup(&hint));
         hint.inequality.reverse();
-        assert!(!candidate.matches_hint("billing", &hint));
+        assert!(!candidate.matches_lookup(&hint));
     }
 
     #[test]

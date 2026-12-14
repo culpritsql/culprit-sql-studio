@@ -5,12 +5,9 @@ mod relational_inputs;
 mod workers;
 
 use super::super::mssql::task_space_report;
-use super::{
-    AnswerCapture, Explanation, MssqlAnswer, NativeProjection, OriginalProjection, Result, Roster, SourceReadFocus,
-    invalid, response_rows,
-};
+use super::{AnswerCapture, Explanation, MssqlAnswer, Result, Roster, invalid};
 use crate::retained_synthesis::checks_synthesis::causal_actors::mssql::bind_request;
-use crate::retained_synthesis::{remap_integrity, retained_access::RetainedAccess};
+use crate::retained_synthesis::retained_access::RetainedAccess;
 use culprit_model::locate_error;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
 
@@ -38,44 +35,6 @@ fn temporary(
 }
 
 impl MssqlAnswer {
-    /// Some native decisions can be checked against the response even if the trigger
-    /// or part of the result roster was not reopened.
-    pub(super) fn verify_reopened_selection(
-        &self,
-        focus: &SourceReadFocus,
-        result: &dyn OriginalProjection<NativeProjection>,
-    ) -> Result<()> {
-        match self {
-            Self::QueryCompilation(answer) => {
-                if let Some(rows) = response_rows(result, focus)? {
-                    query_compilation::verify_selection(answer, result.source(), &rows)?;
-                }
-            }
-            Self::OutputGrantRetention(answer) => {
-                if let Some(rows) = response_rows(result, focus)? {
-                    output_grant::verify_selection(answer, focus, result.source(), &rows)?;
-                }
-            }
-            Self::TemporaryResources(answer) => {
-                if let Some(rows) = response_rows(result, focus)? {
-                    let snapshot = result.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-                    let tasks = rows
-                        .entries()
-                        .map(|(receipt, row)| {
-                            let point = row.record.operational().ok_or_else(|| locate_error!(invalid()))?;
-                            Ok((receipt, point.body.task_allocation().ok_or_else(|| locate_error!(invalid()))?))
-                        })
-                        .collect::<Result<Vec<_>>>()?;
-                    answer
-                        .verify_selection(snapshot.records, rows.is_complete(), &tasks)
-                        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-                }
-            }
-            Self::WorkerStarvation(_) | Self::CurrentExecutionProfile(_) | Self::RelationalInputs(_) => {}
-        }
-        Ok(())
-    }
-
     pub(super) fn append_retained(
         &self,
         result: &AnswerCapture<'_>,

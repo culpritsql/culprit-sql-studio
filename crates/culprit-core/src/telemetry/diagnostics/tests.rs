@@ -352,6 +352,13 @@ fn an_activity_receipt_cannot_be_substituted_or_redated_inside_the_same_episode(
     episode.peak = Some(reference("peak"));
     assert!(episode.is_valid());
 
+    let mut intermediate = focus.clone();
+    intermediate.participant.parent = reference("displaced");
+    intermediate.participant.original_observed_at = "2026-11-14T08:00:15Z".into();
+    assert!(episode.matches_page_wait_focus(&intermediate));
+    intermediate.participant.original_observed_at = "2026-11-14T08:01:00.000000001Z".into();
+    assert!(!episode.matches_page_wait_focus(&intermediate));
+
     for (reference, at) in [
         (&episode.first, "2026-11-14T08:00:00Z"),
         (episode.peak.as_ref().unwrap(), "2026-11-14T08:00:30Z"),

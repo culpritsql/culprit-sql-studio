@@ -208,7 +208,7 @@ impl Harness {
                 let frame = original.activity_frame().unwrap();
                 culprit_core::facts::mssql::page_wait_tasks_selection(
                     activity.clone(),
-                    Box::new(frame.context()),
+                    Box::new(frame.context().clone()),
                     frame.page_wait_task_requests().unwrap(),
                 )
             }

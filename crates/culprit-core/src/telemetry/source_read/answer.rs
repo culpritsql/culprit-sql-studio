@@ -9,7 +9,7 @@ use culprit_model::i18n::Message;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::source_read::ReadQuestion;
 
-mod snapshot;
+pub(super) mod snapshot;
 
 macro_rules! native_answers {
     ($name:ident, $question:ident, capture_only = [$($capture_only:ident),*],

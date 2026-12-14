@@ -1,6 +1,6 @@
 //! Evaluate the optimizer's recorded index requests against the admitted scan.
 use crate::included_columns::LargeIncludes;
-use crate::optimizer_requests::{Candidate, merge_candidates};
+use crate::optimizer_requests::{Candidate, merge_candidates, workload::RequestWorkload};
 use crate::workload_advice::TuningAdvice;
 use assessment::{Assessment, Omissions, trim_includes};
 use culprit_check_kit::IndexTarget;
@@ -46,7 +46,7 @@ pub mod assessment;
 /// Native evidence and fix operations whose storage representation belongs to the scan host.
 pub trait Measurements<'a>: Send + Sync {
     fn requests(&self) -> &[&'a MissingIndex];
-    fn linked(&self, candidate: &Candidate) -> Vec<&'a QueryStat>;
+    fn workload(&self) -> RequestWorkload<'a, QueryStat>;
     fn tuning(&self) -> Option<&TuningAdvice>;
     fn serving(&self, candidate: &Candidate) -> Option<(&'a IndexStat, Vec<String>)>;
     fn candidate_fix(&self, candidate: &Candidate, linked: &[&QueryStat]) -> IndexFix;
@@ -91,9 +91,17 @@ impl<'a, M: Measurements<'a>> Diagnosis for OptimizerIndexes<'a, M> {
             return Err(EngineRefusal::InvalidSource.into());
         }
         let m = &self.measurements;
-        Ok(merge_candidates(m.requests().iter().copied())
+        let candidates = merge_candidates(m.requests().iter().copied());
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let workload = m.workload();
+        Ok(candidates
             .into_iter()
-            .map(|candidate| decision(decide(self.base, m, candidate)))
+            .map(|candidate| {
+                let linked = workload.asking(&candidate);
+                decision(decide(self.base, m, candidate, linked))
+            })
             .collect())
     }
 
@@ -301,8 +309,12 @@ enum Shape<'s> {
     Advice(Omissions),
 }
 
-fn decide<'s>(base: &'s SnapshotBase, m: &dyn Measurements<'s>, mut c: Candidate) -> IndexRequest<'s> {
-    let linked = m.linked(&c);
+fn decide<'s>(
+    base: &'s SnapshotBase,
+    m: &dyn Measurements<'s>,
+    mut c: Candidate,
+    linked: Vec<&'s QueryStat>,
+) -> IndexRequest<'s> {
     let table = base.table(&c.schema, &c.table);
     let trim = |candidate: &mut Candidate| {
         trim_includes(

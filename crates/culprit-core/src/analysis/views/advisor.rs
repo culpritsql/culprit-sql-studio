@@ -401,6 +401,41 @@ mod tests {
     }
 
     #[test]
+    fn only_a_single_typed_table_can_authorize_advice_when_display_names_collide() {
+        use culprit_model::finding::CatalogObjectRef;
+        let mut r = report("mysql-demo.report.json");
+        r.findings.retain(|f| f.id == "scan-heavy:shop.orders");
+        assert_eq!(r.findings.len(), 1);
+        let label = "shop.eu.orders";
+        r.findings[0].id = culprit_model::FindingId::parse(&format!("scan-heavy:{label}")).unwrap();
+        r.findings[0].subject.name = label.into();
+        r.snapshot.pressure.as_mut().unwrap().uptime_hours = Some(24.0);
+        let mut observed = r.snapshot.tables.iter().find(|row| row.name == "orders").unwrap().clone();
+        observed.schema = "shop.eu".into();
+        observed.rows = Some(100_000.0);
+        observed.seq_scans = Some(100.0);
+        observed.seq_rows_read = Some(8_000_000.0);
+        let mut other = observed.clone();
+        other.schema = "shop".into();
+        other.name = "eu.orders".into();
+        let owner =
+            |row: &crate::TableStat| CatalogObjectRef::Table { schema: row.schema.clone(), table: row.name.clone() };
+        r.snapshot.tables = vec![other.clone(), observed.clone()];
+        for _ in 0..2 {
+            r.findings[0].facts.catalog_refs = vec![owner(&observed)];
+            let advice = advice_for(&r);
+            assert_eq!(advice.tables.len(), 1, "one table observation must produce exactly one recommendation");
+            assert_eq!(advice.tables[0].schema, observed.schema);
+            assert_eq!(advice.tables[0].table, observed.name);
+            for owners in [Vec::new(), vec![owner(&other), owner(&observed)]] {
+                r.findings[0].facts.catalog_refs = owners;
+                assert!(advice_for(&r).tables.is_empty(), "an absent or ambiguous owner cannot authorize advice");
+            }
+            r.snapshot.tables.reverse();
+        }
+    }
+
+    #[test]
     fn scan_advice_needs_a_matching_finding_and_observations_before_publishing_a_rate() {
         use culprit_model::reports::advice::TableAdviceKind;
         let mut r = report("mysql-demo.report.json");

@@ -131,6 +131,30 @@ fn captured(
 }
 
 #[test]
+fn a_retained_compiler_roster_requires_the_snapshot_that_observed_the_waiter_and_gateways() {
+    let (_, focus) = question();
+    let (source, _, rows) = captured(focus, true);
+    let report = DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission {
+        report: Box::new(CompilationAdmissionReport {
+            observation: rows[0].0.clone(),
+            gateways: vec![rows[1].0.clone()],
+        }),
+    });
+    let matches = |source: &CollectionDescription| {
+        report.matches_compiler_admission_input(source, rows.iter().map(|(receipt, row)| (receipt, row)))
+    };
+    assert!(matches(&source));
+    let mut later = source.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut later.observation else { panic!() };
+    snapshot.observed_until = "2020-01-01T00:02:30Z".into();
+    assert!(snapshot.is_valid());
+    assert!(!matches(&later));
+    let mut unrelated = source;
+    unrelated.source = crate::source_id::TASK_SPACE.into();
+    assert!(!matches(&unrelated));
+}
+
+#[test]
 fn retained_compiler_receipts_must_name_the_observed_native_waiter_and_gateways() {
     let (_, focus) = question();
     let (source, _, rows) = captured(focus, true);

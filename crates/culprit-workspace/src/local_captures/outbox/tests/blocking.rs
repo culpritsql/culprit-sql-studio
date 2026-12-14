@@ -57,7 +57,7 @@ async fn an_authenticated_pair_reuses_the_same_pure_graph_and_preserves_all_nati
         assert!(original.row(key).is_some());
         assert_eq!(analysis.original().connection(), analysis.followup().connection());
         assert_eq!(analysis.followup().capture().capture, fixture.manifest.capture);
-        assert_eq!(report.context, frame.context());
+        assert_eq!(&report.context, frame.context());
         assert!(report.read_complete);
         assert_eq!(report.observed_rows, frame.native().observations);
         assert_eq!(report.source_state, frame.native().coverage.state);

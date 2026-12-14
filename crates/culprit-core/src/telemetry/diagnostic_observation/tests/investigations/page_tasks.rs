@@ -434,3 +434,20 @@ fn only_native_request_database_rows_with_original_tokens_enter_the_roster() {
     let unreceipted = ActivityFrameEvidence::new(&case.source, &rows, true).unwrap();
     assert!(unreceipted.page_wait_task_requests().is_err());
 }
+
+#[test]
+fn the_page_task_owner_cannot_borrow_the_name_of_an_unrelated_session_capture() {
+    let case = PopulationCase::new();
+    let mut sessions = case.source.clone();
+    sessions.source = crate::source_id::SESSIONS.into();
+    let SourceObservation::Activity { snapshot, .. } = &mut sessions.observation else { panic!() };
+    snapshot.coverage.source = sessions.source.clone();
+    let rows =
+        case.rows.iter().map(|(_, observation)| ActivityFrameRow { observation, reference: None }).collect::<Vec<_>>();
+    let admitted = ActivityFrameEvidence::new(&sessions, &rows, true).unwrap();
+    let other = ActivityFrameEvidence::new(&case.source, &rows, true).unwrap();
+    assert_eq!(admitted.context(), other.context());
+    assert!(admitted.supports_page_task_population(&sessions));
+    assert!(!other.supports_page_task_population(&case.source));
+    assert!(!other.supports_page_task_population(&sessions));
+}
