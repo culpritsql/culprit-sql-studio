@@ -10,6 +10,7 @@ use crate::telemetry::{CollectionRequest, invalid_page, require_rule};
 use culprit_model::{CaptureIdentity, locate_error};
 use culprit_protocol::SourceReadHeader;
 use culprit_protocol::connection_control::CollectorConnectionDescription;
+use culprit_protocol::source_observation::ActivityScope;
 use culprit_protocol::source_read::ReadQuestion;
 
 impl CollectionDescription {
@@ -170,7 +171,7 @@ impl CollectionDescription {
         require_rule(focus.key().ok().as_ref() == Some(&header.focus_key), || {
             locate_error!(invalid_page(), "telemetry.request.activity_read_focus_key_matches")
         })?;
-        self.validate_activity_read_source(snapshot, header, scope)?;
+        self.validate_activity_read_source(snapshot, scope)?;
         self.validate_activity_read_coverage()?;
         Self::validate_activity_read_question(expected, focus.question)?;
         require_rule(expected.matches_context(&header.execution), || {
@@ -194,10 +195,9 @@ impl CollectionDescription {
     fn validate_activity_read_source(
         &self,
         snapshot: &ActivitySnapshotDescription,
-        header: &SourceReadHeader,
         scope: &crate::facts::EngineFact,
     ) -> Result<()> {
-        require_rule(scope.is_valid_activity_source_read_source(self, snapshot, header), || {
+        require_rule(scope.accepts_activity_source(self, snapshot), || {
             locate_error!(invalid_page(), "telemetry.request.activity_read_source_valid")
         })
     }

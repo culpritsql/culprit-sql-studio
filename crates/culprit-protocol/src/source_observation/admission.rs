@@ -107,7 +107,7 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
                     && scope.as_ref().is_none_or(|scope| scope.is_valid_focused_blocking_scope(snapshot, result))
             }
             Self::Activity { snapshot, header: Some(ActivityCaptureHeader::SourceRead(header)), scope } => {
-                scope.as_ref().is_some_and(|scope| scope.is_valid_activity_source_read_header(snapshot, header))
+                scope.as_ref().is_some_and(|scope| scope.is_valid_activity_source_read_header(snapshot))
                     && self.matches_execution(header, None, &snapshot.observed_from, Some(&snapshot.observed_until))
             }
             Self::Snapshot { snapshot, header: None, scope: Some(scope) } => {

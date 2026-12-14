@@ -399,7 +399,7 @@ fn activity_source_read_defenses_refuse_bad_scope_coverage_and_execution_questio
         unsupported_scope.clone(),
     );
     assert_rule(
-        activity.validate_activity_read_source(&snapshot, header, &unsupported_scope),
+        activity.validate_activity_read_source(&snapshot, &unsupported_scope),
         "telemetry.request.activity_read_source_valid",
     );
     assert_rule(activity.validate_activity_read_coverage(), "telemetry.request.activity_read_covers_request");

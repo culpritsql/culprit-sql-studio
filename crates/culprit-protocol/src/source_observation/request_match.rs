@@ -7,18 +7,19 @@ use super::{
     SourceObservation,
 };
 use crate::{
-    ActivitySnapshotDescription, CollectionBudget, CollectionStop, DatasetFields, DiagnosticCaptureDescription,
-    DiagnosticCaptureRef, DiagnosticScopeKey, NativeDatasetRules, PagedSnapshotDescription,
-    derived_diagnosis::DerivedDiagnosisDescription, invalid_page, source_read::ReadQuestion,
-};
-use crate::{
-    CollectionRequestFields, CollectionSubject, FocusedSnapshotHeader, SnapshotCaptureHeader,
+    ActivityCaptureHeader, CollectionRequestFields, CollectionSubject, FocusedSnapshotHeader, SnapshotCaptureHeader,
+    SourcePartition,
     activity::{
         ActivityBlockingFocusResult, ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint,
         RequestSession, SnapshotSelectionFocus,
     },
     collection_selection::{CollectionSelection, SnapshotInput},
     request_work::{FocusedRequestResult, RequestCapture},
+};
+use crate::{
+    ActivitySnapshotDescription, CollectionBudget, CollectionStop, DatasetFields, DiagnosticCaptureDescription,
+    DiagnosticCaptureRef, DiagnosticScopeKey, NativeDatasetRules, PagedSnapshotDescription,
+    derived_diagnosis::DerivedDiagnosisDescription, invalid_page, source_read::ReadQuestion,
 };
 use culprit_model::{Result, SourceState, locate_error};
 
@@ -122,6 +123,31 @@ where
     FocusedRequestResult<RequestPoint<N, L>>: RequestReceipt<DatasetFields<D>, Profile>,
     Scope: DiagnosticScopeKey,
 {
+    /// A focused result cannot supply a different partition, generation or native role.
+    pub fn focused_partition(&self, source: &impl RequestCapture<D, RequestPoint<N, L>>) -> Option<bool> {
+        let (target, partition) = source.target_partition();
+        match self {
+            Self::Activity { snapshot, header: Some(ActivityCaptureHeader::SourceRead(header)), scope } => Some(
+                self.covers_request()
+                    && scope.as_ref().is_some_and(|scope| scope.accepts_activity_source(source, snapshot))
+                    && &header.execution.target == target
+                    && &header.execution.partition == partition
+                    && header.execution.database_writable == snapshot.database_writable,
+            ),
+            Self::Activity { snapshot, header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => Some(
+                self.covers_request()
+                    && result.is_valid_source(source, snapshot)
+                    && matches!(partition,SourcePartition::InstanceLocal { epoch, .. } if epoch==&snapshot.epoch),
+            ),
+            Self::Snapshot {
+                snapshot,
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
+                scope: None,
+            } => Some(self.covers_request() && result.is_valid_source(source, snapshot)),
+            _ => None,
+        }
+    }
+
     pub fn matches_focused_blocking<Target, Focus, Execution>(
         &self,
         source: &impl ActivityFocusSource,
