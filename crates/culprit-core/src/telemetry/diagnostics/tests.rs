@@ -345,6 +345,36 @@ fn focused_episode() -> (DiagnosticEpisode, ActivityWaitFocus) {
 }
 
 #[test]
+fn an_activity_receipt_cannot_be_substituted_or_redated_inside_the_same_episode() {
+    let (mut episode, focus) = focused_episode();
+    episode.latest = reference("later");
+    episode.last_seen_at = culprit_model::UtcInstant::parse("2026-11-14T08:01:00Z").unwrap();
+    episode.peak = Some(reference("peak"));
+    assert!(episode.is_valid());
+
+    for (reference, at) in [
+        (&episode.first, "2026-11-14T08:00:00Z"),
+        (episode.peak.as_ref().unwrap(), "2026-11-14T08:00:30Z"),
+        (&episode.latest, "2026-11-14T08:01:00Z"),
+    ] {
+        let mut original = focus.clone();
+        original.participant.parent = reference.clone();
+        original.participant.original_observed_at = at.into();
+        assert!(episode.matches_page_wait_focus(&original));
+
+        let mut substituted = original.clone();
+        substituted.participant.parent.payload_sha256 = digest(b"another original row");
+        assert!(substituted.is_valid());
+        assert!(!episode.matches_page_wait_focus(&substituted), "the capture cannot certify a different payload");
+        if reference != episode.peak.as_ref().unwrap() {
+            original.participant.original_observed_at = "2026-11-14T08:00:20Z".into();
+            assert!(original.is_valid());
+            assert!(!episode.matches_page_wait_focus(&original), "a known endpoint carries its own clock");
+        }
+    }
+}
+
+#[test]
 fn an_episode_focus_binding_requires_the_same_native_actor_statement_resource_scope_and_clock() {
     let (episode, focus) = focused_episode();
     assert!(episode.matches_page_wait_focus(&focus));
