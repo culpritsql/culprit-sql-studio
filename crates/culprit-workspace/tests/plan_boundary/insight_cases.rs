@@ -75,7 +75,7 @@ fn separately_recorded_trigger_work_does_not_turn_unknown_memory_into_zero() {
         time_ms: 120.5,
         calls: Some(10.0),
     }];
-    let s = culprit_core::actual::actual_summary_in(crate::fixture_admission::admit_plan(&p)).unwrap();
+    let s = culprit_model::actual::actual_summary_in(crate::fixture_admission::admit_plan(&p)).unwrap();
     assert_eq!(s.memory_used_kb, None);
     assert_eq!(s.triggers.len(), 1);
     assert_eq!((s.triggers[0].time_ms, s.triggers[0].calls), (120.5, Some(10.0)));
@@ -107,7 +107,6 @@ use super::insight_items;
 use culprit_checks::plan_catalog::mark_query_with;
 use culprit_checks::plan_catalog::statistics_maintenance_note;
 use culprit_checks::plan_catalog::{CatalogIndex, CatalogIndexes, CatalogTable};
-use culprit_core::engines::PlanView;
 use culprit_core::engines::builtin_analysis_policies;
 use culprit_model::plan::{InsightDraft as Draft, fixed_filtered_guess};
 use culprit_model::sql::lexer::clean_identifier;
@@ -122,6 +121,7 @@ use culprit_plans::insights::{
     SERVER_MAXDOP, StaleIndexStatistics, TABLE_INDEXES, associated_insights, changes_schema, conversion_evidence_in,
     coverage_note_in, mismatch_fix, stale_index_statistics_detail, stale_index_statistics_in, whole_read_matters_in,
 };
+use culprit_portable_roster::PlanView;
 use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids as ids};
 
 #[test]

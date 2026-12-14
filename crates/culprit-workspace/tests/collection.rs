@@ -254,7 +254,7 @@ fn definition(stream: TelemetryStream) -> TelemetryRecord {
             id: identity.definition_id(&source).unwrap(),
             query_definition_id: Some(query_id),
             source_text_bytes: Some("200".into()),
-            plan: culprit_core::telemetry::plan_in(
+            plan: culprit_plans::redact::plan_in(
                 "<ShowPlanXML><StmtSimple StatementText=\"SELECT 'secret-value'\" /></ShowPlanXML>",
                 crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
             ),
@@ -539,7 +539,7 @@ struct TestProvider(Arc<State>);
 impl TelemetryProvider for TestProvider {
     async fn telemetry_resources(
         &self,
-        _: &culprit_core::telemetry::ResourceDiscoveryRequest,
+        _: &culprit_protocol::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         use culprit_core::telemetry::*;
         use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
@@ -683,8 +683,8 @@ fn request() -> CollectionRequest {
     }
 }
 
-fn resource_discovery_request() -> culprit_core::telemetry::ResourceDiscoveryRequest {
-    culprit_core::telemetry::ResourceDiscoveryRequest {
+fn resource_discovery_request() -> culprit_protocol::ResourceDiscoveryRequest {
+    culprit_protocol::ResourceDiscoveryRequest {
         kind: culprit_model::identity::SharedResourceKind::Instance,
         budget: CollectionBudget::default(),
     }

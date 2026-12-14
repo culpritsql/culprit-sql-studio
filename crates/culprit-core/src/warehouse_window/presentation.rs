@@ -56,5 +56,5 @@ pub fn prepare_window_report_for_reader(report: &mut WarehouseWindowReport) {
         }
     }
     // Keep the existing incident/caller/role renderer as the one owner, without cloning the report.
-    report.incident_limitations = crate::warehouse_connection::prepare_incident_report(&mut report.incidents);
+    report.incident_limitations = culprit_protocol::prepare_incident_report(&mut report.incidents);
 }

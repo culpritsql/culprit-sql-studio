@@ -149,7 +149,7 @@ async fn shared_prepare_pipeline_and_plugin_remain_the_only_settings_analysis_ow
             .with_prepare(Arc::new(GlobalWitness { flavor, entered: entered.clone() }))
             .with_check_in(
                 Arc::new(super::super::test_support::CaptureFinding { many: false }),
-                culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+                culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
             );
         let output = ChecksSynthesizer::new_in(
             Arc::new(pipeline),

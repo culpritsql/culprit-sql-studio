@@ -1,9 +1,9 @@
 //! Supplied XML and base64 XEL payloads are data: no file path, saved database, source read or warehouse authority is acquired.
 
 use super::*;
-use culprit_core::NativeLogFormat;
 use culprit_model::error::{Error, Result};
 use culprit_model::{error_detail::DeliveryProblem, limits::OperationHandle, plan::NativeLogLimits};
+use culprit_workspace::NativeLogFormat;
 use culprit_workspace::native_logs::formats::{EVENT_XEL, EVENT_XML};
 
 pub(crate) const NATIVE_EVENTS_TOOL: &str = "analyze_event_xml";

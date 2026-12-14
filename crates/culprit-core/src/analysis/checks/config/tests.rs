@@ -230,7 +230,7 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
 
     let roster = culprit_portable_roster::builtin_roster();
     let registration =
-        crate::analysis::checks::KitCheck::info_in(&super::ConfigCheck, crate::CheckEngines::Admitted(&roster));
+        crate::analysis::checks::KitCheck::info_in(&super::ConfigCheck, culprit_model::CheckEngines::Admitted(&roster));
     let owners = [MSSQL, MYSQL, POSTGRES, SQLITE];
     for engine in roster.engines() {
         let snapshot = snapshot_with(engine.id());

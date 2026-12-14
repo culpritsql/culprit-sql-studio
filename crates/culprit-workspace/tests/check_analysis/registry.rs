@@ -35,7 +35,7 @@ fn every_check_written_is_registered_once() {
         "a check is missing from the registry or listed twice: written {written:?}"
     );
     let roster = culprit_portable_roster::builtin_roster();
-    let engines = culprit_core::CheckEngines::Admitted(&roster);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
     let ids = checks.iter().map(|check| check.info_in(engines).id).collect::<BTreeSet<_>>();
     assert_eq!(ids.len(), checks.len(), "two checks share an id");
     for c in &checks {

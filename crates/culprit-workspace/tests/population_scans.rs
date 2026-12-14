@@ -122,7 +122,7 @@ struct OwnerCheck {
     roster: Arc<culprit_model::Roster>,
 }
 impl Check for OwnerCheck {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse("fixture.owner").expect("declared check ID"),
             title: "Native lifecycle".into(),

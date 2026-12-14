@@ -14,7 +14,7 @@ pub(super) struct CaptureFinding {
     pub many: bool,
 }
 impl Check for CaptureFinding {
-    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse(CAPTURE_CHECK).expect("declared check ID"),
             title: "Controlled capture".into(),

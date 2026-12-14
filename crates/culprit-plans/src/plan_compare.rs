@@ -161,6 +161,33 @@ impl<'a> CompareCatalog<'a> {
         Self { plan, report_id, taken_at, revision, database, comparable_identity, statistics }
     }
 
+    pub fn from_snapshot_statistics(
+        plan: &'a Plan,
+        report_id: &'a str,
+        taken_at: &'a str,
+        revision: String,
+        database: &'a str,
+        identity: Option<&culprit_model::identity::DatabaseIdentity>,
+        statistics: &[culprit_model::catalog::StatisticsInfo],
+    ) -> culprit_model::Result<Self> {
+        let comparable_identity =
+            identity.map(culprit_model::identity::DatabaseIdentity::comparable_wire).transpose()?.flatten();
+        let statistics = statistics
+            .iter()
+            .map(|row| CatalogStatistic {
+                schema: row.schema.clone(),
+                table: row.table.clone(),
+                name: row.name.clone(),
+                last_updated: row.last_updated.clone(),
+                rows: row.rows,
+                rows_sampled: row.rows_sampled,
+                modifications: row.modifications,
+                auto_created: row.auto_created,
+            })
+            .collect();
+        Ok(Self::from_verified_catalog(plan, report_id, taken_at, revision, database, comparable_identity, statistics))
+    }
+
     fn same_source(&self, other: &Self) -> bool {
         self.report_id == other.report_id
             && self.taken_at == other.taken_at

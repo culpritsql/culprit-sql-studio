@@ -199,7 +199,7 @@ impl TelemetryProvider for MysqlBinding {
 
     async fn telemetry_resources(
         &self,
-        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
+        request: &culprit_protocol::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         use culprit_core::read_adapter::{bind_mysql_instance, mysql_instance_discovery_budget};
         self.0
@@ -396,7 +396,7 @@ mod tests {
     fn native_instance_profiles_bind_only_their_own_retained_datasets() {
         use culprit_core::{
             read_adapter::bind_mysql_instance,
-            telemetry::{ResourceDiscoveryRequest, SnapshotDataset, TelemetryCollection},
+            telemetry::{SnapshotDataset, TelemetryCollection},
         };
         use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
         use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
@@ -408,7 +408,10 @@ mod tests {
                 .qualified("server_uuid", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
             native: NativeIdentity::new("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
         };
-        let request = ResourceDiscoveryRequest { kind: SharedResourceKind::Instance, budget: Default::default() };
+        let request = culprit_protocol::ResourceDiscoveryRequest {
+            kind: SharedResourceKind::Instance,
+            budget: Default::default(),
+        };
         for (reads, expected) in [
             (
                 vec![InstanceRead::NativeFailures, InstanceRead::SessionMemory, InstanceRead::GroupReplication],

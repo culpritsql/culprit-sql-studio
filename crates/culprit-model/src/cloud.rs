@@ -526,6 +526,43 @@ mod telemetry_cloud {
             assert_eq!(total.points.len(), 1);
             assert_eq!(total.points[0].value, 22.0);
         }
+
+        #[test]
+        fn cloud_episodes_convert_to_timeline_events() {
+            use super::super::signal_events;
+            use crate::events::EventKind;
+
+            let detail = |worst: f64, lasted: &str| format!("balance {worst} for {lasted}");
+            let rule = Rule {
+                metric: "CPUCreditBalance",
+                kind: ThrottleKind::CpuCredits,
+                threshold: 0.5,
+                floor: true,
+                min_points: 2,
+                title: "CPU credits ran out",
+                said: "CPU credits ran out",
+                detail: &detail,
+            };
+            let s = series(&[40.0, 0.0, 0.0, 1.0, 0.0, 30.0, 50.0, 0.0, 60.0]);
+            let found = episodes(&s, 300, &rule);
+            let summary = summarize(&found, "last 24 hours");
+            let events = signal_events::<()>(&super::CloudSignals {
+                provider: super::CloudProvider::Aws,
+                service: "Cloud Relational Service".into(),
+                resource: "shop".into(),
+                tier: None,
+                start: "2026-10-11T12:00:00Z".into(),
+                end: "2026-10-11T13:00:00Z".into(),
+                period_seconds: 300,
+                series: vec![s],
+                episodes: found,
+                summary,
+                notes: vec![],
+                fetched_at: "2026-10-11T13:00:00Z".into(),
+            });
+            assert_eq!(events[0].kind, EventKind::Throttle);
+            assert_eq!(events[0].until.as_deref(), Some("2026-10-11T12:25:00Z"));
+        }
     }
 }
 
@@ -533,3 +570,18 @@ pub use telemetry_cloud::{
     CloudLimitKind, CloudPoint, CloudSeries, CloudSignals, CloudUnit, Rule, ThrottleEpisode, ThrottleKind, episodes,
     gp2_baseline_iops, rds_cpu_baseline, rds_vcpus, sum_series, summarize,
 };
+
+/// The episodes as timeline events, so they line up with deploys, schema changes and query regressions.
+pub fn signal_events<Identity>(signals: &CloudSignals) -> Vec<crate::events::ChangeEvent<Identity>> {
+    use crate::events::{ChangeEvent, EventKind, EventSource};
+    signals
+        .episodes
+        .iter()
+        .map(|e| {
+            ChangeEvent::new(EventKind::Throttle, EventSource::Cloud, e.kind_slug(), &e.start, e.title.clone())
+                .until(&e.end)
+                .detail(e.detail.clone())
+                .object(signals.resource.clone())
+        })
+        .collect()
+}

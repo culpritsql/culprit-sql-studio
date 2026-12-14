@@ -1,7 +1,9 @@
 //! Script the SQL reads beneath an installed provider, including its original settlement boundary.
 
 use culprit_model::error_detail::CollectionStop;
-use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, ResourceDiscoveryRequest, SourceShutdown, TelemetryStream,
+};
 mod cache;
 mod catalog;
 mod columnstore;

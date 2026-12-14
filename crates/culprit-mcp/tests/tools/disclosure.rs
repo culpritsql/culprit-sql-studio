@@ -151,7 +151,7 @@ impl UnboundFix {
 }
 
 impl culprit_core::Check for UnboundFix {
-    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+    fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: Self::check_id(),
             title: "Test fix".into(),
@@ -730,7 +730,7 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
 
 // A saved query has no provider await. Pause inside its normal report recheck instead.
 impl culprit_core::Check for ReadGate {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+    fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("paused-report-read").expect("declared check ID"),
             title: "Paused report read".into(),
@@ -1912,7 +1912,7 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
 struct TypedSubjectVerifyCheck;
 
 impl culprit_core::Check for TypedSubjectVerifyCheck {
-    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+    fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("test.typed-subject").unwrap(),
             title: "Typed subject test".into(),
@@ -2263,10 +2263,10 @@ impl ProviderReads for CanarySweepProvider {
         &self,
         _since: &str,
         _engine: culprit_model::engine_access::EngineAccess,
-    ) -> Result<Vec<culprit_core::events::ChangeEvent>> {
+    ) -> Result<Vec<culprit_core::ChangeEvent>> {
         let recent_at =
             (chrono::Utc::now() - chrono::Duration::minutes(30)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let mut ev = culprit_core::events::ChangeEvent::new(
+        let mut ev = culprit_core::ChangeEvent::new(
             culprit_model::events::EventKind::Mark,
             culprit_model::events::EventSource::Mark,
             "canary_secret_app_5109",
@@ -2329,7 +2329,7 @@ impl Provider for CanarySweepProvider {
 struct CanaryFindingCheck;
 
 impl culprit_core::Check for CanaryFindingCheck {
-    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+    fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("test.canary-table").unwrap(),
             title: "Canary table finding".into(),
@@ -3498,7 +3498,7 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
     struct AllSubjectVerifyCheck;
 
     impl culprit_core::Check for AllSubjectVerifyCheck {
-        fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+        fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
             culprit_model::finding::CheckInfo {
                 id: culprit_model::CheckId::parse("test.all-subjects").unwrap(),
                 title: "All subjects verify test".into(),

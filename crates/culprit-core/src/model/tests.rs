@@ -143,6 +143,26 @@ fn export_composed_reply_types() {
     #[allow(dead_code)]
     #[ts(rename = "ScheduledCollection")]
     struct Collection(crate::telemetry::ScheduledCollection);
+    #[derive(TS)]
+    #[allow(dead_code)]
+    #[ts(rename = "WarehouseIncidentView")]
+    struct IncidentView(crate::WarehouseIncidentView);
+    #[derive(TS)]
+    #[allow(dead_code)]
+    #[ts(rename = "RecipeQualificationSummary")]
+    struct QualificationSummary(crate::RecipeQualificationSummary);
+    #[derive(TS)]
+    #[allow(dead_code)]
+    #[ts(rename = "CollectionResource")]
+    struct ResourceDescription(crate::telemetry::CollectionResource);
+    #[derive(TS)]
+    #[allow(dead_code)]
+    #[ts(rename = "OutboxEntry")]
+    struct OutboxRow(crate::telemetry::OutboxEntry);
+    #[derive(TS)]
+    #[allow(dead_code)]
+    #[ts(rename = "OutboxStatus")]
+    struct OutboxState(crate::telemetry::OutboxStatus);
 
     let config = Config::from_env();
     Resource::export(&config).unwrap();
@@ -153,19 +173,11 @@ fn export_composed_reply_types() {
     Target::export(&config).unwrap();
     Schedule::export(&config).unwrap();
     Collection::export(&config).unwrap();
-}
-
-#[test]
-fn export_clickhouse_observation_sources() {
-    let Some(directory) = std::env::var_os("TS_RS_EXPORT_DIR") else { return };
-    let mut sources = serde_json::Map::new();
-    for (kind, source) in culprit_clickhouse_knowledge::evidence::OBSERVATION_SOURCES {
-        let kind = serde_json::to_value(kind).unwrap();
-        sources.insert(kind.as_str().unwrap().to_owned(), (*source).into());
-    }
-    let contents = serde_json::to_string_pretty(&sources).unwrap() + "\n";
-    std::fs::create_dir_all(&directory).unwrap();
-    std::fs::write(std::path::Path::new(&directory).join("clickhouse-observation-sources.json"), contents).unwrap();
+    IncidentView::export(&config).unwrap();
+    QualificationSummary::export(&config).unwrap();
+    ResourceDescription::export(&config).unwrap();
+    OutboxRow::export(&config).unwrap();
+    OutboxState::export(&config).unwrap();
 }
 
 #[test]
@@ -783,5 +795,79 @@ fn session_id_errors_keep_english_bytes_and_can_render_the_original_error_in_eac
                 assert_ne!(rendered, error.message);
             });
         }
+    }
+}
+
+#[test]
+fn selecting_from_live_preserves_the_original_route_and_refuses_ambiguous_or_unqualified_rows() {
+    use culprit_model::{
+        ActivityKey, NativeActivityIdentity, SessionAction,
+        identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    };
+    use culprit_protocol::{NativeReadContext, Session, SessionActionRoute, SessionActionTarget, SourcePartition};
+
+    let target = SessionActionTarget {
+        context: NativeReadContext {
+            target: DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::POSTGRES,
+                "orders",
+                "fixture.invalid",
+                5432,
+                None,
+            )
+            .into(),
+            partition: SourcePartition::InstanceLocal {
+                member: Some(SharedResourceIdentity {
+                    engine: culprit_portable_roster::engine_ids::POSTGRES,
+                    kind: SharedResourceKind::Instance,
+                    namespace: NativeIdentity::new("native-cluster"),
+                    native: NativeIdentity::new("native-member"),
+                }),
+                epoch: Some("native-process-epoch".into()),
+            },
+            observed_from: "2026-11-15T12:00:00Z".into(),
+            observed_until: "2026-11-15T12:00:01Z".into(),
+            database_writable: Some(true),
+        },
+        activity: ActivityKey {
+            session: NativeActivityIdentity { id: "42".into(), generation: "backend-start-1".into() },
+            request: Some(NativeActivityIdentity { id: "42".into(), generation: "query-start-1".into() }),
+            transaction: None,
+        },
+        statement: Some(NativeIdentity::new("native-statement-1")),
+    };
+    let roster = culprit_portable_roster::builtin_roster();
+    let route = SessionActionRoute { connection: "staging".into(), revision: culprit_model::plan::digest(b"route") };
+    let row: Session = serde_json::from_value(serde_json::json!({
+        "id": "42", "state": "active", "action_target": target
+    }))
+    .unwrap();
+    let original = LiveState {
+        activity_census: None,
+        session_census: None,
+        notes: vec![],
+        taken_at: "2026-11-15T12:00:01Z".into(),
+        sessions: vec![row.clone()],
+        waits: vec![],
+        session_actions: vec![SessionAction::Cancel, SessionAction::Terminate],
+        session_actions_note: None,
+        session_action_route: Some(route.clone()),
+        blocking: None,
+    };
+    let request = original.action_request_in("42", SessionAction::Cancel, &roster).unwrap();
+    assert_eq!(request.route, route);
+    assert_eq!(request.target, row.action_target.clone().unwrap());
+    assert!(original.action_request_in("43", SessionAction::Cancel, &roster).is_err());
+    for change in 0..5 {
+        let mut live = original.clone();
+        match change {
+            0 => live.sessions.push(row.clone()),
+            1 => live.sessions[0].action_target = None,
+            2 => live.session_action_route = None,
+            3 => live.session_actions.clear(),
+            _ => live.sessions[0].id = "another-actor".into(),
+        }
+        let selected = live.sessions[0].id.clone();
+        assert!(live.action_request_in(&selected, SessionAction::Cancel, &roster).is_err(), "change {change}");
     }
 }

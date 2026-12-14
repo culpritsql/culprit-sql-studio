@@ -17,6 +17,12 @@ use crate::{
 };
 use culprit_core::*;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
+use culprit_protocol::{
+    SaveWarehouseConnection, WarehouseAzureProfile, WarehouseConnectionInfo, WarehouseConnectionRef,
+    WarehouseConnectionSettings, WarehouseEndpoint, WarehouseRecovery,
+};
+#[cfg(test)]
+use culprit_protocol::{WarehouseAnalysisLimitations, WarehouseAwsProfile};
 use std::{
     collections::BTreeMap,
     path::PathBuf,

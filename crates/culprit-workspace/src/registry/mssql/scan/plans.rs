@@ -9,7 +9,6 @@ use super::super::MssqlBinding;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::{
     analysis::plan_presentation::{PlanInput, insights_in},
-    engines::PlanView,
     telemetry::*,
 };
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
@@ -21,6 +20,7 @@ use culprit_mssql_provider::{
     native_test_support::scripted::{cache as native, replace},
 };
 use culprit_plans::insights::PlanInsight;
+use culprit_portable_roster::PlanView;
 use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,

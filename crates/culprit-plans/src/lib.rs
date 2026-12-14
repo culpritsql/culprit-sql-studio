@@ -26,6 +26,7 @@ pub use plan_diff::{
     ChangeKind, HypotheticalIndexVerification, NodeMatch, PlanChange, PlanDiff, PlanRegion, plan_cost_basis,
     verify_hypothetical_index_in,
 };
+pub use redact::{plan_for_profile, plan_in};
 
 pub use culprit_model::plan::MAX_PLAN_BYTES;
 

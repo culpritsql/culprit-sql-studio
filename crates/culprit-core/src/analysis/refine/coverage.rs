@@ -15,7 +15,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&s.server.engine).unwrap();
     let access = culprit_model::engine_access::EngineAccess::admitted(owner);
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
     with_profile(
         s,
         access.profile(),

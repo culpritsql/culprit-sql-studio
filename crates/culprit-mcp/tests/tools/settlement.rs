@@ -18,7 +18,7 @@ struct PausedAnalysis {
 }
 
 impl culprit_core::Check for PausedAnalysis {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+    fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("test.report-settlement").expect("declared check ID"),
             title: "test".into(),

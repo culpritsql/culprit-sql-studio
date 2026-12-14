@@ -10,6 +10,7 @@ use culprit_protocol::{
     PublishedResourceRequest, PublishedResourceSelector, WarehouseArtifactQuery, WarehouseFleetReport,
     WarehouseFleetRequest, WarehouseWindowQuery,
 };
+use culprit_protocol::{SaveWarehouseConnection, WarehouseConnectionInfo, WarehouseConnectionRef};
 use tauri::State;
 use tokio_util::sync::CancellationToken;
 pub(crate) struct WarehouseRequests(requests::WindowRequests);

@@ -4,9 +4,10 @@ use super::operation_error::{DesktopError, DesktopResult};
 use super::presentation::granted;
 use super::reports::requested_window;
 use super::workspace::{Ws, blocking_workspace};
-use culprit_core::{LiveState, SessionActionRequest};
+use culprit_core::LiveState;
 use culprit_model::error::Result;
 use culprit_protocol::SessionActionOutcome;
+use culprit_protocol::SessionActionRequest;
 
 #[tauri::command]
 pub(crate) async fn live(

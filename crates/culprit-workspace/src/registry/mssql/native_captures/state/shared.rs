@@ -28,7 +28,9 @@ use culprit_model::{
 };
 use culprit_model::{MeasurementScope, coverage::SourceState, snapshot_options::SnapshotOptions};
 use culprit_mssql_provider::native_test_support::OwnedSourceFixture;
-use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, CollectionTarget, ResourceDiscoveryRequest, SourceShutdown, TelemetryStream,
+};
 use std::collections::BTreeSet;
 
 async fn instance(provider: &MssqlBinding) -> SharedResourceIdentity {

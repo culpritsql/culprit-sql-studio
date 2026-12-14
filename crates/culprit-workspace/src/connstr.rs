@@ -1623,7 +1623,7 @@ mod tests {
         assert_eq!(spec.option("hostNameInCertificate"), Some("db.internal"));
         let owner = fixture_roster().require(spec.engine.as_ref().unwrap()).unwrap();
         let security =
-            culprit_core::ResolvedConnection::open(&spec, owner).unwrap().connection_security().unwrap().unwrap();
+            culprit_protocol::ResolvedConnection::open(&spec, owner).unwrap().connection_security().unwrap().unwrap();
         assert_eq!(security.settings.ca_certificate.as_deref(), Some("/tmp/company.pem"));
         assert_eq!(security.settings.certificate_hostname.as_deref(), Some("db.internal"));
     }
@@ -2034,7 +2034,7 @@ mod tests {
 
         // (c) Boundary: generic connstr.rs and route.rs must contain none of the hardcoded TLS option literals.
         let connstr_prod = strip_cfg_test_items(include_str!("connstr.rs"));
-        let route_prod = strip_cfg_test_items(include_str!("../../culprit-core/src/connection_security/route.rs"));
+        let route_prod = strip_cfg_test_items(include_str!("../../culprit-protocol/src/connection/security.rs"));
         let forbidden_literals = [
             "\"sslmode\"",
             "\"ssl-mode\"",
@@ -2266,7 +2266,7 @@ mod tests {
         // 3. Boundary: generic connstr.rs and route.rs contain no engine or auth option literals,
         // and engine portable crates contain no auth option literals.
         let connstr_prod = strip_cfg_test_items(include_str!("connstr.rs"));
-        let route_prod = strip_cfg_test_items(include_str!("../../culprit-core/src/connection_security/route.rs"));
+        let route_prod = strip_cfg_test_items(include_str!("../../culprit-protocol/src/connection/security.rs"));
         for (file, source) in [("connstr.rs", connstr_prod.as_str()), ("route.rs", route_prod.as_str())] {
             for literal in [
                 "\"applicationIntent\"",
@@ -2394,7 +2394,7 @@ mod tests {
             "planted literal past line 210 must be caught by the guard"
         );
 
-        let route_prod = strip_cfg_test_items(include_str!("../../culprit-core/src/connection_security/route.rs"));
+        let route_prod = strip_cfg_test_items(include_str!("../../culprit-protocol/src/connection/security.rs"));
         let forbidden = [
             "\"sslmode\"",
             "\"ssl-mode\"",

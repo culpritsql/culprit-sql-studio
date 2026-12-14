@@ -46,7 +46,7 @@ fn native_contention() -> IndexContention {
 
 struct Probe(Finding);
 impl Check for Probe {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse("example.index").expect("declared check ID"),
             title: "Example index".into(),

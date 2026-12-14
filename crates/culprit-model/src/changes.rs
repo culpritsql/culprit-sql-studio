@@ -847,3 +847,12 @@ mod tests {
         assert_eq!((a.as_str(), b.as_str()), ("Sun 12:00 UTC", "Sun 18:00 UTC"));
     }
 }
+
+pub fn compare_in<Identity>(
+    connection: &str,
+    engine: crate::ResolvedEngine,
+    data: PeriodData,
+    options: &CompareOptions,
+) -> Changes<Identity> {
+    compare_queries(connection, engine, None, data, options)
+}

@@ -85,8 +85,7 @@ pub(crate) struct ResourcesArgs {
 
 impl ResourcesArgs {
     async fn run(self, out: &Out, roster: std::sync::Arc<culprit_model::Roster>) -> Result<u8> {
-        let request =
-            culprit_core::telemetry::ResourceDiscoveryRequest { kind: self.kind, budget: self.budget.budget() };
+        let request = culprit_protocol::ResourceDiscoveryRequest { kind: self.kind, budget: self.budget.budget() };
         request.budget.validate()?;
         let workspace = self.identity.configure(Workspace::open(roster)?)?;
         let resources = workspace.discover_resources(&self.connection, &request).await?;

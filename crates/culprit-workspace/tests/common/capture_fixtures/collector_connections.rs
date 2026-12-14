@@ -1,5 +1,5 @@
 //! Controlled collector control records, never claimed as native DB availability or measured qualification.
-use super::{CollectionDescription, ConfiguredConnectionIdentityExt, SourceObservation, TelemetryRecord};
+use super::{CollectionDescription, SourceObservation, TelemetryRecord};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, error_detail::CollectionStop, identity::ConfiguredConnectionIdentity,
     plan::digest, time::SourceContinuity,

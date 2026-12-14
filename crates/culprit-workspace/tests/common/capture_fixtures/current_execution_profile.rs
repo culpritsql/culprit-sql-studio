@@ -203,7 +203,7 @@ pub fn current_execution_profile_result(
     };
     *observed_from = "2020-01-01T12:00:03.25Z".into();
     *observed_until = "2020-01-01T12:00:03.65Z".into();
-    *plan = culprit_core::telemetry::plan_in(
+    *plan = culprit_plans::redact::plan_in(
         XML,
         roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().plan_policy(),
     );

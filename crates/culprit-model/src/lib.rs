@@ -148,7 +148,7 @@ pub use coverage::{CollectorNote, Coverage, Source, SourceOutcome, SourceState, 
 pub use dialect::*;
 pub use engine::{Engine, EngineId, ResolvedEngine};
 #[cfg(not(culprit_browser_catalog))]
-pub use engine_access::{CheckPlans, EngineAccess};
+pub use engine_access::{CheckEngines, CheckPlans, EngineAccess};
 pub use engine_facts::EngineFacts;
 pub use engine_owners::{EngineOwners, OwnerVisitor, OwnerWalkError, OwnerWalkResult};
 pub use error::{Error, ErrorCode, ErrorDetail, Result};

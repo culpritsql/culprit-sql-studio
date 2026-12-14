@@ -1,5 +1,5 @@
 //! Operator-facing format names and file associations for the local log importers.
-use culprit_core::NativeLogFormat;
+use super::NativeLogFormat;
 
 #[derive(Clone, Copy)]
 pub struct InputFormat {

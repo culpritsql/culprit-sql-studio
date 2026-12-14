@@ -9,7 +9,7 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, SessionActionRequest};
+use culprit_core::LiveState;
 use culprit_model::{
     AuthKind, Environment, ServerInfo, SessionAction,
     error::{Error, ErrorCode, ErrorDetail, Result},
@@ -18,6 +18,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::SessionActionRequest;
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget, SourceShutdown, connection::ConnectionSpec};
 use culprit_workspace::{NewConnection, Provider, ProviderReads, ProviderRegistration, Workspace};
 
@@ -429,4 +430,129 @@ async fn dropping_an_action_future_retains_ownership_and_cannot_start_a_replacem
     assert!(restarted.execution().interrupt_session(&request).await.is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), factories);
     assert!(debt(&restarted).await.source_quiescence_required);
+}
+
+mod request_validation_tests {
+    use culprit_model::{
+        ActivityKey, NativeActivityIdentity, SessionAction,
+        identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
+    };
+    use culprit_protocol::{
+        NativeReadContext, SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget,
+        SourcePartition,
+    };
+
+    fn target() -> SessionActionTarget {
+        SessionActionTarget {
+            context: NativeReadContext {
+                target: DatabaseIdentity::server(
+                    culprit_portable_roster::engine_ids::POSTGRES,
+                    "orders",
+                    "fixture.invalid",
+                    5432,
+                    None,
+                )
+                .into(),
+                partition: SourcePartition::InstanceLocal {
+                    member: Some(SharedResourceIdentity {
+                        engine: culprit_portable_roster::engine_ids::POSTGRES,
+                        kind: SharedResourceKind::Instance,
+                        namespace: NativeIdentity::new("native-cluster"),
+                        native: NativeIdentity::new("native-member"),
+                    }),
+                    epoch: Some("native-process-epoch".into()),
+                },
+                observed_from: "2026-11-15T12:00:00Z".into(),
+                observed_until: "2026-11-15T12:00:01Z".into(),
+                database_writable: Some(true),
+            },
+            activity: ActivityKey {
+                session: NativeActivityIdentity { id: "42".into(), generation: "backend-start-1".into() },
+                request: Some(NativeActivityIdentity { id: "42".into(), generation: "query-start-1".into() }),
+                transaction: None,
+            },
+            statement: Some(NativeIdentity::new("native-statement-1")),
+        }
+    }
+
+    #[test]
+    fn scoped_session_action_checks_structure_before_the_claimed_engine_syntax() {
+        let roster = culprit_portable_roster::builtin_roster();
+        use culprit_model::{
+            NativeActivityIdentity,
+            identity::{SharedResourceIdentity, SharedResourceKind},
+        };
+        use culprit_protocol::SourcePartition;
+
+        let engine = culprit_portable_roster::engine_ids::POSTGRES;
+        let admitted = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+        let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+        let mut request = SessionActionRequest {
+            route: SessionActionRoute { connection: "staging".into(), revision: culprit_model::plan::digest(b"route") },
+            target: SessionActionTarget {
+                context: NativeReadContext {
+                    target: culprit_model::identity::DatabaseIdentity::server(
+                        engine.clone(),
+                        "orders",
+                        "fixture.invalid",
+                        5432,
+                        None,
+                    )
+                    .into(),
+                    partition: SourcePartition::InstanceLocal {
+                        member: Some(SharedResourceIdentity {
+                            engine: engine.clone(),
+                            kind: SharedResourceKind::Instance,
+                            namespace: NativeIdentity::new("cluster"),
+                            native: NativeIdentity::new("member"),
+                        }),
+                        epoch: Some("epoch".into()),
+                    },
+                    observed_from: "2026-11-15T12:00:00Z".into(),
+                    observed_until: "2026-11-15T12:00:01Z".into(),
+                    database_writable: Some(true),
+                },
+                activity: ActivityKey {
+                    session: NativeActivityIdentity { id: "42".into(), generation: "backend-start".into() },
+                    request: None,
+                    transaction: None,
+                },
+                statement: None,
+            },
+            action: SessionAction::Terminate,
+        };
+        request.validate_in(&roster).unwrap();
+        request.validate_in(&admitted).unwrap();
+        let encode = |error: culprit_model::error::Error| serde_json::to_value(error).unwrap();
+        let absent = encode(excluded.require(&engine).unwrap_err());
+        request.target.activity.session.id = "invalid-pid".into();
+        let invalid_syntax = serde_json::json!({
+            "code": "invalid_input", "message": "'invalid-pid' is not a session id", "hint": null,
+        });
+        assert_eq!(encode(request.validate_in(&roster).unwrap_err()), invalid_syntax);
+        assert_eq!(encode(request.validate_in(&admitted).unwrap_err()), invalid_syntax);
+        assert_eq!(encode(request.validate_in(&excluded).unwrap_err()), absent);
+        request.route.connection.clear();
+        assert_eq!(encode(request.validate_in(&excluded).unwrap_err()), encode(SessionActionTarget::unavailable()),);
+    }
+
+    #[test]
+    fn request_requires_an_original_named_route_and_signal_result_does_not_claim_completion() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let mut request = SessionActionRequest {
+            route: SessionActionRoute {
+                connection: "staging".into(),
+                revision: culprit_model::plan::digest(b"saved-route"),
+            },
+            target: target(),
+            action: SessionAction::Cancel,
+        };
+        request.validate_in(&roster).unwrap();
+        request.route.revision = "a-connection-name-is-not-a-route-revision".into();
+        assert!(request.validate_in(&roster).is_err());
+        request.route.revision = culprit_model::plan::digest(b"saved-route");
+        request.route.connection.clear();
+        assert!(request.validate_in(&roster).is_err());
+        assert_eq!(serde_json::to_string(&SessionActionOutcome::SignalSent).unwrap(), "\"signal-sent\"");
+    }
 }

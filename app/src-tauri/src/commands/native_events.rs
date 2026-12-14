@@ -2,7 +2,6 @@
 use super::localization::AppLang;
 use super::workspace::Ws;
 use crate::requests;
-use culprit_core::{NativeLogAnalysis, NativeLogFormat};
 use culprit_model::{
     error::Result,
     error_detail::CollectionStop,
@@ -10,6 +9,7 @@ use culprit_model::{
     plan::NativeLogLimits,
 };
 use culprit_workspace::native_logs::formats;
+use culprit_workspace::{NativeLogAnalysis, NativeLogFormat};
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::OwnedSemaphorePermit;

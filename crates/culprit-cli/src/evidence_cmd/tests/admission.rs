@@ -165,7 +165,7 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
     assert_eq!(source.target.engine(), culprit_portable_roster::engine_ids::POSTGRES);
     for row in &mut query_rows {
         if let TelemetryRecord::PlanDefinition(plan) = row {
-            plan.plan = culprit_core::telemetry::plan_in(
+            plan.plan = culprit_plans::redact::plan_in(
                 FOREIGN_PLAN,
                 culprit_portable_roster::builtin_roster()
                     .require(&culprit_portable_roster::engine_ids::POSTGRES)
@@ -184,7 +184,7 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
     for row in &mut cached_rows {
         let TelemetryRecord::ObjectDefinition(definition) = row else { continue };
         let ObjectDefinitionFact::RetainedPlan(retained) = &mut definition.fact else { continue };
-        retained.definition.plan = culprit_core::telemetry::plan_in(
+        retained.definition.plan = culprit_plans::redact::plan_in(
             FOREIGN_PLAN,
             culprit_portable_roster::builtin_roster()
                 .require(&culprit_portable_roster::engine_ids::POSTGRES)

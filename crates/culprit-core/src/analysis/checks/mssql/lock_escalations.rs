@@ -105,7 +105,7 @@ mod read_lock_tests {
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
                 .unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
         let queries = &mut snapshot.workload.as_mut().unwrap().queries;
         queries.truncate(1);
         queries[0].text = "SELECT id FROM shop.orders".into();
@@ -172,7 +172,7 @@ mod read_lock_tests {
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
                 .unwrap();
         let roster = culprit_portable_roster::builtin_roster();
-        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
         let queries = &mut snapshot.workload.as_mut().unwrap().queries;
         let mut query = queries[0].clone();
         query.plan = None;

@@ -48,7 +48,7 @@ async fn owned_system_health_native_failures_roundtrip_scan_and_outbox_without_t
             let db_provider = MssqlBinding(fixture.provider());
             let roster = culprit_portable_roster::builtin_roster();
             let discovered = db_provider
-                .telemetry_resources(&culprit_core::telemetry::ResourceDiscoveryRequest {
+                .telemetry_resources(&culprit_protocol::ResourceDiscoveryRequest {
                     kind: SharedResourceKind::Instance,
                     budget: CollectionBudget::default(),
                 })

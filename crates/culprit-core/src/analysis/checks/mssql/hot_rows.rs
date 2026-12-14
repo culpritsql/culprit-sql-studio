@@ -86,7 +86,7 @@ fn refused_plan_table_links_match_missing_plan() {
     });
     let id = query.id.clone();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
     let read = |snapshot: &Snapshot| {
         let paired = snapshot.checked_pair().unwrap();
         let workload = super::index_workload(snapshot, paired.base(), plans).unwrap();

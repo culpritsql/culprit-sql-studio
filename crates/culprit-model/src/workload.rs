@@ -1347,3 +1347,132 @@ impl<P, C, V, W> QueryStat<P, C, V, W> {
 /// The statement past the parameter declarations Query Store keeps in front of a parameterized one
 /// (`(@P1 nvarchar(4000))UPDATE …` is an UPDATE); any other text as it is.
 pub use crate::sql::without_parameter_list;
+
+#[cfg(test)]
+mod wait_coverage_tests {
+    use super::{QueryStat, Spread};
+    use crate::waits::{QueryWaitCoverage, WaitClass, WaitStat};
+
+    fn query_with_waits() -> QueryStat {
+        serde_json::from_value(serde_json::json!({
+            "id": "orders",
+            "text": "SELECT id FROM orders",
+            "executions": 1.0,
+            "total_time_ms": 50.0,
+            "mean_time_ms": 50.0,
+            "plans": [],
+            "waits": [{ "category": "io", "wait_ms": 40.0 }]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn positive_waits_do_not_prove_an_unmeasured_lock_class_was_zero() {
+        let mut query = query_with_waits();
+        assert_eq!(query.observed_wait_ms(WaitClass::Io), Some(40.0));
+        assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
+        query.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Io], complete: true });
+        assert_eq!(query.measured_wait_ms(WaitClass::Io), Some(40.0));
+        assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
+        query.waits_coverage.as_mut().unwrap().classes.push(WaitClass::Lock);
+        assert_eq!(query.measured_wait_ms(WaitClass::Lock), Some(0.0));
+    }
+
+    #[test]
+    fn partial_waits_remain_observed_subtotals_without_absence_or_exact_total_claims() {
+        let mut query = query_with_waits();
+        query.waits_coverage =
+            Some(QueryWaitCoverage { classes: vec![WaitClass::Io, WaitClass::Lock], complete: false });
+        assert_eq!(query.observed_wait_ms(WaitClass::Io), Some(40.0));
+        assert_eq!(query.measured_wait_ms(WaitClass::Io), None);
+        assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
+        query.waits.push(WaitStat {
+            mechanism: None,
+            category: Some(WaitClass::Lock),
+            wait_type: None,
+            wait_ms: Some(15.0),
+            tasks: None,
+        });
+        assert_eq!(query.observed_wait_ms(WaitClass::Lock), Some(15.0));
+        assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
+    }
+
+    #[test]
+    fn a_native_timer_is_observed_without_assuming_it_covers_every_lock_kind() {
+        let mut query = query_with_waits();
+        query.spread = Some(Spread { lock_ms: Some(0.0), ..Default::default() });
+        assert_eq!(query.observed_wait_ms(WaitClass::Lock), Some(0.0));
+        assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
+        assert_eq!(query.measured_wait_ms(WaitClass::Io), None);
+        query.spread.as_mut().unwrap().lock_ms = Some(15.0);
+        assert_eq!(query.observed_wait_ms(WaitClass::Lock), Some(15.0));
+        assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
+        query.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: true });
+        assert_eq!(query.measured_wait_ms(WaitClass::Lock), Some(15.0));
+        for invalid in [-1.0, f64::NAN, f64::INFINITY] {
+            query.spread.as_mut().unwrap().lock_ms = Some(invalid);
+            assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
+        }
+        query.invalidate_wait_class(WaitClass::Lock);
+        assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
+    }
+
+    #[test]
+    fn a_qualified_but_untimed_row_is_unknown_until_a_duration_is_measured() {
+        let mut query = query_with_waits();
+        query.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Io], complete: true });
+        query.waits[0].tasks = Some(3.0);
+        query.waits[0].wait_ms = None;
+        assert_eq!(query.observed_wait_ms(WaitClass::Io), None);
+        assert_eq!(query.measured_wait_ms(WaitClass::Io), None);
+        query.waits[0].wait_ms = Some(0.0);
+        assert_eq!(query.measured_wait_ms(WaitClass::Io), Some(0.0));
+    }
+
+    #[test]
+    fn invalid_wait_values_and_duplicate_qualification_never_become_healthy_zeroes() {
+        let mut query = query_with_waits();
+        query.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Io], complete: true });
+        for invalid in [-1.0, f64::NAN, f64::INFINITY] {
+            query.waits[0].wait_ms = Some(invalid);
+            assert_eq!(query.observed_wait_ms(WaitClass::Io), None);
+            assert_eq!(query.measured_wait_ms(WaitClass::Io), None);
+        }
+        query.waits[0].wait_ms = Some(f64::MAX);
+        query.waits.push(query.waits[0].clone());
+        assert_eq!(query.measured_wait_ms(WaitClass::Io), None);
+        query.waits.clear();
+        query.waits_coverage.as_mut().unwrap().classes.push(WaitClass::Io);
+        assert_eq!(query.measured_wait_ms(WaitClass::Io), None);
+    }
+
+    #[test]
+    fn native_unknown_labels_are_not_other_measurements_and_workers_are_not_cpu() {
+        let mut query = query_with_waits();
+        query.waits[0].category = None;
+        assert_eq!(query.observed_wait_ms(WaitClass::Other), None);
+        query.waits[0].category = Some(WaitClass::Workers);
+        assert_eq!(query.observed_wait_ms(WaitClass::Workers), Some(40.0));
+        assert_eq!(query.observed_wait_ms(WaitClass::Cpu), None);
+    }
+
+    #[test]
+    fn withdrawing_invalid_lock_measurements_also_withdraws_their_zero_qualification() {
+        let mut query = query_with_waits();
+        query.waits.push(WaitStat {
+            mechanism: None,
+            category: Some(WaitClass::Lock),
+            wait_type: None,
+            wait_ms: Some(15.0),
+            tasks: None,
+        });
+        query.waits_coverage =
+            Some(QueryWaitCoverage { classes: vec![WaitClass::Io, WaitClass::Lock], complete: true });
+        query.spread = Some(Spread { lock_ms: Some(15.0), ..Default::default() });
+        query.invalidate_wait_class(WaitClass::Lock);
+        assert_eq!(query.observed_wait_ms(WaitClass::Lock), None);
+        assert_eq!(query.measured_wait_ms(WaitClass::Lock), None);
+        assert_eq!(query.spread.as_ref().unwrap().lock_ms, None);
+        assert_eq!(query.measured_wait_ms(WaitClass::Io), Some(40.0));
+    }
+}

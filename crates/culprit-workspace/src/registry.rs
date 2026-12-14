@@ -139,7 +139,7 @@ fn driver_owner(
 ) -> Result<culprit_model::ResolvedEngine> {
     if let Some(owner) = context.admitted_engine() {
         culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(&expected)?;
-        culprit_core::ResolvedConnection::open(spec, owner)?;
+        culprit_protocol::ResolvedConnection::open(spec, owner)?;
         return Ok(owner);
     }
     if spec.engine.as_ref().is_some_and(|id| id != &expected) {

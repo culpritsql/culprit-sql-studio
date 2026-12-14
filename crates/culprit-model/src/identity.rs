@@ -125,6 +125,31 @@ impl DatabaseIdentity {
     pub fn file(engine: EngineId, database: impl Into<String>, path: String) -> Self {
         Self { engine, database: database.into(), location: DatabaseLocation::File { path }, incarnation: None }
     }
+
+    pub fn same_telemetry_resource(&self, other: &Self) -> bool {
+        DatabaseScope::of(self) == DatabaseScope::of(other)
+    }
+
+    pub fn scoped_id(&self, domain: &str, source: &str, identity: &impl Serialize) -> crate::Result<String> {
+        let database = DatabaseScope::of(self);
+        crate::Digest::json(&(domain, database, source, identity))
+            .map(crate::Digest::into_string)
+            .map_err(|_| crate::Error::internal(crate::t!("collection.invalid_source")))
+    }
+
+    /// Stable resource identity for telemetry destinations; endpoints remain evidence when native identity is absent.
+    pub fn telemetry_id(&self) -> crate::Result<String> {
+        self.scoped_id("database-resource-v1", "", &())
+    }
+
+    /// Serialized identity when it establishes enough endpoint or incarnation provenance to compare two acquisitions.
+    pub fn comparable_wire(&self) -> crate::Result<Option<String>> {
+        if !self.comparison(self).allows_comparison() {
+            return Ok(None);
+        }
+        serde_json::to_string(self).map(Some).map_err(|_| crate::EngineRefusal::InvalidSource.into())
+    }
+
     pub fn comparison(&self, other: &Self) -> Comparison {
         use ComparisonReason::*;
         let different = |reason| Comparison::Incompatible(reason);
@@ -371,8 +396,42 @@ pub struct ConfiguredConnectionIdentity {
     pub engine: EngineId,
 }
 impl ConfiguredConnectionIdentity {
+    pub fn new(namespace: &str, route_revision: &str, name: &str, engine: EngineId) -> crate::Result<Self> {
+        let id = crate::Digest::json(&("configured-collector-connection-v1", namespace, name, &engine))
+            .map_err(|_| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))?;
+        let route_revision = crate::Digest::parse(route_revision)
+            .map_err(|_| crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()))?;
+        let target = Self { id, route_revision, name: name.into(), engine };
+        if namespace.is_empty() || namespace.len() > 128 || !target.is_valid() {
+            return Err(crate::locate_error!(crate::error_detail::CollectionStop::InvalidPage.error()));
+        }
+        Ok(target)
+    }
+
     pub fn is_valid(&self) -> bool {
         !self.name.trim().is_empty() && self.name.len() <= 256 && !self.name.chars().any(char::is_control)
+    }
+}
+
+/// The same borrowed identity owns comparisons and the persisted database key. A server rename may
+/// preserve an incarnation. A file always requires its own endpoint, even if an incarnation was supplied.
+#[derive(Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+enum DatabaseScope<'a> {
+    Native { engine: &'a EngineId, incarnation: &'a str },
+    Endpoint(&'a DatabaseIdentity),
+}
+
+impl<'a> DatabaseScope<'a> {
+    fn of(database: &'a DatabaseIdentity) -> Self {
+        match database.incarnation.as_deref() {
+            Some(incarnation)
+                if !incarnation.is_empty() && !matches!(database.location, DatabaseLocation::File { .. }) =>
+            {
+                Self::Native { engine: &database.engine, incarnation }
+            }
+            _ => Self::Endpoint(database),
+        }
     }
 }
 

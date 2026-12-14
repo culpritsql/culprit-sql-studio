@@ -107,10 +107,7 @@ fn query_evidence_for(engine: culprit_model::EngineId) -> (CollectionDescription
             engine_version: Some(engine_version.into()),
             native_properties: [("native-plan-generation".into(), "5".into())].into(),
             source_text_bytes: None,
-            plan: culprit_core::telemetry::plan_in(
-                plan,
-                roster.require(&source.target.engine()).unwrap().plan_policy(),
-            ),
+            plan: culprit_plans::redact::plan_in(plan, roster.require(&source.target.engine()).unwrap().plan_policy()),
         }),
     ];
     for outcome in ["0", "3", "4"] {

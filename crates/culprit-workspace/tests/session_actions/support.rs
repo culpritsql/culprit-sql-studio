@@ -1,9 +1,10 @@
-use culprit_core::{LiveState, SessionActionRequest, SessionActionRoute};
+use culprit_core::LiveState;
 use culprit_model::{
     ActivityKey, EngineId, NativeActivityIdentity, SessionAction,
     identity::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
 use culprit_protocol::{CollectionTarget, NativeReadContext, Session, SessionActionTarget, SourcePartition};
+use culprit_protocol::{SessionActionRequest, SessionActionRoute};
 
 /// Structurally valid synthetic native facts; this fixture supplies no production identity or cost authority.
 pub(crate) fn target(engine: EngineId, session: &str) -> SessionActionTarget {

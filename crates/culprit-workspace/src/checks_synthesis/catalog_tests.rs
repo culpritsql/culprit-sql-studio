@@ -43,7 +43,7 @@ async fn conflicting_same_id_findings_cannot_choose_or_pool_independent_populati
     let primary = query.verified_original().unwrap();
     let pipeline = culprit_core::analysis::Pipeline::builtin().with_check_in(
         Arc::new(PopulationDependentFinding),
-        culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+        culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
     );
     let policy = ChecksSynthesizer::new_in(
         Arc::new(pipeline),
@@ -60,7 +60,7 @@ async fn conflicting_same_id_findings_cannot_choose_or_pool_independent_populati
 
 struct PopulationDependentFinding;
 impl Check for PopulationDependentFinding {
-    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         Check::info_in(&super::test_support::CaptureFinding { many: false }, engines)
     }
     fn run_in(
@@ -83,7 +83,7 @@ struct CatalogLinkWitness {
 }
 
 impl Check for CatalogLinkWitness {
-    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             category: culprit_model::finding::Category::Indexes,
             ..Check::info_in(&super::test_support::CaptureFinding { many: false }, engines)
@@ -121,7 +121,7 @@ async fn a_catalog_display_subject_cannot_supply_a_native_row_receipt() {
     for declare_table in [true, false] {
         let pipeline = culprit_core::analysis::Pipeline::builtin().with_check_in(
             Arc::new(CatalogLinkWitness { declare_table }),
-            culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+            culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
         );
         let policy = ChecksSynthesizer::new_in(
             Arc::new(pipeline),

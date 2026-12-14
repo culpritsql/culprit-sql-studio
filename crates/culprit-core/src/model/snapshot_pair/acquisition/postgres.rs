@@ -3,7 +3,7 @@ use culprit_model::SnapshotBase;
 use culprit_postgres_knowledge::scan::{PostgresAcquisition, PostgresScanParts, PostgresWorkload, ScanOperations};
 
 use super::{Acquisition, SnapshotAcquisition};
-use crate::model::{scan_request::RecordedScanRequest, snapshot_pair::workload_rows};
+use crate::model::snapshot_pair::workload_rows;
 use crate::{
     Observation, ObservationBody, Snapshot, SnapshotNative, TableNative,
     facts::{EngineFact, PostgresFact},
@@ -11,6 +11,7 @@ use crate::{
     telemetry::TimescaleJobsSnapshot,
     waits::PressureNative,
 };
+use culprit_model::snapshot_options::RecordedScanRequest;
 use culprit_model::{
     MeasurementScope, error::Result, posture::PostureSnapshot, resources::FileScope, snapshot_options::SnapshotOptions,
 };

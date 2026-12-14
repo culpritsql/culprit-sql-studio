@@ -1,7 +1,7 @@
 //! One bounded local intake over the provider's acquisition-independent parser. No workspace, credentials or source
 //! database are touched, and a native database name never establishes resource ownership or feed publication.
 use chrono::{SecondsFormat, Utc};
-use culprit_core::{NativeLogAnalysis, NativeLogArtifact, NativeLogFormat, native_log_analysis::ImportedLogRows};
+use culprit_core::{ChangeEvent, RetainedFailureReport, facts::EngineFact};
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::limits::{OperationGuard, OperationHandle};
 use culprit_model::{
@@ -11,6 +11,95 @@ use culprit_model::{
     plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem, digest},
     t,
 };
+use culprit_mssql_portable::plan::{ImportedEventDeadlock, ImportedEventLocation, MssqlExtendedEventObservation};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Decoded rows from one explicitly selected input. No supplied file claims a shared resource.
+pub enum ImportedLogRows {
+    Mssql(Vec<MssqlExtendedEventObservation>),
+    #[cfg(feature = "postgres")]
+    Postgres(Vec<culprit_postgres_provider::structured_logs::PostgresLogFailureObservation>),
+}
+
+impl ImportedLogRows {
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Mssql(rows) => rows.is_empty(),
+            #[cfg(feature = "postgres")]
+            Self::Postgres(rows) => rows.is_empty(),
+        }
+    }
+
+    pub fn into_evidence(self, source: String, observed_from: String, observed_until: String) -> Option<EngineFact> {
+        let evidence = match self {
+            Self::Mssql(observations) => mssql::into_evidence(observations, source, observed_from, observed_until),
+            #[cfg(feature = "postgres")]
+            Self::Postgres(observations) => {
+                postgres::into_evidence(observations, source, observed_from, observed_until)
+            }
+        };
+        evidence.is_valid_native_failures_read().then_some(evidence)
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum NativeLogFormat {
+    PostgresJson,
+    PostgresCsv13,
+    PostgresCsv,
+    /// Explicit XML exported from Extended Events; binary .xel files are refused on this route.
+    MssqlExtendedEventsXml,
+    /// Explicit binary SQL Server Extended Events (.xel) artifact; XML text is refused on this route.
+    MssqlExtendedEventsXel,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+pub struct NativeLogArtifact {
+    pub format: NativeLogFormat,
+    /// SHA-256 of exactly the supplied/read prefix. This identifies an artifact, never a native incident or host.
+    pub sha256: String,
+    pub bytes: u64,
+    /// The whole supplied buffer/file was read without a known change. This does not promise an atomic native log.
+    pub complete: bool,
+    pub limitation: Option<NativeLogProblem>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct NativeLogAnalysis {
+    pub input: NativeLogArtifact,
+    /// UTC capture bounds describe local intake, independently from each native event clock. Resource is unowned.
+    pub evidence: EngineFact,
+    pub source: SourceOutcome,
+    pub records_examined: u32,
+    pub non_failure_records: u32,
+    pub issues: Vec<NativeLogIssue>,
+    pub stopped: Option<NativeLogProblem>,
+    pub report: RetainedFailureReport,
+    /// Supplied XML is an unverified artifact, not a qualified native feed or current database owner.
+    pub native_events: Option<ImportedNativeEvents>,
+}
+
+impl NativeLogAnalysis {
+    /// Only the requested local intake/decoding is complete. Native retention, incident counts and ownership remain
+    /// unqualified even when this is true or the supplied artifact has no failure rows.
+    pub fn is_read_complete(&self) -> bool {
+        self.input.complete
+            && self.issues.is_empty()
+            && self.stopped.is_none()
+            && matches!(self.source.state, SourceState::Collected | SourceState::Empty)
+    }
+}
+
+/// UTC placement uses only the event's own explicit offset or session clock. Unplaced positions retain their native clock in evidence.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct ImportedNativeEvents {
+    pub timeline: Vec<ChangeEvent>,
+    pub unplaced_positions: Vec<u32>,
+    pub deadlocks: Vec<ImportedEventDeadlock>,
+    pub locations: Vec<ImportedEventLocation>,
+}
 
 pub mod formats;
 mod mssql;
@@ -186,7 +275,7 @@ struct DecodedLog {
     stopped: Option<NativeLogProblem>,
     records_examined: u32,
     non_failure_records: u32,
-    native_events: Option<culprit_core::ImportedNativeEvents>,
+    native_events: Option<ImportedNativeEvents>,
 }
 impl DecodedLog {
     fn stopped(problem: NativeLogProblem, observations: ImportedLogRows) -> Self {

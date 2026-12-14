@@ -114,3 +114,56 @@ fn shared_member_epoch_requires_the_exact_owner_and_a_valid_native_generation() 
     assert_eq!(local(pool.clone(), Some("native-generation")).epoch_for_member(&pool), None);
     assert_eq!(SourcePartition::Target.epoch_for_member(&owner), None);
 }
+
+#[test]
+fn shared_requests_require_the_exact_native_resource_and_cannot_fall_back_to_the_connection_database() {
+    let pool = |namespace: &str| SharedResourceIdentity {
+        engine: ENGINE,
+        kind: SharedResourceKind::Pool,
+        namespace: culprit_model::identity::NativeIdentity::new(namespace),
+        native: culprit_model::identity::NativeIdentity::new("pool"),
+    };
+    let wanted = pool("server-one");
+    let subject = super::CollectionSubject::Shared { resource: wanted.clone() };
+    let matching = CollectionTarget::Shared(wanted);
+    assert!(subject.accepts(&matching));
+    assert_eq!(subject.assignment_key("connection-a").unwrap(), subject.assignment_key("connection-b").unwrap());
+    assert!(!subject.accepts(&CollectionTarget::Shared(pool("server-two"))));
+    let database =
+        CollectionTarget::Database(DatabaseIdentity::server(ENGINE, "member", "fixture.invalid", 1433, None));
+    assert!(!subject.accepts(&database));
+    assert!(!super::CollectionSubject::Database.accepts(&matching));
+    assert!(subject.require_database().is_err());
+    let changed = super::CollectionSubject::Shared { resource: pool("server-two") };
+    assert_ne!(subject.assignment_key("connection-a").unwrap(), changed.assignment_key("connection-a").unwrap());
+}
+
+#[test]
+fn discovery_rejects_duplicate_wrong_scope_or_unbounded_resource_descriptions() {
+    let pool = |namespace: &str| SharedResourceIdentity {
+        engine: ENGINE,
+        kind: SharedResourceKind::Pool,
+        namespace: culprit_model::identity::NativeIdentity::new(namespace),
+        native: culprit_model::identity::NativeIdentity::new("pool"),
+    };
+    let request = super::ResourceDiscoveryRequest { kind: SharedResourceKind::Pool, budget: Default::default() };
+    let valid = super::CollectionResource {
+        identity: pool("server-one"),
+        collections: vec!["resource-history".to_owned()],
+        observed_at: "2026-11-13T10:00:00Z".into(),
+    };
+    request.validate_result(std::slice::from_ref(&valid)).unwrap();
+    assert!(request.validate_result(&[valid.clone(), valid.clone()]).is_err());
+    let mut invalid = valid.clone();
+    invalid.identity.kind = SharedResourceKind::Instance;
+    assert!(request.validate_result(&[invalid]).is_err());
+    let mut invalid = valid.clone();
+    invalid.collections.push("resource-history".to_owned());
+    assert!(request.validate_result(&[invalid]).is_err());
+    let mut invalid = valid.clone();
+    invalid.identity.namespace.id.clear();
+    assert!(request.validate_result(&[invalid]).is_err());
+    let mut invalid = valid;
+    invalid.observed_at = "unknown".into();
+    assert!(request.validate_result(&[invalid]).is_err());
+}

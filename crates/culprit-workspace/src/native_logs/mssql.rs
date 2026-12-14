@@ -1,7 +1,8 @@
 //! Imported artifact placement is separate from native feed authority and query causality.
 
+use super::ImportedNativeEvents;
 use super::*;
-use culprit_core::{ImportedNativeEvents, events::ChangeEvent};
+use culprit_core::ChangeEvent;
 use culprit_model::plan::{NativeLogLimits, digest};
 use culprit_model::{
     events::{EventKind, EventSource},
@@ -84,6 +85,24 @@ fn project_batch(
             locations: batch.locations,
         }),
     }
+}
+
+pub(super) fn into_evidence(
+    observations: Vec<culprit_mssql_portable::plan::MssqlExtendedEventObservation>,
+    source: String,
+    observed_from: String,
+    observed_until: String,
+) -> culprit_core::facts::EngineFact {
+    use culprit_core::facts::{EngineFact, MssqlFact};
+    use culprit_model::native_failures::NativeFailureBatch;
+
+    EngineFact::Mssql(MssqlFact::ExtendedEvents(Box::new(NativeFailureBatch {
+        source,
+        observed_from,
+        observed_until,
+        resource: None,
+        observations,
+    })))
 }
 
 pub(super) fn project(

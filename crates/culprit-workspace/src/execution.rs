@@ -10,7 +10,7 @@ use crate::{
     deadlocks,
     reporting::Reports,
 };
-use culprit_core::{LiveState, Report, ResolvedSnapshot, SessionActionRequest, engines::PlanView};
+use culprit_core::{LiveState, Report, ResolvedSnapshot};
 use culprit_model::{
     PlanPolicy, SessionAction,
     deadlock::DeadlockReport,
@@ -21,6 +21,8 @@ use culprit_model::{
     workload::{QueryMatch, select_query},
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::PlanView;
+use culprit_protocol::SessionActionRequest;
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 
 mod live_evidence;

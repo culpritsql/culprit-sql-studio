@@ -1447,7 +1447,7 @@ fn a_plan_note_does_not_invent_a_row_misestimate_from_large_reads_or_hide_a_few_
 fn workload_share_note(snapshot: &Snapshot, query: &culprit_core::model::QueryStat) -> String {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let snapshot = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
-    let view = culprit_core::engines::PlanView::resolve(query.plan.as_ref().unwrap(), &roster).unwrap();
+    let view = culprit_portable_roster::PlanView::resolve(query.plan.as_ref().unwrap(), &roster).unwrap();
     let row = culprit_core::analysis::plan_runs::WorkloadPlan::open(view, snapshot, query).unwrap();
     culprit_plans::export::shares_note_in(
         culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),

@@ -2,8 +2,8 @@
 use super::telemetry::{self, OperationalWindows};
 use super::{BuiltinWarehouseProjection, BuiltinWarehouseReplies};
 use crate::{
-    CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, DerivedIncident, WarehouseAnalysisLimitations,
-    WindowPublishedAnalysis, WindowTelemetry,
+    CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, DerivedIncident, WindowPublishedAnalysis,
+    WindowTelemetry,
     analysis::Pipeline,
     evidence::EvidenceCapture,
     retained_synthesis::{collected_evidence::analyze_window_with_in, incident_history},
@@ -17,6 +17,7 @@ use culprit_evidence::reader_contract::archive::{
 };
 use culprit_model::{ResolvedEngine, Result, Roster, error_detail::DeliveryProblem, t};
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::WarehouseAnalysisLimitations;
 use culprit_protocol::{
     DefinitionReference, DiagnosticAncestryReference, DiagnosticEvidenceRef, PublishedResourceWindow, SourcePartition,
     derived_diagnosis::DerivedDiagnosisDescription,

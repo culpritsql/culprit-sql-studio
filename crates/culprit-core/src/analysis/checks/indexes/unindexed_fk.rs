@@ -41,7 +41,7 @@ pub(crate) fn unindexed_fk(snapshot: &Snapshot) -> Vec<Finding> {
             portable::DECLARATION.id.as_str(),
             snapshot,
             culprit_model::engine_access::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
+            culprit_model::CheckEngines::Admitted(&roster).plans(),
         )
     }
 }
@@ -195,7 +195,7 @@ mod admitted_policy_tests {
                 && node.facts.automatic_index.is_none())
         );
         let roster = culprit_portable_roster::builtin_roster();
-        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
         let engine = access(culprit_portable_roster::engine_ids::SQLITE);
         for (database, schema, expected) in
             [(None, Some("main"), 1), (Some("warehouse"), Some("main"), 0), (None, Some("archive"), 0), (None, None, 0)]
@@ -221,7 +221,7 @@ mod admitted_policy_tests {
     #[test]
     fn catalog_reads_are_not_foreign_key_work_for_their_monitoring_owner() {
         let roster = culprit_portable_roster::builtin_roster();
-        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
         for (engine, application) in
             [(culprit_portable_roster::engine_ids::POSTGRES, true), (culprit_portable_roster::engine_ids::MSSQL, false)]
         {
@@ -260,7 +260,7 @@ mod admitted_policy_tests {
         queries.truncate(1);
         queries.insert(0, unrelated);
         let roster = culprit_portable_roster::builtin_roster();
-        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
         let keyed = through_foreign_key_in(&snapshot, &fk, access(culprit_portable_roster::engine_ids::MSSQL), plans);
         assert_eq!(keyed.len(), 1);
         assert!(std::ptr::eq(keyed[0].query, &snapshot.queries()[1]));

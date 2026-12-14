@@ -76,7 +76,7 @@ pub(crate) fn unused_index(snapshot: &crate::SnapshotDraft) -> Vec<Finding> {
             culprit_checks::indexes::unused::DECLARATION.id.as_str(),
             snapshot,
             culprit_model::engine_access::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
+            culprit_model::CheckEngines::Admitted(&roster).plans(),
         )
     }
 }

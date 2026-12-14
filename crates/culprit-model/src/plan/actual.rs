@@ -224,3 +224,17 @@ pub fn trigger_timings_for(plan: &PortablePlan, supported: bool) -> Vec<TriggerT
         })
         .collect()
 }
+
+#[cfg(not(culprit_browser_catalog))]
+pub fn actual_summary_in<F: super::NativePlanFacts>(
+    view: crate::engine_access::PlanView<'_, F>,
+) -> Option<ActualSummary> {
+    actual_summary_for(view.wire().portable(), || trigger_timings_in(view))
+}
+
+#[cfg(not(culprit_browser_catalog))]
+pub fn trigger_timings_in<F: super::NativePlanFacts>(
+    view: crate::engine_access::PlanView<'_, F>,
+) -> Vec<TriggerTiming> {
+    trigger_timings_for(view.wire().portable(), view.policy().supports_plan_trigger_timings())
+}

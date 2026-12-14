@@ -47,6 +47,25 @@ fn safe_rows(batch: ParsedLogBatch) -> DecodedLog {
     }
 }
 
+#[cfg(feature = "postgres")]
+pub(super) fn into_evidence(
+    observations: Vec<structured_logs::PostgresLogFailureObservation>,
+    source: String,
+    observed_from: String,
+    observed_until: String,
+) -> culprit_core::facts::EngineFact {
+    use culprit_core::facts::{EngineFact, PostgresFact};
+    use culprit_model::native_failures::NativeFailureBatch;
+
+    EngineFact::Postgres(PostgresFact::LogFailures(Box::new(NativeFailureBatch {
+        source,
+        observed_from,
+        observed_until,
+        resource: None,
+        observations,
+    })))
+}
+
 pub(super) fn project(
     evidence: &mut culprit_core::facts::EngineFact,
     disclosure: culprit_model::AdviceDisclosure,

@@ -3,13 +3,43 @@
 use std::borrow::Borrow;
 
 use crate::{
-    Ability, EngineId, EngineRefusal, Error, GrammarProfile, PlanPolicy, Profile, ResolveResult, ResolvedEngine,
-    Result, Roster,
+    Ability, CheckSupport, EngineId, EngineRefusal, Error, GrammarProfile, PlanPolicy, Profile, ResolveResult,
+    ResolvedEngine, Result, Roster,
     engine_owners::OwnerClaims,
+    finding::CheckInfo,
     plan::{NativePlanFacts, NoNativePlanFacts, PlanWire},
     roster::{admit_claims, collect_claims},
     t,
 };
+
+/// The check catalog for the caller's admitted engines.
+#[derive(Clone, Copy)]
+pub enum CheckEngines<'a> {
+    Admitted(&'a Roster),
+}
+
+impl<'a> CheckEngines<'a> {
+    pub fn roster(self) -> &'a Roster {
+        let Self::Admitted(roster) = self;
+        roster
+    }
+
+    pub fn plans(self) -> CheckPlans<'a> {
+        let Self::Admitted(roster) = self;
+        CheckPlans::new(roster)
+    }
+
+    pub fn where_supported(self, predicate: impl Fn(CheckSupport) -> bool) -> Vec<EngineId> {
+        let Self::Admitted(roster) = self;
+        roster.engines_where(predicate)
+    }
+
+    pub fn restrict(self, mut info: CheckInfo) -> CheckInfo {
+        let Self::Admitted(roster) = self;
+        info.engines.retain(|id| roster.resolve(id).is_ok());
+        info
+    }
+}
 
 /// The admitted engine policy for a check and its helpers.
 #[derive(Clone, Copy)]

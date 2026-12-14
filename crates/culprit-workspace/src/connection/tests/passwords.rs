@@ -655,7 +655,7 @@ async fn password_env_is_not_read_during_merge_before_driver_and_auth_validation
 
 #[tokio::test]
 async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_remove_cleans_orphans() {
-    use culprit_core::ConnectionSecurity;
+    use culprit_protocol::ConnectionSecurity;
 
     static NO_DRIVER_ID: culprit_model::EngineId = culprit_model::EngineId::from_static("fixture-order-nodriver");
     static NO_DRIVER_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();
@@ -850,7 +850,7 @@ async fn target_establishment_precedes_password_tls_ssh_and_keychain_work_and_re
 
 #[tokio::test]
 async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_target_and_order() {
-    use culprit_core::ConnectionSecurity;
+    use culprit_protocol::ConnectionSecurity;
 
     static NO_DRIVER_4A_ID: culprit_model::EngineId = culprit_model::EngineId::from_static("fixture-4a-nodriver");
     static NO_DRIVER_4A_PROFILE: std::sync::OnceLock<&'static culprit_model::Profile> = std::sync::OnceLock::new();

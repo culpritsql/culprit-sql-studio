@@ -1,4 +1,3 @@
-use culprit_core::engines::PlanView;
 use culprit_model::EngineRefusal;
 use culprit_plans::{
     CompareCatalogs,
@@ -7,6 +6,7 @@ use culprit_plans::{
     },
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::PlanView;
 use culprit_portable_roster::{BuiltinPlanExt, engine_ids as ids};
 const EXPORTED_AT: &str = "2026-11-22 12:30 UTC";
 

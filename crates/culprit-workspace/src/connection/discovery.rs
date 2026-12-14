@@ -243,7 +243,7 @@ mod tests {
                 ws.connections().add_discoveries([&request]).unwrap();
                 let stored = Store::new(ws.paths()).get(&alias).unwrap();
                 let spec = stored.spec();
-                let resolved = culprit_core::ResolvedConnection::open(&spec, owner).unwrap();
+                let resolved = culprit_protocol::ResolvedConnection::open(&spec, owner).unwrap();
                 let mut saved_review = resolved.review(false, false).unwrap();
                 saved_review.default_port = stored.port;
                 assert_eq!(review, &saved_review);

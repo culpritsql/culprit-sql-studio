@@ -109,7 +109,7 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
     let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());
     for Case { name, plan, operator, time_share } in cases() {
         let roster = ws.roster();
-        let admitted = culprit_core::engines::PlanView::resolve(&plan, roster).unwrap();
+        let admitted = culprit_portable_roster::PlanView::resolve(&plan, roster).unwrap();
         let view = culprit_core::analysis::plan_presentation::plan_view_resolved(admitted).unwrap();
         let selected = if view.timed_total_ms.is_some() { view.hottest_time } else { view.hottest_cost };
         assert_eq!(selected, Some(operator), "{name}");

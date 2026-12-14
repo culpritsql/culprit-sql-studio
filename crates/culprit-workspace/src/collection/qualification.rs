@@ -169,7 +169,7 @@ impl Workspace {
             .map(|binding| {
                 let mut summary = binding.summary()?;
                 if binding.is_active() && Some(binding.route_revision()) != route.as_deref() {
-                    summary.state = culprit_core::RecipeQualificationState::Refused;
+                    summary.state = culprit_protocol::RecipeQualificationState::Refused;
                     summary.gaps.push(culprit_protocol::RecipeQualificationGap::ConnectionChanged);
                 }
                 Ok(summary)

@@ -107,9 +107,7 @@ impl Timeline<'_> {
                     let mut out = self
                         .reports
                         .blocking
-                        .run(move || {
-                            Ok(culprit_core::changes::compare_in(&compare_name, engine, data, &compare_options))
-                        })
+                        .run(move || Ok(changes::compare_in(&compare_name, engine, data, &compare_options)))
                         .await?;
                     let authorize = || self.connections.require_current_route(route);
                     changes::describe_switches(
@@ -166,7 +164,7 @@ impl Timeline<'_> {
             .background(move |reports| {
                 let history = reports::counters_history(&history_dir, &at, reports.roster);
                 let data = periods::compare_scans(history, latest_counters.as_ref(), &compare_request, now)?;
-                Ok(culprit_core::changes::compare_in(&report_name, engine, data, &options))
+                Ok(changes::compare_in(&report_name, engine, data, &options))
             })
             .await?;
         self.add_context(route, &mut out, request.cloud, Vec::new(), engine).await?;
@@ -193,7 +191,7 @@ impl Timeline<'_> {
         let mut events = self.events_in(route, engine, (start, end), cloud, &mut notes).await?;
         events.extend(live);
         out.notes.extend(notes);
-        culprit_core::events::correlate_in(out, events, engine)
+        culprit_model::events::correlate_in(out, events, engine)
     }
 
     /// Marks, what Culprit's scans noticed and, for cloud databases, throttling episodes between `start` and `end`.
@@ -243,7 +241,7 @@ impl Timeline<'_> {
             )
             .await
             {
-                Ok(signals) => events.extend(culprit_core::cloud::signal_events(&signals)),
+                Ok(signals) => events.extend(culprit_model::cloud::signal_events(&signals)),
                 Err(error) => notes.push(cloud::unavailable(&error).render()),
             }
         }
@@ -475,7 +473,7 @@ mod tests {
             recent: Period { start: times[1].into(), end: times[3].into() },
             ..Default::default()
         };
-        let mut output = culprit_core::changes::compare_in(&info.name, engine, data, &CompareOptions::default());
+        let mut output = changes::compare_in(&info.name, engine, data, &CompareOptions::default());
         let job = |native| {
             let reference = JobExecutionReference {
                 acquisition: JobAcquisitionReference {

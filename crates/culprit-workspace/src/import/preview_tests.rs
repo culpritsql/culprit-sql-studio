@@ -1,9 +1,9 @@
 use super::*;
 use crate::{Workspace, store::Store};
-use culprit_core::ResolvedConnection;
 use culprit_model::connection_security::ReviewedTlsMode;
 use culprit_model::error::ErrorCode;
 use culprit_model::{AuthKind, Environment};
+use culprit_protocol::ResolvedConnection;
 use culprit_protocol::connection::ConnectionSpec;
 use serde_json::json;
 

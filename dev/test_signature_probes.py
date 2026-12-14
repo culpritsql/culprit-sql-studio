@@ -54,7 +54,7 @@ RETIRED_ENGINE_PROBES = tuple(
         ("bare engine grammar", "_id./*arg*/grammar/*end*/()"),
         ("bare engine list", "culprit_model::Engine::/*arg*/ALL/*end*/"),
         ("legacy access constructor", "culprit_model::engine_access::EngineAccess::/*arg*/for_legacy_entry/*end*/"),
-        ("saved check context", "culprit_core::CheckEngines::/*arg*/Saved/*end*/"),
+        ("saved check context", "culprit_model::CheckEngines::/*arg*/Saved/*end*/"),
     )
 )
 RETIRED_PLAN_PROBE = Probe(
@@ -68,7 +68,8 @@ RETIRED_PLAN_PROBE = Probe(
 # validation cannot hide the loss of another.
 PLAN_OPERATIONS = """
     use culprit_core::analysis::plan_runs::WorkloadPlan;
-    use culprit_core::{QueryStat, Snapshot, ResolvedSnapshot, engines::PlanView};
+    use culprit_core::{QueryStat, Snapshot, ResolvedSnapshot};
+    use culprit_portable_roster::PlanView;
     use culprit_model::plan::PortablePlan;
     use culprit_portable_roster::BuiltinPlan as Plan;
     use culprit_model::plan::{ExportFormat, ExportOptions, PlanRunContext};

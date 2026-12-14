@@ -29,7 +29,7 @@ pub fn text_in(report: &culprit_core::ResolvedReport<'_>) -> Result<String> {
         culprit_model::AdvicePresentation::granted_for(snapshot.engine()),
         |finding| culprit_core::analysis::agent_brief_in(report, finding),
         |out, plan, query| {
-            let view = culprit_core::engines::PlanView::resolve(plan, snapshot.roster())?;
+            let view = culprit_portable_roster::PlanView::resolve(plan, snapshot.roster())?;
             let runs = culprit_core::analysis::plan_runs::WorkloadPlan::open(view, snapshot, query);
             let projected = culprit_core::analysis::plan_presentation::plan_view_resolved(view)?;
             let note = culprit_plans::export::shares_note_in(

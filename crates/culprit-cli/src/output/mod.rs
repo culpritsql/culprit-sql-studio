@@ -946,7 +946,7 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
     let view = q
         .plan
         .as_ref()
-        .map(|plan| culprit_core::engines::PlanView::resolve(plan, admitted.snapshot().roster()))
+        .map(|plan| culprit_portable_roster::PlanView::resolve(plan, admitted.snapshot().roster()))
         .transpose()?;
     let hot = view.and_then(|view| {
         use culprit_plans::view::{StepShare, hottest_step_in};

@@ -178,7 +178,7 @@ pub(super) fn records(stream: TelemetryStream) -> Vec<TelemetryRecord> {
             id: identity.definition_id(&source).unwrap(),
             query_definition_id: Some(identity.query.definition_id(&source).unwrap()),
             source_text_bytes: Some("200".into()),
-            plan: culprit_core::telemetry::plan_in(
+            plan: culprit_plans::redact::plan_in(
                 "<ShowPlanXML><StmtSimple StatementText=\"SELECT 'private-value'\" /></ShowPlanXML>",
                 culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL])
                     .unwrap()
@@ -373,7 +373,7 @@ async fn the_sealed_outbox_payload_rechecks_source_sql_and_plans_before_delivery
                     }
                     TelemetryRecord::PlanDefinition(row) => {
                         let DefinitionPayload::Available { ref text, .. } = row.plan else { panic!("plan missing") };
-                        assert_eq!(culprit_core::telemetry::plan_in(text, owner.plan_policy()), row.plan);
+                        assert_eq!(culprit_plans::redact::plan_in(text, owner.plan_policy()), row.plan);
                         plans += 1;
                     }
                     _ => {}

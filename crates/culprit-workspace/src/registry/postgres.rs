@@ -146,7 +146,7 @@ impl TelemetryProvider for PostgresBinding {
     }
     async fn telemetry_resources(
         &self,
-        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
+        request: &culprit_protocol::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         telemetry::resources(&self.0, request).await
     }

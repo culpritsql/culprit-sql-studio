@@ -301,3 +301,17 @@ fn declared_csv_native_versions_follow_the_public_analysis_route_without_inferre
     assert!(pg(&analysis).observations.is_empty());
     assert_eq!(analysis.issues[0].problem, NativeLogProblem::CsvColumnCount);
 }
+
+#[test]
+fn supplied_rows_require_ordered_utc_capture_bounds_for_each_owner() {
+    use super::ImportedLogRows;
+    let start = "2026-01-10T01:00:00Z";
+    let end = "2026-01-10T01:00:01Z";
+    for (from, until, allowed) in [(start, end, true), (end, start, false), (start, "2026-01-10T02:00:01+01:00", false)]
+    {
+        for rows in [ImportedLogRows::Mssql(vec![]), ImportedLogRows::Postgres(vec![])] {
+            assert!(rows.is_empty());
+            assert_eq!(rows.into_evidence("supplied".into(), from.into(), until.into()).is_some(), allowed);
+        }
+    }
+}

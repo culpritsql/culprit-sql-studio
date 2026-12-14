@@ -7,15 +7,36 @@ pub use entries::engine_ids;
 use entries::{BUILTIN_PROFILES, COMPARISON_ORDER};
 
 #[cfg(test)]
+mod deadlock_tests;
+#[cfg(test)]
+mod engine_suite;
+#[cfg(test)]
 mod fingerprint_tests;
 #[cfg(test)]
+mod roster_suite;
+#[cfg(test)]
 mod schema;
+#[cfg(test)]
+mod sql_tests;
 
 mod plan_edit;
 mod plan_entries;
 mod plan_lift;
 pub use culprit_model::plan::PlanRegistration;
 pub use plan_entries::{AnyNativePlan, BuiltinPlan, BuiltinPlanExt, ExtendedEventsBatch, PLAN_REGISTRATIONS};
+
+pub type PlanSample = culprit_model::plan::PlanSample<AnyNativePlan>;
+pub type PlanView<'a> = culprit_model::engine_access::PlanView<'a, AnyNativePlan>;
+
+/// Resolve the closed static [`culprit_model::AdviceFragmentSet`] for `engine_tag` during deserialization.
+///
+/// Honors any explicit roster scope installed via [`culprit_model::with_roster_advice_fragments`]
+/// first; otherwise resolves built-in engine fragment tables directly from the portable roster.
+pub fn advice_fragments_for_read(engine_tag: &str) -> Option<culprit_model::AdviceFragmentSet> {
+    culprit_model::resolve_read_advice_fragments(engine_tag, |tag| {
+        profile_for_tag(tag).map(|profile| profile.dialect().advice_fragments())
+    })
+}
 
 /// Recognize a pasted file connection before the selected workspace admits its owner.
 pub fn file_connections() -> impl Iterator<Item = (&'static EngineId, &'static culprit_model::profile::FileConnection)>

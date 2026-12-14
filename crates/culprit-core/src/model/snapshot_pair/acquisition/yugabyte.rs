@@ -3,8 +3,9 @@ use culprit_model::SnapshotBase;
 use culprit_yugabyte_knowledge::scan::{ScanFacts, YugabyteAcquisition, YugabyteWorkload};
 
 use super::{Acquisition, SnapshotAcquisition};
-use crate::model::{scan_request::RecordedScanRequest, snapshot_pair::workload_rows};
+use crate::model::snapshot_pair::workload_rows;
 use crate::{IndexNative, Observation, ObservationBody, Snapshot, SnapshotNative, TableNative, facts::EngineFact};
+use culprit_model::snapshot_options::RecordedScanRequest;
 use culprit_model::{error::Result, snapshot_options::SnapshotOptions};
 use culprit_portable_roster::engine_ids;
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;

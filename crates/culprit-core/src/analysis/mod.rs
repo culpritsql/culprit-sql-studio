@@ -90,12 +90,12 @@ pub fn is_builtin_check_id(id: &str) -> bool {
 }
 
 pub fn pipeline_in(extra: &[Arc<dyn Check>], roster: &culprit_model::Roster) -> Pipeline {
-    let engines = crate::CheckEngines::Admitted(roster);
+    let engines = culprit_model::CheckEngines::Admitted(roster);
     extra.iter().fold(Pipeline::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines))
 }
 
 pub fn infos_in(extra: &[Arc<dyn Check>], roster: &culprit_model::Roster) -> Vec<CheckInfo> {
-    let engines = crate::CheckEngines::Admitted(roster);
+    let engines = culprit_model::CheckEngines::Admitted(roster);
     pipeline_in(extra, roster).checks().iter().map(|check| check.info_in(engines)).collect()
 }
 
@@ -150,9 +150,9 @@ pub use views::readable_secondary_recovery;
 #[cfg(test)]
 mod tests {
     use super::{Snapshot, agent_brief_in, analyze_admitted, dashboard_in, digest_in, index_advice_in, lint_sql_in};
-    use crate::{CheckEngines, ResolvedReport, ResolvedSnapshot};
-    use culprit_model::EngineRefusal;
+    use crate::{ResolvedReport, ResolvedSnapshot};
     use culprit_model::engine_access::EngineAccess;
+    use culprit_model::{CheckEngines, EngineRefusal};
 
     fn engine_fixtures() -> [(culprit_model::EngineId, &'static str); 6] {
         [

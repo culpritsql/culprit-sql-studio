@@ -1,7 +1,7 @@
 use super::*;
 use culprit_model::{CaptureRevision, error::ErrorDetail};
 
-#[derive(Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct Sample(CaptureIdentity, u32);
 
 impl OperationalReceipt for Sample {
@@ -104,4 +104,73 @@ fn recorded_reads_require_exactly_one_original_or_withdrawal() {
     ] {
         assert!(serde_json::from_value::<RecordedRead<u32>>(invalid).is_err());
     }
+}
+
+fn interpreted(original: &RecordedRead<Sample>) -> Result<usize> {
+    match original {
+        RecordedRead::Captured { read } if read.is_valid() => Ok(1),
+        _ => Ok(0),
+    }
+}
+
+fn unavailable_count(_: &culprit_model::i18n::Message) -> usize {
+    0
+}
+
+fn run_explain(originals: &[RecordedRead<Sample>]) -> Vec<usize> {
+    explain(
+        originals,
+        interpreted,
+        unavailable_count,
+        culprit_model::message!("view.table_memory.invalid"),
+        |shown, total| {
+            culprit_model::message!(
+                "view.table_memory.presentation_limited",
+                shown = shown.to_string(),
+                total = total.to_string()
+            )
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn imported_exact_repeats_are_idempotent_and_explicit_unavailable_markers_remain_independent() {
+    let entry = captured("1", 7);
+    let marker = RecordedRead::Unavailable { reason: culprit_model::message!("view.table_memory.sharing_withheld") };
+    let raw = vec![entry.clone(), marker.clone(), entry, marker];
+    let raw: Vec<RecordedRead<Sample>> = serde_json::from_slice(&serde_json::to_vec(&raw).unwrap()).unwrap();
+    assert_eq!(run_explain(&raw), vec![1, 0, 0]);
+}
+
+#[test]
+fn conflicts_after_the_presentation_cap_withdraw_every_measured_copy_and_preserve_raw_overflow() {
+    let first = captured("1", 7);
+    let contradictory = captured("1", 8);
+    let marker = RecordedRead::Unavailable { reason: culprit_model::message!("view.table_memory.sharing_withheld") };
+    let mut raw = vec![first];
+    raw.extend(std::iter::repeat_n(marker, MAX_RECORDED_OPERATIONAL_READS + 1));
+    raw.push(contradictory);
+    let before = serde_json::to_value(&raw).unwrap();
+    let output = run_explain(&raw);
+    assert_eq!(output.len(), MAX_RECORDED_OPERATIONAL_READS + 1);
+    assert!(output.iter().all(|value| *value == 0));
+    assert_eq!(serde_json::to_value(&raw).unwrap(), before);
+    assert_eq!(run_explain(&raw), output);
+}
+
+#[test]
+fn a_family_refusal_never_mutates_the_raw_original_or_creates_another_identity_free_marker() {
+    fn refuse(_: &RecordedRead<Sample>) -> Result<usize> {
+        Err(CollectionStop::InvalidPage.error())
+    }
+    let raw = vec![captured("1", 7)];
+    let before = serde_json::to_value(&raw).unwrap();
+    let output =
+        explain(&raw, refuse, unavailable_count, culprit_model::message!("view.table_memory.invalid"), |_, _| {
+            culprit_model::message!("view.table_memory.invalid")
+        })
+        .unwrap();
+    assert_eq!(output, vec![0]);
+    assert_eq!(serde_json::to_value(&raw).unwrap(), before);
 }

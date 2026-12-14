@@ -31,7 +31,8 @@ use culprit_postgres_knowledge::timescale::HypertableStorage;
 use culprit_protocol::runtime_population::RuntimePopulationProperties;
 use culprit_yugabyte_knowledge::catalog_scan::{DocdbIndex, DocdbTable};
 
-use super::{SnapshotDraft, scan_request::RecordedScanRequest};
+use super::SnapshotDraft;
+use culprit_model::snapshot_options::RecordedScanRequest;
 
 mod acquisition;
 pub use acquisition::SnapshotAcquisition;
@@ -463,7 +464,7 @@ impl Serialize for SnapshotDraft {
 fn deserialize_snapshot_wire<'de, D: Deserializer<'de>>(input: D) -> std::result::Result<SnapshotDraft, D::Error> {
     let value = serde_json::Value::deserialize(input)?;
     let engine_tag = value.pointer("/server/engine").and_then(serde_json::Value::as_str).map(str::to_owned);
-    let fragments = engine_tag.as_deref().and_then(crate::engines::advice_fragments_for_read);
+    let fragments = engine_tag.as_deref().and_then(culprit_portable_roster::advice_fragments_for_read);
     culprit_model::with_optional_engine_advice_fragments(engine_tag.as_deref(), fragments, || {
         serde_json::from_value::<SnapshotWire>(value).map(|wire| wire.0).map_err(serde::de::Error::custom)
     })
@@ -590,7 +591,7 @@ mod tests {
                 serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
             let rows = &mut draft.workload.as_mut().unwrap().queries;
             for (index, query) in rows[..2].iter_mut().enumerate() {
-                let mut portable = crate::plan::plan_fixture(culprit_portable_roster::engine_ids::MSSQL);
+                let mut portable = crate::test_support::plan_fixture(culprit_portable_roster::engine_ids::MSSQL);
                 portable.statement = Some(format!("SELECT {index}"));
                 let facts = MssqlPlanFacts {
                     page_server_io: BTreeMap::from([(

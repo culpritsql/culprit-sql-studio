@@ -2,7 +2,6 @@
 //! query execution do not belong to this service.
 
 use crate::Provider;
-use culprit_core::{ConnectionSecurity, ConnectionSecurityInfo, ResolvedConnection};
 use culprit_model::cloud::aws;
 use culprit_model::{
     AuthKind, EngineId, Environment, ResolvedEngine, Roster, ServerInfo,
@@ -12,6 +11,7 @@ use culprit_model::{
 use culprit_model::{Secret, connection_security::ConnectionSecuritySpec};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::connection::ConnectionSpec;
+use culprit_protocol::connection::{ConnectionSecurity, ConnectionSecurityInfo, ResolvedConnection};
 
 use crate::{
     ConnectionInfo, ConnectionSettings, DiscoveredDatabase, DiscoveryResult, ImportCandidate, ImportSource,
@@ -21,6 +21,8 @@ use crate::{
 };
 mod discovery;
 mod route;
+#[cfg(test)]
+mod security_tests;
 #[cfg(feature = "collector")]
 pub(crate) use route::CaptureRoutePublication;
 
@@ -964,7 +966,7 @@ impl Connections<'_> {
             .map(|((name, stored), (security, engine))| {
                 let projected = security
                     .as_ref()
-                    .map(|security| culprit_core::describe_connection_security(security, &stored.spec()))
+                    .map(|security| culprit_protocol::describe_connection_security(security, &stored.spec()))
                     .transpose()?;
                 let mut info = self.info_with_security(&name, &stored, projected, engine);
                 if self.retire_legacy_alias_reports(&name).is_err() {
@@ -1198,7 +1200,7 @@ impl Connections<'_> {
             return Err((route.changed)(&route.name));
         }
         let spec = self.spec_at_route_for_engine(route, engine).await?;
-        let connection = culprit_core::ResolvedConnection::open(&spec, engine)?;
+        let connection = culprit_protocol::ResolvedConnection::open(&spec, engine)?;
         let registration = self
             .selected_driver_registration(&connection.engine().id())
             .map_err(|error| error.for_admitted_engine(connection.engine()))?;
@@ -1710,7 +1712,7 @@ fn parsed_connection(
     Ok(ParsedConnection {
         security: security
             .as_ref()
-            .map(|security| culprit_core::describe_connection_security(security, &spec))
+            .map(|security| culprit_protocol::describe_connection_security(security, &spec))
             .transpose()?,
         engine: spec.engine.clone(),
         host: spec.host.clone(),
@@ -1886,7 +1888,7 @@ mod tests {
 
     #[tokio::test]
     async fn omitted_security_probe_refuses_a_save_between_snapshot_and_revision() {
-        use culprit_core::ConnectionSecurity;
+        use culprit_protocol::ConnectionSecurity;
         use culprit_protocol::provider_observation::ProviderReadKind;
         use std::{
             cell::RefCell,

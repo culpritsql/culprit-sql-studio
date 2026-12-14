@@ -714,7 +714,7 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
 struct CheckScopeProbe(std::sync::Mutex<Vec<Vec<EngineId>>>);
 
 impl crate::Check for CheckScopeProbe {
-    fn info_in(&self, engines: crate::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+    fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         self.0.lock().unwrap().push(engines.roster().engines().map(|owner| owner.id()).collect());
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("archive-check-scope").expect("declared check ID"),
@@ -754,8 +754,10 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
     .await;
     let original = capture.verified_original().unwrap();
     let check = Arc::new(CheckScopeProbe::default());
-    let pipeline = culprit_core::analysis::Pipeline::builtin()
-        .with_check_in(check.clone(), crate::CheckEngines::Admitted(&culprit_portable_roster::builtin_roster()));
+    let pipeline = culprit_core::analysis::Pipeline::builtin().with_check_in(
+        check.clone(),
+        culprit_model::CheckEngines::Admitted(&culprit_portable_roster::builtin_roster()),
+    );
     let catalogs = catalogs::CatalogContext::default();
     let inspect_missing = |reports: &mut Vec<Vec<u8>>, report: &crate::Report| {
         reports.push(serde_json::to_vec(&report.snapshot.server.missing).unwrap());

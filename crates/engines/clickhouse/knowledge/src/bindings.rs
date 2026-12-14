@@ -5,6 +5,15 @@ use ts_rs::{Config, TS};
 #[test]
 fn export_engine_declarations() {
     let Some(directory) = std::env::var_os("CULPRIT_CLICKHOUSE_KNOWLEDGE_EXPORT_DIR") else { return };
+    let mut sources = serde_json::Map::new();
+    for (kind, source) in crate::evidence::OBSERVATION_SOURCES {
+        let kind = serde_json::to_value(kind).unwrap();
+        sources.insert(kind.as_str().unwrap().to_owned(), (*source).into());
+    }
+    let contents = serde_json::to_string_pretty(&sources).unwrap() + "\n";
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(std::path::Path::new(&directory).join("clickhouse-observation-sources.json"), contents).unwrap();
+
     let config = Config::from_env().with_out_dir(directory);
     crate::evidence::ClickHouseActivityMinute::export(&config).unwrap();
     crate::evidence::ClickHouseAsyncInsert::export(&config).unwrap();

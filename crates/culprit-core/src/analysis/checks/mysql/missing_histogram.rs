@@ -124,12 +124,14 @@ fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     let paired = snapshot.checked_pair().unwrap();
     let readings =
-        histogram_queries(paired.base(), snapshot.queries(), crate::CheckEngines::Admitted(&roster).plans()).unwrap();
+        histogram_queries(paired.base(), snapshot.queries(), culprit_model::CheckEngines::Admitted(&roster).plans())
+            .unwrap();
     assert_eq!(readings.len(), 20);
     assert!(!readings.iter().any(|reading| reading.id == "excluded"));
     let all = culprit_portable_roster::builtin_roster();
     let readings =
-        histogram_queries(paired.base(), snapshot.queries(), crate::CheckEngines::Admitted(&all).plans()).unwrap();
+        histogram_queries(paired.base(), snapshot.queries(), culprit_model::CheckEngines::Admitted(&all).plans())
+            .unwrap();
     assert_eq!(readings.len(), 20, "A foreign plan cannot spend a local histogram slot");
     assert_eq!(readings.last().unwrap().id, "last-admitted");
     assert_eq!(readings.last().unwrap().position, 20, "Keep positions in the original workload");

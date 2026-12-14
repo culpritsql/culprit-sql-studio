@@ -84,3 +84,53 @@ pub struct OutboxReplay {
     pub bytes: u64,
     pub directory_synced: bool,
 }
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[ts(rename = "OutboxEntryFields", export_to = "protocol/")]
+pub struct OutboxEntry<Req> {
+    pub capture: CaptureIdentity,
+    pub connection: String,
+    pub request: Req,
+    pub state: OutboxCaptureState,
+    pub source_work: SourceWorkState,
+    #[ts(type = "number")]
+    pub charged_bytes: u64,
+    pub problem: Option<culprit_model::error_detail::OutboxProblem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub quarantine_rule: Option<culprit_model::error::NamedRule>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[ts(rename = "OutboxStatusFields", export_to = "protocol/")]
+pub struct OutboxStatus<Req> {
+    pub outbox_id: String,
+    pub limits: OutboxLimits,
+    pub captures: u32,
+    pub ready: u32,
+    pub quarantine_rules: crate::QuarantineCounts,
+    pub source_debts: u32,
+    /// Unconfirmed native shutdowns, distinct from work currently owned by a running capture.
+    pub unconfirmed_sources: u32,
+    pub unfinished: u32,
+    /// Actual baseline attempts waiting for their canonical collector-only connection record.
+    pub connection_controls_pending: u32,
+    #[ts(type = "number")]
+    pub charged_bytes: u64,
+    pub entries: Vec<OutboxEntry<Req>>,
+    pub next_cursor: Option<String>,
+}
+
+impl<Req> crate::OutboxHealthStatus for OutboxStatus<Req> {
+    fn health_sample(&self) -> crate::OutboxHealthSample<'_> {
+        crate::OutboxHealthSample {
+            charged_bytes: self.charged_bytes,
+            max_bytes: self.limits.max_bytes,
+            captures: self.captures,
+            source_debts: self.source_debts,
+            unconfirmed_sources: self.unconfirmed_sources,
+            unfinished: self.unfinished,
+            quarantine_rules: &self.quarantine_rules,
+        }
+    }
+}

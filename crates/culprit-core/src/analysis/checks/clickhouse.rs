@@ -36,7 +36,7 @@ mod tests {
         let scan = Scan::open(pair.base(), owner, &contributions).unwrap();
         let check = super::bind(&snapshot).unwrap();
         let id = &check.declaration().id;
-        let engines = crate::CheckEngines::Admitted(&roster);
+        let engines = culprit_model::CheckEngines::Admitted(&roster);
         let count = crate::analysis::all().iter().filter(|slot| &slot.info_in(engines).id == id).count();
         assert_eq!(count, 1);
         assert!(check.run(&scan).is_ok());

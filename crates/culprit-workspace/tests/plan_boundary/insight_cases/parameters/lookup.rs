@@ -546,7 +546,7 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
     );
 
     let roster = culprit_portable_roster::builtin_subset(&[ids::MSSQL]).unwrap();
-    let view = culprit_core::engines::PlanView::resolve(&selective_scan, &roster).unwrap();
+    let view = culprit_portable_roster::PlanView::resolve(&selective_scan, &roster).unwrap();
     assert_eq!(
         retained_parameter_mechanism(view),
         Some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes: [4].into() })

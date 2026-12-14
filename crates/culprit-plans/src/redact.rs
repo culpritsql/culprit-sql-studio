@@ -457,6 +457,20 @@ pub fn redact_native_in(raw: &str, policy: PlanPolicy) -> String {
     redact_native_for_profile(raw, policy.plan_profile(), policy.grammar())
 }
 
+/// Redact original native plan text using a policy from the same checked view.
+pub fn plan_in(raw: &str, policy: PlanPolicy) -> culprit_model::plan::DefinitionPayload {
+    redact_native_definition(raw, policy.plan_profile(), policy.grammar())
+}
+
+/// Redact original native plan text using an engine's plan and grammar profiles.
+pub fn plan_for_profile(
+    raw: &str,
+    plan: &PlanProfile,
+    grammar: &GrammarProfile,
+) -> culprit_model::plan::DefinitionPayload {
+    redact_native_definition(raw, plan, grammar)
+}
+
 /// Enforce the owner's native definition contract after redaction. An XML fragment
 /// can be safe to display while still failing admission as a complete plan.
 pub fn redact_native_definition(

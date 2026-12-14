@@ -1,16 +1,9 @@
-use crate::ResolvedConnection;
 use culprit_model::{EngineId, ResolvedEngine, Roster};
-use culprit_protocol::connection::ConnectionSpec;
 
 pub(crate) mod captures;
 
 pub(crate) fn engine(roster: &Roster, id: &EngineId) -> ResolvedEngine {
     roster.require(id).expect("fixture owner must be admitted by its roster")
-}
-
-pub(crate) fn connection<'a>(roster: &Roster, route: &'a ConnectionSpec) -> ResolvedConnection<'a> {
-    let owner = engine(roster, route.engine.as_ref().expect("fixture route must have an owner"));
-    ResolvedConnection::open(route, owner).expect("fixture route must match its admitted owner")
 }
 
 pub(crate) fn snapshot<'a>(roster: &'a Roster, wire: &'a crate::SnapshotDraft) -> crate::ResolvedSnapshot<'a> {
@@ -20,8 +13,8 @@ pub(crate) fn snapshot<'a>(roster: &'a Roster, wire: &'a crate::SnapshotDraft) -
 pub(crate) fn plan<'a>(
     roster: &Roster,
     wire: &'a culprit_portable_roster::BuiltinPlan,
-) -> crate::engines::PlanView<'a> {
-    crate::engines::PlanView::resolve(wire, roster).expect("fixture plan owner must be admitted by its roster")
+) -> culprit_portable_roster::PlanView<'a> {
+    culprit_portable_roster::PlanView::resolve(wire, roster).expect("fixture plan owner must be admitted by its roster")
 }
 
 pub(crate) fn granted_advice(
@@ -57,4 +50,48 @@ pub(crate) fn granted_suggested(
 pub(crate) fn granted_fix(snapshot: &crate::SnapshotDraft, fix: &culprit_model::Fix) -> Option<String> {
     let owner = engine(&culprit_portable_roster::builtin_roster(), &snapshot.server.engine);
     granted_suggested(owner.spec(), fix.sql.as_ref())
+}
+
+pub(crate) fn plan_fixture(engine: culprit_model::EngineId) -> culprit_model::plan::PortablePlan {
+    use culprit_model::Properties;
+    use culprit_model::plan::{NodeKind, PlanKind, PlanNode, PortablePlan};
+
+    PortablePlan {
+        engine,
+        kind: PlanKind::Estimated,
+        statement: None,
+        total_cost: 0.0,
+        root: PlanNode {
+            id: 1,
+            names: Default::default(),
+            op: "Scan".into(),
+            kind: NodeKind::Scan,
+            detail: None,
+            object: None,
+            index: None,
+            seek_predicate: None,
+            predicate: None,
+            est_rows: 0.0,
+            est_executions: 1.0,
+            act_rows: None,
+            act_executions: None,
+            rows_read: None,
+            table_rows: None,
+            subtree_cost: 0.0,
+            self_cost: 0.0,
+            act_time_ms: None,
+            runtime: None,
+            warnings: Vec::new(),
+            props: Properties::new(),
+            facts: Default::default(),
+            children: Vec::new(),
+        },
+        warnings: Vec::new(),
+        index_hints: Vec::new(),
+        props: Properties::new(),
+        facts: Default::default(),
+        raw: None,
+        insights: None,
+        view: None,
+    }
 }

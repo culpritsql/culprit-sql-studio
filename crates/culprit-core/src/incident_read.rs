@@ -16,3 +16,4 @@ pub type IncidentReadReport = culprit_protocol::IncidentReadReport<
     DiagnosticAncestryRole,
     DerivedCatalogProvenance,
 >;
+pub type WarehouseIncidentView = culprit_protocol::WarehouseIncidentView<DerivedIncident>;

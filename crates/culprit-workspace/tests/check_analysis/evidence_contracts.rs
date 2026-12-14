@@ -140,7 +140,7 @@ struct Policy {
     calls: Arc<AtomicUsize>,
 }
 impl Check for Policy {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse(self.id).unwrap(),
             title: "Team policy".into(),

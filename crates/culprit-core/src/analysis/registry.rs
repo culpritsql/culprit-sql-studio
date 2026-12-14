@@ -5,10 +5,10 @@ use culprit_check_kit::Contributions;
 
 use super::{checks::BuiltinCheck, portable::ScanInputs};
 use crate::SnapshotDraft as Snapshot;
-use crate::{Check, CheckEngines, Finding, ResolvedSnapshot};
+use crate::{Check, Finding, ResolvedSnapshot};
 use culprit_model::error::Result;
 use culprit_model::{
-    CheckId, EngineRefusal,
+    CheckEngines, CheckId, EngineRefusal,
     check_evidence::CheckEvidence,
     engine_access::{CheckPlans, EngineAccess},
     finding::CheckInfo,

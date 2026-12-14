@@ -353,7 +353,7 @@ fn candidate(
     let plan = if relation == PageWriterRelation::Unavailable {
         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted }
     } else {
-        let payload = culprit_core::telemetry::plan_in(
+        let payload = culprit_plans::redact::plan_in(
             &native_plan,
             roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().plan_policy(),
         );

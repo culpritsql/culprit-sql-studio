@@ -1,12 +1,13 @@
 //! Administrative signals use the original saved observation. A fresh lookup cannot recover the generation
 //! the person intended when they selected a reusable numeric session ID.
 use crate::{LiveArgs, output::Out};
-use culprit_core::{LiveState, SessionActionRequest};
+use culprit_core::LiveState;
 use culprit_model::{
     SessionAction,
     error::{Error, Result},
     t,
 };
+use culprit_protocol::SessionActionRequest;
 use culprit_protocol::SessionActionTarget;
 use culprit_workspace::Workspace;
 use std::path::Path;

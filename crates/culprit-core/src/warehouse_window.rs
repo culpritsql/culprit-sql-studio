@@ -1,14 +1,15 @@
 //! One archive resource/window action. Native sections, published interpretations and missing history remain distinct.
 use crate::{
     CollectedQueryWindowAnalysis, DerivedChange, DerivedFinding, IncidentAnalysisContext, IncidentReadReport,
-    WarehouseAnalysisLimitations, telemetry::TelemetryCollection,
+    telemetry::TelemetryCollection,
 };
-use culprit_model::reports::memory_participants::MemoryParticipantsReport;
-use culprit_protocol::DiagnosticCaptureRef;
+use culprit_protocol::{
+    DiagnosticCaptureRef, WarehouseAnalysisLimitations, WindowJobsPoint, WindowMemoryGrantPoint, WindowNativeClock,
+    WindowPublishedRules, WindowReplicationPoint, WindowRowPlacement, WindowWaitInterval,
+};
 use serde::Serialize;
 use ts_rs::TS;
 
-use culprit_protocol::{WindowNativeClock, WindowPublishedRules, WindowRowPlacement, WindowWaitInterval};
 pub use presentation::prepare_window_report_for_reader;
 
 pub type WindowOriginal = culprit_protocol::WindowOriginal<TelemetryCollection>;
@@ -88,16 +89,6 @@ pub type WindowActivityPoint = culprit_protocol::WindowActivityPoint<crate::Bloc
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
-pub struct WindowReplicationPoint {
-    pub original: DiagnosticCaptureRef,
-    pub native_clock: WindowNativeClock,
-    pub read_complete: bool,
-    pub report: culprit_protocol::reports::replication_report::ReplicationReport,
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
 pub struct WindowStoragePoint {
     pub original: DiagnosticCaptureRef,
     pub native_clock: WindowNativeClock,
@@ -115,26 +106,6 @@ pub struct WindowMemoryClerkPoint {
     pub report: culprit_mssql::resources::memory_clerks::report::MemoryClerkReport,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum WindowMemoryGrantKind {
-    RequestGrants,
-    SessionMemory,
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct WindowMemoryGrantPoint {
-    pub original: DiagnosticCaptureRef,
-    pub native_clock: WindowNativeClock,
-    pub read_complete: bool,
-    pub kind: WindowMemoryGrantKind,
-    pub report: MemoryParticipantsReport,
-}
-
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
@@ -143,16 +114,6 @@ pub struct WindowSpillPoint {
     pub native_clock: WindowNativeClock,
     pub read_complete: bool,
     pub report: culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReport,
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct WindowJobsPoint {
-    pub original: DiagnosticCaptureRef,
-    pub native_clock: WindowNativeClock,
-    pub read_complete: bool,
-    pub section: culprit_model::JobsSection<culprit_model::JobEntryRow>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, TS)]

@@ -24,7 +24,7 @@ const MB: f64 = 1024.0 * 1024.0;
 #[test]
 fn builtin_check_catalog_keeps_the_full_roster_applicability() {
     let roster = culprit_portable_roster::builtin_roster();
-    let engines = crate::CheckEngines::Admitted(&roster);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
     let catalog = culprit_model::i18n::scope("en", || {
         crate::analysis::all().iter().map(|check| check.info_in(engines)).collect::<Vec<_>>()
     });

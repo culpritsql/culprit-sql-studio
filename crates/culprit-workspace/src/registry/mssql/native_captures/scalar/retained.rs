@@ -109,7 +109,7 @@ impl Original {
         assert!(
             culprit_core::analysis::plan_presentation::insights_in(
                 culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                    culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
+                    culprit_portable_roster::PlanView::resolve(&plan, &roster).unwrap()
                 )
             )
             .unwrap()
@@ -125,7 +125,7 @@ fn lookup_insights(plan: &Plan) -> Vec<culprit_plans::insights::PlanInsight> {
     let roster = culprit_portable_roster::builtin_roster();
     culprit_core::analysis::plan_presentation::insights_in(
         culprit_core::analysis::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
+            culprit_portable_roster::PlanView::resolve(plan, &roster).unwrap(),
         ),
     )
     .unwrap()

@@ -1,5 +1,4 @@
 use super::*;
-use culprit_core::telemetry::DatabaseIdentityExt;
 use culprit_model::{EngineRefusal, Roster, error::Error, t};
 use culprit_model::{identity::NativeIdentity, snapshot_options::SnapshotOptions};
 #[cfg(test)]

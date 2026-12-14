@@ -15,25 +15,13 @@ macro_rules! export_bindings {
 }
 
 pub mod actual;
-pub mod changes;
-pub mod cloud;
 pub mod collector_diagnostics;
 mod collector_outbox;
-pub mod connection;
-pub mod connection_security;
-pub mod deadlock;
 pub mod dialect;
 pub mod engines;
 pub mod finding;
-#[cfg(test)]
-mod io_accounting;
-#[cfg(test)]
-mod label_tests;
-pub mod limits;
 pub mod measurement;
 pub mod model;
-pub mod native_log_analysis;
-pub mod plan;
 #[cfg(test)]
 mod plan_facts;
 pub mod provenance;
@@ -42,31 +30,21 @@ pub mod redact;
 #[doc(hidden)]
 pub mod retained_synthesis;
 pub mod signals;
-#[cfg(test)]
-mod sql;
 pub mod synthesis_report;
 pub mod telemetry;
 pub mod warehouse_projection;
 
 pub use actual::QueryProgress;
-pub use changes::Changes;
-pub use connection_security::ConnectionSecuritySpecExt;
-pub use connection_security::route::describe_connection_security;
-pub use connection_security::{ConnectionSecurity, ConnectionSecurityInfo};
+pub type Changes = culprit_model::changes::Changes<crate::JobExecutionIdentity>;
 pub use dialect::snapshot_table_ddls_for;
-pub use engines::ResolvedConnection;
 pub use engines::{NativeEngineSpec, native_spec};
 pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use finding::{Finding, Report};
 pub use model::{
     IndexNative, IndexStat, LiveState, PlanAttachment, PlanHistory, PlanVariant, QueryCostsNative, QueryNative,
-    QueryStat, ResourceSample, SNAPSHOT_FORMAT, SessionActionRequest, SessionActionRoute, Snapshot,
-    SnapshotAcquisition, SnapshotDeclaration, SnapshotDraft, SnapshotNative, TableNative, TableStat, WaitStat,
-    Workload, WorkloadNative, WorkloadPlanSlot,
+    QueryStat, ResourceSample, SNAPSHOT_FORMAT, Snapshot, SnapshotAcquisition, SnapshotDeclaration, SnapshotDraft,
+    SnapshotNative, TableNative, TableStat, WaitStat, Workload, WorkloadNative, WorkloadPlanSlot,
 };
-pub use native_log_analysis::{ImportedNativeEvents, NativeLogAnalysis};
-pub use native_log_analysis::{NativeLogArtifact, NativeLogFormat};
-pub use plan::PlanSample;
 pub use provenance::ReportEvidence;
 pub use signals::{QueryCosts, TableStorage};
 
@@ -77,13 +55,11 @@ pub mod collected_analysis;
 pub mod collected_resource_analysis;
 mod collected_window;
 mod commit_pipeline;
-pub mod compilation;
 pub mod connection_outcomes;
 pub mod coverage;
 pub mod dashboard;
 pub mod derived_diagnosis;
 mod diagnostic_ancestry;
-pub mod events;
 pub mod evidence;
 pub mod facts;
 pub mod finding_facts;
@@ -102,12 +78,10 @@ mod source_acquisition;
 pub mod verification;
 pub mod waits;
 mod warehouse_artifact;
-mod warehouse_connection;
-mod warehouse_fleet;
 mod warehouse_window;
 
 pub use crate::blocking::{BlockNode, Blocking, BlockingChain, LockWait};
-pub use crate::check::{Check, CheckEngines, Diagnosis};
+pub use crate::check::Check;
 pub use crate::collected_window::{CollectedQueryWindowAnalysis, CollectedWindowComparison, CollectedWindowSection};
 pub use crate::commit_pipeline::{CommitPipelineFact, CommitPipelineReport};
 pub use crate::connection_outcomes::ConnectionOutcomeSnapshot;
@@ -117,17 +91,17 @@ pub use crate::derived_diagnosis::{
     DerivedCaller, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
     DerivedQueryIdentity,
 };
-pub use crate::events::ChangeEvent;
+pub type ChangeEvent = culprit_model::events::ChangeEvent<crate::JobExecutionIdentity>;
 pub use crate::facts::EngineFact;
 pub use crate::finding_facts::FindingFacts;
-pub use crate::incident_read::{IncidentAnalysisContext, IncidentEvidenceRelationship, IncidentReadReport};
+pub use crate::incident_read::{
+    IncidentAnalysisContext, IncidentEvidenceRelationship, IncidentReadReport, WarehouseIncidentView,
+};
 pub use crate::local_capture_analysis::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, LocalSnapshotReport};
 pub use crate::observation::{Observation, ObservationBody};
 pub use crate::provider_observation::{ProviderAcquisitionSummary, ProviderReaderSummary};
 pub use crate::published_resources::{PublishedDatabaseResource, PublishedResources};
-pub use crate::recipe_qualification::{
-    RecipeQualificationAssessment, RecipeQualificationState, RecipeQualificationSummary,
-};
+pub use crate::recipe_qualification::{RecipeQualificationAssessment, RecipeQualificationSummary};
 pub use crate::reports::blocking_report::{BlockingReport, MetadataQueueReport, OutputBlockingReport};
 pub use crate::reports::cached_plan_report::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanReport, CollectedCachedPlanAnalysis,
@@ -169,17 +143,15 @@ pub use crate::source_acquisition::{
 pub use crate::verification::compare_reports;
 pub use crate::waits::{Pressure, WaitSample};
 pub use crate::warehouse_artifact::{WarehouseArtifactRecord, WarehouseArtifactReport, WarehouseDefinitionArtifact};
-pub use crate::warehouse_connection::{
-    SaveWarehouseConnection, WarehouseAnalysisLimitations, WarehouseAwsProfile, WarehouseAzureProfile,
-    WarehouseConnectionInfo, WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint,
-    WarehouseIncidentView, WarehouseRecovery,
-};
 pub use crate::warehouse_window::{
-    WarehouseWindowReport, WindowActivityPoint, WindowJobsPoint, WindowMemoryClerkPoint, WindowMemoryGrantKind,
-    WindowMemoryGrantPoint, WindowOriginal, WindowPublishedAnalysis, WindowPublishedChange, WindowPublishedFinding,
-    WindowReplicationPoint, WindowResourceCapture, WindowSchemaCatalog, WindowSpillPoint, WindowStoragePoint,
-    WindowTelemetry, WindowWorkload, prepare_window_report_for_reader,
+    WarehouseWindowReport, WindowActivityPoint, WindowMemoryClerkPoint, WindowOriginal, WindowPublishedAnalysis,
+    WindowPublishedChange, WindowPublishedFinding, WindowResourceCapture, WindowSchemaCatalog, WindowSpillPoint,
+    WindowStoragePoint, WindowTelemetry, WindowWorkload, prepare_window_report_for_reader,
 };
 
+#[cfg(test)]
+mod plan {
+    pub(crate) use crate::test_support::plan_fixture;
+}
 #[cfg(test)]
 mod test_support;

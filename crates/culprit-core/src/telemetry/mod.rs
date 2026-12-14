@@ -28,10 +28,15 @@ use culprit_protocol::{CollectionReadFields, SourceCompletionFields, TelemetrySt
 #[doc(hidden)]
 pub mod publication;
 
-mod primitives;
+mod primitives {
+    pub(in crate::telemetry) use culprit_model::time::valid_local_time;
+}
 use culprit_model::error_detail::CollectionStop;
-pub(crate) use primitives::valid_key;
-pub use primitives::{ConfiguredConnectionIdentityExt, DatabaseIdentityExt};
+pub(crate) use culprit_model::ids::valid_evidence_key as valid_key;
+#[cfg(test)]
+pub(in crate::telemetry) trait ConfiguredConnectionIdentityExt {}
+#[cfg(test)]
+pub(in crate::telemetry) trait DatabaseIdentityExt {}
 
 mod activity;
 mod activity_census;
@@ -102,7 +107,6 @@ mod native_range;
 pub use native_range::NativeRange;
 mod native_read_context;
 mod observation;
-mod outbox;
 mod parallel_workers;
 mod payloads;
 mod performance_counters;
@@ -151,7 +155,6 @@ mod state;
 mod statement_counters;
 mod storage;
 pub use storage::StorageRead;
-mod subject;
 mod task_space;
 mod tuning;
 mod wait_semantics;
@@ -169,6 +172,8 @@ pub use counter_history::{
 pub use counters::{cpu_profile_header_is_valid, numa_node_header_is_valid};
 use culprit_model::runtime_measurement::{NativeMeasurementKey, WaitMeasurement};
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
+#[cfg(test)]
+pub(crate) use culprit_plans::redact::plan_in;
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::DeadlockEvent;
 use culprit_protocol::QueryHistoryDescription;
@@ -179,8 +184,9 @@ pub use current_request_work::{
     CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, bind_mysql_request_work, bind_postgres_copy,
     mssql_request_work_observation,
 };
-pub(crate) use definitions::plan_for_profile;
-pub use definitions::plan_in;
+pub(crate) fn plan_for_profile(raw: &str, profile: &culprit_model::Profile) -> culprit_model::plan::DefinitionPayload {
+    culprit_plans::redact::plan_for_profile(raw, profile.plan, profile.grammar())
+}
 pub use diagnostic_focus::{
     DiagnosticFocusUpdate, ReferencedObservation, analyze_diagnostic_blocking,
     analyze_diagnostic_compilation_admission, analyze_diagnostic_current_request_work, analyze_diagnostic_memory,
@@ -234,7 +240,8 @@ pub use observation::{
     FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotInput, SnapshotSelectionFocus,
     SourceObservation, SourceObservationEnvelope, TelemetryCollection,
 };
-pub use outbox::{OutboxEntry, OutboxStatus};
+pub type OutboxEntry = culprit_protocol::OutboxEntry<CollectionRequest>;
+pub type OutboxStatus = culprit_protocol::OutboxStatus<CollectionRequest>;
 pub use read_metrics::{
     MssqlQualificationReadWork, MssqlSessionReadWork, NativeSessionReadWork, NativeSessionSummary, ReadPhaseAccounting,
     ReadWorkMetrics, ReadWorkSummary,
@@ -261,7 +268,8 @@ pub use settings::{
 };
 pub use state::{NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription};
 pub use statement_counters::StatementCounterSnapshot;
-pub use subject::{CollectionResource, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS, ResourceDiscoveryRequest};
+pub type CollectionResource = culprit_protocol::CollectionResource<TelemetryCollection>;
+pub(crate) use culprit_protocol::ResourceDiscoveryRequest;
 pub use task_space::{TaskSpaceObservation, TaskSpaceSnapshot};
 pub use tuning::{TuningFact, TuningObservation};
 pub use wait_semantics::{WaitCounterBinding, checked_wait_counters};

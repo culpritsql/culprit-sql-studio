@@ -11,7 +11,7 @@ use culprit_model::{
 struct BigTables;
 
 impl Check for BigTables {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse("acme.big-table").expect("declared check ID"),
             title: "Tables over a million rows".into(),
@@ -63,7 +63,7 @@ impl Check for BigTables {
 struct NeedsQueryStore;
 
 impl Check for NeedsQueryStore {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse("acme.qs-only").expect("declared check ID"),
             title: "Something only Query Store can answer".into(),
@@ -113,7 +113,7 @@ fn plugged_in_checks_run_rank_and_lock_like_built_ins() {
 fn a_plugged_in_check_cannot_replace_a_built_in_id() {
     struct Impostor;
     impl Check for Impostor {
-        fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+        fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
             CheckInfo {
                 id: culprit_model::CheckId::parse("unused-index").expect("declared check ID"),
                 title: "Impostor".into(),
@@ -160,7 +160,7 @@ fn existing_refinement_extensions_keep_their_behavior_and_record_their_boundary(
             _: &Snapshot,
             findings: &mut Vec<Finding>,
             _: culprit_model::engine_access::EngineAccess,
-            _: culprit_core::CheckEngines<'_>,
+            _: culprit_model::CheckEngines<'_>,
         ) -> Vec<culprit_model::refinement::RefinementDecision> {
             self.0.fetch_add(1, Ordering::SeqCst);
             for finding in findings {
@@ -202,7 +202,7 @@ fn existing_refinement_extensions_keep_their_behavior_and_record_their_boundary(
 fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explicit_opt_in() {
     struct ObservationalQueryPolicy;
     impl Check for ObservationalQueryPolicy {
-        fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+        fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
             CheckInfo {
                 id: culprit_model::CheckId::parse("acme.query-tag-audit").expect("declared check ID"),
                 title: "Queries missing caller tags".into(),

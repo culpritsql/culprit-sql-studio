@@ -125,7 +125,7 @@ impl CollectionTarget {
             return false;
         }
         match (self, other) {
-            (Self::Database(left), Self::Database(right)) => DatabaseScope::of(left) == DatabaseScope::of(right),
+            (Self::Database(left), Self::Database(right)) => left.same_telemetry_resource(right),
             (Self::Shared(left), Self::Shared(right)) => left == right,
             (Self::ConfiguredConnection(left), Self::ConfiguredConnection(right)) => {
                 left.engine == right.engine && left.id == right.id
@@ -161,7 +161,7 @@ impl CollectionTarget {
 
 /// Stable database resource key over the original native identity or the configured endpoint.
 pub fn database_resource_id(database: &DatabaseIdentity) -> Result<String> {
-    scoped_id("database-resource-v1", database, "", &())
+    database.telemetry_id()
 }
 
 impl From<DatabaseIdentity> for CollectionTarget {
@@ -457,34 +457,61 @@ pub(crate) fn same_time(first: &str, second: &str) -> bool {
     matches!((parse_utc_instant(first), parse_utc_instant(second)), (Ok(first), Ok(second)) if first == second)
 }
 
-/// The same borrowed identity owns comparisons and the persisted database key. A server rename may
-/// preserve an incarnation. A file always requires its own endpoint, even if an incarnation was supplied.
-#[derive(Serialize, PartialEq, Eq)]
-#[serde(untagged)]
-enum DatabaseScope<'a> {
-    Native { engine: &'a EngineId, incarnation: &'a str },
-    Endpoint(&'a DatabaseIdentity),
+pub fn scoped_id(domain: &str, database: &DatabaseIdentity, source: &str, identity: &impl Serialize) -> Result<String> {
+    database.scoped_id(domain, source, identity)
 }
 
-impl<'a> DatabaseScope<'a> {
-    fn of(database: &'a DatabaseIdentity) -> Self {
-        match database.incarnation.as_deref() {
-            Some(incarnation)
-                if !incarnation.is_empty()
-                    && !matches!(database.location, culprit_model::DatabaseLocation::File { .. }) =>
-            {
-                Self::Native { engine: &database.engine, incarnation }
-            }
-            _ => Self::Endpoint(database),
-        }
+pub const MAX_RESOURCE_COLLECTIONS: usize = 32;
+pub const MAX_DISCOVERED_RESOURCES: usize = 128;
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+#[ts(export)]
+pub struct ResourceDiscoveryRequest {
+    pub kind: SharedResourceKind,
+    pub budget: crate::CollectionBudget,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug)]
+#[ts(rename = "CollectionResourceFields", export_to = "protocol/")]
+pub struct CollectionResource<C> {
+    pub identity: SharedResourceIdentity,
+    /// The adapter advertises native routes, independently of the connection used for future captures.
+    pub collections: Vec<C>,
+    pub observed_at: String,
+}
+
+impl<C: PartialEq> CollectionResource<C> {
+    pub fn is_valid(&self) -> bool {
+        self.identity.is_valid()
+            && culprit_model::time::canonical_time(&self.observed_at).is_ok()
+            && !self.collections.is_empty()
+            && self.collections.len() <= MAX_RESOURCE_COLLECTIONS
+            && self
+                .collections
+                .iter()
+                .enumerate()
+                .all(|(index, collection)| !self.collections[..index].contains(collection))
     }
 }
 
-pub fn scoped_id(domain: &str, database: &DatabaseIdentity, source: &str, identity: &impl Serialize) -> Result<String> {
-    let database = DatabaseScope::of(database);
-    culprit_model::Digest::json(&(domain, database, source, identity))
-        .map(culprit_model::Digest::into_string)
-        .map_err(|_| Error::internal(t!("collection.invalid_source")))
+impl ResourceDiscoveryRequest {
+    pub fn validate_result<C: PartialEq + Serialize>(&self, resources: &[CollectionResource<C>]) -> Result<()> {
+        self.budget.validate()?;
+        let mut seen = std::collections::BTreeSet::new();
+        if resources.len() > MAX_DISCOVERED_RESOURCES
+            || resources.len() > self.budget.page_rows as usize
+            || resources.iter().any(|resource| {
+                !resource.is_valid()
+                    || resource.identity.kind != self.kind
+                    || !resource.identity.telemetry_id().is_ok_and(|id| seen.insert(id))
+            })
+            || !serde_json::to_vec(resources).is_ok_and(|bytes| bytes.len() <= self.budget.page_bytes as usize)
+        {
+            return Err(culprit_model::locate_error!(crate::CollectionStop::InvalidPage.error()));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

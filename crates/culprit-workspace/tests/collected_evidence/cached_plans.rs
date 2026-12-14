@@ -53,7 +53,7 @@ fn payload(raw: &str) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(raw.as_bytes())),
-        payload: culprit_core::telemetry::plan_in(raw, mssql_payload_owner.plan_policy()),
+        payload: culprit_plans::redact::plan_in(raw, mssql_payload_owner.plan_policy()),
     }
 }
 
@@ -148,7 +148,7 @@ async fn explicit_hydration_restores_large_native_plans_and_original_tvp_context
             let direct_insights = {
                 let plan: &culprit_portable_roster::BuiltinPlan = &direct;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
-                let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+                let view = culprit_portable_roster::PlanView::resolve(plan, &roster).unwrap();
                 culprit_core::analysis::plan_presentation::insights_in(
                     culprit_core::analysis::plan_presentation::PlanInput::from_view(view),
                 )
@@ -624,7 +624,7 @@ async fn authenticated_yugabyte_node_cache_uses_the_native_parser_and_keeps_inde
     native.definition.id = native.definition.identity.definition_id(&source).unwrap();
     native.definition.query_definition_id = None;
     native.definition.native_properties = [("cache".into(), native_source.into())].into();
-    native.definition.plan = culprit_core::telemetry::plan_in(
+    native.definition.plan = culprit_plans::redact::plan_in(
         include_str!("../../../engines/yugabyte/provider/tests/data/qpm.json"),
         yugabyte_payload_owner.plan_policy(),
     );
@@ -1072,7 +1072,7 @@ async fn missing_current_metadata_withholds_optimizer_requested_index_sql_withou
         {
             let plan: &culprit_portable_roster::BuiltinPlan = &direct;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
-            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            let view = culprit_portable_roster::PlanView::resolve(plan, &roster).unwrap();
             culprit_core::analysis::plan_presentation::insights_in(
                 culprit_core::analysis::plan_presentation::PlanInput::from_view(view),
             )

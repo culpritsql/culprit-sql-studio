@@ -4,7 +4,7 @@ use crate::{Finding, IndexStat, SnapshotDraft as Snapshot};
 use culprit_check_kit::{self as kit, Scan};
 use culprit_model::engine_access::EngineAccess;
 #[cfg(test)]
-use {crate::CheckEngines, culprit_model::engine_access::CheckPlans};
+use culprit_model::engine_access::{CheckEngines, CheckPlans};
 
 use culprit_checks::indexes::AdmittedCatalog;
 use culprit_checks::indexes::catalog::{SearchIndex, Usage};

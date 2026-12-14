@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use culprit_core::engines::PlanView;
 use culprit_core::{BlockNode, Changes, Finding, LiveState, QueryStat, Report, Workload};
 use culprit_model::events::qualified_subject;
 use culprit_model::{
@@ -19,6 +18,7 @@ use culprit_model::{
     plan::PlanNode,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::PlanView;
 use culprit_protocol::Session;
 #[cfg(test)]
 use culprit_workspace::AgentAccess;
@@ -451,7 +451,7 @@ pub fn prepared_plan(plan: &culprit_workspace::PreparedPlan, policy: SqlDisclosu
 fn plan_with_insights(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, policy: SqlDisclosure) -> Value {
     let plan = view.wire();
     let mut value = plan_value(view, found, policy);
-    if let Some(summary) = culprit_core::actual::actual_summary_in(view) {
+    if let Some(summary) = culprit_model::actual::actual_summary_in(view) {
         value["actual"] = json!({
             "elapsed_ms": summary.elapsed_ms.map(|v| round(v, 1)),
             "cpu_ms": summary.cpu_ms.map(|v| round(v, 1)),

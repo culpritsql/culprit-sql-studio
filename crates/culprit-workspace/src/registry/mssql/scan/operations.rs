@@ -3,7 +3,6 @@ use super::harness::{binding, compose, denied, route_probe, scan_options};
 use crate::{ProviderReads, TelemetryProvider, TelemetryRequest};
 use culprit_core::{
     ObservationBody, SnapshotDraft as Snapshot,
-    check::CheckEngines,
     facts::{EngineFact, MssqlFact},
     telemetry::{
         CollectionRead, CollectionRequest, CollectionSelection, SnapshotDataset, SourceCompletion, StorageRead,
@@ -11,7 +10,7 @@ use culprit_core::{
     },
 };
 use culprit_model::{
-    SectionStatus, coverage::SourceState, engine_access::EngineAccess, error_detail::CollectionStop,
+    CheckEngines, SectionStatus, coverage::SourceState, engine_access::EngineAccess, error_detail::CollectionStop,
     time::SourceContinuity,
 };
 use culprit_mssql::row::{NativeRow, Val};

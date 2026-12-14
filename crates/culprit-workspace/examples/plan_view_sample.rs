@@ -16,7 +16,7 @@ fn main() {
             let plan: culprit_portable_roster::BuiltinPlan = serde_json::from_value(value.clone()).unwrap();
             value["view"] = serde_json::to_value(
                 culprit_core::analysis::plan_presentation::plan_view_resolved(
-                    culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+                    culprit_portable_roster::PlanView::resolve(&plan, &roster).unwrap(),
                 )
                 .unwrap(),
             )

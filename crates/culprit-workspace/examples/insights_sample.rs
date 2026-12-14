@@ -20,7 +20,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
         let mut queries = BTreeMap::new();
         for query in report.snapshot.workload.iter().flat_map(|workload| &workload.queries) {
             if let Some(plan) = &query.plan {
-                let view = culprit_core::engines::PlanView::resolve(plan, &roster)
+                let view = culprit_portable_roster::PlanView::resolve(plan, &roster)
                     .map_err(culprit_model::error::Error::from)?;
                 let set = culprit_core::analysis::query_plan_insights_in(
                     &report.snapshot,

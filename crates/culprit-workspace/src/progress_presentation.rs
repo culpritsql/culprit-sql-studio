@@ -1,11 +1,12 @@
 //! Native progress is validated and worded after the provider's read owner finishes.
-use culprit_core::{QueryProgress, engines::PlanView, telemetry::ActivityFrameEvidence};
+use culprit_core::{QueryProgress, telemetry::ActivityFrameEvidence};
 use culprit_model::{
     EngineRefusal, OwnerVisitor, OwnerWalkError, Profile, ResolvedEngine, Roster,
     engine_access::EngineAccess,
     error::{Error, Result},
     t,
 };
+use culprit_portable_roster::PlanView;
 use culprit_protocol::Session;
 use std::collections::BTreeMap;
 

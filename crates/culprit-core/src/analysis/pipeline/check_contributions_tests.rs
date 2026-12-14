@@ -220,7 +220,7 @@ fn live_regression_words_the_bound_tuning_flag() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let mut pipeline = Pipeline::builtin();
-    let engines = crate::CheckEngines::Admitted(&roster);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
     pipeline.checks.retain(|check| check.info_in(engines).id == "regression");
     let render_fix = |enabled| {
         let contributions = Contributions {

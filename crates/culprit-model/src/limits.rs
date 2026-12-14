@@ -171,4 +171,34 @@ mod tests {
         assert!(!byte_budget.retain(MAX_RESULT_BYTES + 1));
         assert_eq!(byte_budget.notice().as_deref(), Some("results limited to 8 MiB"));
     }
+
+    #[test]
+    fn native_work_observes_caller_drop_and_expired_deadlines() {
+        let guard = OperationGuard::new(QUERY_TIMEOUT).unwrap();
+        let handle = guard.handle();
+        assert!(!handle.stopped());
+        drop(guard);
+        assert_eq!(handle.check().unwrap_err().code, ErrorCode::Timeout);
+        assert!(OperationGuard::new(Duration::ZERO).unwrap().handle().stopped());
+        assert!(OperationGuard::new(Duration::MAX).is_err());
+    }
+
+    #[test]
+    fn result_limits_keep_a_prefix_without_overflow_or_resuming_after_rejection() {
+        let mut budget = ResultBudget::new(usize::MAX);
+        assert!(budget.retain(MAX_RESULT_BYTES));
+        assert!(!budget.retain(1));
+        assert!(!budget.retain(0));
+        assert!(budget.notice().unwrap().contains("8 MiB"));
+        let mut budget = ResultBudget::new(usize::MAX);
+        for _ in 0..MAX_RESULT_ROWS {
+            assert!(budget.retain(0));
+        }
+        assert!(!budget.retain(0));
+        let mut budget = ResultBudget::new(0);
+        assert!(!budget.retain(0));
+        assert_eq!(row_bytes(usize::MAX, usize::MAX), usize::MAX);
+        assert_eq!(text_bytes("hello 🦀".as_bytes()), "hello 🦀".len());
+        assert_eq!(text_bytes(&[0xff, 0xff]), 6);
+    }
 }

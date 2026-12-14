@@ -8,6 +8,7 @@ use culprit_protocol::Session;
 mod activity;
 mod metadata_queue;
 mod native_lock;
+#[cfg(test)]
 mod native_output;
 mod output_retention;
 pub use activity::analyze_activity_in;

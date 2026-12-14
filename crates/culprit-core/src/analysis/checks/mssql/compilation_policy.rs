@@ -22,7 +22,7 @@ pub(crate) fn bind<'a>(
         crate::facts::mssql::query_compilation(snapshot),
         &snapshot.database_identity(),
         scan,
-        crate::CheckEngines::Admitted(source.roster()).plans(),
+        culprit_model::CheckEngines::Admitted(source.roster()).plans(),
     )
 }
 

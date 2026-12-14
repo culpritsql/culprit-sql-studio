@@ -53,7 +53,7 @@ impl PspAcceptanceHost for Host {
         coverage.append_to(&mut snapshot);
 
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-        let engines = culprit_core::check::CheckEngines::Admitted(&roster);
+        let engines = culprit_model::CheckEngines::Admitted(&roster);
         let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let check = culprit_core::analysis::all()
             .into_iter()
@@ -157,7 +157,7 @@ impl RetainedVariants {
                         let plan = explain(original.source(), &row.record, &selected.variant);
                         assert_eq!(plan.facts().parameter_context.as_ref(), Some(&selected.parameters));
                         let input = culprit_core::analysis::plan_presentation::PlanInput::from_view(
-                            culprit_core::engines::PlanView::resolve(&plan, &roster)?,
+                            culprit_portable_roster::PlanView::resolve(&plan, &roster)?,
                         );
                         let insights = culprit_core::analysis::plan_presentation::insights_in(input)?;
                         assert!(insights.items.iter().filter(|item| item.rule.as_str() == "parameter-context").all(

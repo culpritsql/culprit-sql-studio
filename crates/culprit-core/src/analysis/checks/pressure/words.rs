@@ -124,7 +124,8 @@ fn every_pressure_check_describes_itself() {
         .map(|c| {
             let info = {
                 let roster = culprit_portable_roster::builtin_roster();
-                crate::analysis::registry::RegisteredCheck::builtin(*c).info_in(crate::CheckEngines::Admitted(&roster))
+                crate::analysis::registry::RegisteredCheck::builtin(*c)
+                    .info_in(culprit_model::CheckEngines::Admitted(&roster))
             };
             format!("{}: {}: {}", info.id, info.title, info.description)
         })

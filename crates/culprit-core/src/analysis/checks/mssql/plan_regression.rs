@@ -236,7 +236,7 @@ mod tests {
         });
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let engine = roster.require(&snapshot.server.engine).unwrap();
-        let engines = crate::CheckEngines::Admitted(&roster);
+        let engines = culprit_model::CheckEngines::Admitted(&roster);
         let kit_ids = crate::analysis::checks::builtins().map(|slot| slot.info_in(engines).id).collect::<Vec<_>>();
         for id in ["plan-regression", "tuning-advice"] {
             assert_eq!(kit_ids.iter().filter(|registered| registered.as_str() == id).count(), 1);

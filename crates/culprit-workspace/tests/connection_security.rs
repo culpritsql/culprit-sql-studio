@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use culprit_core::{ConnectionSecurity, LiveState, SnapshotDraft as Snapshot};
+use culprit_core::{LiveState, SnapshotDraft as Snapshot};
 use culprit_model::Secret;
 use culprit_model::{
     AuthKind, EngineId, Environment, ServerInfo,
@@ -9,6 +9,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
+use culprit_protocol::ConnectionSecurity;
 use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_workspace::{
     ConnectionSettings, NewConnection, Provider, ProviderReads, Workspace,

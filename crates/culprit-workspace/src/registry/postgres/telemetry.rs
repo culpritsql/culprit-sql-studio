@@ -28,7 +28,7 @@ pub(super) fn invalid() -> Error {
 }
 pub(crate) async fn resources(
     provider: &PostgresProvider,
-    request: &ResourceDiscoveryRequest,
+    request: &culprit_protocol::ResourceDiscoveryRequest,
 ) -> Result<Vec<CollectionResource>> {
     request.budget.validate()?;
     if request.kind != SharedResourceKind::Instance {

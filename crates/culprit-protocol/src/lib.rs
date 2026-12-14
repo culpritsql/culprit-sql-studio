@@ -66,7 +66,8 @@ mod fleet_lifecycle;
 mod incident_read;
 mod interactive_session;
 pub use interactive_session::{
-    Session, SessionActionOutcome, SessionActionTarget, SessionResourceUsage, SessionStatementContext,
+    Session, SessionActionOutcome, SessionActionRequest, SessionActionRoute, SessionActionTarget, SessionResourceUsage,
+    SessionStatementContext,
 };
 mod native_read_sql;
 mod observation;
@@ -129,6 +130,7 @@ pub mod synthesis_catalog;
 mod synthesis_contract;
 pub mod synthesis_output_budget;
 mod warehouse_artifact;
+mod warehouse_connection;
 mod warehouse_fleet;
 mod warehouse_projection;
 mod warehouse_window;
@@ -160,6 +162,10 @@ pub use capture_files::{CaptureArtifact, CaptureFileAdmission, CaptureFileDomain
 pub use collected_window::{
     CollectedComparisonGap, CollectedWindowGap, CollectedWindowInput, CollectedWindowSupersession,
 };
+pub use connection::{
+    ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecuritySpecExt, ResolvedConnection,
+    describe_connection_security,
+};
 pub use counter_history::{CounterEndpoint, MAX_COUNTER_HISTORY_SPAN};
 pub use credentials::{
     AccessKeyCredential, AccessKeyProvider, BearerTokenProvider, CredentialResolver, DatabaseCredential,
@@ -181,6 +187,7 @@ pub use page_prerequisite::{PageInvestigation, PagePrerequisite};
 pub use published_resources::*;
 pub use range_domain::{RangeDomain, StreamAdvance};
 pub use read_fingerprint::declared_read_fingerprint;
+pub use recipes::{RecipeQualificationAssessment, RecipeQualificationState, RecipeQualificationSummary};
 pub use request::{
     CollectionRequest, CollectionRequestFields, Dataset, MAX_HISTORY_WINDOW_SECONDS, RequestBinding, Selection,
     SelectionFields, history_bounds,
@@ -191,8 +198,9 @@ pub use subject::MAX_FOCUSED_LOCK_SNAPSHOT_ROWS;
 pub use subject::MAX_NATIVE_RELATION_LOCK_MODES;
 pub use subject::{CAPTURE_SCOPE_DOMAIN, READABLE_SECONDARY_RECOVERY_SOURCE, RetainedPointFamily};
 pub use subject::{
-    CollectionSubject, CollectionTarget, NativeReadContext, ObservationReadContext, SourcePartition,
-    database_resource_id, scoped_id,
+    CollectionResource, CollectionSubject, CollectionTarget, MAX_DISCOVERED_RESOURCES, MAX_RESOURCE_COLLECTIONS,
+    NativeReadContext, ObservationReadContext, ResourceDiscoveryRequest, SourcePartition, database_resource_id,
+    scoped_id,
 };
 pub use subject::{MAX_BLOCKING_LOOKUPS, MAX_BLOCKING_PARTICIPANTS, MAX_FOCUSED_REQUEST_OBSERVATIONS};
 pub use synthesis_catalog::{CatalogCandidate, CatalogHeads, ProjectedCatalog, ProjectedCatalogRow};
@@ -202,6 +210,7 @@ pub use synthesis_contract::{
     SynthesisProjection, assemble_report,
 };
 pub use warehouse_artifact::*;
+pub use warehouse_connection::*;
 pub use warehouse_fleet::*;
 pub use warehouse_projection::*;
 pub use warehouse_window::*;

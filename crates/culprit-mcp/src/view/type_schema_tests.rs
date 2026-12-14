@@ -1,6 +1,7 @@
 use super::{plan_in, test_policy};
-use culprit_core::{Report, engines::PlanView};
+use culprit_core::Report;
 use culprit_mssql_portable::plan::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
+use culprit_portable_roster::PlanView;
 use culprit_portable_roster::{BuiltinPlan as Plan, BuiltinPlanExt};
 use culprit_workspace::{AgentAccess, presentation::plan_schema::type_schema};
 use serde_json::{Value, json};
@@ -56,7 +57,7 @@ fn native_type_units_and_current_clock_survive_the_compact_plan_projection() {
     let mut plan = plan();
     plan.set_current_type_schema(Some(Box::new(schema()))).unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
+    let view = culprit_portable_roster::PlanView::resolve(&plan, &roster).unwrap();
     let output =
         plan_in(view, test_policy(roster.require(&view.id()).unwrap(), culprit_workspace::AgentAccess::Query)).unwrap();
     for (owner, access) in [

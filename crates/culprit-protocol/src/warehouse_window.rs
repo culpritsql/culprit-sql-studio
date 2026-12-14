@@ -280,3 +280,39 @@ impl WindowRowPlacement {
         }
     }
 }
+
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WindowReplicationPoint {
+    pub original: DiagnosticCaptureRef,
+    pub native_clock: WindowNativeClock,
+    pub read_complete: bool,
+    pub report: crate::reports::replication_report::ReplicationReport,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum WindowMemoryGrantKind {
+    RequestGrants,
+    SessionMemory,
+}
+
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WindowMemoryGrantPoint {
+    pub original: DiagnosticCaptureRef,
+    pub native_clock: WindowNativeClock,
+    pub read_complete: bool,
+    pub kind: WindowMemoryGrantKind,
+    pub report: culprit_model::reports::memory_participants::MemoryParticipantsReport,
+}
+
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WindowJobsPoint {
+    pub original: DiagnosticCaptureRef,
+    pub native_clock: WindowNativeClock,
+    pub read_complete: bool,
+    pub section: culprit_model::JobsSection<culprit_model::JobEntryRow>,
+}

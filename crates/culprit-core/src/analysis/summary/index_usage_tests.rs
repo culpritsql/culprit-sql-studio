@@ -13,7 +13,7 @@ fn access(schema: &str, table: &str, index: &str) -> SnapshotDraft {
     row.table = table.into();
     row.name = index.into();
 
-    let mut plan = crate::plan::plan_fixture(snapshot.server.engine.clone());
+    let mut plan = crate::test_support::plan_fixture(snapshot.server.engine.clone());
     plan.root.object = Some(format!("{schema}.{table}"));
     plan.root.index = Some(index.into());
     plan.root.names.relation = Some(PlanRelationName {

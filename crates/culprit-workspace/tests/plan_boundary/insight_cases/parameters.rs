@@ -165,7 +165,7 @@ fn duplicate_names_cannot_gain_comparison_authority_from_an_in_memory_or_saved_p
     context.issues.push(PlanParameterIssue::DuplicateName);
     let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(
-        culprit_core::engines::PlanView::resolve(&plan, &roster).err(),
+        culprit_portable_roster::PlanView::resolve(&plan, &roster).err(),
         Some(culprit_model::EngineRefusal::InvalidSource),
         "duplicate names with comparison claims are refused before advice"
     );
@@ -230,7 +230,7 @@ fn redaction_that_withholds_an_invalid_parameter_name_also_withholds_its_compari
         Some("@invalid N'private-name-canary'".into());
     let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(
-        culprit_core::engines::PlanView::resolve(&plan, &roster).err(),
+        culprit_portable_roster::PlanView::resolve(&plan, &roster).err(),
         Some(culprit_model::EngineRefusal::InvalidSource),
     );
     let mut redacted = plan.clone();

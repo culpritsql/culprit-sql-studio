@@ -10,7 +10,7 @@ use crate::collector::outbox::{
     problem, qualification_types::QualificationBinding as Binding,
 };
 use culprit_admission::SourceGate;
-use culprit_core::{RecipeQualificationState, RecipeQualificationSummary, telemetry::*};
+use culprit_core::{RecipeQualificationSummary, telemetry::*};
 use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::{
@@ -19,6 +19,7 @@ use culprit_model::{
 };
 use culprit_protocol::CollectionStatus;
 use culprit_protocol::RecipeQualificationGap;
+use culprit_protocol::RecipeQualificationState;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 

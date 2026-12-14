@@ -25,8 +25,8 @@ impl SavedRoute {
         }
     }
 
-    pub(crate) fn action_route(&self) -> culprit_core::SessionActionRoute {
-        culprit_core::SessionActionRoute { connection: self.name.clone(), revision: self.revision.clone() }
+    pub(crate) fn action_route(&self) -> culprit_protocol::SessionActionRoute {
+        culprit_protocol::SessionActionRoute { connection: self.name.clone(), revision: self.revision.clone() }
     }
 
     /// The exact saved route that must have authorized an attached original.

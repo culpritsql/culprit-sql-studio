@@ -123,14 +123,10 @@ mod telemetry_measurement {
 
     #[cfg(test)]
     mod tests {
-        use super::{
-            Comparison, ComparisonReason, DatabaseIdentity, DatabaseLocation, MeasurementContext, MeasurementScope,
-            Snapshot,
-        };
+        use super::{ComparisonReason, DatabaseIdentity, MeasurementContext, MeasurementScope, Snapshot};
         use culprit_model::{
             WorkloadKind,
-            changes::Period,
-            time::{CounterTransition, MeasurementPeriod, MeasurementSource, ResetMarker},
+            time::{CounterTransition, MeasurementPeriod, ResetMarker},
         };
         #[test]
         fn distributed_counter_sets_survive_identity_binding_and_compare_each_native_epoch() {
@@ -188,174 +184,6 @@ mod telemetry_measurement {
         fn database(host: &str) -> DatabaseIdentity {
             DatabaseIdentity::server(culprit_portable_roster::engine_ids::POSTGRES, "shop", host, 5432, None)
         }
-        fn context(at: &str, reset: ResetMarker) -> MeasurementContext {
-            MeasurementContext {
-                database: database("db.example"),
-                source: MeasurementSource::Workload(WorkloadKind::StatementStats),
-                population: None,
-                scope: MeasurementScope::Database,
-                period: MeasurementPeriod::Cumulative { observed_at: at.into(), hours: Some(24.0) },
-                reset,
-            }
-        }
-        #[test]
-        fn execution_populations_cannot_verify_or_subtract_each_other() {
-            let mut first = context("2026-11-01T12:00:00Z", ResetMarker::At("2026-10-30T00:00:00Z".into()));
-            first.population = Some(culprit_model::identity::NativeIdentity::new("17"));
-            let mut later = first.clone();
-            later.period =
-                MeasurementPeriod::Cumulative { observed_at: "2026-11-01T13:00:00Z".into(), hours: Some(25.0) };
-            assert_eq!(first.counter_transition(&later), CounterTransition::Continued);
-            assert!(first.report_comparison(&later).allows_comparison());
-            for population in [
-                None,
-                Some(culprit_model::identity::NativeIdentity::new("18")),
-                Some(culprit_model::identity::NativeIdentity::new("")),
-            ] {
-                later.population = population;
-                assert_eq!(first.series_comparison(&later), Comparison::Incompatible(ComparisonReason::DifferentScope));
-                assert!(!first.report_comparison(&later).allows_comparison());
-                assert_eq!(
-                    first.counter_transition(&later),
-                    CounterTransition::Incompatible(ComparisonReason::DifferentScope)
-                );
-            }
-        }
-        #[test]
-        fn identity_includes_endpoint_port_file_and_incarnation() {
-            let a = database("DB.EXAMPLE.");
-            assert_eq!(a.comparison(&database("db.example")), Comparison::Compatible);
-            assert_eq!(
-                a.comparison(&database("other.example")),
-                Comparison::Incompatible(ComparisonReason::DifferentEndpoint)
-            );
-            let mut b = database("db.example");
-            if let DatabaseLocation::Server { port, .. } = &mut b.location {
-                *port = 55432;
-            }
-            assert!(!a.comparison(&b).allows_comparison());
-            let mut b = a.clone();
-            b.database = "Shop".into();
-            assert!(!a.comparison(&b).allows_comparison(), "observed database identifiers retain their case");
-            let mut a = a;
-            a.incarnation = Some("first".into());
-            let mut b = a.clone();
-            b.incarnation = Some("replacement".into());
-            assert!(!a.comparison(&b).allows_comparison());
-            let a = DatabaseIdentity::file(
-                culprit_portable_roster::engine_ids::SQLITE,
-                "shop",
-                "/apps/one/shop.sqlite".into(),
-            );
-            let b = DatabaseIdentity::file(
-                culprit_portable_roster::engine_ids::SQLITE,
-                "shop",
-                "/apps/two/shop.sqlite".into(),
-            );
-            assert!(!a.comparison(&b).allows_comparison());
-        }
-        #[test]
-        fn socket_paths_are_not_normalized_as_dns_names() {
-            let a = DatabaseIdentity::server(
-                culprit_portable_roster::engine_ids::POSTGRES,
-                "shop",
-                "/tmp/Socket",
-                5432,
-                None,
-            );
-            let b = DatabaseIdentity::server(
-                culprit_portable_roster::engine_ids::POSTGRES,
-                "shop",
-                "/tmp/socket",
-                5432,
-                None,
-            );
-            assert!(!a.comparison(&b).allows_comparison());
-        }
-        #[test]
-        fn an_unknown_location_compares_with_nothing_whatever_the_names() {
-            let mut a = database("db.example");
-            a.location = DatabaseLocation::Unknown;
-            assert_eq!(a.comparison(&a.clone()), Comparison::Incompatible(ComparisonReason::UnknownIdentity));
-            assert_eq!(
-                a.comparison(&database("db.example")),
-                Comparison::Incompatible(ComparisonReason::UnknownIdentity)
-            );
-            let mut invalid = database("");
-            invalid.database.clear();
-            assert!(!invalid.comparison(&invalid).allows_comparison());
-        }
-        #[test]
-        fn counter_comparison_requires_matching_source_scope_and_clock_order() {
-            let a = context("2026-10-10T00:00:00Z", ResetMarker::Unknown);
-            let b = context("2026-10-11T00:00:00Z", ResetMarker::Unknown);
-            assert_eq!(a.counter_transition(&b), CounterTransition::Unmarked);
-            assert!(matches!(b.counter_transition(&a), CounterTransition::Incompatible(ComparisonReason::InvalidTime)));
-            let mut wrong = b.clone();
-            wrong.scope = MeasurementScope::Server;
-            assert!(matches!(
-                a.counter_transition(&wrong),
-                CounterTransition::Incompatible(ComparisonReason::DifferentScope)
-            ));
-            wrong = b.clone();
-            wrong.source = MeasurementSource::Workload(WorkloadKind::PlanCache);
-            assert!(matches!(
-                a.counter_transition(&wrong),
-                CounterTransition::Incompatible(ComparisonReason::DifferentSource)
-            ));
-            wrong = b.clone();
-            wrong.database = database("elsewhere.example");
-            assert!(matches!(
-                a.counter_transition(&wrong),
-                CounterTransition::Incompatible(ComparisonReason::DifferentEndpoint)
-            ));
-        }
-        #[test]
-        fn reset_marker_equivalent_timezones_and_confirmed_resets_have_distinct_results() {
-            let a = context("2026-10-10T00:00:00Z", ResetMarker::At("2026-10-01T00:00:00Z".into()));
-            let mut b = context("2026-10-11T00:00:00Z", ResetMarker::At("2026-10-01T03:00:00+03:00".into()));
-            assert_eq!(a.counter_transition(&b), CounterTransition::Continued);
-            b.reset = ResetMarker::At("2026-10-10T12:00:00Z".into());
-            assert_eq!(a.counter_transition(&b), CounterTransition::Reset);
-            assert_eq!(a.report_comparison(&b), Comparison::Incompatible(ComparisonReason::Reset));
-            b.reset = ResetMarker::At("2026-10-09T12:00:00Z".into());
-            assert!(matches!(a.counter_transition(&b), CounterTransition::Incompatible(ComparisonReason::InvalidTime)));
-            b.reset = ResetMarker::At("bad timestamp".into());
-            assert!(matches!(a.counter_transition(&b), CounterTransition::Incompatible(ComparisonReason::InvalidTime)));
-        }
-        #[test]
-        fn interval_measurements_are_never_subtracted_as_running_totals() {
-            let a = context("2026-10-10T00:00:00Z", ResetMarker::Unknown);
-            let mut b = context("2026-10-11T00:00:00Z", ResetMarker::Unknown);
-            b.period = MeasurementPeriod::ObservedScans {
-                span: Period { start: "2026-10-10T00:00:00Z".into(), end: "2026-10-11T00:00:00Z".into() },
-            };
-            assert_eq!(b.period.hours(), Some(24.0));
-            assert!(matches!(
-                a.counter_transition(&b),
-                CounterTransition::Incompatible(ComparisonReason::DifferentPeriod)
-            ));
-        }
-        #[test]
-        fn selected_window_mismatches_cannot_verify_a_fix() {
-            let mut a = context("2026-10-10T00:00:00Z", ResetMarker::Unknown);
-            a.period = MeasurementPeriod::Window {
-                span: Some(Period { start: "2026-10-09T00:00:00Z".into(), end: "2026-10-10T00:00:00Z".into() }),
-                hours: Some(24.0),
-                requested_minutes: Some(1440),
-            };
-            let mut b = a.clone();
-            assert_eq!(a.report_comparison(&b), Comparison::Compatible);
-            if let MeasurementPeriod::Window { requested_minutes, .. } = &mut b.period {
-                *requested_minutes = Some(60);
-            }
-            assert_eq!(a.report_comparison(&b), Comparison::Incompatible(ComparisonReason::DifferentPeriod));
-            b = a.clone();
-            if let MeasurementPeriod::Window { hours, .. } = &mut b.period {
-                *hours = Some(1.0);
-            }
-            assert!(b.period.hours().is_none(), "contradictory clocks are not silently reconciled");
-        }
         #[test]
         fn a_digest_tables_oldest_entry_is_not_a_reset() {
             let s: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
@@ -374,27 +202,6 @@ mod telemetry_measurement {
             let after = MeasurementContext::workload(database("db.example"), &w, "2026-10-11T00:00:00Z", None);
             assert_eq!(before.counter_transition(&after), CounterTransition::Unmarked);
             assert_eq!(after.period.observed_at(), Some("2026-10-11T00:00:00Z"));
-        }
-        #[test]
-        fn rolling_selected_windows_compare_when_both_cover_the_request() {
-            let mut a = context("2026-10-10T00:00:00Z", ResetMarker::Unknown);
-            a.period = MeasurementPeriod::Window { span: None, hours: Some(24.2), requested_minutes: Some(1440) };
-            let mut b = a.clone();
-            b.period = MeasurementPeriod::Window { span: None, hours: Some(24.8), requested_minutes: Some(1440) };
-            assert!(a.report_comparison(&b).allows_comparison());
-            b.period = MeasurementPeriod::Window { span: None, hours: Some(23.8), requested_minutes: Some(1440) };
-            assert!(a.report_comparison(&b).allows_comparison(), "Query Store interval boundary jitter compares");
-            a.period = MeasurementPeriod::Window { span: None, hours: Some(48.08), requested_minutes: Some(7 * 1440) };
-            b.period = MeasurementPeriod::Window { span: None, hours: Some(48.01), requested_minutes: Some(7 * 1440) };
-            assert!(
-                a.report_comparison(&b).allows_comparison(),
-                "2-day retention under 7d request with cron jitter compares"
-            );
-            b.period = MeasurementPeriod::Window { span: None, hours: Some(2.0), requested_minutes: Some(1440) };
-            a.period = MeasurementPeriod::Window { span: None, hours: Some(24.2), requested_minutes: Some(1440) };
-            assert!(!a.report_comparison(&b).allows_comparison(), "partial coverage cannot verify disappearance");
-            b.period = MeasurementPeriod::Window { span: None, hours: Some(24.8), requested_minutes: Some(60) };
-            assert!(!a.report_comparison(&b).allows_comparison(), "different requests still do not compare");
         }
         #[test]
         fn an_unknown_selected_window_never_claims_one_minute_or_a_daily_rate() {

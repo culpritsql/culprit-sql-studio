@@ -92,7 +92,7 @@ pub fn parallel_operator_result(
             let MssqlCurrentRequestPlan::Observed { plan, .. } = &mut point.work.as_mut().unwrap().current_plan else {
                 panic!()
             };
-            *plan = culprit_core::telemetry::plan_in(
+            *plan = culprit_plans::redact::plan_in(
                 MULTIPLE_NODE_XML,
                 roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().plan_policy(),
             );

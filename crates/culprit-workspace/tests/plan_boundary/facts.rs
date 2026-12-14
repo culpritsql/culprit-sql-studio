@@ -52,7 +52,7 @@ fn statement_facts_drive_actuals_and_memory_advice_without_display_properties() 
     });
     assert!(!insight_items(&p).iter().any(|i| i.rule == culprit_mssql_portable::plan::MssqlPlanRule::MemoryGrant.id()));
     *p.facts_mut() = PlanFacts { elapsed_ms: Some(0.0), memory_granted_kb: Some(1024000.0), ..Default::default() };
-    let summary = culprit_core::actual::actual_summary_in(crate::fixture_admission::admit_plan(&p)).unwrap();
+    let summary = culprit_model::actual::actual_summary_in(crate::fixture_admission::admit_plan(&p)).unwrap();
     assert_eq!((summary.elapsed_ms, summary.memory_used_kb), (Some(0.0), None));
     assert!(
         !insight_items(&p).iter().any(|i| i.rule == culprit_mssql_portable::plan::MssqlPlanRule::MemoryGrant.id()),
@@ -62,7 +62,7 @@ fn statement_facts_drive_actuals_and_memory_advice_without_display_properties() 
     assert!(insight_items(&p).iter().any(|i| i.rule == culprit_mssql_portable::plan::MssqlPlanRule::MemoryGrant.id()));
     super::edit(&mut p, |p| p.props.clear());
     let reread: Plan = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
-    let summary = culprit_core::actual::actual_summary_in(crate::fixture_admission::admit_plan(&reread)).unwrap();
+    let summary = culprit_model::actual::actual_summary_in(crate::fixture_admission::admit_plan(&reread)).unwrap();
     assert_eq!((summary.elapsed_ms, summary.memory_used_kb), (Some(0.0), Some(0.0)));
     assert!(
         insight_items(&reread).iter().any(|i| i.rule == culprit_mssql_portable::plan::MssqlPlanRule::MemoryGrant.id())
@@ -314,7 +314,7 @@ fn trigger_measurements_reject_invalid_time_and_invalid_call_counts() {
         ],
         ..Default::default()
     };
-    let triggers = culprit_core::actual::trigger_timings_in(crate::fixture_admission::admit_plan(&p));
+    let triggers = culprit_model::actual::trigger_timings_in(crate::fixture_admission::admit_plan(&p));
     assert_eq!(triggers.len(), 3);
     assert_eq!((triggers[0].time_ms, triggers[0].calls), (0.004, Some(1.0)));
     assert_eq!(triggers[1].calls, None);
@@ -445,7 +445,7 @@ fn virtual_indexes_sample_limits_last_run_and_used_key_parts_follow_typed_facts(
         ..Default::default()
     };
     assert_eq!(
-        culprit_core::actual::actual_summary_in(crate::fixture_admission::admit_plan(&p))
+        culprit_model::actual::actual_summary_in(crate::fixture_admission::admit_plan(&p))
             .unwrap()
             .last_run_at
             .as_deref(),

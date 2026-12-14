@@ -4,9 +4,9 @@
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::plan_presentation::PlanInput;
 use crate::analysis::support::check_query_plan;
-use crate::{CheckEngines, Finding, QueryStat, Report, ResolvedReport, Workload};
+use crate::{Finding, QueryStat, Report, ResolvedReport, Workload};
 use culprit_checks::views::brief::{self as portable, BriefInput};
-use culprit_model::Metric;
+use culprit_model::{CheckEngines, Metric};
 use culprit_model::{finding::QueryRef, plan::PlanNode};
 
 pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> culprit_model::error::Result<String> {

@@ -24,6 +24,12 @@ pub trait NativeJobIdentity: Serialize {
     fn subject(&self) -> Option<JobSubject<'_>>;
 }
 
+impl NativeJobIdentity for () {
+    fn subject(&self) -> Option<JobSubject<'_>> {
+        None
+    }
+}
+
 /// An engine supplies the verdict and clock while the host owns acquisition coordinates.
 pub struct NativeExecution<Identity, Time, Diagnostics> {
     pub identity: Identity,

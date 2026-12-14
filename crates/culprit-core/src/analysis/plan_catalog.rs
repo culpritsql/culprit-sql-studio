@@ -118,34 +118,13 @@ pub fn compare_catalog_in<'a>(
     }
     let revision =
         culprit_model::Digest::json(recorded).map_err(|_| culprit_model::EngineRefusal::InvalidSource)?.into_string();
-    let identity = recorded
-        .identity
-        .as_ref()
-        .filter(|identity| identity.comparison(identity).allows_comparison())
-        .map(serde_json::to_string)
-        .transpose()
-        .map_err(|_| culprit_model::EngineRefusal::InvalidSource)?;
-    let statistics = recorded
-        .statistics
-        .iter()
-        .map(|row| culprit_plans::plan_compare::CatalogStatistic {
-            schema: row.schema.clone(),
-            table: row.table.clone(),
-            name: row.name.clone(),
-            last_updated: row.last_updated.clone(),
-            rows: row.rows,
-            rows_sampled: row.rows_sampled,
-            modifications: row.modifications,
-            auto_created: row.auto_created,
-        })
-        .collect();
-    Ok(culprit_plans::CompareCatalog::from_verified_catalog(
+    culprit_plans::CompareCatalog::from_snapshot_statistics(
         plan.wire().portable(),
         &recorded.id,
         &recorded.taken_at,
         revision,
         &recorded.server.database,
-        identity,
-        statistics,
-    ))
+        recorded.identity.as_ref(),
+        &recorded.statistics,
+    )
 }

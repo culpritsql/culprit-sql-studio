@@ -385,7 +385,7 @@ fn retained_definition(row: &TelemetryRecord) -> Option<&MssqlRetainedPlanDefini
 }
 
 fn insights(plan: &Plan, roster: &culprit_model::Roster) -> Result<culprit_plans::insights::PlanInsights> {
-    let view = culprit_core::engines::PlanView::resolve(plan, roster)?;
+    let view = culprit_portable_roster::PlanView::resolve(plan, roster)?;
     culprit_core::analysis::plan_presentation::insights_in(
         culprit_core::analysis::plan_presentation::PlanInput::from_view(view),
     )

@@ -129,7 +129,7 @@ fn original(values: NativeValues) -> (CollectionDescription, MssqlRetainedPlanDe
     definition.batch_plan = MssqlCachedPayload {
         source_utf16_bytes: Some((xml.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(xml.as_bytes())),
-        payload: plan_in(&xml, culprit_mssql_portable::PLAN_POLICY),
+        payload: culprit_plans::redact::plan_in(&xml, culprit_mssql_portable::PLAN_POLICY),
     };
     definition.parameter_context_proof =
         Some(bind_retained_parameter_context(&source, &definition, original.parameter_context.unwrap()).unwrap());

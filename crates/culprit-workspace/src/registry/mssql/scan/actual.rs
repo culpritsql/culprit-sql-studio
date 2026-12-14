@@ -1,7 +1,7 @@
 //! Installed SQL Server actual-plan and query-progress binding tests through `MssqlBinding`.
 use super::super::MssqlBinding;
 use crate::ProviderReads;
-use culprit_core::{SnapshotDraft, engines::PlanView};
+use culprit_core::SnapshotDraft;
 use culprit_model::{actual::NodeRuntime, error_detail::CollectionStop, plan::PlanKind};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::{
@@ -9,6 +9,7 @@ use culprit_mssql_provider::{
     native_test_support::scripted::{self, cache as native, replace},
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::PlanView;
 use culprit_protocol::RetainedActualPlanRequest;
 
 const PROGRESS_XML: &str = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM orders" QueryHash="0x0123456789ABCDEF" StatementSubTreeCost="1"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="100" EstimatedTotalSubtreeCost="1"><RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="10" ActualExecutions="1" /></RunTimeInformation><TableScan><Object Table="[orders]"/></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
@@ -164,7 +165,7 @@ async fn retained_runtime_rows_do_not_expose_last_run_at_in_actual_summary() {
     assert_eq!(retained.plan.kind, PlanKind::Actual);
     assert_eq!(retained.plan.root.act_rows, Some(10000.0));
     assert!(
-        culprit_core::actual::actual_summary_in(PlanView::resolve(&retained.plan, &roster).unwrap())
+        culprit_model::actual::actual_summary_in(PlanView::resolve(&retained.plan, &roster).unwrap())
             .unwrap()
             .last_run_at
             .is_none()
@@ -189,7 +190,7 @@ fn lightweight_profile_zero_times_withdraw_typed_placeholders_and_keep_measured_
     portable.props.insert("CpuMs".into(), "0".into());
     let mut plan = Plan::new(portable).unwrap();
     culprit_mssql::plan_capture::clear_unrecorded_times(&mut plan).unwrap();
-    let actual = culprit_core::actual::actual_summary_in(PlanView::resolve(&plan, &roster).unwrap()).unwrap();
+    let actual = culprit_model::actual::actual_summary_in(PlanView::resolve(&plan, &roster).unwrap()).unwrap();
     assert_eq!((actual.elapsed_ms, actual.cpu_ms), (Some(10.0), Some(2.0)));
     plan.facts_mut().elapsed_ms = Some(8.0);
     plan.facts_mut().cpu_ms = Some(3.0);

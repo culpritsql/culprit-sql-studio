@@ -3,7 +3,6 @@
 
 use crate::plan_io;
 use culprit_core::compare_reports;
-use culprit_core::engines::PlanView;
 use culprit_model::reports::verification::Verification;
 use culprit_model::{
     error::{Error, Result},
@@ -13,6 +12,7 @@ use culprit_model::{
 use culprit_plans::PlanReadError;
 use culprit_plans::{CompareCatalog, CompareCatalogs, PlanDiff};
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::PlanView;
 
 use crate::Workspace;
 use crate::connection::SavedRoute;

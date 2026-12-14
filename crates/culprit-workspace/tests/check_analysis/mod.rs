@@ -183,7 +183,7 @@ fn run_with_roster(
     roster: &culprit_model::Roster,
 ) -> Vec<culprit_core::Finding> {
     let owner = roster.require(&s.server.engine).unwrap();
-    let engines = culprit_core::CheckEngines::Admitted(roster);
+    let engines = culprit_model::CheckEngines::Admitted(roster);
     culprit_core::analysis::all()
         .into_iter()
         .find(|check| check.info_in(engines).id == id)
@@ -195,7 +195,7 @@ fn run_with_roster(
 /// A check's title and description, as `culprit checks` lists them.
 pub fn info(check: &str) -> String {
     let roster = culprit_portable_roster::builtin_roster();
-    let engines = culprit_core::CheckEngines::Admitted(&roster);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
     let info = culprit_core::analysis::all()
         .into_iter()
         .map(|check| check.info_in(engines))

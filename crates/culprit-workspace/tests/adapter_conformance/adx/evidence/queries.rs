@@ -259,7 +259,7 @@ async fn truncated_sql_and_plan_payloads_remain_explicit_recovery_gaps_with_refe
             (0, TelemetryStream::QueryDefinitions)
         } else {
             let TelemetryRecord::PlanDefinition(plan) = &mut records[1] else { panic!() };
-            plan.plan = culprit_core::telemetry::plan_in(
+            plan.plan = culprit_plans::redact::plan_in(
                 &json!({"Plan":{"Node Type":"Append","Plans":vec![json!({"Node Type":"Seq Scan"});100]}}).to_string(),
                 owner.plan_policy(),
             );

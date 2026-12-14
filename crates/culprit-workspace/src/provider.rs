@@ -1,10 +1,7 @@
 use async_trait::async_trait;
 use culprit_core::{
     ChangeEvent, LiveState, LockWait, PopulationAcquisition, QueryProgress, QueryStat, SnapshotAcquisition, WaitSample,
-    telemetry::{
-        CollectionRequest, CollectionResource, RecipeSelector, ResourceDiscoveryRequest, RetainedActualPlan,
-        TelemetrySource,
-    },
+    telemetry::{CollectionRequest, CollectionResource, RecipeSelector, RetainedActualPlan, TelemetrySource},
 };
 use culprit_model::{
     Ability, ComponentVersion, Engine, ServerInfo, SessionAction,
@@ -18,6 +15,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::ResourceDiscoveryRequest;
 use culprit_protocol::{
     RecordedStatement, RetainedActualPlanRequest, SessionActionOutcome, SessionActionTarget, SourceShutdown,
 };

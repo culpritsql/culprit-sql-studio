@@ -106,7 +106,7 @@ pub fn admit_mysql_profile_declaration<G>(
 }
 
 pub fn mysql_instance_discovery_budget(
-    request: &crate::telemetry::ResourceDiscoveryRequest,
+    request: &culprit_protocol::ResourceDiscoveryRequest,
 ) -> Result<&culprit_protocol::CollectionBudget> {
     request.budget.validate()?;
     if request.kind != culprit_model::identity::SharedResourceKind::Instance {
@@ -119,7 +119,7 @@ pub fn mysql_instance_discovery_budget(
 }
 
 pub fn bind_mysql_instance(
-    request: &crate::telemetry::ResourceDiscoveryRequest,
+    request: &culprit_protocol::ResourceDiscoveryRequest,
     instance: DiscoveredInstance,
 ) -> Result<Vec<crate::telemetry::CollectionResource>> {
     use crate::telemetry::{CollectionResource, TelemetryCollection};

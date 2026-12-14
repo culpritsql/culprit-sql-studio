@@ -6,13 +6,13 @@ use culprit_portable_roster::engine_ids;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use culprit_core::ResolvedConnection;
 use culprit_model::connection_security::ConnectionReview;
 use culprit_model::{
     AuthKind, EngineId, Environment,
     error::{Error, Result},
 };
 use culprit_model::{ResolvedEngine, Roster, authentication_endpoint::entra_host_allowed_for_suffixes};
+use culprit_protocol::ResolvedConnection;
 use culprit_protocol::connection::ConnectionSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1670,7 +1670,7 @@ mod tests {
                 );
                 let spec = stored.spec();
                 let owner = crate::fixture_admission::fixture_engine(&stored.engine);
-                let security = culprit_core::ResolvedConnection::open(&spec, owner)
+                let security = culprit_protocol::ResolvedConnection::open(&spec, owner)
                     .unwrap()
                     .connection_security()
                     .unwrap()

@@ -1,10 +1,10 @@
 //! Compose native and saved plan reads for upper workspace callers.
 
 pub use culprit_core::analysis::plan_presentation::{PlanScope, scope};
-use culprit_core::engines::PlanView;
 use culprit_model::{Roster, error::Result};
 use culprit_plans::{CompareCatalogs, PlanDiff, PlanReadError, PlanSource};
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::PlanView;
 pub use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 
 pub fn read(text: &str, roster: &Roster) -> std::result::Result<Plan, PlanReadError> {

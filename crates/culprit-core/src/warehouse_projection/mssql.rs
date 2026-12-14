@@ -7,7 +7,7 @@ use crate::{
 use culprit_mssql::warehouse_replay::PrimaryObservation;
 
 pub(super) const MEMORY: super::operational::MemoryProjection = super::operational::MemoryProjection {
-    kind: crate::WindowMemoryGrantKind::RequestGrants,
+    kind: culprit_protocol::WindowMemoryGrantKind::RequestGrants,
     analyze: crate::retained_synthesis::collected_resources::request_memory_in,
 };
 

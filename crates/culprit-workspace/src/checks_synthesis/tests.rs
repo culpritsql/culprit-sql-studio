@@ -289,7 +289,7 @@ async fn injected_pipeline_rules_and_capture_wide_basis_are_preserved_and_output
         let fixture = LocalCaptureFixture::query_history(source, records).await;
         let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin().with_check_in(
             Arc::new(CaptureFinding { many }),
-            culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+            culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
         ));
         let policy = ChecksSynthesizer::new_in(
             pipeline,
@@ -396,7 +396,7 @@ async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preser
     let full = Arc::new(culprit_portable_roster::builtin_roster());
     let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin().with_check_in(
         Arc::new(CaptureFinding { many: false }),
-        culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+        culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
     ));
     let saved = ChecksSynthesizer::new_in(
         pipeline.clone(),

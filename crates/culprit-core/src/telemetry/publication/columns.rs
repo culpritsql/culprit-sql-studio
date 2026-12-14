@@ -1,16 +1,18 @@
 //! Project from authenticated Rust records. Only opaque native details use the recovery wire.
 #[cfg(test)]
 mod activity;
-mod derived;
 
 use super::prepared;
-use crate::telemetry::{CollectionDescription, NativeResourceReplicaRole, ResourceSampleRecord, TelemetryRecord};
+use crate::telemetry::{
+    CollectionDescription, NativeResourceReplicaRole, ResourceSampleRecord, SourceObservationEnvelope, TelemetryRecord,
+};
 use culprit_evidence::analytical::schema::{
     ProjectedRow,
     activity::Activity,
     cell,
     control::Connection,
     definitions::{PlanDefinition, QueryDefinition},
+    derived,
     facts::{Deadlock, ObjectVersion},
     queries::{Runtime, Waits},
     samples::{Resource, Setting, WaitCounter},
@@ -63,7 +65,20 @@ pub(crate) fn project_into(
         }
         TelemetryRecord::DerivedIncident(_)
         | TelemetryRecord::DerivedFinding(_)
-        | TelemetryRecord::DerivedChange(_) => derived::project(record, source, output),
+        | TelemetryRecord::DerivedChange(_) => {
+            let SourceObservationEnvelope::DerivedDiagnosis(description) = source.observation.envelope() else {
+                return Err(locate_error!(
+                    DeliveryProblem::Integrity.error(),
+                    "evidence.row_preparation.derived_context"
+                ));
+            };
+            match record {
+                TelemetryRecord::DerivedIncident(row) => derived::project_incident(description, row, output),
+                TelemetryRecord::DerivedFinding(row) => derived::project_finding(description, row, output),
+                TelemetryRecord::DerivedChange(row) => derived::project_change(description, row, output),
+                _ => unreachable!(),
+            }
+        }
         TelemetryRecord::CollectorConnection(row) => Connection::project(row, &source.target, output),
         TelemetryRecord::DiagnosticCheckpoint(_) => {
             Err(locate_error!(DeliveryProblem::UnsupportedSchema.error(), "evidence.projection.checkpoint"))

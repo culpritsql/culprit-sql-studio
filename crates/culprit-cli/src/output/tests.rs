@@ -2216,8 +2216,8 @@ fn cli_drift_disclosure_covers_column_and_setting_items() {
 
 #[test]
 fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
+    use culprit_core::ChangeEvent;
     use culprit_core::Changes;
-    use culprit_core::events::ChangeEvent;
     use culprit_model::changes::{Period, PeriodStats, PlanSwitch, QueryChange};
     use culprit_model::events::{EventAction, EventKind, EventLink, EventSource};
     use culprit_model::{LocalizedText, changes::ChangeStatus, identity::NativeIdentity, workload::TimelineSource};

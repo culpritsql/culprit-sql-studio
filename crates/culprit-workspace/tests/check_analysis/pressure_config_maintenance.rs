@@ -38,7 +38,7 @@ fn set(s: &mut Snapshot, name: &str, value: &str) {
 struct MaintenanceExtension(Finding);
 
 impl Check for MaintenanceExtension {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: self.0.check.clone(),
             title: self.0.title.clone(),
@@ -60,7 +60,7 @@ impl Check for MaintenanceExtension {
 }
 
 fn extension(detector: &str, subject: &str, references: Vec<CatalogObjectRef>, sql: &str) -> Arc<dyn Check> {
-    let builtin = culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == detector).unwrap();
+    let builtin = culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_model::CheckEngines::Admitted(&roster)) }.id == detector).unwrap();
     let mut finding = {
         let snapshot: &culprit_core::SnapshotDraft = &report_snapshot("pg-demo");
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -69,7 +69,7 @@ fn extension(detector: &str, subject: &str, references: Vec<CatalogObjectRef>, s
             .run_in(
                 snapshot,
                 culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
+                culprit_model::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
     }

@@ -2,12 +2,13 @@
 mod html;
 mod markdown;
 use crate::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction};
-use culprit_core::{Finding, Report, ResolvedSnapshot, engines::PlanView};
+use culprit_core::{Finding, Report, ResolvedSnapshot};
 pub use culprit_model::plan::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
 use culprit_model::{Severity, error::Result, finding::Confidence, t};
 pub use culprit_plans::export::{file_stem, native_extension};
 pub(crate) use culprit_plans::export::{node_label_for_grammar, rows_phrase};
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::PlanView;
 pub use html::{finding_html_in, report_html_in};
 pub(crate) use markdown::finding_detail_shared_in;
 pub use markdown::{finding_detail_in, finding_markdown_in, report_markdown_in, verification_markdown};

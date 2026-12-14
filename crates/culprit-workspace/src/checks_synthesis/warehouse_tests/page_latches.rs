@@ -704,7 +704,7 @@ async fn sequential_leaf_inserts_multiple_writers_and_non_rightmost_or_non_leaf_
                 plan_identity: Some(
                     NativeIdentity::new("AABBCC02").qualified("native_object", "sys.dm_exec_requests.plan_handle"),
                 ),
-                plan: culprit_core::telemetry::plan_in(
+                plan: culprit_plans::redact::plan_in(
                     &second_plan_xml,
                     crate::fixture_admission::fixture_engine(engine_ids::MSSQL).plan_policy(),
                 ),

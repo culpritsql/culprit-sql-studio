@@ -62,7 +62,7 @@ fn display() -> DerivedDisplayContext {
 fn policy(many: bool) -> ChecksSynthesizer {
     let pipeline = culprit_core::analysis::Pipeline::builtin().with_check_in(
         Arc::new(CaptureFinding { many }),
-        culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
+        culprit_model::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
     );
     ChecksSynthesizer::new_in(
         Arc::new(pipeline),

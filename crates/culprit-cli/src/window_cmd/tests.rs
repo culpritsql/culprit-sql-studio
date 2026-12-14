@@ -111,7 +111,7 @@ fn selected_window_text_words_only_qualified_jobs_and_original_read_bounds() {
     use culprit_core::{telemetry::*, *};
     use culprit_model::{engine_access::EngineAccess, t, time::canonical_time};
     use culprit_protocol::{
-        PublishedResourceSelector, PublishedResourceWindow, WarehouseWindowQuery, WarehouseWindowView,
+        PublishedResourceSelector, PublishedResourceWindow, WarehouseWindowQuery, WarehouseWindowView, WindowJobsPoint,
     };
     use culprit_workspace::fixture_admission::{cases::JobsCase, recorded::jobs_evidence};
 

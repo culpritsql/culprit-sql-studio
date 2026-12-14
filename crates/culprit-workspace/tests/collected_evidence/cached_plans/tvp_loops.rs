@@ -94,7 +94,7 @@ async fn archived_tvp_loop_cases_share_the_selected_native_parser_and_never_prom
         let expected = {
             let plan: &culprit_portable_roster::BuiltinPlan = &direct;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
-            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            let view = culprit_portable_roster::PlanView::resolve(plan, &roster).unwrap();
             culprit_core::analysis::plan_presentation::insights_in(
                 culprit_core::analysis::plan_presentation::PlanInput::from_view(view),
             )

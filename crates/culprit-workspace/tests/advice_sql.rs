@@ -536,7 +536,7 @@ fn fixtures_reports_are_typed_wire_and_demo_sidecars_match_presentation() {
             culprit_core::analysis::annotate_plans_in(
                 &mut report.snapshot,
                 culprit_model::engine_access::EngineAccess::admitted(engine),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
+                culprit_model::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap();
         }

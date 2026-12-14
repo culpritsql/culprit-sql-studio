@@ -123,7 +123,7 @@ fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_i
         calls: &calls,
         name,
     };
-    let engines = crate::CheckEngines::Admitted(&roster);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
     let reserved = crate::analysis::all()
         .into_iter()
         .map(|slot| slot.info_in(engines))
@@ -258,7 +258,7 @@ fn five_native_gates_distinguish_measured_zero_missing_bindings_and_partial_read
 fn native_declarations_select_only_their_own_roster_and_publish_their_capability_gate() {
     use culprit_portable_roster::engine_ids::MYSQL;
     let roster = culprit_portable_roster::builtin_roster();
-    let engines = crate::CheckEngines::Admitted(&roster);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
     let registrations = crate::analysis::all();
     for (owner, declaration) in [
         (MSSQL, &*culprit_mssql::heap_table::DECLARATION),
@@ -273,7 +273,7 @@ fn native_declarations_select_only_their_own_roster_and_publish_their_capability
         assert_eq!(info.engines, std::slice::from_ref(&owner));
         let others = roster.engines().map(|engine| engine.id()).filter(|id| *id != owner).collect::<Vec<_>>();
         let excluded = culprit_portable_roster::builtin_subset(&others).unwrap();
-        assert!(registration.info_in(crate::CheckEngines::Admitted(&excluded)).engines.is_empty());
+        assert!(registration.info_in(culprit_model::CheckEngines::Admitted(&excluded)).engines.is_empty());
     }
 }
 
@@ -282,7 +282,7 @@ fn portable_plan_declarations_keep_distinct_engine_support_and_the_shared_capabi
     use culprit_portable_roster::engine_ids::{CLICKHOUSE, SQLITE};
 
     let roster = culprit_portable_roster::builtin_subset(&[POSTGRES, SQLITE, CLICKHOUSE]).unwrap();
-    let engines = crate::CheckEngines::Admitted(&roster);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
     let registrations = crate::analysis::all();
     for (id, declaration, supports_local_plans) in [
         ("plan-insights", &*culprit_checks::plan_insights::DECLARATION, true),
@@ -307,7 +307,7 @@ fn registered_check_wording_tracks_the_active_language_without_changing_eligibil
     use culprit_model::{i18n, t};
 
     let roster = culprit_portable_roster::builtin_roster();
-    let engines = crate::CheckEngines::Admitted(&roster);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
     let registrations = crate::analysis::all();
     let render = || registrations.iter().map(|check| check.info_in(engines)).collect::<Vec<_>>();
     let english = i18n::scope("en", render);

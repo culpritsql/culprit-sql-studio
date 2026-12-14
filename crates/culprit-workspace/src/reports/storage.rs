@@ -514,7 +514,7 @@ fn decode_snapshot(snapshot: &Value) -> Result<Box<culprit_core::SnapshotDraft>,
     // The remote derive reads the DTO. Pair validation stays separate from Serde so an invalid
     // identity or native association has the same typed refusal on every roster.
     let engine_tag = snapshot.pointer("/server/engine").and_then(Value::as_str);
-    let fragments = engine_tag.and_then(culprit_core::engines::advice_fragments_for_read);
+    let fragments = engine_tag.and_then(culprit_portable_roster::advice_fragments_for_read);
     let draft = culprit_model::with_optional_engine_advice_fragments(engine_tag, fragments, || {
         culprit_core::SnapshotDraft::deserialize(snapshot)
     })

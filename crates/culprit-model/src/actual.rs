@@ -6,6 +6,8 @@ pub use crate::plan::actual::{
     ActualSummary, NodeRuntime, TriggerTiming, WorkerSkew, actual_summary_for, own_times, self_times,
     trigger_timings_for, worker_skew,
 };
+#[cfg(not(culprit_browser_catalog))]
+pub use crate::plan::actual::{actual_summary_in, trigger_timings_in};
 
 /// Whether an operator of a running statement has started, is producing rows, or has finished.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

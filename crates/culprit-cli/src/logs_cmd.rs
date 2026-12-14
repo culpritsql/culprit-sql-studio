@@ -4,12 +4,12 @@ use crate::{
     output::{Format, Out},
 };
 use clap::{Args, builder::TypedValueParser};
-use culprit_core::NativeLogFormat;
 use culprit_model::{
     error::{Error, Result},
     plan::NativeLogLimits,
     t,
 };
+use culprit_workspace::NativeLogFormat;
 use culprit_workspace::native_logs::formats::INPUTS;
 use culprit_workspace::presentation::native;
 use std::{io::Write, path::PathBuf};

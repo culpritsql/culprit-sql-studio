@@ -505,7 +505,7 @@ fn refused_plan_dashboard_tile_matches_missing_plan() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     assert!(crate::ResolvedReport::resolve(&r, &roster).is_err());
     let all = culprit_portable_roster::builtin_roster();
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
     let queries = r.snapshot.queries();
     assert!(crate::analysis::support::check_query_plan(&queries[0], Some(plans)).is_some());
     assert!(crate::analysis::support::check_query_plan(&queries[1], Some(plans)).is_none());

@@ -3,12 +3,12 @@ use culprit_auth::{
     AuthenticationInput, AuthenticationOptions, AuthenticationService, CredentialProfileKind, DatabaseAuthentication,
     DatabaseCredential, DatabaseTokenRequest, ScopedSecretStore, SecretStore, SignInHandler,
 };
-use culprit_core::ResolvedConnection;
 use culprit_model::{
     AuthKind,
     error::{Error, ErrorCode, Result},
     t,
 };
+use culprit_protocol::ResolvedConnection;
 use culprit_protocol::connection::ConnectionSpec;
 use std::sync::Arc;
 

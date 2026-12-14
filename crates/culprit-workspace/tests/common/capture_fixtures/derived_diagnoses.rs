@@ -3,7 +3,7 @@ use super::{CollectionDescription, DiagnosticRevision, ExportedRecord, SourceObs
 use crate::capture_fixtures::{diagnostics::diagnostic_evidence_cases, fixture};
 use culprit_core::evidence::NativeCaptureRows;
 use culprit_core::{
-    DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery, events::ChangeEvent,
+    ChangeEvent, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
     finding::Finding,
 };
 use culprit_model::ComponentVersion;

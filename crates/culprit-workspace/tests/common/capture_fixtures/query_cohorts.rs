@@ -153,7 +153,7 @@ fn plan(source: &CollectionDescription, query: &QueryDefinition, id: &str) -> Pl
         engine_version: None,
         native_properties: Default::default(),
         source_text_bytes: None,
-        plan: culprit_core::telemetry::plan_in(
+        plan: culprit_plans::redact::plan_in(
             r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#,
             roster.require(&source.target.engine()).unwrap().plan_policy(),
         ),

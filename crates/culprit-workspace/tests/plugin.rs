@@ -179,7 +179,7 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
 struct Marker(Arc<culprit_model::Roster>);
 
 impl Check for Marker {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, _engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: culprit_model::CheckId::parse("acme.marker").expect("declared check ID"),
             title: "Marker".into(),

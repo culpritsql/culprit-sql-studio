@@ -59,7 +59,7 @@ pub(crate) mod yugabyte;
 pub(crate) trait KitCheck: Send + Sync {
     fn declaration(&self) -> &'static culprit_check_kit::CheckDecl;
 
-    fn info_in(&self, engines: crate::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+    fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         self.declaration().info(engines.roster().engines())
     }
 

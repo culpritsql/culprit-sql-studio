@@ -11,10 +11,6 @@ pub(crate) mod mssql;
 pub(crate) mod mysql;
 mod native;
 pub(crate) mod postgres;
-#[cfg(test)]
-mod product_tests;
-#[cfg(test)]
-mod roster_tests;
 pub(crate) mod sqlite;
 #[cfg(test)]
 mod tests;
@@ -22,11 +18,7 @@ mod tests;
 mod value_admission_tests;
 pub(crate) mod yugabyte;
 
-#[cfg(test)]
-use culprit_model::IndexVisibility;
-#[cfg(test)]
-pub(crate) use culprit_mssql_portable::mssql_statement_keywords;
-pub use inputs::{PlanView, ResolvedConnection};
+pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 // Host fixture composition uses the owner’s production statement identity.
 pub(crate) use native::native_spec_for_id;
@@ -36,16 +28,6 @@ pub use native::{NativeEngineSpec, native_spec};
 /// Native projection for a plain snapshot that does not carry a settings-format header.
 pub type PlainSettingProjection =
     fn(&culprit_protocol::settings::SettingObservation) -> Option<culprit_model::catalog::Setting>;
-
-/// Resolve the closed static [`culprit_model::AdviceFragmentSet`] for `engine_tag` during deserialization.
-///
-/// Honors any explicit roster scope installed via [`culprit_model::with_roster_advice_fragments`]
-/// first; otherwise resolves built-in engine fragment tables directly from the portable roster.
-pub fn advice_fragments_for_read(engine_tag: &str) -> Option<culprit_model::AdviceFragmentSet> {
-    culprit_model::resolve_read_advice_fragments(engine_tag, |tag| {
-        culprit_portable_roster::profile_for_tag(tag).map(|profile| profile.dialect().advice_fragments())
-    })
-}
 
 static BUILTIN_ANALYSIS_POLICIES: std::sync::OnceLock<culprit_check_kit::engine_policy::AnalysisPolicies> =
     std::sync::OnceLock::new();
@@ -75,12 +57,6 @@ pub(crate) mod admission_ids {
 pub(crate) mod native_policy {
     pub(crate) fn mssql() -> &'static culprit_model::Profile {
         &culprit_mssql_portable::PROFILE
-    }
-    pub(crate) fn postgres() -> &'static culprit_model::Profile {
-        &culprit_postgres_portable::PROFILE
-    }
-    pub(crate) fn mysql() -> &'static culprit_model::Profile {
-        &culprit_mysql_portable::PROFILE
     }
 }
 

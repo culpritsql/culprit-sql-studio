@@ -41,7 +41,7 @@ fn select(snapshot: &mut Snapshot, group: &str) {
 fn findings(snapshot: &Snapshot) -> Vec<crate::Finding> {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
-    let engines = crate::CheckEngines::Admitted(&roster);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
     crate::analysis::all()
         .into_iter()
         .find(|check| check.info_in(engines).id == culprit_mssql::workload_advice::tuning::ID)

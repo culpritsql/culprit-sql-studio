@@ -607,7 +607,7 @@ fn cached_plan_observations(entry: &CachedPlanEntry) -> String {
 }
 
 /// Render the report's qualifications and the events placed on the artifact's own timeline.
-pub fn log_lines(analysis: &culprit_core::NativeLogAnalysis) -> impl Iterator<Item = String> + '_ {
+pub fn log_lines(analysis: &crate::NativeLogAnalysis) -> impl Iterator<Item = String> + '_ {
     let report = &analysis.report;
     let mut text = retained(report);
     append_remaining_limitations(&mut text, &report.limitations);

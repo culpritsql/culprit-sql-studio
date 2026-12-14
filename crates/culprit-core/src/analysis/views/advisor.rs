@@ -125,7 +125,7 @@ mod tests {
 
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let access = EngineAccess::admitted(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap());
-        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
         assert!(crate::analysis::evidence::index_catalog_in(s, access).is_none());
         // Stored report admission is strict. Exercise the same advisor after admission
         // with a plan reader that can only resolve the root engine.
@@ -622,7 +622,7 @@ mod tests {
         ambiguous.tables.push(duplicate);
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&ambiguous.server.engine).unwrap();
-        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
         let mut plan = culprit_plans::read_plan_in(
             "QUERY PLAN\n`--SCAN orders",
             culprit_plans::PlanSource::Detect,

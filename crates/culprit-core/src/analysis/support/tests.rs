@@ -1309,7 +1309,7 @@ fn unqualified_catalog_reads_require_the_engine_and_relation_to_agree() {
 pub(crate) fn monitored_plan(query: &QueryStat) -> bool {
     let Some(plan) = &query.plan else { return false };
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
     crate::analysis::support::check_query_plan(query, Some(plans))
         .is_some_and(|input| input.policy().is_monitoring_text(&query.text))
 }
@@ -1321,7 +1321,7 @@ fn detached_plan_can_classify_an_unqualified_monitoring_relation() {
     let plan = q.plan.take().unwrap();
     q.text = "SELECT * FROM pg_class".into();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
     let view = plans.plan_view(&plan).unwrap().unwrap();
     assert!(!crate::analysis::support::tests::monitored_plan(&q));
     assert!(view.policy().is_monitoring_text(&q.text));

@@ -86,7 +86,7 @@ fn postgres_migrations_say_what_they_block_in_english() {
                 snapshot,
                 sql,
                 culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
+                culprit_model::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }),
@@ -281,7 +281,7 @@ fn postgres_concurrent_statements_in_a_transaction_say_so_in_english() {
                 snapshot,
                 sql,
                 culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
+                culprit_model::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }),
@@ -362,7 +362,7 @@ fn table_sizes_are_said_with_what_the_snapshot_knows() {
                 snapshot,
                 sql,
                 culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
+                culprit_model::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }),
@@ -404,7 +404,7 @@ fn mysql_migrations_say_what_they_block_in_english() {
                 snapshot,
                 sql,
                 culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
+                culprit_model::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }),
@@ -479,7 +479,7 @@ fn sql_server_migrations_say_what_they_block_in_english() {
                 snapshot,
                 sql,
                 culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
+                culprit_model::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
         }),

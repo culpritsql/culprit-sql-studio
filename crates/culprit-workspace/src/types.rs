@@ -1,7 +1,6 @@
 //! The plain data the workspace takes and returns: connections as the app lists them, a new connection, a pasted
 //! connection string read back, and the request and answer for a period's events.
 
-use culprit_core::{ConnectionSecurity, ConnectionSecurityInfo};
 use culprit_model::Secret;
 use culprit_model::{
     AuthKind, EngineId, Environment,
@@ -9,6 +8,7 @@ use culprit_model::{
     t,
 };
 use culprit_protocol::connection::SshConfig;
+use culprit_protocol::connection::{ConnectionSecurity, ConnectionSecurityInfo};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -220,5 +220,9 @@ fn export_types() {
         <ConnectionSettings as ts_rs::TS>::export(&config).unwrap();
         <auth_bindings::DeviceCodePrompt as ts_rs::TS>::export(&config).unwrap();
         <auth_bindings::SignInEvent as ts_rs::TS>::export(&config).unwrap();
+        <crate::NativeLogFormat as ts_rs::TS>::export(&config).unwrap();
+        <crate::NativeLogArtifact as ts_rs::TS>::export(&config).unwrap();
+        <crate::NativeLogAnalysis as ts_rs::TS>::export(&config).unwrap();
+        <crate::ImportedNativeEvents as ts_rs::TS>::export(&config).unwrap();
     }
 }

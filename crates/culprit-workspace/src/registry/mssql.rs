@@ -693,7 +693,7 @@ impl MssqlBinding {
 impl TelemetryProvider for MssqlBinding {
     async fn telemetry_resources(
         &self,
-        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
+        request: &culprit_protocol::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         let resource = self.0.discover_resource(request.kind, &request.budget).await?;
         culprit_core::facts::mssql::bind_resource_discovery(request, resource, recipes::collections_for)

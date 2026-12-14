@@ -2,8 +2,8 @@
 //! the rule itself (a finding on statements that stopped gives no SQL to create anything, a verify names a number a
 //! later scan can show, …). A new rule adds a test here that iterates over [`demo_reports`].
 
-use culprit_core::{CheckEngines, Report, ResolvedSnapshot};
-use culprit_model::{Counter, workload::StatementTemporaryWork};
+use culprit_core::{Report, ResolvedSnapshot};
+use culprit_model::{CheckEngines, Counter, workload::StatementTemporaryWork};
 use culprit_portable_roster::engine_ids;
 use culprit_workspace::resolve_report;
 
@@ -83,7 +83,7 @@ fn removed_findings_have_a_trace_to_a_retained_cause() {
             }
         }
         let admitted = crate::fixture_admission::admit_snapshot(&report.snapshot);
-        let engines = culprit_core::CheckEngines::Admitted(admitted.roster());
+        let engines = culprit_model::CheckEngines::Admitted(admitted.roster());
         for check in culprit_core::analysis::all() {
             let info = check.info_in(engines);
             let ran = report.assessments.iter().any(|a| {

@@ -11,14 +11,14 @@ use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind
 use std::fmt::Write as _;
 
 fn plan_json(
-    view: culprit_core::engines::PlanView<'_>,
+    view: culprit_portable_roster::PlanView<'_>,
     found: &culprit_model::plan::PlanInsights,
 ) -> culprit_model::error::Result<Value> {
     let presentation = SqlDisclosure::redacted(view.policy()).advice_presentation();
     let mut value = culprit_model::present_json_value(view.wire(), presentation)?;
     value["raw"] = Value::Null;
     value["insights"] = culprit_model::present_json_value(found, presentation)?;
-    if let Some(summary) = culprit_core::actual::actual_summary_in(view) {
+    if let Some(summary) = culprit_model::actual::actual_summary_in(view) {
         value["actual"] = json!(summary);
     }
     Ok(value)
@@ -48,7 +48,7 @@ pub(super) fn index_advice_json(a: &IndexAdvice, report: &ResolvedReport<'_>) ->
 }
 
 impl Out {
-    pub fn plan_in(&self, view: culprit_core::engines::PlanView<'_>) -> culprit_model::error::Result<()> {
+    pub fn plan_in(&self, view: culprit_portable_roster::PlanView<'_>) -> culprit_model::error::Result<()> {
         let found = culprit_core::analysis::plan_presentation::insight_set_in(view)?;
         self.render_plan(view, found.insights(), |insight| found.stated_share(insight))
     }
@@ -59,13 +59,13 @@ impl Out {
 
     fn render_plan(
         &self,
-        view: culprit_core::engines::PlanView<'_>,
+        view: culprit_portable_roster::PlanView<'_>,
         source: &culprit_model::plan::PlanInsights,
         stated_share: impl Fn(&culprit_model::plan::PlanInsight) -> Option<f64>,
     ) -> culprit_model::error::Result<()> {
         let policy = SqlDisclosure::redacted(view.policy());
         let published = publish_plan(view.wire(), policy)?;
-        let view = culprit_core::engines::PlanView::open(&published, view.policy())?;
+        let view = culprit_portable_roster::PlanView::open(&published, view.policy())?;
         let mut found = source.clone();
         project_insights(&mut found, policy)?;
         if self.format == Format::Json {
@@ -76,7 +76,7 @@ impl Out {
         let insights = self.plan_insights_text(&found, policy, |index| stated_share(&source.items[index]))?;
         let input = PlanInput::from_view(view);
         let plan = view.wire();
-        let summary = culprit_core::actual::actual_summary_in(view);
+        let summary = culprit_model::actual::actual_summary_in(view);
         let own = culprit_model::plan::actual::self_times(plan);
         match (&summary, &own) {
             (Some(s), Some(_)) => {
@@ -673,7 +673,7 @@ mod tests {
         let wire = culprit_portable_roster::BuiltinPlan::new(plan).unwrap();
         let published = publish_plan(&wire, policy).unwrap();
         project_insights(&mut found, policy).unwrap();
-        let view = culprit_core::engines::PlanView::open(&published, owner).unwrap();
+        let view = culprit_portable_roster::PlanView::open(&published, owner).unwrap();
         let value = plan_json(view, &found).unwrap();
         assert!(!value.to_string().contains("CANARY"), "{value}");
         assert_eq!(value["root"]["object"], "shop.orders");

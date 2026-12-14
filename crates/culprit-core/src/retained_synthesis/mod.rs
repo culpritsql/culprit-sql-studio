@@ -12,6 +12,21 @@ mod retained_access;
 
 pub use checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
 
+impl crate::telemetry::CollectionDescription {
+    /// The native union binds the declared event source to its registered engine and partition.
+    pub(crate) fn retained_deadlocks(
+        &self,
+        owner: culprit_model::ResolvedEngine,
+    ) -> culprit_model::Result<culprit_evidence::original_projection::deadlocks::History<'_>> {
+        let invalid = || culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source"));
+        if !self.is_partition_qualified() {
+            return Err(invalid());
+        }
+        let history = self.observation.events().ok_or_else(invalid)?;
+        culprit_evidence::original_projection::deadlocks::History::bind(&self.source, &self.target, history, owner)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::remap_integrity;

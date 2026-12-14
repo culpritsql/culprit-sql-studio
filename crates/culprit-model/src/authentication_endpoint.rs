@@ -51,3 +51,19 @@ pub fn region_short(region: &str) -> String {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::aws_iam_host_allowed;
+
+    #[test]
+    fn iam_tokens_only_go_to_rds_hosts() {
+        assert!(aws_iam_host_allowed("shop.abc123.us-east-1.rds.amazonaws.com"));
+        assert!(aws_iam_host_allowed("shop.cluster-ro-abc123.eu-central-1.rds.amazonaws.com."));
+        assert!(aws_iam_host_allowed("shop.abc123.cn-north-1.rds.amazonaws.com.cn"));
+        assert!(!aws_iam_host_allowed("rds.amazonaws.com"));
+        assert!(!aws_iam_host_allowed("shop.rds.amazonaws.com.attacker.example"));
+        assert!(!aws_iam_host_allowed("evilrds.amazonaws.com.example"));
+        assert!(!aws_iam_host_allowed("shop.database.windows.net"));
+    }
+}

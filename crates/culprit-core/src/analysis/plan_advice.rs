@@ -213,7 +213,8 @@ mod tests {
         });
         let owner = crate::analysis::test_engine_access(&snapshot);
         let roster = culprit_portable_roster::builtin_roster();
-        super::annotate_admitted_plans(&mut snapshot, owner, crate::CheckEngines::Admitted(&roster).plans()).unwrap();
+        super::annotate_admitted_plans(&mut snapshot, owner, culprit_model::CheckEngines::Admitted(&roster).plans())
+            .unwrap();
 
         let query = &snapshot.queries()[0];
         let current = query.plan.as_ref().unwrap();

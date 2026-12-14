@@ -1,5 +1,4 @@
 //! Compare a scan with the independently captured collection target.
-use crate::telemetry::DatabaseIdentityExt;
 use culprit_protocol::CollectionTarget;
 
 impl crate::SnapshotDraft {

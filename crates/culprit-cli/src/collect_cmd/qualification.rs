@@ -70,7 +70,7 @@ pub(crate) async fn run(
             )
             .await?;
             value(out, &result)?;
-            Ok(if result.state == culprit_core::RecipeQualificationState::Installed { 0 } else { 2 })
+            Ok(if result.state == culprit_protocol::RecipeQualificationState::Installed { 0 } else { 2 })
         }
         QualificationCommand::Inspect(args) => {
             let outbox = Outbox::open(roster.clone(), &args.outbox)?;

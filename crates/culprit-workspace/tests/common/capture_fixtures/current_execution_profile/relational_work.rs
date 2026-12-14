@@ -134,7 +134,7 @@ pub fn current_execution_profile_relational_result(
     context.source_text_bytes =
         Some(((case.prefix().encode_utf16().count() + SQL.encode_utf16().count()) * 2).to_string());
     context.source_text_complete = true;
-    *plan = culprit_core::telemetry::plan_in(
+    *plan = culprit_plans::redact::plan_in(
         &xml,
         roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().plan_policy(),
     );

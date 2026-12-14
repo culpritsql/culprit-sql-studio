@@ -39,6 +39,6 @@ fn insight_items(plan: &Plan) -> Vec<culprit_model::plan::PlanInsight> {
     culprit_core::analysis::plan_presentation::insights_in(input).unwrap().items
 }
 
-fn redact_fixture(view: culprit_core::engines::PlanView<'_>) -> Plan {
+fn redact_fixture(view: culprit_portable_roster::PlanView<'_>) -> Plan {
     culprit_core::analysis::plan_presentation::redact_plan_in(view).unwrap()
 }

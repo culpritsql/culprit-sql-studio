@@ -334,7 +334,7 @@ fn cached_payload_sql(raw: &str) -> MssqlCachedPayload {
 fn cached_payload_plan(raw: &str) -> MssqlCachedPayload {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    cached_payload(raw, culprit_core::telemetry::plan_in(raw, owner.plan_policy()))
+    cached_payload(raw, culprit_plans::redact::plan_in(raw, owner.plan_policy()))
 }
 
 fn cached_payload(raw: &str, payload: DefinitionPayload) -> MssqlCachedPayload {
@@ -484,7 +484,7 @@ fn generic_case(engine: EngineId) -> (CollectionDescription, Vec<TelemetryRecord
             native_properties: Default::default(),
             source_text_bytes: None,
             plan: if engine == culprit_portable_roster::engine_ids::POSTGRES {
-                culprit_core::telemetry::plan_in(
+                culprit_plans::redact::plan_in(
                     "[{\"Plan\":{\"Node Type\":\"Seq Scan\",\"Relation Name\":\"items\"}}]",
                     roster.require(&engine).unwrap().plan_policy(),
                 )

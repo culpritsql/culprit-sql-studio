@@ -91,14 +91,14 @@ pub fn with_plan<R>(
     plan: &Plan,
     query: Option<&QueryStat>,
     project: impl FnOnce(
-        culprit_core::engines::PlanView<'_>,
+        culprit_portable_roster::PlanView<'_>,
         Option<&culprit_core::analysis::plan_runs::WorkloadPlan<'_>>,
     ) -> R,
 ) -> R {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&plan.engine).unwrap();
     let Some(query) = query else {
-        return project(culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(), None);
+        return project(culprit_portable_roster::PlanView::resolve(plan, &roster).unwrap(), None);
     };
     let file = format!("{}-demo.json", culprit_model::wire_name(&plan.engine));
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(file);
@@ -108,7 +108,7 @@ pub fn with_plan<R>(
     snapshot.workload.as_mut().unwrap().queries = vec![query];
     let snapshot = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
     let row = &snapshot.wire().queries()[0];
-    let view = culprit_core::engines::PlanView::resolve(row.plan.as_ref().unwrap(), &roster).unwrap();
+    let view = culprit_portable_roster::PlanView::resolve(row.plan.as_ref().unwrap(), &roster).unwrap();
     let workload = culprit_core::analysis::plan_runs::WorkloadPlan::open(view, snapshot, row).unwrap();
     project(view, Some(&workload))
 }

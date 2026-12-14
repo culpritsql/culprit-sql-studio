@@ -13,7 +13,7 @@ use culprit_model::NativeIdentity;
 use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
-use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown};
+use culprit_protocol::{CollectionBudget, CollectionSubject, ResourceDiscoveryRequest, SourceShutdown};
 
 fn fixture_binding() -> MssqlBinding {
     MssqlBinding(

@@ -241,7 +241,7 @@ fn portable_input_cannot_smuggle_another_engines_native_observation() {
 fn an_attached_plan_is_opened_under_its_own_admitted_owner() {
     let mut draft: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
-    let portable = crate::plan::plan_fixture(engine_ids::MSSQL);
+    let portable = crate::test_support::plan_fixture(engine_ids::MSSQL);
     let root_id = portable.root.id;
     let plan = culprit_portable_roster::BuiltinPlan::from_parts(
         portable,

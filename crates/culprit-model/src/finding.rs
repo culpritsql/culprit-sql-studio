@@ -465,4 +465,48 @@ mod tests {
         .unwrap();
         assert!(claims.is_empty());
     }
+
+    #[test]
+    fn what_a_finding_asks_tiles_and_plan_warnings_are_labelled() {
+        use crate::plan::PlanWarning;
+        use crate::reports::dashboard::TileKey;
+
+        for (a, label) in [
+            (Actionability::NeedsAttention, "Needs attention"),
+            (Actionability::OptionalImprovement, "Optional improvement"),
+            (Actionability::Information, "Information"),
+            (Actionability::History, "History"),
+        ] {
+            assert_eq!(a.label(), label);
+        }
+        for (key, label) in [
+            (TileKey::DbTime, "Database time"),
+            (TileKey::Findings, "Findings"),
+            (TileKey::TopQueries, "Top queries"),
+            (TileKey::Waits, "Where time goes"),
+            (TileKey::Now, "Right now"),
+            (TileKey::Health, "Health"),
+            (TileKey::Deadlocks, "Deadlocks"),
+            (TileKey::Indexes, "Indexes"),
+            (TileKey::Plans, "Plans"),
+            (TileKey::Statistics, "Query statistics"),
+            (TileKey::Storage, "Storage"),
+            (TileKey::Connections, "Connections"),
+            (TileKey::Replication, "Replication"),
+            (TileKey::Failures, "Failing queries"),
+        ] {
+            assert_eq!(key.label(), label);
+        }
+        for (w, label) in [
+            (PlanWarning::ImplicitConversion, "Implicit conversion"),
+            (PlanWarning::Spill, "Spills to disk"),
+            (PlanWarning::NoJoinPredicate, "No join predicate"),
+            (PlanWarning::MissingStatistics, "Missing statistics"),
+            (PlanWarning::MemoryGrant, "Memory grant issue"),
+            (PlanWarning::Misestimate, "Row estimate off"),
+            (PlanWarning::ResidualPredicate, "Filters after reading"),
+        ] {
+            assert_eq!(w.label(), label);
+        }
+    }
 }

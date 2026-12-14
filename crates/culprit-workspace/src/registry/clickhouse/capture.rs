@@ -1,7 +1,7 @@
 //! Attach the admitted recipe and capture custody to the driver's native results.
 
 use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, time::SourceContinuity};
-use culprit_protocol::{CollectionSubject, SourceShutdown};
+use culprit_protocol::{CollectionSubject, ResourceDiscoveryRequest, SourceShutdown};
 use std::sync::Arc;
 
 use super::ClickHouseBinding;

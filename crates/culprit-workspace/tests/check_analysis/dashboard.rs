@@ -248,7 +248,7 @@ fn plans_tile_keeps_individual_assessment_notes_in_the_plan() {
             culprit_portable_roster::builtin_roster()
         };
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+        let view = culprit_portable_roster::PlanView::resolve(plan, &roster).unwrap();
         culprit_core::analysis::query_plan_insights_in(
             snapshot,
             query,

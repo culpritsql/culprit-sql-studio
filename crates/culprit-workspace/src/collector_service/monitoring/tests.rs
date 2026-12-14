@@ -7,8 +7,8 @@ use crate::{
     NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, TelemetryProvider,
     TelemetryRequest,
 };
+use culprit_core::LiveState;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::{LiveState, RecipeQualificationState};
 use culprit_model::{
     AuthKind, ServerInfo,
     interactive::{ExplainMode, ResultSet},
@@ -23,6 +23,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
+use culprit_protocol::RecipeQualificationState;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, FleetCollectionEvent, FleetSummary, MonitoringGapReason, NativeReadContext,
     SourcePartition, SourceShutdown, TelemetryStream,

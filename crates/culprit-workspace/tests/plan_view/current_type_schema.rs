@@ -4,7 +4,7 @@ use culprit_mssql_portable::plan::MssqlCurrentTypeSchemaStatus;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::BuiltinPlanExt;
 fn plan_type_schema_in(
-    view: culprit_core::engines::PlanView<'_>,
+    view: culprit_portable_roster::PlanView<'_>,
 ) -> Option<culprit_model::plan::view::PlanCurrentTypeSchemaView> {
     culprit_core::analysis::plan_presentation::plan_view_resolved(view).ok()?.current_type_schema
 }

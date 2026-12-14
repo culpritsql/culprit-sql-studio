@@ -82,7 +82,7 @@ fn detail_plan(
     reference: &culprit_model::finding::QueryRef,
     plan: &culprit_portable_roster::BuiltinPlan,
 ) -> culprit_model::error::Result<Option<String>> {
-    use culprit_core::engines::PlanView;
+    use culprit_portable_roster::PlanView;
 
     let view = PlanView::resolve(plan, snapshot.roster())?;
     let plan = culprit_plans::redact_plan_in(view.wire(), crate::plan_io::scope(snapshot.roster()))?;

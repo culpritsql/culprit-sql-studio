@@ -11,7 +11,7 @@ pub struct StorageIdentities<'a> {
 
 impl<'a> StorageIdentities<'a> {
     /// Bind a checked-in file population without access to a workspace key.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn fixture_stamps(selected: &str, files: &[FileIo]) -> RedactionStamps {
         use crate::RedactionToken;

@@ -69,6 +69,7 @@ pub use local_captures::{
 pub use scan::captured::ScanAttachment;
 pub mod marks;
 pub mod native_logs;
+pub use native_logs::{ImportedNativeEvents, NativeLogAnalysis, NativeLogArtifact, NativeLogFormat};
 #[cfg(feature = "notify")]
 pub mod notify;
 mod operation;

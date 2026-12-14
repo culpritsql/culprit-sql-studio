@@ -1568,6 +1568,21 @@ class FinalArchitectureTests(unittest.TestCase):
                               "lib.rs:4 sqlite", "lib.rs:5 sqlite", "lib.rs:8 SQLITE", "lib.rs:9 sqlite"])
             self.assertEqual(len(evidence), len(collector) + 4)
 
+            protocol = root / "crates/culprit-protocol/src"
+            protocol.mkdir(parents=True, exist_ok=True)
+            (protocol / "lib.rs").write_text("mod warehouse_connection;\n")
+            (protocol / "warehouse_connection.rs").write_text(
+                "pub enum WarehouseEndpoint {\n"
+                "    Adx { endpoint: String },\n"
+                "    Clickhouse { endpoint: String },\n"
+                "}\n"
+                'const FORBIDDEN_TARGET: &str = "clickhouse";\n'
+            )
+            rust = BOUNDARIES.RustSources(root, strict=True)
+            protocol_sites = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-protocol", rust))
+            self.assertEqual([site.rsplit("/", 1)[1] for site in protocol_sites],
+                             ["warehouse_connection.rs:5 clickhouse"])
+
     def test_final_roots_refuse_core_through_direct_transitive_and_optional_edges(self):
         knowledge = [(tag, f"culprit-{tag}", set(), set())
                      for tag in (*sorted(BOUNDARIES.ENGINE_DIRS), "postgres-family")]

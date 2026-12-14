@@ -9,12 +9,11 @@ use culprit_evidence::original_projection::{
     admit_captures_in, references::from_capture, state::CapturedRows, wait_intervals::WaitIntervals,
 };
 use culprit_model::Result;
-use culprit_protocol::WarehouseProjection;
-use culprit_protocol::WindowNativeClock;
+use culprit_protocol::{WarehouseProjection, WindowJobsPoint, WindowNativeClock, WindowReplicationPoint};
 
 use crate::{
-    ResourceSample, WindowJobsPoint, WindowMemoryClerkPoint, WindowReplicationPoint, WindowResourceCapture,
-    WindowSchemaCatalog, WindowStoragePoint, WindowTelemetry,
+    ResourceSample, WindowMemoryClerkPoint, WindowResourceCapture, WindowSchemaCatalog, WindowStoragePoint,
+    WindowTelemetry,
     telemetry::{SnapshotDataset, TelemetryCollection},
 };
 use culprit_model::WaitClass;
@@ -131,7 +130,7 @@ pub(super) fn project(
         if source.observation.collection() == TelemetryCollection::DeadlockHistory {
             for record in capture.records() {
                 if let TelemetryRecord::Deadlock(event) = &record.row().record {
-                    let deadlock = crate::deadlock::retained(source, owner)?.graph(event)?;
+                    let deadlock = source.retained_deadlocks(owner)?.graph(event)?;
                     if seen_deadlocks.insert(deadlock.id.clone()) {
                         telemetry.deadlocks.push(deadlock);
                     }

@@ -38,7 +38,7 @@ impl Refine for NoChange {
         _: &Snapshot,
         _: &mut Vec<Finding>,
         _: culprit_model::engine_access::EngineAccess,
-        _: crate::CheckEngines<'_>,
+        _: culprit_model::CheckEngines<'_>,
     ) -> Vec<culprit_model::refinement::RefinementDecision> {
         vec![culprit_model::refinement::RefinementDecision {
             rule: self.name().into(),
@@ -55,7 +55,7 @@ struct Extra {
     version: Option<&'static str>,
 }
 impl Check for Extra {
-    fn info_in(&self, engines: crate::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         let mut info = crate::analysis::all()[0].info_in(engines);
         info.id = culprit_model::CheckId::parse(&self.id).unwrap();
         info
@@ -102,7 +102,7 @@ fn only_registered_extensions_keep_their_own_versions_and_order() {
     let snapshot = snapshot();
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
-    let engines = crate::CheckEngines::Admitted(&roster);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
     let builtin = crate::analysis::all()[0].info_in(engines).id;
     let report = Pipeline::builtin()
         .with_check_in(Arc::new(Extra { id: "example-provenance".into(), version: Some("1.2") }), engines)
@@ -200,7 +200,7 @@ struct ObservedDescription {
 }
 
 impl Check for ObservedDescription {
-    fn info_in(&self, engines: crate::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         let count = self.descriptions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let id = if count == 0 { None } else { self.replacement }.unwrap_or("observed-description");
         CheckInfo {
@@ -231,8 +231,9 @@ fn one_description_per_run_drives_both_assessment_and_provenance() {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&input.server.engine)).unwrap();
     let owner = roster.require(&input.server.engine).unwrap();
     let observed = Arc::new(ObservedDescription::default());
-    let pipeline =
-        Pipeline::builtin().without_checks().with_check_in(observed.clone(), crate::CheckEngines::Admitted(&roster));
+    let pipeline = Pipeline::builtin()
+        .without_checks()
+        .with_check_in(observed.clone(), culprit_model::CheckEngines::Admitted(&roster));
     assert_eq!(observed.descriptions.load(Relaxed), 1);
     for pass in 1..=2 {
         let report = pipeline.run_admitted(input.clone(), &roster, owner).unwrap();
@@ -253,9 +254,9 @@ fn a_changed_extension_identity_is_rejected_before_it_can_run() {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&input.server.engine)).unwrap();
     let owner = roster.require(&input.server.engine).unwrap();
     let replaced = Arc::new(ObservedDescription { replacement: Some("config"), ..Default::default() });
-    let pipeline = Pipeline::builtin().with_check_in(replaced.clone(), crate::CheckEngines::Admitted(&roster));
+    let pipeline = Pipeline::builtin().with_check_in(replaced.clone(), culprit_model::CheckEngines::Admitted(&roster));
     let access = culprit_model::engine_access::EngineAccess::admitted(owner);
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
     assert!(pipeline.checks().last().unwrap().run_in(&input, access, plans).is_err());
     assert!(pipeline.run_admitted(input, &roster, owner).is_err());
     assert_eq!(replaced.runs.load(Relaxed), 0);
@@ -265,7 +266,7 @@ fn a_changed_extension_identity_is_rejected_before_it_can_run() {
 fn wrong_snapshot_owner_is_refused_before_any_plugin_callback() {
     struct NeverCalled;
     impl Check for NeverCalled {
-        fn info_in(&self, _: crate::CheckEngines<'_>) -> CheckInfo {
+        fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> CheckInfo {
             panic!("ownership must be checked before metadata");
         }
 
@@ -306,7 +307,7 @@ fn wrong_snapshot_owner_is_refused_before_any_plugin_callback() {
 
 #[test]
 fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
-    use crate::CheckEngines;
+    use culprit_model::CheckEngines;
     use culprit_model::{
         check_evidence::CheckEvidence,
         engine_access::{CheckPlans, EngineAccess},

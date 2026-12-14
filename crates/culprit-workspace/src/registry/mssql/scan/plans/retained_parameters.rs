@@ -184,7 +184,7 @@ async fn native_xml_attribute_whitespace_keeps_original_parameter_proof_through_
 
     let mut changed = (**retained).clone();
     changed.batch_plan.payload =
-        culprit_core::telemetry::plan_in(&xml.replace("NodeId=\"7\"", "NodeId=\"8\""), mssql_owner().plan_policy());
+        culprit_plans::redact::plan_in(&xml.replace("NodeId=\"7\"", "NodeId=\"8\""), mssql_owner().plan_policy());
     assert!(!changed.is_valid(), "a canonical body change must still invalidate the original proof");
 }
 

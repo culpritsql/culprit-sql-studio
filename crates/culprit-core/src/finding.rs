@@ -84,7 +84,7 @@ mod telemetry_finding {
             let value = serde_json::Value::deserialize(input)?;
             let engine_tag =
                 value.pointer("/snapshot/server/engine").and_then(serde_json::Value::as_str).map(str::to_owned);
-            let fragments = engine_tag.as_deref().and_then(crate::engines::advice_fragments_for_read);
+            let fragments = engine_tag.as_deref().and_then(culprit_portable_roster::advice_fragments_for_read);
             let wire = culprit_model::with_optional_engine_advice_fragments(engine_tag.as_deref(), fragments, || {
                 serde_json::from_value::<ReportWire>(value).map_err(serde::de::Error::custom)
             })?;

@@ -62,8 +62,10 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
 async fn native_instance_discovery_and_capture_share_identity_across_database_routes() {
     let specification = spec();
     let provider = crate::registry::postgres::PostgresBinding::new(&specification).unwrap();
-    let discovery =
-        ResourceDiscoveryRequest { kind: SharedResourceKind::Instance, budget: CollectionBudget::default() };
+    let discovery = culprit_protocol::ResourceDiscoveryRequest {
+        kind: SharedResourceKind::Instance,
+        budget: CollectionBudget::default(),
+    };
     let first = provider.telemetry_resources(&discovery).await.unwrap();
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].collections, vec![TelemetryCollection::Snapshot(SnapshotDataset::Operational)]);

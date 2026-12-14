@@ -21,7 +21,7 @@ pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
             portable::DECLARATION.id.as_str(),
             snapshot,
             culprit_model::engine_access::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
+            culprit_model::CheckEngines::Admitted(&roster).plans(),
         )
     }
 }
@@ -31,7 +31,7 @@ pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
 pub(crate) fn scan_groups(snapshot: &Snapshot) -> Vec<ScanGroup<'_>> {
     let roster = culprit_portable_roster::builtin_roster();
     let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
-    scan_groups_in(snapshot, access, Some(crate::CheckEngines::Admitted(&roster).plans()))
+    scan_groups_in(snapshot, access, Some(culprit_model::CheckEngines::Admitted(&roster).plans()))
 }
 
 pub(crate) fn scan_groups_in<'s>(

@@ -2423,7 +2423,7 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
     out.push(("verify/session-statement", verify_line(&s, q, Expect::Session)));
     let info = {
         let roster = culprit_portable_roster::builtin_roster();
-        crate::analysis::checks::KitCheck::info_in(&HeavyQueryCheck, crate::CheckEngines::Admitted(&roster))
+        crate::analysis::checks::KitCheck::info_in(&HeavyQueryCheck, culprit_model::CheckEngines::Admitted(&roster))
     };
     out.push(("info", format!("title: {}\ndescription: {}", info.title, info.description)));
     out
@@ -4010,7 +4010,7 @@ fn refused_plan_whole_scan_matches_missing_plan() {
     let readings = Readings {
         snapshot: &snapshot,
         access,
-        plans: crate::CheckEngines::Admitted(&roster).plans(),
+        plans: culprit_model::CheckEngines::Admitted(&roster).plans(),
         policies: crate::engines::builtin_analysis_policies(),
     };
     assert!(readings.plan(0).is_none());

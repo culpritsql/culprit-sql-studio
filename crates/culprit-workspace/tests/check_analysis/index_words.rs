@@ -34,7 +34,7 @@ fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
         let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_model::engine_access::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans()).unwrap()
+        culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_model::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_model::engine_access::EngineAccess::admitted(owner), culprit_model::CheckEngines::Admitted(&roster).plans()).unwrap()
     }
 }
 
@@ -154,7 +154,7 @@ fn every_index_check_describes_itself() {
         let roster = culprit_portable_roster::builtin_roster();
         culprit_core::analysis::all()
             .into_iter()
-            .map(|check| check.info_in(culprit_core::CheckEngines::Admitted(&roster)))
+            .map(|check| check.info_in(culprit_model::CheckEngines::Admitted(&roster)))
             .collect::<Vec<_>>()
     }
     .into_iter()
@@ -1243,8 +1243,8 @@ verify: Re-scan after representative runs and compare reads and time per run wit
 // YSQL: a new ordered index may start on one tablet.
 #[test]
 fn a_scan_on_yugabyte() {
-    use culprit_core::{CheckEngines, ResolvedSnapshot};
-    use culprit_model::{EngineRefusal, engine_access::EngineAccess, identity::DatabaseIdentity};
+    use culprit_core::ResolvedSnapshot;
+    use culprit_model::{CheckEngines, EngineRefusal, engine_access::EngineAccess, identity::DatabaseIdentity};
 
     let mut relabelled = snapshot("postgres-demo.json");
     relabelled.server.engine = culprit_portable_roster::engine_ids::YUGABYTE;

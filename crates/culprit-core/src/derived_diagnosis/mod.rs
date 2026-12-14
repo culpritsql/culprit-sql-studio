@@ -18,7 +18,7 @@ impl contract::RecordedFinding for Finding {
     type Facts = crate::FindingFacts;
 
     fn advice_fragments(engine: &str) -> Option<culprit_model::AdviceFragmentSet> {
-        crate::engines::advice_fragments_for_read(engine)
+        culprit_portable_roster::advice_fragments_for_read(engine)
     }
 
     fn redact_for_profile(&self, profile: &culprit_model::Profile) -> Result<Self> {

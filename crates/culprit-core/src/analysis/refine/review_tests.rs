@@ -574,7 +574,7 @@ fn built_in_refinement_treats_finding_ids_as_opaque() {
             .filter(|check| {
                 let info = {
                     let roster = culprit_portable_roster::builtin_roster();
-                    check.info_in(crate::CheckEngines::Admitted(&roster))
+                    check.info_in(culprit_model::CheckEngines::Admitted(&roster))
                 };
                 info.engines.contains(&s.server.engine)
                     && info.requires.iter().all(|capability| s.server.has(*capability))
@@ -588,7 +588,7 @@ fn built_in_refinement_treats_finding_ids_as_opaque() {
                     .run_in(
                         snapshot,
                         culprit_model::engine_access::EngineAccess::admitted(owner),
-                        crate::CheckEngines::Admitted(&roster).plans(),
+                        culprit_model::CheckEngines::Admitted(&roster).plans(),
                     )
                     .unwrap()
             })

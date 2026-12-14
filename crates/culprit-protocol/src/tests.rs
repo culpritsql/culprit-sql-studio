@@ -412,8 +412,28 @@ fn export_protocol_declarations() {
     ReadStopCount::export(&config).unwrap();
     connection::ConnectionSpec::export(&config).unwrap();
     connection::SshConfig::export(&config).unwrap();
+    connection::ConnectionSecurity::export(&config).unwrap();
+    connection::ConnectionSecurityInfo::export(&config).unwrap();
+    WarehouseAzureProfile::export(&config).unwrap();
+    WarehouseAwsProfile::export(&config).unwrap();
+    WarehouseEndpoint::export(&config).unwrap();
+    WarehouseRecovery::export(&config).unwrap();
+    WarehouseConnectionSettings::export(&config).unwrap();
+    WarehouseConnectionRef::export(&config).unwrap();
+    WarehouseConnectionInfo::export(&config).unwrap();
+    SaveWarehouseConnection::export(&config).unwrap();
+    WarehouseAnalysisLimitations::export(&config).unwrap();
+    WarehouseIncidentView::<()>::export(&config).unwrap();
+    WindowReplicationPoint::export(&config).unwrap();
+    WindowMemoryGrantKind::export(&config).unwrap();
+    WindowMemoryGrantPoint::export(&config).unwrap();
+    WindowJobsPoint::export(&config).unwrap();
+    RecipeQualificationState::export(&config).unwrap();
+    RecipeQualificationSummary::<()>::export(&config).unwrap();
     crate::Session::export(&config).unwrap();
     SessionActionOutcome::export(&config).unwrap();
+    SessionActionRoute::export(&config).unwrap();
+    SessionActionRequest::export(&config).unwrap();
     SessionActionTarget::export(&config).unwrap();
     SessionResourceUsage::export(&config).unwrap();
     SessionStatementContext::export(&config).unwrap();
@@ -709,6 +729,38 @@ fn export_protocol_declarations() {
     reports::blocking::MetadataQueueReport::<(), ()>::export(&config).unwrap();
     reports::blocking::BlockingReport::<(), (), (), ()>::export(&config).unwrap();
     reports::blocking::MaintenanceBlockingReport::<(), (), (), (), ()>::export(&config).unwrap();
+    ResourceDiscoveryRequest::export(&config).unwrap();
+    CollectionResource::<()>::export(&config).unwrap();
+    OutboxEntry::<()>::export(&config).unwrap();
+    OutboxStatus::<()>::export(&config).unwrap();
+}
+
+#[test]
+fn informational_integrity_cannot_be_promoted_to_resolved_coverage() {
+    let mut coverage = ReferenceCoverage {
+        queries: DefinitionCoverage { required: 1, resolved: 0, unresolved: 1 },
+        integrity_complete: true,
+        ..Default::default()
+    };
+    assert!(coverage.is_valid());
+    assert!(!coverage.complete);
+    coverage.complete = true;
+    assert!(!coverage.is_valid());
+    coverage.queries = DefinitionCoverage { required: 1, resolved: 1, unresolved: 0 };
+    assert!(coverage.is_valid());
+    coverage.activity = Some(ActivityReferenceCoverage { observations: 1, complete: false });
+    assert!(!coverage.is_valid(), "informational reference handling never bypasses the native Activity roster");
+}
+
+#[test]
+fn inconsistent_or_overflowed_reference_counts_cannot_attest_integrity() {
+    for queries in [
+        DefinitionCoverage { required: 1, resolved: 1, unresolved: 1 },
+        DefinitionCoverage { required: 0, resolved: u32::MAX, unresolved: 1 },
+    ] {
+        let coverage = ReferenceCoverage { queries, integrity_complete: true, ..Default::default() };
+        assert!(!coverage.is_valid());
+    }
 }
 
 #[test]

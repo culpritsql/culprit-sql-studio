@@ -198,7 +198,7 @@ impl RefineFixture for culprit_checks::refine::RefinePolicy {
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         let engine = culprit_model::engine_access::EngineAccess::admitted(owner);
-        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
         // Some isolated rule fixtures deliberately omit a complete catalog.
         // Open a scan only when a rule needs to rerun an actual plan diagnosis.
         let rebuild = |positions: &[usize], id: &culprit_model::FindingId| {

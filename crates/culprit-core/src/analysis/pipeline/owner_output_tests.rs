@@ -1,6 +1,6 @@
 use super::{Arc, Check, Finding, Pipeline, Refine, Report};
-use crate::CheckEngines;
 use crate::SnapshotDraft as Snapshot;
+use culprit_model::CheckEngines;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{
     CaptureIdentity,
@@ -43,7 +43,7 @@ impl Refine for InsertGrant {
         _: &Snapshot,
         findings: &mut Vec<Finding>,
         _: culprit_model::engine_access::EngineAccess,
-        _: crate::CheckEngines<'_>,
+        _: culprit_model::CheckEngines<'_>,
     ) -> Vec<culprit_model::refinement::RefinementDecision> {
         findings[0].facts.statement_grant = Some(self.0.clone());
         Vec::new()
@@ -61,7 +61,7 @@ impl Refine for Observe {
         _: &Snapshot,
         _: &mut Vec<Finding>,
         _: culprit_model::engine_access::EngineAccess,
-        _: crate::CheckEngines<'_>,
+        _: culprit_model::CheckEngines<'_>,
     ) -> Vec<culprit_model::refinement::RefinementDecision> {
         self.0.store(true, Ordering::Relaxed);
         Vec::new()

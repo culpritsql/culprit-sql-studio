@@ -22,6 +22,10 @@ use culprit_protocol::{
     PublishedResourceWindow, SampleHistoryDescription, WarehouseWindowGap, WarehouseWindowQuery, WarehouseWindowView,
     WindowNativeClock, WindowPublishedRules, derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE,
 };
+use culprit_protocol::{
+    WarehouseAnalysisLimitations, WindowJobsPoint, WindowMemoryGrantKind, WindowMemoryGrantPoint,
+    WindowReplicationPoint,
+};
 use std::sync::atomic::Ordering;
 
 async fn fixture() -> (Fixture, WarehouseWindowQuery) {

@@ -66,7 +66,7 @@ mod tests {
             plan.engine = culprit_portable_roster::engine_ids::MYSQL
         });
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
         assert!(local_plan_owner(&snapshot.queries()[0], plans, &snapshot.server.engine).is_none());
         snapshot.workload.as_mut().unwrap().queries[0].plan = None;
         let findings = unstable_query(&snapshot);

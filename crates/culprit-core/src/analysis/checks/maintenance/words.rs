@@ -47,7 +47,7 @@ fn every_maintenance_check_describes_itself() {
         .iter()
         .map(|c| {
             let roster = culprit_portable_roster::builtin_roster();
-            let engines = crate::CheckEngines::Admitted(&roster);
+            let engines = culprit_model::CheckEngines::Admitted(&roster);
             let info = c.info_in(engines);
             format!("{}: {}: {}", info.id, info.title, info.description)
         })
@@ -58,7 +58,7 @@ fn every_maintenance_check_describes_itself() {
 fn said_slot(id: &str, snapshot: &Snapshot) -> String {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
-    let engines = crate::CheckEngines::Admitted(&roster);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
     let check = crate::analysis::all().into_iter().find(|check| check.info_in(engines).id == id).unwrap();
     let findings = check.run_in(snapshot, access, engines.plans()).unwrap();
     assert!(!findings.is_empty(), "{id} found nothing");

@@ -15,7 +15,7 @@ mod tests;
 pub use culprit_model::plan::{NativeLogIssue, NativeLogLimits, NativeLogProblem};
 pub use record::{NativeSessionLine, PostgresFailureKind, PostgresLogRecord};
 
-pub use super::log::PostgresLogFormat;
+pub use super::log::{PostgresLogFailureObservation, PostgresLogFormat};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsedLogBatch {

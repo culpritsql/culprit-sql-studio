@@ -2231,7 +2231,7 @@ fn a_stopped_heavy_query_keeps_its_measured_share_without_an_inferred_wait_cause
 
 /// The heavy-query check alone, before the refine stage takes away a heavy query another finding explains.
 fn heavy_queries(s: &Snapshot) -> Vec<culprit_core::Finding> {
-    let check = culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == "heavy-query").expect("heavy-query");
+    let check = culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_model::CheckEngines::Admitted(&roster)) }.id == "heavy-query").expect("heavy-query");
     {
         let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -2240,7 +2240,7 @@ fn heavy_queries(s: &Snapshot) -> Vec<culprit_core::Finding> {
             .run_in(
                 snapshot,
                 culprit_model::engine_access::EngineAccess::admitted(owner),
-                culprit_core::CheckEngines::Admitted(&roster).plans(),
+                culprit_model::CheckEngines::Admitted(&roster).plans(),
             )
             .unwrap()
     }

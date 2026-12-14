@@ -131,7 +131,7 @@ impl Workspace {
     pub async fn discover_resources(
         &self,
         name: &str,
-        request: &culprit_core::telemetry::ResourceDiscoveryRequest,
+        request: &culprit_protocol::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         request.budget.validate()?;
         let observed = self.connections().observed_provider_in(name, self.roster()).await?;

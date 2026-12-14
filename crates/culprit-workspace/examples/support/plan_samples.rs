@@ -1,5 +1,5 @@
-use culprit_core::PlanSample;
 use culprit_model::DatabaseProduct;
+use culprit_portable_roster::PlanSample;
 
 use serde::Deserialize;
 

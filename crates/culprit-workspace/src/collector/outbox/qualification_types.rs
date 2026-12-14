@@ -2,11 +2,12 @@
 
 use super::{CaptureRoute, CompletedQualificationOriginal, problem};
 use crate::collector::capture::SourceFactory;
-use culprit_core::{RecipeQualificationState, RecipeQualificationSummary, telemetry::*};
+use culprit_core::{RecipeQualificationSummary, telemetry::*};
 use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest, valid_digest};
 use culprit_protocol::RecipeQualificationGap;
+use culprit_protocol::RecipeQualificationState;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,

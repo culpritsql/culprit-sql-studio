@@ -15,7 +15,7 @@ fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>>
 #[cfg(test)]
 mod tests {
     use super::portable::ScanHeavyCheck;
-    use crate::CheckEngines;
+    use culprit_model::CheckEngines;
     use culprit_model::{engine_access::EngineAccess, plan::NodeKind};
 
     fn frequent_table_scans() -> super::Snapshot {

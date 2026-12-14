@@ -3,9 +3,6 @@ use ts_rs::TS;
 
 use culprit_model::snapshot_options::SnapshotOptions;
 
-mod scan_request;
-mod server;
-mod session_action;
 #[cfg(test)]
 mod snapshot_admission_tests;
 mod snapshot_pair;
@@ -14,8 +11,6 @@ mod tests;
 mod workload;
 
 pub use snapshot_pair::{IndexNative, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative};
-
-pub use session_action::{SessionActionRequest, SessionActionRoute};
 
 pub use workload::{
     PlanAttachment, PlanHistory, PlanVariant, QueryCostsNative, QueryNative, QueryStat, Workload, WorkloadNative,
@@ -49,12 +44,9 @@ mod current_format {
 
 mod telemetry_model {
     use super::current_format;
-    use super::{
-        Deserialize, QueryStat, Serialize, SessionActionRoute, SnapshotOptions, TS, Workload, scan_request,
-        snapshot_pair,
-    };
+    use super::{Deserialize, QueryStat, Serialize, SnapshotOptions, TS, Workload, snapshot_pair};
     use culprit_model::{Environment, MissingCapability, ServerInfo, SessionAction, catalog::StatisticsInfo};
-    use culprit_protocol::Session;
+    use culprit_protocol::{Session, SessionActionRequest, SessionActionRoute, SessionActionTarget};
 
     use culprit_mssql::catalog::projection::{MssqlIndexExt, MssqlTableExt};
 
@@ -249,7 +241,7 @@ mod telemetry_model {
         #[serde(remote = "SnapshotDraft")]
         #[engine_owners(source = Self::admission_owner, validate = Self::validate_admission_identity)]
         pub SnapshotDraft {
-            #[serde(flatten, with = "scan_request")]
+            #[serde(flatten, with = "culprit_model::snapshot_options::recorded_scan_request")]
             pub options: Option<SnapshotOptions>,
         }
     }
@@ -259,7 +251,7 @@ mod telemetry_model {
         pub SnapshotDeclaration {
             #[serde(flatten)]
             #[ts(flatten)]
-            request: scan_request::RecordedScanRequest,
+            request: culprit_model::snapshot_options::RecordedScanRequest,
         }
     }
 
@@ -384,6 +376,42 @@ mod telemetry_model {
         pub fn blocking_incomplete(&self) -> bool {
             !self.notes.is_empty()
                 || self.sessions.iter().any(|s| s.blocked_by.is_none() && s.waiting_on_lock == Some(true))
+        }
+
+        pub fn action_request_in(
+            &self,
+            session: &str,
+            action: SessionAction,
+            roster: &culprit_model::Roster,
+        ) -> culprit_model::error::Result<SessionActionRequest> {
+            self.action_request_with(session, action, |id| roster.require(&id).map(|owner| owner.spec()))
+        }
+
+        fn action_request_with(
+            &self,
+            session: &str,
+            action: SessionAction,
+            profile_for_claim: impl FnOnce(
+                culprit_model::EngineId,
+            ) -> culprit_model::error::Result<&'static culprit_model::Profile>,
+        ) -> culprit_model::error::Result<SessionActionRequest> {
+            if !self.session_actions.contains(&action) {
+                return Err(SessionActionTarget::unavailable());
+            }
+            let mut rows = self.sessions.iter().filter(|row| row.id == session);
+            let row = rows.next().ok_or_else(SessionActionTarget::changed)?;
+            if rows.next().is_some() {
+                return Err(SessionActionTarget::changed());
+            }
+            let request = SessionActionRequest {
+                route: self.session_action_route.clone().ok_or_else(SessionActionTarget::unavailable)?,
+                target: row.action_target.clone().ok_or_else(SessionActionTarget::unavailable)?,
+                action,
+            };
+            if request.validated_session_with(profile_for_claim)? != row.id {
+                return Err(SessionActionTarget::changed());
+            }
+            Ok(request)
         }
     }
 }

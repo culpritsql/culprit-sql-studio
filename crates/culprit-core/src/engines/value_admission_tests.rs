@@ -388,7 +388,7 @@ mod fixtures {
         }
 
         let mssql = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-        let mut portable = crate::plan::plan_fixture(culprit_portable_roster::engine_ids::MSSQL);
+        let mut portable = crate::test_support::plan_fixture(culprit_portable_roster::engine_ids::MSSQL);
         portable.warnings.push(warning);
         let plan = culprit_portable_roster::BuiltinPlan::new(portable).unwrap();
         assert!(PlanView::resolve(&plan, &mssql).is_ok());
@@ -406,13 +406,13 @@ mod fixtures {
                 ))),
                 ..Default::default()
             }));
-        let portable = crate::plan::plan_fixture(culprit_portable_roster::engine_ids::MSSQL);
+        let portable = crate::test_support::plan_fixture(culprit_portable_roster::engine_ids::MSSQL);
         let plan = culprit_portable_roster::BuiltinPlan::from_parts(portable, Some(attachment.clone())).unwrap();
         let roster = sqlite_only();
         assert_eq!(roster.admit_value(&attachment), Err(refused(&roster, culprit_portable_roster::engine_ids::MSSQL)));
         assert_eq!(roster.admit_value(&plan), Err(refused(&roster, culprit_portable_roster::engine_ids::MSSQL)));
         assert_eq!(culprit_portable_roster::builtin_roster().admit_value(&plan), Ok(()));
-        let foreign = crate::plan::plan_fixture(culprit_portable_roster::engine_ids::SQLITE);
+        let foreign = crate::test_support::plan_fixture(culprit_portable_roster::engine_ids::SQLITE);
         assert!(culprit_portable_roster::BuiltinPlan::from_parts(foreign, Some(attachment)).is_err());
     }
 
@@ -421,7 +421,7 @@ mod fixtures {
         use culprit_mssql_portable::plan::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
         use culprit_portable_roster::BuiltinPlanExt;
 
-        let mut plan = culprit_portable_roster::BuiltinPlan::new(crate::plan::plan_fixture(
+        let mut plan = culprit_portable_roster::BuiltinPlan::new(crate::test_support::plan_fixture(
             culprit_portable_roster::engine_ids::POSTGRES,
         ))
         .unwrap();

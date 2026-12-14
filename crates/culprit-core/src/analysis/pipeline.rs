@@ -42,7 +42,7 @@ mod maintenance_progress;
 mod mssql;
 mod mysql;
 mod operational_reports;
-mod recorded_operational;
+use culprit_protocol::capture_history as recorded_operational;
 mod replication;
 mod runtime_populations;
 mod statement_work;
@@ -94,7 +94,7 @@ pub trait Refine: Send + Sync {
         snapshot: &Snapshot,
         findings: &mut Vec<Finding>,
         engine: culprit_model::engine_access::EngineAccess,
-        engines: crate::CheckEngines<'_>,
+        engines: culprit_model::CheckEngines<'_>,
     ) -> Vec<culprit_model::refinement::RefinementDecision>;
 }
 
@@ -250,7 +250,7 @@ impl Pipeline {
         self
     }
 
-    pub fn with_check_in(mut self, check: Arc<dyn Check>, engines: crate::CheckEngines<'_>) -> Self {
+    pub fn with_check_in(mut self, check: Arc<dyn Check>, engines: culprit_model::CheckEngines<'_>) -> Self {
         let id = check.info_in(engines).id;
         if !self.checks.iter().any(|c| c.id() == &id) {
             self.extensions.push(culprit_model::analysis_provenance::AnalysisExtension {
@@ -311,7 +311,7 @@ impl Pipeline {
         self.run_in(
             snapshot,
             culprit_model::engine_access::EngineAccess::admitted(engine),
-            crate::CheckEngines::Admitted(roster),
+            culprit_model::CheckEngines::Admitted(roster),
             contributions,
         )
     }
@@ -323,7 +323,7 @@ impl Pipeline {
         engine: culprit_model::ResolvedEngine,
     ) -> culprit_model::error::Result<Report> {
         let engine = crate::ResolvedSnapshot::open(&snapshot, roster, engine)?.engine();
-        let engines = crate::CheckEngines::Admitted(roster);
+        let engines = culprit_model::CheckEngines::Admitted(roster);
         let pipeline =
             extra.iter().fold(Self::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines));
         pipeline.run_in(
@@ -344,7 +344,7 @@ impl Pipeline {
         let source = inputs.source;
         let snapshot = source.wire();
         let roster = source.roster();
-        let engines = crate::CheckEngines::Admitted(roster);
+        let engines = culprit_model::CheckEngines::Admitted(roster);
         let mut contributions = inputs.contributions(supplied.clone())?;
         crate::analysis::jobs::bind_contribution(source, jobs_report.as_ref(), &mut contributions)?;
         let scan = inputs.scan(&contributions)?;
@@ -378,7 +378,7 @@ impl Pipeline {
         &self,
         mut snapshot: Snapshot,
         mut engine: culprit_model::engine_access::EngineAccess,
-        engines: crate::CheckEngines<'_>,
+        engines: culprit_model::CheckEngines<'_>,
         supplied: &Contributions,
     ) -> culprit_model::error::Result<Report> {
         let roster = engines.roster();

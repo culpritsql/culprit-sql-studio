@@ -174,7 +174,7 @@ async fn retained_plan_coverage_belongs_to_the_declaring_engine_without_losing_p
         let owner = roster.require(&engine).unwrap();
         for row in &mut rows {
             if let TelemetryRecord::PlanDefinition(plan) = row {
-                plan.plan = culprit_core::telemetry::plan_in(native_plan, owner.plan_policy());
+                plan.plan = culprit_plans::redact::plan_in(native_plan, owner.plan_policy());
                 assert!(plan.plan.is_available(), "{engine:?}");
             }
         }
@@ -389,7 +389,7 @@ async fn plan_interval(hour: u32, evidence: PlanEvidence) -> EvidenceCapture {
         .expect("the controlled context has a recorded plan");
     plan.plan = match evidence {
         PlanEvidence::QueryOnly => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
-        _ => culprit_core::telemetry::plan_in(include_str!("insights/pg-heap-fetches.json"), owner.plan_policy()),
+        _ => culprit_plans::redact::plan_in(include_str!("insights/pg-heap-fetches.json"), owner.plan_policy()),
     };
     if matches!(evidence, PlanEvidence::IndependentCache) {
         // The cache keeps its own identity. An unresolved reference would instead claim a measured plan.

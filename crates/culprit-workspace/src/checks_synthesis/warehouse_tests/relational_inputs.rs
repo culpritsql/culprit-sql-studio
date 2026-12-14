@@ -438,7 +438,7 @@ async fn custom_retained_gold(
         retained.context.identity.plan_generation = "77".into();
     }
     retained.batch_plan = MssqlCachedPayload {
-        payload: culprit_core::telemetry::plan_in(
+        payload: culprit_plans::redact::plan_in(
             &padded_xml,
             crate::fixture_admission::fixture_engine(culprit_portable_roster::engine_ids::MSSQL).plan_policy(),
         ),

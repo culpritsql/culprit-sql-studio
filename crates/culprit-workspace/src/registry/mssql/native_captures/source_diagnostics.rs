@@ -82,7 +82,7 @@ fn row_facts(source: &CollectionDescription, record: &TelemetryRecord) -> Value 
                 "proofs_match_source":row.fact.native_plan_proofs_match(source),
                 "statement_redaction_stable":stable(&value.statement.payload, |payload| payload.clone_redacted_for_grammar(owner.grammar())),
                 "plan_redaction_stable":stable(&value.batch_plan.payload, |payload| match payload {
-                    DefinitionPayload::Available { text, .. } => culprit_core::telemetry::plan_in(text, owner.plan_policy()),
+                    DefinitionPayload::Available { text, .. } => culprit_plans::redact::plan_in(text, owner.plan_policy()),
                     unavailable => unavailable.clone(),
                 }),
             })),

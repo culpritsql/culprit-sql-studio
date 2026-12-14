@@ -467,8 +467,8 @@ struct AnalysisWitness {
 
 #[cfg(feature = "sqlite")]
 impl culprit_core::Check for AnalysisWitness {
-    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
-        let culprit_core::CheckEngines::Admitted(roster) = engines;
+    fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
+        let culprit_model::CheckEngines::Admitted(roster) = engines;
         assert!(std::ptr::eq(roster, self.roster.as_ref()));
         culprit_model::finding::CheckInfo {
             id: culprit_model::CheckId::parse("replay-witness").expect("declared check ID"),

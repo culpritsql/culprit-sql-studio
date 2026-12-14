@@ -9,31 +9,6 @@ use culprit_model::{
     error::{Error, Result},
     t,
 };
-use culprit_protocol::connection::ConnectionSpec;
-
-pub type PlanView<'a> = culprit_model::engine_access::PlanView<'a, culprit_portable_roster::AnyNativePlan>;
-
-pub struct ResolvedConnection<'a> {
-    wire: &'a ConnectionSpec,
-    engine: ResolvedEngine,
-}
-
-impl<'a> ResolvedConnection<'a> {
-    pub fn open(wire: &'a ConnectionSpec, engine: ResolvedEngine) -> Result<Self> {
-        if wire.engine != Some(engine.id()) {
-            return Err(invalid_source());
-        }
-        Ok(Self { wire, engine })
-    }
-
-    pub fn wire(&self) -> &'a ConnectionSpec {
-        self.wire
-    }
-
-    pub fn engine(&self) -> ResolvedEngine {
-        self.engine
-    }
-}
 
 #[derive(Clone, Copy)]
 pub struct ResolvedSnapshot<'a> {

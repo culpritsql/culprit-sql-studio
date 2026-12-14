@@ -22,7 +22,7 @@ struct LiteralPolicy {
 }
 
 impl Check for LiteralPolicy {
-    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+    fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> CheckInfo {
         CheckInfo {
             id: CheckId::parse(POLICY).unwrap(),
             title: "Order policy".into(),

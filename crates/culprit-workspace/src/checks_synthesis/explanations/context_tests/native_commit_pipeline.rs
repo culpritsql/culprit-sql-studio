@@ -58,8 +58,10 @@ async fn owned_batched_commits_materially_reduce_same_reset_shared_wal_sync_work
     let spec = fixture.specification.copy_with_credentials();
     let cancellation = CancellationToken::new();
     let provider = PostgresBinding::new(&spec).unwrap();
-    let discovery =
-        ResourceDiscoveryRequest { kind: SharedResourceKind::Instance, budget: CollectionBudget::default() };
+    let discovery = culprit_protocol::ResourceDiscoveryRequest {
+        kind: SharedResourceKind::Instance,
+        budget: CollectionBudget::default(),
+    };
     let resources = provider.telemetry_resources(&discovery).await.unwrap();
     assert_eq!(resources.len(), 1);
     let instance = resources[0].identity.clone();

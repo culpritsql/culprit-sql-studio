@@ -40,7 +40,7 @@ async fn an_unregistered_method_refuses_before_secret_or_adapter_work() {
         let spec = ConnectionSpec { engine: Some(engine_ids::POSTGRES), auth, ..Default::default() };
         let error = registry
             .credential_in(
-                culprit_core::ResolvedConnection::open(
+                culprit_protocol::ResolvedConnection::open(
                     &spec,
                     crate::fixture_admission::fixture_engine(spec.engine.as_ref().unwrap()),
                 )
@@ -213,14 +213,14 @@ async fn registered_authentication_providers_cannot_read_each_others_stored_secr
     };
     let (entra_spec, entra_engine) = resolve(AuthKind::ENTRA);
     let entra = registry
-        .credential_in(culprit_core::ResolvedConnection::open(&entra_spec, entra_engine).unwrap(), &secrets)
+        .credential_in(culprit_protocol::ResolvedConnection::open(&entra_spec, entra_engine).unwrap(), &secrets)
         .await
         .unwrap();
     assert_eq!(entra.token.expose_secret(), "entra-only-secret");
 
     let (aws_spec, aws_engine) = resolve(AuthKind::AWS_IAM);
     let aws = registry
-        .credential_in(culprit_core::ResolvedConnection::open(&aws_spec, aws_engine).unwrap(), &secrets)
+        .credential_in(culprit_protocol::ResolvedConnection::open(&aws_spec, aws_engine).unwrap(), &secrets)
         .await
         .unwrap();
     assert!(aws.token.expose_secret().is_empty(), "second provider must not read first provider's secret");
@@ -230,7 +230,7 @@ async fn registered_authentication_providers_cannot_read_each_others_stored_secr
         .register(Arc::new(ProbeProvider { kind: AuthKind::AWS_IAM, write: None, read_probe: "raw-connection" }))
         .unwrap();
     let raw_probe = raw_registry
-        .credential_in(culprit_core::ResolvedConnection::open(&aws_spec, aws_engine).unwrap(), &secrets)
+        .credential_in(culprit_protocol::ResolvedConnection::open(&aws_spec, aws_engine).unwrap(), &secrets)
         .await
         .unwrap();
     assert!(raw_probe.token.expose_secret().is_empty(), "provider must not read unscoped connection passwords");
@@ -244,7 +244,7 @@ async fn registered_authentication_providers_cannot_read_each_others_stored_secr
         .unwrap_err();
     assert_eq!(duplicate_err.code, ErrorCode::InvalidInput);
     let still_first = registry
-        .credential_in(culprit_core::ResolvedConnection::open(&aws_spec, aws_engine).unwrap(), &secrets)
+        .credential_in(culprit_protocol::ResolvedConnection::open(&aws_spec, aws_engine).unwrap(), &secrets)
         .await
         .unwrap();
     assert!(
@@ -265,14 +265,14 @@ async fn registered_authentication_providers_cannot_read_each_others_stored_secr
 
     let (a_spec, a_engine) = resolve(custom_a);
     let a = registry
-        .credential_in(culprit_core::ResolvedConnection::open(&a_spec, a_engine).unwrap(), &secrets)
+        .credential_in(culprit_protocol::ResolvedConnection::open(&a_spec, a_engine).unwrap(), &secrets)
         .await
         .unwrap();
     assert_eq!(a.token.expose_secret(), "provider-a-secret");
 
     let (b_spec, b_engine) = resolve(custom_b);
     let b = registry
-        .credential_in(culprit_core::ResolvedConnection::open(&b_spec, b_engine).unwrap(), &secrets)
+        .credential_in(culprit_protocol::ResolvedConnection::open(&b_spec, b_engine).unwrap(), &secrets)
         .await
         .unwrap();
     assert!(b.token.expose_secret().is_empty(), "custom provider must not read another provider's secret");
@@ -346,8 +346,10 @@ async fn register_refuses_password_none_duplicates_and_builtin_shadowing() {
     assert_eq!(dup_err.code, ErrorCode::InvalidInput);
     let spec = ConnectionSpec { engine: Some(engine_ids::POSTGRES), auth: custom, ..Default::default() };
     let engine = crate::fixture_admission::fixture_engine(&engine_ids::POSTGRES);
-    let credential =
-        registry.credential_in(culprit_core::ResolvedConnection::open(&spec, engine).unwrap(), &secrets).await.unwrap();
+    let credential = registry
+        .credential_in(culprit_protocol::ResolvedConnection::open(&spec, engine).unwrap(), &secrets)
+        .await
+        .unwrap();
     assert_eq!(
         credential.token.expose_secret(),
         "first-token",
@@ -687,9 +689,11 @@ async fn mutating_auth_kind_after_registration_cannot_receive_another_providers_
         auth: evil_kind.clone(),
         ..Default::default()
     };
-    let resolved =
-        culprit_core::ResolvedConnection::open(&spec, crate::fixture_admission::fixture_engine(&engine_ids::POSTGRES))
-            .unwrap();
+    let resolved = culprit_protocol::ResolvedConnection::open(
+        &spec,
+        crate::fixture_admission::fixture_engine(&engine_ids::POSTGRES),
+    )
+    .unwrap();
     ws.authentication.credential_in(resolved, secrets.as_ref()).await.unwrap();
     assert_eq!(credential_calls.load(Ordering::SeqCst), 1);
     assert!(!saw_victim_secret.load(Ordering::SeqCst), "credential() must never see Entra's secret namespace");
@@ -704,7 +708,7 @@ async fn mutating_auth_kind_after_registration_cannot_receive_another_providers_
         auth: AuthKind::ENTRA,
         ..Default::default()
     };
-    let entra_resolved = culprit_core::ResolvedConnection::open(
+    let entra_resolved = culprit_protocol::ResolvedConnection::open(
         &entra_spec,
         crate::fixture_admission::fixture_engine(&engine_ids::POSTGRES),
     )

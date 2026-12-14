@@ -675,7 +675,7 @@ async fn invalid_manifest_receipt_cannot_erase_allocated_identity_or_unconfirmed
 #[tokio::test(start_paused = true)]
 async fn interval_discovery_refuses_tls_hardening_before_authentication() {
     use crate::{ConnectionSettings, connection::route_change_test};
-    use culprit_core::ConnectionSecurity;
+    use culprit_protocol::ConnectionSecurity;
 
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(Boundaries::default());

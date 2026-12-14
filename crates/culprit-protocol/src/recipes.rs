@@ -141,3 +141,30 @@ impl<S: RecipeSelection> RecipeDescriptor<S, S::Scope, S::Work> {
                 .is_some_and(|requested| self.subjects.iter().any(|subject| subject.accepts(requested)))
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum RecipeQualificationState {
+    Installed,
+    Revoked,
+    Refused,
+}
+
+#[derive(Clone, Debug, Serialize, TS)]
+#[ts(rename = "RecipeQualificationSummaryFields", export_to = "protocol/")]
+pub struct RecipeQualificationSummary<Work> {
+    pub recipe_id: String,
+    pub recipe_version: u32,
+    pub state: RecipeQualificationState,
+    pub approval_id: Option<String>,
+    pub capture: Option<culprit_model::CaptureIdentity>,
+    pub source_queries: Option<u32>,
+    pub read_work: Option<Work>,
+    pub gaps: Vec<crate::RecipeQualificationGap>,
+}
+
+/// Only executable provider policy issues this decision; serialized evidence cannot instantiate authority.
+pub enum RecipeQualificationAssessment<Receipt> {
+    Approve(Box<Receipt>),
+    Refuse(Vec<crate::RecipeQualificationGap>),
+}

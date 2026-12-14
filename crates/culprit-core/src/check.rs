@@ -1,41 +1,12 @@
 use crate::finding::Finding;
 use crate::model::SnapshotDraft as Snapshot;
 use culprit_model::finding::CheckInfo;
-use culprit_model::{CheckSupport, EngineId, Roster, engine_access::EngineAccess};
+use culprit_model::{
+    check_evidence::CheckEvidence,
+    engine_access::{CheckEngines, CheckPlans, EngineAccess},
+};
 
-use culprit_model::{check_evidence::CheckEvidence, engine_access::CheckPlans};
-
-/// The check catalog for the caller's admitted engines.
-#[derive(Clone, Copy)]
-pub enum CheckEngines<'a> {
-    Admitted(&'a Roster),
-}
-
-impl<'a> CheckEngines<'a> {
-    pub fn roster(self) -> &'a Roster {
-        let Self::Admitted(roster) = self;
-        roster
-    }
-
-    pub fn plans(self) -> CheckPlans<'a> {
-        let Self::Admitted(roster) = self;
-        CheckPlans::new(roster)
-    }
-
-    pub fn where_supported(self, predicate: impl Fn(CheckSupport) -> bool) -> Vec<EngineId> {
-        let Self::Admitted(roster) = self;
-        roster.engines_where(predicate)
-    }
-
-    pub fn restrict(self, mut info: CheckInfo) -> CheckInfo {
-        let Self::Admitted(roster) = self;
-        info.engines.retain(|id| roster.resolve(id).is_ok());
-        info
-    }
-}
-
-/// A check is a pure function from a snapshot to findings. It never touches a live connection. Every built-in check is a
-/// [`Diagnosis`], which is a `Check`; an embedder can implement either.
+/// A check is a pure function from a snapshot to findings. It never touches a live connection.
 pub trait Check: Send + Sync {
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo;
     fn run_in(&self, snapshot: &Snapshot, engine: EngineAccess, plans: CheckPlans<'_>) -> Vec<Finding>;
@@ -46,45 +17,5 @@ pub trait Check: Send + Sync {
     /// Embedders can declare positive evidence too. Existing plugins still run, without claiming a negative result.
     fn evidence_in(&self, _snapshot: &Snapshot, _engine: EngineAccess) -> CheckEvidence {
         CheckEvidence::Insufficient(culprit_model::t!("evidence.undeclared"))
-    }
-}
-
-/// A check in two halves, the shape every built-in check has. [`Diagnosis::decide_in`] establishes what the evidence
-/// supports, as typed cases that hold facts (names, numbers, which advice applies) and no prose; [`Diagnosis::render`]
-/// words one case as a finding, in the current language ([`crate::i18n`]). Language lives only in `render`, so a finding
-/// can be said in another language, and its wording changed, without touching what the check concludes.
-///
-/// Every `Diagnosis` is a [`Check`]: its findings are its cases, each rendered.
-pub trait Diagnosis: Send + Sync {
-    /// What the check concludes about one subject. It may borrow from the snapshot it was decided on.
-    type Case<'s>;
-    fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo;
-    /// The cases the snapshot establishes, in the order their findings are listed.
-    fn decide_in<'s>(&self, snapshot: &'s Snapshot, engine: EngineAccess, plans: CheckPlans<'_>)
-    -> Vec<Self::Case<'s>>;
-    /// One case, worded as a finding.
-    fn render<'s>(&self, snapshot: &'s Snapshot, case: Self::Case<'s>) -> Finding;
-    /// See [`Check::version`].
-    fn version(&self) -> Option<&str> {
-        None
-    }
-    /// See [`Check::evidence_in`].
-    fn evidence_in(&self, _snapshot: &Snapshot, _engine: EngineAccess) -> CheckEvidence {
-        CheckEvidence::Insufficient(culprit_model::t!("evidence.undeclared"))
-    }
-}
-
-impl<D: Diagnosis> Check for D {
-    fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo {
-        Diagnosis::info_in(self, engines)
-    }
-    fn run_in(&self, snapshot: &Snapshot, engine: EngineAccess, plans: CheckPlans<'_>) -> Vec<Finding> {
-        self.decide_in(snapshot, engine, plans).into_iter().map(|case| self.render(snapshot, case)).collect()
-    }
-    fn version(&self) -> Option<&str> {
-        Diagnosis::version(self)
-    }
-    fn evidence_in(&self, snapshot: &Snapshot, engine: EngineAccess) -> CheckEvidence {
-        Diagnosis::evidence_in(self, snapshot, engine)
     }
 }

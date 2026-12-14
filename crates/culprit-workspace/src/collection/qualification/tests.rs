@@ -2,7 +2,6 @@ use super::*;
 use crate::NewConnection;
 use crate::collector::analytical::test_support::QualificationFixture;
 use crate::collector::analytical::test_support::QualificationFixtureCase;
-use culprit_core::RecipeQualificationState;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{
     AuthKind,
@@ -10,6 +9,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::OutboxCaptureState;
+use culprit_protocol::RecipeQualificationState;
 use std::{path::Path, sync::Arc};
 
 fn registration(fixture: &QualificationFixture, verifier: bool) -> ProviderRegistration {
@@ -311,7 +311,7 @@ fn harden_tls_on_next_snapshot(ws: &std::rc::Rc<Workspace>) {
                 "measured",
                 &crate::ConnectionSettings {
                     environment: culprit_model::Environment::Development,
-                    security: Some(culprit_core::ConnectionSecurity {
+                    security: Some(culprit_protocol::ConnectionSecurity {
                         mode: Some("strict".into()),
                         ..Default::default()
                     }),

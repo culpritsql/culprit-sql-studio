@@ -31,10 +31,10 @@ mod tests {
             ..FILE
         };
         let roster = Roster::new([&VALIDATION_ONLY, &GROUPING_ONLY], &[]).unwrap();
-        let info = super::UntrustedConstraintCheck.info_in(crate::CheckEngines::Admitted(&roster));
+        let info = super::UntrustedConstraintCheck.info_in(culprit_model::CheckEngines::Admitted(&roster));
         assert_eq!(info.engines, vec![VALIDATION_ONLY.id.clone()]);
         let families =
-            crate::analysis::checks::tuning::QueryFamilyCheck.info_in(crate::CheckEngines::Admitted(&roster));
+            crate::analysis::checks::tuning::QueryFamilyCheck.info_in(culprit_model::CheckEngines::Admitted(&roster));
         assert_eq!(families.engines, vec![GROUPING_ONLY.id.clone()]);
     }
 }

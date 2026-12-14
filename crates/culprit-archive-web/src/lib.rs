@@ -1,7 +1,7 @@
 //! Source-free HTTP handler for shared browser access to telemetry archives.
 //! Contains zero database drivers, zero collector schedulers and zero write-store features.
 #[cfg(test)]
-use culprit_core::WarehouseAzureProfile;
+use culprit_protocol::WarehouseAzureProfile;
 
 mod disclosure;
 mod request_policy;
@@ -11,10 +11,7 @@ use culprit_core::warehouse_projection::BuiltinWarehouseReplies;
 use culprit_evidence::reader_contract::{WarehouseFleetReader, WarehouseIncidentReader};
 
 type BuiltinWarehouseReplay = culprit_warehouse::replay::ArchiveReplay<culprit_core::evidence::NativeRange>;
-use culprit_core::{
-    WarehouseConnectionInfo, WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint,
-    WarehouseIncidentView, WarehouseRecovery,
-};
+use culprit_core::WarehouseIncidentView;
 use culprit_evidence::reader_contract::FleetReadFailure;
 #[cfg(test)]
 use culprit_model::plan::WireDepth;
@@ -35,6 +32,9 @@ use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRAT
 use culprit_protocol::{
     PublishedResourceRequest, PublishedResourceSelector, WarehouseArtifactQuery, WarehouseFleetRequest,
     WarehouseWindowQuery,
+};
+use culprit_protocol::{
+    WarehouseConnectionInfo, WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint, WarehouseRecovery,
 };
 pub use culprit_warehouse::evidence::EvidenceConfig;
 use tokio_util::sync::CancellationToken;

@@ -5,9 +5,10 @@ pub use culprit_core::telemetry::fixture::{ReadOnlyFixture, Recovery};
 use culprit_plans::PlanReadError;
 use std::sync::OnceLock;
 
-use culprit_core::{Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot, engines::PlanView};
+use culprit_core::{Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
 use culprit_model::{EngineId, ResolvedEngine, Roster};
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::PlanView;
 
 pub fn fixture_roster() -> &'static Roster {
     static ROSTER: OnceLock<Roster> = OnceLock::new();
@@ -51,7 +52,7 @@ pub fn admit_report(report: &Report) -> ResolvedReport<'_> {
 }
 
 pub fn admit_plan(plan: &Plan) -> PlanView<'_> {
-    culprit_core::engines::PlanView::resolve(plan, fixture_roster()).unwrap()
+    culprit_portable_roster::PlanView::resolve(plan, fixture_roster()).unwrap()
 }
 
 pub fn analyze_fixture(snapshot: Snapshot) -> Report {

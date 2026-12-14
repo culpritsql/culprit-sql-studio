@@ -24,7 +24,7 @@ impl ReportPartsBuilder for culprit_core::analysis::Pipeline {
     fn required_capabilities(&self, roster: &Roster) -> BTreeSet<Capability> {
         let mut capabilities = BTreeSet::new();
         for check in self.checks() {
-            check.extend_capabilities(crate::CheckEngines::Admitted(roster), &mut capabilities);
+            check.extend_capabilities(culprit_model::CheckEngines::Admitted(roster), &mut capabilities);
         }
         capabilities
     }

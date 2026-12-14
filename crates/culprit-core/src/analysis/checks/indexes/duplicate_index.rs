@@ -22,7 +22,7 @@ pub(crate) fn duplicate_index(snapshot: &Snapshot) -> Vec<Finding> {
             "duplicate-index",
             snapshot,
             culprit_model::engine_access::EngineAccess::admitted(owner),
-            crate::CheckEngines::Admitted(&roster).plans(),
+            culprit_model::CheckEngines::Admitted(&roster).plans(),
         )
     }
 }

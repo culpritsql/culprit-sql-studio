@@ -3069,6 +3069,19 @@ def pgwire_driver_spans(relative, code):
     return tuple(match.span() for match in re.finditer(r"\btokio_postgres(?:_rustls)?\b(?=\s*::)", syntax))
 
 
+def warehouse_endpoint_spans(relative, code):
+    if relative != Path("crates/culprit-protocol/src/warehouse_connection.rs"):
+        return ()
+    # WarehouseEndpoint names the analytical warehouse sink backend, never an analyzed target database.
+    syntax = mask_tokens(code, literals=True)
+    spans = []
+    for declaration in re.finditer(r"\bpub\s+enum\s+WarehouseEndpoint\s*\{", syntax):
+        start = declaration.end()
+        end = after_balanced(syntax, start, BRACES, "{") - 1
+        spans.extend((start + m.start(), start + m.end()) for m in re.finditer(r"\bClickhouse\b(?=\s*\{)", syntax[start:end]))
+    return tuple(spans)
+
+
 def foundation_engine_sites(root, directory, rust, *, owner=None, owners=None):
     # The production walk leaves comments, docs and test-only modules outside the boundary.
     allowed = owners if owners is not None else FAMILY_CLIENTS if owner == "postgres-family" else {owner}
@@ -3077,7 +3090,11 @@ def foundation_engine_sites(root, directory, rust, *, owner=None, owners=None):
         code = without_doc_attributes(body)
         # A local journal driver, its qualified discriminants and its fixed
         # filenames never identify a target database.
-        wire_names = (*collector_journal_spans(relative, code), *pgwire_driver_spans(relative, code))
+        wire_names = (
+            *collector_journal_spans(relative, code),
+            *pgwire_driver_spans(relative, code),
+            *warehouse_endpoint_spans(relative, code),
+        )
         for match in ENGINE_NAME.finditer(code):
             if engine_tag(match[0]) not in allowed and not any(start <= match.start() < end for start, end in wire_names):
                 yield location(relative, body, match.start(), match[0])

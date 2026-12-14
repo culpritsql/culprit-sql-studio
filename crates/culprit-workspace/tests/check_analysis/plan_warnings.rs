@@ -690,7 +690,7 @@ fn a_native_tvp_conversion_finding_reuses_the_plans_type_contract_advice_and_ver
     let insight = {
         let plan: &culprit_portable_roster::BuiltinPlan = plan;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
-        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+        let view = culprit_portable_roster::PlanView::resolve(plan, &roster).unwrap();
         culprit_core::analysis::plan_presentation::insights_in(
             culprit_core::analysis::plan_presentation::PlanInput::from_view(view),
         )
@@ -917,7 +917,7 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
         let evidence = {
             let plan: &culprit_portable_roster::BuiltinPlan = plan;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
-            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            let view = culprit_portable_roster::PlanView::resolve(plan, &roster).unwrap();
             culprit_plans::insights::conversion_evidence_in(
                 culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
             )
@@ -1116,7 +1116,7 @@ fn counterpart_finding_reuses_core_guidance_and_keeps_both_native_column_roles()
             let evidence = {
                 let plan: &culprit_portable_roster::BuiltinPlan = plan;
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
-                let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+                let view = culprit_portable_roster::PlanView::resolve(plan, &roster).unwrap();
                 culprit_plans::insights::conversion_evidence_in(
                     culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
                 )

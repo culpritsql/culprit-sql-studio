@@ -92,7 +92,7 @@ fn every_signal_check_describes_itself() {
         let roster = culprit_portable_roster::builtin_roster();
         culprit_core::analysis::all()
             .into_iter()
-            .map(|check| check.info_in(culprit_core::CheckEngines::Admitted(&roster)))
+            .map(|check| check.info_in(culprit_model::CheckEngines::Admitted(&roster)))
             .collect::<Vec<_>>()
     };
     let actual = ids

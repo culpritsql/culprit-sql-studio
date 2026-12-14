@@ -274,7 +274,7 @@ impl<'a> OriginalObservation<'a> {
     ) -> Result<Explanation> {
         match self {
             Self::Deadlock(event) => {
-                let graph = crate::deadlock::retained(original.source(), engine.owner())?.graph(event)?;
+                let graph = original.source().retained_deadlocks(engine.owner())?.graph(event)?;
                 culprit_checks::deadlocks::incident::retained(graph, engine.owner(), original.reference(position)?)
             }
             Self::Cleanup => {

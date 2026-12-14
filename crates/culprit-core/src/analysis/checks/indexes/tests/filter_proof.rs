@@ -159,7 +159,7 @@ fn admitted_plan_policy_alone_selects_the_parent_for_a_filtered_partition_scan()
 
     let roster = culprit_portable_roster::builtin_roster();
     let access = crate::analysis::test_engine_access(&snapshot);
-    let engines = crate::CheckEngines::Admitted(&roster);
+    let engines = culprit_model::CheckEngines::Admitted(&roster);
     let check = crate::analysis::all().into_iter().find(|check| check.info_in(engines).id == "filtered-scan").unwrap();
     let findings = check.run_in(&snapshot, access, engines.plans()).unwrap();
     let [finding] = findings.as_slice() else { panic!("one parent recommendation") };
@@ -178,7 +178,7 @@ fn admitted_plan_policy_alone_selects_the_parent_for_a_filtered_partition_scan()
 fn filtered_scan_selection_uses_the_admitted_plan_owners_monitoring_rules() {
     let source = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let roster = culprit_portable_roster::builtin_roster();
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
     let mut query = source.queries().iter().find(|q| q.plan.is_some()).unwrap().clone();
     let local = query.plan.clone().unwrap();
     let imported = crate::analysis::plan_fixture::for_owner(&local, culprit_portable_roster::engine_ids::MSSQL);
@@ -204,7 +204,7 @@ fn single_statement_selection_matches_the_catalog_scan_and_excludes_monitoring()
     let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let access = crate::analysis::test_engine_access(&snapshot);
     let roster = culprit_portable_roster::builtin_roster();
-    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let plans = culprit_model::CheckEngines::Admitted(&roster).plans();
     let groups = scan_groups(&snapshot);
     assert!(!groups.is_empty());
     for (position, query) in snapshot.queries().iter().enumerate() {

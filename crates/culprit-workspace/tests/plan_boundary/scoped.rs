@@ -1,12 +1,13 @@
 use culprit_portable_roster::BuiltinPlanExt;
 use culprit_portable_roster::engine_ids as ids;
 
-use culprit_core::{QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot, engines::PlanView};
+use culprit_core::{QueryStat, ResolvedSnapshot, SnapshotDraft as Snapshot};
 use culprit_model::{
     EngineId,
     plan::{InsightArea, NodeKind, PlanInsight, PlanKind},
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_portable_roster::PlanView;
 use culprit_portable_roster::builtin_roster;
 use serde::Serialize;
 

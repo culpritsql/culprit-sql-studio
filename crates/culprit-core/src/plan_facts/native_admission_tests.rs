@@ -31,7 +31,7 @@ pub(super) fn assert_producer(name: &str, owner: EngineId, set: impl FnOnce(&mut
     } else {
         culprit_portable_roster::engine_ids::SQLITE
     };
-    let mut portable = crate::plan::plan_fixture(other.clone());
+    let mut portable = crate::test_support::plan_fixture(other.clone());
     set(&mut portable);
     let excluding = roster(other);
     let claims = culprit_model::OwnerVisitor::collect(&PlanClaims(&portable)).unwrap();
@@ -62,11 +62,13 @@ impl EngineOwners<EngineId> for PlanClaims<'_> {
 }
 
 fn samples() -> Vec<Plan> {
-    serde_json::from_str::<Vec<crate::plan::PlanSample>>(include_str!("../../../../fixtures/plan-samples.json"))
-        .unwrap()
-        .into_iter()
-        .flat_map(|sample| sample.plans)
-        .collect()
+    serde_json::from_str::<Vec<culprit_portable_roster::PlanSample>>(include_str!(
+        "../../../../fixtures/plan-samples.json"
+    ))
+    .unwrap()
+    .into_iter()
+    .flat_map(|sample| sample.plans)
+    .collect()
 }
 
 fn snapshot_plans(snapshot: &Snapshot) -> impl Iterator<Item = &Plan> {
@@ -76,7 +78,7 @@ fn snapshot_plans(snapshot: &Snapshot) -> impl Iterator<Item = &Plan> {
 }
 
 fn sqlite_plan() -> Plan {
-    Plan::new(crate::plan::plan_fixture(culprit_portable_roster::engine_ids::SQLITE)).unwrap()
+    Plan::new(crate::test_support::plan_fixture(culprit_portable_roster::engine_ids::SQLITE)).unwrap()
 }
 
 #[test]
@@ -104,7 +106,7 @@ fn postgres_trigger_sample_keeps_its_portable_grant_size_and_summary() {
     assert_eq!(plan.facts.memory_granted_kb, Some(1024.0));
     for roster in [roster(culprit_portable_roster::engine_ids::POSTGRES), culprit_portable_roster::builtin_roster()] {
         let view = crate::engines::PlanView::resolve(&plan, &roster).unwrap();
-        let summary = crate::actual::actual_summary_in(view).unwrap();
+        let summary = culprit_model::actual::actual_summary_in(view).unwrap();
         assert_eq!(serde_json::to_value(summary).unwrap(), saved["view"]["actual"]);
     }
 }
@@ -164,12 +166,12 @@ fn native_plan_records_claim_their_producer_in_the_composed_plan() {
         });
     }
     for owner in [culprit_portable_roster::engine_ids::MYSQL, culprit_portable_roster::engine_ids::SQLITE] {
-        let mut portable = crate::plan::plan_fixture(owner.clone());
+        let mut portable = crate::test_support::plan_fixture(owner.clone());
         portable.root.facts.temporary_table = Some(temporary_table);
         let plan = Plan::new(portable).unwrap();
         assert_eq!(roster(owner).admit_value(&plan), Ok(()));
     }
-    let mut portable = crate::plan::plan_fixture(culprit_portable_roster::engine_ids::POSTGRES);
+    let mut portable = crate::test_support::plan_fixture(culprit_portable_roster::engine_ids::POSTGRES);
     portable.root.facts.temporary_table = Some(temporary_table);
     assert_eq!(
         culprit_portable_roster::builtin_roster().admit_value(&PlanClaims(&portable)),
@@ -230,7 +232,7 @@ fn captured_statement_hints_need_their_showplan_owner_and_corroborating_plan() {
         plan.facts.parallelism_blocker = Some("MaxDOPSetToOne".into());
         plan.facts.statement_hints = Some(hints);
     });
-    let mut invalid = crate::plan::plan_fixture(owner);
+    let mut invalid = crate::test_support::plan_fixture(owner);
     invalid.facts.statement_hints = Some(hints);
     invalid.statement = Some("SELECT * FROM orders …".into());
     assert!(Plan::new(invalid.clone()).is_err(), "a hint cannot supply a missing native blocker");
@@ -339,7 +341,7 @@ fn shared_postgres_format_requires_a_compatible_plan_even_for_zero_and_false() {
     let yugabyte: Snapshot = serde_json::from_str(YUGABYTE).unwrap();
     let join_filter =
         snapshot_plans(&yugabyte).flat_map(Plan::nodes).find_map(|node| node.facts.join_filter.clone()).unwrap();
-    let neutral = Plan::new(crate::plan::plan_fixture(culprit_portable_roster::engine_ids::MSSQL)).unwrap();
+    let neutral = Plan::new(crate::test_support::plan_fixture(culprit_portable_roster::engine_ids::MSSQL)).unwrap();
     let sql_server = roster(culprit_portable_roster::engine_ids::MSSQL);
     assert_eq!(sql_server.admit_value(&neutral), Ok(()));
 
@@ -455,4 +457,51 @@ fn parameters_claim_the_format_when_attached_and_keep_structural_validation() {
         crate::engines::PlanView::resolve(&plan, &sqlite).err(),
         sqlite.resolve(&culprit_portable_roster::engine_ids::MSSQL).err()
     );
+}
+
+#[test]
+fn typed_names_and_native_counters_survive_redaction_and_reopen() {
+    use culprit_model::{PlanRelationKind, PlanRelationName, SqlIdent, plan::PlanIndexHint};
+    use culprit_mssql_portable::plan::MssqlPlanFacts;
+    use culprit_portable_roster::{AnyNativePlan, BuiltinPlanExt, engine_ids as ids};
+
+    let roster = roster(ids::MSSQL);
+    let mut portable = crate::test_support::plan_fixture(ids::MSSQL);
+    let name = |decoded| SqlIdent::new(decoded).unwrap();
+    let target =
+        PlanRelationName { catalog: Some(name("local_catalog")), schema: Some(name("s.on")), relation: name("a.b") };
+    portable.root.names.relation = Some(target.clone());
+    portable.root.facts.relation_kind = Some(PlanRelationKind::IndexedView);
+    portable.index_hints.push(PlanIndexHint {
+        target: Some(target),
+        equality: vec![name("using")],
+        inequality: vec![name("x\"y")],
+        include: Vec::new(),
+        impact_pct: 4.0,
+    });
+    let io = culprit_mssql_portable::plan::page_server_io::PlanPageServerIo {
+        threads_observed: 1,
+        reads: Some(u64::MAX.to_string()),
+        read_aheads: Some("0".into()),
+        lob_reads: Some("0".into()),
+        lob_read_aheads: Some("0".into()),
+        issues: Vec::new(),
+    };
+    let native = AnyNativePlan::Mssql(Box::new(MssqlPlanFacts {
+        page_server_io: [(1, io.clone())].into(),
+        ..Default::default()
+    }));
+    let original = Plan::from_parts(portable, Some(native)).unwrap();
+    let view = crate::engines::PlanView::resolve(&original, &roster).unwrap();
+    let redacted = crate::redact::redact_plan_in(view);
+    let bytes = serde_json::to_vec(&redacted).unwrap();
+    let reopened = Plan::decode_wire(&bytes, &roster, Some(&ids::MSSQL)).unwrap();
+    let relation = reopened.root.names.relation.as_ref().unwrap();
+    assert!(relation.catalog.is_none());
+    assert_eq!(relation.schema.as_ref().unwrap().as_str(), "s.on");
+    assert_eq!(relation.relation.as_str(), "a.b");
+    assert_eq!(reopened.root.facts.relation_kind, Some(PlanRelationKind::IndexedView));
+    assert_eq!(reopened.index_hints[0].target.as_ref(), Some(relation));
+    assert_eq!(reopened.index_hints[0].inequality[0].as_str(), "x\"y");
+    assert_eq!(reopened.mssql_facts().unwrap().page_server_io[&1], io);
 }
