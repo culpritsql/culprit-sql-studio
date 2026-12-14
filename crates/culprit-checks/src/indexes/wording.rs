@@ -1,4 +1,5 @@
 use super::*;
+use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 pub const WHAT_CHANGED_COMMAND: &str = "culprit changes <connection> --since <ship time>";
 
 /// A proposal keeps measured write costs separate from additional costs declared
@@ -36,66 +37,6 @@ impl NewIndexAdvice {
 
     pub fn missing_table(table: &str) -> Fix {
         Fix { summary: t!("common.new_index.table_gone", table = table), sql: None, cost: None }
-    }
-}
-
-/// The table writes behind an index's cost. The decision retains the measured period and
-/// distinguishes a complete zero, a possible reset, and a counter too young to infer absence.
-pub struct IndexWriteCost {
-    table: String,
-    period: CounterPeriod,
-    observation: WriteCostObservation,
-}
-
-enum WriteCostObservation {
-    NoWrites,
-    PossiblyReset,
-    ShortWindow(f64),
-    Writes { total: f64, days: f64, measured_per_day: bool },
-}
-
-impl IndexWriteCost {
-    pub fn observed(table: String, reading: CounterWindow, usage: Usage, writes: f64, days: f64) -> Self {
-        let CounterWindow { period, may_have_reset, say_per_day: measured_per_day, .. } = reading;
-        let observation = if writes <= 0.0 && usage.covers_week() {
-            WriteCostObservation::NoWrites
-        } else if writes <= 0.0 && may_have_reset {
-            WriteCostObservation::PossiblyReset
-        } else if writes <= 0.0 {
-            WriteCostObservation::ShortWindow(days)
-        } else {
-            WriteCostObservation::Writes { total: writes, days, measured_per_day }
-        };
-        Self { table, period, observation }
-    }
-
-    pub fn for_new_index(&self) -> String {
-        self.word(&t!("common.write_cost.this_index"))
-    }
-
-    pub fn word(&self, index: &str) -> String {
-        let name = &self.table;
-        match self.observation {
-            WriteCostObservation::NoWrites => {
-                let since = self.period.say();
-                t!("common.write_cost.none", table = name, since = since, index = index)
-            }
-            WriteCostObservation::PossiblyReset => {
-                t!("common.write_cost.none_maybe_reset", table = name, index = index)
-            }
-            WriteCostObservation::ShortWindow(days) => t!(
-                "common.write_cost.none_too_short",
-                table = name,
-                span = format::duration(days * 86_400_000.0),
-                index = index
-            ),
-            WriteCostObservation::Writes { total, days, measured_per_day } => t!(
-                "common.write_cost.some",
-                table = name,
-                how_many = self.period.how_many(total, days, key!("common.noun.write"), measured_per_day),
-                index = index
-            ),
-        }
     }
 }
 

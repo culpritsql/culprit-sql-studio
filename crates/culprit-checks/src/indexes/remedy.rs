@@ -3,7 +3,8 @@
 use super::AdmittedCatalog;
 use super::filter_groups::ScanCatalog;
 use super::filtered_scan;
-use super::wording::{IndexWriteCost, NewIndexAdvice};
+use super::wording::NewIndexAdvice;
+use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 use culprit_check_kit::{
     IndexTarget,
     counter_period::CounterWindow,

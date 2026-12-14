@@ -142,7 +142,7 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
                 .queries
                 .iter()
                 .filter_map(|r| statements.query(&r.id))
-                .map(|q| super::advice_query(statements.workload, q))
+                .map(|q| culprit_check_kit::index_findings::advice_query(statements.workload, q))
                 .collect();
             let reason = scan_reason(reading, scans, rows, days, &queries);
             let mut row =
