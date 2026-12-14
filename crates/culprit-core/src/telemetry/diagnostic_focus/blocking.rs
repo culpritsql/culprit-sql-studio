@@ -1,15 +1,14 @@
 //! A current lock closure may explain its exact original request; it never proves historical recovery.
 use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, focused_checkpoint, invalid};
 use crate::telemetry::{
-    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, DiagnosticActivityRow,
-    DiagnosticEpisode, DiagnosticInvestigationIntent, DiagnosticReport,
+    ActivityFrameEvidence, ActivityObservation, CollectionDescription, DiagnosticActivityRow, DiagnosticEpisode,
+    DiagnosticInvestigationIntent, DiagnosticReport,
 };
 use culprit_model::error::Result;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_protocol::diagnostic_revision::FocusResult;
 use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
-use std::collections::BTreeSet;
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity};
 
 pub fn analyze_diagnostic_blocking(
     source: &CollectionDescription,
@@ -23,14 +22,8 @@ pub fn analyze_diagnostic_blocking(
     let Some((_, result)) = source.observation.focused_blocking_result() else {
         return Err(culprit_model::locate_error!(invalid()));
     };
-    let borrowed = rows
-        .iter()
-        .map(|row| {
-            row.verify(source, input)?;
-            Ok(ActivityFrameRow { observation: row.observation, reference: Some(row.reference) })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let frame = ActivityFrameEvidence::new(source, &borrowed, true)?;
+    let frame =
+        ActivityFrameEvidence::from_capture(source, input, rows.iter().map(|row| (row.reference, row.observation)))?;
     if !frame.accepts_focused_blocking(result) {
         return Err(culprit_model::locate_error!(invalid()));
     }
@@ -71,26 +64,24 @@ impl DiagnosticReport {
         &self,
         episode: &DiagnosticEpisode,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a ActivityObservation)>,
+        rows: impl ExactSizeIterator<Item = (&'a DiagnosticEvidenceRef, &'a ActivityObservation)> + Clone,
     ) -> bool {
-        let Self::Blocking { observation, .. } = self else { return false };
+        let Self::Blocking { observation, participants } = self else { return false };
+        if !self.is_valid() || participants.len() + 1 != rows.len() {
+            return false;
+        }
         let Some((_, result)) = source.observation.focused_blocking_result() else { return false };
-        let rows = rows
-            .into_iter()
-            .map(|(reference, observation)| ActivityFrameRow { observation, reference: Some(reference) })
-            .collect::<Vec<_>>();
-        let Ok(frame) = ActivityFrameEvidence::new(source, &rows, true) else { return false };
+        let Ok(frame) = ActivityFrameEvidence::from_capture(source, &observation.capture_ref(), rows) else {
+            return false;
+        };
         result.binding == FocusedRequestBinding::Matched
             && frame.accepts_focused_blocking(result)
             && episode.matches_blocking_focus(&result.focus)
             && (episode.analysis != DiagnosticAnalysisStatus::Analyzed || frame.has_complete_owner_context(result))
             && frame.row(&result.focus.original.key).and_then(|row| row.reference) == Some(observation)
-            && self.references().map(DiagnosticEvidenceRef::key).collect::<Result<BTreeSet<_>>>().ok()
-                == rows
-                    .iter()
-                    .filter_map(|row| row.reference)
-                    .map(DiagnosticEvidenceRef::key)
-                    .collect::<Result<BTreeSet<_>>>()
-                    .ok()
+            && participants.iter().all(|peer| {
+                matches!(&peer.native_key, NativeRecordIdentity::Activity(key)
+                if frame.references().get(key).copied() == Some(peer))
+            })
     }
 }

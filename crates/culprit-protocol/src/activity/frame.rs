@@ -59,6 +59,26 @@ where
         Self::validate(source, rows.iter().copied(), read_complete, invalid_page)
     }
 
+    /// Reopen one complete activity capture, including its scope when the original roster was empty.
+    pub fn from_capture(
+        source: &'a Source,
+        input: &DiagnosticCaptureRef,
+        rows: impl ExactSizeIterator<Item = (&'a DiagnosticEvidenceRef, &'a RequestPoint<N, L>)> + Clone,
+    ) -> Result<Self> {
+        if !input.is_valid() {
+            return Err(invalid_page());
+        }
+        let rows = rows.map(|(reference, observation)| ActivityFrameRow { observation, reference: Some(reference) });
+        let frame = Self::validate(source, rows, true, invalid_page)?;
+        // validate_reference_shape has already proved that every row belongs to one capture.
+        if frame.scope_id != input.source_scope_id
+            || frame.references.values().next().is_some_and(|receipt| !receipt.belongs_to(input))
+        {
+            return Err(invalid_page());
+        }
+        Ok(frame)
+    }
+
     pub fn census(source: &'a Source, rows: &'a [RequestPoint<N, L>], read_complete: bool) -> Result<Self> {
         Self::validate(source, rows.iter().map(ActivityFrameRow::unreferenced), read_complete, invalid_page)
     }

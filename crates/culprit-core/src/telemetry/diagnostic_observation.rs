@@ -1,8 +1,8 @@
 //! Positive activity facts create durable episodes; only qualified absence can resolve one.
 use super::{
-    ActivityEvidence, ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription,
-    DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticRecoveryProof,
-    DiagnosticRevision, DiagnosticScope, DiagnosticSignal, Error, ReferencedObservation, Result, TelemetryRecord,
+    ActivityEvidence, ActivityFrameEvidence, ActivityObservation, CollectionDescription, DiagnosticCheckpoint,
+    DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticRecoveryProof, DiagnosticRevision,
+    DiagnosticScope, DiagnosticSignal, Error, ReferencedObservation, Result, TelemetryRecord,
     diagnostic_baseline_can_resolve,
 };
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
@@ -95,31 +95,16 @@ pub fn observe_diagnostic_activity(
     policy: &ActivityPolicy,
     analyzed_at: &str,
 ) -> Result<DiagnosticObservationUpdate> {
-    let native = source.observation.activity().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     policy.validate()?;
-    if !native.is_valid()
-        || !input.is_valid()
-        || rows.len() != native.observations as usize
-        || source.captured_range()?.scope_id != input.source_scope_id
-    {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
+    let frame =
+        ActivityFrameEvidence::from_capture(source, input, rows.iter().map(|row| (row.reference, row.observation)))?;
+    let native = frame.native();
     let scope = source.diagnostic_scope()?;
     let mut batch = Baseline::admit(previous, &[], &scope, input, analyzed_at)?;
     let mut focuses = Vec::new();
-    let mut native_keys = BTreeSet::new();
-    let original_rows = rows
-        .iter()
-        .map(|row| ActivityFrameRow { observation: row.observation, reference: Some(row.reference) })
-        .collect::<Vec<_>>();
-    let frame = ActivityFrameEvidence::new(source, &original_rows, true)?;
     let classified = ActivityEvidence::select_frame(&frame, policy)?;
     let uncertain_blocking = ActivityEvidence::context_for_frame(&frame, &classified.uncertain);
     for row in rows {
-        row.verify(source, input)?;
-        if !native_keys.insert(row.observation.key.clone()) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
         // Without an actual native member/generation, these are private capture-local points only. Keeping one
         // unresolvable durable episode per poll would exhaust the working set without establishing continuity.
         if !scope.partition.is_qualified() || !frame.has_session_generation_authority(&row.observation.key.session) {
@@ -156,9 +141,10 @@ pub fn observe_diagnostic_activity(
         // Only a missing actor in a complete native inventory can prove recovery.
         let gone = can_resolve
             && episode.scope.same_scope(&scope)
-            && episode.signal.activity_key().is_some_and(|key| {
-                !native_keys.contains(key) && !frame.session_generation_is_disqualified(&key.session)
-            });
+            && episode
+                .signal
+                .activity_key()
+                .is_some_and(|key| frame.row(key).is_none() && !frame.session_generation_is_disqualified(&key.session));
         let mut next =
             episode.unobserved(gone.then(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }))?;
         if !gone && matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy)
