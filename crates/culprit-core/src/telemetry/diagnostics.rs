@@ -15,8 +15,6 @@ use culprit_model::{
     identity::{FocusedRequestBinding, NativeIdentity},
     time::ObservationBounds,
 };
-use culprit_mssql::diagnostic_report::ReportObservation;
-use culprit_protocol::diagnostic_revision::RevisionEpisode;
 use culprit_protocol::replication_pressure::replication_scope_complete;
 
 pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
@@ -341,7 +339,9 @@ enum ReportRows<'a> {
     Original,
     Blocking,
     CurrentRequestWork,
-    Native(ReportObservation<'a, crate::telemetry::ActivityObservation>),
+    Page(ReportActivityEvidence<'a>),
+    RequestMemory,
+    CompilationAdmission,
 }
 
 impl DiagnosticReport {
@@ -398,37 +398,8 @@ impl DiagnosticReport {
                             .is_ok_and(|state| state == culprit_model::coverage::SourceState::Collected)))
                 .then_some(ReportRows::CurrentRequestWork)
             }
-            (
-                Self::Native(report),
-                SourceObservation::Snapshot {
-                    header: None,
-                    snapshot,
-                    scope: Some(crate::facts::EngineFact::Mssql(scope)),
-                },
-                TelemetryRecord::Operational(point),
-            ) => {
-                let DiagnosticSignal::Mssql(signal) = &episode.signal else { return None };
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(observation)) = &point.body else {
-                    return None;
-                };
-                if !snapshot.accepts(point.stream(), &point.source)
-                    || !point.is_valid()
-                    || !source.observation.covers_request()
-                    || !scope.scope_activity_focus()?.matches_capture_scope(source)
-                    || !episode.is_valid()
-                {
-                    return None;
-                }
-                scope
-                    .report_observation(
-                        observation,
-                        report,
-                        signal,
-                        episode.native_report(),
-                        &episode.history(),
-                        &source.snapshot_read_context().ok()?,
-                    )
-                    .map(ReportRows::Native)
+            (Self::Native(report), _, TelemetryRecord::Operational(point)) => {
+                episode.native_report_rows(report, source, point)
             }
             _ => None,
         }

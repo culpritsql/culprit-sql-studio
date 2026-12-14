@@ -5,7 +5,6 @@ use super::{
 };
 use crate::telemetry::DiagnosticOriginalRow;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_mssql::diagnostic_report::ReportObservation;
 use culprit_protocol::DiagnosticEvidenceRef;
 
 impl DiagnosticReport {
@@ -31,7 +30,7 @@ impl DiagnosticReport {
             })?;
         let valid = match population {
             ReportRows::Original => false,
-            ReportRows::CurrentRequestWork | ReportRows::Native(ReportObservation::Page(_)) => {
+            ReportRows::CurrentRequestWork | ReportRows::Page(_) => {
                 if rows.len() != 1
                     || !source.observation.covers_request()
                     || source.observation.snapshot().is_none_or(|snapshot| snapshot.records != 1)
@@ -39,19 +38,19 @@ impl DiagnosticReport {
                 {
                     return Err(DeliveryProblem::Integrity.error());
                 }
-                if let ReportRows::Native(ReportObservation::Page(proof)) = population {
-                    return Ok(Some(ReportActivityEvidence { source, proof }));
+                if let ReportRows::Page(proof) = population {
+                    return Ok(Some(proof));
                 }
                 true
             }
             ReportRows::Blocking => {
                 self.matches_blocking_input(episode, source, select(rows, TelemetryRecord::activity_observation)?)
             }
-            ReportRows::Native(ReportObservation::RequestMemory) => self.matches_request_memory_input(
+            ReportRows::RequestMemory => self.matches_request_memory_input(
                 source,
                 select(rows, |record| record.operational()?.body.execution_grant())?,
             ),
-            ReportRows::Native(ReportObservation::CompilationAdmission) => {
+            ReportRows::CompilationAdmission => {
                 self.matches_compiler_admission_input(source, select(rows, TelemetryRecord::operational)?)
             }
         };

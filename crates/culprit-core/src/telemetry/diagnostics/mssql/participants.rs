@@ -1,13 +1,58 @@
 //! The page report determines which authenticated activity frame and earlier page point are needed.
 //! Storage supplies those originals. Local and recovered records go through the same proof.
+use super::super::ReportRows;
 use super::{ActivityFrameEvidence, CollectionDescription, DeliveryProblem, Result};
 use crate::telemetry::{ActivityObservation, TelemetryRecord};
-use culprit_mssql::diagnostic_report::PageEvidence;
+use crate::{
+    Observation, ObservationBody,
+    facts::EngineFact,
+    telemetry::{DiagnosticEpisode, DiagnosticSignal, NativeDiagnosticReport, SourceObservation},
+};
+use culprit_mssql::diagnostic_report::{PageEvidence, ReportObservation};
 use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::diagnostic_revision::RevisionEpisode;
+
+impl DiagnosticEpisode {
+    pub(in crate::telemetry::diagnostics) fn native_report_rows<'a>(
+        &self,
+        report: &'a NativeDiagnosticReport,
+        source: &'a CollectionDescription,
+        point: &'a Observation,
+    ) -> Option<ReportRows<'a>> {
+        let DiagnosticSignal::Mssql(signal) = &self.signal else { return None };
+        let SourceObservation::Snapshot { header: None, snapshot, scope: Some(EngineFact::Mssql(scope)) } =
+            &source.observation
+        else {
+            return None;
+        };
+        let ObservationBody::Engine(EngineFact::Mssql(observation)) = &point.body else { return None };
+        if !snapshot.accepts(point.stream(), &point.source)
+            || !point.is_valid()
+            || !source.observation.covers_request()
+            || !scope.scope_activity_focus()?.matches_capture_scope(source)
+            || !self.is_valid()
+        {
+            return None;
+        }
+        let rows = scope.report_observation(
+            observation,
+            report,
+            signal,
+            self.native_report(),
+            &self.history(),
+            &source.snapshot_read_context().ok()?,
+        )?;
+        Some(match rows {
+            ReportObservation::Page(proof) => ReportRows::Page(ReportActivityEvidence { source, proof }),
+            ReportObservation::CompilationAdmission => ReportRows::CompilationAdmission,
+            ReportObservation::RequestMemory => ReportRows::RequestMemory,
+        })
+    }
+}
 
 pub struct ReportActivityEvidence<'a> {
-    pub(in crate::telemetry::diagnostics) source: &'a CollectionDescription,
-    pub(in crate::telemetry::diagnostics) proof: PageEvidence<'a, ActivityObservation>,
+    source: &'a CollectionDescription,
+    proof: PageEvidence<'a, ActivityObservation>,
 }
 
 impl ReportActivityEvidence<'_> {
