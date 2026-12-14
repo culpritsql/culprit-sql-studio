@@ -9,9 +9,9 @@ use culprit_evidence::original_projection::finding::OperationalEvidence;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{finding::FindingCause, locate_error};
 use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
+use culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
 use culprit_mssql::dataset::{DatabaseAnalysis, DatasetRules};
 use culprit_mssql::operations::reads::cleanup::RetainedCleanup;
-use culprit_protocol::SourcePartition;
 
 fn observation_position(original: &dyn OriginalProjection<NativeProjection>, source: &str, key: &str) -> Result<usize> {
     original
@@ -174,24 +174,16 @@ impl Snapshot {
     ) -> Result<()> {
         self.apply_retained_storage(read, original.is_read_complete())?;
         self.apply_retained_cleanup(read)?;
-        if original.is_read_complete() {
-            let is_azure_sql_db = original.source().partition == SourcePartition::Target;
-            if let Some((point, days)) = read.observations.iter().find_map(|point| {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::DatabaseProperties(props),
-                )) = &point.body
-                else {
-                    return None;
-                };
-                let days =
-                    culprit_mssql::catalog::database_properties::integrity_check_age_days(props, is_azure_sql_db)?;
-                Some((point, days))
-            }) {
-                let position = observation_position(original, &point.source, &point.key)?;
-                measured.record(FindingCause::IntegrityCheckAge, position);
-                self.posture_or_insert_default().last_integrity_check_days = Some(days);
-                record_posture_collected(self);
-            }
+        let Some(point) = read.observations.iter().find(|row| row.source == DATABASE_PROPERTIES_SOURCE) else {
+            return Ok(());
+        };
+        let properties =
+            crate::telemetry::database_properties_read(&read.description, &read.observations, read.read_complete)?;
+        if let Some(days) = properties.retained_integrity_check_days() {
+            let position = observation_position(original, &point.source, &point.key)?;
+            measured.record(FindingCause::IntegrityCheckAge, position);
+            self.posture_or_insert_default().last_integrity_check_days = Some(days);
+            record_posture_collected(self);
         }
         Ok(())
     }

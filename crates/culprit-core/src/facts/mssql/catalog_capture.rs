@@ -17,19 +17,12 @@ use culprit_mssql::catalog::capture::{CatalogHeader, CatalogRead, CatalogRow};
 use culprit_read::NativePagedCapture;
 use std::convert::Infallible;
 pub const fn catalog_dataset(read: CatalogRead) -> SnapshotDataset {
-    match read {
-        CatalogRead::Tables => SnapshotDataset::Tables,
-        CatalogRead::Indexes => SnapshotDataset::Indexes,
-        CatalogRead::IndexOperations => SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::IndexOperations)),
-        CatalogRead::Statistics => SnapshotDataset::Statistics,
-        CatalogRead::Columns => SnapshotDataset::Columns,
-        CatalogRead::CheckConstraints => SnapshotDataset::CheckConstraints,
-        CatalogRead::ForeignKeys => SnapshotDataset::ForeignKeys,
-        CatalogRead::Objects => SnapshotDataset::Objects,
-        CatalogRead::Triggers => SnapshotDataset::Triggers,
-        CatalogRead::Partitions => SnapshotDataset::Partitions,
+    match read.retained_dataset() {
+        Some(dataset) => dataset,
+        None => SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::IndexOperations)),
     }
 }
+
 pub struct CatalogBinding;
 pub fn bind_catalog_capture<R>(
     reader: R,
@@ -64,31 +57,22 @@ where
         })
     }
     fn record(&self, row: CatalogRow, header: &CatalogHeader, _: &CollectionDescription) -> Result<SnapshotRecord> {
-        if row.read() != header.read {
+        let complete_scope = row.complete_scope();
+        let fact = MssqlFact::from(row);
+        if fact.catalog_read() != Some(header.read) {
             return Err(CollectionStop::InvalidPage.error());
         }
         let source = header.read.source();
-        let complete_scope = row.complete_scope();
-        let (key, fact) = match row {
-            CatalogRow::Table(v) => (Some(v.identity.key()?), MssqlFact::MssqlTable(v)),
-            CatalogRow::Index(v) => (Some(v.key()?), MssqlFact::MssqlIndex(v)),
-            CatalogRow::IndexOperations(v) => (Some(v.identity.key()?), MssqlFact::MssqlIndexOperations(v)),
-            CatalogRow::Statistics(v) => (Some(v.key()?), MssqlFact::MssqlStatistics(v)),
-            CatalogRow::Column(v) => (None, MssqlFact::MssqlColumn(v)),
-            CatalogRow::CheckConstraint(v) => (None, MssqlFact::MssqlCheckConstraint(v)),
-            CatalogRow::ForeignKey(v) => (None, MssqlFact::MssqlForeignKey(v)),
-            CatalogRow::Object(v) => (None, MssqlFact::MssqlObject(v)),
-            CatalogRow::Trigger(v) => (None, MssqlFact::MssqlDmlTrigger(v)),
-            CatalogRow::Partition(v) => (None, MssqlFact::MssqlPartitionBoundary(v)),
-        };
-        let fact = EngineFact::Mssql(fact);
-        let record = match key {
-            Some(key) => TelemetryRecord::Operational(Observation::sample(source, key, ObservationBody::Engine(fact))),
-            None => TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(
-                source.into(),
-                ObjectDefinitionFact::Engine(fact),
-            )?),
-        };
+        let record =
+            match catalog_dataset(header.read).stream() {
+                culprit_protocol::TelemetryStream::OperationalSamples => TelemetryRecord::Operational(
+                    Observation::sample(source, fact.sample_key()?, ObservationBody::Engine(EngineFact::Mssql(fact))),
+                ),
+                culprit_protocol::TelemetryStream::ObjectDefinitions => TelemetryRecord::ObjectDefinition(
+                    ObjectDefinitionRecord::new(source.into(), ObjectDefinitionFact::Engine(EngineFact::Mssql(fact)))?,
+                ),
+                _ => return Err(CollectionStop::InvalidPage.error()),
+            };
         Ok(SnapshotRecord { source: source.into(), record, complete_scope })
     }
 }

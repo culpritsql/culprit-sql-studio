@@ -9,6 +9,7 @@ pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
 
 pub const DATABASE_PROPERTIES_SOURCE: &str = "database-properties";
 const MAX_NATIVE_TEXT_BYTES: usize = 512;
+mod integrity;
 mod replica_role;
 mod report;
 pub use replica_role::{MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource, MssqlDatabaseReplicaRoleUnavailable};
@@ -344,34 +345,6 @@ fn canonical_positive(value: &str) -> bool {
 }
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
-}
-
-const MIN_NEVER_CHECKED_DB_AGE_DAYS: f64 = 14.0;
-
-/// Derive conservative `DBCC CHECKDB` age in days for SQL Server / Azure SQL Managed Instance writable primaries.
-/// Azure SQL Database manages physical page verification in cloud storage and reports `1900-01-01`, so it stays `None`.
-pub fn integrity_check_age_days(
-    properties: &DatabasePropertiesObservation,
-    is_azure_sql_database: bool,
-) -> Option<f64> {
-    if is_azure_sql_database
-        || properties.in_standby == Some(true)
-        || properties.catalog_read_only == Some(true)
-        || properties.updateability.as_deref().is_some_and(|u| u.eq_ignore_ascii_case("READ_ONLY"))
-        || matches!(
-            &properties.local_replica_role,
-            Some(MssqlDatabaseReplicaRole::LocalAvailabilityGroup { is_primary: Some(false), .. })
-        )
-    {
-        return None;
-    }
-    let raw = properties.last_good_checkdb_without_offset.as_deref()?.trim();
-    if raw.starts_with("1900-01-01") {
-        let created = properties.catalog_created_without_offset.as_deref()?;
-        let created_age = crate::native_time::conservative_offset_free_age_days(created, &properties.observed_at)?;
-        return (created_age > MIN_NEVER_CHECKED_DB_AGE_DAYS).then_some(created_age);
-    }
-    crate::native_time::conservative_offset_free_age_days(raw, &properties.observed_at)
 }
 
 pub const UNENCRYPTED_SESSION_COUNT_SQL: &str = "SELECT /* culprit */ COUNT_BIG(*) AS unencrypted_sessions \

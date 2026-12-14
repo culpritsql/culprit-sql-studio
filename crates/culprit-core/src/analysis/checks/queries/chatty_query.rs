@@ -1,6 +1,6 @@
 //! Bind the admitted statement owner and wait policy for the round-trip diagnosis.
 
-use super::{Category, CheckInfo, Finding, query_handle_of};
+use super::{Category, CheckInfo, Finding};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
@@ -31,7 +31,6 @@ pub(crate) fn bind<'a>(source: crate::ResolvedSnapshot<'a>, base: &culprit_model
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
         crate::analysis::portable::scan_origin(source, base),
         source.plans(),
-        query_handle_of,
         crate::native_spec(source.engine()).waits().history,
     )
 }

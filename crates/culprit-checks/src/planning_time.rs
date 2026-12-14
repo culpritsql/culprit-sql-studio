@@ -21,7 +21,6 @@ use culprit_model::{CheckId, Engine, Fix, PlanningStep, Result, ServerInfo, Seve
 pub struct PlanningTimeDiagnosis {
     declaration: CheckDecl,
     memory: Contributed<BTreeMap<usize, CompilationMemory>>,
-    handle: fn(&QueryStat) -> Handle,
     history: IntervalHistoryPolicy,
 }
 
@@ -29,7 +28,6 @@ impl PlanningTimeDiagnosis {
     pub fn bind(
         id: CheckId,
         memory: Contributed<BTreeMap<usize, CompilationMemory>>,
-        handle: fn(&QueryStat) -> Handle,
         history: IntervalHistoryPolicy,
     ) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
@@ -41,7 +39,7 @@ impl PlanningTimeDiagnosis {
                 query.costs.as_ref().and_then(|costs| costs.plan_ms).is_some_and(|ms| ms.is_finite() && ms >= 0.0)
             })
         })];
-        Self { declaration, memory, handle, history }
+        Self { declaration, memory, history }
     }
 }
 
@@ -70,8 +68,8 @@ impl Diagnosis for PlanningTimeDiagnosis {
         verdict(case)
     }
 
-    fn word(&self, _: &Wording<'_>, case: &PlanningTime<'_>) -> Words {
-        words((self.handle)(case.q), case, self.history)
+    fn word(&self, wording: &Wording<'_>, case: &PlanningTime<'_>) -> Words {
+        words(wording.query_handle_of(case.q), case, self.history)
     }
 }
 

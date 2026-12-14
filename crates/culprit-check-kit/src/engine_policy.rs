@@ -27,6 +27,12 @@ impl ForeignKeyWords {
     pub const NONE: Self = Self { explain: None, opt_in: None, pattern_opt_in: None, concurrent_create: None };
 }
 
+/// The plan operation and the named relation come from the same engine grammar.
+pub struct StatisticsMaintenance {
+    pub operation: &'static str,
+    pub target: String,
+}
+
 /// Engine-declared plan-advice and plan-catalog enrichment decisions.
 #[derive(Clone)]
 pub struct PlanAnalysisPolicy {
@@ -36,8 +42,8 @@ pub struct PlanAnalysisPolicy {
     pub insight_rules: &'static [InsightRule],
     /// Native expression names omitted from lookup projections because they are not catalog columns.
     pub synthetic_column_prefixes: &'static [&'static str],
-    /// Operation name stamped on plans that represent an engine-native statistics-maintenance statement.
-    pub statistics_maintenance_operation: fn(&str) -> Option<&'static str>,
+    /// Recognize a statistics refresh using the engine's statement grammar.
+    pub statistics_maintenance: fn(&str) -> Option<StatisticsMaintenance>,
     /// Whether catalog enrichment recomputes implicit-conversion context from current column types.
     pub checks_changed_columns: bool,
     /// Whether catalog enrichment expands scan possible keys with their catalog key columns.
@@ -53,7 +59,7 @@ impl PlanAnalysisPolicy {
         advice_downgrade_rules: &[],
         insight_rules: &[],
         synthetic_column_prefixes: &[],
-        statistics_maintenance_operation: |_| None,
+        statistics_maintenance: |_| None,
         checks_changed_columns: false,
         expands_possible_keys: false,
         hypertable_chunk_table_kind: None,
@@ -69,7 +75,22 @@ impl PlanAnalysisPolicy {
     }
 
     pub fn statistics_maintenance_operation(&self, statement: &str) -> Option<&'static str> {
-        (self.statistics_maintenance_operation)(statement)
+        (self.statistics_maintenance)(statement).map(|observation| observation.operation)
+    }
+
+    pub fn query_handle_of<P, C, V, W>(
+        &self,
+        query: &culprit_model::workload::QueryStat<P, C, V, W>,
+    ) -> crate::statement_handle::Handle {
+        crate::statement_handle::query_handle_of_with(query, |text| self.maintenance_target(text))
+    }
+
+    pub fn statement_handle_of(&self, statement: &str) -> crate::statement_handle::Handle {
+        crate::statement_handle::statement_handle_of_with(statement, |text| self.maintenance_target(text))
+    }
+
+    fn maintenance_target(&self, statement: &str) -> Option<String> {
+        (self.statistics_maintenance)(statement).map(|observation| observation.target)
     }
 }
 
@@ -368,7 +389,10 @@ mod tests {
             catalog_key!("insight.missing_index_hint.rule"),
             InsightRole::Cause(FindingCause::IndexRequest),
         )],
-        statistics_maintenance_operation: |sql| sql.starts_with("REFRESH STATS").then_some("Refresh Stats"),
+        statistics_maintenance: |sql| {
+            sql.strip_prefix("REFRESH STATS ")
+                .map(|target| super::StatisticsMaintenance { operation: "Refresh Stats", target: target.to_owned() })
+        },
         checks_changed_columns: true,
         expands_possible_keys: true,
         hypertable_chunk_table_kind: Some("time_shard"),
@@ -435,6 +459,14 @@ mod tests {
         assert_eq!(plan.insight(&hint).unwrap().role, InsightRole::Cause(FindingCause::IndexRequest));
         assert_eq!(plan.statistics_maintenance_operation("REFRESH STATS t"), Some("Refresh Stats"));
         assert_eq!(plan.statistics_maintenance_operation("SELECT 1"), None);
+        assert_eq!(
+            plan.statement_handle_of("REFRESH STATS t"),
+            crate::statement_handle::Handle::StatisticsRefresh("t".into())
+        );
+        assert_ne!(
+            policies.plan_for_engine(base_engine).statement_handle_of("REFRESH STATS t"),
+            plan.statement_handle_of("REFRESH STATS t")
+        );
         assert!(plan.checks_changed_columns);
         assert!(plan.expands_possible_keys);
         assert_eq!(plan.hypertable_chunk_table_kind, Some("time_shard"));

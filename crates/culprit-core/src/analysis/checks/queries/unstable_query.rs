@@ -1,6 +1,6 @@
 //! Bind admitted statement plans and catalog evidence for the run-variation check.
 
-use super::{Category, CheckInfo, Finding, QueryStat, check_query_plan, log_lock_waits, query_handle_of, t};
+use super::{Category, CheckInfo, Finding, QueryStat, check_query_plan, log_lock_waits, t};
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::evidence::Requirement as Evidence;
@@ -38,7 +38,6 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Unst
     UnstableDiagnosis::bind(
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), plan_owners),
-        query_handle_of,
         log_lock_waits,
         super::recorded_waits::wait_source_label,
         crate::native_spec(source.engine()).waits().local_words,

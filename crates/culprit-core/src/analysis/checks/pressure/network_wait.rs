@@ -29,10 +29,7 @@ check!(
 );
 
 pub(crate) fn bind() -> NetworkWaitDiagnosis {
-    NetworkWaitDiagnosis::bind(
-        CheckId::parse(ID).expect("declared check ID"),
-        crate::analysis::support::query_handle_of,
-    )
+    NetworkWaitDiagnosis::bind(CheckId::parse(ID).expect("declared check ID"))
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Result<Vec<Finding>> {

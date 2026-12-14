@@ -1,60 +1,76 @@
-//! SQL Server native catalog availability, datetime parsing, object definitions, and projections.
+//! Install the owner-projected catalog into the concrete snapshot, retaining native extensions.
+use crate::{IndexStat, TableStat};
+use culprit_mssql::catalog::tables::MssqlTableSnapshot;
 
-use super::{CollectionStop, Result};
+use culprit_mssql::catalog::projection::{CatalogRows, ProjectedIndex, ProjectedTable};
 
-mod projection;
+impl crate::SnapshotNative {
+    /// Keep each native catalog companion at the position of its original portable row.
+    pub fn record_mssql_catalog(&mut self, base: &mut culprit_model::SnapshotBaseFields, catalog: CatalogRows) {
+        self.tables.clear();
+        base.tables = catalog
+            .tables
+            .into_iter()
+            .enumerate()
+            .map(|(position, table)| {
+                self.tables.insert(
+                    position,
+                    crate::TableNative {
+                        schema: table.row.schema.clone(),
+                        name: table.row.name.clone(),
+                        mssql: Some(table.native),
+                        hypertable: None,
+                        docdb: None,
+                    },
+                );
+                table.row
+            })
+            .collect();
 
-pub(crate) trait MssqlDefinitionFact {
-    fn definition_key(&self) -> Result<String>;
-    fn is_valid_definition(&self) -> bool;
-    fn redact_definition(&mut self, profile: &culprit_model::Profile) -> Result<()>;
+        self.indexes.clear();
+        base.indexes = catalog
+            .indexes
+            .into_iter()
+            .enumerate()
+            .map(|(position, index)| {
+                if index.native.is_some() || index.contention.is_some() {
+                    self.indexes.insert(
+                        position,
+                        crate::IndexNative {
+                            schema: index.row.schema.clone(),
+                            table: index.row.table.clone(),
+                            name: index.row.name.clone(),
+                            mssql: index.native,
+                            contention: index.contention,
+                            docdb: None,
+                        },
+                    );
+                }
+                index.row
+            })
+            .collect();
+        base.columns = catalog.columns;
+        base.foreign_keys = catalog.foreign_keys;
+        base.statistics = catalog.statistics;
+        base.missing_indexes = catalog.missing_indexes;
+        base.constraints = catalog.constraints;
+    }
 }
 
-impl MssqlDefinitionFact for crate::facts::MssqlFact {
-    fn definition_key(&self) -> Result<String> {
-        match self {
-            Self::MssqlForeignKey(key) => key.identity.key(),
-            Self::MssqlColumn(column) => column.key(),
-            Self::MssqlCheckConstraint(constraint) => constraint.identity.key(),
-            Self::MssqlObject(object) => object.identity.key(),
-            Self::MssqlDmlTrigger(trigger) => trigger.identity.key(),
-            Self::MssqlPartitionBoundary(boundary) => boundary.key(),
-            Self::MssqlCachedDefinition(definition) => definition.context.identity.key(),
-            Self::MssqlRetainedPlan(definition) => definition.context.identity.key(),
-            _ => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
-        }
+impl From<ProjectedTable> for TableStat {
+    fn from(table: ProjectedTable) -> Self {
+        Self { mssql: Some(table.native), ..table.row.into() }
     }
-    fn is_valid_definition(&self) -> bool {
-        match self {
-            Self::MssqlForeignKey(key) => key.is_valid(),
-            Self::MssqlColumn(column) => column.is_valid(),
-            Self::MssqlCheckConstraint(constraint) => constraint.is_valid(),
-            Self::MssqlObject(object) => object.is_valid(),
-            Self::MssqlDmlTrigger(trigger) => trigger.identity.is_valid() && trigger.is_valid(),
-            Self::MssqlPartitionBoundary(boundary) => boundary.is_valid(),
-            Self::MssqlCachedDefinition(definition) => definition.is_valid(),
-            Self::MssqlRetainedPlan(definition) => definition.is_valid(),
-            _ => false,
-        }
+}
+
+impl TableStat {
+    pub fn from_mssql_catalog(row: MssqlTableSnapshot) -> Option<Self> {
+        row.into_table_stat().map(Self::from)
     }
-    fn redact_definition(&mut self, profile: &culprit_model::Profile) -> Result<()> {
-        match self {
-            Self::MssqlCheckConstraint(constraint) => constraint.definition.redact(profile.grammar()),
-            Self::MssqlCachedDefinition(definition) => definition.redact(),
-            Self::MssqlRetainedPlan(definition) => definition.redact(),
-            Self::MssqlPartitionBoundary(boundary) => {
-                if let Some(value) = &mut boundary.display_value {
-                    value.redact_partition_bound(profile.grammar());
-                }
-            }
-            Self::MssqlColumn(column) => {
-                for expression in [&mut column.default, &mut column.computed].into_iter().flatten() {
-                    expression.redact(profile.grammar());
-                }
-            }
-            Self::MssqlForeignKey(_) | Self::MssqlObject(_) | Self::MssqlDmlTrigger(_) => {}
-            _ => return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
-        }
-        Ok(())
+}
+
+impl From<ProjectedIndex> for IndexStat {
+    fn from(index: ProjectedIndex) -> Self {
+        Self { mssql: index.native, contention: index.contention, ..index.row.into() }
     }
 }

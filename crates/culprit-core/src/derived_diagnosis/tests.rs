@@ -1055,3 +1055,31 @@ fn original_activity_receipt_accepts_db_reported_client_metadata() {
     let caller = DerivedCaller { client: Some(client), session_context: None, evidence: reference };
     assert!(caller.is_valid());
 }
+
+#[test]
+fn retained_incidents_cannot_change_target_under_the_same_analysis_and_engine() {
+    use culprit_evidence::original_projection::validate_native_records;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut header = description();
+    header.counts.incidents = 1;
+    let mut source = CollectionDescription {
+        target: database().into(),
+        partition: SourcePartition::Target,
+        source: DERIVED_DIAGNOSIS_SOURCE.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::DerivedDiagnosis(Box::new(header)),
+    };
+    let owner = crate::test_support::engine(&roster, &source.target.engine());
+    let capture = capture("derived").capture;
+    let row = TelemetryRecord::DerivedIncident(Box::new(incident()));
+    let record = ExportedRecord::new_in(&source, &capture, row.clone(), owner).unwrap();
+    validate_native_records(&source, [&record]).unwrap();
+
+    let mut other = database();
+    other.database = "another-database".into();
+    source.target = other.into();
+    assert!(source.partition_is_consistent());
+    assert!(ExportedRecord::new_in(&source, &capture, row, owner).is_err());
+    assert!(validate_native_records(&source, [&record]).is_err());
+}

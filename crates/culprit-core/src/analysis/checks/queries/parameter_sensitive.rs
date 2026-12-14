@@ -32,7 +32,6 @@ pub(crate) fn bind<'a>(source: crate::ResolvedSnapshot<'a>, base: &'a SnapshotBa
     ParameterSensitiveDiagnosis::bind(
         base,
         CheckId::parse(ID).expect("declared check ID"),
-        crate::analysis::support::query_handle_of,
         snapshot.setting("long_query_time").and_then(|setting| threshold_ms(&setting.value)),
         move |position| {
             let query = snapshot.queries().get(position).ok_or(culprit_model::EngineRefusal::InvalidSource)?;

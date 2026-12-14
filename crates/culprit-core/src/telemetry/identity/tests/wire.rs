@@ -61,3 +61,25 @@ fn the_history_wire_keeps_canonical_intervals_category_and_unresolved_references
     let unresolved = ExportedRecord::new_in(&source, &capture, record, engine).unwrap();
     assert_export(&unresolved, native, None);
 }
+
+#[test]
+fn retained_measurements_must_still_belong_to_the_declared_population() {
+    use culprit_evidence::original_projection::validate_native_records;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut source = source();
+    let engine = crate::test_support::engine(&roster, &source.target.engine());
+    let capture = CaptureIdentity { observation_id: "wait-observation".into(), revision: None };
+    let waits = ExportedRecord::new_in(&source, &capture, wait(&source), engine).unwrap();
+    let runtime = export_runtime(None, None).unwrap();
+    validate_native_records(&source, [&runtime, &waits]).unwrap();
+    let crate::telemetry::SourceObservation::QueryHistory(history) = &mut source.observation else {
+        panic!("query history")
+    };
+    history.dimensions.insert("replica_group_id".into(), vec!["2".into()]);
+    assert!(source.partition_is_consistent());
+    for record in [&runtime, &waits] {
+        assert!(ExportedRecord::new_in(&source, &record.capture, record.record.clone(), engine).is_err());
+        assert!(validate_native_records(&source, [record]).is_err());
+    }
+}

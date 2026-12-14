@@ -14,11 +14,10 @@ use culprit_model::{CheckId, Fix, Result, SettingChange, Severity, Unit, format,
 
 pub struct JitOverheadDiagnosis {
     declaration: CheckDecl,
-    handle: fn(&QueryStat) -> Handle,
 }
 
 impl JitOverheadDiagnosis {
-    pub fn bind(handle: fn(&QueryStat) -> Handle) -> Self {
+    pub fn bind() -> Self {
         let mut declaration =
             CheckDecl::new(CheckId::parse("jit-overhead").expect("declared check ID"), Category::Queries);
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
@@ -28,7 +27,7 @@ impl JitOverheadDiagnosis {
                 workload.queries.iter().any(|query| query.costs.as_ref().is_some_and(|costs| costs.jit_ms.is_some()))
             })
         })];
-        Self { declaration, handle }
+        Self { declaration }
     }
 }
 
@@ -94,7 +93,7 @@ impl Diagnosis for JitOverheadDiagnosis {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &JitOverhead<'_>) -> Words {
-        words((self.handle)(case.q), case, |name, value| wording.setting_change(name, value))
+        words(wording.query_handle_of(case.q), case, |name, value| wording.setting_change(name, value))
     }
 }
 

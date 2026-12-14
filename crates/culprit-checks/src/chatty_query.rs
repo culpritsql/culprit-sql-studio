@@ -5,7 +5,7 @@ use culprit_check_kit::{
     ScoreBasis, Tense, Verdict, Wording, Words,
     evidence::{MEDIUM_MS_A_DAY, Requirement, complete_workload, query_stopped},
     query_health::totals_basis,
-    statement_handle::{Handle, capitalize},
+    statement_handle::capitalize,
     workload_finding::{QueryImpact, at_least_per_day, number, query_impact, runs_of},
 };
 use culprit_model::{
@@ -25,18 +25,11 @@ pub struct ChattyDiagnosis<'a> {
     decl: CheckDecl,
     origin: SectionProvenance,
     plans: CheckPlans<'a>,
-    handle: fn(&QueryStat) -> Handle,
     history: IntervalHistoryPolicy,
 }
 
 impl<'a> ChattyDiagnosis<'a> {
-    pub fn bind(
-        id: CheckId,
-        origin: SectionProvenance,
-        plans: CheckPlans<'a>,
-        handle: fn(&QueryStat) -> Handle,
-        history: IntervalHistoryPolicy,
-    ) -> Self {
+    pub fn bind(id: CheckId, origin: SectionProvenance, plans: CheckPlans<'a>, history: IntervalHistoryPolicy) -> Self {
         let mut decl = CheckDecl::new(id, Category::Queries);
         decl.applicability = Applicability::Where(|owner| owner.spec().check_support().chatty_query);
         decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
@@ -48,7 +41,7 @@ impl<'a> ChattyDiagnosis<'a> {
                 .as_ref()
                 .is_some_and(|workload| complete_workload(workload, &fields.sources) && !workload.queries.is_empty())
         })];
-        Self { decl, origin, plans, handle, history }
+        Self { decl, origin, plans, history }
     }
 }
 
@@ -70,7 +63,7 @@ impl Diagnosis for ChattyDiagnosis<'_> {
         }
     }
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(wording, case, self.handle, self.history)
+        words(wording, case, self.history)
     }
 }
 
@@ -276,17 +269,12 @@ fn chatty_queries<'s>(scan: &Scan<'s>, plans: CheckPlans<'_>, history: IntervalH
         .collect()
 }
 
-fn words(
-    wording: &Wording<'_>,
-    chatty: &ChattyQuery<'_>,
-    handle: fn(&QueryStat) -> Handle,
-    history: IntervalHistoryPolicy,
-) -> Words {
+fn words(wording: &Wording<'_>, chatty: &ChattyQuery<'_>, history: IntervalHistoryPolicy) -> Words {
     let q = chatty.query;
     let profile = wording.profile();
     let server_name = profile.server_name(wording.server());
     let workload = chatty.workload;
-    let query = capitalize(&handle(q).words());
+    let query = capitalize(&wording.query_handle_of(q).words());
     let runs = runs_of(Some(workload), q);
     let tense = if chatty.past { "past" } else { "present" };
     let share = t!(

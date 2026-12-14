@@ -129,6 +129,7 @@ pub struct Scan<'s> {
     contributions: &'s Contributions,
     file_stamps: Option<&'s culprit_model::RedactionStamps>,
     application_positions: OnceLock<Vec<usize>>,
+    plan_rules: &'static crate::engine_policy::PlanAnalysisPolicy,
 }
 
 impl<'s> Scan<'s> {
@@ -137,7 +138,14 @@ impl<'s> Scan<'s> {
     pub fn open(base: &'s SnapshotBase, engine: Engine, contributions: &'s Contributions) -> Result<Self> {
         let claims = OwnerVisitor::collect(contributions).map_err(|_| EngineRefusal::InvalidSource)?;
         Self::check_origins(base, contributions)?;
-        let scan = Self { base, engine, contributions, file_stamps: None, application_positions: OnceLock::new() };
+        let scan = Self {
+            base,
+            engine,
+            contributions,
+            file_stamps: None,
+            application_positions: OnceLock::new(),
+            plan_rules: &crate::engine_policy::PlanAnalysisPolicy::DEFAULT,
+        };
         if scan.server().engine != engine.id() {
             return Err(EngineRefusal::InvalidSource.into());
         }
@@ -147,6 +155,16 @@ impl<'s> Scan<'s> {
             || EngineRefusal::InvalidSource,
         )?;
         Ok(scan)
+    }
+
+    /// Keep a standalone scan portable until the host supplies its analysis registry.
+    pub fn with_analysis_policies(mut self, policies: &crate::engine_policy::AnalysisPolicies) -> Self {
+        self.plan_rules = policies.plan_for_engine(self.engine);
+        self
+    }
+
+    pub fn plan_rules(&self) -> &'static crate::engine_policy::PlanAnalysisPolicy {
+        self.plan_rules
     }
 
     /// Bind the admitted snapshot's projection without exposing the underlying label map to checks.
