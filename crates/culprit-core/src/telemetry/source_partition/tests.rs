@@ -348,3 +348,56 @@ fn paged_and_completed_snapshots_share_the_native_question_target_and_clock_proo
         assert!(!unscoped.partition_is_consistent());
     }
 }
+
+#[test]
+fn unknown_member_accepts_stopped_snapshots_but_requires_the_declared_source_population() {
+    let mut native = source(SourcePartition::InstanceLocal { member: None, epoch: Some("native-start".into()) });
+    native.source = "native-catalog".into();
+    let mut snapshot = StateSnapshotDescription {
+        dataset: SnapshotDataset::Tables,
+        observed_from: "2020-01-01T12:00:00Z".into(),
+        observed_until: "2020-01-01T12:00:01Z".into(),
+        records: 0,
+        sources: vec![StateSourceCoverage::observed("tables".into(), 0, false)],
+    };
+    for records in [0, 1] {
+        snapshot.records = records;
+        snapshot.sources[0].records = records;
+        native.observation = SourceObservation::plain_snapshot(snapshot.clone());
+        assert!(native.partition_is_consistent());
+        assert!(native.captured_range().is_ok());
+    }
+    snapshot.sources[0].records = 0;
+    native.observation = SourceObservation::plain_snapshot(snapshot.clone());
+    assert!(!native.partition_is_consistent());
+    assert!(native.captured_range().is_err());
+
+    snapshot.records = 0;
+    snapshot.sources.clear();
+    native.observation = SourceObservation::plain_snapshot(snapshot);
+    assert!(!native.partition_is_consistent());
+    assert!(native.captured_range().is_err());
+}
+
+#[test]
+fn unknown_member_requires_consistent_activity_counts_and_a_named_provisional_page() {
+    use crate::telemetry::PagedSnapshotDescription;
+
+    let mut native = source(SourcePartition::InstanceLocal { member: None, epoch: None });
+    assert!(native.partition_is_consistent());
+    let SourceObservation::Activity { snapshot, .. } = &mut native.observation else { panic!() };
+    snapshot.observations = 0;
+    assert!(!native.partition_is_consistent());
+
+    let mut page = PagedSnapshotDescription {
+        dataset: SnapshotDataset::Tables,
+        observed_from: "2020-01-01T12:00:00Z".into(),
+        sources: vec!["tables".into()],
+    };
+    native.source = "native-catalog".into();
+    native.observation = SourceObservation::paged(page.clone());
+    assert!(native.partition_is_consistent());
+    page.sources.clear();
+    native.observation = SourceObservation::paged(page);
+    assert!(!native.partition_is_consistent());
+}
