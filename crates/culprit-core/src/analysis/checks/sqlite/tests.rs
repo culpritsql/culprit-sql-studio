@@ -8,7 +8,7 @@ use culprit_model::{
 
 fn snapshot(code: &str, last_at: Option<&str>) -> SnapshotDraft {
     let mut snapshot: SnapshotDraft =
-        serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.json")).expect("SQLite fixture");
+        serde_json::from_str(include_str!("../../../../../../fixtures/sqlite-demo.json")).expect("SQLite fixture");
     snapshot.taken_at = "2026-10-20T12:00:00Z".into();
     snapshot.options = None;
     if !snapshot.server.capabilities.contains(&Capability::QueryLog) {
@@ -71,7 +71,9 @@ fn bound_file_diagnoses_reject_evidence_from_another_scan() {
     let source = snapshot("SQLITE_NOMEM", Some("2026-10-20T11:59:00Z"));
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&source.server.engine)).unwrap();
     let owner = roster.require(&source.server.engine).unwrap();
-    let checks = [&super::LOGGED_ERRORS_CHECK, &super::WAL_CHECK].map(|check| check.for_snapshot(&source).unwrap());
+    let logged_errors = super::bind_errors(&source).unwrap();
+    let wal = super::bind_wal(&source).unwrap();
+    let checks: [&dyn culprit_check_kit::Check; 2] = [&logged_errors, &wal];
     assert_eq!(checks.len(), 2);
 
     let contributions = culprit_check_kit::Contributions::default();

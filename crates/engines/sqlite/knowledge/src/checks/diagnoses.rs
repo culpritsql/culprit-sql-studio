@@ -10,48 +10,34 @@ use culprit_model::{
         Actionability, Category, Confidence, DashboardSignalSlot, QueryRef, Subject, SubjectKind, WorkloadDependency,
     },
     format, t,
+    workload::LoggedFailure,
 };
 
-use super::{
-    LargeWal, LogFailureReading, LoggedError, WAL_CHECK, assess_log_failure, decide_wal, logged_error_words, subject,
-    wal_words,
-};
+use super::{LargeWal, LoggedError, assess_log_failure, decide_wal, logged_error_words, subject, wal_words};
 use crate::{file::SqliteFileHealth, reads};
 
-const LOGGED_ERRORS: &str = "logged-errors";
 const DEFAULT_LOG_WINDOW_MINUTES: u32 = 24 * 60;
 
-static WAL: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut check = declaration(WAL_CHECK, Category::Maintenance, DashboardSignalSlot::OperationalHealth);
-    check.requires = &[Requirement::Source(reads::WAL_FILE)];
-    check
+pub static WAL: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
+    applicability: Applicability::Engines(super::APPLICABLE_ENGINES),
+    dashboard_slot: Some(DashboardSignalSlot::OperationalHealth),
+    requires: &[Requirement::Source(reads::WAL_FILE)],
+    ..CheckDecl::new(CheckId::parse("sqlite-wal").expect("registered check id"), Category::Maintenance)
 });
 
-static LOG_ERRORS: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut check = declaration(LOGGED_ERRORS, Category::Queries, DashboardSignalSlot::LoggedErrors);
-    check.capabilities = &[Capability::QueryLog];
-    check.requires = &[Requirement::Source(reads::QUERY_LOG)];
-    check
+pub static LOG_ERRORS: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
+    applicability: Applicability::Engines(super::APPLICABLE_ENGINES),
+    dashboard_slot: Some(DashboardSignalSlot::LoggedErrors),
+    capabilities: &[Capability::QueryLog],
+    requires: &[Requirement::Source(reads::QUERY_LOG)],
+    ..CheckDecl::new(CheckId::parse("logged-errors").expect("registered check id"), Category::Queries)
 });
 
-fn declaration(id: &str, category: Category, slot: DashboardSignalSlot) -> CheckDecl {
-    let mut check = CheckDecl::new(CheckId::parse(id).expect("registered check id"), category);
-    check.applicability = Applicability::Engines(super::APPLICABLE_ENGINES);
-    check.dashboard_slot = Some(slot);
-    check
-}
-
-pub fn wal_declaration() -> &'static CheckDecl {
-    &WAL
-}
 pub fn wal_title() -> String {
     t!("check.sqlite_wal.info.title")
 }
 pub fn wal_description() -> String {
     t!("check.sqlite_wal.info.description")
-}
-pub fn logged_errors_declaration() -> &'static CheckDecl {
-    &LOG_ERRORS
 }
 pub fn logged_errors_title() -> String {
     t!("check.logged_errors.info.title")
@@ -72,7 +58,7 @@ impl<'a> Diagnosis for WalDiagnosis<'a> {
     type Case<'s> = LargeWal<'a>;
 
     fn declaration(&self) -> &CheckDecl {
-        wal_declaration()
+        &WAL
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -107,17 +93,17 @@ impl<'a> Diagnosis for WalDiagnosis<'a> {
 
 culprit_check_kit::diagnose!(WalDiagnosis<'_>);
 
-pub fn bind_logged_errors<'a>(origin: SectionProvenance, rows: Vec<LogFailureReading<'a>>) -> impl Check + 'a {
+pub fn bind_logged_errors<'a>(origin: SectionProvenance, rows: Vec<&'a LoggedFailure>) -> impl Check + 'a {
     LogDiagnosis(Contributed::new(origin, rows))
 }
 
-struct LogDiagnosis<'a>(Contributed<Vec<LogFailureReading<'a>>>);
+struct LogDiagnosis<'a>(Contributed<Vec<&'a LoggedFailure>>);
 
 impl<'a> Diagnosis for LogDiagnosis<'a> {
     type Case<'s> = LoggedError<'a>;
 
     fn declaration(&self) -> &CheckDecl {
-        logged_errors_declaration()
+        &LOG_ERRORS
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -134,10 +120,10 @@ impl<'a> Diagnosis for LogDiagnosis<'a> {
             .filter_map(|row| assess_log_failure(*row, now, window_seconds))
             .map(|case| {
                 let row = case.failure;
-                let query = fields.workload.as_ref().and_then(|workload| workload.query(row.query_id));
+                let query = fields.workload.as_ref().and_then(|workload| workload.query(&row.query_id));
                 let metrics = vec![
-                    metric("check.logged_errors.metric.code", MetricValue::Text(row.code.into())),
-                    metric("check.logged_errors.metric.statement", MetricValue::Text(row.statement.into())),
+                    metric("check.logged_errors.metric.code", MetricValue::Text(row.code.clone())),
+                    metric("check.logged_errors.metric.statement", MetricValue::Text(row.statement.clone())),
                     metric(
                         "check.logged_errors.metric.records",
                         MetricValue::Number { value: row.count, unit: Unit::Count },
@@ -146,7 +132,7 @@ impl<'a> Diagnosis for LogDiagnosis<'a> {
                 let mut found = decision(
                     case,
                     format!("{}:{}", row.query_id, row.code),
-                    subject(SubjectKind::Query, row.query_id),
+                    subject(SubjectKind::Query, &row.query_id),
                     metrics,
                 );
                 found.facts.workload_dependency = Some(WorkloadDependency::Independent);

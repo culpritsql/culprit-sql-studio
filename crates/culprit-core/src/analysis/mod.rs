@@ -8,8 +8,6 @@
 //!   digest, index advice, drift, agent brief).
 
 pub(crate) mod checks;
-mod declared_check;
-pub(crate) use declared_check::DeclaredScanCheck;
 pub mod evidence;
 pub mod history;
 pub(crate) mod partition_tail;

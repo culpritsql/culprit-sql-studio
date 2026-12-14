@@ -1,3 +1,4 @@
+use culprit_model::workload::LoggedFailure;
 use culprit_model::{
     Counter, DatabaseIdentity, EngineId, ErrorCode, Severity, SourceContinuity, StateSourceCoverage, UtcInstant,
 };
@@ -292,36 +293,40 @@ fn file_checks_grade_large_supported_measurements_and_dated_failures() {
             "PRAGMA incremental_vacuum;"
         );
     }
-    let failure = checks::LogFailureReading {
-        query_id: "q",
-        code: "SQLITE_CORRUPT",
-        statement: "SELECT ...",
+    let failure = LoggedFailure {
+        query_id: "q".into(),
+        code: "SQLITE_CORRUPT".into(),
+        statement: "SELECT ...".into(),
         count: 1.0,
-        last_at: Some(at.as_str()),
+        first_at: None,
+        last_at: Some(at.as_str().into()),
     };
     let now = culprit_model::format::epoch_seconds(at.as_str());
-    let case = checks::assess_log_failure(failure, now, 3600.0).unwrap();
+    let case = checks::assess_log_failure(&failure, now, 3600.0).unwrap();
     assert_eq!(case.verdict().0, Severity::Medium);
-    let unknown = checks::LogFailureReading { last_at: None, ..failure };
-    assert_eq!(checks::assess_log_failure(unknown, now, 3600.0).unwrap().verdict().0, Severity::Low);
+    let unknown = LoggedFailure { last_at: None, ..failure };
+    assert_eq!(checks::assess_log_failure(&unknown, now, 3600.0).unwrap().verdict().0, Severity::Low);
 }
 
 #[test]
 fn invalid_log_counts_and_unrelated_codes_cannot_establish_an_allocation_incident() {
     let now = culprit_model::format::epoch_seconds(AT);
-    let row = checks::LogFailureReading {
-        query_id: "q",
-        code: "SQLITE_NOMEM",
-        statement: "SELECT value FROM items WHERE id = ?",
+    let mut row = LoggedFailure {
+        query_id: "q".into(),
+        code: "SQLITE_NOMEM".into(),
+        statement: "SELECT value FROM items WHERE id = ?".into(),
         count: 1.0,
-        last_at: Some(AT),
+        first_at: None,
+        last_at: Some(AT.into()),
     };
     for count in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        assert!(checks::assess_log_failure(checks::LogFailureReading { count, ..row }, now, 3600.0).is_none());
+        row.count = count;
+        assert!(checks::assess_log_failure(&row, now, 3600.0).is_none());
     }
+    row.count = 1.0;
     for code in ["SQLITE_FULL", "SQLITE_INTERRUPT", "SIGKILL", "SQLITE_UNKNOWN"] {
-        let reading = checks::LogFailureReading { code, ..row };
-        assert!(!checks::assess_log_failure(reading, now, 3600.0).unwrap().is_allocation_failure());
+        row.code = code.into();
+        assert!(!checks::assess_log_failure(&row, now, 3600.0).unwrap().is_allocation_failure());
     }
 }
 

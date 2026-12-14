@@ -3,7 +3,7 @@
 use culprit_model::key;
 
 pub(crate) mod clickhouse;
-pub(crate) use clickhouse::{CLICKHOUSE_OPERATIONAL_READ, COLUMNAR_HEALTH_CHECK};
+pub(crate) use clickhouse::CLICKHOUSE_OPERATIONAL_READ;
 mod inputs;
 #[cfg(test)]
 mod lookup_observer;

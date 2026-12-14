@@ -58,7 +58,7 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
     &sequence_capacity::SequenceCapacityCheck,
     &operational_errors::OperationalErrorsCheck,
     &crate::analysis::checks::mysql::cluster_health::ClusterHealthCheck,
-    &crate::engines::sqlite::WAL_CHECK,
+    &super::sqlite::WalCheck,
     &FailingQueryCheck,
     &PlanningTimeCheck,
     &JitOverheadCheck,

@@ -42,7 +42,7 @@ pub(crate) use unstable_query::UnstableQueryCheck;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
-    &crate::engines::sqlite::LOGGED_ERRORS_CHECK,
+    &super::sqlite::LoggedErrorsCheck,
     &repeated_request::RepeatedRequestCheck,
     &HeavyQueryCheck,
     &crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck,
