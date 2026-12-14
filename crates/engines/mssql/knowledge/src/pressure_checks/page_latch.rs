@@ -161,7 +161,11 @@ fn decision(case: IndexLatchWaits<'_>) -> Decision<IndexLatchWaits<'_>> {
         subject_key: name.clone(),
         subject: Subject { kind: SubjectKind::Index, name },
         evidence: Evidence { metrics: metrics(&case), ..Evidence::default() },
-        facts: FindingFacts { cause: Some(FindingCause::IndexPageLatchContention), ..FindingFacts::default() },
+        facts: FindingFacts {
+            cause: Some(FindingCause::IndexPageLatchContention),
+            catalog_refs: vec![case.index.into()],
+            ..FindingFacts::default()
+        },
         tense: Tense::Current,
         rate_basis: Default::default(),
         case,
