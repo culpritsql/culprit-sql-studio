@@ -10,7 +10,6 @@ pub(crate) use culprit_check_kit::lock_advice::LockHolder;
 #[cfg(test)]
 use culprit_model::Metric;
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
-pub(crate) use culprit_model::plan::PlanWarning;
 pub(crate) use culprit_model::{Capability, t};
 
 pub(crate) mod chatty_query;

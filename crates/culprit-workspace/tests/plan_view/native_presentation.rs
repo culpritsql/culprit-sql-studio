@@ -2,7 +2,8 @@
 mod indexed_views;
 
 use crate::plan_view::inputs::cheap_plan_runs;
-use culprit_core::analysis::{plan_catalog::mark_report_plan_in, plan_runs::runs_cheaply_in};
+use culprit_checks::plan_runs::runs_cheaply_in;
+use culprit_core::analysis::plan_catalog::mark_report_plan_in;
 use culprit_core::{QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::{
     EngineId, PlanRelationKind, PlanRelationName, Properties, SqlIdent,

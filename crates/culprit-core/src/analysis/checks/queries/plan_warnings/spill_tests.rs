@@ -1,5 +1,6 @@
-use super::{Finding, PlanWarning, PlanWarningsCheck};
+use super::{Finding, PlanWarningsCheck};
 use crate::SnapshotDraft as Snapshot;
+use culprit_model::plan::PlanWarning;
 use culprit_model::plan::facts::{
     PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackState, RelationalInput, RelationalInputKind,
     RelationalInputProvenance,
@@ -139,6 +140,20 @@ fn a_plan_only_warning_preserves_the_symptom_without_inventing_operator_cause_or
         assert!(finding.verify[0].contains("owned test environment"));
         assert!(!finding.verify[0].contains("should be gone"));
     }
+}
+
+#[test]
+fn a_plan_level_duplicate_keeps_one_spill_at_the_measured_operator() {
+    let mut snapshot = snapshot(NodeKind::Sort, "Sort");
+    let plan = snapshot.workload.as_mut().unwrap().queries[0].plan.as_mut().unwrap();
+    crate::analysis::plan_fixture::edit(plan, |plan| plan.warnings.push(PlanWarning::Spill));
+    let findings = crate::analysis::checks::test_kit_run(&PlanWarningsCheck, &snapshot);
+    let mut spills =
+        findings.iter().filter(|finding| finding.facts.cause == Some(culprit_model::finding::FindingCause::Spill));
+    let observed = spills.next().unwrap();
+    assert!(spills.next().is_none());
+    assert_eq!(observed.queries.len(), 1);
+    assert_eq!(observed.queries[0].plan_node, Some(41));
 }
 
 #[test]
