@@ -297,14 +297,17 @@ fn build_recovery_answer(
     let r_orig = result.verified_original()?;
     let refs = (0..r_orig.records().len()).map(|i| r_orig.reference(i)).collect::<Result<Vec<_>>>()?;
     let pairs = refs.iter().zip(r_orig.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
-    let answer = ReadableSecondaryRecoveryAnswer::from_originals(
-        focus,
+    let SourceReadAnswer::ReadableSecondaryRecovery(answer) = focus.answer_from_originals(
         b_orig.source(),
         b_orig.records()[b_pos].row(),
         r_orig.source(),
         r_orig.original(),
         &pairs,
-    )?;
+    )?
+    else {
+        panic!("expected ReadableSecondaryRecovery")
+    };
+    let answer = *answer;
     let TelemetryRecord::Operational(obs) = &r_orig.records()[0].row().record else { panic!() };
     let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
         culprit_core::facts::MssqlFact::ReadableSecondaryRecovery(point),

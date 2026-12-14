@@ -157,7 +157,7 @@ pub use source_read::{
     MetadataLockContextAnswer, MssqlAnswer, MssqlPrerequisite, MysqlAnswer, MysqlPrerequisite, PostgresAnswer,
     PostgresPrerequisite, ReadableSecondaryRecoveryAnswer, SourceReadAnswer, SourceReadContextReuse,
     SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, SourceReadStage,
-    SourceReadStageState, SourceReadStages, TransactionMetadataContinuation, reopen_mysql_metadata_lock_answer,
+    SourceReadStageState, SourceReadStages, TransactionMetadataContinuation,
 };
 mod state;
 mod statement_counters;

@@ -12,8 +12,8 @@ use culprit_protocol::source_read::ReadQuestion;
 pub(super) mod response;
 
 macro_rules! native_answers {
-    ($name:ident, $question:ident, capture_only = [$($capture_only:ident),*],
-        $( $variant:ident($body:ty) => $identity:ident($reader:ident) ),+ $(,)?) => {
+    ($name:ident, $question:ident, $originals:ident, capture_only = [$($capture_only:ident),*],
+        $( $variant:ident($body:ty) => $identity:ident($reader:expr) ),+ $(,)?) => {
         #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq)]
         #[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
         #[ts(export)]
@@ -23,13 +23,10 @@ macro_rules! native_answers {
         impl $name {
             pub(in crate::telemetry::source_read) fn from_originals(
                 question: $question,
-                originals: &$crate::telemetry::source_read::SourceReadOriginals<'_>,
+                $originals: $crate::telemetry::source_read::answer::SourceReadOriginals<'_>,
             ) -> culprit_model::Result<Self> {
-                let $crate::telemetry::source_read::SourceReadOriginals {
-                    focus, original_source, original, source, capture, rows,
-                } = *originals;
                 match question {
-                    $( $question::$identity => focus.$reader(original_source, original, source, capture, rows)
+                    $( $question::$identity => ($reader)
                         .map(|answer| Self::$variant(Box::new(answer))), )+
                     $( $question::$capture_only => Err(culprit_model::locate_error!($crate::telemetry::source_read::invalid())), )*
                 }
@@ -221,9 +218,10 @@ impl DiagnosticEpisode {
 }
 
 impl SourceReadFocus {
-    /// Live completion and replay use the same interpretation of a complete result.
-    /// The caller authenticates the basis and preserves each selected row's native ordinal.
-    pub(crate) fn answer_from_originals(
+    /// Interpret a complete response under the recorded question. The caller authenticates
+    /// storage for the trigger and response, preserving each retained candidate and ordinal.
+    /// Verify the original, response scope and receipts before selecting any native reader.
+    pub fn answer_from_originals(
         &self,
         original_source: &CollectionDescription,
         original: &ExportedRecord,
@@ -231,25 +229,19 @@ impl SourceReadFocus {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<SourceReadAnswer> {
-        let originals = SourceReadOriginals { focus: self, original_source, original, source, capture, rows };
+        let response = self.read_result(original_source, original, source, capture, rows)?;
+        let originals = SourceReadOriginals { focus: self, original_source, original: &original.record, response };
         Ok(match self.question {
             SourceReadQuestion::Mssql(question) => {
-                SourceReadAnswer::Mssql(MssqlAnswer::from_originals(question, &originals)?)
+                SourceReadAnswer::Mssql(MssqlAnswer::from_originals(question, originals)?)
             }
-            SourceReadQuestion::Mysql(question) => SourceReadAnswer::Mysql(question.answer(&originals)?),
+            SourceReadQuestion::Mysql(question) => SourceReadAnswer::Mysql(question.answer(originals.response)?),
             SourceReadQuestion::Postgres(question) => {
-                SourceReadAnswer::Postgres(PostgresAnswer::from_originals(question, &originals)?)
+                SourceReadAnswer::Postgres(PostgresAnswer::from_originals(question, originals)?)
             }
-            SourceReadQuestion::ReadableSecondaryRecovery => {
-                SourceReadAnswer::ReadableSecondaryRecovery(Box::new(ReadableSecondaryRecoveryAnswer::from_originals(
-                    self,
-                    original_source,
-                    original,
-                    source,
-                    capture,
-                    rows,
-                )?))
-            }
+            SourceReadQuestion::ReadableSecondaryRecovery => SourceReadAnswer::ReadableSecondaryRecovery(Box::new(
+                ReadableSecondaryRecoveryAnswer::from_response(self, originals.response)?,
+            )),
         })
     }
 }
@@ -258,10 +250,8 @@ impl SourceReadFocus {
 pub(super) struct SourceReadOriginals<'a> {
     pub(super) focus: &'a SourceReadFocus,
     pub(super) original_source: &'a CollectionDescription,
-    pub(super) original: &'a ExportedRecord,
-    pub(super) source: &'a CollectionDescription,
-    pub(super) capture: &'a DiagnosticCaptureRef,
-    pub(super) rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord)],
+    pub(super) original: &'a crate::telemetry::TelemetryRecord,
+    pub(super) response: response::SourceReadResponse<'a>,
 }
 
 impl SourceReadAnswer {

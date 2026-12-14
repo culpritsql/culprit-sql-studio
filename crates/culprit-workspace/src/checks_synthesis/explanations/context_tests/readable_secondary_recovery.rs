@@ -52,26 +52,16 @@ async fn scenario(case: Case, sequence: u64) -> (EvidenceCapture, EvidenceCaptur
     let references = (0..result.records().len()).map(|i| current.reference(i).unwrap()).collect::<Vec<_>>();
     let rows =
         references.iter().zip(result.records()).map(|(reference, row)| (reference, row.row())).collect::<Vec<_>>();
-    let answer = ReadableSecondaryRecoveryAnswer::from_originals(
-        &focus,
-        basis.source(),
-        basis.records()[0].row(),
-        result.source(),
-        current.original(),
-        &rows,
-    )
-    .unwrap();
+    let answer = focus
+        .answer_from_originals(basis.source(), basis.records()[0].row(), result.source(), current.original(), &rows)
+        .unwrap();
+    assert!(matches!(answer, SourceReadAnswer::ReadableSecondaryRecovery(_)));
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()
         .transition_source_read(&focus, SourceReadStageState::Collecting)
         .unwrap()
-        .transition_source_read(
-            &focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::ReadableSecondaryRecovery(Box::new(answer))),
-            },
-        )
+        .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
     (basis, result, episode)
 }
@@ -271,15 +261,15 @@ async fn topology_failover_writable_promotion_and_member_mismatch_refuse_mixed_r
         let cur = result.verified_original().unwrap();
         let cur_ref = cur.reference(0).unwrap();
         assert!(
-            ReadableSecondaryRecoveryAnswer::from_originals(
-                &focus,
-                basis.source(),
-                basis.records()[0].row(),
-                &promoted_src,
-                cur.original(),
-                &[(&cur_ref, result.records()[0].row())],
-            )
-            .is_err(),
+            focus
+                .answer_from_originals(
+                    basis.source(),
+                    basis.records()[0].row(),
+                    &promoted_src,
+                    cur.original(),
+                    &[(&cur_ref, result.records()[0].row())],
+                )
+                .is_err(),
             "writable promotion cannot attach primary evidence to a readable-secondary episode"
         );
 
@@ -291,15 +281,15 @@ async fn topology_failover_writable_promotion_and_member_mismatch_refuse_mixed_r
             member.native = NativeIdentity::new("promoted-other-replica");
         }
         assert!(
-            ReadableSecondaryRecoveryAnswer::from_originals(
-                &focus,
-                basis.source(),
-                basis.records()[0].row(),
-                &failover_src,
-                cur.original(),
-                &[(&cur_ref, result.records()[0].row())],
-            )
-            .is_err(),
+            focus
+                .answer_from_originals(
+                    basis.source(),
+                    basis.records()[0].row(),
+                    &failover_src,
+                    cur.original(),
+                    &[(&cur_ref, result.records()[0].row())],
+                )
+                .is_err(),
             "replica failover member change cannot satisfy the original secondary scope"
         );
 

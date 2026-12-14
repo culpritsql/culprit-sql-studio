@@ -367,15 +367,19 @@ async fn temporary(
         (0..observed.records().len()).map(|position| observed.reference(position).unwrap()).collect::<Vec<_>>();
     let rows =
         result_refs.iter().zip(observed.records()).map(|(reference, row)| (reference, row.row())).collect::<Vec<_>>();
-    let answer = focus
-        .temporary_resource_answer(
+    let SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(answer)) = focus
+        .answer_from_originals(
             original.source(),
             original.records()[0].row(),
             observed.source(),
             observed.original(),
             &rows,
         )
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("expected TemporaryResources")
+    };
+    let answer = *answer;
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()

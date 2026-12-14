@@ -12,8 +12,8 @@ use crate::telemetry::{
 };
 use culprit_mysql_knowledge::source_question::MysqlMetadataLockFocus;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
+use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 use culprit_protocol::{ActivitySnapshotDescription, SourceReadHeader};
-use culprit_protocol::{DiagnosticCaptureRef, MAX_BLOCKING_PARTICIPANTS};
 
 impl CollectionDescription {
     pub fn metadata_lock_context(
@@ -82,29 +82,6 @@ impl SourceReadFocus {
 pub type MetadataLockContextAnswer =
     culprit_mysql_knowledge::source_question::MetadataLockContextAnswer<MetadataQueueEvidence>;
 
-pub fn reopen_mysql_metadata_lock_answer(
-    focus: &SourceReadFocus,
-    original_source: &CollectionDescription,
-    original: &ExportedRecord,
-    source: &CollectionDescription,
-    capture: &DiagnosticCaptureRef,
-    rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-) -> Result<MetadataLockContextAnswer> {
-    if rows.len() > MAX_BLOCKING_PARTICIPANTS as usize {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    focus
-        .read_result(
-            SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
-            original_source,
-            original,
-            source,
-            capture,
-            rows,
-        )?
-        .metadata_lock_answer()
-}
-
 impl SourceReadResponse<'_> {
     pub(in crate::telemetry::source_read) fn matches_metadata_lock(
         self,
@@ -129,7 +106,11 @@ impl SourceReadResponse<'_> {
         Ok(true)
     }
 
-    fn metadata_lock_answer(self) -> Result<MetadataLockContextAnswer> {
+    pub(super) fn metadata_lock_answer(self) -> Result<MetadataLockContextAnswer> {
+        // The native cohort caps the population even when only some rows were retained.
+        if self.rows.declared() > MAX_BLOCKING_PARTICIPANTS {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
         let source = self.rows.source();
         let Some((_, _, result)) = source.metadata_lock_context() else {
             return Err(culprit_model::locate_error!(invalid()));

@@ -280,13 +280,17 @@ fn profile_answer(
         basis.records.iter().find(|row| row.record.native_identity() == focus.basis.native_key).ok_or_else(invalid)?;
     let [row] = captured.records.as_slice() else { return Err(invalid()) };
     let reference = captured.reference(0)?;
-    focus.current_execution_profile_answer(
+    let SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(answer)) = focus.answer_from_originals(
         basis.source()?,
         original,
         captured.source()?,
         &captured.capture_ref()?,
         &[(&reference, row)],
-    )
+    )?
+    else {
+        panic!("expected CurrentExecutionProfile")
+    };
+    Ok(*answer)
 }
 fn require_serial_tvp(capture: &Captured, answer: &CurrentExecutionProfileAnswer) -> Result<()> {
     let [row] = capture.records.as_slice() else { return Err(invalid()) };

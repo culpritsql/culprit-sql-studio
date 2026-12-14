@@ -65,25 +65,6 @@ pub struct ReadableSecondaryRecoveryAnswer {
     pub observation: Option<DiagnosticEvidenceRef>,
 }
 impl ReadableSecondaryRecoveryAnswer {
-    pub fn from_originals(
-        focus: &SourceReadFocus,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<Self> {
-        let result = focus.read_result(
-            SourceReadQuestion::ReadableSecondaryRecovery,
-            original_source,
-            original,
-            source,
-            capture,
-            rows,
-        )?;
-        Self::from_response(focus, result)
-    }
-
     pub(in crate::telemetry::source_read) fn matches_reopened_answer(
         &self,
         focus: &SourceReadFocus,
@@ -95,7 +76,7 @@ impl ReadableSecondaryRecoveryAnswer {
         Ok(Self::from_response(focus, response)? == *self)
     }
 
-    fn from_response(focus: &SourceReadFocus, result: SourceReadResponse<'_>) -> Result<Self> {
+    pub(super) fn from_response(focus: &SourceReadFocus, result: SourceReadResponse<'_>) -> Result<Self> {
         let request = focus.readable_secondary_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let observation = match result.optional_point()? {
             Some((receipt, point)) => {

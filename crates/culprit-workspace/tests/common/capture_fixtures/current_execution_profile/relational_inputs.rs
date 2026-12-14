@@ -7,6 +7,7 @@ use super::{
     CollectionDescription, ExecutionProfileCase, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
     current_execution_profile_result,
 };
+use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer};
 use culprit_model::plan::{DefinitionPayload, digest};
 use culprit_mssql::request_work::execution_profile::MssqlExecutionRelationalInputs;
 use culprit_mssql::request_work::{
@@ -88,16 +89,20 @@ mod tests {
             let reference =
                 DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled-input-context-manifest"), &row, 0)
                     .unwrap();
-            let answer = fixture
+            let SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(answer)) = fixture
                 .focus
-                .current_execution_profile_answer(
+                .answer_from_originals(
                     &fixture.basis_source,
                     &fixture.basis,
                     &source,
                     &reference.capture_ref(),
                     &[(&reference, &row)],
                 )
-                .unwrap();
+                .unwrap()
+            else {
+                panic!("expected CurrentExecutionProfile")
+            };
+            let answer = *answer;
             assert_eq!(answer.evidence.has_relational_input_context(), available, "{case:?}");
             assert!(answer.evidence.relational_inputs.as_ref().is_none_or(|inputs| inputs.proof.is_none()));
         }

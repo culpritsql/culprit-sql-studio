@@ -350,13 +350,17 @@ fn build_grant_answer(
     let r_orig = result.verified_original()?;
     let refs = (0..r_orig.records().len()).map(|i| r_orig.reference(i)).collect::<Result<Vec<_>>>()?;
     let pairs = refs.iter().zip(r_orig.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
-    focus.output_grant_answer(
+    let SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(answer)) = focus.answer_from_originals(
         b_orig.source(),
         b_orig.records()[b_pos].row(),
         r_orig.source(),
         r_orig.original(),
         &pairs,
-    )
+    )?
+    else {
+        panic!("expected OutputGrantRetention")
+    };
+    Ok(*answer)
 }
 
 fn resolve_episode(

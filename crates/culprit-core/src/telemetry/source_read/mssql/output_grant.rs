@@ -11,8 +11,8 @@ use culprit_mssql::request_work::memory::MAX_REQUEST_MEMORY_OBSERVATIONS;
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_mssql::source_read::prerequisite::selection::ReadTrigger;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::source_read::ReadQuestion;
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 impl DiagnosticEpisode {
     /// A shared result-output wait is evidence of delivery, not permission to inspect
@@ -74,28 +74,15 @@ impl SourceReadFocus {
         Ok(Some(focus))
     }
 }
-impl SourceReadFocus {
-    pub fn output_grant_answer(
-        &self,
-        original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
-    ) -> Result<OutputGrantRetentionAnswer> {
-        let request = self.output_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let result = self.read_result(
-            SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
-            original_source,
-            original,
-            source,
-            capture,
-            rows,
-        )?;
-        let grants = result.grant_rows()?;
-        OutputGrantRetentionAnswer::from_grants(result.receipts, request, &grants)
+impl SourceReadResponse<'_> {
+    pub(super) fn output_grant(self, focus: &SourceReadFocus) -> Result<OutputGrantRetentionAnswer> {
+        let request = focus.output_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        let grants = self.grant_rows()?;
+        OutputGrantRetentionAnswer::from_grants(self.receipts, request, &grants)
     }
+}
 
+impl SourceReadFocus {
     pub fn matches_output_grant_answer(&self, answer: &OutputGrantRetentionAnswer) -> bool {
         matches!(&self.prerequisite, SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request })
             if answer.matches_request(request))

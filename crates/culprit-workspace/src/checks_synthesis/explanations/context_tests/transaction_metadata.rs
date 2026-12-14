@@ -107,25 +107,15 @@ async fn scenario_point(
     let rows =
         references.iter().zip(result.records()).map(|(reference, row)| (reference, row.row())).collect::<Vec<_>>();
     let answer = focus
-        .transaction_metadata_answer(
-            basis.source(),
-            basis.records()[0].row(),
-            result.source(),
-            current.original(),
-            &rows,
-        )
+        .answer_from_originals(basis.source(), basis.records()[0].row(), result.source(), current.original(), &rows)
         .unwrap();
+    assert!(matches!(answer, SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(_))));
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()
         .transition_source_read(&focus, SourceReadStageState::Collecting)
         .unwrap()
-        .transition_source_read(
-            &focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
-            },
-        )
+        .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
     (basis, result, episode, context)
 }
@@ -523,25 +513,15 @@ async fn live_wait_family_discrimination_separates_subtransaction_multixact_and_
         let refs = (0..result.records().len()).map(|i| cur.reference(i).unwrap()).collect::<Vec<_>>();
         let pairs = refs.iter().zip(result.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
         let answer = focus
-            .transaction_metadata_answer(
-                basis.source(),
-                basis.records()[0].row(),
-                result.source(),
-                cur.original(),
-                &pairs,
-            )
+            .answer_from_originals(basis.source(), basis.records()[0].row(), result.source(), cur.original(), &pairs)
             .unwrap();
+        assert!(matches!(answer, SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(_))));
         let answered = episode
             .enroll_source_read(focus.clone())
             .unwrap()
             .transition_source_read(&focus, SourceReadStageState::Collecting)
             .unwrap()
-            .transition_source_read(
-                &focus,
-                SourceReadStageState::Answered {
-                    answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
-                },
-            )
+            .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
             .unwrap();
         let revisions = history(answered, seq + 2).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
@@ -708,7 +688,7 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
         let cur = result.verified_original().unwrap();
         let cur_ref = cur.reference(0).unwrap();
         let answer = focus
-            .transaction_metadata_answer(
+            .answer_from_originals(
                 basis.source(),
                 basis.records()[0].row(),
                 result.source(),
@@ -716,17 +696,13 @@ async fn competing_prepared_slot_and_xmin_session_retainers_select_the_actual_ol
                 &[(&cur_ref, result.records()[0].row())],
             )
             .unwrap();
+        assert!(matches!(answer, SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(_))));
         let answered = episode
             .enroll_source_read(focus.clone())
             .unwrap()
             .transition_source_read(&focus, SourceReadStageState::Collecting)
             .unwrap()
-            .transition_source_read(
-                &focus,
-                SourceReadStageState::Answered {
-                    answer: Box::new(SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(Box::new(answer)))),
-                },
-            )
+            .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
             .unwrap();
         let revisions = history(answered.clone(), seq + 2).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();

@@ -177,7 +177,7 @@ async fn captures(case: TvpLoopCase) -> Captures {
     let refs = result.records().iter().enumerate().map(|(i, _)| reference(&result, i)).collect::<Vec<_>>();
     let selected = refs.iter().zip(result.records()).map(|(reference, row)| (reference, row.row())).collect::<Vec<_>>();
     let answer = focus
-        .relational_input_answer(
+        .answer_from_originals(
             activity.source(),
             activity.records()[0].row(),
             result.source(),
@@ -185,17 +185,13 @@ async fn captures(case: TvpLoopCase) -> Captures {
             &selected,
         )
         .unwrap();
+    assert!(matches!(answer, SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(_))));
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()
         .transition_source_read(&focus, SourceReadStageState::Collecting)
         .unwrap()
-        .transition_source_read(
-            &focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(Box::new(answer)))),
-            },
-        )
+        .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
     let revision = DiagnosticRevision::between(None, episode, "2020-01-01T12:00:05Z").unwrap().unwrap();
     let mut checkpoint = DiagnosticCheckpointPart {
@@ -466,7 +462,7 @@ async fn custom_retained_gold(
     let refs = result_cap.records().iter().enumerate().map(|(i, _)| reference(&result_cap, i)).collect::<Vec<_>>();
     let selected = refs.iter().zip(result_cap.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
     let answer = focus
-        .relational_input_answer(
+        .answer_from_originals(
             activity.source(),
             activity.records()[0].row(),
             result_cap.source(),
@@ -474,17 +470,13 @@ async fn custom_retained_gold(
             &selected,
         )
         .unwrap();
+    assert!(matches!(answer, SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(_))));
     let mut answered = episode
         .enroll_source_read(focus.clone())
         .unwrap()
         .transition_source_read(&focus, SourceReadStageState::Collecting)
         .unwrap()
-        .transition_source_read(
-            &focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(Box::new(answer)))),
-            },
-        )
+        .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
 
     let mut recovery_cap_opt = None;

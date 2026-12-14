@@ -1,6 +1,6 @@
 //! Bind reopened native rows to the same receipt and source checks used by live reads.
 use super::SourceReadAnswer;
-use crate::telemetry::source_read::{SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, invalid};
+use crate::telemetry::source_read::{SourceReadExecutionScope, SourceReadFocus, invalid};
 use crate::telemetry::{CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord};
 use culprit_model::Result;
 use culprit_protocol::{
@@ -14,9 +14,8 @@ pub(in crate::telemetry::source_read) struct SourceReadResponse<'a> {
 }
 
 impl SourceReadFocus {
-    pub(in crate::telemetry::source_read) fn read_result<'a>(
+    pub(super) fn read_result<'a>(
         &self,
-        expected: SourceReadQuestion,
         original_source: &CollectionDescription,
         original: &ExportedRecord,
         source: &'a CollectionDescription,
@@ -24,11 +23,11 @@ impl SourceReadFocus {
         rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord)],
     ) -> Result<SourceReadResponse<'a>> {
         let header = source.observation.source_read_header().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let execution = SourceReadExecutionScope::from_context(expected, &header.execution)?;
+        let execution = SourceReadExecutionScope::from_context(self.question, &header.execution)?;
         let basis_context = self
             .authorized_original_context(original_source, &execution)
             .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        if self.question != expected || !self.matches_original(original_source, original) {
+        if !self.matches_original(original_source, original) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         self.response_rows(basis_context, source, capture, rows, true)

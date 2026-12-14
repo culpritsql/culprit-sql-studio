@@ -310,8 +310,9 @@ fn result(
 }
 fn answer(f: &Fixture, generation: Option<&str>) -> RelationalInputAnswer {
     let (source, capture, rows) = result(f, generation);
-    f.focus
-        .relational_input_answer(
+    let SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(answer)) = f
+        .focus
+        .answer_from_originals(
             &f.basis_source,
             &f.basis,
             &source,
@@ -319,6 +320,10 @@ fn answer(f: &Fixture, generation: Option<&str>) -> RelationalInputAnswer {
             &rows.iter().map(|(reference, row)| (reference, row)).collect::<Vec<_>>(),
         )
         .unwrap()
+    else {
+        panic!("expected RelationalInputs")
+    };
+    *answer
 }
 #[test]
 fn adverse_original_and_exact_current_plan_share_local_scope_without_manufactured_global_incarnation() {
@@ -512,9 +517,9 @@ fn retained_plan_answer_checks_the_supplied_export_envelope() {
     let (source, capture, rows) = result(&f, Some("9007199254740993"));
     let (reference, row) = &rows[0];
     let admit = |candidate: &ExportedRecord| {
-        f.focus.relational_input_answer(&f.basis_source, &f.basis, &source, &capture, &[(reference, candidate)])
+        f.focus.answer_from_originals(&f.basis_source, &f.basis, &source, &capture, &[(reference, candidate)])
     };
-    assert!(admit(row).is_ok());
+    assert!(matches!(admit(row), Ok(SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(_)))));
     let mut foreign = row.clone();
     foreign.batch_id = culprit_model::plan::digest(b"foreign-plan-batch");
     assert!(admit(&foreign).is_err());
@@ -588,7 +593,7 @@ fn completed_absence_and_changed_incarnation_are_distinct_and_neither_substitute
     execution.observed_from = "2020-01-01T11:00:00Z".into();
     assert!(
         f.focus
-            .relational_input_answer(
+            .answer_from_originals(
                 &f.basis_source,
                 &f.basis,
                 &source,

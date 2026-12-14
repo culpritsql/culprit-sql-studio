@@ -2,15 +2,11 @@
 //! binding their retained native query candidates.
 use super::TelemetryRecord;
 use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
-use crate::telemetry::{
-    CollectionDescription, ExportedRecord, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
-    compilation_counter_point,
-};
+use crate::telemetry::{CollectionDescription, SourceReadFocus, SourceReadPrerequisite, compilation_counter_point};
 use culprit_model::error::Result;
 use culprit_mssql::query_store::compilation::baseline::CompilationCounterPoint;
 use culprit_mssql::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationSelection};
-use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
+use culprit_protocol::DiagnosticEvidenceRef;
 
 impl CollectionDescription {
     /// The original Query Store target and partition authorize a database incarnation together.
@@ -19,46 +15,34 @@ impl CollectionDescription {
     }
 }
 
-impl SourceReadFocus {
-    /// Both captures and their canonical row rosters must be independently authenticated by the caller.
-    /// The same canonical observer verifies the complete roster, retaining every selected native-query candidate
-    /// and its original ordinal. A manually chosen prefix supplies no authentication or completeness.
-    pub fn query_compilation_answer(
-        &self,
+impl SourceReadResponse<'_> {
+    /// Keep every selected query-number candidate, including changed incarnations.
+    pub(super) fn query_compilation(
+        self,
+        focus: &SourceReadFocus,
         original_source: &CollectionDescription,
-        original: &ExportedRecord,
-        source: &CollectionDescription,
-        capture: &DiagnosticCaptureRef,
-        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
+        original: &TelemetryRecord,
     ) -> Result<QueryCompilationAnswer> {
-        let result = self.read_result(
-            SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory),
-            original_source,
-            original,
-            source,
-            capture,
-            rows,
-        )?;
         let (SourceReadPrerequisite::Mssql(proof), TelemetryRecord::QueryRuntime(runtime)) =
-            (&self.prerequisite, &original.record)
+            (&focus.prerequisite, original)
         else {
             return Err(culprit_model::locate_error!(invalid()));
         };
         let query = proof.result_query().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let namespace =
             original_source.query_store_namespace().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        if source.query_store_namespace() != Some(namespace) {
+        if self.rows.source().query_store_namespace() != Some(namespace) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let history = original_source.query_history().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let selection = QueryCompilationSelection::from_candidates(
             query,
-            capture,
-            result.rows.declared(),
-            result.compilation_candidates(),
+            &self.receipts.result,
+            self.rows.declared(),
+            self.compilation_candidates(),
         )?;
         QueryCompilationAnswer::from_runtime(
-            result.receipts,
+            self.receipts,
             &original_source.source,
             &history.interval,
             runtime,

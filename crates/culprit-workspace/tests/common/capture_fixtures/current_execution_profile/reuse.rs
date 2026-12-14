@@ -45,16 +45,14 @@ fn finish(
     let reference =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled-profile-shared-context"), &row, 0).unwrap();
     let result = reference.capture_ref();
-    let answer = fixture
+    let SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(answer)) = fixture
         .focus
-        .current_execution_profile_answer(
-            &fixture.basis_source,
-            &fixture.basis,
-            &source,
-            &result,
-            &[(&reference, &row)],
-        )
-        .unwrap();
+        .answer_from_originals(&fixture.basis_source, &fixture.basis, &source, &result, &[(&reference, &row)])
+        .unwrap()
+    else {
+        panic!("expected CurrentExecutionProfile")
+    };
+    let answer = *answer;
     let episode = fixture
         .episode
         .enroll_source_read(retained.clone())
