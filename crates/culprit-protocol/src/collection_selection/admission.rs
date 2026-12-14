@@ -56,6 +56,21 @@ where
     Target: SelectionTarget<RequestPoint<N, L>, Dataset = D>,
     Focus: SelectedRead<D, Execution = Execution>,
 {
+    /// Establish request and target ownership before any family-specific check runs.
+    pub fn validate_source(&self, source: &impl crate::source_observation::CollectionSource) -> Result<()> {
+        self.validate().map_err(|_| locate_error!(invalid_page(), "telemetry.request.match_request_valid"))?;
+        if source.source_name().is_empty() {
+            return Err(locate_error!(invalid_page(), "telemetry.request.match_source_named"));
+        }
+        if !source.partition_is_consistent() {
+            return Err(locate_error!(invalid_page(), "telemetry.request.match_partition_consistent"));
+        }
+        if !self.subject.accepts(source.target_partition().0) {
+            return Err(locate_error!(invalid_page(), "telemetry.request.match_target_accepted"));
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<()> {
         let binding = match self.selection {
             CollectionSelection::CollectorConnection { .. } => RequestBinding::ConnectionAttempt,

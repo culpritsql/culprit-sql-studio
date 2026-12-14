@@ -30,21 +30,16 @@ pub type ActivityRequestFocus = culprit_protocol::activity::ActivityRequestFocus
 pub type ActivityWaitFocus = culprit_protocol::activity::ActivityWaitFocus<ActivityObservation>;
 
 impl ActivityFocusSource for CollectionDescription {
-    fn target_partition(&self) -> (&CollectionTarget, &SourcePartition) {
-        (&self.target, &self.partition)
-    }
-
-    fn partition_is_consistent(&self) -> bool {
-        self.partition_is_consistent()
-    }
-
-    fn activity_snapshot(&self) -> Option<(&str, &ActivitySnapshotDescription)> {
-        Some((&self.source, self.observation.activity()?))
+    fn activity_snapshot(&self) -> Option<&ActivitySnapshotDescription> {
+        self.observation.activity()
     }
 
     fn original_activity(&self) -> Option<OriginalActivity<'_>> {
-        let (source, snapshot) = self.activity_snapshot()?;
-        Some(OriginalActivity { source, snapshot, scope_id: self.captured_range().ok()?.scope_id })
+        Some(OriginalActivity {
+            source: &self.source,
+            snapshot: self.activity_snapshot()?,
+            scope_id: self.captured_range().ok()?.scope_id,
+        })
     }
 }
 

@@ -1,10 +1,11 @@
 use super::{
     ActivitySnapshotDescription, CaptureIdentity, CollectionDescription, CollectionRequest, CollectionSelection,
-    CollectionStop, CollectionSubject, DiagnosticCaptureDescription, DiagnosticCaptureRef, FocusedSnapshotHeader,
-    PagedSnapshotDescription, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourcePartition,
-    SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription,
+    CollectionSubject, FocusedSnapshotHeader, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    SourcePartition, SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription,
 };
-use crate::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE};
+use crate::telemetry::{
+    DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, PagedSnapshotDescription,
+};
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureRevision, SourceContinuity, StateSourceCoverage, TelemetryInterval};
@@ -13,7 +14,7 @@ use culprit_protocol::connection_control::CollectorConnectionDescription;
 use culprit_protocol::{
     ActivityPopulation, EventHistoryDescription, QueryHistoryDescription, QueryHistoryPopulationBinding,
 };
-use culprit_protocol::{CollectionTarget, SampleHistoryDescription};
+use culprit_protocol::{CollectionStop, CollectionTarget, DiagnosticCaptureRef, SampleHistoryDescription};
 use std::collections::BTreeSet;
 
 const FROM: &str = "2020-01-01T00:00:00Z";
@@ -89,14 +90,7 @@ fn request_refusals_distinguish_source_snapshot_and_history_rules() {
     let mut seen = BTreeSet::new();
     for (result, expected) in [
         (
-            malformed.matches_completed_snapshot(
-                &other_dataset,
-                match &malformed.observation {
-                    SourceObservation::Snapshot { snapshot, .. } => snapshot,
-                    _ => unreachable!(),
-                },
-                SnapshotDataset::Operational,
-            ),
+            malformed.observation.matches_completed_snapshot(SnapshotDataset::Operational, &other_dataset.budget),
             "telemetry.request.snapshot_covers_request",
         ),
         (observed.matches_request(&other_dataset), "telemetry.request.snapshot_dataset_matches"),
@@ -237,8 +231,7 @@ fn diagnostics_request_reports_parent_controller_step_and_budget_in_order() {
     let CollectionSelection::Diagnostics { parent, controller_version, step_id } = &requested.selection else {
         unreachable!()
     };
-    let error = CollectionDescription::matches_diagnostics(&requested, &invalid, parent, *controller_version, step_id)
-        .unwrap_err();
+    let error = invalid.matches_step(parent, *controller_version, step_id, &requested.budget).unwrap_err();
     assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.request.diagnostics_description_valid"));
 }
 
@@ -470,7 +463,7 @@ fn local_headers_and_scoped_history_keep_their_defensive_admission_rules() {
     let selected = request(CollectionSelection::DerivedDiagnosis { analysis_id: analysis_id.clone() });
     derived.observed_from.clear();
     assert_rule(
-        CollectionDescription::matches_derived_diagnosis(&selected, &derived, &analysis_id),
+        derived.matches_analysis(&analysis_id, &selected.budget),
         "telemetry.request.derived_description_valid",
     );
     let history = SampleHistoryDescription {

@@ -48,10 +48,8 @@ pub struct OriginalActivity<'a> {
 }
 
 /// A focused lookup can name a different capture from its parent.
-pub trait ActivityFocusSource {
-    fn target_partition(&self) -> (&CollectionTarget, &SourcePartition);
-    fn partition_is_consistent(&self) -> bool;
-    fn activity_snapshot(&self) -> Option<(&str, &ActivitySnapshotDescription)>;
+pub trait ActivityFocusSource: crate::source_observation::CollectionSource {
+    fn activity_snapshot(&self) -> Option<&ActivitySnapshotDescription>;
     fn original_activity(&self) -> Option<OriginalActivity<'_>>;
 }
 

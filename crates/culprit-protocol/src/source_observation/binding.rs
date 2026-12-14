@@ -6,6 +6,13 @@ use crate::{
 };
 use culprit_model::{EngineId, Result, SourceState};
 
+/// A request and its response share a named source, subject and native partition.
+pub trait CollectionSource {
+    fn source_name(&self) -> &str;
+    fn target_partition(&self) -> (&crate::CollectionTarget, &SourcePartition);
+    fn partition_is_consistent(&self) -> bool;
+}
+
 /// The captured question belongs to the engine that supplied the execution receipt.
 pub trait ReadScope: Sized {
     type Question;

@@ -6,14 +6,12 @@ use crate::telemetry::MetadataLockContextReceipt;
 
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CurrentRequestWorkProfile, Deserialize,
-    DiagnosticFocus, DiagnosticScope, FocusedRequestResult, NativeSettingsContext, PagedSnapshotDescription, Result,
-    Serialize, SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus,
+    DiagnosticFocus, DiagnosticScope, FocusedRequestResult, NativeSettingsContext, Result, Serialize,
+    SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus,
     StateSnapshotDescription, TS,
 };
 use culprit_model::{error_detail::CollectionStop, runtime_measurement::NativeMeasurementKey, time::SourceContinuity};
-use culprit_protocol::{
-    ActivitySnapshotDescription, CollectionTarget, SourcePartition, derived_diagnosis::DerivedDiagnosisDescription,
-};
+use culprit_protocol::{ActivitySnapshotDescription, CollectionTarget, SourcePartition};
 
 impl culprit_protocol::collection_selection::SelectedRead<super::NativeDataset> for SourceReadFocus {
     type Execution = SourceReadExecutionScope;

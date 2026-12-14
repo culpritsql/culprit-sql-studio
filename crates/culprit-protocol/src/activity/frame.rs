@@ -76,7 +76,7 @@ where
         read_complete: bool,
         context_error: fn() -> Error,
     ) -> Result<Self> {
-        let (declared, native) = source.activity_snapshot().ok_or_else(invalid_page)?;
+        let native = source.activity_snapshot().ok_or_else(invalid_page)?;
         let (target, partition) = source.target_partition();
         if !native.is_valid()
             || !target.is_valid()
@@ -92,8 +92,7 @@ where
             profile.is_some_and(|profile| row.has_session_generation_authority_for_profile(profile))
         })?;
         let references = validate_reference_shape(native, rows.clone())?;
-        let context =
-            native.bind_context(source, declared).map_err(|_| culprit_model::locate_error!(context_error()))?;
+        let context = native.bind_context(source).map_err(|_| culprit_model::locate_error!(context_error()))?;
         let scope_id =
             Source::Record::receipt_scope_id(source).map_err(|_| culprit_model::locate_error!(context_error()))?;
         for row in rows {
