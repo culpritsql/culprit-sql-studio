@@ -96,7 +96,11 @@ impl<'a> Catalog<'a> {
         Self { tables, indexes: indexes.collect() }
     }
 
+    pub(super) fn keyed_tables(&self) -> impl Iterator<Item = (TableKey, &Table<'a>)> {
+        self.tables.iter().map(|row| (key(row.schema, row.name), row))
+    }
+
     pub(super) fn table_names(&self) -> BTreeMap<TableKey, String> {
-        self.tables.iter().map(|row| (key(row.schema, row.name), row.qualified())).collect()
+        self.keyed_tables().map(|(key, row)| (key, row.qualified())).collect()
     }
 }

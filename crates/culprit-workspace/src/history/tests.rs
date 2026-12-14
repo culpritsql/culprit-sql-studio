@@ -6,9 +6,13 @@ fn is_usage_reset(event: &ChangeEvent) -> bool {
     index_event(event).is_usage_reset()
 }
 
+fn index_table(index: &culprit_core::IndexStat) -> EventTable {
+    EventTable::new(&index.schema, &index.table)
+}
+
 fn latest_creation(index: &culprit_core::IndexStat, events: &[ChangeEvent], first: Option<f64>) -> Option<String> {
     let events = events.iter().map(index_event).collect::<Vec<_>>();
-    ages::latest_creation(&index.qualified_table(), &index.name, &events, first)
+    ages::latest_creation((&index.schema, &index.table), &index.name, &events, first)
 }
 
 use super::setting_text;
@@ -17,7 +21,7 @@ use culprit_core::analysis::history_diff::diff_in;
 use culprit_core::{Report, SnapshotDraft as Snapshot};
 use culprit_model::{
     Capability,
-    events::{EventAction, EventKind, EventSource},
+    events::{EventAction, EventKind, EventSource, EventTable},
 };
 #[cfg(test)]
 use culprit_portable_roster::engine_ids;
@@ -240,7 +244,7 @@ fn index_age_uses_its_database_and_past_scans() {
     let created = |at: &str| {
         ChangeEvent::new(EventKind::Index, EventSource::Scans, "created", at, "created")
             .action(EventAction::Created)
-            .table(index.qualified_table())
+            .table(index_table(index))
             .object(index.name.clone())
     };
     let mut own = current.clone();
@@ -276,7 +280,7 @@ fn index_age_uses_its_database_and_past_scans() {
     reports::save(&dir, &culprit_core::analysis::analyze_admitted(foreign, &[], &roster, owner).unwrap()).unwrap();
     let alteration =
         ChangeEvent::new(EventKind::Table, EventSource::Database, "table", "2026-10-09T12:00:00Z", "altered")
-            .table(current.indexes[0].qualified_table())
+            .table(index_table(&current.indexes[0]))
             .action(EventAction::Changed);
     date_new_indexes(&reports::SavedHistory::new(&dir, &roster), &mut current, &[alteration], owner).unwrap();
     assert_eq!(current.indexes[0].created_at_latest.as_deref(), Some("2026-10-09T12:00:00Z"));
@@ -313,7 +317,7 @@ fn missing_event_sidecar_recovers_database_recorded_changes_from_the_report() {
         "2026-10-11T08:00:00Z",
         "a dated alteration",
     )
-    .table("public.procedure")
+    .table(EventTable::new("public", "procedure"))
     .action(EventAction::Changed);
     report.evidence.as_mut().unwrap().recorded_changes.push(event.clone());
     reports::save(&dir, &report).unwrap();
@@ -407,7 +411,7 @@ fn usage_counters_that_started_over_date_their_indexes() {
     let events = diff_in(Some(&before), &after, Vec::new(), access);
     let reset: Vec<&ChangeEvent> = events.iter().filter(|e| is_usage_reset(e)).collect();
     assert_eq!(reset.len(), 1, "one event for the whole database: {events:?}");
-    assert_eq!((reset[0].table.as_deref(), reset[0].after.as_deref()), (None, Some("2026-10-11T06:00:00Z")));
+    assert_eq!((reset[0].table.as_ref(), reset[0].after.as_deref()), (None, Some("2026-10-11T06:00:00Z")));
 
     let dir = std::env::temp_dir().join(format!("culprit-history-usage-reset-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -423,15 +427,15 @@ fn usage_counters_that_started_over_date_their_indexes() {
 
     // One table altered (MySQL resets its index counters): only that table's indexes.
     let (before, mut after) = two_scans();
-    let altered = after.indexes.iter().find(|i| i.reads.unwrap_or(0.0) > 100.0).unwrap().qualified_table();
-    for i in after.indexes.iter_mut().filter(|i| i.qualified_table() == altered) {
+    let altered = index_table(after.indexes.iter().find(|i| i.reads.unwrap_or(0.0) > 100.0).unwrap());
+    for i in after.indexes.iter_mut().filter(|i| altered.matches(&i.schema, &i.table)) {
         i.reads = Some(1.0);
     }
     let events = diff_in(Some(&before), &after, Vec::new(), access);
     let reset: Vec<&ChangeEvent> = events.iter().filter(|e| is_usage_reset(e)).collect();
     assert_eq!(reset.len(), 1);
-    assert_eq!(reset[0].table.as_deref(), Some(altered.as_str()));
-    let mut on_table = after.indexes.iter().find(|i| i.qualified_table() == altered).unwrap().clone();
+    assert_eq!(reset[0].table.as_ref(), Some(&altered));
+    let mut on_table = after.indexes.iter().find(|i| altered.matches(&i.schema, &i.table)).unwrap().clone();
     assert_eq!(latest_creation(&on_table, &events, None).as_deref(), Some("2026-10-11T12:00:00Z"));
     on_table.schema = "elsewhere".into();
     assert_eq!(latest_creation(&on_table, &events, None), None);
@@ -476,27 +480,36 @@ fn a_replicas_usage_counters_are_set_aside() {
 fn an_index_is_dated_only_when_something_says_it_may_be_new() {
     let s = demo();
     let i = s.indexes.iter().find(|i| !i.is_primary_key).unwrap();
-    let table = i.qualified_table();
-    let on_table = |kind, source, action, at: &str| {
-        ChangeEvent::new(kind, source, &format!("{table}.{}", i.name), at, "t")
-            .action(action)
-            .table(table.clone())
-            .object(i.name.clone())
+    let table = index_table(i);
+    let created_index = || {
+        ChangeEvent::new(
+            EventKind::Index,
+            EventSource::Scans,
+            &table.object_subject(&i.name),
+            "2026-10-09T12:00:00Z",
+            "t",
+        )
+        .action(EventAction::Created)
+        .table(table.clone())
+        .object(i.name.clone())
     };
     let first_scan = epoch("2026-10-05T00:00:00Z");
 
     // Nothing says so: as old as its counters.
     assert_eq!(latest_creation(i, &[], first_scan), None);
     // A scan saw its table without it.
-    let created = on_table(EventKind::Index, EventSource::Scans, EventAction::Created, "2026-10-09T12:00:00Z")
-        .between("2026-10-09T06:00:00Z");
+    let created = created_index().between("2026-10-09T06:00:00Z");
     assert_eq!(latest_creation(i, &[created], first_scan).as_deref(), Some("2026-10-09T12:00:00Z"));
     // Another index on the table appearing says nothing about this one.
-    let mut other = on_table(EventKind::Index, EventSource::Scans, EventAction::Created, "2026-10-09T12:00:00Z");
+    let mut other = created_index();
     other.object = Some("ix_something_else".into());
     assert_eq!(latest_creation(i, &[other], first_scan), None);
     // The database dated a change to its table before the first scan: the index may be what changed.
-    let altered = |at: &str| on_table(EventKind::Table, EventSource::Database, EventAction::Changed, at);
+    let altered = |at: &str| {
+        ChangeEvent::new(EventKind::Table, EventSource::Database, &table.qualified(), at, "t")
+            .action(EventAction::Changed)
+            .table(table.clone())
+    };
     assert_eq!(
         latest_creation(i, &[altered("2026-10-04T20:00:00Z")], first_scan).as_deref(),
         Some("2026-10-04T20:00:00Z")
@@ -604,10 +617,11 @@ fn scans_notice_foreign_key_constraint_and_trigger_changes() {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap();
     let access = culprit_model::engine_access::EngineAccess::admitted(roster.require(&id).unwrap());
     let events = diff_in(Some(&before), &after, vec![], access);
+    let orders = EventTable::new("public", "orders");
     assert!(
         events.iter().any(|e| {
             e.kind == EventKind::Table
-                && e.table.as_deref() == Some("public.orders")
+                && e.table.as_ref() == Some(&orders)
                 && e.title.text().contains("changed ON DELETE rule")
                 && e.detail.as_ref().map(culprit_model::LocalizedText::text)
                     == Some("ON DELETE NO ACTION → ON DELETE CASCADE")
@@ -617,7 +631,7 @@ fn scans_notice_foreign_key_constraint_and_trigger_changes() {
     assert!(
         events.iter().any(|e| {
             e.kind == EventKind::Table
-                && e.table.as_deref() == Some("public.orders")
+                && e.table.as_ref() == Some(&orders)
                 && e.title.text().contains("Constraint ck_orders_total on public.orders is NOT VALID / untrusted")
         }),
         "{events:?}"
@@ -627,7 +641,7 @@ fn scans_notice_foreign_key_constraint_and_trigger_changes() {
         .find(|e| e.kind == EventKind::Code && e.object.as_deref() == Some("trg_orders_audit"))
         .expect("trigger event");
     assert_eq!(trig_event.title.text(), "Trigger trg_orders_audit was created on public.orders");
-    assert_eq!(trig_event.table.as_deref(), Some("public.orders"));
+    assert_eq!(trig_event.table.as_ref(), Some(&orders));
     assert_eq!(trig_event.detail.as_ref().map(culprit_model::LocalizedText::text), Some("INSERT OR UPDATE"));
 
     let recorded_trig = ChangeEvent::new(
@@ -638,8 +652,8 @@ fn scans_notice_foreign_key_constraint_and_trigger_changes() {
         "Trigger trg_orders_audit on public.orders was created",
     )
     .action(EventAction::Created)
-    .table("public.orders")
-    .object("public.trg_orders_audit");
+    .table(orders)
+    .object("trg_orders_audit");
     let merged = diff_in(Some(&before), &after, vec![recorded_trig], access);
     let code_events: Vec<&ChangeEvent> = merged.iter().filter(|e| e.kind == EventKind::Code).collect();
     assert_eq!(code_events.len(), 1, "recorded trigger event should date the scan-diffed trigger event");

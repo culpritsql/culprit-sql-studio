@@ -40,7 +40,7 @@ pub fn date_new_indexes(
     for index in &mut snapshot.indexes {
         let index = &mut index.base;
         let dates = ages::index_dates(
-            &index.qualified_table(),
+            (&index.schema, &index.table),
             &index.name,
             &known,
             first_scan,
@@ -51,7 +51,7 @@ pub fn date_new_indexes(
         index.counters_since = dates.counters_since;
     }
     for table in &mut snapshot.tables {
-        table.counters_since = ages::latest_usage_reset(&table.qualified(), &known);
+        table.counters_since = ages::latest_usage_reset((&table.schema, &table.name), &known);
     }
     Ok(unique_references(inputs))
 }
