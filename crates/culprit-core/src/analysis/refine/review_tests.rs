@@ -379,6 +379,69 @@ fn absorption_updates_share_labels_by_identity_and_preserves_custom_labels() {
 }
 
 #[test]
+fn only_the_selected_plan_request_can_be_covered_by_a_matching_index() {
+    let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let query = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "8").unwrap();
+    crate::analysis::plan_fixture::edit(query.plan.as_mut().unwrap(), |plan| {
+        let mut unrelated = plan.index_hints[0].clone();
+        unrelated.equality = vec![culprit_model::SqlIdent::new("other_filter").unwrap()];
+        unrelated.inequality.clear();
+        unrelated.impact_pct = 1.0;
+        plan.index_hints.insert(0, unrelated);
+    });
+    let selected = crate::analysis::checks::test_kit_run(&crate::analysis::queries::PlanInsightsCheck, &s)
+        .into_iter()
+        .find(|f| f.id == "plan-insights:missing-index-hint:shop.orders")
+        .expect("the strongest hint survives");
+    let mut candidate = finding("missing-index", "shop.orders", &["8"]);
+    candidate.facts.catalog_refs = vec![observed_table("shop", "orders")];
+    let rule = indexes::Rule(indexes::Policy::PlanRequest);
+    for (key, merged) in [("other_filter", false), ("shipped_at", true)] {
+        candidate.facts.index_keys = vec![key.to_owned()];
+        let mut findings = vec![selected.clone(), candidate.clone()];
+        let trace = rule.refine_fixture_traced(&s, &mut findings);
+        assert_eq!(trace.len(), usize::from(merged), "{key}");
+        assert_eq!(findings.len(), if merged { 1 } else { 2 });
+    }
+    candidate.facts.catalog_refs.clear();
+    let mut missing = vec![selected, candidate];
+    assert!(rule.refine_fixture_traced(&s, &mut missing).is_empty());
+}
+
+#[test]
+fn automatic_index_groups_keep_separate_schema_owners_despite_the_same_display_label() {
+    let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.json")).unwrap();
+    let mut original = s.queries().iter().find(|q| q.text.contains("LEFT OUTER JOIN")).unwrap().clone();
+    original.id = "current-orders".into();
+    original.executions = 100.0;
+    original.total_time_ms = 100_000.0;
+    original.mean_time_ms = 1000.0;
+    let mut other = original.clone();
+    other.id = "archive-orders".into();
+    let mut archived = s.table("main", "orders").unwrap().clone();
+    archived.schema = "archive".into();
+    s.tables.push(archived);
+    crate::analysis::plan_fixture::edit(other.plan.as_mut().unwrap(), |plan| {
+        let node = plan.root.children.iter_mut().find(|n| n.facts.automatic_index.is_some()).unwrap();
+        node.names.relation.as_mut().unwrap().schema = Some(culprit_model::SqlIdent::new("archive").unwrap());
+    });
+    let workload = s.workload.as_mut().unwrap();
+    workload.queries = vec![original, other];
+    workload.total_time_ms = 200_000.0;
+    let groups: Vec<_> = crate::analysis::checks::test_kit_run(&crate::analysis::queries::PlanInsightsCheck, &s)
+        .into_iter()
+        .filter(|f| f.facts.cause == Some(FindingCause::AutomaticIndex))
+        .collect();
+    assert_eq!(groups.len(), 2);
+    assert_ne!(groups[0].id, groups[1].id);
+    for (schema, id) in [("main", "current-orders"), ("archive", "archive-orders")] {
+        let group = groups.iter().find(|group| group.facts.catalog_refs == [observed_table(schema, "orders")]).unwrap();
+        assert_eq!(group.queries.len(), 1);
+        assert_eq!(group.queries[0].id, id);
+    }
+}
+
+#[test]
 fn partial_automatic_index_transfer_remeasures_the_remaining_queries() {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.json")).unwrap();
     let mut original = s.queries().iter().find(|q| q.text.contains("LEFT OUTER JOIN")).unwrap().clone();
