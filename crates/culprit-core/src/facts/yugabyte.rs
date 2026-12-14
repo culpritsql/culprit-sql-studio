@@ -30,12 +30,9 @@ pub(super) trait YugabyteEnvelope {
 impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool {
         match self {
-            Self::Termination(point) => point.fits_capture(
-                &source.target,
-                &source.partition,
-                &source.source,
-                source.observation.snapshot().map(|snapshot| snapshot.observed_until.as_str()),
-            ),
+            Self::Termination(point) => source.observation.snapshot().is_some_and(|snapshot| {
+                point.fits_capture(&source.target, &source.partition, &source.source, snapshot)
+            }),
             _ => false,
         }
     }

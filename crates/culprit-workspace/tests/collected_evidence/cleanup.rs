@@ -590,16 +590,17 @@ async fn database_capture_rejects_foreign_unlabelled_and_other_scope_holders_eve
     for defect in ["foreign-database", "missing-database", "node", "pool", "session", "cluster", "file"] {
         let (source, mut records) = cleanup_evidence(CleanupCase::TiedRetention);
         let database = source.target.database().unwrap().database.clone();
-        let holder = records
+        let (scope, holder) = records
             .iter_mut()
             .find_map(|record| match record {
                 TelemetryRecord::Operational(culprit_core::Observation {
+                    scope,
                     body:
                         culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
                             culprit_core::facts::PostgresFact::Retention(holder),
                         )),
                     ..
-                }) => Some(holder),
+                }) => Some((scope, holder)),
                 _ => None,
             })
             .unwrap();
@@ -615,6 +616,7 @@ async fn database_capture_rejects_foreign_unlabelled_and_other_scope_holders_eve
             "file" => holder.scope = MeasurementScope::File,
             _ => unreachable!(),
         }
+        *scope = holder.scope;
         assert!(holder.is_valid(), "{defect}: the raw native fact is valid independently of database admission");
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture =
