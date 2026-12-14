@@ -5,7 +5,7 @@ use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -16,7 +16,7 @@ pub fn bind_local_point(
     native: Box<dyn culprit_read::NativeFrozenCapture<Frame = LocalPointFrame, Work = SourceReadMetrics>>,
     point: LocalPoint,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<LocalPointFrame, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection
@@ -25,7 +25,7 @@ pub fn bind_local_point(
         return Err(culprit_mssql::row::invalid_data());
     }
     let request = CollectionRequest { budget: point.budget(&request.budget), ..request.clone() };
-    FrozenSource::with_envelope(BoundFrozenReader::new(native, bind_frame), &request, super::STATE_RECORD_ENVELOPE)
+    FrozenSource::bind_with_envelope(native, bind_frame, &request, super::STATE_RECORD_ENVELOPE)
 }
 
 fn bind_frame(frame: LocalPointFrame, request: &CollectionRequest) -> Result<FrozenObservation> {

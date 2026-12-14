@@ -45,7 +45,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Frame {
     }
 }
 #[async_trait::async_trait]
-impl ObservationReader for Frame {
+impl ObservationReader<culprit_core::telemetry::BuiltinCaptureFiles> for Frame {
     async fn observe(&mut self, _: &CollectionRequest) -> Result<FrozenObservation> {
         self.source_calls.fetch_add(1, Ordering::SeqCst);
         Ok(FrozenObservation { description: self.source.clone(), records: self.rows.clone() })

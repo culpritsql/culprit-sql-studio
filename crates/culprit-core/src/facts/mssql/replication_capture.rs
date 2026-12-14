@@ -4,7 +4,7 @@ use culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE;
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -42,10 +42,10 @@ pub fn bind_replication_frame(frame: ReplicationFrame) -> Result<FrozenObservati
 pub fn bind_replication_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ReplicationFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<ReplicationFrame, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     request.subject.require_database()?;
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Replication) {
         return Err(invalid_data());
     }
-    FrozenSource::new(BoundFrozenReader::new(reader, |frame, _| bind_replication_frame(frame)), request)
+    FrozenSource::bind(reader, |frame, _| bind_replication_frame(frame), request)
 }

@@ -12,6 +12,8 @@ pub use connection_accounting::{ReadConnectionAttemptRecorder, ReadConnectionPha
 mod driver_profile;
 pub use driver_profile::DriverProfile;
 mod fence;
+mod frozen;
+pub use frozen::{FrozenDomain, FrozenObservation, FrozenSource, ObservationReader};
 mod history_capture;
 mod observation;
 pub use history_capture::NativeHistoryCapture;

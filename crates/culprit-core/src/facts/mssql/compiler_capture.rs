@@ -5,7 +5,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{MssqlFact, bind_activity_point, bind_compiler_gateway};
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::{NativeDataset, SnapshotInput, *},
 };
 use culprit_model::error::Result;
@@ -56,6 +56,6 @@ fn bind_compiler_capture_read(read: CompilerRead, request: &CollectionRequest) -
 pub fn bind_compiler_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = CompilerRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<CompilerRead, SourceReadMetrics>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_compiler_capture_read), request)
+) -> Result<FrozenSource> {
+    FrozenSource::bind(reader, bind_compiler_capture_read, request)
 }

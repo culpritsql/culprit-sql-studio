@@ -14,8 +14,9 @@ pub use yugabyte::{
     yugabyte_progress_origin,
 };
 
+pub use culprit_read::ObservationReader;
 use culprit_read::invalid_source;
-pub use frozen::{BoundFrozenReader, FrozenObservation, FrozenSource, ObservationReader};
+pub use frozen::{FrozenObservation, FrozenSource};
 pub use mysql::{
     MysqlPageBinding, bind_mysql_activity_point, bind_mysql_current_request, bind_mysql_frozen, bind_mysql_instance,
     bind_mysql_progress, mysql_instance_discovery_budget, mysql_profile_selectors, mysql_read_catalog,

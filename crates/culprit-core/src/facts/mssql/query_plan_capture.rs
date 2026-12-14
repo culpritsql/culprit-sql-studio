@@ -3,7 +3,7 @@
 use super::{bind_cache_summary, bind_tuning_row};
 use crate::telemetry::NativeDataset;
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -45,7 +45,7 @@ pub fn bind_query_plan_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = QueryPlanFrame, Work = SourceReadMetrics>>,
     point: QueryPlanPoint,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<QueryPlanFrame, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection
@@ -53,5 +53,5 @@ pub fn bind_query_plan_capture(
     {
         return Err(culprit_mssql::row::invalid_data());
     }
-    FrozenSource::with_envelope(BoundFrozenReader::new(reader, bind_frame), request, super::STATE_RECORD_ENVELOPE)
+    FrozenSource::bind_with_envelope(reader, bind_frame, request, super::STATE_RECORD_ENVELOPE)
 }

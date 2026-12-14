@@ -101,7 +101,7 @@ struct Reader {
 }
 
 #[async_trait::async_trait]
-impl ObservationReader for Reader {
+impl ObservationReader<BuiltinCaptureFiles> for Reader {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
         match self.native.observe().await? {
             Capture::Operational(captured) => {

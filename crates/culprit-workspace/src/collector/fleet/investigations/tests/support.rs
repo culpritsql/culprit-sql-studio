@@ -117,7 +117,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 }
 #[async_trait::async_trait]
-impl ObservationReader for Reader {
+impl ObservationReader<BuiltinCaptureFiles> for Reader {
     async fn observe(&mut self, _: &CollectionRequest) -> Result<FrozenObservation> {
         self.queries += 1;
         self.calls.observed.fetch_add(1, Ordering::SeqCst);

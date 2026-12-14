@@ -5,7 +5,7 @@ use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::bind_execution_grant;
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::{NativeDataset, SnapshotInput, *},
 };
 use culprit_model::error::Result;
@@ -92,6 +92,6 @@ fn bind_grant_read(read: GrantRead, request: &CollectionRequest) -> Result<Froze
 pub fn bind_grant_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = GrantRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<GrantRead, SourceReadMetrics>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_grant_read), request)
+) -> Result<FrozenSource> {
+    FrozenSource::bind(reader, bind_grant_read, request)
 }

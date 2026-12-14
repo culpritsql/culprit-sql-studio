@@ -1,7 +1,7 @@
 //! One selected readonly request uses the existing held connection, recovery decoder and native bounds.
 
 use super::*;
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_recovery};
+use culprit_core::read_adapter::{FrozenSource, bind_postgres_recovery};
 use culprit_model::error::Result;
 #[cfg(test)]
 use culprit_pgwire_host::read::QueryRead;
@@ -60,7 +60,7 @@ fn open(
     request.budget.validate()?;
     let (guard, required_major) = ReadProfile::into_reader(profile);
     let reader = driver.read_focused(selected(&request)?, request.budget.clone(), guard, required_major);
-    Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_recovery), &request)?))
+    Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_recovery, &request)?))
 }
 fn selected(request: &CollectionRequest) -> Result<RecoveryRequest> {
     let (focus, execution) = selection(request)?;

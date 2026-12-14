@@ -6,7 +6,7 @@ use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{MssqlFact, bind_activity_point};
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -82,7 +82,7 @@ fn bind_task_space(read: TaskSpaceRead, request: &CollectionRequest) -> Result<F
 pub fn bind_task_space_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = TaskSpaceRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<TaskSpaceRead, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     task_space_request(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_task_space), request)
+    FrozenSource::bind(reader, bind_task_space, request)
 }

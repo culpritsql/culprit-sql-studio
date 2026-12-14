@@ -4376,7 +4376,7 @@ class SecretBoundaryTests(unittest.TestCase):
             '[package]\nname="culprit-protocol"\nversion="0.1.0"\n'
             '[dependencies]\nculprit-model={path="../culprit-model"}\n')
         (protocol / "src/lib.rs").write_text(
-            "use culprit_model::Secret; pub struct ConnectionSpec { password: Option<Secret>, token: Option<Secret> }")
+            "pub trait CaptureSource<D> {} use culprit_model::Secret; pub struct ConnectionSpec { password: Option<Secret>, token: Option<Secret> }")
         engine = self.root / "crates/culprit-workspace"
         (engine / "src").mkdir(parents=True)
         (engine / "Cargo.toml").write_text('[package]\nname="culprit-workspace"\nversion="0.1.0"\n[dependencies]\nculprit-core={path="../culprit-core"}\n')
@@ -4707,11 +4707,11 @@ class SecretBoundaryTests(unittest.TestCase):
         holders = BOUNDARIES.verify_secret_holders(root, BOUNDARIES.RustSources(root, strict=True))
         session = Type((root / "crates/culprit-pgwire-host/src/lib.rs", "read", "ReadSession"))
         reader = Type((root / "crates/engines/postgres/provider/src/lib.rs", "jobs", "JobReader"), (session,))
-        adapter = (root / "crates/culprit-core/src/lib.rs", "read_adapter", "frozen")
-        bound = Type((*adapter, "BoundFrozenReader"), (variable("F"), variable("W")))
+        adapter = (root / "crates/culprit-read/src/lib.rs", "frozen")
+        mapped = Type((*adapter, "MappedReader"), (variable("D"), variable("F"), variable("W")))
         self.assertIn(reader, holders)
-        self.assertIn(bound, holders)
-        self.assertIn(Type((*adapter, "FrozenSource"), (bound,)), holders)
+        self.assertIn(mapped, holders)
+        self.assertIn(Type((*adapter, "FrozenSource"), (variable("D"),)), holders)
 
         engine = root / "crates/engines/mssql"
         session = Type((engine / "provider/src/lib.rs", "read", "ReadSession"))
@@ -4725,12 +4725,20 @@ class SecretBoundaryTests(unittest.TestCase):
         (read / "src").mkdir(parents=True)
         (read / "Cargo.toml").write_text('[package]\nname="culprit-read"\nversion="0.1.0"\n')
         source = read / "src/lib.rs"
-        interfaces = "pub trait NativeFrozenCapture {} pub trait NativePagedCapture {}"
-        for interface in ("NativeFrozenCapture", "NativePagedCapture"):
+        interfaces = "pub trait NativeFrozenCapture {} pub trait NativePagedCapture {} pub trait ObservationReader<D> {}"
+        for interface in ("NativeFrozenCapture", "NativePagedCapture", "ObservationReader<()>"):
             with self.subTest(interface=interface):
                 source.write_text(f"{interfaces} struct Session(Box<dyn {interface}>); impl std::fmt::Debug for Session {{}}")
                 with self.assertRaisesRegex(RuntimeError, r"secret holder Session implements Debug"):
                     self.verify()
+
+    def test_erased_session_rejects_formatting_after_controller_binding(self):
+        self.wire.write_text("")
+        protocol = self.root / "crates/culprit-protocol/src/lib.rs"
+        with protocol.open("a") as source:
+            source.write(" type Session = dyn CaptureSource<()>; struct Owned(Box<Session>); impl std::fmt::Debug for Owned {}")
+        with self.assertRaisesRegex(RuntimeError, r"secret holder Owned implements Debug"):
+            self.verify()
 
     def test_native_example_connection_input_requires_protection(self):
         self.wire.write_text("")
@@ -6150,12 +6158,14 @@ class SemanticBoundaryTests(unittest.TestCase):
             (host, "bind_current_work_capture(reader, request)", "bind_current_work_capture(reader, request, map_work)"),
             (projection, "Work = SourceReadMetrics", "Work = OtherMetrics"),
             (projection, "request: &CollectionRequest,", "request: &CollectionRequest, map_work: fn(OtherMetrics),"),
-            (projection, "BoundFrozenReader::new(reader, bind_current_work_read)",
-             "BoundFrozenReader::new(other, bind_current_work_read)"),
-            (projection, "BoundFrozenReader::new(reader, bind_current_work_read)",
-             "{BoundFrozenReader::new(reader, bind_current_work_read); BoundFrozenReader::new(other, bind_other)}"),
-            (projection, "BoundFrozenReader::new(reader, bind_current_work_read)",
-             "BoundFrozenReader::new(reader, bind_current_work_read, |work| map_work(work))"),
+            (projection, "FrozenSource::bind(reader, bind_current_work_read, request)",
+             "FrozenSource::bind(other, bind_current_work_read, request)"),
+            (projection, "FrozenSource::bind(reader, bind_current_work_read, request)",
+             "{FrozenSource::bind(reader, bind_current_work_read, request); FrozenSource::bind(other, bind_other, request)}"),
+            (projection, "FrozenSource::bind(reader, bind_current_work_read, request)",
+             "FrozenSource::bind(reader, bind_current_work_read, |work| map_work(work), request)"),
+            (projection, "FrozenSource::bind(reader, bind_current_work_read, request)",
+             "FrozenSource::bind(reader, bind_current_work_read, other)"),
             (native + "telemetry/mod.rs", "current_request_work::open as open_current_work",
              "other::open as open_current_work"),
             (native + "telemetry/current_request_work.rs", "Reader::new(reader, origin)", "Reader::new(other, origin)"),
@@ -6168,8 +6178,8 @@ class SemanticBoundaryTests(unittest.TestCase):
              "type Frame = NativeCurrentWorkRead", "type Frame = OtherRead"),
             ("crates/engines/mssql/knowledge/src/activity/reads/held/telemetry/statements.rs",
              "reader.read_current_request_work(self.as_origin())", "reader.read_current_request_work(other)"),
-            (projection, "BoundFrozenReader::new(reader, bind_current_work_read",
-             "BoundFrozenReader::new(reader, bind_other_read"),
+            (projection, "FrozenSource::bind(reader, bind_current_work_read",
+             "FrozenSource::bind(reader, bind_other_read"),
             (projection, "dataset: SnapshotDataset::CurrentRequestWork", "dataset: SnapshotDataset::Other"),
         ))
 

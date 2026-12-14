@@ -107,31 +107,14 @@ fn scripted(request: &CollectionRequest, startup: bool) -> Scripted {
         closes: Arc::default(),
     }
 }
-fn frozen(
-    io: Scripted,
-    request: &CollectionRequest,
-) -> FrozenSource<
-    BoundFrozenReader<
-        culprit_postgres_knowledge::secondary_recovery::RecoveryRead,
-        culprit_protocol::read_metrics::ClientReadMetrics,
-    >,
-> {
+fn frozen(io: Scripted, request: &CollectionRequest) -> FrozenSource {
     with_profile(io, request, None)
 }
-fn with_profile(
-    io: Scripted,
-    request: &CollectionRequest,
-    profile: Option<ReadProfile>,
-) -> FrozenSource<
-    BoundFrozenReader<
-        culprit_postgres_knowledge::secondary_recovery::RecoveryRead,
-        culprit_protocol::read_metrics::ClientReadMetrics,
-    >,
-> {
+fn with_profile(io: Scripted, request: &CollectionRequest, profile: Option<ReadProfile>) -> FrozenSource {
     let (guard, required_major) = ReadProfile::into_reader(profile);
     let reader =
         FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), guard, required_major);
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_recovery), request).unwrap()
+    FrozenSource::bind(Box::new(reader), bind_postgres_recovery, request).unwrap()
 }
 #[tokio::test]
 async fn actual_readonly_native_owner_survives_both_endpoints_eof_and_final_guard_with_one_held_reader() {

@@ -31,7 +31,7 @@ struct NativeFrame {
     rows: Vec<TelemetryRecord>,
 }
 #[async_trait::async_trait]
-impl ObservationReader for NativeFrame {
+impl ObservationReader<culprit_core::telemetry::BuiltinCaptureFiles> for NativeFrame {
     async fn observe(&mut self, _: &CollectionRequest) -> Result<FrozenObservation> {
         Ok(FrozenObservation { description: self.source.clone(), records: self.rows.clone() })
     }
