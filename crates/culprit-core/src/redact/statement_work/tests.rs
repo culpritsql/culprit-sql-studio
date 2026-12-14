@@ -97,24 +97,25 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
             _ => original.source.clear(),
         }
         assert!(!original.is_valid_read(false), "{change}");
+        let engine = original.context.as_ref().unwrap().target.engine();
         let stamps = crate::redact::visit::test_stamps::stamps_for(|record| {
             crate::redact::visit::visit_statement_work(&original, record);
         });
         assert_eq!(
-            redact(
-                original.clone(),
-                &stamps.lookup(),
-                &mut SourceLabels::new(&culprit_portable_roster::engine_ids::MYSQL, &stamps.lookup())
-            )
-            .unwrap_err()
-            .detail,
+            redact(original.clone(), &stamps.lookup(), &mut SourceLabels::new(&engine, &stamps.lookup()))
+                .unwrap_err()
+                .detail,
             Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
             "{change}"
         );
 
-        let mut snapshot: Box<crate::SnapshotDraft> =
-            serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
-                .unwrap();
+        let demo = if engine == culprit_portable_roster::engine_ids::YUGABYTE {
+            include_str!("../../../../../fixtures/yugabyte-demo.json")
+        } else {
+            include_str!("../../../../../fixtures/mysql-demo.json")
+        };
+        let mut snapshot: Box<crate::SnapshotDraft> = serde_json::from_str(demo).unwrap();
+        assert_eq!(snapshot.server.engine, engine);
         snapshot.set_statement_work(Some(original));
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
         let unavailable = shared.statement_work().expect("invalid evidence stays explicitly unavailable");
