@@ -22,12 +22,16 @@ pub struct LogReuseDiagnosis {
 }
 
 impl LogReuseDiagnosis {
-    pub fn bind(readings: Contributed<Vec<AllocationReading>>) -> Self {
+    pub fn declaration() -> CheckDecl {
         let mut declaration =
             CheckDecl::new(CheckId::parse("log-reuse-blocked").expect("declared check ID"), Category::Configuration);
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
         declaration.requires = &[Requirement::Source(LOG_CAPACITY_SOURCE)];
-        Self { declaration, readings }
+        declaration
+    }
+
+    pub fn bind(readings: Contributed<Vec<AllocationReading>>) -> Self {
+        Self { declaration: Self::declaration(), readings }
     }
 }
 

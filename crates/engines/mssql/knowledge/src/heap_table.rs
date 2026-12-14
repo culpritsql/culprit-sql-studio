@@ -20,7 +20,8 @@ pub struct HeapTableDiagnosis {
 }
 
 impl HeapTableDiagnosis {
-    pub fn bind(id: CheckId, origin: SectionProvenance) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("heap-table").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Maintenance);
         declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
         declaration.capabilities = &[Capability::TableStats];
@@ -28,7 +29,11 @@ impl HeapTableDiagnosis {
             scan.base().fields().tables.iter().any(|table| table.is_heap.is_some() && table.rows.is_some())
         })];
         declaration.refine_role = Some(FindingRole::HeapTable);
-        Self { origin, declaration }
+        declaration
+    }
+
+    pub fn bind(origin: SectionProvenance) -> Self {
+        Self { origin, declaration: Self::declaration() }
     }
 }
 

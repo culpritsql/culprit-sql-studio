@@ -31,7 +31,7 @@ pub struct PageLatchDiagnosis {
 }
 
 impl PageLatchDiagnosis {
-    pub fn bind(readings: Contributed<BTreeMap<usize, PageLatchReading>>) -> Self {
+    pub fn declaration() -> CheckDecl {
         let mut declaration =
             CheckDecl::new(CheckId::parse("last-page-insert").expect("declared check ID"), Category::Indexes);
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
@@ -39,7 +39,11 @@ impl PageLatchDiagnosis {
             Requirement::Source("index contention"),
             Requirement::Observed(|scan| !scan.base().fields().indexes.is_empty()),
         ];
-        Self { declaration, readings }
+        declaration
+    }
+
+    pub fn bind(readings: Contributed<BTreeMap<usize, PageLatchReading>>) -> Self {
+        Self { declaration: Self::declaration(), readings }
     }
 }
 

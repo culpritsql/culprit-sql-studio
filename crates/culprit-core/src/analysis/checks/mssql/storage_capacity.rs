@@ -6,22 +6,17 @@ use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::views::mssql::storage::AllocationEvidence;
 use culprit_check_kit::Contributed;
 use culprit_check_kit::evidence::requirements::Observation;
-use culprit_model::finding::{Category, CheckInfo};
+use culprit_model::finding::CheckInfo;
 use culprit_model::{SnapshotBase, t};
 use culprit_mssql::pressure_checks::allocation::{AllocationBytes, AllocationMeasurement, AllocationReading};
 use culprit_mssql::pressure_checks::storage_capacity::StorageCapacityDiagnosis;
 
-const ID: &str = "storage-capacity";
-
 pub fn storage_capacity_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.storage_capacity.info.title"),
-        category: Category::Configuration,
-        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
-        requires: vec![],
-        description: t!("check.storage_capacity.info.description"),
-    })
+    StorageCapacityDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.storage_capacity.info.title"),
+        t!("check.storage_capacity.info.description"),
+    )
 }
 
 check!(

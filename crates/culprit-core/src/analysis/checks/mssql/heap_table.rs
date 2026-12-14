@@ -4,21 +4,16 @@ use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::TableMeasure;
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{Capability, CheckId, SnapshotBase, t};
+use culprit_model::finding::CheckInfo;
+use culprit_model::{SnapshotBase, t};
 use culprit_mssql::heap_table::HeapTableDiagnosis;
 
-const ID: &str = "heap-table";
-
 pub fn heap_table_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.heap_table.info.title"),
-        category: Category::Maintenance,
-        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
-        requires: vec![Capability::TableStats],
-        description: t!("check.heap_table.info.description"),
-    })
+    HeapTableDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.heap_table.info.title"),
+        t!("check.heap_table.info.description"),
+    )
 }
 
 check!(
@@ -28,10 +23,7 @@ check!(
 );
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> HeapTableDiagnosis {
-    HeapTableDiagnosis::bind(
-        CheckId::parse(ID).expect("declared check ID"),
-        crate::analysis::portable::scan_origin(source, base),
-    )
+    HeapTableDiagnosis::bind(crate::analysis::portable::scan_origin(source, base))
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

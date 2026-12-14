@@ -4,27 +4,20 @@ use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, t};
+use culprit_model::finding::CheckInfo;
+use culprit_model::t;
 use culprit_postgres_knowledge::jit_overhead::JitOverheadDiagnosis;
 
 pub fn jit_overhead_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: CheckId::parse("jit-overhead").expect("declared check ID"),
-        title: t!("check.jit_overhead.info.title"),
-        category: Category::Queries,
-        engines: vec![culprit_portable_roster::engine_ids::POSTGRES],
-        requires: vec![],
-        description: t!("check.jit_overhead.info.description"),
-    })
+    JitOverheadDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.jit_overhead.info.title"),
+        t!("check.jit_overhead.info.description"),
+    )
 }
 
 check!(JitOverheadCheck: jit_overhead_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::Jit)]);
 
-pub(crate) fn bind() -> JitOverheadDiagnosis {
-    JitOverheadDiagnosis::bind()
-}
-
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&bind())
+    context.evaluate(&JitOverheadDiagnosis::bind())
 }

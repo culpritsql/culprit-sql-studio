@@ -4,8 +4,8 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::Contributed;
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, SnapshotBase, t};
+use culprit_model::finding::CheckInfo;
+use culprit_model::{SnapshotBase, t};
 use culprit_mysql_knowledge::checks::ClusterHealthDiagnosis;
 
 fn has_cluster_health(snapshot: &Snapshot) -> bool {
@@ -13,14 +13,11 @@ fn has_cluster_health(snapshot: &Snapshot) -> bool {
 }
 
 pub fn cluster_health_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: CheckId::parse("cluster-health").expect("declared check ID"),
-        title: t!("check.cluster_health.info.title"),
-        category: Category::Configuration,
-        engines: vec![culprit_portable_roster::engine_ids::MYSQL],
-        requires: vec![],
-        description: t!("check.cluster_health.info.description"),
-    })
+    ClusterHealthDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.cluster_health.info.title"),
+        t!("check.cluster_health.info.description"),
+    )
 }
 
 check!(

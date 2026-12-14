@@ -57,13 +57,17 @@ pub struct ClusterHealthDiagnosis {
 }
 
 impl ClusterHealthDiagnosis {
-    pub fn bind(health: Contributed<Option<ClusterHealth>>) -> Self {
+    pub fn declaration() -> CheckDecl {
         let mut declaration =
             CheckDecl::new(CheckId::parse("cluster-health").expect("declared check ID"), Category::Configuration);
         declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
         declaration.requires = &[Requirement::Source(crate::reads::sources::CLUSTER_HEALTH.name)];
         declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
-        Self { declaration, health }
+        declaration
+    }
+
+    pub fn bind(health: Contributed<Option<ClusterHealth>>) -> Self {
+        Self { declaration: Self::declaration(), health }
     }
 }
 
@@ -251,7 +255,7 @@ pub struct RowLockWaitsDiagnosis {
 }
 
 impl RowLockWaitsDiagnosis {
-    pub fn bind() -> Self {
+    pub fn declaration() -> CheckDecl {
         use culprit_model::resources::signal_id;
         let mut declaration =
             CheckDecl::new(CheckId::parse("row-lock-waits").expect("declared check ID"), Category::Queries);
@@ -262,7 +266,11 @@ impl RowLockWaitsDiagnosis {
                     p.signal(&culprit_model::MetricKey::from_static(signal_id::ROW_LOCK_AVG)).is_some()
                 })
             })];
-        Self { declaration }
+        declaration
+    }
+
+    pub fn bind() -> Self {
+        Self { declaration: Self::declaration() }
     }
 }
 

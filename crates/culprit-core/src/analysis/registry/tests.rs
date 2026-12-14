@@ -129,3 +129,26 @@ fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_i
     assert_eq!(*calls.lock().unwrap(), ["first registration", "last registration"]);
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn native_declarations_select_only_their_own_roster_and_publish_their_capability_gate() {
+    use culprit_portable_roster::engine_ids::MYSQL;
+    let roster = culprit_portable_roster::builtin_roster();
+    let engines = crate::CheckEngines::Admitted(&roster);
+    let registrations = crate::analysis::all();
+    for (owner, declaration) in [
+        (MSSQL, culprit_mssql::heap_table::HeapTableDiagnosis::declaration()),
+        (MYSQL, culprit_mysql_knowledge::checks::RowLockWaitsDiagnosis::declaration()),
+        (POSTGRES, culprit_postgres_knowledge::dead_rows::DeadRowsDiagnosis::declaration()),
+    ] {
+        let registration =
+            registrations.iter().find(|candidate| candidate.info_in(engines).id == declaration.id).unwrap();
+        let info = registration.info_in(engines);
+        assert_eq!(info.category, declaration.category);
+        assert_eq!(info.requires, declaration.capabilities);
+        assert_eq!(info.engines, std::slice::from_ref(&owner));
+        let others = roster.engines().map(|engine| engine.id()).filter(|id| *id != owner).collect::<Vec<_>>();
+        let excluded = culprit_portable_roster::builtin_subset(&others).unwrap();
+        assert!(registration.info_in(crate::CheckEngines::Admitted(&excluded)).engines.is_empty());
+    }
+}
