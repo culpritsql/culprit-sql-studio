@@ -24,6 +24,7 @@ use crate::telemetry::*;
 use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use culprit_postgres_knowledge::maintenance::FreezeAge;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
+use culprit_postgres_knowledge::retention::cleanup::CleanupRow;
 
 /// Compose the owner's native tags with the host's checked activity and receipt carriers.
 pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<
@@ -34,6 +35,19 @@ pub type PostgresFact = culprit_postgres_knowledge::facts::PostgresFact<
     NativeCounterSet,
     NativeReplicationSample,
 >;
+
+impl Observation {
+    pub(crate) fn retention_row(&self) -> Option<CleanupRow<'_>> {
+        let ObservationBody::Engine(EngineFact::Postgres(fact)) = &self.body else { return None };
+        let source = &self.source;
+        let key = &self.key;
+        match fact {
+            PostgresFact::RetentionCoverage(coverage) => Some(CleanupRow::Coverage { source, key, coverage }),
+            PostgresFact::Retention(holder) => Some(CleanupRow::Holder { source, key, holder }),
+            _ => None,
+        }
+    }
+}
 
 impl From<PostgresMaintenanceProgressObservation> for EngineFact {
     fn from(point: PostgresMaintenanceProgressObservation) -> Self {

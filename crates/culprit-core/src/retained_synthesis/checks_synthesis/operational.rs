@@ -1,11 +1,10 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, and Cleanup captures.
-use crate::evidence::NativeProjection;
-use crate::telemetry::TelemetryRecord;
-use culprit_model::resources::OpenTransaction;
-mod mssql;
 use super::{Finding, FindingContext, Result};
+use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::catalogs::CatalogContext;
+use crate::telemetry::TelemetryRecord;
 use culprit_evidence::original_projection::finding::{FindingEvidence, OperationalEvidence};
+use culprit_model::resources::OpenTransaction;
 use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::DerivedFindingScope};
 
 pub(super) fn supports(original: &NativeProjection<'_>) -> bool {
@@ -53,7 +52,7 @@ fn references(
     let positions = original.records().iter().enumerate().filter_map(|(position, row)| {
         let record = &row.row().record;
         let matches = record.operational().is_some_and(|point| {
-            holder.is_some_and(|owner| point.supports_retained_cleanup(owner))
+            holder.is_some_and(|owner| point.retained_cleanup_point().is_some_and(|sample| sample.supports(owner)))
                 || (matches!(point.body, crate::ObservationBody::OperationalSpace(_))
                     && finding
                         .facts

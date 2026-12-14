@@ -125,6 +125,12 @@ impl RetentionObservation {
         }
     }
 
+    pub(crate) fn captured_in(&self, database: &str, bounds: &culprit_model::ObservationBounds) -> bool {
+        self.fits_database_capture(database)
+            && bounds.contains(&self.observed_at)
+            && (read::Kind::declared(&self.source).is_none() || self.source == read::native_source(self.holder))
+    }
+
     pub fn key(&self) -> Result<String> {
         self.identity.key()
     }
@@ -374,13 +380,16 @@ pub mod cleanup;
 mod projection;
 pub mod read;
 
+pub(crate) fn declares_cleanup_row(name: &str) -> bool {
+    name == RetentionCoverage::SOURCE || read::Kind::declared(name).is_some()
+}
+
 /// Exact source identifiers produced by the native cleanup and transaction readers.
 pub fn declares_source(name: &str) -> bool {
-    read::Kind::declared(name).is_some()
+    declares_cleanup_row(name)
         || matches!(
             name,
-            RetentionCoverage::SOURCE
-                | crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE
+            crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE
                 | crate::paged_capture::POSTGRES_CLEANUP_SOURCE
         )
 }
