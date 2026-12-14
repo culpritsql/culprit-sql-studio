@@ -61,6 +61,11 @@ impl DiagnosticEpisode {
         if activity != self.signal.activity_key().is_some() {
             return false;
         }
+        if let DiagnosticSignal::OriginalObservation { condition, .. } = &self.signal
+            && !condition.fits_original_scope(&self.scope)
+        {
+            return false;
+        }
         let origin = if let Some(point) = self.signal.task_point() {
             if !point.belongs_to(&self.scope) || !history.is_single_point(point.page, point.observed_at()) {
                 return false;

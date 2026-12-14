@@ -140,7 +140,7 @@ fn resource_scope(family: IncidentFamily, target: &CollectionTarget, partition: 
 impl DiagnosticOriginalCondition {
     /// A retained condition keeps its original owner, measurement and process epoch.
     /// Reopening evidence still authenticates the source header and row separately.
-    pub(super) fn fits_original_scope(&self, scope: &DiagnosticScope) -> bool {
+    pub(in crate::telemetry::diagnostics) fn fits_original_scope(&self, scope: &DiagnosticScope) -> bool {
         let DiagnosticPopulation::Source { source, .. } = &scope.population else { return false };
         let target = &scope.target;
         let partition = &scope.partition;

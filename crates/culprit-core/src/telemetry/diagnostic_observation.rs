@@ -5,11 +5,11 @@ use super::{
     DiagnosticScope, DiagnosticSignal, Error, ReferencedObservation, Result, TelemetryRecord,
 };
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
+use culprit_protocol::diagnostic_revision::RevisionSignal;
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
-use std::collections::{BTreeMap, BTreeSet};
 mod mssql;
 mod originals;
 mod replication_pressure;

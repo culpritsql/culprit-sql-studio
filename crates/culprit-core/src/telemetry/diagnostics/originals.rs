@@ -12,7 +12,7 @@ use culprit_model::{
 };
 use culprit_mssql::dataset::DatasetRules;
 use culprit_protocol::diagnostic_revision::{RecoveryInventory, RevisionEpisode};
-use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
 
 use crate::telemetry::{CounterIncidentInterval, ReplicationPressureTrigger, SnapshotDataset, TelemetryCollection};
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
@@ -290,14 +290,8 @@ impl DiagnosticSignal {
             _ => None,
         }
     }
-    pub(crate) fn is_capture_point(&self) -> bool {
-        self.is_task_point()
-            || matches!(self, Self::OriginalObservation { condition, .. } if !condition.has_current_lifecycle())
-    }
 }
 impl DiagnosticEpisode {
-    /// Stable native grouping, independent of a later capture receipt or source-read answer. This is a lookup
-    /// key only; an immutable original revision must be authenticated before its episode can be reused.
     /// Finish local classification after the one question-planning pass. Native question state is independent
     /// and still owes its admitted work; the original observation does not become an established cause.
     pub fn finish_original_observation_planning(&self) -> Result<Self> {
@@ -325,36 +319,12 @@ impl DiagnosticEpisode {
         }
         Ok(settled)
     }
+    /// Reconciliation is limited to authenticated historical observations of one source group.
     pub fn original_group_key(&self) -> Result<Option<String>> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        match &self.signal {
-            DiagnosticSignal::OriginalObservation { condition, .. }
-                if self.signal.is_capture_point() && condition.counter_interval().is_none() =>
-            {
-                self.signal.original_group_key(&self.scope).map(Some)
-            }
-            _ => Ok(None),
-        }
-    }
-    pub(super) fn original_point_is_consistent(&self) -> bool {
-        let DiagnosticSignal::OriginalObservation { condition, .. } = &self.signal else {
-            return true;
-        };
-        if let Some(interval) = condition.counter_interval()
-            && (&self.first != interval.evidence().after || self.latest != self.first || self.peak.is_some())
-        {
-            return false;
-        }
-        if let Some(trigger) = condition.replication_pressure()
-            && (self.first != trigger.confirmation.reference || self.peak.is_some())
-        {
-            return false;
-        }
-        condition.fits_original_scope(&self.scope)
-            && (condition.has_current_lifecycle()
-                || (self.peak.is_none() && self.lifecycle == DiagnosticLifecycle::Uncertain && self.recovery.is_none()))
+        self.history().original_group_key()
     }
     pub fn original_observation_matches(&self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
         let DiagnosticSignal::OriginalObservation { condition, native_key } = &self.signal else {
@@ -415,15 +385,6 @@ impl DiagnosticEpisode {
     ) -> bool {
         let DiagnosticSignal::OriginalObservation { native_key, .. } = &self.signal else { return false };
         inventory.supports(scope, self.history(), self.signal.recovery_basis(), native_key, proof)
-    }
-}
-
-impl DiagnosticSignal {
-    pub fn original_group_key(&self, scope: &DiagnosticScope) -> Result<String> {
-        if !matches!(self, Self::OriginalObservation { .. }) || !self.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        culprit_protocol::capture_digest(&("diagnostic-original-group-v1", scope.key()?, self.key()?))
     }
 }
 

@@ -2,7 +2,7 @@
 use super::DiagnosticUpdate;
 use crate::{
     DiagnosticCheckpoint, MAX_DIAGNOSTIC_EPISODES,
-    diagnostic_revision::{FocusIntent, RevisionEpisode, TransitionViolation},
+    diagnostic_revision::{FocusIntent, OriginalSpan, RevisionEpisode, RevisionSignal, TransitionViolation},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -101,7 +101,10 @@ impl<E: RevisionEpisode<Intent = I>, I: FocusIntent<Episode = E>> DiagnosticUpda
         }
         let mut prior = active.clone();
         for episode in &self.historical_episodes {
-            if !episode.is_valid() || episode.checkpoint_identity().is_some() {
+            if !matches!(episode.history().signal.original_span(), Some(OriginalSpan::Historical))
+                || !episode.is_valid()
+                || episode.checkpoint_identity().is_some()
+            {
                 return Err(UpdateViolation::History);
             }
             let id = episode.history().id.as_str();
