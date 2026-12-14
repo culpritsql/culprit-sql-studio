@@ -7,14 +7,34 @@ use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::ReplicationGauge;
 use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::NativeRecordIdentity;
 use culprit_protocol::diagnostic_revision::{
     EpisodeHistory, OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport,
     RevisionSignal,
 };
 
 impl RevisionSignal for DiagnosticSignal {
-    fn is_capture_point(&self) -> bool {
-        self.is_task_point() || self.original_span().is_some_and(OriginalSpan::is_point)
+    type Gauge = ReplicationGauge;
+
+    fn original_identity(&self) -> Option<&NativeRecordIdentity> {
+        match self {
+            Self::OriginalObservation { native_key, .. } => Some(native_key),
+            _ => None,
+        }
+    }
+
+    fn recovery_basis(&self) -> RecoveryBasis<'_, ReplicationGauge> {
+        if self.is_task_point() || self.original_span().is_some_and(OriginalSpan::is_point) {
+            RecoveryBasis::PointOnly
+        } else if let Some(subject) = self.generation_bound_subject() {
+            RecoveryBasis::Subject(subject)
+        } else if let Some(trigger) = self.replication_pressure() {
+            RecoveryBasis::Replication(trigger)
+        } else if matches!(self, Self::Mssql(signal) if signal.accepts_participant_recovery()) {
+            RecoveryBasis::Participant
+        } else {
+            RecoveryBasis::Population
+        }
     }
 
     fn original_span(&self) -> Option<OriginalSpan<'_>> {
@@ -63,22 +83,6 @@ impl RevisionReport<DiagnosticSignal> for DiagnosticReport {
     }
 }
 
-impl DiagnosticSignal {
-    pub(super) fn recovery_basis(&self) -> RecoveryBasis<'_, ReplicationGauge> {
-        if self.is_capture_point() {
-            RecoveryBasis::PointOnly
-        } else if let Some(subject) = self.generation_bound_subject() {
-            RecoveryBasis::Subject(subject)
-        } else if let Some(trigger) = self.replication_pressure() {
-            RecoveryBasis::Replication(trigger)
-        } else if matches!(self, Self::Mssql(signal) if signal.accepts_participant_recovery()) {
-            RecoveryBasis::Participant
-        } else {
-            RecoveryBasis::Population
-        }
-    }
-}
-
 impl DiagnosticEpisode {
     pub fn is_valid(&self) -> bool {
         self.envelope_is_valid()
@@ -90,12 +94,12 @@ impl DiagnosticEpisode {
         self.signal.is_valid()
             && self.observations_are_consistent()
             && self.analysis_is_consistent()
-            && self.history().recovery_is_consistent(self.signal.recovery_basis())
+            && self.history().recovery_is_consistent()
     }
 
     /// The saved episode and a reopened source must agree on what can end this incident.
     pub(super) fn accepts_recovery_receipt(&self, proof: &DiagnosticRecoveryProof) -> bool {
-        self.history().accepts_recovery(self.signal.recovery_basis(), proof)
+        self.history().accepts_recovery(proof)
     }
 
     pub fn start(

@@ -1,11 +1,10 @@
 //! A qualified native inventory describes recovery for every episode observed by the same collection.
 //! Event and history timestamps alone never prove that a current condition cleared.
-use super::{EpisodeHistory, RecoveryBasis};
+use super::{EpisodeHistory, RevisionSignal};
 use crate::{
     DiagnosticRecoveryProof, NativeRecordIdentity, StateSnapshotDescription,
     diagnostic_scope::{DiagnosticScope, DiagnosticSource},
     invalid_page,
-    replication_pressure::ReplicationMeasurement,
 };
 use culprit_model::{Result, UtcInstant, coverage::SourceState};
 use std::collections::BTreeMap;
@@ -44,18 +43,17 @@ impl RecoveryInventory {
 
     /// The episode checks the recovery basis, epoch and evidence receipts. The inventory
     /// independently verifies that the named native source could establish this observation.
-    pub fn supports<Source: DiagnosticSource, Signal, Report, Stages, Gauge: ReplicationMeasurement>(
+    pub fn supports<Source: DiagnosticSource, Signal: RevisionSignal, Report, Stages>(
         &self,
         scope: &DiagnosticScope<Source>,
         history: &EpisodeHistory<Source, Signal, Report, Stages>,
-        basis: RecoveryBasis<'_, Gauge>,
-        key: &NativeRecordIdentity,
         proof: &DiagnosticRecoveryProof,
     ) -> bool {
-        if !history.scope.same_scope(scope) || !history.accepts_recovery(basis, proof) {
+        if !history.scope.same_scope(scope) || !history.accepts_recovery(proof) {
             return false;
         }
-        let (NativeRecordIdentity::Operational { source, .. } | NativeRecordIdentity::Replication { source, .. }) = key
+        let Some(NativeRecordIdentity::Operational { source, .. } | NativeRecordIdentity::Replication { source, .. }) =
+            history.signal.original_identity()
         else {
             return false;
         };

@@ -66,7 +66,12 @@ pub type HistoryOf<E> = EpisodeHistory<
 >;
 
 pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
-    fn is_capture_point(&self) -> bool;
+    type Gauge: ReplicationMeasurement;
+    fn recovery_basis(&self) -> RecoveryBasis<'_, Self::Gauge>;
+    fn original_identity(&self) -> Option<&NativeRecordIdentity>;
+    fn is_capture_point(&self) -> bool {
+        matches!(self.recovery_basis(), RecoveryBasis::PointOnly)
+    }
     fn original_span(&self) -> Option<super::OriginalSpan<'_>>;
     fn key(&self) -> culprit_model::Result<String>;
 }
@@ -246,21 +251,19 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
             && self.lifecycle == DiagnosticLifecycle::Uncertain
             && self.recovery.is_none()
     }
+}
 
-    pub fn recovery_is_consistent<Gauge: ReplicationMeasurement>(&self, basis: RecoveryBasis<'_, Gauge>) -> bool {
+impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
+    pub fn recovery_is_consistent(&self) -> bool {
         match (self.lifecycle, &self.recovery) {
-            (DiagnosticLifecycle::Resolved, Some(proof)) => self.accepts_recovery(basis, proof),
+            (DiagnosticLifecycle::Resolved, Some(proof)) => self.accepts_recovery(proof),
             (DiagnosticLifecycle::Active | DiagnosticLifecycle::Uncertain, None) => true,
             _ => false,
         }
     }
 
     /// The original, most recent and peak captures are positive evidence. None can double as recovery.
-    pub fn accepts_recovery<Gauge: ReplicationMeasurement>(
-        &self,
-        basis: RecoveryBasis<'_, Gauge>,
-        proof: &DiagnosticRecoveryProof,
-    ) -> bool {
+    pub fn accepts_recovery(&self, proof: &DiagnosticRecoveryProof) -> bool {
         if !self.scope.partition.is_qualified()
             || !proof.qualifies(&self.first)
             || proof.capture().capture == self.latest.capture
@@ -269,7 +272,7 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
             return false;
         }
         let has_epoch = self.scope.native_epoch.is_some();
-        match (basis, proof) {
+        match (self.signal.recovery_basis(), proof) {
             (
                 RecoveryBasis::Subject(subject),
                 DiagnosticRecoveryProof::ObservedHealthySubject { observation, observed_at, .. },

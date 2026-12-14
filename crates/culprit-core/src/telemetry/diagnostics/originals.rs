@@ -383,8 +383,7 @@ impl DiagnosticEpisode {
         inventory: &RecoveryInventory,
         proof: &culprit_protocol::DiagnosticRecoveryProof,
     ) -> bool {
-        let DiagnosticSignal::OriginalObservation { native_key, .. } = &self.signal else { return false };
-        inventory.supports(scope, self.history(), self.signal.recovery_basis(), native_key, proof)
+        inventory.supports(scope, self.history(), proof)
     }
 }
 
