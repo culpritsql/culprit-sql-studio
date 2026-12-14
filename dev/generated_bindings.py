@@ -702,6 +702,47 @@ def test_executables():
     return executables
 
 
+def recursive_tests(executable, filters, env):
+    listing = subprocess.check_output(
+        [executable, "--list", "--format", "terse", *filters], cwd=ROOT, env=env, text=True,
+    )
+    tests = [line.removesuffix(": test") for line in listing.splitlines() if line.endswith(": test")]
+    if not tests or len(set(tests)) != len(tests):
+        raise ValueError(f"{executable}: expected distinct recursive binding tests")
+    return tests
+
+
+def merge_recursive_exports(destination, stage, writer, origins):
+    for name in sorted(files_in(stage)):
+        if name in origins:
+            if read_binding(stage, name) != read_binding(destination, name):
+                raise ValueError(f"conflicting recursive binding {name} from {origins[name]} and {writer}")
+            continue
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        (stage / name).rename(target)
+        origins[name] = writer
+
+
+def writer_environment(owner, directory, env):
+    variables = {**env, "TS_RS_EXPORT_DIR": str(directory)}
+    if variable := OWNER_ENV.get(owner):
+        variables[variable] = str(directory)
+    return variables
+
+
+def export_recursive_bindings(owner, executable, filters, directory, env):
+    # ts-rs de-duplicates by filename within a process. Two independently derived
+    # roots can otherwise publish different shapes under one name, in test order.
+    origins = {}
+    for test in recursive_tests(executable, filters, env):
+        with tempfile.TemporaryDirectory(dir=directory.parent) as scratch:
+            stage = Path(scratch)
+            isolated = writer_environment(owner, stage, env)
+            subprocess.run([executable, "--exact", test], cwd=ROOT, env=isolated, check=True)
+            merge_recursive_exports(directory, stage, test, origins)
+
+
 def export_bindings(temporary, executables):
     stages = {}
     env = {key: value for key, value in os.environ.items()
@@ -709,11 +750,12 @@ def export_bindings(temporary, executables):
     for owner, (package, filters) in WRITERS.items():
         directory = temporary / owner
         directory.mkdir()
-        export_env = {**env, "TS_RS_EXPORT_DIR": str(directory)}
-        if variable := OWNER_ENV.get(owner):
-            export_env[variable] = str(directory)
         print(f"Exporting {owner} bindings", flush=True)
-        subprocess.run([executables[package], "--test-threads", "1", *filters], cwd=ROOT, env=export_env, check=True)
+        if owner in RECURSIVE_REFERENCES:
+            export_recursive_bindings(owner, executables[package], filters, directory, env)
+        else:
+            export_env = writer_environment(owner, directory, env)
+            subprocess.run([executables[package], "--test-threads", "1", *filters], cwd=ROOT, env=export_env, check=True)
         stages[owner] = directory
     return stages
 

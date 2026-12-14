@@ -169,6 +169,44 @@ class BindingFixture(unittest.TestCase):
         self.assertEqual(stored.read_bytes(), b"old bytes")
 
 
+class RecursiveExports(unittest.TestCase):
+    def test_conflicting_shapes_fail_in_both_orders_even_within_one_crate(self):
+        for first, last in [("native", "portable"), ("portable", "native")]:
+            with self.subTest(first=first), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                destination = root / "merged"
+                destination.mkdir()
+                origins = {}
+                for writer in (first, last):
+                    source = root / writer
+                    source.mkdir()
+                    (source / "TableStorage.ts").write_text(writer)
+                bindings.merge_recursive_exports(destination, root / first, first, origins)
+                with self.assertRaisesRegex(ValueError, f"TableStorage.ts from {first} and {last}"):
+                    bindings.merge_recursive_exports(destination, root / last, last, origins)
+
+    def test_identical_references_collapse_and_namespaces_stay_distinct(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            destination = root / "merged"
+            destination.mkdir()
+            origins = {}
+            for writer in ("first", "second"):
+                source = root / writer
+                (source / "protocol").mkdir(parents=True)
+                (source / "Description.ts").write_text("concrete")
+                (source / "protocol/Description.ts").write_text("generic")
+                bindings.merge_recursive_exports(destination, source, writer, origins)
+            self.assertEqual(origins, {"Description.ts": "first", "protocol/Description.ts": "first"})
+            self.assertEqual((destination / "Description.ts").read_text(), "concrete")
+            self.assertEqual((destination / "protocol/Description.ts").read_text(), "generic")
+
+    def test_an_empty_recursive_filter_cannot_count_as_validation(self):
+        with patch.object(subprocess, "check_output", return_value="0 tests, 0 benchmarks"):
+            with self.assertRaisesRegex(ValueError, "distinct recursive binding tests"):
+                bindings.recursive_tests("bin", ("filter",), {})
+
+
 class WriterDispatch(unittest.TestCase):
     def test_each_invocation_gets_only_its_own_empty_export_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -180,8 +218,12 @@ class WriterDispatch(unittest.TestCase):
                 self.assertEqual(cwd, bindings.ROOT)
                 self.assertTrue(check)
                 self.assertEqual(list(stage.iterdir()), [])
-                package, filters = bindings.WRITERS[stage.name]
-                self.assertEqual(args, [Path(package), "--test-threads", "1", *filters])
+                if "--exact" in args:
+                    self.assertIn(args[0], {Path(bindings.WRITERS[o][0]) for o in bindings.RECURSIVE_REFERENCES})
+                    self.assertEqual(args[1:], ["--exact", "example::export"])
+                else:
+                    package, filters = bindings.WRITERS[stage.name]
+                    self.assertEqual(args, [Path(package), "--test-threads", "1", *filters])
                 self.assertNotIn("TS_RS_LARGE_INT", env)
                 for owner, var in bindings.OWNER_ENV.items():
                     self.assertEqual(env.get(var), str(stage) if stage.name == owner else None)
@@ -190,7 +232,13 @@ class WriterDispatch(unittest.TestCase):
 
             bins = {package: Path(package) for package, _ in bindings.WRITERS.values()}
             inherited = {var: "stale" for var in bindings.OWNER_ENV.values()}
-            with patch.dict(os.environ, {"TS_RS_LARGE_INT": "number", **inherited}), patch.object(subprocess, "run", run):
+            with (
+                patch.dict(os.environ, {"TS_RS_LARGE_INT": "number", **inherited}),
+                patch.object(subprocess, "run", run),
+                patch.object(subprocess, "check_output", return_value="example::export: test"),
+            ):
                 stages = bindings.export_bindings(output, bins)
-            self.assertEqual(observed, set(stages.values()))
+            self.assertEqual(len(observed), len(stages))
+            for stage in stages.values():
+                self.assertEqual(bindings.files_in(stage), {"written"})
             self.assertEqual(set(stages), set(bindings.binding_owners()))
