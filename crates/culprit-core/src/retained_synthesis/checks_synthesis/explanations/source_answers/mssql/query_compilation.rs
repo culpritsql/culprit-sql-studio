@@ -10,7 +10,7 @@ use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{engine_access::EngineAccess, locate_error};
 use culprit_mssql::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationSelection};
 
-pub(in crate::retained_synthesis::checks_synthesis::explanations::source_answers) fn verify_selection(
+pub(super) fn verify_selection(
     answer: &QueryCompilationAnswer,
     source: &CollectionDescription,
     rows: &AnswerRows<'_, TelemetryRecord>,

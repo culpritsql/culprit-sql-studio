@@ -13,7 +13,7 @@ use culprit_model::engine_access::EngineAccess;
 use culprit_model::locate_error;
 use culprit_mssql::{request_work::memory::incident, source_read::output_grant::OutputGrantRetentionAnswer};
 
-pub(in crate::retained_synthesis::checks_synthesis::explanations::source_answers) fn verify_selection(
+pub(super) fn verify_selection(
     answer: &OutputGrantRetentionAnswer,
     focus: &SourceReadFocus,
     source: &CollectionDescription,
