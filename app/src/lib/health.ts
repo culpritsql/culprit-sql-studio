@@ -1,4 +1,4 @@
-import { isActionable } from "./findings";
+import { concernsTable, isActionable } from "./findings";
 import { t } from "./i18n";
 import { sameIoContext } from "./file-io";
 import type { FileIo } from "../gen/FileIo";
@@ -21,9 +21,7 @@ export function worstFinding(report: Report, matches: (f: Finding) => boolean): 
 }
 
 export function tableSignalWarning(report: Report, table: TableStat, matches: (finding: Finding) => boolean): boolean {
-  const name = `${table.schema}.${table.name}`.toLowerCase();
-  const status = findingStatus(worstFinding(report, (f) => matches(f) &&
-    (f.subject.name.toLowerCase() === name || f.subject.name.toLowerCase().startsWith(`${name}.`))));
+  const status = findingStatus(worstFinding(report, (f) => matches(f) && concernsTable(f, table)));
   return status === "watch" || status === "bad";
 }
 

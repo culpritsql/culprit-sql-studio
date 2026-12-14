@@ -90,25 +90,16 @@ fn cold_updates_from<'s>(
             let hot = s.hot_updates?;
             let ratio = hot / updates;
             // A table without indexes has no entries to rewrite: a non-HOT update there costs what a HOT one does.
-            let indexes = catalog
-                .iter()
-                .filter(|index| {
-                    index.schema.eq_ignore_ascii_case(&t.schema) && index.table.eq_ignore_ascii_case(&t.name)
-                })
-                .count();
+            // The catalogs already report resolved names. Quoted siblings can differ in case alone.
+            let indexes = catalog.iter().filter(|index| index.schema == t.schema && index.table == t.name).count();
             (ratio < 0.5 && indexes > 0).then_some((t, s, updates, hot, ratio, indexes))
         })
         .map(|(t, s, updates, hot, ratio, indexes)| {
             let cold = updates - hot;
             let fillfactor = s.fillfactor.unwrap_or(100.0);
             let moved = s.new_page_updates.map(|n| (n / cold.max(1.0)).min(1.0));
-            let referencing: Vec<&ForeignKey> = foreign_keys
-                .iter()
-                .copied()
-                .filter(|fk| {
-                    fk.ref_schema.eq_ignore_ascii_case(&t.schema) && fk.ref_table.eq_ignore_ascii_case(&t.name)
-                })
-                .collect();
+            let referencing: Vec<&ForeignKey> =
+                foreign_keys.iter().copied().filter(|fk| fk.ref_schema == t.schema && fk.ref_table == t.name).collect();
             let children: Vec<String> = referencing
                 .iter()
                 .map(|fk| format!("{}.{}", fk.schema, fk.table))
@@ -256,4 +247,70 @@ fn words(cold: &ColdUpdates<'_>) -> Words {
     });
     words.verify = vec![t!("check.hot_updates.verify")];
     words
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog_scan::{project_index, project_table};
+    use culprit_model::catalog::TableStorage;
+    use culprit_protocol::text_query::Row;
+    use std::collections::BTreeMap;
+
+    fn orders() -> TableStat {
+        let properties =
+            BTreeMap::from([("schema_name".into(), "public".into()), ("table_name".into(), "orders".into())]);
+        let mut table = project_table(&properties, |counter| (counter == "n_tup_upd").then_some(200_000.0));
+        table.storage =
+            Some(TableStorage { hot_updates: Some(20_000.0), counter_hours: Some(24.0), ..TableStorage::default() });
+        table
+    }
+
+    fn index(schema: &str, table: &str) -> IndexStat {
+        let row = Row::from_fields([
+            ("schema_name".into(), Some(schema.into())),
+            ("table_name".into(), Some(table.into())),
+            ("index_name".into(), Some("by_id".into())),
+            ("key_columns".into(), Some("id".into())),
+            ("usable".into(), Some("t".into())),
+            ("indisready".into(), Some("t".into())),
+        ]);
+        project_index(&row)
+    }
+
+    #[test]
+    fn only_indexes_on_the_exact_catalog_table_establish_non_hot_cost() {
+        let tables = [orders()];
+        let mut catalog = vec![index("public", "Orders"), index("Public", "orders")];
+        assert!(cold_updates_from(&tables, &catalog, &[]).is_empty());
+        catalog.push(index("public", "orders"));
+        let cases = cold_updates_from(&tables, &catalog, &[]);
+        assert_eq!(cases.len(), 1);
+        assert_eq!(cases[0].indexes, 1);
+    }
+
+    #[test]
+    fn only_foreign_keys_to_the_exact_parent_raise_non_hot_severity() {
+        let tables = [orders()];
+        let catalog = [index("public", "orders")];
+        let reference = |schema: &str, table: &str| ForeignKey {
+            schema: "public".into(),
+            table: "items".into(),
+            name: "order_fk".into(),
+            columns: vec!["order_id".into()],
+            ref_schema: schema.into(),
+            ref_table: table.into(),
+            ref_columns: vec!["id".into()],
+            delete_rule: None,
+        };
+        let other_table = reference("public", "Orders");
+        let other_schema = reference("Public", "orders");
+        let unrelated = cold_updates_from(&tables, &catalog, &[&other_table, &other_schema]);
+        assert_eq!(unrelated[0].referencing, 0);
+        assert_eq!(unrelated[0].severity, Severity::Low);
+        let parent = reference("public", "orders");
+        let related = cold_updates_from(&tables, &catalog, &[&other_table, &parent, &other_schema]);
+        assert_eq!(related[0].referencing, 1);
+        assert_eq!(related[0].severity, Severity::Medium);
+    }
 }

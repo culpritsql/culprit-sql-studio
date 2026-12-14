@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
+import type { Finding } from "../gen/Finding";
 import type { Report } from "../gen/Report";
 import type { Snapshot } from "../gen/Snapshot";
 import type { TableDdl } from "../gen/TableDdl";
 import type { TableStat } from "../gen/TableStat";
-import { nextColumnSort, relations, tableDdl, tableKey, tableLabel } from "./schema-model";
+import { nextColumnSort, referenceOf, relations, tableDdl, tableFindings, tableKey, tableLabel } from "./schema-model";
 import nativeSnapshot from "../../../fixtures/yugabyte-demo.json";
 import { t } from "./i18n";
+import { tableSignalWarning } from "./health";
 import { fromRust, partial } from "../test/fixtures";
 
 const check = (condition: boolean, message: string) => { if (!condition) throw new Error(message); };
@@ -67,4 +69,70 @@ test("Schema preserves foreign-key verdicts and sort transitions", () => {
   const descending = nextColumnSort(ascending, "id");
   check(ascending?.direction === "asc" && descending?.direction === "desc" && nextColumnSort(descending, "id") === null, "Sorting cycles through ascending, descending, then unsorted");
   check(nextColumnSort(descending, "other")?.direction === "asc", "A new column starts ascending");
+});
+
+test("DDL uses the exact catalog table even when a case sibling appears first", () => {
+  const selected = { schema: "sales", name: "orders", definition: "CREATE TABLE orders (id int)" };
+  const sibling = { schema: "sales", table: "Orders", original: true, items: [{ sql: 'CREATE TABLE "Orders" (other int);' }] };
+  const otherSchema = { ...sibling, schema: "Sales", table: "orders" };
+  const exact = { ...sibling, table: "orders", items: [{ sql: "CREATE TABLE orders (id integer);" }] };
+  const ddl = (...entries: TableDdl[]) => tableDdl(partial<Report>({ summary: { table_ddls: entries } }), selected);
+  expect(ddl(sibling, otherSchema, exact)).toBe(exact.items[0]!.sql);
+  expect(ddl(exact, otherSchema, sibling)).toBe(exact.items[0]!.sql);
+  expect(ddl(otherSchema, sibling)).toBe(selected.definition + ";");
+});
+
+test("foreign keys and their column links stay on the exact catalog endpoint", () => {
+  const selected = partial<TableStat>({ schema: "sales", name: "orders" });
+  const key = { schema: "sales", table: "orders", name: "buyer_fk", columns: ["Buyer"], ref_schema: "crm", ref_table: "customers", ref_columns: ["id"] };
+  const incoming = { schema: "sales", table: "items", name: "order_fk", columns: ["order_id"], ref_schema: "sales", ref_table: "orders", ref_columns: ["id"] };
+  const report = partial<Report>({
+    snapshot: {
+      foreign_keys: [
+        { ...key, schema: "Sales" }, { ...key, table: "Orders" }, key,
+        { ...incoming, ref_schema: "Sales" }, { ...incoming, ref_table: "Orders" }, incoming,
+      ],
+    },
+    summary: { foreign_key_indexes: [{ schema: key.schema, table: key.table, name: key.name, indexed: false }] },
+  });
+  const links = relations(report, selected);
+  expect(links.outgoing).toEqual([{ fk: key, indexed: false }]);
+  expect(links.incoming).toEqual([incoming]);
+  expect(referenceOf(links.outgoing, "Buyer")).toBe(key);
+  expect(referenceOf(links.outgoing, "buyer")).toBeNull();
+});
+
+test("schema findings and warnings require one exact catalog owner independently of display text", () => {
+  const selected = partial<TableStat>({ schema: "sales.eu", name: "orders" });
+  const owner = { schema: selected.schema, table: selected.name };
+  const sibling = { schema: "sales", table: "eu.orders" };
+  const facts = partial<NonNullable<Finding["facts"]>>({});
+  const finding = partial<Finding>({
+    subject: { kind: "index", name: "sales.eu.orders.by_id" },
+    actionability: "needs-attention",
+    severity: "high",
+    facts,
+  });
+  const report = partial<Report>({ findings: [finding] });
+  const expectLinked = (linked: boolean) => {
+    expect(tableFindings(report, selected)).toEqual(linked ? [finding] : []);
+    expect(tableSignalWarning(report, selected, () => true)).toBe(linked);
+  };
+  expectLinked(false);
+  facts.catalog_refs = [{ kind: "table", ...sibling }];
+  expectLinked(false);
+  facts.catalog_refs = [{ kind: "table", ...owner, table: "Orders" }];
+  expectLinked(false);
+  facts.catalog_refs = [{ kind: "index", ...owner, index: "by_id" }, { kind: "table", ...sibling }];
+  expectLinked(false);
+  facts.catalog_refs.reverse();
+  expectLinked(false);
+  finding.subject.name = "renamed display";
+  facts.catalog_refs = [{ kind: "index", ...owner, index: "by_id" }, { kind: "column", ...owner, column: "id" }];
+  expectLinked(true);
+  finding.subject.kind = "table";
+  expectLinked(true);
+  finding.subject.kind = "query";
+  expectLinked(false);
+  expect(report.findings).toEqual([finding]);
 });
