@@ -2,16 +2,18 @@
 //! engine-supplied optimizer candidates, prunes dropped/stopped items, ranks candidates, assembles
 //! cleanups, table advice, and advisor notes.
 
+use crate::heavy_query::RewriteCatalog;
 use crate::indexes::{
     catalog::{CatalogReview, IndexFinding},
     filter_groups::ScanGroup,
     foreign_keys::FK_OWN_FINDING_ROWS,
 };
-use crate::refine::{RefinableFinding, RefineTable};
+use crate::refine::{RefinableFinding, RefinePlan, RefineTable};
 use crate::table_catalog::TableCatalogIndex;
 use crate::workload_evidence::RecordedStatements;
 use culprit_model::finding::{FindingRole, SubjectKind};
 use culprit_model::{Capability, ServerInfo, SourceOutcome};
+use culprit_plans::insights::PlanInput;
 
 use culprit_check_kit::counter_period::CounterWindow;
 use culprit_check_kit::index_findings::lower_set;
@@ -66,6 +68,18 @@ pub fn engine_built_finding_links(
     }
 }
 
+/// Admit a statement once for both automatic indexes and alternative rewrites.
+/// The pasted plan's owner determines whether its source was a monitoring query.
+pub fn application_plans<'a, P: RefinePlan, C, V, W>(
+    queries: &'a [QueryStat<P, C, V, W>],
+    plans: culprit_model::CheckPlans<'_>,
+) -> impl Iterator<Item = (&'a QueryStat<P, C, V, W>, PlanInput<'a>)> {
+    queries.iter().filter_map(move |query| {
+        let plan = query.plan.as_ref()?.admitted_input(Some(plans))?;
+        (!plan.policy().is_monitoring_text(&query.text)).then_some((query, plan))
+    })
+}
+
 /// Resolve and group engine-built index hints across application statements against catalog table names.
 pub fn group_engine_built<'a, P, C, V, W>(
     server: &ServerInfo,
@@ -113,10 +127,9 @@ pub fn catalog_incomplete(connection: String, engine: EngineId, taken_at: String
 }
 
 /// Original measurements used to build the advisor's candidate list.
-pub struct CandidateSources<'a, P, C, V, W, Covered> {
+pub struct CandidateSources<'a, Covered> {
     pub optimizer: Vec<IndexCandidate>,
     pub scans: Vec<ScanGroup<'a>>,
-    pub engine_built: Vec<EngineBuiltGroup<'a, P, C, V, W>>,
     pub constraints: &'a [ConstraintIssue],
     pub catalog_for_key: Covered,
     pub plans: culprit_model::CheckPlans<'a>,
@@ -140,24 +153,44 @@ pub struct Advisor<'a, F, P, C, V, W, T: RefineTable> {
     pub workload: Option<&'a Workload<P, C, V, W>>,
     pub sources: &'a [SourceOutcome],
     pub reading: CounterWindow,
-    pub rewrite_query_ids: Vec<&'a str>,
 }
 
 impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V, W, T> {
     pub fn compose(
         self,
-        sources: CandidateSources<'a, P, C, V, W, impl Fn(&ForeignKey) -> bool>,
+        sources: CandidateSources<'a, impl Fn(&ForeignKey) -> bool>,
         links: &impl FindingLinks,
     ) -> IndexAdvice
     where
-        P: crate::refine::RefinePlan,
+        P: RefinePlan,
     {
         let statements = RecordedStatements::new(self.workload, self.sources);
         let observed = &self.tables;
         let profile = self.catalog.profile;
         let mut candidates = sources.optimizer;
         self.merge_plan_scans(&mut candidates, sources.scans, links);
-        self.merge_engine_built(&mut candidates, sources.engine_built);
+        let hints = application_plans(statements.queries(), sources.plans).collect::<Vec<_>>();
+        let built = group_engine_built(
+            self.server.wire(),
+            profile.grammar(),
+            observed.rows(),
+            hints.iter().map(|(query, plan)| (*query, plan.wire())),
+        );
+        self.merge_engine_built(&mut candidates, built);
+        let rewrites = hints
+            .into_iter()
+            .filter(|(query, _)| !statements.is_history(query))
+            .filter_map(|(query, plan)| {
+                let catalog = RewriteCatalog {
+                    plan: plan.policy().plan,
+                    database: &self.server.wire().database,
+                    indexes: self.catalog.rows.iter().copied(),
+                    // The advisor is available only after catalog admission.
+                    qualified: true,
+                };
+                catalog.statement_rewrite(query, plan).map(|_| query.id.as_str())
+            })
+            .collect::<Vec<_>>();
         let small_foreign_keys = self.merge_foreign_keys(
             &mut candidates,
             &statements,
@@ -194,11 +227,11 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             candidates,
             cleanups,
             tables,
-            notes: self.notes(skipped, small_foreign_keys),
+            notes: self.notes(skipped, small_foreign_keys, &rewrites),
         }
     }
 
-    fn notes(&self, skipped: usize, small_foreign_keys: usize) -> Vec<String> {
+    fn notes(&self, skipped: usize, small_foreign_keys: usize, rewrites: &[&str]) -> Vec<String> {
         let catalog = self.catalog;
         let profile = catalog.profile;
         let mut notes: Vec<String> = profile
@@ -207,8 +240,8 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             .and_then(|policy| profile.index_advice_sources(policy, self.workload.is_some()))
             .into_iter()
             .collect();
-        if !self.rewrite_query_ids.is_empty() {
-            notes.push(t!("view.advisor.note.rewrites", queries = self.rewrite_query_ids.join(", ")));
+        if !rewrites.is_empty() {
+            notes.push(t!("view.advisor.note.rewrites", queries = rewrites.join(", ")));
         }
         if !self.server.wire().has(Capability::IndexUsage) {
             notes.push(t!("view.advisor.note.no_index_usage"));

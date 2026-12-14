@@ -163,6 +163,14 @@ where
         (sides.len() >= 2).then_some(sides)
     }
 
+    pub fn statement_rewrite<P, C, V, W>(
+        &self,
+        query: &QueryStat<P, C, V, W>,
+        plan: PlanInput<'_>,
+    ) -> Option<PlanInsight> {
+        self.late_filter_rewrite(query, plan, StatementKind::for_plan(&query.text, plan))
+    }
+
     /// One rewrite observation shared by Findings, Plans and the advisor, independent of today's table size.
     pub fn late_filter_rewrite<P, C, V, W>(
         &self,
