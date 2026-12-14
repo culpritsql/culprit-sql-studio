@@ -33,7 +33,8 @@ fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>>
 #[cfg(test)]
 mod tests {
     use super::LogReuseBlockedCheck;
-    use crate::{SnapshotDraft as Snapshot, operations::SpaceUsage};
+    use crate::SnapshotDraft as Snapshot;
+    use culprit_model::resources::SpaceUsage;
     use culprit_model::{FileKind, Severity, resources::FileScope};
 
     fn log_snapshot(used: f64, total: f64, growth_enabled: bool, reuse_wait: Option<&str>) -> Snapshot {

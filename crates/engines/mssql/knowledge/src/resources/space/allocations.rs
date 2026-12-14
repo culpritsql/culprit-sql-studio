@@ -1,58 +1,103 @@
 //! Match projected space entries against their original exact SQL Server allocation observations.
 use std::collections::BTreeMap;
 
-use culprit_model::{FileKind, Result, locate_error, resources::FileScope, t};
+use culprit_model::{Result, locate_error, resources::SpaceUsage, t};
 use culprit_protocol::CollectionStop;
 
-use super::OperationalSpace;
+use super::{
+    OperationalSpace, chart_bytes,
+    read::{StorageEvidence, StorageRead, StorageRow},
+};
+use crate::pressure_checks::allocation::{AllocationBytes, AllocationMeasurement, AllocationReading};
 
-/// Borrowed fields of a projected space entry used to verify its native allocation origin.
-pub struct ProjectedSpace<'a> {
-    pub origin: Option<(&'a str, &'a str)>,
-    pub kind: FileKind,
-    pub scope: FileScope,
-    pub total_bytes: f64,
-    pub used_bytes: f64,
-    pub limit_bytes: Option<f64>,
-    pub growth_enabled: Option<bool>,
-    pub reuse_wait: Option<&'a str>,
-}
-
-/// The active chart is a projection; an attached origin must still identify its original exact allocation.
+/// An unlinked chart remains a chart. An attached origin requires the original quantities.
 pub struct AllocationEvidence<'a> {
-    spaces: BTreeMap<(&'a str, &'a str), &'a OperationalSpace>,
+    chart: &'a SpaceUsage,
+    exact: Option<AllocationBytes<&'a str>>,
 }
 
 impl<'a> AllocationEvidence<'a> {
-    pub fn from_spaces(
-        spaces: BTreeMap<(&'a str, &'a str), &'a OperationalSpace>,
-        projected: impl IntoIterator<Item = ProjectedSpace<'a>>,
-    ) -> Result<Self> {
-        let evidence = Self { spaces };
-        for space in projected {
-            if let Some((source, key)) = space.origin
-                && evidence.lookup(source, key).is_none_or(|native| !matches_projection(native, &space))
-            {
+    pub fn from_read<Row: StorageEvidence>(
+        read: Option<&'a StorageRead<Row>>,
+        projected: impl IntoIterator<Item = &'a SpaceUsage>,
+    ) -> Result<Vec<Self>> {
+        let mut spaces = BTreeMap::new();
+        if let Some(read) = read {
+            if !read.is_valid() {
                 return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
+            for point in read.observations.iter().filter_map(StorageEvidence::storage_row) {
+                if let StorageRow::OperationalSpace(space) = point.row {
+                    spaces.insert((point.source, point.key), space);
+                }
+            }
         }
-        Ok(evidence)
+        projected
+            .into_iter()
+            .map(|chart| {
+                let exact = chart
+                    .origin
+                    .as_ref()
+                    .map(|origin| {
+                        spaces
+                            .get(&(origin.source.as_str(), origin.key.as_str()))
+                            .and_then(|native| original_bytes(native, chart))
+                            .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))
+                    })
+                    .transpose()?;
+                Ok(Self { chart, exact })
+            })
+            .collect()
     }
 
-    pub fn lookup(&self, source: &str, key: &str) -> Option<&'a OperationalSpace> {
-        self.spaces.get(&(source, key)).copied()
+    pub fn reading(self) -> AllocationReading {
+        let space = self.chart;
+        let reading = match self.exact {
+            Some(original) => AllocationMeasurement::Exact(AllocationBytes {
+                total_bytes: original.total_bytes.to_owned(),
+                used_bytes: original.used_bytes.to_owned(),
+                limit_bytes: original.limit_bytes.map(str::to_owned),
+                growth_enabled: original.growth_enabled,
+            }),
+            None => AllocationMeasurement::Chart(AllocationBytes {
+                total_bytes: space.total_bytes,
+                used_bytes: space.used_bytes,
+                limit_bytes: space.limit_bytes,
+                growth_enabled: space.growth_enabled,
+            }),
+        };
+        AllocationReading {
+            origin: space.origin.clone(),
+            name: space.name.clone(),
+            subject_key: culprit_model::shareable_stamped_name(&space.name, space.name_token.as_ref()),
+            kind: space.kind,
+            scope: space.scope,
+            parts: space.parts.iter().map(|part| (part.name.clone(), part.bytes)).collect(),
+            reading,
+            reuse_wait: space.reuse_wait.clone(),
+        }
     }
 }
 
-fn matches_projection(native: &OperationalSpace, projected: &ProjectedSpace<'_>) -> bool {
-    let bytes = |value: &Option<String>| value.as_deref().and_then(|value| value.parse::<u64>().ok()).map(|v| v as f64);
-    native.kind == projected.kind
-        && native.scope == projected.scope
-        && bytes(&native.total_bytes) == Some(projected.total_bytes)
-        && bytes(&native.used_bytes) == Some(projected.used_bytes)
-        && bytes(&native.limit_bytes) == projected.limit_bytes
-        && native.growth_enabled == projected.growth_enabled
-        && native.reuse_wait.as_deref() == projected.reuse_wait
+fn original_bytes<'a>(native: &'a OperationalSpace, chart: &SpaceUsage) -> Option<AllocationBytes<&'a str>> {
+    // Names may be localized or redacted. Only the original measurement order and values are authoritative.
+    if native.kind != chart.kind
+        || native.scope != chart.scope
+        || chart_bytes(native.total_bytes.as_deref()) != Some(chart.total_bytes)
+        || chart_bytes(native.used_bytes.as_deref()) != Some(chart.used_bytes)
+        || chart_bytes(native.limit_bytes.as_deref()) != chart.limit_bytes
+        || native.growth_enabled != chart.growth_enabled
+        || native.reuse_wait != chart.reuse_wait
+        || !native.measured_parts().map(|(_, bytes)| bytes).eq(chart.parts.iter().map(|part| part.bytes))
+    {
+        return None;
+    }
+    Some(AllocationBytes {
+        total_bytes: native.total_bytes.as_deref()?,
+        used_bytes: native.used_bytes.as_deref()?,
+        limit_bytes: native.limit_bytes.as_deref(),
+        growth_enabled: native.growth_enabled,
+    })
 }
 
 /// Shared tempdb log points stay independent of data-file allocations, application SQL and transaction owners.

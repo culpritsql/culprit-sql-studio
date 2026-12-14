@@ -1,15 +1,10 @@
 //! Bind captured SQL Server storage rows to the native observation union.
-use crate::{
-    Observation, ObservationBody,
-    facts::MssqlFact,
-    operations::{SpacePart, SpaceUsage},
-    telemetry::StorageRead,
-};
+use crate::{Observation, ObservationBody, facts::MssqlFact, telemetry::StorageRead};
 use culprit_model::{Coverage, MeasurementScope, StateSourceCoverage};
 use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_mssql::{
     operations::storage::{FILE_CAPACITY, OperationalRows, OperationalScan},
-    resources::space::{ProjectedSpace, SpaceReading},
+    resources::space::SpaceReading,
 };
 
 pub fn bind_operational_rows(source: &str, rows: OperationalRows) -> Result<Vec<Observation>> {
@@ -39,38 +34,11 @@ pub fn bind_operational_rows(source: &str, rows: OperationalRows) -> Result<Vec<
     })
 }
 
-fn space(projected: ProjectedSpace, source: &str) -> SpaceUsage {
-    SpaceUsage {
-        origin: Some(culprit_model::resources::StoragePointRef { source: source.into(), key: projected.key }),
-        name: projected.name,
-        name_token: None,
-        kind: projected.kind,
-        scope: projected.scope,
-        total_bytes: projected.total_bytes,
-        used_bytes: projected.used_bytes,
-        parts: projected
-            .parts
-            .into_iter()
-            .map(|part| SpacePart { name: part.name, name_token: None, bytes: part.bytes })
-            .collect(),
-        growth_enabled: projected.growth_enabled,
-        limit_bytes: projected.limit_bytes,
-        reuse_wait: projected.reuse_wait,
-    }
-}
-
-pub(crate) fn projected_spaces(read: &StorageRead) -> Vec<SpaceUsage> {
-    read.projected_spaces().map(|(projected, source)| space(projected, source)).collect()
-}
-
 fn append_observations(observations: &mut Vec<Observation>, database: &str, facts: OperationalRows, source: &str) {
     match facts {
         OperationalRows::Spaces(facts) | OperationalRows::Files { spaces: facts, .. } => {
             observations.extend(
-                facts
-                    .into_iter()
-                    .filter_map(|fact| fact.project(database))
-                    .map(|projected| Observation::from_space(space(projected, source))),
+                facts.into_iter().filter_map(|fact| fact.project(source, database)).map(Observation::from_space),
             );
         }
         OperationalRows::Sequences(sequences) => {
