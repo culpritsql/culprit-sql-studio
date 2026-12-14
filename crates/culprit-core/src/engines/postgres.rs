@@ -4,7 +4,6 @@ use super::{NativeEngineSpec, OperationalDashboard, key};
 use crate::retained_synthesis::collected_evidence::catalogs;
 
 use culprit_postgres_portable as portable;
-pub(super) use portable::PRIMARY_PRODUCT;
 
 pub(super) struct Postgres;
 
@@ -232,17 +231,6 @@ impl NativeEngineSpec for Postgres {
 
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         &culprit_postgres_knowledge::wait_policy::WAITS
-    }
-
-    fn normalize_native_settings_version(
-        &self,
-        format: crate::telemetry::NativeSettingsFormat,
-        raw_version: &str,
-    ) -> Option<String> {
-        if format != crate::telemetry::NativeSettingsFormat::PostgresSettings {
-            return None;
-        }
-        culprit_postgres_knowledge::settings::normalize_version(raw_version)
     }
 
     fn connection_outcome_profile(

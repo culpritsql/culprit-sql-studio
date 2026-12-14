@@ -1,6 +1,6 @@
 //! A standalone settings report can only use the native acquisition carried by its own original.
 //! Preserve the received row order and values. The native owner decides their applicability.
-use super::projection::SettingSource;
+use super::projection::{SettingSource, SettingUse, project};
 use crate::{
     analytical::evidence::EvidenceDomain,
     original_projection::{
@@ -14,7 +14,8 @@ use crate::{
 };
 use culprit_model::{Result, locate_error, time::canonical_time};
 use culprit_protocol::{
-    DatasetFields, NativeReadContext, RetainedRecord, TelemetryStream, settings::SettingObservation,
+    DatasetFields, NativeReadContext, RetainedRecord, TelemetryStream,
+    settings::{RecordedConfiguration, RecordedConfigurationCoverage, SettingObservation},
 };
 use std::collections::BTreeSet;
 
@@ -75,6 +76,24 @@ where
             rows,
             complete: complete_catalog(original),
         })
+    }
+
+    /// Settings decoded individually keep all usable values. Missing or
+    /// inapplicable observations prevent a complete configuration verdict.
+    pub fn project_rows(&self) -> RecordedConfiguration {
+        let source = self.original.source();
+        let owner = source.target().engine();
+        let mut settings = Vec::with_capacity(self.rows.len());
+        let mut complete = self.complete && !self.rows.is_empty();
+        for row in self.rows() {
+            match project(source, row, &owner, SettingUse::Advice) {
+                Ok(Some(setting)) => settings.push(setting),
+                Ok(None) | Err(_) => complete = false,
+            }
+        }
+        let coverage =
+            if complete { RecordedConfigurationCoverage::Complete } else { RecordedConfigurationCoverage::Partial };
+        RecordedConfiguration { settings, coverage }
     }
 
     pub fn original(&self) -> &'a OriginalProjection<'a, Row> {

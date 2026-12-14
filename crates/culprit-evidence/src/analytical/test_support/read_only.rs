@@ -1,7 +1,7 @@
 //! Manufactured immutable warehouse originals for read-only conformance; no collector or native work.
 use super::{
     Blobs, JsonProjection,
-    retained::{FixtureBinding, Recovery, Row, Source},
+    retained::{FixtureBinding, OriginalRefusal, Recovery, Row, Source},
 };
 use crate::analytical::ProjectionCatalog;
 use crate::analytical::RowProjection;
@@ -56,8 +56,19 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
         at: &str,
         families: &[EvidenceFamily],
     ) -> EvidenceCapture<F::Domain> {
+        Self::capture_selected_for_refusal(source, rows, sequence, at, families, OriginalRefusal::ForeignOwner).await
+    }
+
+    pub async fn capture_selected_for_refusal(
+        source: Source<F>,
+        rows: Vec<Row<F>>,
+        sequence: u64,
+        at: &str,
+        families: &[EvidenceFamily],
+        expected: OriginalRefusal,
+    ) -> EvidenceCapture<F::Domain> {
         let until = Self::fixture_until(at);
-        let fixture = Self::capture_for_foreign_owner_refusal_at(source, rows, sequence, at, &until).await;
+        let fixture = Self::capture_after(None, source, rows, sequence, at, &until, Some(expected)).await;
         let recovery =
             TypedRecoveryReader::<F::Domain>::open(fixture.transport(), fixture.contract.clone()).await.unwrap();
         let range = reopen(&recovery, &fixture.manifest.range_id).await.unwrap();
@@ -66,8 +77,8 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
             .read_capture(&range, families, EvidenceReadBudget::default(), Some(&recovery))
             .await
             .err()
-            .expect("a current reader must reject an original from a foreign owner");
-        EvidenceCapture::rejected_original(&range, families, &refusal, |object| {
+            .expect("a current reader must reject the historical original");
+        EvidenceCapture::rejected_original(&range, families, &refusal, expected, |object| {
             fixture.objects.objects.lock().unwrap()[object].clone()
         })
     }
@@ -125,8 +136,7 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
         collected_from: &str,
         collected_until: &str,
     ) -> Self {
-        Self::capture_after(None, source, records, sequence, collected_from, collected_until, Recovery::<F>::capture)
-            .await
+        Self::capture_after(None, source, records, sequence, collected_from, collected_until, None).await
     }
 
     /// Seal an original rejected by admitted export so the reader can check its owner.
@@ -144,7 +154,7 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
             sequence,
             collected_from,
             collected_until,
-            Recovery::<F>::capture_for_foreign_owner_refusal,
+            Some(OriginalRefusal::ForeignOwner),
         )
         .await
     }
@@ -157,16 +167,7 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
         collected_from: &str,
         collected_until: &str,
     ) -> Self {
-        Self::capture_after(
-            Some(self),
-            source,
-            records,
-            sequence,
-            collected_from,
-            collected_until,
-            Recovery::<F>::capture,
-        )
-        .await
+        Self::capture_after(Some(self), source, records, sequence, collected_from, collected_until, None).await
     }
 
     async fn capture_after(
@@ -176,10 +177,16 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
         sequence: u64,
         collected_from: &str,
         collected_until: &str,
-        seal: impl FnOnce(&str, &str, Source<F>, Vec<Row<F>>, u64) -> Recovery<F>,
+        refusal: Option<OriginalRefusal>,
     ) -> Self {
         let catalog = Arc::new(PhysicalCatalog::<JsonProjection>::new().unwrap());
-        let native = seal("boundary:warehouse", catalog.digest(), source, records, sequence);
+        let destination = "boundary:warehouse";
+        let native = match refusal {
+            Some(expected) => {
+                Recovery::<F>::capture_for_refusal(expected, destination, catalog.digest(), source, records, sequence)
+            }
+            None => Recovery::<F>::capture(destination, catalog.digest(), source, records, sequence),
+        };
         let mut manifest = native.manifest;
         manifest.collected_from = collected_from.into();
         manifest.collected_until = collected_until.into();
@@ -238,7 +245,7 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
             let projected = native
                 .iter()
                 .enumerate()
-                .map(|(i, row)| schema.project(&envelope.fixture_input(i + 1, row).unwrap()).unwrap())
+                .map(|(i, row)| schema.project(&envelope.fixture_input(i + 1, row, refusal).unwrap()).unwrap())
                 .collect::<Vec<_>>();
             let digests = projected
                 .iter()

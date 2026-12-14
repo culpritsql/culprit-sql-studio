@@ -55,12 +55,25 @@ impl AsyncRead for Input {
 // Match the immutable object reader's digest-shaped namespace; every fixture proof uses this one identity.
 const RECOVERY_NAMESPACE_ID: &str = "115b0ffaac2f6cedf03639eddc53fcd7bca966e4bfb23da4b4005722e83353e1";
 
-pub(crate) fn assert_owner_refusal(refusal: &culprit_model::Error) {
-    assert_eq!(
-        refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
-        Some("telemetry.export.owner_matches_capture"),
-        "an unrelated refusal cannot be used to manufacture a historical original",
-    );
+/// Historical rejection fixtures must name the exact rule that refused the original.
+#[derive(Clone, Copy, Debug)]
+pub enum OriginalRefusal {
+    ForeignOwner,
+    UnscopedSample,
+}
+
+impl OriginalRefusal {
+    pub fn check(self, refusal: &culprit_model::Error) {
+        let locator = match self {
+            Self::ForeignOwner => "telemetry.export.owner_matches_capture",
+            Self::UnscopedSample => "telemetry.export.unscoped_operational_row_matches",
+        };
+        assert_eq!(
+            refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
+            Some(locator),
+            "an unrelated refusal cannot be used to manufacture a historical original",
+        );
+    }
 }
 
 pub trait FixtureBinding: Send + Sync + 'static {
@@ -71,6 +84,7 @@ pub trait FixtureBinding: Send + Sync + 'static {
         source: &Source<Self>,
         capture: &CaptureIdentity,
         record: Row<Self>,
+        expected: OriginalRefusal,
     ) -> Result<ExportedRecord<Row<Self>>>;
     fn references(source: &Source<Self>, records: &[Row<Self>]) -> ReferenceCoverage;
 }
@@ -135,7 +149,8 @@ impl<F: FixtureBinding> Recovery<F> {
     }
 
     /// Only a capture refused by the admitted writer may exercise the historical reader path.
-    pub fn capture_for_foreign_owner_refusal(
+    pub(super) fn capture_for_refusal(
+        expected: OriginalRefusal,
         destination: &str,
         schema: &str,
         source: Source<F>,
@@ -144,9 +159,12 @@ impl<F: FixtureBinding> Recovery<F> {
     ) -> Self {
         let refusal = Self::try_capture(destination, schema, source.clone(), records.clone(), sequence)
             .err()
-            .expect("foreign-owner fixture must fail admitted export");
-        assert_owner_refusal(&refusal);
-        Self::seal_capture(destination, schema, source, records, sequence, F::historical_record).unwrap()
+            .expect("the historical fixture must fail admitted export");
+        expected.check(&refusal);
+        Self::seal_capture(destination, schema, source, records, sequence, |source, capture, record| {
+            F::historical_record(source, capture, record, expected)
+        })
+        .unwrap()
     }
 
     fn seal_capture(

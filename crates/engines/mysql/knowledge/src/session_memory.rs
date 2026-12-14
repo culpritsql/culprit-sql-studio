@@ -1,6 +1,7 @@
 //! Tracked session allocations are neither execution grants nor process resident memory. A current event is
 //! independently observed session context; it does not identify the statement that made an allocation.
 use crate::reads::{Flavor, NativeEvidenceRow, row_enabled, row_integer, row_text};
+use crate::{capture_dataset::MysqlCaptureDataset, resource_discovery::InstanceRead};
 use culprit_check_kit::sections::memory_source_limitation;
 use culprit_model::coverage::consistent_source;
 use culprit_model::i18n::ReportText;
@@ -9,14 +10,14 @@ use culprit_model::ids::valid_evidence_key;
 use culprit_model::reports::memory_participants::{MemoryParticipantExplanation, MemoryParticipantsReport};
 use culprit_model::time::{ObservationBounds, canonical_time};
 use culprit_model::{
-    Counter, Error, ErrorCode, NativeActivityIdentity, NativeIdentity, Result, SharedResourceIdentity,
-    SharedResourceKind, SourceOutcome, format, key, locate_error, t,
+    Counter, Error, ErrorCode, NativeActivityIdentity, NativeIdentity, Result, SharedResourceIdentity, SourceOutcome,
+    format, key, locate_error, t,
 };
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, CollectionTarget, DatasetFields, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -302,6 +303,15 @@ pub struct SessionMemoryObservation {
 }
 
 impl SessionMemoryObservation {
+    /// An allocation and its optional current event have separate observation clocks.
+    /// A native UUID, when available, binds the thread to the instance that reported it.
+    pub(crate) fn belongs_to(&self, instance: &SharedResourceIdentity, bounds: &ObservationBounds) -> bool {
+        self.is_valid()
+            && matches_instance(&self.identity, instance)
+            && bounds.contains(&self.observed_at)
+            && self.current_context.as_ref().is_none_or(|context| bounds.contains(&context.observed_at))
+    }
+
     pub fn key(&self) -> Result<String> {
         self.identity.key()
     }
@@ -335,24 +345,49 @@ pub struct SessionMemorySnapshot {
     pub observations: Vec<SessionMemoryObservation>,
 }
 
+fn matches_instance(identity: &NativeIdentity, instance: &SharedResourceIdentity) -> bool {
+    identity.qualifiers.get("server_uuid").is_none_or(|uuid| uuid == &instance.native.id)
+}
+
+pub(crate) fn valid_instance(instance: &SharedResourceIdentity) -> bool {
+    crate::instance::is_instance(instance) && matches_instance(&instance.namespace, instance)
+}
+
 impl SessionMemorySnapshot {
+    /// Only a plain allocation snapshot can supply an unscoped allocation sample.
+    pub fn row_verdict<D: From<MysqlCaptureDataset> + PartialEq>(
+        target: &CollectionTarget,
+        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
+        row: Option<&SessionMemoryObservation>,
+    ) -> Option<bool> {
+        if snapshot.dataset != InstanceRead::SessionMemory.dataset() {
+            return None;
+        }
+        let (CollectionTarget::Shared(instance), [coverage], Some(row)) = (target, snapshot.sources.as_slice(), row)
+        else {
+            return Some(false);
+        };
+        Some(
+            valid_instance(instance)
+                && coverage.source == row.source
+                && coverage.admits_row()
+                && snapshot.observation_bounds().is_some_and(|bounds| row.belongs_to(instance, &bounds)),
+        )
+    }
+
     pub fn is_valid(&self) -> bool {
         let Some(bounds) = ObservationBounds::new(&self.observed_from, &self.observed_until) else {
             return false;
         };
         let mut keys = BTreeSet::new();
         valid_evidence_key(&self.source)
-            && self.resource.is_valid()
-            && self.resource.engine == crate::ID
-            && self.resource.kind == SharedResourceKind::Instance
+            && valid_instance(&self.resource)
             && self.observed_from.len() <= 64
             && self.observed_until.len() <= 64
             && self.observations.len() <= MAX_SESSION_MEMORY_OBSERVATIONS
             && self.observations.iter().all(|row| {
-                row.is_valid()
-                    && row.source == self.source
-                    && bounds.contains(&row.observed_at)
-                    && row.current_context.as_ref().is_none_or(|context| bounds.contains(&context.observed_at))
+                row.source == self.source
+                    && row.belongs_to(&self.resource, &bounds)
                     && row.key().is_ok_and(|key| keys.insert(key))
             })
     }

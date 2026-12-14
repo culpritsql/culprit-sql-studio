@@ -3055,6 +3055,21 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, r"Snapshot.*outside the profile type allow-list"):
                     self.measured("Profile", "engine-named spec result variant")
 
+    def test_signal_rules_are_portable_values_and_cannot_reach_a_snapshot(self):
+        core = "crates/culprit-model/src/"
+        self.write(core + "lib.rs", "pub mod profile; pub mod resources; pub struct Snapshot;")
+        self.write(core + "profile.rs", """
+            pub struct Profile { pub readings: NativeReadingPresentation }
+            pub struct NativeReadingPresentation { pub signal_rules: &'static [crate::resources::SignalRule] }
+        """)
+        rules = self.write(core + "resources.rs", """
+            pub struct SignalRule { pub key: &'static str, pub watch_nonzero_now: bool }
+        """)
+        self.assertEqual(self.measured("Profile", "engine-named spec result variant"), [])
+        rules.write_text("pub struct SignalRule { pub input: crate::Snapshot }")
+        with self.assertRaisesRegex(RuntimeError, r"profile type graph reaches crate::Snapshot"):
+            self.measured("Profile", "engine-named spec result variant")
+
     def test_profile_walks_fields_callback_types_aliases_and_accessor_results(self):
         core = "crates/culprit-model/src/"
         self.write(core + "lib.rs", """

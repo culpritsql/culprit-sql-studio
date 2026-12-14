@@ -1,19 +1,18 @@
 //! One native settings original feeds the installed pure pipeline without current catalog claims.
-use super::{
-    AnalysisOrigin, Result, RetainedAccess, Roster, SourceState, finish_retained_report, invalid, settings_snapshot_in,
-};
+use super::{AnalysisOrigin, Result, RetainedAccess, Roster, finish_retained_report, invalid, settings_snapshot_in};
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{Report, telemetry::*};
+use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::{analysis::report_limitations, settings::recorded::RecordedSettings};
 use culprit_model::{
-    catalog::Setting,
     derived_diagnosis::{CollectedAnalysisLimitation, DerivedContextIssue},
     locate_error,
 };
 use culprit_postgres_knowledge::settings::cohort::{
-    PostgresSettingsAcquisition, PostgresSettingsContext, PostgresSettingsRead, RecordedConfigurationCoverage,
+    PostgresSettingsAcquisition, PostgresSettingsContext, PostgresSettingsRead,
 };
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
+use culprit_protocol::settings::{RecordedConfiguration, RecordedConfigurationCoverage};
 
 pub struct RetainedSettingsAnalysis {
     pub report: Report,
@@ -46,10 +45,8 @@ pub(in crate::retained_synthesis) struct SettingsProjection<'a> {
     original: &'a NativeProjection<'a>,
     metadata: &'a NativeSettingsContext,
     observed_until: &'a str,
-    settings: Vec<Setting>,
+    recorded: RecordedConfiguration,
     native: Option<Observation>,
-    complete: bool,
-    recovery_limited: bool,
 }
 
 impl<'a> SettingsProjection<'a> {
@@ -57,16 +54,7 @@ impl<'a> SettingsProjection<'a> {
         let original = captured.original();
         let source = original.source();
         let metadata = source.observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
-        let mut projection = Self {
-            original,
-            metadata,
-            observed_until: captured.observed_until(),
-            settings: Vec::new(),
-            native: None,
-            complete: false,
-            recovery_limited: false,
-        };
-        match metadata.format {
+        let (recorded, native) = match metadata.format {
             NativeSettingsFormat::PostgresSettings => {
                 let read = PostgresSettingsRead {
                     settings_context: PostgresSettingsContext::new(metadata.version.clone()),
@@ -79,27 +67,19 @@ impl<'a> SettingsProjection<'a> {
                 if !read.is_valid() {
                     return Err(locate_error!(invalid()));
                 }
-                let recorded = read.recorded_configuration(source.target.database());
-                projection.settings = recorded.settings;
-                projection.complete = recorded.coverage == RecordedConfigurationCoverage::Complete;
-                projection.recovery_limited = recorded.coverage == RecordedConfigurationCoverage::RecoveryLimited;
-                projection.native = Some(read.into());
+                (read.recorded_configuration(source.target.database()), Some(read.into()))
             }
             NativeSettingsFormat::MysqlGlobalVariables
             | NativeSettingsFormat::MariaDbGlobalVariables
             | NativeSettingsFormat::MssqlSettings
-            | NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
-                projection.settings = captured.rows().filter_map(|row| metadata.project(row)).collect();
-                projection.complete = captured.is_complete()
-                    && !projection.settings.is_empty()
-                    && projection.settings.len() == captured.rows().len();
-            }
-        }
-        Ok(projection)
+            | NativeSettingsFormat::AzureSqlManagedInstanceSettings => (captured.project_rows(), None),
+        };
+        Ok(Self { original, metadata, observed_until: captured.observed_until(), recorded, native })
     }
 
     pub(in crate::retained_synthesis) fn role_limitation(&self) -> Option<DerivedContextIssue> {
-        self.recovery_limited.then_some(DerivedContextIssue::MaintenanceInactiveInRecovery)
+        (self.recorded.coverage == RecordedConfigurationCoverage::RecoveryLimited)
+            .then_some(DerivedContextIssue::MaintenanceInactiveInRecovery)
     }
     pub(in crate::retained_synthesis) fn original(&self) -> &'a NativeProjection<'a> {
         self.original
@@ -109,35 +89,26 @@ impl<'a> SettingsProjection<'a> {
         pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
         engine: RetainedAccess<'_>,
     ) -> Result<RetainedSettingsAnalysis> {
-        let mut limitations = report_limitations(&DerivedFindingScope::Settings, self.complete);
-        let mut snapshot =
-            settings_snapshot_in(self.original, self.settings, self.observed_until, pipeline, engine.roster())?;
+        let coverage = self.recorded.coverage;
+        let mut limitations =
+            report_limitations(&DerivedFindingScope::Settings, coverage == RecordedConfigurationCoverage::Complete);
+        let mut snapshot = settings_snapshot_in(
+            self.original,
+            self.recorded.settings,
+            self.observed_until,
+            pipeline,
+            engine.roster(),
+        )?;
         let owner = engine.owner();
         if !self.metadata.apply_server_metadata_in(&mut snapshot.server, owner) {
             return Err(locate_error!(invalid()));
         }
-        if self.metadata.format == NativeSettingsFormat::AzureSqlManagedInstanceSettings {
-            snapshot.server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlManagedInstance), owner)?;
+        if let Some(platform) = self.metadata.format.recorded_platform() {
+            snapshot.server.set_platform_in(Some(platform), owner)?;
         }
         snapshot.observations.extend(self.native);
         let empty = snapshot.settings.is_empty();
-        let outcome = snapshot
-            .sources
-            .iter_mut()
-            .find(|outcome| outcome.source == culprit_model::coverage::sources::SETTINGS)
-            .ok_or_else(|| locate_error!(invalid()))?;
-        outcome.state = if !self.complete {
-            SourceState::Partial
-        } else if empty {
-            SourceState::Empty
-        } else {
-            SourceState::Collected
-        };
-        outcome.reason = if self.recovery_limited {
-            Some(culprit_model::message!("engine.collected_analysis.recovery_settings").into())
-        } else {
-            (!self.complete).then(|| culprit_model::message!("engine.collected_analysis.partial_settings").into())
-        };
+        RetainedCoverage::record_settings(&mut snapshot.sources, coverage, empty)?;
         let report =
             finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
         Ok(RetainedSettingsAnalysis { report, limitations })

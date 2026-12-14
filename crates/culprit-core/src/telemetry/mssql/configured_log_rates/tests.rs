@@ -59,6 +59,28 @@ fn one_original_point_requires_its_exact_native_key_and_an_honest_body_count() {
 }
 
 #[test]
+fn configured_rate_admission_counts_only_the_singleton_source_inside_a_shared_capture() {
+    let capture = CaptureIdentity { observation_id: "limits".into(), revision: None };
+    let row = observation(point());
+    let record = TelemetryRecord::Operational(row.clone());
+    let export = |source| ExportedRecord::new(source, &capture, record.clone());
+    for sibling in [true, false] {
+        let mut source = source();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        snapshot.records = 2;
+        if sibling {
+            snapshot.sources.push(StateSourceCoverage::collected("other-native-source".into(), 1));
+        } else {
+            snapshot.sources[0].records = 2;
+        }
+        assert!(snapshot.is_valid());
+        assert_eq!(configured_log_rate_read(&source, [&row], false).is_ok(), sibling);
+        assert_eq!(record.validate_retained_native_row(&source).is_ok(), sibling);
+        assert_eq!(export(&source).is_ok(), sibling);
+    }
+}
+
+#[test]
 fn exact_native_rates_keep_zero_null_and_distinct_scopes_without_approximation() {
     let original = point();
     assert!(original.is_valid());

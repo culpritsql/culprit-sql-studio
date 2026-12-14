@@ -151,6 +151,14 @@ impl TelemetryRecord {
     ) -> Result<ExportedRecord> {
         SourceObservation::check_export_acquisition(source)?;
         let record = record.into_export(source, profile)?;
+        Self::encode_normalized(source, capture, record)
+    }
+
+    fn encode_normalized(
+        source: &CollectionDescription,
+        capture: &CaptureIdentity,
+        record: TelemetryRecord,
+    ) -> Result<ExportedRecord> {
         let record_id = SourceObservation::record_id(source, capture, record.record_key())?;
         Ok(ExportedRecord {
             format_version: EXPORT_FORMAT_VERSION,

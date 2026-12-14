@@ -17,7 +17,7 @@ use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::JsonProjection as Schema;
-use culprit_evidence::analytical::test_support::retained::Fault;
+use culprit_evidence::analytical::test_support::retained::{Fault, OriginalRefusal};
 use culprit_evidence::analytical::{ProjectionCatalog, RowProjection};
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
@@ -85,12 +85,22 @@ impl Fixture {
         records: Vec<TelemetryRecord>,
         family: EvidenceFamily,
     ) -> EvidenceCapture {
-        crate::capture_fixtures::ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(
+        Self::read_after_refusal(source, records, family, OriginalRefusal::ForeignOwner).await
+    }
+
+    pub async fn read_after_refusal(
+        source: CollectionDescription,
+        records: Vec<TelemetryRecord>,
+        family: EvidenceFamily,
+        refusal: OriginalRefusal,
+    ) -> EvidenceCapture {
+        crate::capture_fixtures::ReadOnlyFixture::capture_selected_for_refusal(
             source,
             records,
             100_000,
             "2020-01-01T12:00:00Z",
             &[family],
+            refusal,
         )
         .await
     }

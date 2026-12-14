@@ -279,6 +279,28 @@ pub enum LocalSettingsFormat {
     ManagedInstance,
 }
 
+impl LocalSettingsFormat {
+    /// The saved major is a canonical integer. SQL Server supports 2016 through
+    /// 2025 in this format. Managed Instance also reports major version 12.
+    pub fn normalize_version(self, raw: &str) -> Option<String> {
+        const SERVER: std::ops::RangeInclusive<u32> = 13..=17;
+        const MANAGED_INSTANCE: std::ops::RangeInclusive<u32> = 12..=17;
+        let supported = match self {
+            Self::Server => SERVER,
+            Self::ManagedInstance => MANAGED_INSTANCE,
+        };
+        let major = raw.parse::<u32>().ok()?;
+        (supported.contains(&major) && major.to_string() == raw).then(|| format!("{major}.0"))
+    }
+
+    pub fn deployment(self) -> Option<crate::platform::Deployment> {
+        match self {
+            Self::ManagedInstance => Some(crate::platform::Deployment::ManagedInstance),
+            Self::Server => None,
+        }
+    }
+}
+
 /// Native metadata when an approved reader bound this qualified local acquisition.
 pub struct LocalSettingsVersion {
     pub managed_instance: bool,
@@ -326,6 +348,26 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_settings_use_canonical_server_majors_and_only_proven_deployments() {
+        let server = LocalSettingsFormat::Server;
+        let managed = LocalSettingsFormat::ManagedInstance;
+        assert_eq!(managed.normalize_version("12").as_deref(), Some("12.0"));
+        assert!(server.normalize_version("12").is_none());
+        for format in [server, managed] {
+            for major in [13, 17] {
+                assert_eq!(format.normalize_version(&major.to_string()), Some(format!("{major}.0")));
+            }
+            for raw in ["", "11", "18", "013", "+13", "13.0", "16 ", "１２"] {
+                assert!(format.normalize_version(raw).is_none());
+            }
+        }
+        assert!(server.deployment().is_none());
+        let deployment = managed.deployment().unwrap();
+        assert_eq!(deployment.hosted_product(), Some("Azure SQL Managed Instance"));
+        assert_eq!(deployment.display_platform(), Some(culprit_model::Platform::AzureSqlManagedInstance));
+    }
 
     #[test]
     fn local_settings_version_selects_format_and_formats_major_version() {

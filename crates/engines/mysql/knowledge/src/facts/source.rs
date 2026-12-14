@@ -98,6 +98,6 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
     }
 
     pub fn permits_unscoped_sample(&self) -> bool {
-        matches!(self, Self::MysqlErrorLog(_) | Self::SessionMemory(_))
+        matches!(self, Self::MysqlErrorLog(_))
     }
 }

@@ -575,6 +575,45 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
 }
 
 #[tokio::test]
+async fn the_same_registered_read_serves_archive_and_local_reports_even_with_no_native_rows() {
+    use crate::capture_fixtures::backup_history::{BackupHistoryCase, backup_history_evidence};
+    use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
+    use culprit_core::retained_synthesis::collected_resources;
+    use culprit_core::{LocalCaptureAnalysisKind, LocalSnapshotReport};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let cases = [BackupHistoryCase::MultipleRecords, BackupHistoryCase::Empty, BackupHistoryCase::PermissionDenied];
+    for (index, case) in cases.into_iter().enumerate() {
+        let (source, rows) = backup_history_evidence(case);
+        let archive = ReadOnlyFixture::capture_selected(
+            source,
+            rows,
+            811 + index as u64,
+            "2020-01-01T12:00:00Z",
+            &[EvidenceFamily::OperationalSamples],
+        )
+        .await;
+        let selected = collected_resources::backup_history(&archive).unwrap();
+        let kind = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::BackupHistory);
+        let (context, report) =
+            collected_resources::explain_operational_in(&archive, kind, &roster, &Default::default()).unwrap();
+        assert_eq!(report.kind(), kind);
+        let LocalSnapshotReport::Mssql(MssqlSnapshotReport::BackupHistory(registered)) = report else {
+            panic!("expected the registered backup report");
+        };
+        assert_eq!(registered, selected.report);
+        assert_eq!(serde_json::to_value(context).unwrap(), serde_json::to_value(selected.context).unwrap());
+
+        let unrelated = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::ColumnstoreRowgroups);
+        assert!(
+            collected_resources::explain_operational_in(&archive, unrelated, &roster, &Default::default()).is_err()
+        );
+        assert!(collected_resources::columnstore_rowgroups(&archive).is_err());
+        assert!(collected_resources::galera(&archive).is_err());
+    }
+}
+
+#[tokio::test]
 async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() {
     use crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase;
     for (index, case) in SuspectPageHistoryCase::ALL.into_iter().enumerate() {

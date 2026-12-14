@@ -228,6 +228,15 @@ impl Deployment {
         }
     }
 
+    /// Hosted products use their deployment name across live and saved reads.
+    pub const fn hosted_product(self) -> Option<&'static str> {
+        match self {
+            Self::AzureSqlDatabase | Self::AzureHyperscale => Some("Azure SQL Database"),
+            Self::ManagedInstance => Some("Azure SQL Managed Instance"),
+            _ => None,
+        }
+    }
+
     pub const fn display_platform(self) -> Option<culprit_model::Platform> {
         match self {
             Self::AzureSqlDatabase | Self::AzureHyperscale => Some(culprit_model::Platform::AzureSqlDatabase),

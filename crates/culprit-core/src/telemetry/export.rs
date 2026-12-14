@@ -40,7 +40,11 @@ impl TelemetryRecord {
         crate::retained_synthesis::collected_evidence::native_operations::check_declared_row(source, self)
     }
 
-    fn normalize_for_source(&mut self, source: &CollectionDescription, profile: &culprit_model::Profile) -> Result<()> {
+    pub(super) fn normalize_for_source(
+        &mut self,
+        source: &CollectionDescription,
+        profile: &culprit_model::Profile,
+    ) -> Result<()> {
         let grammar = profile.grammar();
         match self {
             Self::QueryDefinition(row) => row.sql.redact_for_grammar(grammar),

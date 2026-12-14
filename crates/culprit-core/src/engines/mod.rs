@@ -31,7 +31,6 @@ pub use inputs::{ResolvedReport, ResolvedSnapshot};
 // Host fixture composition uses the owner’s production statement identity.
 pub(crate) use native::native_spec_for_id;
 pub use native::recorded_capability_label;
-pub(crate) use native::retained_settings_product_id;
 pub use native::{NativeEngineSpec, ReplicaStatuses, native_spec};
 
 /// Native projection for a plain snapshot that does not carry a settings-format header.
