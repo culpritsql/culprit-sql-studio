@@ -130,11 +130,8 @@ impl Probe {
     }
 
     pub fn product(&self) -> String {
-        if self.is_azure_sql_database() {
-            return "Azure SQL Database".into();
-        }
-        if self.capabilities.deployment == Deployment::ManagedInstance {
-            return "Azure SQL Managed Instance".into();
+        if let Some(product) = self.capabilities.deployment.hosted_product() {
+            return product.into();
         }
         match self.capabilities.major {
             Some(17) => "SQL Server 2025".into(),

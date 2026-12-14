@@ -4,6 +4,19 @@ use culprit_model::catalog::MAX_NATIVE_SETTING_VALUE_BYTES;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// The projected configuration and its original role or population limitation.
+pub struct RecordedConfiguration {
+    pub settings: Vec<culprit_model::catalog::Setting>,
+    pub coverage: RecordedConfigurationCoverage,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RecordedConfigurationCoverage {
+    Complete,
+    RecoveryLimited,
+    Partial,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]

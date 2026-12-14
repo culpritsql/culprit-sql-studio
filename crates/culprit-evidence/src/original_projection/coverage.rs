@@ -28,6 +28,28 @@ impl RetainedCoverage {
         }
     }
 
+    /// A role limitation remains visible even when the original settings are available for display.
+    pub fn record_settings(
+        sources: &mut [SourceOutcome],
+        coverage: culprit_protocol::settings::RecordedConfigurationCoverage,
+        empty: bool,
+    ) -> Result<()> {
+        use culprit_protocol::settings::RecordedConfigurationCoverage::{Complete, Partial, RecoveryLimited};
+        let source = sources
+            .iter_mut()
+            .find(|row| row.source == culprit_model::coverage::sources::SETTINGS)
+            .ok_or_else(|| culprit_model::locate_error!(super::invalid()))?;
+        (source.state, source.reason) = match coverage {
+            Complete if empty => (SourceState::Empty, None),
+            Complete => (SourceState::Collected, None),
+            RecoveryLimited => {
+                (SourceState::Partial, Some(message!("engine.collected_analysis.recovery_settings").into()))
+            }
+            Partial => (SourceState::Partial, Some(message!("engine.collected_analysis.partial_settings").into())),
+        };
+        Ok(())
+    }
+
     pub fn record_posture(sources: &mut Vec<SourceOutcome>) -> Result<()> {
         record_measurement(sources, culprit_model::posture::POSTURE_SOURCE, false)
     }

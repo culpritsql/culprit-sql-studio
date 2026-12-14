@@ -3,7 +3,6 @@
 use super::{NativeEngineSpec, OperationalDashboard, key};
 use crate::retained_synthesis::collected_evidence::catalogs;
 use culprit_mssql_portable as portable;
-pub(super) use portable::PRIMARY_PRODUCT;
 
 pub(crate) mod suspect_pages;
 
@@ -335,28 +334,6 @@ impl NativeEngineSpec for Mssql {
 
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         &culprit_mssql::wait_policy::WAITS
-    }
-
-    fn normalize_native_settings_version(
-        &self,
-        format: crate::telemetry::NativeSettingsFormat,
-        raw_version: &str,
-    ) -> Option<String> {
-        use crate::telemetry::NativeSettingsFormat;
-        use std::ops::RangeInclusive;
-        // SQL Server 2016 (13) through SQL Server 2025 (17); Azure SQL Managed Instance starts at v12 (12).
-        const SUPPORTED_MSSQL_SETTINGS_MAJOR: RangeInclusive<u32> = 13..=17;
-        const SUPPORTED_MANAGED_INSTANCE_SETTINGS_MAJOR: RangeInclusive<u32> = 12..=17;
-        let major = raw_version.parse::<u32>().ok().filter(|n| n.to_string() == raw_version)?;
-        match format {
-            NativeSettingsFormat::MssqlSettings => {
-                SUPPORTED_MSSQL_SETTINGS_MAJOR.contains(&major).then(|| format!("{major}.0"))
-            }
-            NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
-                SUPPORTED_MANAGED_INSTANCE_SETTINGS_MAJOR.contains(&major).then(|| format!("{major}.0"))
-            }
-            _ => None,
-        }
     }
 
     fn focused_lock_guidance(
