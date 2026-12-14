@@ -5,6 +5,7 @@ import type { Message } from "../gen/Message";
 import type { Report } from "../gen/Report";
 import type { TableStat } from "../gen/TableStat";
 import type { ColumnSort } from "../gen/ColumnSort";
+import { concernsTable } from "./findings";
 import { t } from "./i18n";
 
 type TableName = Pick<TableStat, "schema" | "name">;
@@ -33,15 +34,8 @@ const bare = (column: string) =>
     .replace(/[[\]"`]/g, "")
     .toLowerCase();
 
-/** Findings about a table: its own, its indexes', and table-level ones named without the schema (`customers.email`). */
 export function tableFindings(report: Report, table: TableStat): Finding[] {
-  const qualified = tableLabel(table).toLowerCase();
-  const short = table.name.toLowerCase();
-  return report.findings.filter((f) => {
-    if (f.subject.kind !== "table" && f.subject.kind !== "index") return false;
-    const name = f.subject.name.toLowerCase();
-    return name === qualified || name.startsWith(`${qualified}.`) || name === short || name.startsWith(`${short}.`);
-  });
+  return report.findings.filter((finding) => concernsTable(finding, table));
 }
 
 export type Match = { score: number; hits: number[] };

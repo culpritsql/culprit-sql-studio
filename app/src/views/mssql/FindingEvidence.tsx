@@ -1,5 +1,6 @@
 import { IoHeader, IoRow } from "../../components/EvidenceLayout";
 import type { Finding } from "../../gen/Finding";
+import { findingTable } from "../../lib/findings";
 import { count, duration, when } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import type { FindingEvidenceProps } from "../../components/BeyondTime";
@@ -18,15 +19,20 @@ function escalationsSince(previousScan: string | undefined, finding: Finding): s
     : `${counted} ${t("ui.beyond_time.escalations.none_since_previous", { at })}`;
 }
 
+function indexReferences(finding: Finding) {
+  return finding.facts?.catalog_refs?.filter((ref) => ref.kind === "index") ?? [];
+}
+
 export function FindingEvidence({ report, finding }: FindingEvidenceProps) {
   const { snapshot } = report;
   if (finding.facts?.refine_role === "lock-escalations") {
-    const indexes = snapshot.indexes.filter((i) => {
-      const c = i.contention;
-      return `${i.schema}.${i.table}` === finding.subject.name && c && c.lock_escalations > 0;
-    });
+    const owner = findingTable(finding);
+    if (!owner) return null;
+    const { schema, table } = owner;
+    const members = new Set(indexReferences(finding).map((ref) => ref.index));
+    const indexes = snapshot.indexes.filter((i) =>
+      i.schema === schema && i.table === table && members.has(i.name) && i.contention && i.contention.lock_escalations > 0);
     if (!indexes.length) return null;
-    const table = indexes[0]!.table;
     return (
       <section>
         <h3>{t("ui.beyond_time.evidence")}</h3>
@@ -64,7 +70,13 @@ export function FindingEvidence({ report, finding }: FindingEvidenceProps) {
   switch (finding.facts?.cause) {
     case "row-lock-contention":
     case "index-page-latch-contention": {
-      const index = snapshot.indexes.find((i) => `${i.schema}.${i.table}.${i.name}` === finding.subject.name);
+      const owner = findingTable(finding);
+      const refs = indexReferences(finding);
+      if (!owner || refs.length !== 1) return null;
+      const name = refs[0]!.index;
+      const matches = snapshot.indexes.filter((i) => i.schema === owner.schema && i.table === owner.table && i.name === name);
+      if (matches.length !== 1) return null;
+      const index = matches[0];
       const c = index?.contention;
       if (!index || !c) return null;
       const rows: [string, number, number][] = [

@@ -80,13 +80,17 @@ test("column statistics follow shared constraints and distinguish a missing read
 
 test("native finding evidence keeps index scope and requires the recorded comparison before showing a delta", () => {
   const report = reportFor("mssql");
+  report.snapshot.indexes.push({ ...index, name: "unrelated" }, { ...index, name: "second_member" });
+  const members = [member, { ...member, index: "second_member" }];
   const finding = partial<Finding>({
-    check: "plugin.escalation-pressure", facts: { refine_role: "lock-escalations", catalog_refs: [member] },
+    check: "plugin.escalation-pressure", facts: { refine_role: "lock-escalations", catalog_refs: members },
     subject: { kind: "table", name: "renamed table" }, metrics: [],
   });
   const render = () => renderToStaticMarkup(<SignalEvidence report={report} finding={finding} />);
   expect(render()).toContain('aria-label="Lock escalations on orders"');
   expect(render()).not.toContain("other_index");
+  expect(render()).not.toContain("unrelated");
+  expect(render()).toContain("second_member");
   expect(render()).toContain("A comparison needs matching native counter owners and reset generations.");
   report.snapshot.escalations_before = { taken_at: "2026-01-02T03:04:05Z", tables: {} };
   expect(render()).toContain("A comparison needs matching native counter owners and reset generations.");

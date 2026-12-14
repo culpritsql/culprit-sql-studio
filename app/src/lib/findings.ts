@@ -1,5 +1,26 @@
 import type { Finding } from "../gen/Finding";
+import type { IndexStat } from "../gen/IndexStat";
+import type { TableStat } from "../gen/TableStat";
 import { t } from "./i18n";
+
+type CatalogTable = Pick<IndexStat, "schema" | "table">;
+
+/** Supporting objects may span several tables. Only a unanimous owner can supply a table link. */
+export function findingTable(finding: Finding): CatalogTable | undefined {
+  if (finding.subject.kind !== "table" && finding.subject.kind !== "index") return undefined;
+  let owner: CatalogTable | undefined;
+  for (const ref of finding.facts?.catalog_refs ?? []) {
+    if (ref.kind === "sequence") continue;
+    if (owner && (owner.schema !== ref.schema || owner.table !== ref.table)) return undefined;
+    owner = ref;
+  }
+  return owner;
+}
+
+export function concernsTable(finding: Finding, table: TableStat): boolean {
+  const owner = findingTable(finding);
+  return owner !== undefined && owner.schema === table.schema && owner.table === table.name;
+}
 
 export function regressedQueryIds(findings: readonly Finding[]): Set<string> {
   return new Set(findings
