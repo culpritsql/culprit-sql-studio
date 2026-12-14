@@ -101,6 +101,48 @@ class Workspace:
         }
         return tuple(sorted(features.keys() | implicit))
 
+    def direct_requests(self, package, enabled):
+        """Expand local features and return the normal and build edges they activate."""
+        manifest = self.packages[package]
+        dependencies = self.dependencies(package)
+        active = {
+            alias for alias, specs in dependencies.items()
+            if any(not spec.get("optional", False) for spec in specs)
+        }
+        requested = {}
+        frontier = list(enabled)
+        visited = set()
+        while frontier:
+            feature = frontier.pop()
+            if feature in visited:
+                continue
+            visited.add(feature)
+            for value in manifest.get("features", {}).get(feature, []):
+                if value.startswith("dep:"):
+                    active.add(value[4:])
+                elif "/" in value:
+                    alias, child = value.split("/", 1)
+                    weak = alias.endswith("?")
+                    alias = alias.removesuffix("?")
+                    if not weak:
+                        active.add(alias)
+                    requested.setdefault(alias, set()).add(child)
+                else:
+                    if value in dependencies:
+                        active.add(value)
+                    frontier.append(value)
+            if feature in dependencies and feature not in manifest.get("features", {}):
+                active.add(feature)
+        requirements = {}
+        for alias in active:
+            for spec in dependencies[alias]:
+                name = spec.get("package", alias)
+                wanted = set(spec.get("features", [])) | requested.get(alias, set())
+                if spec.get("default-features", True):
+                    wanted.add("default")
+                requirements.setdefault(name, set()).update(wanted)
+        return visited, requirements
+
     def closure(self, selected, *, package="culprit-workspace"):
         states = {package: set(selected)}
         changed = True
@@ -109,45 +151,11 @@ class Workspace:
             for package, enabled in list(states.items()):
                 if package not in self.packages:
                     continue
-                manifest = self.packages[package]
-                dependencies = self.dependencies(package)
-                active = {
-                    alias for alias, specs in dependencies.items()
-                    if any(not spec.get("optional", False) for spec in specs)
-                }
-                requested = {}
-                frontier = list(enabled)
-                visited = set()
-                while frontier:
-                    feature = frontier.pop()
-                    if feature in visited:
-                        continue
-                    visited.add(feature)
-                    for value in manifest.get("features", {}).get(feature, []):
-                        if value.startswith("dep:"):
-                            active.add(value[4:])
-                        elif "/" in value:
-                            alias, child = value.split("/", 1)
-                            weak = alias.endswith("?")
-                            alias = alias.removesuffix("?")
-                            if not weak:
-                                active.add(alias)
-                            requested.setdefault(alias, set()).add(child)
-                        else:
-                            if value in dependencies:
-                                active.add(value)
-                            frontier.append(value)
-                    if feature in dependencies and feature not in manifest.get("features", {}):
-                        active.add(feature)
-                for alias in active:
-                    for spec in dependencies[alias]:
-                        name = spec.get("package", alias)
-                        wanted = set(spec.get("features", [])) | requested.get(alias, set())
-                        if spec.get("default-features", True):
-                            wanted.add("default")
-                        if name not in states or not wanted <= states[name]:
-                            states.setdefault(name, set()).update(wanted)
-                            changed = True
+                _, direct = self.direct_requests(package, enabled)
+                for name, wanted in direct.items():
+                    if name not in states or not wanted <= states[name]:
+                        states.setdefault(name, set()).update(wanted)
+                        changed = True
         return states
 
     def reject_dependencies(self, package, selected, forbidden):

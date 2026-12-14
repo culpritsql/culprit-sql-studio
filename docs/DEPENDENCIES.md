@@ -78,7 +78,7 @@ Use `cargo tree --locked -p culprit-wasm --target wasm32-unknown-unknown -e norm
 | [`model`](../crates/culprit-model/Cargo.toml) | engine-owners-derive | — |
 | [`mssql`](../crates/engines/mssql/knowledge/Cargo.toml) | check-kit, model, mssql-portable, protocol | plans |
 | [`mssql-portable`](../crates/engines/mssql/portable/Cargo.toml) | model | — |
-| [`mssql-provider`](../crates/engines/mssql/provider/Cargo.toml) | admission, model, mssql, mssql-portable, plans, protocol, read | — |
+| [`mssql-provider`](../crates/engines/mssql/provider/Cargo.toml) | admission, model, mssql, mssql-portable, protocol, read | plans |
 | [`mysql-knowledge`](../crates/engines/mysql/knowledge/Cargo.toml) | check-kit, model, mysql-portable, plans, protocol | — |
 | [`mysql-portable`](../crates/engines/mysql/portable/Cargo.toml) | model | — |
 | [`mysql-provider`](../crates/engines/mysql/provider/Cargo.toml) | model, mysql-knowledge, mysql-portable, protocol, read | — |
@@ -110,10 +110,10 @@ Use `cargo tree --locked -p culprit-wasm --target wasm32-unknown-unknown -e norm
 | [`synthesis`](../crates/culprit-synthesis/Cargo.toml) | evidence, model, protocol | — |
 | [`warehouse`](../crates/culprit-warehouse/Cargo.toml) | admission, auth, evidence, model, protocol | — |
 | [`wasm`](../crates/culprit-wasm/Cargo.toml) | model, plans, portable-roster | — |
-| [`workspace`](../crates/culprit-workspace/Cargo.toml) | admission, auth, check-kit, checks, clickhouse-portable, cloud, core, evidence, model, mssql-portable, mysql-portable, plans, portable-roster, postgres-portable, process, protocol, querylog, read, yugabyte-portable | auth-aws, auth-azure, blob-azure, blob-s3, clickhouse-provider, collector, collector-host, http, mssql-provider, mysql-provider, notify, notify-github, notify-pagerduty, notify-slack, notify-teams, notify-webhook, pgwire-host, postgres-provider, sqlite-provider, store-adx, store-clickhouse, store-registry, synthesis, warehouse, yugabyte-provider |
+| [`workspace`](../crates/culprit-workspace/Cargo.toml) | admission, auth, check-kit, checks, cloud, core, evidence, model, mssql-portable, mysql-portable, plans, portable-roster, postgres-portable, process, protocol, querylog, read, yugabyte-portable | auth-aws, auth-azure, blob-azure, blob-s3, clickhouse-portable, clickhouse-provider, collector, collector-host, http, mssql-provider, mysql-provider, notify, notify-github, notify-pagerduty, notify-slack, notify-teams, notify-webhook, pgwire-host, postgres-provider, sqlite-provider, store-adx, store-clickhouse, store-registry, synthesis, warehouse, yugabyte-provider |
 | [`yugabyte-knowledge`](../crates/engines/yugabyte/knowledge/Cargo.toml) | check-kit, model, plans, postgres-family-knowledge, protocol, yugabyte-portable | — |
 | [`yugabyte-portable`](../crates/engines/yugabyte/portable/Cargo.toml) | model, postgres-family-portable | — |
-| [`yugabyte-provider`](../crates/engines/yugabyte/provider/Cargo.toml) | model, pgwire, pgwire-host, protocol, read, yugabyte-knowledge, yugabyte-portable | — |
+| [`yugabyte-provider`](../crates/engines/yugabyte/provider/Cargo.toml) | model, pgwire-host, protocol, read, yugabyte-knowledge, yugabyte-portable | pgwire |
 
 ## Refresh this page
 

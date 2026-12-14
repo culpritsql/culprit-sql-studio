@@ -1083,6 +1083,42 @@ class FinalArchitectureTests(unittest.TestCase):
             (root / "Cargo.toml").write_text('[workspace.dependencies]\nculprit-core = "1"\n')
             return self.guard["Workspace"](root)
 
+    def test_notification_selections_never_enable_analytical_delivery(self):
+        for sink in ("notify", "notify-webhook", "notify-all"):
+            with self.subTest(sink=sink):
+                workspace = self.fixture()
+                switches = {"notify": [], "notify-webhook": ["notify"], "notify-all": ["notify-webhook"]}
+                workspace.packages["culprit-workspace"] = {
+                    "features": switches,
+                    "dependencies": {"optional-store": {"optional": True, "package": "culprit-store-registry"}},
+                }
+                BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+                switches[sink].append("dep:optional-store")
+                with self.assertRaisesRegex(RuntimeError, r"notify.*culprit-store-registry"):
+                    BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+
+    def test_auxiliary_dependencies_require_the_feature_that_uses_them(self):
+        for package, feature, dependency in (
+            ("culprit-postgres-portable", "plan-codecs", "serde_json"),
+            ("culprit-yugabyte-portable", "plan-codecs", "serde_json"),
+            ("culprit-yugabyte-provider", "native-test-support", "culprit-pgwire"),
+            ("culprit-mssql-provider", "native-test-support", "culprit-plans"),
+            ("culprit-mssql-provider", "native-test-support", "serde"),
+            ("culprit-workspace", "clickhouse", "culprit-clickhouse-portable"),
+        ):
+            with self.subTest(package=package, dependency=dependency):
+                workspace = self.fixture()
+                switches = {feature: ["dep:extra"], "default": [], "relay": []}
+                workspace.packages[package] = {
+                    "features": switches,
+                    "target": {"cfg(unix)": {"dependencies": {"extra": {"optional": True, "package": dependency}}}},
+                    "dev-dependencies": {dependency: "1"},
+                }
+                BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+                switches["relay"].append("dep:extra")
+                with self.assertRaisesRegex(RuntimeError, rf"{package}.*{dependency}.*{feature}"):
+                    BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+
     def test_shared_runtime_services_cannot_acquire_native_readers(self):
         for consumer in ("culprit-evidence", "culprit-warehouse", "culprit-notify", "culprit-collector",
                          "culprit-collector-host", "culprit-synthesis", "culprit-store-registry"):
