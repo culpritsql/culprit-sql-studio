@@ -64,6 +64,7 @@ culprit-protocol = { path = "crates/culprit-protocol" }
 culprit-check-kit = { path = "crates/culprit-check-kit" }
 culprit-admission = { path = "crates/culprit-admission" }
 culprit-read = { path = "crates/culprit-read" }
+culprit-driver-stream = { path = "crates/culprit-driver-stream" }
 culprit-collector = { path = "crates/culprit-collector" }
 culprit-store-registry = { path = "crates/culprit-workspace/store-registry", default-features = false }
 culprit-collector-host = { path = "crates/culprit-workspace/collector-host" }

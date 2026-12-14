@@ -1,6 +1,6 @@
 [package]
 name = "culprit-read"
-description = "Bounded native row delivery shared by Culprit database drivers"
+description = "Native capture, admission and read settlement shared by Culprit hosts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,7 +15,6 @@ chrono.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["locales"] }
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
 serde.workspace = true
-tokio.workspace = true
 
 [dev-dependencies]
-futures-util.workspace = true
+tokio.workspace = true

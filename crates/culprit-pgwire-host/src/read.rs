@@ -4,12 +4,12 @@ mod owned;
 pub(crate) mod response;
 use crate::connect::{Connector, SessionLimits};
 pub use application::ApplicationReadScope;
+use culprit_driver_stream::{RowOutput, next_stream_batch, session::StreamingCursor};
 use culprit_model::Result;
 use culprit_pgwire::{WireClient, rows::Row};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
-use culprit_read::{ReadBatch, RowOutput, SettledSession, StreamingCursor, next_stream_batch};
-use culprit_read::{ReadMetricsRecorder, ReaderObservation};
+use culprit_read::{ReadBatch, ReadMetricsRecorder, ReaderObservation, SettledSession};
 use response::{ReadOutput, ReadRows};
 use std::{
     sync::atomic::{AtomicBool, Ordering},

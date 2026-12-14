@@ -18,7 +18,7 @@ pub(super) enum ReadOutput {
     Native(RowOutput<tokio_postgres::Row>),
 }
 impl ReadOutput {
-    pub(super) fn retention_control(&self) -> culprit_read::RetentionControl {
+    pub(super) fn retention_control(&self) -> culprit_driver_stream::RetentionControl {
         match self {
             Self::Text(output) => output.retention_control(),
             Self::Native(output) => output.retention_control(),
