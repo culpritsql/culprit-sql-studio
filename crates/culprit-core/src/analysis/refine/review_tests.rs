@@ -490,6 +490,7 @@ fn partial_automatic_index_transfer_keeps_the_callers_analysis_policy() {
 
     // A caller can use its own label for the native rule. Rebuilding the group
     // after its FK evidence moves must use the same policy as the original.
+    static OWNER_ID: culprit_model::EngineId = SQLITE;
     static OWNER: EngineAnalysisPolicy = EngineAnalysisPolicy {
         plan: &PlanAnalysisPolicy {
             insight_rules: &[InsightRule::new(
@@ -499,7 +500,7 @@ fn partial_automatic_index_transfer_keeps_the_callers_analysis_policy() {
             )],
             ..PlanAnalysisPolicy::DEFAULT
         },
-        ..EngineAnalysisPolicy::default_for(&SQLITE)
+        ..EngineAnalysisPolicy::default_for(&OWNER_ID)
     };
     let snapshot = split_automatic_index_workload();
     let roster = culprit_portable_roster::builtin_roster();
