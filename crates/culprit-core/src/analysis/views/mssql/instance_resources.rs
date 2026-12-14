@@ -6,12 +6,9 @@ use culprit_mssql::resources::instance::report::snapshot::InstanceSnapshot;
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
-use culprit_mssql::resources::instance::report::{
-    self as owner, InstanceResourceReport, ProcessCpuIntervalReport, ProcessCpuReport,
-};
+use culprit_mssql::resources::instance::report::{self as owner, InstanceResourceReport, ProcessCpuReport};
 use culprit_mssql_portable::capture::MssqlDataset;
 
-mod numa_nodes;
 mod process_cpu;
 #[cfg(test)]
 mod schedulers {
@@ -19,7 +16,7 @@ mod schedulers {
 }
 
 pub fn explain_source<'a>(
-    source: &CollectionDescription,
+    source: &'a CollectionDescription,
     observations: impl IntoIterator<Item = &'a crate::Observation>,
     read_complete: bool,
 ) -> Result<InstanceResourceReport> {
@@ -31,7 +28,16 @@ pub fn explain_source<'a>(
             Ok(report)
         }
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) => {
-            numa_nodes::explain_source(source, observations, read_complete)
+            if !numa_node_header_is_valid(source) {
+                return Err(locate_error!(CollectionStop::InvalidPage.error()));
+            }
+            owner::numa_nodes::explain_rows(
+                source.snapshot_read_context()?,
+                &header.sources,
+                observations,
+                header.records,
+                read_complete,
+            )
         }
         SnapshotDataset::Operational => source.instance_operations(observations, read_complete)?.explain(),
         _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
@@ -89,11 +95,4 @@ pub fn explain_cpu_recorded(original: &RecordedOperationalRead) -> Result<Proces
         }
         RecordedOperationalRead::Unavailable { reason } => Ok(owner::unavailable_cpu_original(reason)),
     }
-}
-
-pub fn compare_cpu_originals(
-    first: &CapturedOperationalRead,
-    second: &CapturedOperationalRead,
-) -> Result<ProcessCpuIntervalReport> {
-    process_cpu::compare_originals(first, second)
 }

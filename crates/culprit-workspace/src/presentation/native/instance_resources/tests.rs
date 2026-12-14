@@ -267,8 +267,10 @@ fn boxed_cpu_cli_keeps_original_pool_totals_interval_denominator_and_unknown_idl
     for case in ProcessCpuIntervalCase::ALL {
         let [first, second] = process_cpu_interval_originals(case);
         let mut report = culprit_core::analysis::instance_resources::explain_captured(&second).unwrap();
-        report.process_cpu_interval =
-            Some(Box::new(culprit_core::analysis::instance_resources::compare_cpu_originals(&first, &second).unwrap()));
+        report.process_cpu_interval = Some(Box::new(
+            culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals(&first, &second)
+                .unwrap(),
+        ));
         let text = instance_resources(&report);
         assert!(text.contains(&report.process_cpu_interval.as_ref().unwrap().summary));
         assert!(text.contains(&t!("view.process_cpu.limit.no_other")));

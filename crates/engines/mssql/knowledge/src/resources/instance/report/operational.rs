@@ -13,58 +13,46 @@ use crate::{
 use culprit_model::{Error, Result, SourceState, StateSourceCoverage, locate_error};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
-    CollectionStop, DatasetFields, NativeReadContext, ObservationReadContext, StateSnapshotDescription,
-    captured_snapshot::population,
+    CollectionStop, DatasetFields, NativeReadContext, ObservationReadContext, captured_snapshot::OperationalSource,
 };
 
-pub struct OperationalRead<'source, 'rows, Row> {
+pub struct OperationalRead<'a, Row> {
     context: NativeReadContext,
-    sources: &'source [StateSourceCoverage],
-    observations: Vec<&'rows Row>,
+    sources: &'a [StateSourceCoverage],
+    observations: Vec<&'a Row>,
     read_complete: bool,
-    pool: Option<(&'source MssqlPoolCurrentAuthority, SourceState)>,
+    pool: Option<(&'a MssqlPoolCurrentAuthority, SourceState)>,
 }
 
-impl<'source, 'rows, Row: ResourceSample> OperationalRead<'source, 'rows, Row> {
-    pub fn bind<D: From<MssqlDataset> + PartialEq>(
-        header: &'source StateSnapshotDescription<DatasetFields<D>>,
-        context: NativeReadContext,
-        authority: Option<&'source MssqlPoolCurrentAuthority>,
-        rows: impl IntoIterator<Item = &'rows Row>,
+impl<'a, Row: ResourceSample> OperationalRead<'a, Row> {
+    pub fn bind<S: OperationalSource<Row>>(
+        source: &'a S,
+        authority: Option<&'a MssqlPoolCurrentAuthority>,
+        rows: impl IntoIterator<Item = &'a Row>,
         read_complete: bool,
-    ) -> Result<Self> {
-        if header.dataset != DatasetFields::Operational
-            || !header.is_valid()
-            || !context.is_valid()
-            || context.target.engine() != crate::ID
-            || header.observed_from != context.observed_from
-            || header.observed_until != context.observed_until
-        {
+    ) -> Result<Self>
+    where
+        S::NativeDataset: From<MssqlDataset> + PartialEq,
+    {
+        let header = source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
+        let context = source.operational_context()?;
+        if header.dataset != DatasetFields::Operational || context.target.engine() != crate::ID {
             return Err(locate_error!(invalid()));
         }
-        let mut observations = Vec::new();
-        // Both admission paths stop at the first unclaimed or excess position.
-        let rows = rows.into_iter().inspect(|row| observations.push(*row));
-        let pool = if let Some(pool) = authority.filter(|scope| scope.native.is_some()) {
-            if !pool.matches_context(&context)
-                || !pool
-                    .operational_population(header)
-                    .is_some_and(|population| population.accepts_read(rows, read_complete))
-            {
-                return Err(locate_error!(invalid()));
-            }
-            Some((pool, header.coverage_state()?))
-        } else {
-            let keys = rows.map(|row| {
-                if !row.is_valid() {
+        let pool = authority
+            .filter(|scope| scope.native.is_some())
+            .map(|authority| {
+                if !authority.matches_context(&context) || authority.operational_population(header).is_none() {
                     return Err(locate_error!(invalid()));
                 }
-                let identity = row.sample_identity();
-                Ok((identity.source.as_str(), identity.key))
-            });
-            population::validate(&header.sources, read_complete, keys, None).map_err(|_| locate_error!(invalid()))?;
-            None
-        };
+                Ok((authority, header.coverage_state()?))
+            })
+            .transpose()?;
+
+        // The same admission as a captured read checks every source, including
+        // native pool membership. Keep only the borrowed rows admitted by it.
+        let mut observations = Vec::new();
+        source.validate_population(rows.into_iter().inspect(|row| observations.push(*row)), read_complete)?;
         Ok(Self { context, sources: &header.sources, observations, read_complete, pool })
     }
 
@@ -129,7 +117,7 @@ impl<'source, 'rows, Row: ResourceSample> OperationalRead<'source, 'rows, Row> {
         self.sources.iter().find(|coverage| coverage.source == source)
     }
 
-    fn rows(&self, source: &'static str) -> impl Iterator<Item = &'rows Row> + '_ {
+    fn rows(&self, source: &'static str) -> impl Iterator<Item = &'a Row> + '_ {
         self.observations.iter().copied().filter(move |row| row.sample_identity().source.as_str() == source)
     }
 }
