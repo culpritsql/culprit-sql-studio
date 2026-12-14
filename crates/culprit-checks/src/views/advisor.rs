@@ -80,11 +80,11 @@ pub fn group_engine_built<'a, P, C, V, W>(
         for node in plan.nodes() {
             let Some((target, keys)) = node.automatic_index_target() else { continue };
             let Some(position) = names.plan_relation(&server.database, target, grammar) else { continue };
-            let table = &tables[position];
+            let table = tables[position].table_stat();
             let entry = positions.entry((position, lower_set(keys))).or_insert_with(|| {
                 groups.push(EngineBuiltGroup {
-                    schema: table.schema().to_owned(),
-                    table: table.name().to_owned(),
+                    schema: table.schema.clone(),
+                    table: table.name.clone(),
                     plan_table: target.relation.as_str().to_owned(),
                     keys: keys.to_owned(),
                     queries: Vec::new(),
@@ -144,12 +144,12 @@ pub trait FindingLinks {
 }
 
 /// A single catalog and workload observation window underpin every action in this report.
-pub struct Advisor<'a, F, P, C, V, W> {
+pub struct Advisor<'a, F, P, C, V, W, T: RefineTable> {
     pub catalog: &'a CatalogReview<'a>,
     pub connection: &'a str,
     pub server: culprit_model::ResolvedServer<'a>,
     pub policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies,
-    pub tables: tables::ObservedTables<'a>,
+    pub tables: tables::ObservedTables<'a, T>,
     pub findings: &'a [F],
     pub workload: Option<&'a Workload<P, C, V, W>>,
     pub sources: &'a [SourceOutcome],
@@ -157,7 +157,7 @@ pub struct Advisor<'a, F, P, C, V, W> {
     pub rewrite_query_ids: Vec<&'a str>,
 }
 
-impl<'a, F: RefinableFinding, P, C, V, W> Advisor<'a, F, P, C, V, W> {
+impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V, W, T> {
     pub fn compose(
         self,
         sources: CandidateSources<'a, P, C, V, W, impl Measurements>,
@@ -185,7 +185,7 @@ impl<'a, F: RefinableFinding, P, C, V, W> Advisor<'a, F, P, C, V, W> {
             self.server.wire(),
             &since,
             &candidates,
-            |schema, table| observed.unique(schema, table).and_then(|row| row.kind),
+            |schema, table| observed.unique(schema, table).and_then(|row| row.kind.as_deref()),
             |position, kind| links.cleanup(position, kind),
         );
         cleanups.retain(|row| !observed.ambiguous(&row.schema, &row.table));

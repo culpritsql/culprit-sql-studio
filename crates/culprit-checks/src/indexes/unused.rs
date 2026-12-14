@@ -198,10 +198,11 @@ pub(super) fn cases<'a>(
             let row = base.table(schema, table);
             let indexes: Vec<_> = group.iter().map(|i| &fields.indexes[*i]).collect();
             let size: f64 = indexes.iter().filter_map(|row| row.size_bytes).sum();
-            let writes = indexes.iter().filter_map(|row| row.writes).reduce(f64::max).or_else(|| {
-                let row = row?;
-                culprit_check_kit::index_findings::table_row_writes(row.inserts, row.updates, row.deletes)
-            });
+            let writes = indexes
+                .iter()
+                .filter_map(|row| row.writes)
+                .reduce(f64::max)
+                .or_else(|| row.and_then(culprit_check_kit::index_findings::table_row_writes));
             let index_counted = profile.counts_per_index_writes() && indexes.iter().any(|row| row.writes.is_some());
             let youngest = group
                 .iter()

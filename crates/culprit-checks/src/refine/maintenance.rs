@@ -178,7 +178,7 @@ fn table_identity<'a, F: RefinableFinding, Tb: RefineTable>(
     if owners.peek().is_some() {
         return unique_subject_table(&subject.name, owners);
     }
-    let tables = tables.iter().map(|t| (t.schema(), t.name()));
+    let tables = tables.iter().map(RefineTable::identity);
     unique_subject_table(&subject.name, tables)
 }
 

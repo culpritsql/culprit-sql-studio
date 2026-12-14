@@ -4,9 +4,12 @@
 use std::collections::HashMap;
 
 use culprit_check_kit::{
-    counter_period::CounterWindow, index_findings::table_writes_per_day, settings::per_day_is_measured,
+    counter_period::CounterWindow,
+    index_findings::{table_row_writes, table_writes_per_day},
+    settings::per_day_is_measured,
 };
 use culprit_model::{
+    catalog::TableStat,
     finding::{FindingRole, SubjectKind},
     format, key,
     reports::advice::{AdviceQuery, TableAdvice, TableAdviceKind},
@@ -21,20 +24,20 @@ use crate::{
 
 use crate::table_catalog::{TableCatalogIndex, TableMatch, folded_key};
 
-pub struct ObservedTables<'a> {
-    rows: Vec<TableActivity<'a>>,
+pub struct ObservedTables<'a, T> {
+    rows: &'a [T],
     positions: TableCatalogIndex,
 }
 
-impl<'a> FromIterator<TableActivity<'a>> for ObservedTables<'a> {
-    fn from_iter<T: IntoIterator<Item = TableActivity<'a>>>(rows: T) -> Self {
-        let rows: Vec<_> = rows.into_iter().collect();
-        let positions = TableCatalogIndex::new(rows.iter().map(|row| folded_key(row.table.schema(), row.table.name())));
+impl<'a, T: RefineTable> ObservedTables<'a, T> {
+    pub fn new(rows: &'a [T]) -> Self {
+        let positions = TableCatalogIndex::new(rows.iter().map(|row| {
+            let (schema, table) = row.identity();
+            folded_key(schema, table)
+        }));
         Self { rows, positions }
     }
-}
 
-impl<'a> ObservedTables<'a> {
     pub(super) fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
@@ -44,56 +47,45 @@ impl<'a> ObservedTables<'a> {
         self.positions.lookup(Some(schema), table)
     }
 
-    pub(super) fn unique(&self, schema: &str, table: &str) -> Option<&TableActivity<'a>> {
+    pub(super) fn unique(&self, schema: &str, table: &str) -> Option<&TableStat<T::Storage>> {
         let TableMatch::Unique(position) = self.lookup(schema, table)? else { return None };
-        self.rows.get(position)
+        self.rows.get(position).map(RefineTable::table_stat)
     }
 
     pub(super) fn ambiguous(&self, schema: &str, table: &str) -> bool {
         self.lookup(schema, table) == Some(TableMatch::Ambiguous)
     }
 
-    pub(super) fn roots(&self) -> impl Iterator<Item = &TableActivity<'a>> {
-        self.rows.iter().filter(|row| !row.partition && !self.ambiguous(row.table.schema(), row.table.name()))
+    pub(super) fn roots(&self) -> impl Iterator<Item = &'a T> + '_ {
+        self.rows.iter().filter(|row| {
+            let table = row.table_stat();
+            table.partition_of.is_none() && !self.ambiguous(&table.schema, &table.name)
+        })
     }
 }
 
-pub struct TableActivity<'a> {
-    pub table: &'a dyn RefineTable,
-    pub partition: bool,
-    pub kind: Option<&'a str>,
-    pub seq_scans: Option<f64>,
-    pub seq_rows_read: Option<f64>,
-    pub is_heap: Option<bool>,
-    pub forwarded_fetches: Option<f64>,
-    pub deletes: Option<f64>,
-    pub row_writes: Option<f64>,
-}
-
-impl TableActivity<'_> {
-    fn advice(
-        &self,
-        kind: TableAdviceKind,
-        finding_id: &str,
-        reason: String,
-        indexes: usize,
-        writes_per_day: Option<f64>,
-    ) -> TableAdvice {
-        TableAdvice {
-            kind,
-            schema: self.table.schema().to_owned(),
-            table: self.table.name().to_owned(),
-            rows: self.table.rows(),
-            reason,
-            indexes: Some(indexes as f64),
-            writes_per_day,
-            full_scans_per_day: None,
-            rows_scanned_per_day: None,
-            forwarded_per_day: None,
-            sql: None,
-            queries: Vec::new(),
-            finding_id: Some(finding_id.to_owned()),
-        }
+fn advice_for<Storage>(
+    table: &TableStat<Storage>,
+    kind: TableAdviceKind,
+    finding_id: &str,
+    reason: String,
+    indexes: usize,
+    writes_per_day: Option<f64>,
+) -> TableAdvice {
+    TableAdvice {
+        kind,
+        schema: table.schema.clone(),
+        table: table.name.clone(),
+        rows: table.rows,
+        reason,
+        indexes: Some(indexes as f64),
+        writes_per_day,
+        full_scans_per_day: None,
+        rows_scanned_per_day: None,
+        forwarded_per_day: None,
+        sql: None,
+        queries: Vec::new(),
+        finding_id: Some(finding_id.to_owned()),
     }
 }
 
@@ -114,9 +106,9 @@ fn scan_reason(reading: CounterWindow, scans: f64, rows: f64, days: f64, queries
 }
 
 /// Keep catalog order, the first ranked finding of each role and its original linked queries.
-pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W>(
+pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable + 'a>(
     catalog: &CatalogReview<'_>,
-    tables: impl IntoIterator<Item = &'a TableActivity<'a>>,
+    tables: impl IntoIterator<Item = &'a T>,
     findings: &[F],
     statements: &RecordedStatements<'_, P, C, V, W>,
     reading: CounterWindow,
@@ -136,16 +128,16 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W>(
     }
     let mut advice = Vec::new();
     for activity in tables {
-        let table = activity.table;
-        let Some(evidence) = by_table.get(&(table.schema(), table.name())) else { continue };
+        let table = activity.table_stat();
+        let Some(evidence) = by_table.get(&activity.identity()) else { continue };
         let find = |wanted| evidence.iter().find_map(|&(role, f)| (role == wanted).then_some(f));
-        let indexes = catalog.indexes_on(table.schema(), table.name(), activity.row_writes);
+        let indexes = catalog.indexes_on(&table.schema, &table.name, table_row_writes(table));
         let daily_writes =
             indexes.total_writes.zip(reading.days).and_then(|(total, days)| table_writes_per_day(total, days));
 
         if let Some(f) = find(FindingRole::ScanHeavy)
             && let Some((scans, rows, days)) =
-                full_scans_measured(table.rows(), activity.seq_scans, activity.seq_rows_read, reading.days)
+                full_scans_measured(table.rows, table.seq_scans, table.seq_rows_read, reading.days)
         {
             let queries: Vec<_> = f
                 .queries
@@ -155,7 +147,7 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W>(
                 .collect();
             let reason = scan_reason(reading, scans, rows, days, &queries);
             let mut row =
-                activity.advice(TableAdviceKind::ScanHeavy, f.id.as_str(), reason, indexes.count, daily_writes);
+                advice_for(table, TableAdviceKind::ScanHeavy, f.id.as_str(), reason, indexes.count, daily_writes);
             row.queries = queries;
             if per_day_is_measured(days) {
                 row.full_scans_per_day = Some(scans / days);
@@ -163,13 +155,19 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W>(
             }
             advice.push(row);
         }
-        if activity.is_heap == Some(true)
-            && let Some(forwarded) = activity.forwarded_fetches.filter(|f| *f > 0.0)
+        if table.is_heap == Some(true)
+            && let Some(forwarded) = table.forwarded_fetches.filter(|f| *f > 0.0)
             && let Some(f) = find(FindingRole::HeapTable)
         {
             let reason = t!("view.advisor.table.forwarded", count = format::count(forwarded), since = since);
-            let mut row =
-                activity.advice(TableAdviceKind::ForwardedFetches, f.id.as_str(), reason, indexes.count, daily_writes);
+            let mut row = advice_for(
+                table,
+                TableAdviceKind::ForwardedFetches,
+                f.id.as_str(),
+                reason,
+                indexes.count,
+                daily_writes,
+            );
             row.forwarded_per_day = reading.days.filter(|d| per_day_is_measured(*d)).map(|d| forwarded / d);
             advice.push(row);
         }
@@ -177,8 +175,8 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W>(
             && let Some(days) = reading.days
             && let Some(writes) = indexes.heavy_upkeep(
                 days,
-                table.hot_updates(),
-                table.updates(),
+                activity.hot_updates(),
+                table.updates,
                 catalog.profile.index_write_accounting(),
             )
         {
@@ -187,7 +185,8 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W>(
                 count = indexes.secondary.len().to_string(),
                 how_many = reading.period.how_many(writes.total, writes.days, writes.unit(), reading.say_per_day)
             );
-            advice.push(activity.advice(
+            advice.push(advice_for(
+                table,
                 TableAdviceKind::OverIndexed,
                 f.id.as_str(),
                 reason,

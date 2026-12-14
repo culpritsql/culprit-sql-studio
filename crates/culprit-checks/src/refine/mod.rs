@@ -378,39 +378,23 @@ fn names_table_for_grammar(object: &str, schema: &str, table: &str, grammar: &Gr
     TableCatalogIndex::from_names([(schema, table)], grammar).find_target(object, grammar).is_some()
 }
 
-/// Table catalog fields read by portable refinement rules.
+/// The catalog row is shared. Only its storage extension varies by host.
 pub trait RefineTable {
-    fn schema(&self) -> &str;
-    fn name(&self) -> &str;
-    fn rows(&self) -> Option<f64>;
-    fn dead_rows(&self) -> Option<f64>;
-    fn updates(&self) -> Option<f64>;
+    type Storage;
+    fn table_stat(&self) -> &TableStat<Self::Storage>;
     fn hot_updates(&self) -> Option<f64>;
 
-    fn qualified(&self) -> String {
-        format!("{}.{}", self.schema(), self.name())
+    fn identity(&self) -> (&str, &str) {
+        let table = self.table_stat();
+        (&table.schema, &table.name)
     }
 }
 
 impl RefineTable for TableStat {
-    fn schema(&self) -> &str {
-        &self.schema
-    }
+    type Storage = culprit_model::catalog::TableStorage;
 
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn rows(&self) -> Option<f64> {
-        self.rows
-    }
-
-    fn dead_rows(&self) -> Option<f64> {
-        self.dead_rows
-    }
-
-    fn updates(&self) -> Option<f64> {
-        self.updates
+    fn table_stat(&self) -> &TableStat<Self::Storage> {
+        self
     }
 
     fn hot_updates(&self) -> Option<f64> {
@@ -446,11 +430,12 @@ impl RefinementInputs {
         let mut seen = BTreeSet::new();
         let mut out = BTreeMap::new();
         for table in tables {
-            let key = table.qualified().to_ascii_lowercase();
+            let key = table.table_stat().qualified().to_ascii_lowercase();
             if !seen.insert(key.clone()) {
                 continue;
             }
-            if let Some(cold) = table.updates().zip(table.hot_updates()).map(|(updates, hot)| updates - hot) {
+            if let Some(cold) = table.table_stat().updates.zip(table.hot_updates()).map(|(updates, hot)| updates - hot)
+            {
                 out.insert(key, cold);
             }
         }
@@ -811,7 +796,7 @@ impl WriteTarget {
 
 impl TableCatalogIndex {
     pub(crate) fn build<Tb: RefineTable>(tables: &[Tb], grammar: &GrammarProfile) -> Self {
-        Self::from_names(tables.iter().map(|t| (t.schema(), t.name())), grammar)
+        Self::from_names(tables.iter().map(RefineTable::identity), grammar)
     }
 
     fn from_names<'a>(names: impl IntoIterator<Item = (&'a str, &'a str)>, grammar: &GrammarProfile) -> Self {

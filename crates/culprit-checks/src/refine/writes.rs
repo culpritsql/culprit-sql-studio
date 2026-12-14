@@ -64,7 +64,7 @@ fn written_table<F, P: RefinePlan, C, V, W, Tb: RefineTable>(
         .write_target(q, admitted_query_plan(q, cx.plans), &cx.snapshot.server.database, cx.profile.grammar())
         .ok()??;
     matches!(target.verb, "insert" | "update" | "merge")
-        .then(|| (target.verb, cx.snapshot.tables[target.table].qualified().to_ascii_lowercase()))
+        .then(|| (target.verb, cx.snapshot.tables[target.table].table_stat().qualified().to_ascii_lowercase()))
 }
 
 /// Native plans and SQL identify a query's one write target. The lower join sees only this proof.
@@ -104,8 +104,9 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                 let Some(bloat) = &f_facts.bloat else { continue };
                 if !tables
                     .iter()
+                    .map(RefineTable::table_stat)
                     .find(|t| t.qualified().eq_ignore_ascii_case(&table))
-                    .and_then(|table| dead_share(table.dead_rows(), table.rows()))
+                    .and_then(|table| dead_share(table.dead_rows, table.rows))
                     .is_some_and(|dead| dead >= bloat.share * cx.host.dead_explains_bloat)
                 {
                     continue;
@@ -236,7 +237,7 @@ pub fn apply<
             let found = s
                 .tables
                 .iter()
-                .find(|t| t.qualified().eq_ignore_ascii_case(&f.subject.name))
+                .find(|t| t.table_stat().qualified().eq_ignore_ascii_case(&f.subject.name))
                 .expect("retained table evidence");
             restate_large_rows(&table_context, found, facts, listed.clone())
         };

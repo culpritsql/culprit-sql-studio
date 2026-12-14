@@ -398,13 +398,14 @@ fn large_table<'s, P, C, V, W, T: RefineTable>(
     // The columns that can hold them, from the catalog: nothing is sampled. Which of them hold the bytes isn't known
     // without reading the data: these are the columns that can.
     let FindingLargeRows { rows, size, large } = facts;
+    let row = t.table_stat();
     let profile = admission.profile;
     let mut columns: Vec<_> = admission
         .columns
         .iter()
         .filter(|c| {
-            c.schema.eq_ignore_ascii_case(t.schema())
-                && c.table.eq_ignore_ascii_case(t.name())
+            c.schema.eq_ignore_ascii_case(&row.schema)
+                && c.table.eq_ignore_ascii_case(&row.name)
                 && profile.is_large_value_column_type(&c.data_type)
         })
         .collect();
@@ -419,7 +420,7 @@ fn large_table<'s, P, C, V, W, T: RefineTable>(
         .filter(|_| !statements.is_empty());
     // Growth since the newest scan at least an hour back, when there is one: named by its time, since it is not
     // always the scan just before.
-    let name = t.qualified();
+    let name = row.qualified();
     let growth = admission.earlier.and_then(|b| {
         let then = b.bytes(&name)?;
         let days = (format::epoch_seconds(admission.taken_at)? - format::epoch_seconds(&b.taken_at)?) / 86400.0;
@@ -439,7 +440,7 @@ fn large_table<'s, P, C, V, W, T: RefineTable>(
         large,
         columns: columns.iter().map(|c| c.name.clone()).collect(),
         // Dead versions hold their values until VACUUM: said how much of the table they are.
-        dead: culprit_check_kit::table_advice::dead_share(t.dead_rows(), t.rows()).filter(|d| *d >= 0.2),
+        dead: culprit_check_kit::table_advice::dead_share(row.dead_rows, row.rows).filter(|d| *d >= 0.2),
         workload: admission.workload,
         engine_name: admission.server.engine.to_string(),
         statements,
@@ -454,19 +455,19 @@ fn large_table<'s, P, C, V, W, T: RefineTable>(
 }
 
 fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> Words {
-    let (t, rows, size, large_bytes) = (large.table, large.rows, large.size, large.large);
+    let (t, rows, size, large_bytes) = (large.table.table_stat(), large.rows, large.size, large.large);
     let average = size / rows;
     let share = large_bytes / size;
     let mut f = Words::default();
     let (rows_said, size_said, average_said) = (format::count(rows), format::bytes(size), format::bytes(average));
     f.title =
-        t!("check.large_rows.title", table = t.name(), size = &size_said, rows = &rows_said, average = &average_said);
+        t!("check.large_rows.title", table = &t.name, size = &size_said, rows = &rows_said, average = &average_said);
     let shown: Vec<String> = large.columns.iter().take(6).cloned().collect();
     let mut summary = vec![match (shown.as_slice(), large.columns.len()) {
         ([], _) => t!(
             "check.large_rows.summary.size",
             rows = &rows_said,
-            table = t.name(),
+            table = &t.name,
             size = &size_said,
             average = &average_said,
             share = share_words(share)
@@ -474,7 +475,7 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
         ([one], 1) => t!(
             "check.large_rows.summary.size_column",
             rows = &rows_said,
-            table = t.name(),
+            table = &t.name,
             size = &size_said,
             average = &average_said,
             share = share_words(share),
@@ -483,7 +484,7 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
         (names, n) if n > names.len() => t!(
             "check.large_rows.summary.size_columns_more",
             rows = &rows_said,
-            table = t.name(),
+            table = &t.name,
             size = &size_said,
             average = &average_said,
             share = share_words(share),
@@ -493,7 +494,7 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
         (names, _) => t!(
             "check.large_rows.summary.size_columns",
             rows = &rows_said,
-            table = t.name(),
+            table = &t.name,
             size = &size_said,
             average = &average_said,
             share = share_words(share),

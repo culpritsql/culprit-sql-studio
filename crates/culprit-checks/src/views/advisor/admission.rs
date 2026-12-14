@@ -7,7 +7,7 @@ use culprit_model::{
 };
 
 use super::tables::ObservedTables;
-use crate::refine::{RefinableFinding, without_database};
+use crate::refine::{RefinableFinding, RefineTable, without_database};
 use crate::workload_evidence::RecordedStatements;
 
 pub(super) fn all_historical<P, C, V, W>(
@@ -45,10 +45,10 @@ fn retain_current_work<P, C, V, W>(
     true
 }
 
-pub(super) fn prune_and_rank<P, C, V, W>(
+pub(super) fn prune_and_rank<P, C, V, W, T: RefineTable>(
     profile: &Profile,
     database: &str,
-    tables: &ObservedTables<'_>,
+    tables: &ObservedTables<'_, T>,
     findings: &[impl RefinableFinding],
     statements: &RecordedStatements<'_, P, C, V, W>,
     candidates: &mut Vec<IndexCandidate>,

@@ -267,8 +267,8 @@ pub fn drop_index_for_table_in(
 }
 
 /// Inserts establish the row counter. Some sources report only that value.
-pub fn table_row_writes(inserts: Option<f64>, updates: Option<f64>, deletes: Option<f64>) -> Option<f64> {
-    Some(inserts? + updates.unwrap_or(0.0) + deletes.unwrap_or(0.0))
+pub fn table_row_writes<Storage>(table: &TableStat<Storage>) -> Option<f64> {
+    Some(table.inserts? + table.updates.unwrap_or(0.0) + table.deletes.unwrap_or(0.0))
 }
 
 /// Inserts, updates and deletes on a table since its counters started, and the days they cover (at least an hour).
@@ -281,10 +281,7 @@ pub fn measured_table_writes<'a, Storage>(
     let writes = indexes
         .find(|index| index.is_clustered || index.is_primary_key)
         .and_then(|index| index.writes)
-        .or_else(|| {
-            let table = table?;
-            table_row_writes(table.inserts, table.updates, table.deletes)
-        })?;
+        .or_else(|| table.and_then(table_row_writes))?;
     let days = crate::settings::counter_days_for_rate(uptime_hours)?;
     Some((writes, days))
 }
