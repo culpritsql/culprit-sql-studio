@@ -31,41 +31,13 @@ use catalog::{CatalogReview, KeyLayout, SearchIndex, Usage};
 use duplicate::DuplicateIndex;
 use overlap::OverlappingIndex;
 
-use culprit_check_kit::counter_period::CounterPeriod;
+use culprit_check_kit::counter_period::{CounterPeriod, CounterWindow};
 
 /// A plan can omit the schema. Any table with this name keeps the target plausible.
 /// Missing catalog data and current activity both preclude a disappearance verdict.
 pub fn table_gone<'a>(table: &str, names: impl Iterator<Item = &'a str>, all_history: impl FnOnce() -> bool) -> bool {
     let mut names = names.peekable();
     names.peek().is_some() && !names.any(|name| name.eq_ignore_ascii_case(table)) && all_history()
-}
-
-#[derive(Clone, Copy, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct CounterReading {
-    pub period: CounterPeriod,
-    pub days: Option<f64>,
-    pub say_per_day: bool,
-    pub(crate) may_have_reset: bool,
-}
-
-impl CounterReading {
-    pub fn observed<P, C, V, W>(
-        server: &culprit_model::ServerInfo,
-        workload: Option<&culprit_model::workload::Workload<P, C, V, W>>,
-        uptime_hours: Option<f64>,
-        taken_at: &str,
-        profile: &culprit_model::Profile,
-    ) -> Self {
-        use culprit_check_kit::settings;
-        let days = settings::counter_days_for_rate(uptime_hours);
-        Self {
-            period: settings::CounterClock::observed(server, workload, uptime_hours, taken_at, profile).period(),
-            days,
-            say_per_day: days.is_some_and(|days| settings::counters_measure_a_day(server, workload, days, profile)),
-            may_have_reset: settings::statement_counters_may_have_reset(server, workload, profile),
-        }
-    }
 }
 
 #[derive(Clone, EngineOwners)]
@@ -102,7 +74,7 @@ pub struct AdmittedCatalog<'a> {
     base: &'a SnapshotBase,
     review: Arc<CatalogReview<'a>>,
     server: culprit_model::ResolvedServer<'a>,
-    reading: CounterReading,
+    reading: CounterWindow,
     complete: bool,
     available: bool,
 }
@@ -142,13 +114,7 @@ impl<'a> AdmittedCatalog<'a> {
             base,
             review: Arc::new(review),
             server: culprit_model::ResolvedServer::open(&fields.server, scan.engine())?,
-            reading: CounterReading::observed(
-                &fields.server,
-                workload,
-                fields.pressure.as_ref().and_then(|p| p.uptime_hours),
-                fields.taken_at.as_str(),
-                scan.engine().spec(),
-            ),
+            reading: CounterWindow::on_scan(scan),
             complete: workload.is_some_and(|w| culprit_check_kit::evidence::complete_workload(w, &fields.sources)),
             available: facts.catalog_available,
         })
@@ -179,7 +145,7 @@ impl<'a> AdmittedCatalog<'a> {
         self.review.usage
     }
 
-    pub fn reading(&self) -> CounterReading {
+    pub fn reading(&self) -> CounterWindow {
         self.reading
     }
 

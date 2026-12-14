@@ -1,34 +1,26 @@
 //! The cost of SQL Server heap tables from their observed forwarded reads.
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict,
-    Wording, Words,
-    counter_period::CounterPeriod,
-    evidence::{HOURS_PER_DAY, RateBasis, Requirement},
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording,
+    Words,
+    counter_period::CounterWindow,
+    evidence::{RateBasis, Requirement},
 };
 use culprit_model::catalog::TableStat;
 use culprit_model::finding::{Category, Confidence, FindingFacts, FindingRole, Subject, SubjectKind};
-use culprit_model::{Capability, CheckId, EngineOwners, Fix, MetricKey, Result, Severity, Unit, format, key, t};
+use culprit_model::{Capability, CheckId, Fix, MetricKey, Result, SectionProvenance, Severity, Unit, format, key, t};
 
 const MIN_HEAP_ROWS: f64 = 100_000.0;
 const TITLE_FORWARDED_PER_DAY: f64 = 1_000.0;
 const MEDIUM_FORWARDED_PER_DAY: f64 = 100_000.0;
 
-#[derive(Clone, Copy, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct HeapCounterWindow {
-    pub counted: CounterPeriod,
-    pub rate_days: Option<f64>,
-    pub describe_rate: bool,
-}
-
 pub struct HeapTableDiagnosis {
-    counter_window: Contributed<HeapCounterWindow>,
+    origin: SectionProvenance,
     declaration: CheckDecl,
 }
 
 impl HeapTableDiagnosis {
-    pub fn bind(id: CheckId, counter_window: Contributed<HeapCounterWindow>) -> Self {
+    pub fn bind(id: CheckId, origin: SectionProvenance) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Maintenance);
         declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
         declaration.capabilities = &[Capability::TableStats];
@@ -36,7 +28,7 @@ impl HeapTableDiagnosis {
             scan.base().fields().tables.iter().any(|table| table.is_heap.is_some() && table.rows.is_some())
         })];
         declaration.refine_role = Some(FindingRole::HeapTable);
-        Self { counter_window, declaration }
+        Self { origin, declaration }
     }
 }
 
@@ -48,8 +40,8 @@ impl Diagnosis for HeapTableDiagnosis {
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let counter_window = *scan.contribution(&self.counter_window)?;
-        Ok(heap_tables(&scan.base().fields().tables, counter_window).into_iter().map(decision).collect())
+        scan.require_origin(&self.origin)?;
+        Ok(heap_tables(&scan.base().fields().tables, CounterWindow::on_scan(scan)).into_iter().map(decision).collect())
     }
 
     fn verdict(&self, case: &HeapTable<'_>) -> Verdict {
@@ -65,8 +57,7 @@ culprit_check_kit::diagnose!(HeapTableDiagnosis);
 
 /// A large SQL Server table stored as a heap, and what its forwarded reads establish.
 pub struct HeapTable<'s> {
-    counted: CounterPeriod,
-    more_than_a_day: bool,
+    window: CounterWindow,
     table: &'s TableStat,
     rows: f64,
     /// Reads that followed a forwarding pointer to another page, since the counters started.
@@ -79,7 +70,7 @@ pub struct HeapTable<'s> {
 }
 
 /// The heaps worth a finding: 100K rows or more.
-fn heap_tables(tables: &[TableStat], period: HeapCounterWindow) -> Vec<HeapTable<'_>> {
+fn heap_tables(tables: &[TableStat], window: CounterWindow) -> Vec<HeapTable<'_>> {
     tables
         .iter()
         .filter_map(|table| {
@@ -88,22 +79,17 @@ fn heap_tables(tables: &[TableStat], period: HeapCounterWindow) -> Vec<HeapTable
                 return None;
             }
             let forwarded = table.forwarded_fetches.filter(|count| *count > 0.0);
-            let per_day = forwarded.zip(period.rate_days).map(|(forwarded, days)| forwarded / days);
-            let title_forwarded = match (per_day, forwarded, period.rate_days) {
+            let per_day = forwarded.zip(window.days).map(|(forwarded, days)| forwarded / days);
+            let title_forwarded = match (per_day, forwarded, window.days) {
                 (Some(per_day), Some(total), Some(days)) if per_day >= TITLE_FORWARDED_PER_DAY => Some((total, days)),
                 _ => None,
             };
             Some(HeapTable {
-                counted: period.counted,
-                more_than_a_day: period.describe_rate,
+                window,
                 table,
                 rows,
                 forwarded,
-                said_per_day: per_day.filter(|_| {
-                    period
-                        .rate_days
-                        .is_some_and(|days| RateBasis::CounterHours(days * HOURS_PER_DAY).per_day_is_measured())
-                }),
+                said_per_day: per_day.filter(|_| window.say_per_day),
                 title_forwarded,
                 severity: if per_day.is_some_and(|rate| rate >= MEDIUM_FORWARDED_PER_DAY) {
                     Severity::Medium
@@ -171,7 +157,7 @@ fn words(heap: &HeapTable<'_>) -> Words {
         Some((total, days)) => t!(
             "check.heap_table.title.forwarded",
             table = &t.name,
-            how_many = heap.counted.how_many(total, days, key!("common.noun.time"), heap.more_than_a_day)
+            how_many = heap.window.how_many(total, days, key!("common.noun.time"))
         ),
         None => t!("check.heap_table.title.no_clustered_index", table = &t.name, rows = format::count(heap.rows)),
     };
@@ -182,11 +168,11 @@ fn words(heap: &HeapTable<'_>) -> Words {
             Some(per_day) => t!(
                 "check.heap_table.summary.forwarded_per_day",
                 count = count,
-                since = heap.counted.say(),
+                since = heap.window.period.say(),
                 per_day = format::count(per_day)
             ),
             None => {
-                t!("check.heap_table.summary.forwarded", count = count, since = heap.counted.say())
+                t!("check.heap_table.summary.forwarded", count = count, since = heap.window.period.say())
             }
         });
     }

@@ -1,5 +1,4 @@
 //! Bind the advisor to the same admitted catalog and plan handles as the missing-index check.
-use super::parameterized::{parameterized_filter, remainder_sql, selected_index};
 use super::{
     MISSING_INDEX_DECLARATION,
     candidates::{asking_queries, merge_candidates},
@@ -10,6 +9,7 @@ use culprit_checks::views::advisor::advice_query;
 use culprit_model::FindingId;
 use culprit_model::engine_access::CheckPlans;
 use culprit_model::reports::advice::IndexCandidate;
+use culprit_mssql::optimizer_index_check::FilteredIndex;
 use culprit_mssql::optimizer_index_check::advisor::{Evidence as OptimizerEvidence, Remedy};
 use culprit_mssql::optimizer_index_check::assessment::{Assessment, trim_includes};
 use culprit_mssql::optimizer_requests::Candidate;
@@ -42,8 +42,13 @@ fn bind(
         snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
         snapshot.tuning.as_ref(),
     );
-    let filter = parameterized_filter(snapshot, &candidate, &linked);
     let table = snapshot.table(&candidate.schema, &candidate.table);
+    let filter = FilteredIndex::for_request(
+        &candidate,
+        snapshot.indexes.iter().map(|index| &index.base),
+        table.and_then(|table| table.kind.as_deref()),
+        &linked,
+    );
     let table_rows = table.and_then(|table| table.rows);
     if !assessment.permits_advice(table_rows, filter.as_ref()) {
         return None;
@@ -57,7 +62,7 @@ fn bind(
     let remedy = match filter {
         Some(filter) => {
             let remainder = filter.remainder(&candidate.include);
-            let sql = remainder_sql(source, &filter, &remainder)?;
+            let sql = filter.statement(&remainder, source.server(), source.policies())?;
             Remedy::Filtered { filter, remainder, sql }
         }
         None => {
@@ -69,7 +74,10 @@ fn bind(
                 engine,
                 source.policies(),
             );
-            let rebuilt = fix.rebuilt_row.map(|row| selected_index(row, &snapshot.indexes[row]));
+            let rebuilt = match fix.rebuilt_row {
+                Some(row) => Some(&snapshot.indexes.get(row)?.base),
+                None => None,
+            };
             Remedy::Catalog { fix, rebuilt }
         }
     };
