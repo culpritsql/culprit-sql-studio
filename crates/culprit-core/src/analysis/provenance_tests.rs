@@ -192,6 +192,72 @@ fn report_evidence_deduplicates_collected_snapshot_when_identical_to_input() {
     );
 }
 
+#[derive(Default)]
+struct ObservedDescription {
+    descriptions: std::sync::atomic::AtomicUsize,
+    runs: std::sync::atomic::AtomicUsize,
+    replacement: Option<&'static str>,
+}
+
+impl Check for ObservedDescription {
+    fn info_in(&self, engines: crate::CheckEngines<'_>) -> CheckInfo {
+        let count = self.descriptions.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = if count == 0 { None } else { self.replacement }.unwrap_or("observed-description");
+        CheckInfo {
+            id: culprit_model::CheckId::parse(id).unwrap(),
+            title: format!("observation-{count}"),
+            category: culprit_model::finding::Category::Queries,
+            description: String::new(),
+            engines: engines.where_supported(|_| true),
+            requires: vec![],
+        }
+    }
+
+    fn run_in(
+        &self,
+        _: &Snapshot,
+        _: culprit_model::engine_access::EngineAccess,
+        _: culprit_model::engine_access::CheckPlans<'_>,
+    ) -> Vec<Finding> {
+        self.runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Vec::new()
+    }
+}
+
+#[test]
+fn one_description_per_run_drives_both_assessment_and_provenance() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let input = snapshot();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&input.server.engine)).unwrap();
+    let owner = roster.require(&input.server.engine).unwrap();
+    let observed = Arc::new(ObservedDescription::default());
+    let pipeline =
+        Pipeline::builtin().without_checks().with_check_in(observed.clone(), crate::CheckEngines::Admitted(&roster));
+    assert_eq!(observed.descriptions.load(Relaxed), 1);
+    for pass in 1..=2 {
+        let report = pipeline.run_admitted(input.clone(), &roster, owner).unwrap();
+        assert_eq!(observed.descriptions.load(Relaxed), pass + 1);
+        assert_eq!(observed.runs.load(Relaxed), pass);
+        let provenance = report.provenance.unwrap();
+        assert_eq!(provenance.pipeline.checks, ["observed-description"]);
+        assert_eq!(report.assessments.len(), 1);
+        assert_eq!(report.assessments[0].title, format!("observation-{pass}"));
+        assert_eq!(report.assessments[0].check, provenance.pipeline.checks[0]);
+    }
+}
+
+#[test]
+fn a_changed_extension_identity_is_rejected_before_it_can_run() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let input = snapshot();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&input.server.engine)).unwrap();
+    let owner = roster.require(&input.server.engine).unwrap();
+    let replaced = Arc::new(ObservedDescription { replacement: Some("config"), ..Default::default() });
+    let pipeline = Pipeline::builtin().with_check_in(replaced.clone(), crate::CheckEngines::Admitted(&roster));
+    assert!(pipeline.run_admitted(input, &roster, owner).is_err());
+    assert_eq!(replaced.runs.load(Relaxed), 0);
+}
+
 #[test]
 fn wrong_snapshot_owner_is_refused_before_any_plugin_callback() {
     struct NeverCalled;
