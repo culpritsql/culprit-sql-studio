@@ -10,7 +10,6 @@ use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
 use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
 use culprit_mssql::dataset::{DatabaseAnalysis, DatasetRules};
-use culprit_mssql::operations::reads::cleanup::RetainedCleanup;
 use culprit_mssql::plan_cache::summary::PlanCacheSummary;
 
 fn populate_backup_history(
@@ -112,16 +111,17 @@ impl Snapshot {
         let complete = original.is_read_complete();
         let rows = || points.iter().map(|&(_, row)| row);
         if self.server.engine == culprit_portable_roster::engine_ids::MSSQL {
-            self.apply_retained_cleanup(rows())?;
+            let cleanup = original.source().retained_cleanup(rows())?;
+            if let Some(oldest) = cleanup.oldest() {
+                self.pressure.get_or_insert_with(Pressure::default).oldest_transaction = Some(oldest);
+            }
             if header.dataset == SnapshotDataset::Cleanup {
-                for coverage in &header.sources {
-                    if culprit_mssql::operations::reads::cleanup::CleanupFamily::declared(&coverage.source).is_some() {
-                        RetainedCoverage::record(
-                            &mut self.sources,
-                            coverage.state.recorded_outcome(coverage.source_id()?, complete),
-                        );
-                    }
-                }
+                culprit_evidence::original_projection::state::record_sources(
+                    &mut self.sources,
+                    &header.sources,
+                    rows().map(|row| row.source.as_str()),
+                    complete,
+                )?;
             }
         }
         if header.dataset != SnapshotDataset::Operational {
@@ -149,17 +149,6 @@ impl Snapshot {
         }
         self.set_spaces(storage.projected_spaces().collect());
         crate::facts::mssql::set_storage_read(self, Some(Box::new(storage)));
-        Ok(())
-    }
-
-    fn apply_retained_cleanup<'a>(&mut self, rows: impl Iterator<Item = &'a crate::Observation>) -> Result<()> {
-        let mut cleanup = RetainedCleanup::default();
-        for row in rows {
-            row.record_cleanup(&mut cleanup)?;
-        }
-        if let Some(oldest) = cleanup.oldest() {
-            self.pressure.get_or_insert_with(Pressure::default).oldest_transaction = Some(oldest);
-        }
         Ok(())
     }
 }

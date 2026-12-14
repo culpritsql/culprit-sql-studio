@@ -7,10 +7,10 @@ use super::{
 };
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::evidence::NativeProjection;
-use crate::facts::CleanupObservation;
 use crate::retained_synthesis::remap_integrity;
 use culprit_model::{cleanup_report::CleanupReport, locate_error};
-use culprit_mssql::operations::reads::cleanup::{CleanupFamily, RetainedCleanup, has_local_cleanup_owner};
+use culprit_mssql::operations::reads::cleanup::CleanupFamily;
+use culprit_postgres_knowledge::synthesis::cleanup::verify_retained_holders;
 use culprit_protocol::SourcePartition;
 
 pub fn cleanup(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<CleanupReport>> {
@@ -38,33 +38,28 @@ pub fn from_original(original: &NativeProjection<'_>) -> Result<CleanupReport> {
     {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
-    let local =
-        native.dataset == SnapshotDataset::Cleanup && matches!(source.partition, SourcePartition::InstanceLocal { .. });
-    if local && !has_local_cleanup_owner(&source.snapshot_read_context()?) {
-        return Err(locate_error!(invalid()));
+    let groups = CapturedState::from_original(original)?;
+    let rows = groups.iter().flat_map(|group| group.rows().iter().copied());
+    let holders = native.dataset == SnapshotDataset::Cleanup && source.partition == SourcePartition::Target;
+    if holders {
+        verify_retained_holders(
+            &source.target,
+            &source.partition,
+            native,
+            rows.map(crate::Observation::retention_row),
+        )?;
+    } else {
+        source.retained_cleanup(rows)?;
     }
 
-    let mut cleanup = RetainedCleanup::default();
     let mut observations = Vec::new();
     let mut sources = Vec::new();
-    for group in CapturedState::from_original(original)? {
+    for group in groups {
         let outcome = group.outcome()?;
-        if native.dataset == SnapshotDataset::Cleanup && !local {
-            verify_retained_holders(&group)?;
-        } else {
-            for row in group.rows() {
-                row.record_cleanup(&mut cleanup)?;
-            }
-            let family = CleanupFamily::declared(&group.coverage.source);
-            if local && family.is_none() {
-                return Err(locate_error!(invalid()));
-            }
-            if !family.is_some_and(CleanupFamily::explains_cleanup) {
-                continue;
-            }
+        if holders || CleanupFamily::declared(&group.coverage.source).is_some_and(CleanupFamily::explains_cleanup) {
+            sources.push(outcome);
+            observations.extend(group.into_rows());
         }
-        sources.push(outcome);
-        observations.extend(group.into_rows());
     }
     if sources.is_empty() {
         return Err(DeliveryProblem::UnsupportedSchema.error());
@@ -74,21 +69,4 @@ pub fn from_original(original: &NativeProjection<'_>) -> Result<CleanupReport> {
         &sources,
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
-}
-
-fn verify_retained_holders(group: &CapturedState<'_>) -> Result<()> {
-    let bounds = group.bounds()?;
-    let database = &group.database()?.database;
-    for row in group.rows() {
-        match row.body.cleanup_observation() {
-            Some(CleanupObservation::Holder(holder)) => {
-                culprit_postgres_knowledge::synthesis::cleanup::verify_retained_holder_bounds(
-                    &bounds, holder, database,
-                )?
-            }
-            Some(CleanupObservation::Coverage(_)) => (),
-            _ => return Err(locate_error!(invalid())),
-        }
-    }
-    Ok(())
 }

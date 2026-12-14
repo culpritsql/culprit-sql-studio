@@ -1,33 +1,32 @@
 use crate::facts::CleanupObservation;
-use culprit_mssql::operations::reads::{
-    cleanup::{CleanupFamily, CleanupPoint, RetainedCleanup},
-    version_store,
-};
+use crate::telemetry::CollectionDescription;
+use culprit_model::Result;
+use culprit_mssql::operations::reads::cleanup::{CleanupPoint, RetainedCleanup};
+
+impl CollectionDescription {
+    pub(in crate::retained_synthesis) fn retained_cleanup<'a>(
+        &self,
+        rows: impl Iterator<Item = &'a crate::Observation>,
+    ) -> Result<RetainedCleanup<'a>> {
+        let snapshot = self.observation.snapshot().ok_or_else(super::invalid)?;
+        RetainedCleanup::from_snapshot(
+            &self.target,
+            &self.partition,
+            snapshot,
+            rows.map(|row| (row.source.as_str(), row.retained_cleanup_point())),
+        )
+    }
+}
 
 impl crate::Observation {
-    pub(in crate::retained_synthesis) fn record_cleanup<'a>(
-        &'a self,
-        capture: &mut RetainedCleanup<'a>,
-    ) -> culprit_model::Result<()> {
-        let sample = match self.body.cleanup_observation() {
+    pub(in crate::retained_synthesis) fn retained_cleanup_point(&self) -> Option<CleanupPoint<'_>> {
+        match self.body.cleanup_observation() {
             Some(CleanupObservation::Horizon(row)) => Some(CleanupPoint::Horizon(row)),
             Some(CleanupObservation::VersionStore(_)) => Some(CleanupPoint::Persistent),
-            _ => self.retained_version_store_bytes().map(CleanupPoint::Tempdb),
-        };
-        capture.record(&self.source, sample)
-    }
-
-    pub(in crate::retained_synthesis) fn retained_version_store_bytes(&self) -> Option<f64> {
-        let crate::ObservationBody::CounterSample(sample) = &self.body else { return None };
-        if self.source != CleanupFamily::Tempdb.source().name
-            || self.key != sample.key
-            || self.scope != sample.scope
-            || self.identity.is_some()
-            || self.window.is_some()
-            || self.coverage.is_some()
-        {
-            return None;
+            _ => {
+                let crate::ObservationBody::CounterSample(sample) = &self.body else { return None };
+                CleanupPoint::from_gauge(&self.observed_sample(), sample)
+            }
         }
-        version_store::bytes(sample)
     }
 }
