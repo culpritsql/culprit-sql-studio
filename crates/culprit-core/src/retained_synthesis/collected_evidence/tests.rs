@@ -1966,14 +1966,6 @@ async fn scoped_catalog_admits_and_qualifies_its_authenticated_native_rows() {
     let mut wrong_dataset = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut wrong_dataset.observation else { panic!("catalog") };
     snapshot.dataset = SnapshotDataset::Triggers;
-    let wrong_dataset = ReadOnlyFixture::capture_selected(
-        wrong_dataset,
-        rows.clone(),
-        433,
-        "2020-01-01T11:00:00Z",
-        &[EvidenceFamily::ObjectDefinitions],
-    )
-    .await;
     let matching = ReadOnlyFixture::capture_selected(
         source,
         rows,
@@ -2003,9 +1995,19 @@ async fn scoped_catalog_admits_and_qualifies_its_authenticated_native_rows() {
             .expect("catalog analysis must validate the original before running checks");
         assert_eq!(serde_json::to_value(error).unwrap(), restricted_error);
     }
-    let wrong_dataset = wrong_dataset.verified_original().unwrap();
+    let row = matching.records()[0].row();
+    let refused =
+        <TelemetryRecord as culprit_protocol::CaptureExport>::export(&wrong_dataset, &row.capture, row.record.clone())
+            .unwrap_err();
+    assert_eq!(refused.diagnostic().unwrap().locator(), Some("telemetry.replay.catalog_dataset_matches"));
+
+    // A current writer cannot seal that mismatch. Reopen the real rows under the
+    // substituted header and its own scope so a stale scope cannot mask the error.
+    let mut substituted = matching.clone();
+    substituted.source = &wrong_dataset;
+    substituted.receipt.source_scope_id = wrong_dataset.captured_range().unwrap().scope_id;
     for roster in [&full, &narrow] {
-        let Err(error) = catalogs::CatalogContext::from_catalog_primary_in(&wrong_dataset, &[&wrong_dataset], roster)
+        let Err(error) = catalogs::CatalogContext::from_catalog_primary_in(&substituted, &[&substituted], roster)
         else {
             panic!("a constraint row cannot qualify a trigger catalog");
         };

@@ -486,6 +486,38 @@ mod tests {
     }
 
     #[test]
+    fn one_recovered_row_of_a_larger_population_cannot_be_a_focused_point() {
+        let target = CollectionTarget::Database(DatabaseIdentity::server(
+            culprit_model::EngineId::from_static("test-owner"),
+            "inventory",
+            "host",
+            1234,
+            None,
+        ));
+        let point = 7;
+        let select = |declared, present: bool, read_complete| {
+            let coverage = StateSourceCoverage::observed("measured".into(), declared, true);
+            CapturedRows {
+                coverage: &coverage,
+                target: &target,
+                observed_from: "2020-01-01T00:00:00Z",
+                observed_until: "2020-01-01T00:00:01Z",
+                read_complete,
+                rows: present.then_some(&point).into_iter().collect(),
+            }
+            .single_row()
+            .map(|value| value.copied())
+        };
+        assert_eq!(select(1, true, true).unwrap(), Some(point));
+        assert_eq!(select(1, false, false).unwrap(), None);
+        assert_eq!(select(0, false, true).unwrap(), None);
+        assert!(select(2, true, false).is_err());
+        assert!(select(2, false, false).is_err());
+        assert!(select(1, false, true).is_err());
+        assert!(select(0, true, false).is_err());
+    }
+
+    #[test]
     fn operational_coverage_preserves_unavailable_sources_and_rejects_foreign_rows() {
         let coverage = [
             StateSourceCoverage::collected("measured".into(), 1),
