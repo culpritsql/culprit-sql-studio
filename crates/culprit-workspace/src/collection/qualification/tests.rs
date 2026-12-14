@@ -60,7 +60,17 @@ async fn install(workspace: &Workspace, outbox: &mut Outbox, fixture: &Qualifica
         .qualify_recipe("measured", &fixture.recipe.id, fixture.request(), outbox, &CancellationToken::new())
         .await
         .unwrap();
-    assert_eq!(report.state, RecipeQualificationState::Installed);
+    assert_eq!(
+        report.state,
+        RecipeQualificationState::Installed,
+        "qualification gaps {:?}, queries {:?}, opens {}, pages {}, closes {}, assessments {}",
+        report.gaps,
+        report.source_queries,
+        fixture.opens(),
+        fixture.pages(),
+        fixture.closed(),
+        fixture.assessments()
+    );
 }
 
 #[tokio::test]
