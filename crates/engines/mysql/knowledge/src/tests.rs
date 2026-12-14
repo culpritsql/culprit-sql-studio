@@ -362,14 +362,23 @@ fn histogram_advice_needs_a_catalog_target_a_fixed_guess_and_an_alternative() {
         }],
     };
 
-    for (guess, alternatives, strategy, sql_fragment) in [
-        (10.0, true, HistogramStrategy::AnalyzeUpdateHistogram, Some("UPDATE HISTOGRAM ON")),
-        (100.0, true, HistogramStrategy::AnalyzePersistent, Some("PERSISTENT FOR COLUMNS")),
-        (25.0, true, HistogramStrategy::AnalyzeUpdateHistogram, None),
-        (10.0, false, HistogramStrategy::AnalyzeUpdateHistogram, None),
+    for (guess, alternatives, strategy, existing_schema, sql_fragment) in [
+        (10.0, true, HistogramStrategy::AnalyzeUpdateHistogram, None, Some("UPDATE HISTOGRAM ON")),
+        (10.0, true, HistogramStrategy::AnalyzeUpdateHistogram, Some("archive"), Some("UPDATE HISTOGRAM ON")),
+        (10.0, true, HistogramStrategy::AnalyzeUpdateHistogram, Some("sales"), None),
+        (100.0, true, HistogramStrategy::AnalyzePersistent, None, Some("PERSISTENT FOR COLUMNS")),
+        (25.0, true, HistogramStrategy::AnalyzeUpdateHistogram, None, None),
+        (10.0, false, HistogramStrategy::AnalyzeUpdateHistogram, None, None),
     ] {
         let queries = [candidate(guess, alternatives)];
-        let catalog = crate::histograms::HistogramCatalog { indexes: &[], histograms: Some(&[]) };
+        let existing = existing_schema.map(|schema| culprit_model::catalog::ColumnHistogram {
+            schema: schema.into(),
+            table: "orders".into(),
+            column: "customer".into(),
+            kind: None,
+            buckets: None,
+        });
+        let catalog = crate::histograms::HistogramCatalog { indexes: &[], histograms: Some(existing.as_slice()) };
         let cases = crate::histograms::decide_missing_histograms(&queries, &catalog, strategy, |_| {
             Some(crate::histograms::QueryImpact {
                 share: 0.1,
