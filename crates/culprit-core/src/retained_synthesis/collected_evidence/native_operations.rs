@@ -98,12 +98,7 @@ static BUILTIN_READS: &[CaptureRegistration] = &[
 ];
 
 fn meaning_key(source: &CollectionDescription) -> Result<Option<MeaningKey>> {
-    let dataset = source
-        .observation
-        .snapshot()
-        .map(|header| header.dataset)
-        .or_else(|| source.observation.paged_snapshot().map(|header| header.dataset));
-    let Some(dataset) = dataset else {
+    let Some(dataset) = source.observation.snapshot_dataset() else {
         // A selected snapshot's source cannot be repurposed as an unrelated history.
         if BUILTIN_READS.iter().any(|registration| {
             matches!(registration.meaning, ReadProjection::Selected { source: reserved, .. } if source.source == reserved)

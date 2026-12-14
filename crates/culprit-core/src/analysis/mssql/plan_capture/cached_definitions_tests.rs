@@ -161,6 +161,15 @@ fn native_statement_selection_does_not_substitute_the_heaviest_plan() {
     assert_eq!(selected.total_cost, 1.0);
     assert_eq!(selected.facts().query_hash.as_deref(), Some(HASH));
     assert_eq!(parse_plan(&xml).unwrap().total_cost, 99.0, "pasted-plan behavior is independent");
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let scope = crate::analysis::plan_presentation::scope(&roster);
+    assert!(
+        scope.read_cache_definition(&xml, &engine_ids::MSSQL).unwrap().is_none(),
+        "a generic cached definition has no statement selector for either plan"
+    );
+    let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
+    let scope = crate::analysis::plan_presentation::scope(&excluded);
+    assert!(scope.read_cache_definition(&xml, &engine_ids::MSSQL).is_err(), "admission precedes availability");
 }
 
 #[test]

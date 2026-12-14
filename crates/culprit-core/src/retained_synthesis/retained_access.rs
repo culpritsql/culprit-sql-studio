@@ -1,10 +1,8 @@
 //! Bind retained interpretation to the authenticated original and the operation's roster.
 use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
-use crate::retained_synthesis::retained_plan::RetainedPlans;
 use crate::{Report, SnapshotDraft as Snapshot, synthesis_report::RetainedReportParts};
 use culprit_check_kit::Contributions;
-use culprit_model::{EngineId, PlanPolicy, ResolvedEngine, Result, Roster, error_detail::DeliveryProblem};
-use culprit_plans::PlanReadStep;
+use culprit_model::{EngineId, ResolvedEngine, Result, Roster, error_detail::DeliveryProblem};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 #[derive(Clone, Copy)]
@@ -37,28 +35,8 @@ impl<'a> RetainedAccess<'a> {
         self.roster
     }
 
-    #[cfg(any(test, feature = "native-plan-codecs"))]
-    pub(crate) fn require_parser(self, tag: &str) -> Result<()> {
-        let Self { roster, owner } = self;
-        RetainedPlans::new(owner, culprit_core::analysis::plan_presentation::scope(roster)).require_codec(tag)
-    }
-
-    pub(crate) fn detect(self, text: &str) -> Result<Option<culprit_plans::DetectedFormat>> {
-        let Self { roster, owner } = self;
-        RetainedPlans::new(owner, culprit_core::analysis::plan_presentation::scope(roster)).detect(text)
-    }
-
     pub(crate) fn parse(self, text: &str) -> Result<Option<Plan>> {
-        self.parse_observing(text, |_, _| {})
-    }
-
-    fn parse_observing(
-        self,
-        text: &str,
-        observe: impl FnMut(PlanReadStep, &'static PlanPolicy),
-    ) -> Result<Option<Plan>> {
-        let Self { roster, owner } = self;
-        RetainedPlans::new(owner, culprit_core::analysis::plan_presentation::scope(roster)).parse(text, observe)
+        crate::analysis::plan_presentation::scope(self.roster).read_retained(text, &self.id(), |_, _| {})
     }
 
     pub(crate) fn run(self, builder: &dyn ReportPartsBuilder, snapshot: Snapshot) -> Result<Report> {
@@ -190,13 +168,21 @@ mod tests {
         let reader = RetainedAccess::resolve(&roster, culprit_portable_roster::engine_ids::POSTGRES).unwrap();
         let postgres = r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#;
         let mysql = r#"{"query_block":{"select_id":1,"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":10}}}"#;
+        let scope = crate::analysis::plan_presentation::scope(reader.roster());
         let mut steps = Vec::new();
-        let plan = reader.parse_observing(postgres, |step, owner| steps.push((step, owner.id()))).unwrap().unwrap();
+        let plan =
+            scope.read_retained(postgres, &reader.id(), |step, owner| steps.push((step, owner.id()))).unwrap().unwrap();
         assert_eq!(plan.engine, culprit_portable_roster::engine_ids::POSTGRES);
+        let cached = scope.read_cache_definition(postgres, &reader.id()).unwrap().unwrap();
+        assert_eq!(plan.engine, cached.engine);
+        assert!(scope.read_cache_definition(mysql, &reader.id()).unwrap().is_none());
         assert!(!steps.is_empty());
         assert!(steps.iter().all(|(_, id)| *id == culprit_portable_roster::engine_ids::POSTGRES));
         assert!(
-            reader.parse_observing(mysql, |step, _| panic!("a foreign format reached {step:?}")).unwrap().is_none()
+            scope
+                .read_retained(mysql, &reader.id(), |step, _| panic!("a foreign format reached {step:?}"))
+                .unwrap()
+                .is_none()
         );
     }
 }

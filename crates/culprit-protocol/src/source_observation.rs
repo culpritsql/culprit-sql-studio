@@ -248,6 +248,18 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
         }
     }
 
+    /// Both snapshot transports carry the same dataset authority.
+    pub fn snapshot_dataset(&self) -> Option<Dataset>
+    where
+        Dataset: Copy,
+    {
+        match self.envelope() {
+            SourceObservationEnvelope::StateSnapshot(snapshot) => Some(snapshot.dataset),
+            SourceObservationEnvelope::PagedSnapshot(snapshot) => Some(snapshot.dataset),
+            _ => None,
+        }
+    }
+
     pub fn snapshot(&self) -> Option<&StateSnapshotDescription<Dataset>> {
         match self.envelope() {
             SourceObservationEnvelope::StateSnapshot(snapshot) => Some(snapshot),

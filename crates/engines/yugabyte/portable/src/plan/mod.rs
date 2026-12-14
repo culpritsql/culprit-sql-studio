@@ -17,6 +17,7 @@ pub use facts::{DocdbMetrics, YugabytePlanFacts};
 pub type OwnerFacts = YugabytePlanFacts;
 
 pub const CODEC_YUGABYTE_JSON: CodecRegistration<OwnerFacts> = CodecRegistration {
+    requires_statement_binding: false,
     tag: "yugabyte-json",
     label: catalog_key!("engine.plans.format.yugabyte_json"),
     priority: 3,

@@ -53,6 +53,7 @@ impl MysqlPlanRule {
 }
 
 pub const CODEC_MYSQL_JSON: CodecRegistration<OwnerFacts> = CodecRegistration {
+    requires_statement_binding: false,
     tag: "mysql-json",
     label: catalog_key!("engine.plans.format.mysql_json"),
     priority: 5,
@@ -65,6 +66,7 @@ pub const CODEC_MYSQL_JSON: CodecRegistration<OwnerFacts> = CodecRegistration {
 };
 
 pub const CODEC_MYSQL_TREE: CodecRegistration<OwnerFacts> = CodecRegistration {
+    requires_statement_binding: false,
     tag: "mysql-tree",
     label: catalog_key!("engine.plans.format.mysql_tree"),
     priority: 6,
