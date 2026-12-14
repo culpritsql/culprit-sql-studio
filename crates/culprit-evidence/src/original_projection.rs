@@ -11,6 +11,7 @@ pub mod analysis;
 pub mod catalog;
 pub mod changes;
 pub mod cleanup;
+pub mod commit_pipeline;
 pub mod context;
 pub mod coverage;
 pub mod deadlocks;

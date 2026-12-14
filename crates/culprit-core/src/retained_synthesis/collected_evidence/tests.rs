@@ -1047,7 +1047,7 @@ async fn detached_journal_positions_match_archive_receipts_even_across_gaps_and_
 
 #[tokio::test]
 async fn commit_inputs_use_the_native_row_ordinal_even_when_delivery_reorders_the_frame() {
-    use crate::retained_synthesis::checks_synthesis::explanations::commit_pipeline;
+    use culprit_evidence::original_projection::commit_pipeline::CommitEvidence;
 
     let (source, rows) = captures::blocking_context();
     let at = source.observation.activity().unwrap().observed_from.clone();
@@ -1056,15 +1056,30 @@ async fn commit_inputs_use_the_native_row_ordinal_even_when_delivery_reorders_th
     let original = capture.verified_original().unwrap();
     let mut reordered = original.clone();
     reordered.rows.reverse();
-    let inputs = commit_pipeline::inputs(&[&reordered], original.original()).unwrap();
-    assert_eq!(inputs.len(), 1);
-    let input = &inputs[0];
-    assert_eq!(input.rows.len(), 2);
-    for (row, ordinal) in input.rows.iter().zip([1, 0]) {
-        assert_eq!(row.reference.row_ordinal, ordinal);
-        assert_eq!(row.reference, original.reference(ordinal as usize).unwrap());
-        row.reference.validate_canonical_record(input.source, row.record).unwrap();
+    let primary = original.reference(0).unwrap();
+    let inputs = CommitEvidence::<_, crate::Observation, crate::telemetry::ReplicationObservation>::select(
+        &[&reordered],
+        &primary,
+    )
+    .unwrap();
+    assert!(inputs.snapshots().is_empty());
+    let input = inputs.primary();
+    assert_eq!(input.records().len(), 2);
+    for (index, ordinal) in [1, 0].into_iter().enumerate() {
+        let receipt = input.reference(index).unwrap();
+        assert_eq!(receipt.row_ordinal, ordinal);
+        assert_eq!(receipt, original.reference(ordinal as usize).unwrap());
+        receipt.validate_canonical_record(input.source(), &input.records()[index].row().record).unwrap();
     }
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&input.source().target.engine()).unwrap();
+    let report = crate::analysis::commit_pipeline::explain_in(
+        &[input],
+        &primary,
+        culprit_model::engine_access::EngineAccess::admitted(owner),
+    )
+    .unwrap();
+    assert_eq!(report.original, primary);
 }
 
 #[tokio::test]

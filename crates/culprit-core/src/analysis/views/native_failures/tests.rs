@@ -29,6 +29,34 @@ fn mysql_evidence(rows: Vec<MysqlErrorLogObservation>) -> EngineFact {
     })))
 }
 
+#[test]
+fn restored_native_failures_require_the_original_source_key_and_scope_before_extracting_a_row() {
+    let point = row(8, Some("MY-010935"));
+    let original = crate::Observation::engine_sample(
+        "native-failures",
+        point.key().unwrap(),
+        MysqlFact::MysqlErrorLog(Box::new(point)).into(),
+    );
+    let restore = |source: &str, original: &crate::Observation| {
+        EngineFact::native_failures_from_observations(
+            culprit_mysql_knowledge::ID,
+            source.into(),
+            "2026-11-13T10:00:00Z".into(),
+            "2026-11-13T10:00:01Z".into(),
+            None,
+            [original],
+        )
+    };
+    assert!(restore("native-failures", &original).is_ok());
+    assert!(restore("a-different-source", &original).is_err());
+    let mut altered = original.clone();
+    altered.key = row(9, Some("MY-010935")).key().unwrap();
+    assert!(restore("native-failures", &altered).is_err());
+    let mut altered = original;
+    altered.scope = culprit_model::MeasurementScope::Database;
+    assert!(restore("native-failures", &altered).is_err());
+}
+
 fn postgres_evidence(rows: Vec<PostgresLogFailureObservation>) -> EngineFact {
     EngineFact::Postgres(PostgresFact::LogFailures(Box::new(PostgresLogFailuresSnapshot {
         source: "native-failures".into(),
