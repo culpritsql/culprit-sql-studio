@@ -2,15 +2,10 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::evidence::requirements::Observation;
+
 use culprit_checks::repeated_request::RepeatedRequestDiagnosis;
 
-check!(
-    RepeatedRequestCheck: culprit_checks::repeated_request::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Observed(Observation::RequestCounts, &[])],
-);
+check!(RepeatedRequestCheck: culprit_checks::repeated_request::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&RepeatedRequestDiagnosis)

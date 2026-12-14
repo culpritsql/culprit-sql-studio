@@ -10,7 +10,7 @@ use crate::query_store::compilation::{
 };
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
-    Verdict, Wording, Words, evidence::Requirement,
+    Verdict, Wording, Words, evidence::requirements::Requirement,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, FindingFacts, QueryRef, Subject, SubjectKind, VerificationBasis,
@@ -23,17 +23,19 @@ pub const ID: &str = "compilation-policy";
 const MAX_POLICY_FINDINGS: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Queries, || {
-        culprit_check_kit::CheckText {
+    let mut declaration = CheckDecl::new(
+        CheckId::parse(ID).expect("declared check ID"),
+        Category::Queries,
+        &[
+            Requirement::Source(crate::read_sources::query_store::QUERY_COMPILATION.id),
+            Requirement::Incomplete(culprit_model::key!("evidence.compilation_policy_historical")),
+        ],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.compilation_policy.info.title"),
             description: culprit_model::t!("check.compilation_policy.info.description"),
-        }
-    });
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-    declaration.requires = &[
-        Requirement::Source(crate::read_sources::query_store::QUERY_COMPILATION.id),
-        Requirement::Observed(|_| false),
-    ];
     declaration
 });
 

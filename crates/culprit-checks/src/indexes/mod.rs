@@ -5,12 +5,11 @@ use culprit_check_kit::{
     severity_score,
 };
 use culprit_model::catalog::{ForeignKey, IndexStat};
-use culprit_model::coverage::source_outcome;
+
 use culprit_model::finding::{CatalogObjectRef, Category, Confidence, FixActionKind, Subject, SubjectKind};
 use culprit_model::i18n::Message;
 use culprit_model::{
-    Capability, EngineOwners, EngineRefusal, Fix, Result, Severity, SnapshotBase, SourceState, Unit, format, key,
-    message, t,
+    Capability, EngineOwners, EngineRefusal, Fix, Result, Severity, SnapshotBase, Unit, format, key, message, t,
 };
 use std::sync::{Arc, LazyLock};
 
@@ -372,32 +371,6 @@ fn subject(kind: SubjectKind, name: &str) -> Subject {
 fn set_label(words: &mut Words, label: String) {
     words.impact_label = label;
     words.impact_label_key.clear();
-}
-
-fn source_established(scan: &Scan<'_>, source: &str) -> bool {
-    source_outcome(&scan.base().fields().sources, source)
-        .is_some_and(|outcome| matches!(outcome.state, SourceState::Collected | SourceState::Empty))
-}
-
-fn has_index_catalog(scan: &Scan<'_>) -> bool {
-    let relevant = ["tables", "indexes", "foreign_keys", "columns", "catalog"];
-    let sources = &scan.base().fields().sources;
-    !scan.engine().spec().requires_sharding_for_index_catalog()
-        && relevant.iter().all(|source| {
-            source_outcome(sources, source)
-                .is_none_or(|outcome| !matches!(outcome.state, SourceState::Partial | SourceState::Unavailable))
-        })
-        && (source_established(scan, "catalog")
-            || (source_established(scan, "tables") && source_established(scan, "indexes")))
-}
-
-fn has_index_history(_: &Scan<'_>) -> bool {
-    false
-}
-
-fn has_table_writes(scan: &Scan<'_>) -> bool {
-    let tables = &scan.base().fields().tables;
-    !tables.is_empty() && tables.iter().all(|table| table.inserts.is_some())
 }
 
 fn counter_rate_basis(measured: bool, days: f64) -> culprit_check_kit::evidence::RateBasis {

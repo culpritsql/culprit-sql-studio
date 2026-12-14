@@ -2,15 +2,10 @@
 
 use super::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::evidence::requirements::QueryMeasure;
+
 use culprit_checks::chatty_query::ChattyDiagnosis;
 
-check!(
-    ChattyQueryCheck: culprit_checks::chatty_query::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Query(QueryMeasure::Work)],
-);
+check!(ChattyQueryCheck: culprit_checks::chatty_query::DECLARATION, kit = run);
 
 pub(crate) fn bind<'a>(source: crate::ResolvedSnapshot<'a>, base: &culprit_model::SnapshotBase) -> ChattyDiagnosis<'a> {
     ChattyDiagnosis::bind(

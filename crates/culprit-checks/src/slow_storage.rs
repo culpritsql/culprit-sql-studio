@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
-    evidence::{MEDIUM_MS_A_DAY, Requirement, counter_rate_per_day_since},
+    evidence::{MEDIUM_MS_A_DAY, counter_rate_per_day_since, requirements::Requirement},
     storage::{STORAGE_MIN_OPERATIONS, same_storage_population, timed_storage_operation},
 };
 use culprit_model::{
@@ -19,22 +19,16 @@ use culprit_model::{
 };
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("slow-storage").expect("declared check ID"), Category::Configuration, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.slow_storage.info.title"),
-                description: culprit_model::t!("check.slow_storage.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("slow-storage").expect("declared check ID"),
+        Category::Configuration,
+        &[Requirement::Pressure { signal: None, timed_files: true, complete: true }],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.slow_storage.info.title"),
+            description: culprit_model::t!("check.slow_storage.info.description"),
+        },
+    );
     declaration.dashboard_slot = Some(DashboardSignalSlot::SlowStorage);
-    declaration.requires = &[
-        Requirement::Source("file latency"),
-        Requirement::Observed(|scan| {
-            let Some(pressure) = &scan.base().fields().pressure else { return false };
-            culprit_check_kit::storage::timing_coverage(&pressure.files, false)
-                == culprit_check_kit::storage::StorageCoverage::Timed
-        }),
-    ];
     declaration
 });
 

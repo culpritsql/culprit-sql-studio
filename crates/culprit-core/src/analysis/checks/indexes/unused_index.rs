@@ -3,16 +3,11 @@
 use super::Finding;
 use super::diagnosis::catalog_origin;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Contributed, Scan};
 use culprit_checks::indexes::{CatalogCheck, CatalogRule, filter_groups::PreparedScans};
 use culprit_postgres_knowledge::family::invalid_index::{InvalidIndexCheck, InvalidIndexFacts};
 
-check!(
-    UnusedIndexCheck: culprit_checks::indexes::unused::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::IndexCatalog, Evidence::IndexHistory],
-);
+check!(UnusedIndexCheck: culprit_checks::indexes::unused::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&bind_unused(context.source, context.scans()?)?)

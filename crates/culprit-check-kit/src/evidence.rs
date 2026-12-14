@@ -42,22 +42,6 @@ impl RateBasis {
     }
 }
 
-#[derive(Clone, Copy)]
-pub enum Requirement {
-    Source(&'static str),
-    Observed(for<'s> fn(&Scan<'s>) -> bool),
-}
-
-impl Requirement {
-    pub fn established(self, scan: &Scan<'_>) -> bool {
-        match self {
-            Self::Source(id) => source_outcome(&scan.base().fields().sources, id)
-                .is_some_and(|outcome| matches!(outcome.state, SourceState::Collected | SourceState::Empty)),
-            Self::Observed(established) => established(scan),
-        }
-    }
-}
-
 /// Workload window semantics remain with the model's admitted workload.
 pub fn rate_per_day(scan: &Scan<'_>, total: Option<f64>) -> Option<f64> {
     scan.base().fields().workload.as_ref()?.rate_per_day(measured_total(total)?)
@@ -170,23 +154,6 @@ pub fn severity_for_workload_time<P, C, V, W>(
 pub fn severity_for_recent_time(hours: f64, time_ms: f64, share: f64) -> Severity {
     let a_day = if hours >= RATE_MIN_HOURS { time_ms * HOURS_PER_DAY / hours } else { time_ms };
     severity_for_share(share).min(severity_for_amount(a_day))
-}
-
-/// A clean result needs both source coverage and a measurement for each retained statement.
-pub fn assesses_all_queries(
-    scan: &Scan<'_>,
-    source: Option<&str>,
-    measured: impl Fn(&culprit_model::workload::QueryStat) -> bool,
-) -> bool {
-    let fields = scan.base().fields();
-    let Some(workload) = fields.workload.as_ref() else { return false };
-    let failed = source
-        .and_then(|source| source_outcome(&fields.sources, source))
-        .is_some_and(|outcome| matches!(outcome.state, SourceState::Partial | SourceState::Unavailable));
-    !failed
-        && complete_workload(workload, &fields.sources)
-        && !workload.queries.is_empty()
-        && workload.queries.iter().all(measured)
 }
 
 pub fn complete_workload<P, C, V, W>(

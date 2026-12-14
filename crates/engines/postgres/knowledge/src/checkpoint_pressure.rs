@@ -2,7 +2,7 @@
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, GradedSignal, MetricEvidence, MetricValue, Scan, Verdict, Wording,
-    Words, evidence::Requirement,
+    Words, evidence::requirements::Requirement,
 };
 use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
 use culprit_model::{CheckId, Fix, MetricKey, Platform, Severity, Unit, format, resources::signal_id, t};
@@ -110,13 +110,17 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         CheckId::parse("checkpoint-pressure").expect("declared check ID"),
         Category::Configuration,
+        &[Requirement::Pressure {
+            signal: Some(culprit_model::resources::signal_id::CHECKPOINTS_REQUESTED),
+            timed_files: false,
+            complete: true,
+        }],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.checkpoint_pressure.info.title"),
             description: culprit_model::t!("check.checkpoint_pressure.info.description"),
         },
     );
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
-    declaration.requires = &[Requirement::Source("checkpoints")];
     declaration.graded_signal =
         Some(GradedSignal { key: MetricKey::parse(signal_id::CHECKPOINTS_REQUESTED).expect("signal key") });
     declaration

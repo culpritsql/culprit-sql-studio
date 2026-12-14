@@ -68,14 +68,14 @@ fn every_built_in_check_decides_before_it_words() {
                     || line.starts_with("impl KitCheck for")
                     || (line.starts_with("impl crate::analysis::checks::KitCheck for")
                         && !line.ends_with("for $ty {"))),
-                "{path} implements Check by hand. Register its diagnosis through check!(.., kit = .., evidence = ..)"
+                "{path} implements Check by hand. Register its diagnosis through check!(.., kit = ..)"
             );
         }
         for (name, binding) in check_bindings(&text) {
             let (declaration, diagnosis) = binding.split_once(',').expect("a check needs an owner and diagnosis");
             assert!(
-                !declaration.trim().is_empty() && diagnosis.contains("kit = ") && diagnosis.contains("evidence = "),
-                "{path} declares {name} without its owner, diagnosis and evidence gate"
+                !declaration.trim().is_empty() && diagnosis.trim_start().starts_with("kit = "),
+                "{path} declares {name} without a shared owner declaration and diagnosis"
             );
         }
     }

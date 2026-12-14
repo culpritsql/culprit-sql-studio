@@ -2,18 +2,13 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
-use culprit_check_kit::evidence::requirements::TableMeasure;
+
 use culprit_model::SnapshotBase;
 
 use culprit_postgres_knowledge::dead_rows::DeadRowsDiagnosis;
 
-check!(
-    DeadRowsCheck: culprit_postgres_knowledge::dead_rows::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Tables(TableMeasure::DeadRows), Evidence::Settings],
-);
+check!(DeadRowsCheck: culprit_postgres_knowledge::dead_rows::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> DeadRowsDiagnosis {
     DeadRowsDiagnosis::bind(Contributed::new(

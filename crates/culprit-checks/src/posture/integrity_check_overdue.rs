@@ -1,15 +1,19 @@
 //! The `integrity-check-overdue` check: physical database consistency check (`DBCC CHECKDB` / checksum verification) is overdue.
 
 use super::*;
+use culprit_check_kit::evidence::requirements::{PostureMeasure, Requirement};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Where(server_posture),
-    ..CheckDecl::new(CheckId::parse("integrity-check-overdue").expect("declared check ID"), Category::Posture, || {
-        culprit_check_kit::CheckText {
+    ..CheckDecl::new(
+        CheckId::parse("integrity-check-overdue").expect("declared check ID"),
+        Category::Posture,
+        &[Requirement::Posture(PostureMeasure::IntegrityCheck)],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.integrity_check_overdue.info.title"),
             description: culprit_model::t!("check.integrity_check_overdue.info.description"),
-        }
-    })
+        },
+    )
 });
 
 posture_rule!(decide, |_| Some(FindingCause::IntegrityCheckAge));

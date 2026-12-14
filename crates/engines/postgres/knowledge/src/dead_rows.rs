@@ -6,7 +6,10 @@ use crate::autovacuum::{self, Autovacuum};
 use crate::maintenance_advice::{alter_table, vacuum};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Verdict, Wording, Words, evidence::Requirement, maintenance::cleanup_holders_phrase, severity_score,
+    ScoreBasis, Verdict, Wording, Words,
+    evidence::requirements::{Requirement, TableMeasure},
+    maintenance::cleanup_holders_phrase,
+    severity_score,
 };
 use culprit_model::catalog::TableStat;
 use culprit_model::finding::{
@@ -20,16 +23,17 @@ const DEAD_MARGIN: f64 = 2.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("dead-rows").expect("declared check ID");
-    let mut declaration = CheckDecl::new(id, Category::Maintenance, || culprit_check_kit::CheckText {
-        title: culprit_model::t!("check.dead_rows.info.title"),
-        description: culprit_model::t!("check.dead_rows.info.description"),
-    });
+    let mut declaration = CheckDecl::new(
+        id,
+        Category::Maintenance,
+        &[Requirement::Tables(TableMeasure::DeadRows), Requirement::Settings],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.dead_rows.info.title"),
+            description: culprit_model::t!("check.dead_rows.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.capabilities = &[Capability::TableStats];
-    declaration.requires = &[
-        Requirement::Source("settings"),
-        Requirement::Observed(|scan| scan.base().fields().tables.iter().any(|table| table.dead_rows.is_some())),
-    ];
     declaration
 });
 

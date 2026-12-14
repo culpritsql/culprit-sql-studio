@@ -5,7 +5,10 @@ use std::sync::LazyLock;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
     ScoreBasis, Tense, Verdict, Wording, Words,
-    evidence::{MEDIUM_MS_A_DAY, Requirement, complete_workload, query_stopped},
+    evidence::{
+        MEDIUM_MS_A_DAY, complete_workload, query_stopped,
+        requirements::{QueryMeasure, Requirement},
+    },
     query_health::totals_basis,
     statement_handle::capitalize,
     workload_finding::{QueryImpact, at_least_per_day, number, query_impact, runs_of},
@@ -24,23 +27,18 @@ use culprit_check_kit::recorded_waits::{IntervalHistoryPolicy, LockTotal, Record
 use culprit_model::i18n::CatalogKey;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut decl =
-        CheckDecl::new(CheckId::parse("chatty-query").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.chatty_query.info.title"),
-                description: culprit_model::t!("check.chatty_query.info.description"),
-            }
-        });
+    let mut decl = CheckDecl::new(
+        CheckId::parse("chatty-query").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::Work)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.chatty_query.info.title"),
+            description: culprit_model::t!("check.chatty_query.info.description"),
+        },
+    );
     decl.applicability = Applicability::Where(|owner| owner.spec().check_support().chatty_query);
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     decl.refine_role = Some(FindingRole::ChattyQuery);
-    decl.requires = &[Requirement::Observed(|scan| {
-        let fields = scan.base().fields();
-        fields
-            .workload
-            .as_ref()
-            .is_some_and(|workload| complete_workload(workload, &fields.sources) && !workload.queries.is_empty())
-    })];
     decl
 });
 

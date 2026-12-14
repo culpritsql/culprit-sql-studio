@@ -79,7 +79,7 @@ fn observed_window_keeps_positive_runtime_but_cannot_mark_a_statement_quiet_or_s
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analysis::evidence::assess_in(
-            &[crate::analysis::evidence::Requirement::Query(
+            &[culprit_check_kit::evidence::requirements::Requirement::Query(
                 culprit_check_kit::evidence::requirements::QueryMeasure::Work,
             )],
             snapshot,

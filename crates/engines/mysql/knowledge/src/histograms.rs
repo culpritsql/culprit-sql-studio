@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
     Scan, ScoreBasis, Verdict, Wording, Words,
-    evidence::Requirement,
+    evidence::requirements::{QueryMeasure, Requirement},
     predicate_columns::predicate_columns,
     statement_handle::{capitalize, mentions_word},
     workload_finding::{query_impact, severity_for_statement_share},
@@ -101,17 +101,18 @@ pub fn histogram_steps(base: &SnapshotBase, query: &str, plan: &PortablePlan) ->
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("missing-histogram").expect("declared check ID"), Category::Maintenance, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.missing_histogram.info.title"),
-                description: culprit_model::t!("check.missing_histogram.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("missing-histogram").expect("declared check ID"),
+        Category::Maintenance,
+        &[Requirement::Query(QueryMeasure::Histograms)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.missing_histogram.info.title"),
+            description: culprit_model::t!("check.missing_histogram.info.description"),
+        },
+    );
     declaration.refine_role = Some(FindingRole::MissingHistogram);
     static ENGINES: &[culprit_model::EngineId] = &[crate::ID];
     declaration.applicability = Applicability::Engines(ENGINES);
-    declaration.requires = &[Requirement::Observed(|scan| scan.base().fields().histograms.is_some())];
     declaration
 });
 

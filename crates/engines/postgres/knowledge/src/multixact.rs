@@ -2,7 +2,7 @@
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Verdict, Wording,
-    Words, evidence::Requirement,
+    Words, evidence::requirements::Requirement,
 };
 use culprit_model::{
     CheckId, MetricKey, Result, Unit,
@@ -75,15 +75,16 @@ pub fn words(case: &MultixactAge<'_>) -> Words {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("multixact-age").expect("declared check ID"), Category::Maintenance, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.multixact_age.info.title"),
-                description: culprit_model::t!("check.multixact_age.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("multixact-age").expect("declared check ID"),
+        Category::Maintenance,
+        &[Requirement::Additional(&[crate::scan_sources::MULTIXACTS.name])],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.multixact_age.info.title"),
+            description: culprit_model::t!("check.multixact_age.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
-    declaration.requires = &[Requirement::Source("multixacts")];
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
     declaration
 });

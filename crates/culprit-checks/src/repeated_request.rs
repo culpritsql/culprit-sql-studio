@@ -4,7 +4,8 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue, Scan,
-    Verdict, Wording, Words, evidence::Requirement,
+    Verdict, Wording, Words,
+    evidence::requirements::{Observation, Requirement},
 };
 use culprit_model::finding::{Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::{Capability, CheckId, Engine, FindingFacts, Fix, MetricKey, Result, Severity, Unit, t};
@@ -16,25 +17,22 @@ fn supported(engine: Engine) -> bool {
     engine.spec().check_support().btree_duplicate_or_fk
 }
 
-fn has_request_counts(scan: &Scan<'_>) -> bool {
-    queries(scan).any(|query| query.requests.is_some())
-}
-
 fn queries<'s>(scan: &Scan<'s>) -> impl Iterator<Item = &'s culprit_model::workload::QueryStat> {
     scan.base().fields().workload.iter().flat_map(|workload| &workload.queries)
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("repeated-request").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.repeated_request.info.title"),
-                description: culprit_model::t!("check.repeated_request.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("repeated-request").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Observed(Observation::RequestCounts, &[])],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.repeated_request.info.title"),
+            description: culprit_model::t!("check.repeated_request.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(supported);
     declaration.capabilities = &[Capability::QueryLog];
-    declaration.requires = &[Requirement::Observed(has_request_counts)];
     declaration
 });
 

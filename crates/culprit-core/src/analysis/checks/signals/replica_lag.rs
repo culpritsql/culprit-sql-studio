@@ -2,14 +2,9 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::replica_lag::ReplicaLagDiagnosis;
 
-check!(
-    ReplicaLagCheck: culprit_checks::replica_lag::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Pressure { signal: None, timed_files: false, complete: false }],
-);
+check!(ReplicaLagCheck: culprit_checks::replica_lag::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> ReplicaLagDiagnosis {
     ReplicaLagDiagnosis::bind(source.engine(), crate::native_spec(source.engine()).replica_lag_advice())

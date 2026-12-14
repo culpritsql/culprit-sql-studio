@@ -2,16 +2,10 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::evidence::requirements::QueryMeasure;
 
 use culprit_mssql::workload_advice::plan_regression::PlanRegression;
 
-check!(
-    PlanRegressionCheck: culprit_mssql::workload_advice::plan_regression::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Query(QueryMeasure::PlanVariants)],
-);
+check!(PlanRegressionCheck: culprit_mssql::workload_advice::plan_regression::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&PlanRegression::bind(context.base()))

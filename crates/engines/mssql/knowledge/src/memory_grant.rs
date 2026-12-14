@@ -11,7 +11,7 @@ use std::{collections::BTreeSet, sync::LazyLock};
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
-    Verdict, Wording, Words, evidence::Requirement, workload_finding::number,
+    Verdict, Wording, Words, evidence::requirements::Requirement, workload_finding::number,
 };
 use culprit_model::{
     CaptureIdentity, CheckId, Fix, Metric, MetricKey, Result, SectionProvenance, Severity, SourceState, Unit,
@@ -60,15 +60,19 @@ pub(crate) struct GrantWords {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("memory-grant").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.memory_grant.info.title"),
-                description: culprit_model::t!("check.memory_grant.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("memory-grant").expect("declared check ID"),
+        Category::Queries,
+        &[
+            Requirement::Source(crate::read_sources::activity::STATEMENT_GRANTS.id),
+            Requirement::Incomplete(culprit_model::key!("evidence.statement_grants_historical")),
+        ],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.memory_grant.info.title"),
+            description: culprit_model::t!("check.memory_grant.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Engines(&OWNERS);
-    declaration.requires = &[Requirement::Observed(|_| false)];
     declaration
 });
 

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
-    evidence::Requirement, workload_finding::number,
+    evidence::requirements::Requirement, workload_finding::number,
 };
 use culprit_model::catalog::IndexStat;
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
@@ -28,18 +28,16 @@ pub struct PageLatchReading {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("last-page-insert").expect("declared check ID"), Category::Indexes, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.last_page_insert.info.title"),
-                description: culprit_model::t!("check.last_page_insert.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("last-page-insert").expect("declared check ID"),
+        Category::Indexes,
+        &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.last_page_insert.info.title"),
+            description: culprit_model::t!("check.last_page_insert.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-    declaration.requires = &[
-        Requirement::Source("index contention"),
-        Requirement::Observed(|scan| !scan.base().fields().indexes.is_empty()),
-    ];
     declaration
 });
 

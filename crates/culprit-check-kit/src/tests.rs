@@ -10,7 +10,7 @@ use culprit_model::{
 
 use crate::{
     Check, CheckDecl, ConfigCase, Contributed, Contributions, Scan,
-    evidence::{self, RateBasis, Requirement},
+    evidence::{self, RateBasis, requirements::Requirement},
     sections::{SectionDecl, generic, jobs},
 };
 
@@ -267,12 +267,15 @@ fn external_check_preserves_decision_verdict_and_wording_order() {
     let base = base(profile::ID, Coverage::default());
     let slots = Contributions::default();
     let scan = Scan::open(&base, profile::engine(), &slots).unwrap();
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("external-example").unwrap(), Category::Queries, || crate::CheckText {
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("external-example").unwrap(),
+        Category::Queries,
+        &[Requirement::Source(SOURCE.name)],
+        || crate::CheckText {
             title: "External example".into(),
             description: "External diagnosis used by the embedding application.".into(),
-        });
-    declaration.requires = &[Requirement::Source(SOURCE.name)];
+        },
+    );
     declaration.refine_role = Some(FindingRole::HeavyQuery);
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

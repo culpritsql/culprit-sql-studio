@@ -2,12 +2,11 @@
 
 use super::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::evidence::requirements::QueryMeasure;
+
 use culprit_checks::indexes::AdmittedCatalog;
 use culprit_checks::log_volume::LogVolumeDiagnosis;
 
-check!(LogVolumeCheck: culprit_checks::log_volume::DECLARATION, kit = run, evidence = &[Evidence::Query(QueryMeasure::LogBytes)]);
+check!(LogVolumeCheck: culprit_checks::log_volume::DECLARATION, kit = run);
 
 pub(crate) fn bind<'s>(source: crate::ResolvedSnapshot<'s>, catalog: AdmittedCatalog<'s>) -> LogVolumeDiagnosis<'s> {
     LogVolumeDiagnosis::bind(source.policies(), source.plans(), catalog)

@@ -5,15 +5,10 @@ use crate::analysis::checks::context::CheckContext;
 #[cfg(test)]
 use super::IndexStat;
 use super::{Finding, Fix, IndexCatalogRows, Snapshot, check_query_plan, large_includes_in, widen_fix_in};
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::{filter_groups::ScanGroup, filtered_scan as portable};
 use culprit_model::t;
 
-check!(
-    FilteredScanCheck: portable::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::IndexCatalog, Evidence::Query(culprit_check_kit::evidence::requirements::QueryMeasure::Plans)],
-);
+check!(FilteredScanCheck: portable::DECLARATION, kit = run);
 
 /// The filtered-scan findings of `snapshot`: its cases, each worded.
 #[cfg(test)]

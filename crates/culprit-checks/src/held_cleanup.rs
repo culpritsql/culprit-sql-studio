@@ -3,7 +3,7 @@
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, GradedSignal, Scan,
     SignalGradeKind, Verdict, Wording, Words,
-    evidence::Requirement,
+    evidence::requirements::Requirement,
     maintenance::{CleanupWords, RetainedCleanup},
     workload_finding::number,
 };
@@ -25,16 +25,17 @@ const VERSIONS: &str = key!("check.held_cleanup.metric.version_store");
 const BEHIND: &str = key!("check.held_cleanup.metric.behind");
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("held-cleanup").expect("declared check ID"), Category::Maintenance, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.held_cleanup.info.title"),
-                description: culprit_model::t!("check.held_cleanup.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("held-cleanup").expect("declared check ID"),
+        Category::Maintenance,
+        &[Requirement::Pressure { signal: None, timed_files: false, complete: false }],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.held_cleanup.info.title"),
+            description: culprit_model::t!("check.held_cleanup.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
     // A selected holder does not establish that the holder population was fully measured.
-    declaration.requires = &[Requirement::Observed(|_| false)];
     declaration.dashboard_slot = Some(DashboardSignalSlot::HeldCleanup);
     declaration.refine_role = Some(FindingRole::HeldCleanup);
     declaration.graded_signal =

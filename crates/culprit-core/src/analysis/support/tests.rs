@@ -92,7 +92,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::evidence::assess_in(
-                &[crate::analysis::evidence::Requirement::IndexHistory],
+                &[culprit_check_kit::evidence::requirements::Requirement::IndexHistory],
                 snapshot,
                 culprit_model::engine_access::EngineAccess::admitted(owner),
             )
@@ -150,7 +150,7 @@ fn old_server_metadata_cannot_authorize_a_counter_rate_or_a_week_of_absence() {
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::evidence::assess_in(
-                &[crate::analysis::evidence::Requirement::IndexHistory],
+                &[culprit_check_kit::evidence::requirements::Requirement::IndexHistory],
                 snapshot,
                 culprit_model::engine_access::EngineAccess::admitted(owner),
             )

@@ -4,7 +4,10 @@ mod brin;
 use crate::checks::{DefaultPartition, default_partition};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Verdict, Wording, Words,
-    evidence::Requirement, partition_tail::ExpiringPartition, severity_score as base_score, workload_finding::number,
+    evidence::requirements::{Requirement, TableMeasure},
+    partition_tail::ExpiringPartition,
+    severity_score as base_score,
+    workload_finding::number,
 };
 use culprit_model::catalog::{IndexStat, TableStat};
 use culprit_model::finding::{
@@ -18,22 +21,17 @@ const MB: f64 = 1024.0 * 1024.0;
 const GB: f64 = 1024.0 * MB;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(culprit_check_kit::partition_tail::TABLE_CAPACITY_FAMILY.clone(), Category::Maintenance, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.table_bloat.info.title"),
-                description: culprit_model::t!("check.table_bloat.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        culprit_check_kit::partition_tail::TABLE_CAPACITY_FAMILY.clone(),
+        Category::Maintenance,
+        &[Requirement::Tables(TableMeasure::Bloat)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.table_bloat.info.title"),
+            description: culprit_model::t!("check.table_bloat.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.refine_role = Some(FindingRole::TableBloat);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        scan.base()
-            .fields()
-            .tables
-            .iter()
-            .any(|table| table.storage.as_ref().is_some_and(|storage| storage.bloat_bytes.is_some()))
-    })];
     declaration
 });
 

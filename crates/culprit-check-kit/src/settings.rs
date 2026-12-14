@@ -1,3 +1,4 @@
+use crate::evidence::requirements::Requirement;
 use std::sync::LazyLock;
 
 use crate::{Applicability, CheckDecl, Decision, Evidence, ScoreBasis, Tense, Words, severity_score};
@@ -14,13 +15,15 @@ use culprit_model::{
 /// All configuration checks share a catalog slot. Each native evaluator
 /// further restricts it to the owner and the settings source it actually reads.
 pub static CONFIGURATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("config").expect("registered check id"), Category::Configuration, || {
-            crate::CheckText {
-                title: culprit_model::t!("check.config.info.title"),
-                description: culprit_model::t!("check.config.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("config").expect("registered check id"),
+        Category::Configuration,
+        &[Requirement::Settings, Requirement::ConfigurationApplicability],
+        || crate::CheckText {
+            title: culprit_model::t!("check.config.info.title"),
+            description: culprit_model::t!("check.config.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().config);
     declaration
 });

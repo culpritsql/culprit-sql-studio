@@ -1,5 +1,6 @@
 //! Interpret heap update counters where index maintenance is measured.
 
+use culprit_check_kit::evidence::requirements::{Requirement, TableMeasure};
 use std::sync::LazyLock;
 
 use culprit_check_kit::index_findings::enforced_foreign_keys;
@@ -13,10 +14,15 @@ use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("hot-updates").expect("declared check ID");
-    let mut declaration = CheckDecl::new(id, Category::Maintenance, || culprit_check_kit::CheckText {
-        title: culprit_model::t!("check.hot_updates.info.title"),
-        description: culprit_model::t!("check.hot_updates.info.description"),
-    });
+    let mut declaration = CheckDecl::new(
+        id,
+        Category::Maintenance,
+        &[Requirement::IndexCatalog, Requirement::Tables(TableMeasure::HotUpdates)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.hot_updates.info.title"),
+            description: culprit_model::t!("check.hot_updates.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration
 });

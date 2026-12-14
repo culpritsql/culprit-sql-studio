@@ -4,12 +4,11 @@ use crate::Finding;
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::deadlocks::DeadlocksDiagnosis;
 
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&DeadlocksCheck];
 
-check!(DeadlocksCheck: culprit_checks::deadlocks::DECLARATION, kit = run, evidence = &[Evidence::Deadlocks]);
+check!(DeadlocksCheck: culprit_checks::deadlocks::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&DeadlocksDiagnosis)

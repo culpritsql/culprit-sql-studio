@@ -2,21 +2,12 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use crate::source_id;
-use culprit_check_kit::evidence::requirements::Observation;
+
 use culprit_model::SnapshotBase;
 
 use culprit_mssql::pressure_checks::sync_stats_refresh::SyncStatsRefreshDiagnosis;
 
-check!(
-    SyncStatsRefreshCheck: culprit_mssql::pressure_checks::sync_stats_refresh::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Observed(
-        Observation::SyncStatsWaits,
-        &[source_id::WAITS, culprit_model::coverage::sources::QUERY_WAITS],
-    )],
-);
+check!(SyncStatsRefreshCheck: culprit_mssql::pressure_checks::sync_stats_refresh::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> SyncStatsRefreshDiagnosis {
     SyncStatsRefreshDiagnosis::bind(crate::analysis::portable::scan_origin(source, base))

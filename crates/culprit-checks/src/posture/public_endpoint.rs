@@ -1,15 +1,19 @@
 //! The `public-endpoint` check: database server exposes a public network endpoint instead of private-only connectivity.
 
 use super::*;
+use culprit_check_kit::evidence::requirements::{PostureMeasure, Requirement};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Where(network_posture),
-    ..CheckDecl::new(CheckId::parse("public-endpoint").expect("declared check ID"), Category::Posture, || {
-        culprit_check_kit::CheckText {
+    ..CheckDecl::new(
+        CheckId::parse("public-endpoint").expect("declared check ID"),
+        Category::Posture,
+        &[Requirement::Posture(PostureMeasure::PublicEndpoint)],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.public_endpoint.info.title"),
             description: culprit_model::t!("check.public_endpoint.info.description"),
-        }
-    })
+        },
+    )
 });
 
 posture_rule!(decide);

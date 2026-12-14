@@ -2,10 +2,9 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::views::mssql::storage::allocations;
 use culprit_check_kit::Contributed;
-use culprit_check_kit::evidence::requirements::Observation;
+
 use culprit_model::SnapshotBase;
 
 #[cfg(test)]
@@ -14,18 +13,7 @@ use culprit_mssql::pressure_checks::allocation::AllocationReading;
 use culprit_mssql::pressure_checks::storage_capacity::StorageCapacityDiagnosis;
 use culprit_mssql::resources::space::allocations::AllocationEvidence;
 
-check!(
-    StorageCapacityCheck: culprit_mssql::pressure_checks::storage_capacity::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Observed(
-        Observation::Spaces,
-        &[
-            crate::source_id::LOG_CAPACITY,
-            crate::source_id::FILE_CAPACITY,
-            crate::source_id::TEMP_CAPACITY,
-        ],
-    )],
-);
+check!(StorageCapacityCheck: culprit_mssql::pressure_checks::storage_capacity::DECLARATION, kit = run);
 
 pub(crate) fn allocation_readings(
     source: crate::ResolvedSnapshot<'_>,

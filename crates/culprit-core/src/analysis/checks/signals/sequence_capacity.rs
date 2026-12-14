@@ -2,18 +2,13 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
-use culprit_check_kit::evidence::requirements::Observation;
+
 use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_checks::sequence_capacity::{CapacityEvidence, SequenceCapacityDiagnosis};
 use culprit_model::SnapshotBase;
 
-check!(
-    SequenceCapacityCheck: culprit_checks::sequence_capacity::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Observed(Observation::Sequences, &[crate::source_id::SEQUENCE_CAPACITY])],
-);
+check!(SequenceCapacityCheck: culprit_checks::sequence_capacity::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> SequenceCapacityDiagnosis {
     let snapshot = source.wire();

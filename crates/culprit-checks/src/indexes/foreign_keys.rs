@@ -1,6 +1,7 @@
 //! Decide foreign-key access and type advice over admitted catalog and workload measurements.
 use super::*;
 use crate::refine::RefinePlan;
+use culprit_check_kit::evidence::requirements::Requirement;
 use culprit_check_kit::index_findings::enforced_foreign_keys;
 use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 use culprit_check_kit::statement_handle::TableTarget;
@@ -100,10 +101,6 @@ impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> culprit_check_kit::Chec
     }
 }
 
-fn has_foreign_keys(scan: &Scan<'_>) -> bool {
-    source_established(scan, "foreign_keys") || source_established(scan, "catalog")
-}
-
 /// What the unindexed-fk check concludes about one subject.
 pub enum UnindexedFk<'s> {
     /// A foreign key on a table large enough for a finding of its own, that no index serves.
@@ -120,6 +117,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         culprit_model::CheckId::parse("unindexed-fk").expect("declared check ID"),
         Category::Indexes,
+        &[Requirement::IndexCatalog, Requirement::ForeignKeys],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.unindexed_fk.info.title"),
             description: culprit_model::t!("check.unindexed_fk.info.description"),
@@ -127,10 +125,6 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().btree_duplicate_or_fk);
     declaration.capabilities = &[Capability::TableStats];
-    declaration.requires = &[
-        culprit_check_kit::evidence::Requirement::Observed(has_index_catalog),
-        culprit_check_kit::evidence::Requirement::Observed(has_foreign_keys),
-    ];
     declaration.refine_role = Some(FindingRole::UnindexedForeignKey);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration

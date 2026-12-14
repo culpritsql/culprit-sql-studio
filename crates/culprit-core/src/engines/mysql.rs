@@ -76,6 +76,7 @@ impl NativeEngineSpec for Mysql {
                 culprit_mysql_knowledge::reads::sources::SERVER_VARIABLES.name,
                 culprit_mysql_knowledge::reads::sources::GLOBAL_STATUS.name,
             ],
+            operational_sources: &[culprit_mysql_knowledge::reads::sources::REDO_PRESSURE.name],
             per_node_index_usage_source: None,
         }
     }

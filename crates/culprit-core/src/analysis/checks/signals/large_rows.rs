@@ -2,16 +2,11 @@
 
 use super::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 #[cfg(test)]
 use crate::{QueryStat, SnapshotDraft as Snapshot};
 use culprit_checks::large_rows::LargeRowsDiagnosis;
 
-check!(
-    LargeRowsCheck: culprit_checks::large_rows::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Tables(culprit_check_kit::evidence::requirements::TableMeasure::RowSize)],
-);
+check!(LargeRowsCheck: culprit_checks::large_rows::DECLARATION, kit = run);
 
 pub(crate) fn bind<'a>(
     source: crate::ResolvedSnapshot<'a>,
