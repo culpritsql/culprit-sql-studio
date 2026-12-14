@@ -10,24 +10,21 @@ use crate::telemetry::{
 
 /// Receipt consistency over the exact canonical page row. Its caller authenticates the manifest/storage;
 /// serialization alone cannot grant a native member, original role or a durable capture revision.
-fn verify_page_reference(
+fn original_page<'r>(
     source: &CollectionDescription,
-    page: &PageWaitObservation,
+    record: &'r TelemetryRecord,
     reference: &DiagnosticEvidenceRef,
-) -> Result<()> {
+) -> Result<&'r PageWaitObservation> {
+    let Some(page) = record.operational().and_then(|row| row.body.page_wait()) else {
+        return Err(culprit_model::locate_error!(invalid()));
+    };
     if !crate::telemetry::page_wait_fits_source(page, source)
         || !source.observation.snapshot().is_some_and(|snapshot| reference.row_ordinal < snapshot.records)
     {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    let row = crate::Observation::sample(
-        page.source.clone(),
-        page.key()?,
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
-            page.clone(),
-        )))),
-    );
-    reference.validate_canonical_record(source, &TelemetryRecord::Operational(row))
+    reference.validate_canonical_record(source, record)?;
+    Ok(page)
 }
 
 impl DiagnosticEpisode {
@@ -75,11 +72,11 @@ impl DiagnosticEpisode {
 /// An explicit parallel task retains its page receipt and the earlier complete Activity frame.
 pub fn plan_page_task_holder_focus(
     page_source: &CollectionDescription,
-    page: &PageWaitObservation,
+    record: &TelemetryRecord,
     reference: &DiagnosticEvidenceRef,
     frame: &ActivityFrameEvidence<'_>,
 ) -> Result<DiagnosticFocusPlan> {
-    verify_page_reference(page_source, page, reference)?;
+    let page = original_page(page_source, record, reference)?;
     Ok(PageTaskHolderFocus::plan(page_source, page, reference, frame)?
         .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus })))
 }
@@ -88,16 +85,17 @@ pub fn plan_page_task_holder_focus(
 /// selected request retain separate receipts; this proves neither latch ownership nor all possible writers.
 pub fn plan_page_wait_writer_focus(
     page_source: &CollectionDescription,
-    page: &PageWaitObservation,
+    record: &TelemetryRecord,
     reference: &DiagnosticEvidenceRef,
     original: &ActivityWaitFocus,
     frame: &ActivityFrameEvidence<'_>,
 ) -> Result<DiagnosticFocusPlan> {
+    let page = original_page(page_source, record, reference)?;
     let result = page_source.focused_page_wait().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     if result.focus != *original || !result.accepts_observation(page) {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    verify_page_reference(page_source, page, reference)?;
+
     Ok(PageWaitWriterFocus::plan(page_source, page, reference, original, frame)?
         .bind(|focus| DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitWriters { focus })))
 }
@@ -108,7 +106,7 @@ impl DiagnosticEpisode {
     pub fn plan_page_wait_writers(
         &self,
         page_source: &CollectionDescription,
-        page: &PageWaitObservation,
+        record: &TelemetryRecord,
         reference: &DiagnosticEvidenceRef,
         original: &ActivityWaitFocus,
         frame: &ActivityFrameEvidence<'_>,
@@ -125,6 +123,6 @@ impl DiagnosticEpisode {
         if observation != reference || !self.matches_page_wait_focus(original) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        plan_page_wait_writer_focus(page_source, page, reference, original, frame)
+        plan_page_wait_writer_focus(page_source, record, reference, original, frame)
     }
 }

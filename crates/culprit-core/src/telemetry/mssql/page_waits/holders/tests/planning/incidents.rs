@@ -4,10 +4,10 @@ use crate::telemetry::MssqlPageTaskHolder;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
-    DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticFocusRow, DiagnosticObservationUpdate,
-    DiagnosticOriginalRow, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord,
-    SourceObservation, StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_page_task_holders,
-    observe_diagnostic_activity, observe_diagnostic_page_tasks,
+    DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticObservationUpdate, DiagnosticOriginalRow,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_page_task_holders, observe_diagnostic_activity,
+    observe_diagnostic_page_tasks,
 };
 use culprit_model::plan::digest;
 use culprit_model::wait_resources::ObservedWaitResource;
@@ -22,7 +22,7 @@ fn observe(scenario: &Scenario, previous: Option<&DiagnosticCheckpoint>) -> Resu
     observe_diagnostic_page_tasks(
         &scenario.page_source,
         &scenario.page_ref.capture_ref(),
-        &[DiagnosticFocusRow { reference: &scenario.page_ref, observation: &scenario.page }],
+        &[DiagnosticOriginalRow { reference: &scenario.page_ref, record: &scenario.page_record() }],
         &scenario.frame(true),
         previous,
         "2026-11-13T10:02:00Z",
@@ -68,11 +68,12 @@ fn task_populations_bind_every_row_to_the_declared_input_before_opening_an_episo
     other.rebind_page_as("independent-source-with-identical-task");
     let input = scenario.page_ref.capture_ref();
     let frame = scenario.frame(true);
-    let analyze = |rows: &[DiagnosticFocusRow<'_>]| {
+    let analyze = |rows: &[DiagnosticOriginalRow<'_>]| {
         observe_diagnostic_page_tasks(&scenario.page_source, &input, rows, &frame, None, "2026-11-13T10:02:00Z", None)
     };
-    let row = || DiagnosticFocusRow { reference: &scenario.page_ref, observation: &scenario.page };
-    let foreign = DiagnosticFocusRow { reference: &other.page_ref, observation: &other.page };
+    let record = scenario.page_record();
+    let row = || DiagnosticOriginalRow { reference: &scenario.page_ref, record: &record };
+    let foreign = DiagnosticOriginalRow { reference: &other.page_ref, record: &other.page_record() };
     assert!(observe(&other, None).is_ok(), "the second capture is valid in isolation");
     assert!(analyze(&[]).is_err());
     assert!(analyze(&[row(), row()]).is_err());
@@ -98,10 +99,10 @@ fn one_population_preserves_input_order_and_replays_both_task_points_without_ano
     let input = first.page_ref.capture_ref();
     let frame = first.frame(true);
     let mut rows = [
-        DiagnosticFocusRow { reference: &first.page_ref, observation: &first.page },
-        DiagnosticFocusRow { reference: &second.page_ref, observation: &second.page },
+        DiagnosticOriginalRow { reference: &first.page_ref, record: &first.page_record() },
+        DiagnosticOriginalRow { reference: &second.page_ref, record: &second.page_record() },
     ];
-    let analyze = |rows: &[DiagnosticFocusRow<'_>], previous: Option<&DiagnosticCheckpoint>| {
+    let analyze = |rows: &[DiagnosticOriginalRow<'_>], previous: Option<&DiagnosticCheckpoint>| {
         observe_diagnostic_page_tasks(&first.page_source, &input, rows, &frame, previous, "2026-11-13T10:02:00Z", None)
     };
     let update = analyze(&rows, None).unwrap();
@@ -195,7 +196,7 @@ fn missing_original_authority_or_rows_stays_unavailable_without_becoming_an_empt
         let update = observe_diagnostic_page_tasks(
             &scenario.page_source,
             &scenario.page_ref.capture_ref(),
-            &[DiagnosticFocusRow { reference: &scenario.page_ref, observation: &scenario.page }],
+            &[DiagnosticOriginalRow { reference: &scenario.page_ref, record: &scenario.page_record() }],
             &scenario.frame(missing != "partial-read"),
             None,
             "2026-11-13T10:02:00Z",

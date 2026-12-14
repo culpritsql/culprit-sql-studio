@@ -3,8 +3,8 @@
 use crate::telemetry::diagnostic_observation::invalid;
 use crate::telemetry::{
     ActivityFrameEvidence, CollectionDescription, DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticFocusPlan, DiagnosticFocusRow, DiagnosticFocusUpdate, DiagnosticInvestigationIntent,
-    DiagnosticObservationUpdate, DiagnosticRevision, DiagnosticSignal, MssqlDiagnosticFocus, MssqlDiagnosticSignal,
+    DiagnosticFocusPlan, DiagnosticFocusUpdate, DiagnosticInvestigationIntent, DiagnosticObservationUpdate,
+    DiagnosticOriginalRow, DiagnosticRevision, DiagnosticSignal, MssqlDiagnosticFocus, MssqlDiagnosticSignal,
     PageTaskHolderFocus, plan_page_task_holder_focus,
 };
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 pub fn observe_diagnostic_page_tasks(
     source: &CollectionDescription,
     input: &DiagnosticCaptureRef,
-    rows: &[DiagnosticFocusRow<'_>],
+    rows: &[DiagnosticOriginalRow<'_>],
     original: &ActivityFrameEvidence<'_>,
     previous: Option<&DiagnosticCheckpoint>,
     analyzed_at: &str,
@@ -35,8 +35,12 @@ pub fn observe_diagnostic_page_tasks(
         if row.reference.row_ordinal as usize != ordinal || !row.reference.belongs_to(input) {
             return Err(locate_error!(invalid()));
         }
-        let plan = plan_page_task_holder_focus(source, row.observation, row.reference, original)?;
-        saw_task |= row.observation.task_wait.is_some();
+        let plan = plan_page_task_holder_focus(source, row.record, row.reference, original)?;
+        saw_task |= row
+            .record
+            .operational()
+            .and_then(|row| row.body.page_wait())
+            .is_some_and(|point| point.task_wait.is_some());
         let DiagnosticFocusPlan::Ready(question) = plan else { continue };
         let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) = question.as_ref() else {
             return Err(locate_error!(invalid()));
@@ -74,7 +78,7 @@ pub fn observe_diagnostic_page_tasks(
 fn check_population(
     source: &CollectionDescription,
     input: &DiagnosticCaptureRef,
-    rows: &[DiagnosticFocusRow<'_>],
+    rows: &[DiagnosticOriginalRow<'_>],
     original: &ActivityFrameEvidence<'_>,
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<()> {

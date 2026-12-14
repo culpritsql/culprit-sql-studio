@@ -56,19 +56,9 @@ impl Scenario {
         let page_capture = harness.capture(Frame { source: page_source, records: page_rows }).await;
         let page =
             harness.outbox.diagnostic_input(&page_capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
-        let TelemetryRecord::Operational(culprit_core::Observation {
-            body:
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(point),
-                )),
-            ..
-        }) = &page.rows[0].row.record
-        else {
-            panic!()
-        };
         let DiagnosticFocusPlan::Ready(question) = plan_page_task_holder_focus(
             &page.source,
-            point,
+            &page.rows[0].row.record,
             &page.rows[0].reference,
             &original.activity_frame().unwrap(),
         )

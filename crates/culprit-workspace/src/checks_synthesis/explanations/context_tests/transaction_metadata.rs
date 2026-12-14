@@ -177,6 +177,23 @@ async fn direct_cache_and_multixact_context_keeps_affected_candidate_callers_and
         assert!(output.findings.is_empty(), "point context is not an integrity or exclusive-cause finding");
     }
 }
+/// Partial native coverage is distinct from a missing archived body. The
+/// authenticated backend point still proves the read returned one row.
+#[tokio::test]
+async fn reopened_partial_transaction_metadata_never_becomes_an_empty_answer_when_the_basis_expires() {
+    let (_, result, saved) = scenario(Case::Partial, 911_090).await;
+    let authentic = assert_reopened_response(saved, &result, |answer| {
+        let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(answer)) = answer else { panic!() };
+        assert_eq!(answer.source_state, SourceState::Partial);
+        answer.observation.take().unwrap();
+        answer.request_end = None;
+        answer.overflowed_backends.clear();
+        assert!(answer.is_valid());
+    });
+    let receipt = result.verified_original().unwrap().reference(0).unwrap();
+    assert!(authentic.context_evidence.iter().any(|evidence| evidence.reference.as_ref() == Some(&receipt)));
+}
+
 #[tokio::test]
 async fn native_false_null_partial_changed_and_empty_context_are_never_a_healthy_or_unsupported_causal_answer() {
     for (index, case) in

@@ -48,7 +48,6 @@ pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence_
 use index::*;
 use parallelism::*;
 pub(crate) use parameters::{LookupReadComparison, lookup_read_comparison};
-pub use parameters::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 use predicates::*;
 pub use predicates::{MismatchAdvice, mismatch_fix};
 use query::*;

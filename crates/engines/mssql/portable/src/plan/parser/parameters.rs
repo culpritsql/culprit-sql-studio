@@ -1,8 +1,9 @@
 //! Parameter representations are compared only while their selected native XML is in memory. Values are discarded.
 use super::{child, children, query_plan_has_runtime};
+use crate::plan::sql::parameter_name;
 use culprit_model::plan_facts::{
     MAX_PLAN_PARAMETERS, PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext,
-    PlanParameterIssue as Issue, PlanParameterValueState as State, parameter_name_is_valid, parameter_type_is_valid,
+    PlanParameterIssue as Issue, PlanParameterValueState as State, parameter_type_is_valid,
 };
 use roxmltree::Node;
 use std::collections::BTreeSet;
@@ -144,10 +145,6 @@ fn parameter(native: Node<'_, '_>, runtime: bool, issues: &mut BTreeSet<Issue>) 
         .then(|| integers::equal(data_type.as_deref(), compiled_value, runtime_value))
         .flatten();
     PlanParameter { name, data_type, compiled, runtime: runtime_state, comparison, integer_values_equal }
-}
-
-pub(super) fn parameter_name(name: &str) -> bool {
-    parameter_name_is_valid(name) && name.starts_with('@') && !name.starts_with("@@") && name.len() > 1
 }
 
 fn metadata(value: Option<&str>, valid: fn(&str) -> bool, issues: &mut BTreeSet<Issue>) -> Option<String> {

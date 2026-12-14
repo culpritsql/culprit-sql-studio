@@ -11,7 +11,6 @@ use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObserva
 use culprit_postgres_portable::capture::PostgresDataset;
 
 use culprit_model::{
-    error_detail::CollectionStop,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     native_counters::NativeCounterSet,
     replication::NativeReplicationSample,
@@ -108,11 +107,6 @@ pub(super) trait PostgresRecords {
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
     ) -> bool;
-    fn secondary_recovery_context(
-        &self,
-        answer: &ReadableSecondaryRecoveryAnswer,
-        report: &mut ReadableSecondaryRecoveryReport,
-    ) -> culprit_model::Result<BlockingRequestState>;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
 }
@@ -324,31 +318,6 @@ impl PostgresRecords for PostgresFact {
             }
             _ => false,
         }
-    }
-
-    fn secondary_recovery_context(
-        &self,
-        answer: &ReadableSecondaryRecoveryAnswer,
-        report: &mut ReadableSecondaryRecoveryReport,
-    ) -> culprit_model::Result<BlockingRequestState> {
-        use culprit_model::locate_error;
-        let PostgresFact::ReadableSecondaryRecovery(point) = self else {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        };
-
-        if !point.verified_window().is_some_and(|window| answer.matches_window(&window)) {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        report.readers = point.native_blocking_readers();
-        report.conflict_changes = point.conflict_changes()?;
-        if point.before.is_some() && point.after.is_some() {
-            use culprit_postgres_knowledge::secondary_recovery as view;
-            report.summary = view::summary();
-            report.investigation = view::investigation();
-            report.limitations.extend(view::limitations(&report.conflict_changes));
-        }
-
-        Ok(point.request_end)
     }
 
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection {

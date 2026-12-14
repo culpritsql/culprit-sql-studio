@@ -278,7 +278,7 @@ impl SourceReadAnswer {
             Self::Postgres(value) => reasons.extend(value.history_reasons()),
             Self::Mysql(value) => reasons.push(value.history_reason()),
             Self::ReadableSecondaryRecovery(value) => {
-                reasons.extend(crate::analysis::views::readable_secondary_recovery::answer_reasons(value))
+                reasons.extend(culprit_checks::views::secondary_recovery::answer_reasons(value.observation.is_some()))
             }
         }
     }

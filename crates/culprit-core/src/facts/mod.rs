@@ -1100,14 +1100,13 @@ impl EngineFact {
         }
     }
 
-    fn secondary_recovery_context(
+    pub(crate) fn secondary_recovery_context(
         &self,
-        answer: &crate::telemetry::ReadableSecondaryRecoveryAnswer,
         report: &mut crate::telemetry::ReadableSecondaryRecoveryReport,
     ) -> culprit_model::error::Result<culprit_model::identity::BlockingRequestState> {
         match self {
-            Self::Postgres(fact) => fact.secondary_recovery_context(answer, report),
-            Self::Mssql(fact) => fact.secondary_recovery_context(answer, report),
+            Self::Postgres(fact) => fact.secondary_recovery_context(report),
+            Self::Mssql(fact) => fact.secondary_recovery_context(report),
             _ => Err(culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error())),
         }
     }

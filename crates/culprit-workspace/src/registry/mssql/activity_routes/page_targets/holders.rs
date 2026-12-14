@@ -113,35 +113,8 @@ impl RetainedScenario {
     }
 
     fn plan(&self, receipts: bool) -> DiagnosticFocusPlan {
-        let roster = culprit_portable_roster::builtin_roster();
-        let capture = CaptureIdentity {
-            observation_id: "controlled-identity-witness-page".into(),
-            revision: Some(CaptureRevision {
-                outbox_id: "controlled-identity-witness".into(),
-                owner_epoch: "1".into(),
-                sequence: "2".into(),
-            }),
-        };
-        let row = Observation::sample(
-            self.page.source.clone(),
-            self.page.key().unwrap(),
-            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::PageWait(Box::new(self.page.clone())))),
-        );
-        let exported = ExportedRecord::new_in(
-            &self.page_source,
-            &capture,
-            TelemetryRecord::Operational(row),
-            roster.require(&self.page_source.target.engine()).unwrap(),
-        )
-        .unwrap();
-        let reference = DiagnosticEvidenceRef::from_export(
-            &self.page_source,
-            &digest(b"controlled identity-witness page manifest"),
-            &exported,
-            0,
-        )
-        .unwrap();
-        plan_page_task_holder_focus(&self.page_source, &self.page, &reference, &self.frame(receipts)).unwrap()
+        let (record, reference) = super::retained_page(&self.page_source, &self.page);
+        plan_page_task_holder_focus(&self.page_source, &record, &reference, &self.frame(receipts)).unwrap()
     }
 }
 
@@ -178,6 +151,13 @@ async fn capture_holder(
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     (context, observation)
+}
+
+#[tokio::test]
+async fn a_page_receipt_cannot_borrow_the_request_capture_scope() {
+    let mut focus = holder_focus().await;
+    focus.page.source_scope_id = focus.participant.parent.source_scope_id.clone();
+    assert!(!focus.is_valid());
 }
 
 #[tokio::test]

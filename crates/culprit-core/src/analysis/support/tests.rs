@@ -1,11 +1,11 @@
 use super::{
     QueryStat, Severity, Snapshot, counter_days, counter_days_for_rate, counter_rate_per_day,
     counter_rate_per_day_since, counters_may_be_reset, find_lock_holder_in, is_monitoring_query_in, log_next_waits,
-    query_handle, query_handle_of, runs_of, runs_of_all, runs_phrase, scans_sentence, setting_change,
-    severity_for_time_of, statement_handle, statement_handle_of, statement_runs, watched_days,
+    query_handle, query_handle_of, runs_of, runs_of_all, runs_phrase, scans_sentence, setting_change, statement_handle,
+    statement_handle_of, statement_runs, watched_days,
 };
 use culprit_check_kit::settings::days_between;
-use culprit_check_kit::workload_finding::{amount_severity_of, query_cost};
+use culprit_check_kit::workload_finding::{amount_severity_of, query_cost, severity_for_time_of};
 use culprit_check_kit::{
     settings::parse_epoch_seconds,
     statement_handle::{Handle, mentions_word},
@@ -271,7 +271,7 @@ fn a_share_over_the_scans_is_graded_on_their_amount_not_the_totals() {
         Severity::Low
     );
     assert_eq!(amount_severity_of(s.workload.as_ref(), &[&q], 0.3), Severity::Low);
-    assert_eq!(severity_for_time_of(&s, &[&q], q.total_time_ms, 0.3), Severity::High, "the old mix");
+    assert_eq!(severity_for_time_of(s.workload.as_ref(), &[&q], q.total_time_ms, 0.3), Severity::High, "the old mix");
     // Without the scans, the totals are the basis of both.
     let mut totals = s.clone();
     totals.workload.as_mut().unwrap().timeline = None;

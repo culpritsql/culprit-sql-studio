@@ -9,9 +9,10 @@ use crate::{CachedPlanEntry, CachedPlanIdentity, CollectedCachedPlanAnalysis};
 use culprit_checks::plan_presentation::cached;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{Roster, locate_error, plan::DefinitionPayload};
-use culprit_mssql::plan_capture::StoredStatement;
+use culprit_mssql::{plan_capture::StoredStatement, source_read::relational_input::RelationalInputAnswer};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::BuiltinPlan as Plan;
+use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
 use culprit_protocol::query_definitions::NativeRetainedPlan;
 use culprit_protocol::{TelemetryStream, reports::cached_plans::CachedPlanPayload};
 use std::collections::BTreeSet;
@@ -41,7 +42,7 @@ pub fn cached_plans_in(capture: &EvidenceCapture, roster: &Roster) -> Result<Col
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let entries = selected
         .into_iter()
-        .map(|(definition, input)| explain_definition(definition, input, engine))
+        .map(|(definition, input)| explain_definition(definition, &input, engine))
         .collect::<Result<Vec<_>>>()?;
     let report = cached::report(sources, entries);
     Ok(CollectedCachedPlanAnalysis {
@@ -57,6 +58,31 @@ pub fn explain_cached_plan_original_in(
     definition: &ObjectDefinitionRecord,
     roster: &Roster,
 ) -> Result<CachedPlanEntry> {
+    captured_plan(source, definition, roster).map(|(_, entry)| entry)
+}
+
+impl ObjectDefinitionRecord {
+    pub(in crate::retained_synthesis) fn retained_plan_incident(
+        &self,
+        source: &CollectionDescription,
+        answer: &RelationalInputAnswer,
+        roster: &Roster,
+    ) -> Result<IncidentExplanation<crate::DerivedIncidentQuery>> {
+        let (PlanInput::Mssql(statement), entry) = captured_plan(source, self, roster)? else {
+            return Err(locate_error!(invalid()));
+        };
+        let view = entry.plan.as_ref().map(|plan| crate::engines::PlanView::resolve(plan, roster)).transpose()?;
+        answer.retained_explanation(&statement, view, entry.limitations)
+    }
+}
+
+/// Keep the source-bound input with its own recomputed presentation. The
+/// incident path must not use a different definition or infer its proof anew.
+fn captured_plan<'a>(
+    source: &CollectionDescription,
+    definition: &'a ObjectDefinitionRecord,
+    roster: &Roster,
+) -> Result<(PlanInput<'a>, CachedPlanEntry)> {
     let observation = &source.observation;
     let dataset = observation
         .snapshot()
@@ -71,7 +97,8 @@ pub fn explain_cached_plan_original_in(
     }
     let input = PlanInput::bind(source, &definition.fact)?;
     let engine = RetainedAccess::resolve(roster, source.target.engine())?;
-    explain_definition(definition, input, engine)
+    let entry = explain_definition(definition, &input, engine)?;
+    Ok((input, entry))
 }
 
 fn require_plan_dataset(dataset: SnapshotDataset) -> Result<()> {
@@ -101,7 +128,7 @@ impl<'a> PlanInput<'a> {
 
 fn explain_definition(
     definition: &ObjectDefinitionRecord,
-    input: PlanInput<'_>,
+    input: &PlanInput<'_>,
     engine: RetainedAccess<'_>,
 ) -> Result<CachedPlanEntry> {
     let mut entry = CachedPlanEntry {

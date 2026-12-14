@@ -205,6 +205,19 @@ async fn public_projection_withholds_native_authority_and_only_paid_exact_eof_re
 }
 
 #[tokio::test]
+async fn reopened_recovery_points_cannot_be_omitted_when_the_basis_expires() {
+    for (index, case) in [Case::PostgresRelation, Case::MssqlRedo].into_iter().enumerate() {
+        let (_, result, saved) = scenario(case, 963_040 + index as u64 * 10).await;
+        assert_reopened_response(saved, &result, |answer| {
+            let SourceReadAnswer::ReadableSecondaryRecovery(recovery) = answer else { panic!() };
+            assert_eq!(recovery.source_state, SourceState::Partial);
+            recovery.observation.take().unwrap();
+            assert!(recovery.is_valid());
+        });
+    }
+}
+
+#[tokio::test]
 async fn restored_secondary_answers_cannot_replace_the_readers_process_or_original_clock() {
     use culprit_core::telemetry::SourceReadStages;
 

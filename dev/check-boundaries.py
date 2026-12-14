@@ -2279,8 +2279,8 @@ def check_info_identity(body, syntax, start, end, qualified_constants=None, owne
 
     def constant_value(path):
         parts = path_parts(path)
-        if len(parts) == 1:
-            return constants.get(parts[0])
+        if len(parts) == 1 and parts[0] in constants:
+            return constants[parts[0]]
         return (qualified_constants or {}).get(parts)
 
     if value := CHECK_ID_CONSTANT.search(syntax, start, end):
@@ -2354,16 +2354,21 @@ def check_registrations(path, syntax):
     return registered
 
 
-def native_check_methods(crates, rust):
-    """Index inherent CheckDecl constructors by Cargo crate, module, type and method."""
-    methods = {}
+def native_check_declarations(crates, rust):
+    """Index native IDs and inherent CheckDecl constructors by their full Rust paths."""
+    constants_by_path, methods = {}, {}
     for manifest in sorted((crates / "engines").glob("*/knowledge/Cargo.toml")):
         data = tomllib.loads(manifest.read_text())
         package = data.get("lib", {}).get("name") or data["package"]["name"].replace("-", "_")
         for path, code in rust.under(manifest.parent / "src"):
-            if "CheckDecl" not in code:
+            if "CheckDecl" not in code and "const" not in code:
                 continue
             for module in rust.modules[path]:
+                constants = {}
+                for _, _, name, value in string_constants(module.body, module_item_surface(module.surface)):
+                    constants[name] = value if name not in constants else None
+                    key = (package, *module.name, name)
+                    constants_by_path[key] = value if key not in constants_by_path else None
                 for implementation in re.finditer(r"\bimpl\s+(\w+)\s*\{", module.surface):
                     start = implementation.end()
                     stop = after_balanced(module.syntax, start, BRACES, "{") - 1
@@ -2371,27 +2376,29 @@ def native_check_methods(crates, rust):
                     for method in re.finditer(r"\bfn\s+(\w+)\s*\(\s*\)\s*->\s*CheckDecl\s*\{", methods_surface):
                         body = start + method.end()
                         end = after_balanced(module.syntax, body, BRACES, "{")
-                        constants = {key: value for _, _, key, value in string_constants(module.body, module_item_surface(module.surface))}
                         identity = declared_check_id(module.body[body:end], constants.get)
                         key = (package, *module.name, implementation[1], method[1])
                         methods[key] = identity if key not in methods else None
-    return methods
+    return constants_by_path, methods
 
 
-def imported_check_methods(module, methods):
-    resolved = dict(methods)
+def imported_check_values(module, values):
+    """Honor explicit grouped imports and aliases. Competing declarations cannot choose an owner."""
+    resolved = dict(values)
     for declaration in USE.finditer(module.surface):
         start = declaration.end()
         for path, alias in import_paths(module.syntax[start:module.syntax.index(";", start)]):
-            for method, identity in methods.items():
-                if method[:len(path)] == path:
-                    resolved[(alias, *method[len(path):])] = identity
+            for item, identity in values.items():
+                if item[:len(path)] == path:
+                    local = (alias, *item[len(path):])
+                    if local != item:
+                        resolved[local] = identity if local not in resolved else None
     return resolved
 
 
 def check_owners(crates, rust):
     owners = {}
-    methods = native_check_methods(crates, rust)
+    native_constants, methods = native_check_declarations(crates, rust)
     for source in analysis_sources(crates):
         files = list(rust.under(source / "checks"))
         # An explicit crate path can name shared check identity data. This still attributes
@@ -2412,8 +2419,13 @@ def check_owners(crates, rust):
                 module = next((module for module in rust.modules[path]
                                if module.offset <= info.start() < module.offset + len(module.body)
                                and CHECK_INFO_FUNCTION.match(module.syntax, info.start() - module.offset)), None)
-                owner_methods = imported_check_methods(module, methods) if module and "::" in body[info.end():end] else {}
-                identity = check_info_identity(body, syntax, info.end(), end, qualified_constants, owner_methods)
+                constants, owner_methods = qualified_constants, {}
+                if module and "::" in body[info.end():end]:
+                    if CHECK_ID_CONSTANT.search(syntax, info.end(), end):
+                        constants = qualified_constants | imported_check_values(module, native_constants)
+                    else:
+                        owner_methods = imported_check_values(module, methods)
+                identity = check_info_identity(body, syntax, info.end(), end, constants, owner_methods)
                 if not identity:
                     raise RuntimeError(location(path, body, info.start(), f"cannot identify the CheckInfo id of {info[1]}"))
                 owners.setdefault(identity, set()).add(path)

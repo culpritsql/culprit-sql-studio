@@ -111,10 +111,7 @@ async fn update_analysis(
                 return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
             let (source, native) = outbox.diagnostic_evidence(page).await?;
-            let Some(point) = native.record.operational().and_then(|row| row.body.page_wait()) else {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
-            };
-            let plan = plan_page_task_holder_focus(&source, point, page, &input.activity_frame()?)?;
+            let plan = plan_page_task_holder_focus(&source, &native.record, page, &input.activity_frame()?)?;
             match plan {
                 DiagnosticFocusPlan::Ready(focus) => Some(focus),
                 _ => return Err(locate_error!(DeliveryProblem::Integrity.error())),

@@ -183,20 +183,28 @@ impl<S: ?Sized> fmt::Debug for Requirement<'_, S> {
     }
 }
 
-/// Portable plan-variant measurement check for `culprit_model::workload::PlanVariant` or a native wrapper.
+/// The same measured observation interval supports admission, diagnosis and verification.
 pub trait EvidencePlanVariant {
-    fn is_measured_variant(&self) -> bool;
+    fn measured_span(&self) -> Option<(f64, f64)>;
 }
 
 impl<R> EvidencePlanVariant for PlanVariant<R> {
-    fn is_measured_variant(&self) -> bool {
-        plan_variant_is_measured(
-            self.executions,
-            self.mean_time_ms,
-            self.first_seen.as_deref(),
-            self.last_seen.as_deref(),
-        )
+    fn measured_span(&self) -> Option<(f64, f64)> {
+        if !self.executions.is_finite()
+            || self.executions < PLAN_VARIANT_MIN_RUNS
+            || !self.mean_time_ms.is_finite()
+            || self.mean_time_ms < 0.0
+        {
+            return None;
+        }
+        let first = format::epoch_seconds(self.first_seen.as_deref()?)?;
+        let last = format::epoch_seconds(self.last_seen.as_deref()?)?;
+        (first <= last).then_some((first, last))
     }
+}
+
+pub fn measured_plan_variants(plans: &[impl EvidencePlanVariant]) -> bool {
+    plans.len() >= 2 && plans.iter().all(|plan| plan.measured_span().is_some())
 }
 
 pub type EvidenceWorkload<S> = Workload<
@@ -256,19 +264,6 @@ pub fn timeline_is_measured(timeline: Option<&Timeline>, trend: Option<&QueryTre
     timeline
         .zip(trend)
         .is_some_and(|(timeline, trend)| (0..timeline.len()).all(|i| timeline.statement_bucket(trend, i).is_some()))
-}
-
-/// Whether one plan variant carries enough dated runs to assess plan-variant evidence.
-pub fn plan_variant_is_measured(
-    executions: f64,
-    mean_time_ms: f64,
-    first_seen: Option<&str>,
-    last_seen: Option<&str>,
-) -> bool {
-    executions >= PLAN_VARIANT_MIN_RUNS
-        && mean_time_ms.is_finite()
-        && first_seen.and_then(format::epoch_seconds).is_some()
-        && last_seen.and_then(format::epoch_seconds).is_some()
 }
 
 /// Whether a statement has enough measured runs and spread counters for variance assessment.
@@ -531,10 +526,7 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
             let costs: Option<&QueryCosts> = q.costs.as_ref().map(AsRef::as_ref);
             match measure {
                 QueryMeasure::Timeline => timeline_is_measured(w.timeline.as_ref(), q.trend.as_ref()),
-                QueryMeasure::PlanVariants => {
-                    q.workload_plans().len() >= 2
-                        && q.workload_plans().iter().all(EvidencePlanVariant::is_measured_variant)
-                }
+                QueryMeasure::PlanVariants => measured_plan_variants(q.workload_plans()),
                 QueryMeasure::Variance => variance_is_measured(q.stddev_time_ms, q.max_time_ms, q.executions),
                 QueryMeasure::ParameterSpread => {
                     q.workload_plans().len() >= 2 || parameter_spread_is_measured(q.spread.as_ref())

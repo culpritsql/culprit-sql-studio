@@ -457,6 +457,12 @@ fn a_genuinely_qualified_original_plans_one_question_and_retains_every_explanati
     assert_eq!(episode.first, result.focus.parent);
     let report = episode.report.as_ref().unwrap();
     assert!(report.matches_blocking_input(episode, &source, references.iter().zip(&rows)));
+    assert!(report.matches_blocking_input(episode, &source, references.iter().zip(&rows).rev()));
+    let mut repeated = report.clone();
+    let crate::telemetry::DiagnosticReport::Blocking { participants, .. } = &mut repeated else { panic!() };
+    participants.push(participants[0].clone());
+    assert!(!repeated.is_valid());
+    assert!(!repeated.matches_blocking_input(episode, &source, references.iter().zip(&rows)));
     assert_eq!(report.references().count(), 2);
     assert!(update.revisions[0].inputs.contains(&result.focus.parent));
     assert!(references.iter().all(|reference| update.revisions[0].inputs.contains(reference)));

@@ -202,7 +202,13 @@ fn frame_evidence(baseline: &Baseline, read_complete: bool) -> ActivityFrameEvid
 fn writer_focus(scenario: &Scenario) -> PageWaitWriterFocus {
     let frame = frame_evidence(&scenario.baseline, true);
     let DiagnosticFocusPlan::Ready(focus) = scenario.mapped.checkpoint.episodes[0]
-        .plan_page_wait_writers(&scenario.page_source, &scenario.page, &scenario.page_ref, &scenario.original, &frame)
+        .plan_page_wait_writers(
+            &scenario.page_source,
+            &super::page_record(&scenario.page),
+            &scenario.page_ref,
+            &scenario.original,
+            &frame,
+        )
         .unwrap()
     else {
         panic!("a mapped qualified rowstore page owes a distinct writer question")
@@ -365,7 +371,8 @@ fn a_mapped_header_for_another_page_cannot_start_a_writer_investigation() {
     );
     let frame = frame_evidence(&scenario.baseline, true);
     assert_eq!(
-        plan_page_wait_writer_focus(&focused.0, page, reference, &scenario.original, &frame).unwrap(),
+        plan_page_wait_writer_focus(&focused.0, &super::page_record(page), reference, &scenario.original, &frame)
+            .unwrap(),
         DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported),
     );
 }
@@ -383,7 +390,7 @@ fn unknown_original_updateability_cannot_authorize_or_advertise_a_writer_questio
     assert_eq!(
         plan_page_wait_writer_focus(
             &scenario.page_source,
-            &scenario.page,
+            &super::page_record(&scenario.page),
             &scenario.page_ref,
             &scenario.original,
             &frame,
@@ -442,7 +449,7 @@ fn unsupported_outside_io_and_allocation_questions_do_not_become_missing_role_wr
         let frame = frame_evidence(&baseline, true);
         let (reference, page) = &focused.2[0];
         assert_eq!(
-            plan_page_wait_writer_focus(&focused.0, page, reference, original, &frame).unwrap(),
+            plan_page_wait_writer_focus(&focused.0, &super::page_record(page), reference, original, &frame).unwrap(),
             DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported),
             "{kind} retains its independent original question, without acquiring writer scope or a role",
         );
@@ -460,8 +467,14 @@ fn another_page_receipt_or_modified_original_frame_cannot_authorize_a_writer_que
     let mut receipt = scenario.page_ref.clone();
     receipt.payload_sha256 = digest(b"changed mapped page");
     assert!(
-        plan_page_wait_writer_focus(&scenario.page_source, &scenario.page, &receipt, &scenario.original, &frame)
-            .is_err()
+        plan_page_wait_writer_focus(
+            &scenario.page_source,
+            &super::page_record(&scenario.page),
+            &receipt,
+            &scenario.original,
+            &frame
+        )
+        .is_err()
     );
     let mut other = scenario.baseline.clone();
     other.2[0].1.statement_identity = Some(NativeIdentity::new("replacement-statement"));
@@ -470,7 +483,7 @@ fn another_page_receipt_or_modified_original_frame_cannot_authorize_a_writer_que
     assert!(
         plan_page_wait_writer_focus(
             &scenario.page_source,
-            &scenario.page,
+            &super::page_record(&scenario.page),
             &scenario.page_ref,
             &scenario.original,
             &other_frame,
@@ -479,9 +492,16 @@ fn another_page_receipt_or_modified_original_frame_cannot_authorize_a_writer_que
     );
     let mut other_page = scenario.page.clone();
     other_page.target.as_mut().unwrap().header.page_id += 1;
-    assert!(plan_page_wait_writer_focus(
-        &scenario.page_source, &other_page, &scenario.page_ref, &scenario.original, &frame,
-    ).is_err());
+    assert!(
+        plan_page_wait_writer_focus(
+            &scenario.page_source,
+            &super::page_record(&other_page),
+            &scenario.page_ref,
+            &scenario.original,
+            &frame,
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -493,7 +513,7 @@ fn a_missing_original_on_an_incomplete_archive_is_unavailable_without_substituti
     assert_eq!(
         plan_page_wait_writer_focus(
             &scenario.page_source,
-            &scenario.page,
+            &super::page_record(&scenario.page),
             &scenario.page_ref,
             &scenario.original,
             &frame
@@ -889,7 +909,7 @@ fn an_earlier_native_recovery_stays_intact_when_historical_writer_analysis_finis
         finished
             .plan_page_wait_writers(
                 &scenario.page_source,
-                &scenario.page,
+                &super::page_record(&scenario.page),
                 &scenario.page_ref,
                 &scenario.original,
                 &frame_evidence(&scenario.baseline, true),

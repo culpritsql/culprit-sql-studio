@@ -168,20 +168,13 @@ fn holder_native_reservation_pins_both_exact_original_captures_and_rejects_a_sub
         None,
     );
     let page = files.diagnostic_input(&page.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).unwrap();
-    let TelemetryRecord::Operational(culprit_core::Observation {
-        body:
-            culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                culprit_core::facts::MssqlFact::PageWait(point),
-            )),
-        ..
-    }) = &page.rows[0].row.record
-    else {
-        panic!()
-    };
-    let DiagnosticFocusPlan::Ready(question) =
-        plan_page_task_holder_focus(&page.source, point, &page.rows[0].reference, &input.activity_frame().unwrap())
-            .unwrap()
-    else {
+    let DiagnosticFocusPlan::Ready(question) = plan_page_task_holder_focus(
+        &page.source,
+        &page.rows[0].row.record,
+        &page.rows[0].reference,
+        &input.activity_frame().unwrap(),
+    )
+    .unwrap() else {
         panic!()
     };
     let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) = *question else { panic!() };

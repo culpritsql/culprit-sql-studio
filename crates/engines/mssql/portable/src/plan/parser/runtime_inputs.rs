@@ -5,10 +5,11 @@ use culprit_model::plan::{PlanKind, PlanNode, PortablePlan};
 use culprit_model::plan_facts::{MAX_PLAN_PARAMETERS, PlanParameterIssue as Issue, PlanParameterValueState as State};
 use roxmltree::{Document, Node};
 
-use super::parameters::{integers, parameter_name, read, uses, value_state};
+use super::parameters::{integers, read, uses, value_state};
 use super::{
     LocalName, MssqlPlanFacts, StatementSelection, children, query_plan_of, read_statement, select_native_statement,
 };
+use crate::plan::sql::parameter_name;
 use crate::plan::sql::{MssqlRelationName, mssql_relational_references};
 
 pub use culprit_model::plan::NativeRuntimeInputRelation;

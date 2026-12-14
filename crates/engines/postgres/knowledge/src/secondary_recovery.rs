@@ -94,6 +94,31 @@ pub fn limitations(changes: &[RecoveryConflictChange]) -> Vec<ReportText> {
     limitations
 }
 
+impl<Row, Focus, Actor, Original, Conflicts, Replay>
+    crate::facts::PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
+where
+    Original: culprit_protocol::secondary_recovery::RecoveryFocus,
+    Conflicts: RecoveryConflicts,
+    Replay: RecoveryReplay,
+{
+    pub fn secondary_recovery_context(
+        &self,
+        report: &mut culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryReport<RecoveryConflictChange>,
+    ) -> culprit_model::Result<culprit_model::identity::BlockingRequestState> {
+        let Self::ReadableSecondaryRecovery(point) = self else {
+            return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+        };
+        report.readers = point.native_blocking_readers();
+        report.conflict_changes = point.conflict_changes()?;
+        if point.before.is_some() && point.after.is_some() {
+            report.summary = summary();
+            report.investigation = investigation();
+            report.limitations.extend(limitations(&report.conflict_changes));
+        }
+        Ok(point.request_end)
+    }
+}
+
 impl PostgresRecoveryConflictKind {
     pub fn description(self) -> Message {
         match self {

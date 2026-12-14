@@ -1,7 +1,7 @@
 //! SQL Server focused diagnostic follow-up transitions (page waits, compiler admission, page writers, task holders).
-use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, ReferencedObservation, focused_checkpoint, invalid};
+use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, focused_checkpoint, invalid};
 use crate::telemetry::{
-    CollectionDescription, DiagnosticInvestigationIntent, DiagnosticOriginalRow, PageWaitObservation, SourceObservation,
+    CollectionDescription, DiagnosticInvestigationIntent, DiagnosticOriginalRow, SourceObservation,
 };
 use culprit_model::error::Result;
 use culprit_protocol::DiagnosticCaptureRef;
@@ -16,8 +16,6 @@ pub use compiler_admission::analyze_diagnostic_compilation_admission;
 pub use page_writers::analyze_diagnostic_page_writers;
 pub use request_memory::analyze_diagnostic_memory;
 pub use task_holders::analyze_diagnostic_page_task_holders;
-
-pub type DiagnosticFocusRow<'a> = ReferencedObservation<'a, PageWaitObservation>;
 
 /// Verify the exact admitted execution before a shared observation can revise a database incident.
 pub fn analyze_diagnostic_page_wait(
