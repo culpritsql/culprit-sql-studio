@@ -1,6 +1,9 @@
 //! Structural checks shared by export, replay and live partition admission.
-use super::SourceObservation;
-use crate::{ActivityCaptureHeader, PagedCaptureHeader, SampleHistoryHeader, SnapshotCaptureHeader};
+use super::{ReadQuestion, ReadScope, SourceObservation};
+use crate::{
+    ActivityCaptureHeader, CollectionTarget, DatasetFields, NativeDatasetRules, PagedCaptureHeader,
+    SampleHistoryHeader, SnapshotCaptureHeader, SourcePartition,
+};
 
 impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
     SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
@@ -34,5 +37,29 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
             | Self::Diagnostics(_)
             | Self::QueryHistory(_) => false,
         }
+    }
+}
+
+impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
+    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+where
+    Fact: ReadScope,
+    Fact::Question: ReadQuestion<DatasetFields<D>>,
+{
+    /// Paged and completed source reads must match the same target, request and
+    /// native start time. Only the completed snapshot carries a final timestamp.
+    pub fn snapshot_read_partition(&self, target: &CollectionTarget, partition: &SourcePartition) -> Option<bool> {
+        let (header, covered) = match self {
+            Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } => {
+                (header, self.covers_snapshot_read(snapshot, header))
+            }
+            Self::PagedSnapshot { snapshot, header: Some(PagedCaptureHeader::SourceRead(header)), .. } => (
+                header,
+                snapshot.is_valid()
+                    && self.matches_execution(header, Some(snapshot.dataset), &snapshot.observed_from, None),
+            ),
+            _ => return None,
+        };
+        Some(covered && *partition == SourcePartition::Target && header.execution.target.same_resource(target))
     }
 }
