@@ -19,6 +19,14 @@ pub struct PlanReading<'a, Q> {
     pub input: culprit_plans::insights::PlanInput<'a>,
 }
 
+/// Reject the whole selection if any position falls outside this workload.
+pub fn selected_queries<P, C, V, W>(
+    queries: &[QueryStat<P, C, V, W>],
+    positions: impl Iterator<Item = usize>,
+) -> Option<Vec<&QueryStat<P, C, V, W>>> {
+    positions.map(|position| queries.get(position)).collect()
+}
+
 /// Scan selection reads only the catalog facts needed to interpret a plan.
 /// Each projected index retains its original catalog position.
 pub trait ScanCatalog {

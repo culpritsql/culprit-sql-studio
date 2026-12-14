@@ -206,7 +206,7 @@ pub struct CatalogReview<'a> {
     pub(crate) usage: Usage,
     pub(crate) taken_at: &'a str,
     pub(crate) profile: &'a Profile,
-    foreign_keys: &'a [ForeignKey],
+    pub(crate) foreign_keys: &'a [ForeignKey],
     covered: OnceLock<Vec<(usize, usize)>>,
 }
 

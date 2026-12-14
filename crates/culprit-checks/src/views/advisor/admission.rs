@@ -6,40 +6,9 @@ use culprit_model::{
     reports::advice::{CandidateSource, IndexCandidate},
 };
 
-use super::tables::TableActivity;
+use super::tables::ObservedTables;
 use crate::refine::{RefinableFinding, without_database};
-use crate::table_catalog::{TableCatalogIndex, TableMatch, folded_key};
 use crate::workload_evidence::RecordedStatements;
-
-pub(super) struct ObservedTables<'a> {
-    rows: Vec<TableActivity<'a>>,
-    positions: TableCatalogIndex,
-}
-
-impl<'a> ObservedTables<'a> {
-    pub(super) fn new(rows: Vec<TableActivity<'a>>) -> Self {
-        let positions = TableCatalogIndex::new(rows.iter().map(|row| folded_key(row.table.schema(), row.table.name())));
-        Self { rows, positions }
-    }
-
-    fn lookup(&self, schema: &str, table: &str) -> Option<TableMatch> {
-        let (schema, table) = folded_key(schema, table);
-        self.positions.lookup(Some(schema), table)
-    }
-
-    pub(super) fn unique(&self, schema: &str, table: &str) -> Option<&TableActivity<'a>> {
-        let TableMatch::Unique(position) = self.lookup(schema, table)? else { return None };
-        self.rows.get(position)
-    }
-
-    pub(super) fn ambiguous(&self, schema: &str, table: &str) -> bool {
-        self.lookup(schema, table) == Some(TableMatch::Ambiguous)
-    }
-
-    pub(super) fn roots(&self) -> impl Iterator<Item = &TableActivity<'a>> {
-        self.rows.iter().filter(|row| !row.partition && !self.ambiguous(row.table.schema(), row.table.name()))
-    }
-}
 
 pub(super) fn all_historical<P, C, V, W>(
     candidate: &IndexCandidate,
@@ -92,7 +61,7 @@ pub(super) fn prune_and_rank<P, C, V, W>(
         {
             return false;
         }
-        if !tables.positions.is_empty() && tables.unique(&candidate.schema, &candidate.table).is_none() {
+        if !tables.is_empty() && tables.unique(&candidate.schema, &candidate.table).is_none() {
             return false;
         }
         if !retain_current_work(candidate, statements) {

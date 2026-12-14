@@ -1,5 +1,5 @@
 //! Supply admitted relation, plan, and counter evidence to the portable foreign-key rule.
-use super::{Capability, Category, CheckInfo, Finding, Snapshot, diagnosis, since_phrase_in, watched_long_enough_in};
+use super::{Capability, Category, CheckInfo, Finding, Snapshot, diagnosis};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::foreign_keys as portable;
 #[cfg(test)]
@@ -7,7 +7,6 @@ use culprit_model::EngineId;
 use culprit_model::catalog::ForeignKey;
 use culprit_model::t;
 
-pub(crate) use portable::FK_OWN_FINDING_ROWS;
 const ID: &str = "unindexed-fk";
 
 fn declared_id() -> culprit_model::CheckId {
@@ -45,10 +44,19 @@ pub(crate) fn bind_foreign_keys<'a>(
     source: crate::ResolvedSnapshot<'a>,
     catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
 ) -> portable::ForeignKeyCheck<'a, impl portable::Measurements> {
-    let snapshot = source.wire();
-    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    portable::ForeignKeyCheck::bind(catalog, ForeignKeys { snapshot, access, plans }, declared_id(), source.policies())
+    portable::ForeignKeyCheck::bind(
+        catalog,
+        foreign_key_measurements(source, source.plans()),
+        declared_id(),
+        source.policies(),
+    )
+}
+
+pub(crate) fn foreign_key_measurements<'a>(
+    source: crate::ResolvedSnapshot<'a>,
+    plans: culprit_model::engine_access::CheckPlans<'a>,
+) -> impl portable::Measurements {
+    ForeignKeys { snapshot: source.wire(), access: source.access(), plans }
 }
 
 struct ForeignKeys<'a> {
@@ -69,17 +77,6 @@ impl portable::Measurements for ForeignKeys<'_> {
 
 pub(crate) fn unindexed_fk_finding_id(key: &ForeignKey) -> Option<culprit_model::FindingId> {
     portable::unindexed_fk_finding_id(&declared_id(), key)
-}
-
-/// The advisor uses the same observed zero and reset bar as the finding.
-pub(crate) fn parent_never_deletes_in(
-    snapshot: &Snapshot,
-    key: &ForeignKey,
-    access: culprit_model::engine_access::EngineAccess,
-) -> Option<String> {
-    let parent = snapshot.table(&key.ref_schema, &key.ref_table).map(|row| (row.deletes, row.updates));
-    portable::parent_quiet(parent, key, watched_long_enough_in(snapshot, access.profile()))
-        .map(|quiet| portable::quiet_parent_sentence(&quiet, since_phrase_in(snapshot, access)))
 }
 
 /// The unindexed-fk findings of `snapshot`: its cases, each worded.
@@ -104,7 +101,7 @@ pub(crate) fn fk_is_indexed(snapshot: &Snapshot, fk: &ForeignKey) -> bool {
 
 /// Keep text-only references to show a relation in use. When a plan is present,
 /// retain the statement only if its read is one this index would serve.
-pub(crate) fn through_foreign_key_in(
+fn through_foreign_key_in(
     snapshot: &Snapshot,
     fk: &ForeignKey,
     access: culprit_model::engine_access::EngineAccess,

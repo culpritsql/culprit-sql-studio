@@ -6,16 +6,6 @@ use culprit_model::engine_access::EngineAccess;
 #[cfg(test)]
 use {crate::CheckEngines, culprit_model::engine_access::CheckPlans};
 
-/// Project a selection back into its original workload. An invalid position
-/// prevents attributing time to a different or incomplete set of statements.
-pub(crate) fn native_queries(
-    snapshot: &Snapshot,
-    positions: impl Iterator<Item = usize>,
-) -> Option<Vec<&crate::QueryStat>> {
-    let queries = snapshot.queries();
-    positions.map(|position| queries.get(position)).collect()
-}
-
 pub(crate) fn index_subject_key(index: &IndexStat) -> String {
     format!("{}.{}.{}", index.schema, index.table, index.name)
 }
@@ -292,11 +282,12 @@ mod tests {
     fn native_projection_keeps_the_selected_order_and_rejects_an_incomplete_set() {
         let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         let source = snapshot.queries();
-        let selected = super::native_queries(&snapshot, [1, 0].into_iter()).unwrap();
+        use culprit_checks::indexes::filter_groups::selected_queries;
+        let selected = selected_queries(source, [1, 0].into_iter()).unwrap();
         assert_eq!(selected.len(), 2);
         assert_eq!(selected[0].id, source[1].id);
         assert_eq!(selected[1].id, source[0].id);
-        assert!(super::native_queries(&snapshot, [0, source.len()].into_iter()).is_none());
+        assert!(selected_queries(source, [0, source.len()].into_iter()).is_none());
     }
 
     #[test]
