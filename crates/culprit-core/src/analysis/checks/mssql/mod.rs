@@ -26,7 +26,7 @@ pub(crate) fn optimizer_checks<'a>(
     let base = catalog.base();
     Ok([
         Box::new(missing_index::bind(source, base)),
-        Box::new(plan_regression::bind(source, base)),
+        Box::new(culprit_mssql::workload_advice::plan_regression::PlanRegression::bind(base)),
         Box::new(tuning_advice::bind(source, catalog)?),
     ])
 }
