@@ -26,6 +26,7 @@ impl Companion {
     fn select<'a, Row: RetainedRecord>(
         self,
         primary: Original<'_, Row>,
+        native_view: &str,
         originals: &[Original<'a, Row>],
     ) -> Result<Option<Original<'a, Row>>>
     where
@@ -47,7 +48,10 @@ impl Companion {
                 continue;
             }
             let Some(header) = source.snapshot() else { continue };
-            if header.dataset != dataset || header.sources.len() != 1 || !header.sources[0].complete_scope {
+            // The outer capture name differs between counters and SQL definitions.
+            // Compare the covered native view before choosing the closest observation.
+            let [coverage] = header.sources.as_slice() else { continue };
+            if header.dataset != dataset || coverage.source != native_view || !coverage.complete_scope {
                 continue;
             }
             let Some(scope) = source.catalog_scope() else { continue };

@@ -10,16 +10,13 @@ use culprit_evidence::original_projection::{
     OriginalProjectionRecord,
     analysis::report_limitations,
     finding::StatementEvidence,
-    statements::{CounterRoster, SelectedDefinitions, StatementRecord},
+    statements::{CounterRoster, StatementRecord},
 };
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::locate_error;
-use culprit_postgres_knowledge::synthesis::statement_counters::{
-    CounterPoint, Definitions, Population, StatementWindows, project_population,
-};
+use culprit_postgres_knowledge::synthesis::statement_counters::{CounterPoint, Population};
 use culprit_protocol::{
-    CollectionTarget, StatementCounterRead, StatementQueryMetrics, derived_diagnosis::DerivedFindingScope,
-    query_definitions::QueryDefinition,
+    CollectionTarget, StatementCounterRead, derived_diagnosis::DerivedFindingScope, query_definitions::QueryDefinition,
 };
 
 impl StatementRecord for TelemetryRecord {
@@ -66,10 +63,7 @@ pub fn analyze_statement_counters_in<'a>(
     let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
     let context = primary_snapshot.context().ok_or_else(|| locate_error!(invalid()))?;
     culprit_model::engine_access::EngineAccess::admitted(engine.owner()).require_owner(context.target.engine())?;
-    primary_snapshot.validate_measurements()?;
-    let complete = primary_snapshot.read_complete() && primary_snapshot.coverage().complete_scope;
-    let counter_only =
-        StatementQueryMetrics::counter_only_limits(counters.rows().iter().map(|row| row.sample), complete)?;
+    let counter_only = counters.counter_only_limits()?;
 
     let CollectionTarget::Database(database) = &primary.source().target else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
@@ -80,10 +74,12 @@ pub fn analyze_statement_counters_in<'a>(
     let Some(selected) = counters.definitions::<NativeRange>(originals)? else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    let definitions = Definitions::from_entries(selected.entries())?;
-    let windows = select_windows(&selected, point, &definitions)?;
-    let Population { workload, limitations: observations, partial, evidence } =
-        project_population(point, &definitions, windows, |identity| counters.entry_id(identity))?;
+    let Population { workload, limitations: observations, partial, evidence } = point.project(
+        selected.entries(),
+        selected.earlier().and_then(guarded_point),
+        || Ok(selected.open_baseline::<NativeRange>()?.and_then(guarded_point)),
+        |identity| counters.entry_id(identity),
+    )?;
     let query_evidence = selected.bind(evidence)?;
     let workload = WorkloadNative::default().join(workload)?;
     let analysis_key = primary.original().key()?;
@@ -104,24 +100,5 @@ pub fn analyze_statement_counters_in<'a>(
 }
 
 fn guarded_point<'a>(counters: &'a CounterRoster<'_, TelemetryRecord>) -> Option<CounterPoint<'a>> {
-    CounterPoint::guarded(counters.qualified_acquisition()?, counters.rows())
-}
-
-fn select_windows(
-    selected: &SelectedDefinitions<'_, '_, TelemetryRecord>,
-    point: CounterPoint<'_>,
-    definitions: &Definitions<'_>,
-) -> Result<StatementWindows> {
-    let Some(middle) = selected.earlier().and_then(guarded_point) else {
-        return Ok(StatementWindows::default());
-    };
-    let Some(current) = middle.interval_until(point, definitions)? else {
-        return Ok(StatementWindows::default());
-    };
-    StatementWindows::from_current(current, || {
-        let Some(before) = selected.open_baseline::<NativeRange>()?.and_then(guarded_point) else {
-            return Ok(None);
-        };
-        before.interval_until(middle, definitions)
-    })
+    CounterPoint::guarded(&counters.read().coverage().source, counters.qualified_acquisition()?, counters.rows())
 }

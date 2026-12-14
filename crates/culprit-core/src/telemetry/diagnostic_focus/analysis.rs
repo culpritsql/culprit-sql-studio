@@ -6,7 +6,7 @@ use super::{
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticInvestigationIntent,
-    DiagnosticOriginalRow, SourceObservation, TelemetryRecord,
+    DiagnosticOriginalRow, SourceObservation,
 };
 use culprit_model::error::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -27,21 +27,6 @@ pub struct FocusedAnalysisInput<'a> {
     pub intent: Option<&'a DiagnosticInvestigationIntent>,
 }
 
-impl<'a> FocusedAnalysisInput<'a> {
-    pub(super) fn observations<T>(
-        &self,
-        select: impl Fn(&'a TelemetryRecord) -> Option<&'a T>,
-    ) -> Result<Vec<ReferencedObservation<'a, T>>> {
-        self.rows
-            .iter()
-            .map(|row| {
-                let observation = select(row.record).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-                Ok(ReferencedObservation { reference: row.reference, observation })
-            })
-            .collect()
-    }
-}
-
 type Interpret = fn(&FocusedAnalysisInput<'_>, &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate>;
 
 pub struct FocusedAnalysis<'a> {
@@ -49,7 +34,6 @@ pub struct FocusedAnalysis<'a> {
     interpret: Interpret,
     prior: PriorEpisode,
     admits_shared_owner: bool,
-    admits_database: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -69,7 +53,7 @@ impl<'a> FocusedAnalysis<'a> {
     }
 
     pub(super) fn database(interpret: Interpret, prior: PriorEpisode) -> Self {
-        Self { interpret, prior, retained: None, admits_shared_owner: false, admits_database: true }
+        Self { interpret, prior, retained: None, admits_shared_owner: false }
     }
     pub(super) fn with_shared_owner(mut self) -> Self {
         self.admits_shared_owner = true;
@@ -77,7 +61,7 @@ impl<'a> FocusedAnalysis<'a> {
     }
     pub fn admits(&self, target: &CollectionTarget, intent: Option<&DiagnosticInvestigationIntent>) -> bool {
         match target {
-            CollectionTarget::Database(_) => self.admits_database,
+            CollectionTarget::Database(_) => true,
             CollectionTarget::Shared(_) => self.admits_shared_owner && intent.is_some(),
             CollectionTarget::ConfiguredConnection(_) => false,
         }
@@ -125,15 +109,16 @@ impl CollectionDescription {
         self.focused_analysis()?.retained_route()
     }
 
-    pub fn focused_analysis(&self) -> Option<FocusedAnalysis<'_>> {
+    pub(in crate::telemetry) fn focused_analysis(&self) -> Option<FocusedAnalysis<'_>> {
         if self.observation.focused_blocking_result().is_some() {
             return Some(FocusedAnalysis::database(blocking, PriorEpisode::Optional));
         }
         if let Some((_, _, result)) = self.observation.current_request_work_result() {
-            let mut analysis = FocusedAnalysis::database(current_work, PriorEpisode::Required);
-            analysis.admits_database =
-                result.focus.as_deref().is_some_and(ActivityRequestFocus::is_current_request_work_focus);
-            return Some(analysis);
+            return result
+                .focus
+                .as_deref()
+                .is_some_and(ActivityRequestFocus::is_current_request_work_focus)
+                .then(|| FocusedAnalysis::database(current_work, PriorEpisode::Required));
         }
         match &self.observation {
             SourceObservation::Snapshot { header: None, scope: Some(scope), .. } => scope.focused_analysis(),
@@ -154,6 +139,6 @@ fn current_work(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpo
 }
 
 fn blocking(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {
-    let rows = input.observations(TelemetryRecord::activity_observation)?;
+    let rows = crate::telemetry::DiagnosticActivityRow::from_originals(input.rows)?;
     analyze_diagnostic_blocking(input.source, input.capture, &rows, checkpoint, input.analyzed_at, input.intent)
 }

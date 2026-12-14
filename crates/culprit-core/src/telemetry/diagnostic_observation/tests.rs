@@ -155,6 +155,29 @@ fn frame_for(
     (source, input, rows)
 }
 
+fn analyze_capture(
+    source: &CollectionDescription,
+    parent: &DiagnosticCaptureRef,
+    rows: &[super::DiagnosticOriginalRow<'_>],
+    checkpoint: Option<&DiagnosticCheckpoint>,
+    investigation: Option<&crate::telemetry::DiagnosticInvestigationLineage>,
+) -> culprit_model::Result<crate::collector_diagnostics::DiagnosticUpdate> {
+    crate::collector_diagnostics::DiagnosticAnalysisInput {
+        original_activity: None,
+        source,
+        parent,
+        controller_version: crate::telemetry::DIAGNOSTIC_CONTROLLER_VERSION,
+        investigation,
+        rows,
+        checkpoint,
+        original_history: None,
+        historical_episodes: &[],
+        counter_predecessors: &[],
+        replication_predecessors: &[],
+    }
+    .analyze(&ActivityPolicy::default(), "2020-01-01T01:00:00Z")
+}
+
 fn observe(
     frame: &(CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>),
     before: Option<&DiagnosticCheckpoint>,

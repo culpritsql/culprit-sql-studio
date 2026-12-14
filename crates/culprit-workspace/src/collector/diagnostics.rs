@@ -351,14 +351,13 @@ fn analyze(
     analyzed_at: &str,
     original_activity: Option<&ActivityFrameEvidence<'_>>,
 ) -> Result<DiagnosticUpdate> {
-    let intent = input.investigation_intent()?;
     let rows = input.original_rows();
     DiagnosticAnalysisInput {
         original_activity,
         source: &input.source,
         parent: &input.parent,
         controller_version: input.controller_version,
-        investigation: intent,
+        investigation: input.investigation.as_ref(),
         rows: &rows,
         checkpoint: input.checkpoint.as_ref(),
         original_history: input.original_history.as_ref(),

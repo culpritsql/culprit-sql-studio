@@ -171,21 +171,17 @@ fn grant_record(value: &ExecutionGrantObservation) -> TelemetryRecord {
 
 #[test]
 fn focused_admission_must_check_the_record_around_the_grant_before_interpreting_it() {
-    use crate::telemetry::FocusedAnalysisInput;
-
     let baseline = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let (source, capture, rows) = captured(focus(&baseline), RequestMemoryMembership::Observed);
     let (reference, value) = &rows[0];
     let analyze = |record: &TelemetryRecord| {
-        let input = FocusedAnalysisInput {
-            original_activity: None,
-            source: &source,
-            capture: &capture,
-            rows: &[DiagnosticOriginalRow { reference, record }],
-            analyzed_at: "2020-01-01T01:00:00Z",
-            intent: None,
-        };
-        source.focused_analysis().unwrap().interpret(&input, Some(&baseline.checkpoint))
+        super::analyze_capture(
+            &source,
+            &capture,
+            &[DiagnosticOriginalRow { reference, record }],
+            Some(&baseline.checkpoint),
+            None,
+        )
     };
     let mut record = grant_record(value);
     assert!(analyze(&record).is_ok());

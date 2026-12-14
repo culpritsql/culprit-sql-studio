@@ -1,5 +1,6 @@
 //! Native diagnostic interpretation for authenticated Collector input.
 
+use crate::telemetry::diagnostic_custody::{DiagnosticRoute, diagnostic_route};
 use crate::telemetry::*;
 use culprit_model::{
     Result,
@@ -19,7 +20,7 @@ pub struct DiagnosticAnalysisInput<'a> {
     pub source: &'a CollectionDescription,
     pub parent: &'a DiagnosticCaptureRef,
     pub controller_version: u32,
-    pub investigation: Option<&'a DiagnosticInvestigationIntent>,
+    pub investigation: Option<&'a DiagnosticInvestigationLineage>,
     pub rows: &'a [DiagnosticOriginalRow<'a>],
     pub checkpoint: Option<&'a DiagnosticCheckpoint>,
     pub original_history: Option<&'a BTreeMap<String, Option<DiagnosticEvidenceRef>>>,
@@ -29,8 +30,10 @@ pub struct DiagnosticAnalysisInput<'a> {
 }
 
 impl DiagnosticAnalysisInput<'_> {
-    fn step_id(&self, policy: &ActivityPolicy, retained: Option<RetainedRoute<'_>>) -> Result<String> {
-        if let Some(RetainedRoute::PairedActivity(activity)) = retained {
+    fn step_id(&self, policy: &ActivityPolicy, route: &DiagnosticRoute<'_>) -> Result<String> {
+        if let DiagnosticRoute::Focused(analysis, _) = route
+            && let Some(RetainedRoute::PairedActivity(activity)) = analysis.retained_route()
+        {
             return capture_digest(&(
                 "paired-page-task-intake-v1",
                 self.controller_version,
@@ -46,8 +49,7 @@ impl DiagnosticAnalysisInput<'_> {
             self.checkpoint,
             self.original_history,
             self.historical_episodes,
-            matches!(self.source.observation, SourceObservation::Activity { header: None, scope: None, .. })
-                .then_some(policy),
+            matches!(route, DiagnosticRoute::Activity).then_some(policy),
         ))
     }
 
@@ -55,67 +57,46 @@ impl DiagnosticAnalysisInput<'_> {
         if self.controller_version != DIAGNOSTIC_CONTROLLER_VERSION {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let focused = self.source.focused_analysis();
-        let retained = focused.as_ref().and_then(FocusedAnalysis::retained_route);
-        let intent = self.investigation;
-        let (revisions, checkpoint) = match &self.source.observation {
-            SourceObservation::Activity { header: None, scope: None, .. } => {
-                let rows = self
-                    .rows
-                    .iter()
-                    .map(|row| match row.record {
-                        TelemetryRecord::Activity(observation) => {
-                            Ok(DiagnosticActivityRow { reference: row.reference, observation })
-                        }
-                        _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                let update =
-                    observe_diagnostic_activity(self.source, self.parent, &rows, self.checkpoint, policy, analyzed_at)?;
-                (update.revisions, update.checkpoint)
+        let route = diagnostic_route(self.source, self.investigation)?
+            .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+        let step_id = self.step_id(policy, &route)?;
+        let update = match route {
+            DiagnosticRoute::Activity => {
+                let rows = DiagnosticActivityRow::from_originals(self.rows)?;
+                observe_diagnostic_activity(self.source, self.parent, &rows, self.checkpoint, policy, analyzed_at)?
+                    .into_commit()
             }
-            _ if let Some(analysis) = focused => {
-                let update = analysis.interpret(
-                    &FocusedAnalysisInput {
-                        original_activity: self.original_activity,
-                        source: self.source,
-                        capture: self.parent,
-                        rows: self.rows,
-                        analyzed_at,
-                        intent,
-                    },
-                    self.checkpoint,
-                )?;
-                (update.revisions, update.checkpoint)
-            }
-            _ if intent.is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. })) => {
+            DiagnosticRoute::Focused(analysis, intent) => analysis.interpret(
+                &FocusedAnalysisInput {
+                    original_activity: self.original_activity,
+                    source: self.source,
+                    capture: self.parent,
+                    rows: self.rows,
+                    analyzed_at,
+                    intent,
+                },
+                self.checkpoint,
+            )?,
+            DiagnosticRoute::RecordedExecution => {
                 let previous = self.checkpoint.ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
                 DiagnosticCheckpoint::check_observation(Some(previous), &self.source.target, self.parent, analyzed_at)?;
-                let updated = DiagnosticFocusUpdate::publish(
-                    &previous.target,
-                    self.parent,
-                    previous.episodes.clone(),
-                    Vec::new(),
-                )?;
-                (updated.revisions, updated.checkpoint)
+                DiagnosticFocusUpdate::publish(&previous.target, self.parent, previous.episodes.clone(), Vec::new())?
             }
-            _ if diagnostic_original_source_kind(self.source).is_some() => {
-                let update = DiagnosticOriginalEvidence::new(self.source, self.parent, self.rows)?
-                    .with_replication_history(self.checkpoint, self.replication_predecessors)?
-                    .with_counter_predecessors(self.counter_predecessors)?
-                    .observe(self.checkpoint, self.historical_episodes, analyzed_at)?;
-                (update.revisions, update.checkpoint)
-            }
-            _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
+            DiagnosticRoute::Original(_) => DiagnosticOriginalEvidence::new(self.source, self.parent, self.rows)?
+                .with_replication_history(self.checkpoint, self.replication_predecessors)?
+                .with_counter_predecessors(self.counter_predecessors)?
+                .observe(self.checkpoint, self.historical_episodes, analyzed_at)?
+                .into_commit(),
+            // The result needs its original basis, which only the source-read path can supply.
+            DiagnosticRoute::SourceRead => return Err(locate_error!(CollectionStop::InvalidPage.error())),
         };
-        let step_id = self.step_id(policy, retained)?;
         Ok(DiagnosticUpdate {
             step_id,
             analyzed_at: culprit_model::UtcInstant::parse(analyzed_at)
                 .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
-            revisions,
+            revisions: update.revisions,
             historical_episodes: self.historical_episodes.to_vec(),
-            checkpoint,
+            checkpoint: update.checkpoint,
         })
     }
 }
