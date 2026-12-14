@@ -201,12 +201,19 @@ fn a_distribution_and_an_ordinary_gauge_cannot_exchange_receipts() {
         gauge.key.clone(),
         culprit_core::ObservationBody::CounterSample(gauge),
     ));
+    let mut conflicting = point.clone();
+    let TelemetryRecord::Operational(duplicate) = &mut conflicting else { panic!() };
+    duplicate.identity = Some(NativeIdentity::new("other-acquisition"));
     let mut ordinary = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut ordinary.observation else { panic!() };
     snapshot.dataset = SnapshotDataset::Operational;
-    for (description, body, supported) in
-        [(&source, point, true), (&ordinary, &unrelated, true), (&source, &unrelated, false), (&ordinary, point, false)]
-    {
+    for (description, body, supported) in [
+        (&source, point, true),
+        (&ordinary, &unrelated, true),
+        (&source, &unrelated, false),
+        (&source, &conflicting, false),
+        (&ordinary, point, false),
+    ] {
         let exported = ExportedRecord::new_in(description, &capture, body.clone(), engine);
         assert_eq!(exported.is_ok(), supported, "export {:?}", description.observation.snapshot_dataset());
         assert_eq!(
@@ -252,10 +259,17 @@ async fn wrong_dataset_family_subject_scope_or_capture_clock_is_rejected() {
             "family" => {}
             _ => unreachable!(),
         }
-        let fixture = Fixture::new(source, rows).await;
-        let family =
-            if shape == "family" { EvidenceFamily::ResourceSamples } else { EvidenceFamily::OperationalSamples };
-        let capture = fixture.read_families(&[family]).await;
+        let capture = if shape == "family" {
+            Fixture::new(source, rows).await.read_families(&[EvidenceFamily::ResourceSamples]).await
+        } else {
+            Fixture::read_after_refusal(
+                source,
+                rows,
+                EvidenceFamily::OperationalSamples,
+                culprit_evidence::analytical::test_support::retained::OriginalRefusal::UnscopedSample,
+            )
+            .await
+        };
         let error = collected_resources::runtime_distributions(&capture).unwrap_err();
         let expected = if matches!(shape, "scope" | "clock") {
             DeliveryProblem::Integrity
