@@ -26,21 +26,14 @@ const DATABASE_AD_HOC_SETTING: &str = "OPTIMIZE_FOR_AD_HOC_WORKLOADS";
 const MATERIAL_SINGLE_USE_BYTES: f64 = 256.0 * 1024.0 * 1024.0;
 const MATERIAL_CACHE_SHARE: f64 = 0.25;
 
-#[derive(Clone, Copy)]
-pub struct PlanCacheEvidence {
-    pub total_bytes: f64,
-    pub single_use_bytes: f64,
-    pub single_use_plans: f64,
-}
-
 pub struct PlanCacheCheck<'a> {
     base: &'a SnapshotBase,
-    cache: PlanCacheEvidence,
+    cache: &'a PlanCacheUse,
     declaration: CheckDecl,
 }
 
 impl<'a> PlanCacheCheck<'a> {
-    pub fn bind(base: &'a SnapshotBase, cache: PlanCacheEvidence, id: CheckId) -> Self {
+    pub fn bind(base: &'a SnapshotBase, cache: &'a PlanCacheUse, id: CheckId) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
         declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

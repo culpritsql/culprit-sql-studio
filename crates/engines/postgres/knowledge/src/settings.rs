@@ -6,7 +6,14 @@ use crate::family::settings::SettingsRead;
 use culprit_check_kit::query_health::{ImageCompression, StatementPolicy};
 use culprit_model::catalog::Setting;
 
-pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy { image_compression, ..StatementPolicy::EMPTY };
+pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy {
+    image_compression,
+    family: culprit_check_kit::workload_family::FamilyPolicy {
+        sample_split: crate::family::statement_family::sample_split,
+        ..culprit_check_kit::workload_family::FamilyPolicy::OBSERVED_ONLY
+    },
+    ..StatementPolicy::EMPTY
+};
 
 const WAL_COMPRESSION: &str = "wal_compression";
 

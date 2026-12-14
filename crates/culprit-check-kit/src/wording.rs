@@ -80,6 +80,10 @@ impl<'s> Wording<'s> {
         self.plan_rules.query_handle_of(query)
     }
 
+    pub fn statement_handle_of(&self, text: &str) -> crate::statement_handle::Handle {
+        self.plan_rules.statement_handle_of(text)
+    }
+
     pub fn quote_identifier(&self, name: &str) -> String {
         self.engine.dialect().quote(name).unwrap_or_else(|_| "…".to_owned())
     }

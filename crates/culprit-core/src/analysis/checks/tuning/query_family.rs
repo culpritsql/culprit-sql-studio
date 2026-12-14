@@ -4,10 +4,10 @@ use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, ResolvedSnapshot};
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
-use culprit_checks::query_family::{self, QueryFamilyDiagnosis, StatementPolicy};
+use culprit_checks::query_family::{self, QueryFamilyDiagnosis};
 use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, QueryFamilyGrouping, SnapshotBase, t};
-use culprit_mssql::plan_cache::{PlanCacheCheck, PlanCacheEvidence};
+use culprit_model::{CheckId, SnapshotBase, t};
+use culprit_mssql::plan_cache::PlanCacheCheck;
 
 const ID: &str = "query-family";
 
@@ -39,52 +39,9 @@ fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::R
     Ok(culprit_checks::analyze(scan, source.roster(), &[&binding])?.into_iter().map(Finding::from).collect())
 }
 
-pub(crate) fn bind<'a>(source: ResolvedSnapshot<'_>, base: &'a SnapshotBase) -> FamilyChecks<'a> {
-    let owner = source.engine();
-    let statement_handle = crate::analysis::support::statement_handle;
-    let (policy, cache) = match owner.spec().query_family_grouping() {
-        Some(QueryFamilyGrouping::CachedStatements) if owner.id() == culprit_portable_roster::engine_ids::MSSQL => {
-            use culprit_mssql::statement_family as policy;
-            let cache = source.wire().plan_cache.as_ref().map(|cache| {
-                PlanCacheCheck::bind(
-                    base,
-                    PlanCacheEvidence {
-                        total_bytes: cache.total_bytes,
-                        single_use_bytes: cache.single_use_bytes,
-                        single_use_plans: cache.single_use_plans,
-                    },
-                    declared_id(),
-                )
-            });
-            (
-                StatementPolicy {
-                    sample_split: |text| Some(policy::sample_split(text)),
-                    statement_body: policy::statement_body,
-                    statement_handle,
-                    parameterize_database: policy::parameterize_database,
-                },
-                cache,
-            )
-        }
-        Some(QueryFamilyGrouping::NormalizedValueLists) => (
-            StatementPolicy {
-                sample_split: culprit_postgres_knowledge::family::statement_family::sample_split,
-                statement_body: |text| text,
-                statement_handle,
-                parameterize_database: |_| None,
-            },
-            None,
-        ),
-        _ => (
-            StatementPolicy {
-                sample_split: |_| None,
-                statement_body: |text| text,
-                statement_handle,
-                parameterize_database: |_| None,
-            },
-            None,
-        ),
-    };
+pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &'a SnapshotBase) -> FamilyChecks<'a> {
+    let policy = source.policies().statements_for(source.engine()).family;
+    let cache = source.wire().plan_cache.as_ref().map(|cache| PlanCacheCheck::bind(base, cache, declared_id()));
     FamilyChecks { base, portable: QueryFamilyDiagnosis::new(declared_id(), policy), cache }
 }
 
@@ -154,6 +111,31 @@ mod tests {
                 engine == culprit_portable_roster::engine_ids::MSSQL
             );
         }
+    }
+
+    #[test]
+    fn inferring_a_query_family_from_one_sample_requires_the_registered_grammar() {
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+        snapshot.query_families = vec![QueryFamily {
+            key: "orders".into(),
+            sample: "SELECT id FROM public.orders WHERE id IN ($1, $2)".into(),
+            variants: 12.0,
+            executions: 9_000.0,
+            total_time_ms: 5_000.0,
+            cached_bytes: None,
+            query_ids: Vec::new(),
+        }];
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let diagnose = |source| {
+            let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+            let contributions = culprit_check_kit::Contributions::default();
+            let scan = inputs.scan(&contributions).unwrap();
+            super::run(source, &scan).unwrap()
+        };
+        let portable = culprit_check_kit::engine_policy::AnalysisPolicies::default();
+        assert_eq!(diagnose(source).len(), 1);
+        assert!(diagnose(source.with_policies(&portable)).is_empty());
     }
 
     #[test]
