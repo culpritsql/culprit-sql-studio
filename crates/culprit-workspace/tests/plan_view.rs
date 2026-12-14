@@ -356,7 +356,7 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
 }
 
 fn retained_workspace(
-    query: culprit_core::QueryStat,
+    queries: Vec<culprit_core::QueryStat>,
     target: Option<culprit_model::identity::DatabaseIdentity>,
     reader: Option<PlanReader>,
 ) -> (tempfile::TempDir, culprit_workspace::Workspace, culprit_core::Report) {
@@ -392,7 +392,7 @@ fn retained_workspace(
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.connection = "replayed".into();
     snapshot.identity = target;
-    snapshot.workload.as_mut().unwrap().queries = vec![query];
+    snapshot.workload.as_mut().unwrap().queries = queries;
     let roster = workspace.roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
@@ -413,7 +413,8 @@ async fn landing_three_pin_retained_envelope_controls_the_workspace_view() {
             Ok(())
         })
         .unwrap();
-    let (_directory, workspace, report) = retained_workspace(query.clone(), Some(target.clone()), Some(reader.clone()));
+    let (_directory, workspace, report) =
+        retained_workspace(vec![query.clone()], Some(target.clone()), Some(reader.clone()));
     let plan = workspace
         .execution()
         .last_actual_plan(
@@ -441,7 +442,7 @@ async fn landing_three_pin_retained_envelope_controls_the_workspace_view() {
     let mut different = target.clone();
     different.incarnation = Some("different-native-incarnation".into());
     reader.provenance.read.target = different.into();
-    let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
+    let (_directory, workspace, report) = retained_workspace(vec![query], Some(target), Some(reader));
     let error = workspace
         .execution()
         .last_actual_plan(
@@ -474,7 +475,7 @@ async fn landing_three_pin_redacted_retained_plan_bytes() {
             Ok(())
         })
         .unwrap();
-    let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
+    let (_directory, workspace, report) = retained_workspace(vec![query], Some(target), Some(reader));
     let plan = workspace
         .execution()
         .last_actual_plan(
@@ -518,6 +519,31 @@ fn standalone_plan_rejects_the_removed_retained_field() {
 }
 
 #[tokio::test]
+async fn ambiguous_retained_query_identity_refuses_exact_and_latest_reads_before_provider_creation() {
+    let (mut case, _, target) = known_retained_fixture();
+    let query = case.query.take().unwrap();
+    let id = query.id.clone();
+    let mut peer = query.clone();
+    peer.native_identity = None;
+    peer.native_plan_identity = None;
+    peer.plan = None;
+    peer.plans.clear();
+    peer.plan_id = None;
+    let mut queries = vec![query, peer];
+    for _ in 0..2 {
+        let (_directory, workspace, report) = retained_workspace(queries.clone(), Some(target.clone()), None);
+        for report_id in [Some(report.snapshot.id.as_str()), None] {
+            for query_id in [id.as_str(), "  "] {
+                let request = culprit_workspace::QueryPlanRequest { query_id, plan_id: Some("slow"), report_id };
+                let error = workspace.execution().last_actual_plan("replayed", request).await.unwrap_err();
+                assert_eq!(error.code, culprit_model::error::ErrorCode::NotFound);
+            }
+        }
+        queries.reverse();
+    }
+}
+
+#[tokio::test]
 async fn missing_report_query_plan_or_target_identity_refuses_retained_reads_before_provider_creation() {
     enum MissingIdentity {
         Query,
@@ -537,7 +563,7 @@ async fn missing_report_query_plan_or_target_identity_refuses_retained_reads_bef
             MissingIdentity::Target => target = None,
         }
         let query_id = query.id.clone();
-        let (_directory, workspace, report) = retained_workspace(query, target, None);
+        let (_directory, workspace, report) = retained_workspace(vec![query], target, None);
         let error = workspace
             .execution()
             .last_actual_plan(
@@ -641,7 +667,7 @@ async fn reused_native_query_plan_ids_or_a_different_current_database_do_not_aut
         }
         let query = case.query.take().unwrap();
         let query_id = query.id.clone();
-        let (_directory, workspace, report) = retained_workspace(query, Some(target), Some(reader));
+        let (_directory, workspace, report) = retained_workspace(vec![query], Some(target), Some(reader));
         let error = workspace
             .execution()
             .last_actual_plan(

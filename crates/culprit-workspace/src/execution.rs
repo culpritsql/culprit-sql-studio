@@ -18,6 +18,7 @@ use culprit_model::{
     error::{Error, ErrorCode, Result},
     interactive::{ExplainMode, ResultSet},
     t,
+    workload::{QueryMatch, select_query},
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
@@ -111,6 +112,26 @@ pub struct QueryPlanRequest<'a> {
     pub query_id: &'a str,
     pub plan_id: Option<&'a str>,
     pub report_id: Option<&'a str>,
+}
+
+/// Bind the query once, before any provider can be opened. An absent query can still
+/// have a native variant, but an ambiguous selector cannot authorize that fallback.
+#[derive(Clone, Copy)]
+struct SavedPlanQuery<'a> {
+    snapshot: &'a culprit_core::SnapshotDraft,
+    query: &'a culprit_core::QueryStat,
+}
+
+impl<'a> SavedPlanQuery<'a> {
+    fn select(route: &SavedRoute, report: Option<&'a Report>, id: &str) -> Result<Option<Self>> {
+        let snapshot = report.map(|report| &report.snapshot);
+        let rows = snapshot.map(|snapshot| snapshot.queries()).unwrap_or_default();
+        match select_query(rows, id, |query| &query.id) {
+            QueryMatch::Unique(query) => Ok(snapshot.map(|snapshot| Self { snapshot, query })),
+            QueryMatch::Missing => Ok(None),
+            QueryMatch::Invalid => Err(missing_query(route, id)),
+        }
+    }
 }
 
 pub(crate) struct QueryPlanSelection {
@@ -410,12 +431,11 @@ impl Execution<'_> {
                 .with_hint(t!("engine.execution.actual_population_unverified_hint"))
                 .with_detail(culprit_model::error::ErrorDetail::ActualPlanExecutionPopulationUnverified));
         }
-        if report_owned
-            && !report.as_ref().is_some_and(|report| report.snapshot.queries().iter().any(|query| query.id == query_id))
-        {
+        let saved = SavedPlanQuery::select(route, report.as_ref(), query_id)?;
+        if report_owned && saved.is_none() {
             return Err(missing_query(route, query_id));
         }
-        let request = Self::retained_request(report.as_ref(), query_id, plan_id)?;
+        let request = Self::retained_request(saved, query_id, plan_id)?;
         request.validate()?;
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
@@ -441,11 +461,10 @@ impl Execution<'_> {
     }
 
     fn retained_request(
-        report: Option<&Report>,
+        saved: Option<SavedPlanQuery<'_>>,
         query_id: &str,
         plan_id: Option<&str>,
     ) -> Result<culprit_protocol::RetainedActualPlanRequest> {
-        let query = report.and_then(|report| report.snapshot.queries().iter().find(|query| query.id == query_id));
         let mut request = culprit_protocol::RetainedActualPlanRequest {
             query_id: query_id.into(),
             plan_id: plan_id.map(str::to_owned),
@@ -453,7 +472,7 @@ impl Execution<'_> {
             expected_query: None,
             expected_plan: None,
         };
-        let Some(query) = query else {
+        let Some(SavedPlanQuery { snapshot, query }) = saved else {
             return Ok(request);
         };
         let unverified = || {
@@ -462,7 +481,7 @@ impl Execution<'_> {
                 .with_detail(culprit_model::error::ErrorDetail::ActualPlanIdentityUnverified)
         };
         let native = query.native_identity.as_ref().ok_or_else(unverified)?;
-        let target = report.and_then(|report| report.snapshot.identity.clone()).ok_or_else(unverified)?;
+        let target = snapshot.identity.clone().ok_or_else(unverified)?;
         request.query_id.clone_from(&native.query_id);
         request.expected_query = Some(native.clone());
         request.expected_target = Some(target.into());
@@ -558,11 +577,14 @@ impl Execution<'_> {
             let engine = self.reports.roster.require(&route.stored.engine)?;
             EngineAccess::admitted(engine).require_owner(&report.snapshot.server.engine)?;
         }
-        let result = self.query_plan_from(route, query_id, plan_id, report).await;
+        let saved = SavedPlanQuery::select(route, report, query_id)?;
+        if plan_id.is_none() && report.is_none() {
+            return Err(Error::not_found(t!("engine.execution.no_report", name = &route.name)));
+        }
+        let result = self.query_plan_from(route, query_id, plan_id, saved).await;
         self.connections.require_current_route(route)?;
         let mut selected = self.connections.forget_rejected_on(&route.name, Some(route), result)?;
-        (selected.plan, selected.retained) =
-            self.contextual_plan(selected.plan, selected.policy, report.map(|r| &r.snapshot), query_id, plan_id)?;
+        (selected.plan, selected.retained) = self.contextual_plan(selected.plan, selected.policy, saved, plan_id)?;
         self.connections.require_current_route(route)?;
         Ok(selected)
     }
@@ -571,8 +593,7 @@ impl Execution<'_> {
         &self,
         mut plan: Plan,
         policy: PlanPolicy,
-        snapshot: Option<&culprit_core::SnapshotDraft>,
-        query_id: &str,
+        saved: Option<SavedPlanQuery<'_>>,
         plan_id: Option<&str>,
     ) -> Result<(Plan, bool)> {
         #[cfg(all(test, feature = "collector"))]
@@ -582,9 +603,7 @@ impl Execution<'_> {
             culprit_core::analysis::present_retained_plan_in(&mut plan, &note, policy)?;
             return Ok((plan, true));
         }
-        if let Some(snapshot) = snapshot
-            && let Some(q) = snapshot.queries().iter().find(|q| q.id == query_id)
-        {
+        if let Some(SavedPlanQuery { snapshot, query: q }) = saved {
             if let Some(history) = q.plan_history.as_ref().filter(|h| {
                 h.kind == culprit_model::workload::PlanHistoryKind::Cache
                     && plan_id.is_some()
@@ -665,9 +684,8 @@ impl Execution<'_> {
         route: &SavedRoute,
         query_id: &str,
         plan_id: Option<&str>,
-        report: Option<&Report>,
+        saved: Option<SavedPlanQuery<'_>>,
     ) -> Result<QueryPlanSelection> {
-        let name = route.name.as_str();
         let bind = |plan, from_report| {
             self.bind_plan(route, plan).map(|(plan, policy)| QueryPlanSelection {
                 plan,
@@ -677,9 +695,7 @@ impl Execution<'_> {
             })
         };
         if let Some(id) = plan_id
-            && let Some(history) = report
-                .and_then(|r| r.snapshot.queries().iter().find(|q| q.id == query_id))
-                .and_then(|q| q.plan_history.as_ref())
+            && let Some(history) = saved.and_then(|saved| saved.query.plan_history.as_ref())
             && history.captured_plan_id.as_deref() == Some(id)
             && let Some(plan) = &history.captured_plan
         {
@@ -698,13 +714,7 @@ impl Execution<'_> {
                 })?;
                 return bind(plan, false);
             }
-            let query = report
-                .ok_or_else(|| Error::not_found(t!("engine.execution.no_report", name = name)))?
-                .snapshot
-                .workload
-                .as_ref()
-                .and_then(|w| w.query(query_id))
-                .ok_or_else(|| missing_query(route, query_id))?;
+            let SavedPlanQuery { snapshot, query } = saved.ok_or_else(|| missing_query(route, query_id))?;
             if let Some(plan_id) = query.plan_id.as_ref().or_else(|| query.plans.first().map(|p| &p.id))
                 && query.plan_history_matches_workload()
                 && let Some(plan) = provider.stored_plan(query_id, plan_id).await?
@@ -712,13 +722,14 @@ impl Execution<'_> {
                 return bind(plan, false);
             }
             self.connections.require_current_route(route)?;
-            if let Some(target) = report.and_then(|report| report.snapshot.identity.as_ref())
+            if let Some(target) = snapshot.identity.as_ref()
                 && let Some(plan) = provider.sampled_execution_plan(target, query).await?
             {
                 return bind(plan, false);
             }
-            let query_log = report
-                .and_then(|report| report.snapshot.workload.as_ref())
+            let query_log = snapshot
+                .workload
+                .as_ref()
                 .is_some_and(|workload| workload.kind == Some(culprit_model::WorkloadKind::QueryLog));
             let statement = if query_log {
                 culprit_protocol::RecordedStatement::unscoped(&query.text)

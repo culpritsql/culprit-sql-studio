@@ -373,6 +373,54 @@ fn add_pilot(workspace: &Workspace) {
 }
 
 #[tokio::test]
+async fn ambiguous_plan_queries_cannot_open_a_provider_or_select_report_context() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let route = ws.connections().saved_route("pilot").unwrap();
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let mut report = crate::fixture_admission::analyze_fixture(snapshot);
+    let mut planned = report.snapshot.queries()[0].clone();
+    planned.id = "Q".into();
+    planned.plan = Some(
+        crate::fixture_admission::parse_plan_fixture(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#)
+            .unwrap(),
+    );
+    *state.plan.lock().unwrap() = planned.plan.clone();
+    let mut unplanned = planned.clone();
+    unplanned.plan = None;
+    unplanned.plans.clear();
+    unplanned.plan_id = None;
+    unplanned.plan_history = None;
+    let mut peer = unplanned.clone();
+    peer.id = "q".into();
+    report.snapshot.workload.as_mut().unwrap().queries = vec![planned, unplanned, peer];
+    for _ in 0..2 {
+        let selection = crate::reporting::ReportSelection::new(&report);
+        assert_eq!(selection.contains_query("q"), Some(true));
+        for id in ["Q", "", "  "] {
+            assert_eq!(selection.contains_query(id), Some(false));
+            for variant in [None, Some("current")] {
+                let error =
+                    ws.execution().select_query_plan_on(&route, Some(&report), id, variant).await.err().unwrap();
+                assert_eq!(error.code, ErrorCode::NotFound);
+            }
+        }
+        report.snapshot.workload.as_mut().unwrap().queries.reverse();
+    }
+    assert_eq!(state.factories.load(Ordering::Acquire), 0);
+    assert_eq!(state.explains.load(Ordering::Acquire), 0);
+    let plan = ws.execution().select_query_plan_on(&route, Some(&report), "absent", Some("current")).await.unwrap();
+    assert!(!plan.from_report);
+    assert_eq!(state.factories.load(Ordering::Acquire), 1);
+    state.uncertain.store(true, Ordering::Release);
+    let error =
+        ws.execution().select_query_plan_on(&route, Some(&report), "absent", Some("current")).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(state.factories.load(Ordering::Acquire), 2);
+}
+
+#[tokio::test]
 async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State { engine: Some(engine_ids::MSSQL), ..Default::default() });
