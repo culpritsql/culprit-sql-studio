@@ -156,14 +156,32 @@ pub fn severity_for_recent_time(hours: f64, time_ms: f64, share: f64) -> Severit
     severity_for_share(share).min(severity_for_amount(a_day))
 }
 
+/// Only recorded gaps qualify the workload. A missing outcome does not prove that the read failed.
+enum WorkloadGap<'a> {
+    Source { name: &'static str, outcome: &'a culprit_model::SourceOutcome },
+    ObservedPopulation,
+}
+
+fn workload_gap<'a, P, C, V, W>(
+    workload: &culprit_model::workload::Workload<P, C, V, W>,
+    sources: &'a [culprit_model::SourceOutcome],
+) -> Option<WorkloadGap<'a>> {
+    let name = workload.evidence_source();
+    if let Some(outcome) = source_outcome(sources, name)
+        && matches!(outcome.state, SourceState::Partial | SourceState::Unavailable)
+    {
+        return Some(WorkloadGap::Source { name, outcome });
+    }
+    workload
+        .population_catalog
+        .as_ref()
+        .filter(|catalog| catalog.is_valid() && !catalog.has_complete_membership())
+        .map(|_| WorkloadGap::ObservedPopulation)
+}
+
 pub fn complete_workload<P, C, V, W>(
     workload: &culprit_model::workload::Workload<P, C, V, W>,
     sources: &[culprit_model::SourceOutcome],
 ) -> bool {
-    !source_outcome(sources, workload.evidence_source())
-        .is_some_and(|outcome| matches!(outcome.state, SourceState::Partial | SourceState::Unavailable))
-        && !workload
-            .population_catalog
-            .as_ref()
-            .is_some_and(|catalog| catalog.is_valid() && !catalog.has_complete_membership())
+    workload_gap(workload, sources).is_none()
 }

@@ -2,6 +2,7 @@
 //! each of fourteen tiles. `now` (sessions right now) comes from a live read and is added with [`with_now`].
 
 use crate::{LiveState, Report};
+use culprit_check_kit::evidence::requirements::workload_absence_problem;
 use culprit_checks::views::dashboard::{
     assembly::{DashboardAnalysis, DashboardReport},
     plans as portable_plans, right_now as portable_now,
@@ -65,7 +66,7 @@ fn dashboard_with_plans(
         readings: readings(source.snapshot()),
         findings,
     };
-    let queries = observed.readings.queries(s.workload.as_ref(), s.workload_absence_problem().is_none());
+    let queries = observed.readings.queries(s.workload.as_ref(), workload_absence_problem(s).is_none());
     let plan_summary = portable_plans::plans(
         &queries,
         plans,

@@ -391,6 +391,43 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
 }
 
 #[test]
+fn workload_completeness_and_its_explanation_agree_for_partial_missing_and_empty_sources() {
+    for (recorded, reason) in [
+        (None, None),
+        (Some(outcome(sources::WORKLOAD, SourceState::Collected, None)), None),
+        (Some(outcome(sources::WORKLOAD, SourceState::Empty, None)), None),
+        (Some(outcome(sources::WORKLOAD, SourceState::NotApplicable, None)), None),
+        (Some(outcome(sources::QUERY_COSTS, SourceState::Partial, Some("missing details"))), None),
+        (Some(outcome(sources::WORKLOAD, SourceState::Partial, Some("partial counters"))), Some("partial counters")),
+        (
+            Some(outcome(sources::WORKLOAD, SourceState::Unavailable, None)),
+            Some("workload was not completely collected."),
+        ),
+    ] {
+        let mut counters = fields();
+        counters.workload = Some(workload(vec![query("q1")]));
+        counters.sources.extend(recorded);
+        let source = assemble(counters);
+        let measured = source.workload().unwrap();
+        assert_eq!(crate::evidence::complete_workload(measured, source.sources()), reason.is_none());
+        assert_eq!(super::workload_absence_problem(&source).as_deref(), reason);
+    }
+}
+
+#[test]
+fn a_window_without_statements_keeps_the_empty_window_reason_before_coverage() {
+    let mut empty = fields();
+    empty.workload = Some(workload(Vec::new()));
+    empty.sources.push(outcome(sources::WORKLOAD, SourceState::Partial, Some("partial counters")));
+    let source = assemble(empty);
+    let access = EngineAccess::admitted(profile::engine());
+    assert!(matches!(
+        assess_in(&[Requirement::Query(QueryMeasure::Work)], &source, access),
+        CheckEvidence::Insufficient(reason) if reason == t!("evidence.no_statements")
+    ));
+}
+
+#[test]
 fn snapshot_base_reports_missing_workload_and_partial_population_catalog() {
     let engine = profile::engine();
     let access = EngineAccess::admitted(engine);
@@ -425,6 +462,7 @@ fn snapshot_base_reports_missing_workload_and_partial_population_catalog() {
     });
     partial.workload = Some(w);
     let partial_base = assemble(partial);
+    assert!(!crate::evidence::complete_workload(partial_base.workload().unwrap(), partial_base.sources()));
     assert!(matches!(
         assess_in(&[Requirement::Query(QueryMeasure::Work)], &partial_base, access),
         CheckEvidence::Insufficient(reason) if reason == t!("pipeline.note.runtime_population_observed")
