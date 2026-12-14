@@ -181,7 +181,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
     assert_eq!(focus.question, QUESTION);
     assert!(matches!(&intent.qualification, RecipeExecutionAdmission::BuiltinSafety { .. }));
     assert!(intent.qualification.cost_evidence().is_none());
-    assert_eq!(intent.budget.max_queries, 9);
+    assert_eq!(intent.qualification.budget().max_queries, 9);
     assert_eq!(manifest.source_queries, 9);
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
@@ -189,7 +189,7 @@ async fn prove(fixture: &mut ReadableSecondaryFixture) {
             focus: focus.clone(),
             execution: Box::new(SourceReadExecutionScope::from_context(QUESTION, &point.context).unwrap()),
         },
-        budget: intent.budget.clone(),
+        budget: intent.qualification.budget().clone(),
     };
     // Qualify the strict8-query LIVE branch while the same reader still holds its original statement.
     // Settings' next60s cooldown can reach the real120s conflict deadline; an ended branch legitimately

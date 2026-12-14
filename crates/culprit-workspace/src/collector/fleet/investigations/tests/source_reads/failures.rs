@@ -196,7 +196,7 @@ async fn flat_history_intent_obeys_existing_request_and_manifest_bytes_before_co
     let request = CollectionRequest {
         subject: intent.subject(),
         selection: intent.selection().unwrap(),
-        budget: intent.budget.clone(),
+        budget: intent.qualification.budget().clone(),
     };
     request.validate().unwrap();
     let request_bytes = serde_json::to_vec(&request).unwrap().len();
@@ -240,7 +240,7 @@ async fn missing_foreign_or_tampered_prerequisite_is_refused_before_reservation_
         let mut request = CollectionRequest {
             subject: intent.subject(),
             selection: intent.selection().unwrap(),
-            budget: intent.budget.clone(),
+            budget: intent.qualification.budget().clone(),
         };
         let CollectionSelection::SourceRead { focus, .. } = &mut request.selection else { panic!() };
         let SourceReadPrerequisite::Mssql(MssqlPrerequisite::CompilationAdmission { report }) = &mut focus.prerequisite

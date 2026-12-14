@@ -64,7 +64,7 @@ impl Harness {
                 SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 self.intent.focus.page_wait().unwrap().clone(),
             ),
-            budget: self.intent.budget.clone(),
+            budget: self.intent.qualification.budget().clone(),
         };
         let owner = DiagnosticInvestigationLineage::from_intent(&self.intent).unwrap();
         let reservation = self.files.reserve("fixture", &request).unwrap();
@@ -99,7 +99,7 @@ impl Harness {
                 SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 self.intent.focus.page_wait().unwrap().clone(),
             ),
-            budget: self.intent.budget.clone(),
+            budget: self.intent.qualification.budget().clone(),
         };
         let owner = DiagnosticInvestigationLineage::from_intent(&self.intent).unwrap();
         let reservation = self.files.reserve("fixture", &request).unwrap();
@@ -446,7 +446,7 @@ fn allocation_only_attempts_still_require_the_exact_native_focus_and_admitted_bu
                 SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 harness.intent.focus.page_wait().unwrap().clone(),
             ),
-            budget: harness.intent.budget.clone(),
+            budget: harness.intent.qualification.budget().clone(),
         };
         if changed == "focus" {
             let mut row = page_activity();

@@ -132,9 +132,9 @@ fn expected_lineage(intent: &DiagnosticInvestigationIntent) -> Value {
         "intent_key": intent.key().unwrap(),
         "episode_id": intent.episode_id,
         "episode_revision": intent.episode_revision,
-        "recipe_id": intent.recipe_id,
-        "recipe_version": intent.recipe_version,
-        "budget": intent.budget,
+        "recipe_id": intent.qualification.recipe_id(),
+        "recipe_version": intent.qualification.recipe_version(),
+        "budget": intent.qualification.budget(),
         "component": intent.qualification.component(),
         "admission": {"kind":"measured", "qualification_key": intent.qualification.key().unwrap(),
             "cost_evidence": intent.qualification.measured().unwrap().evidence},
@@ -165,8 +165,8 @@ fn shared_execution_publishes_exact_owner_receipt_without_native_resource_or_que
     for private in ["target", "partition", "focus", "read_metrics", "scope"] {
         assert!(lineage.get(private).is_none(), "{private}");
     }
-    let stored = recovery.manifest.investigation.as_ref().unwrap().reconstruct(&intent.focus).unwrap();
-    assert_eq!(stored, intent);
+    let stored = recovery.manifest.investigation.as_ref().unwrap().checked_intent().unwrap();
+    assert_eq!(stored, &intent);
     assert!(stored.matches_shared_owner(&fixture.owner_source, &fixture.owner_record));
 }
 
@@ -258,8 +258,8 @@ async fn capture_envelope_keeps_admitted_lineage_without_private_scope_original_
     assert_eq!(context.resource_id, intent.focus.target().telemetry_id().unwrap());
     assert_private_values_absent(&context);
     assert_eq!(serde_json::to_vec(manifest).unwrap(), original, "public projection cannot change the native manifest");
-    let restored = manifest.investigation.as_ref().unwrap().reconstruct(&intent.focus).unwrap();
-    assert_eq!(restored, intent);
+    let restored = manifest.investigation.as_ref().unwrap().checked_intent().unwrap();
+    assert_eq!(restored, &intent);
     let range = culprit_evidence::delivery::recovery::reopen(&recovery, &manifest.range_id).await.unwrap();
     let catalog = culprit_evidence::analytical::catalog::PhysicalCatalog::<
         culprit_evidence::analytical::test_support::JsonProjection,

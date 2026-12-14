@@ -352,7 +352,10 @@ fn provenance_keys_preserve_exact_native_accounting_and_reject_existing_bounds_o
             "native-component" => {
                 invalid.intent.qualification.measured_mut().unwrap().component.revision = Some("x".repeat(513))
             }
-            "caller-query-cap" => invalid.intent.budget.max_queries = CollectionBudget::upper_limits().max_queries + 1,
+            "caller-query-cap" => {
+                invalid.intent.qualification.measured_mut().unwrap().tested_budget.max_queries =
+                    CollectionBudget::upper_limits().max_queries + 1
+            }
             _ => {
                 invalid.intent.qualification.measured_mut().unwrap().read_metrics.templates[0].client_elapsed_ms =
                     f64::INFINITY

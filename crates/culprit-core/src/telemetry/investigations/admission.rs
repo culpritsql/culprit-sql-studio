@@ -93,11 +93,8 @@ impl DiagnosticInvestigationIntent {
         let intent = Self {
             episode_id: episode.id.clone(),
             episode_revision: episode.revision,
-            recipe_id: recipe.id.clone(),
-            recipe_version: recipe.version,
             focus,
             execution,
-            budget: qualification.budget().clone(),
             qualification,
         };
         if !intent.matches_admission(episode, recipe, component, caller_budget) {
@@ -123,6 +120,6 @@ impl DiagnosticInvestigationIntent {
             && self.qualification.matches_recipe(recipe)
             && recipe.admission.matches_component(component)
             && *component == *self.qualification.component()
-            && self.budget.fits_within(caller_budget)
+            && self.qualification.budget().fits_within(caller_budget)
     }
 }

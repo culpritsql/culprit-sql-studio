@@ -79,6 +79,7 @@ pub fn investigation_intent(
     let Some(investigation) = investigation else { return Ok(None) };
     investigation
         .intent_for_source(source)
+        .cloned()
         .map(Some)
         .map_err(|_| locate_error!(integrity(), "outbox.investigation.lineage_matches_source"))
 }
@@ -105,15 +106,13 @@ pub fn source_read_result_focus<'a>(
     if !source.observation.is_source_read_result() {
         return Ok(None);
     }
-    let intent = investigation_intent(source, investigation)?
-        .ok_or_else(|| locate_error!(integrity(), "outbox.source_read.intent_present"))?;
-    let lineage = investigation.ok_or_else(|| locate_error!(integrity(), "outbox.source_read.lineage_present"))?;
-    let DiagnosticFocus::SourceRead { focus } = &lineage.focus else {
+    let intent = investigation
+        .ok_or_else(|| locate_error!(integrity(), "outbox.source_read.intent_present"))?
+        .intent_for_source(source)
+        .map_err(|_| locate_error!(integrity(), "outbox.investigation.lineage_matches_source"))?;
+    let DiagnosticFocus::SourceRead { focus } = &intent.focus else {
         return Err(locate_error!(integrity(), "outbox.source_read.focus_variant"));
     };
-    if intent.focus != lineage.focus {
-        return Err(locate_error!(integrity(), "outbox.source_read.focus_matches_intent"));
-    }
     Ok(focus.retains_result_rows().then_some(focus.as_ref()))
 }
 

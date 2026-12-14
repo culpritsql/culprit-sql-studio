@@ -212,7 +212,7 @@ async fn crash_reservations_keep_canonical_parent_and_cooldowns_without_gaining_
         "rebasing a crash does not prove that native work never started"
     );
     let reserved = ADMISSION_START_WINDOW
-        + Duration::from_millis(u64::from(intent.budget.total_timeout_ms))
+        + Duration::from_millis(u64::from(intent.qualification.budget().total_timeout_ms))
         + crate::collector::capture::SOURCE_SHUTDOWN_TIMEOUT
         + elapsed(60);
     assert!(scheduler.take(reserved - Duration::from_millis(1)).unwrap().is_none());

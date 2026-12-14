@@ -171,7 +171,7 @@ impl DiagnosticInvestigationIntent {
         source.matches_request(&CollectionRequest {
             subject: self.subject(),
             selection: self.selection()?,
-            budget: self.budget.clone(),
+            budget: self.qualification.budget().clone(),
         })
     }
 

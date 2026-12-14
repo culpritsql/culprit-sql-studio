@@ -278,7 +278,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     let intent =
                         admission.investigation.as_ref().expect("automatic focus must retain its admitted intent");
                     assert_eq!(intent.selection().unwrap(), request.selection);
-                    assert_eq!(intent.budget, request.budget);
+                    assert_eq!(intent.qualification.budget(), &request.budget);
                     if self.focus_resolution == Some(PageWaitResolution::ObservedAtBothBounds) {
                         super::page_writers::mapped_frame(focus)
                     } else {
@@ -298,7 +298,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     let intent =
                         admission.investigation.as_ref().expect("paired population retains its exact original trigger");
                     assert_eq!(intent.selection().unwrap(), request.selection);
-                    assert_eq!(intent.budget, request.budget);
+                    assert_eq!(intent.qualification.budget(), &request.budget);
                     self.page_tasks.clone().unwrap_or_else(|| {
                         super::page_tasks::population_frame(activity, original_context, &self.activity)
                     })
@@ -318,7 +318,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                         .as_ref()
                         .expect("task-holder work retains both exact original receipts");
                     assert_eq!(intent.selection().unwrap(), request.selection);
-                    assert_eq!(intent.budget, request.budget);
+                    assert_eq!(intent.qualification.budget(), &request.budget);
                     super::page_task_holders::focused_frame(focus)
                 }
                 CollectionSelection::Snapshot {
@@ -334,7 +334,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     let intent =
                         admission.investigation.as_ref().expect("writer work retains its exact admitted roster");
                     assert_eq!(intent.selection().unwrap(), request.selection);
-                    assert_eq!(intent.budget, request.budget);
+                    assert_eq!(intent.qualification.budget(), &request.budget);
                     super::page_writers::focused_frame(focus, &self.activity)
                 }
                 CollectionSelection::Snapshot {
@@ -403,7 +403,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     let intent =
                         admission.investigation.as_ref().expect("automatic compiler question retains its intent");
                     assert_eq!(intent.selection().unwrap(), request.selection);
-                    assert_eq!(intent.budget, request.budget);
+                    assert_eq!(intent.qualification.budget(), &request.budget);
                     super::compiler_admission::focused_frame(focus, self.compiler_gateways.as_deref())
                 }
                 CollectionSelection::Snapshot {
@@ -416,7 +416,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                         .as_ref()
                         .expect("automatic memory question retains its admitted intent");
                     assert_eq!(intent.selection().unwrap(), request.selection);
-                    assert_eq!(intent.budget, request.budget);
+                    assert_eq!(intent.qualification.budget(), &request.budget);
                     super::request_memory::focused_frame(focus)
                 }
                 CollectionSelection::Snapshot {
@@ -427,7 +427,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     let intent =
                         admission.investigation.as_ref().expect("current work retains its admitted native request");
                     assert_eq!(intent.selection().unwrap(), request.selection);
-                    assert_eq!(intent.budget, request.budget);
+                    assert_eq!(intent.qualification.budget(), &request.budget);
                     self.current_work.clone().unwrap_or_else(|| super::current_request_work::focused_frame(focus))
                 }
                 CollectionSelection::Snapshot { dataset: SnapshotDataset::Operational, input: None } => {
@@ -445,7 +445,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     let intent = admission.investigation.as_ref().expect("shared work retains its admitted intent");
                     assert_eq!(intent.selection().unwrap(), request.selection);
                     assert_eq!(intent.subject(), request.subject);
-                    assert_eq!(intent.budget, request.budget);
+                    assert_eq!(intent.qualification.budget(), &request.budget);
                     let mut frame = focused_frame(focus.as_ref().clone(), self.focus_request, self.focus_resolution);
                     let CollectionSubject::Shared { resource } = &request.subject else { panic!() };
                     frame.source.target = CollectionTarget::Shared(resource.clone());

@@ -56,8 +56,7 @@ fn mapping_and_writer_questions_have_distinct_finite_stages_on_the_same_incident
     assert_eq!(writer.episode_id, mapping.episode_id);
     assert_ne!(writer.episode_stage_key().unwrap(), mapping.episode_stage_key().unwrap());
     let mut newer = writer.clone();
-    newer.recipe_version += 1;
-    newer.qualification.measured_mut().unwrap().recipe_version = newer.recipe_version;
+    newer.qualification.measured_mut().unwrap().recipe_version += 1;
     assert!(newer.is_valid());
     assert_eq!(newer.episode_stage_key().unwrap(), writer.episode_stage_key().unwrap());
     assert_ne!(newer.key().unwrap(), writer.key().unwrap());

@@ -88,7 +88,7 @@ async fn admitted(
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
     assert_eq!(focus.question, SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata));
     let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else { panic!() };
-    assert_eq!(intent.budget.max_queries, 12);
+    assert_eq!(intent.qualification.budget().max_queries, 12);
     let (source, records) = transaction_metadata_continuation_result(focus, execution, case, observation);
     runtime.fixture.backend.source_read_result = Some(Frame { source, records });
     let job = runtime.take_focus().await;

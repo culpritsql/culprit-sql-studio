@@ -130,7 +130,7 @@ impl CapturedInvestigation {
                     SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                     Box::new(intent.focus.page_wait().unwrap().clone()),
                 ),
-                budget: intent.budget.clone(),
+                budget: intent.qualification.budget().clone(),
             },
             owned.then(|| DiagnosticInvestigationLineage::from_intent(&intent).unwrap()),
             source,

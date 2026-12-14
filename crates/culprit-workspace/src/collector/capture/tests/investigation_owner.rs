@@ -224,7 +224,7 @@ async fn invalid_or_different_admitted_question_and_budget_fail_before_factory_o
         let mut factory = question(root.path().join("capture"), FailureStage::AuthenticationFailed);
         let mut requested = request(&factory.intent);
         match changed {
-            "invalid-owner" => factory.intent.recipe_version = 0,
+            "invalid-owner" => factory.intent.qualification.measured_mut().unwrap().recipe_version = 0,
             "budget" => requested.budget.max_queries += 1,
             "question" => {
                 let CollectionSelection::Snapshot {
@@ -302,8 +302,10 @@ async fn the_bounded_initial_manifest_rejects_an_oversized_admitted_envelope_bef
 async fn an_expired_admission_keeps_the_initial_owner_manifest_without_opening_a_native_source() {
     let root = tempfile::tempdir().unwrap();
     let mut factory = question(root.path().join("capture"), FailureStage::AuthenticationFailed);
-    factory.window =
-        Some(CollectionAdmissionWindow::new(Instant::now() - Duration::from_secs(6), &factory.intent.budget).unwrap());
+    factory.window = Some(
+        CollectionAdmissionWindow::new(Instant::now() - Duration::from_secs(6), factory.intent.qualification.budget())
+            .unwrap(),
+    );
     let manifest = collect_once(
         &SourceGate::default(),
         &factory,
@@ -329,7 +331,7 @@ async fn alternate_writer_callers_share_request_validation_before_creating_initi
     let unrelated = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_activity(),
-        budget: intent.budget.clone(),
+        budget: intent.qualification.budget().clone(),
     };
     let output = root.path().join("capture");
     let error = ObservationWriter::<BuiltinCaptureFiles>::create(

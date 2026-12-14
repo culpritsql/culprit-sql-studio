@@ -29,7 +29,7 @@ impl super::CaptureStore {
         let Some(recorded) = read_manifest(&self.root, &self.journal, &capture)? else {
             return Ok(receipt);
         };
-        if recorded.intent_key != investigation.map(|owner| owner.intent_key.clone()) {
+        if recorded.intent_key.as_deref() != investigation.map(|owner| owner.intent_key.as_str()) {
             return Err(locate_error!(integrity()));
         }
         receipt.manifest_sha256 = Some(recorded.sha256);

@@ -533,7 +533,7 @@ fn compact_focus_binds_the_exact_validated_intent_without_copying_parent_or_cost
     let job = crate::collector::fleet::scheduler::focused_job(&fixture.intent, &inventory.targets[0], 60).unwrap();
     assert!(matches_intent(&job, &fixture.intent));
     assert_eq!(job.key, fixture.intent.key().unwrap());
-    assert_eq!(job.budget, fixture.intent.budget);
+    assert_eq!(&job.budget, fixture.intent.qualification.budget());
     assert!(serde_json::to_vec(&job).unwrap().len() < 4_096);
     let mut wrong = job.clone();
     wrong.budget.total_timeout_ms += 1;
