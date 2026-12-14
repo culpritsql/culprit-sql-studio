@@ -114,3 +114,15 @@ fn duplicate_unowned_or_undeclared_points_and_contradictory_coverage_are_rejecte
     unowned.key = point.key().unwrap();
     assert!(explain(&[&unowned], &[outcome("source", SourceState::Partial)]).is_err());
 }
+
+#[test]
+fn the_distribution_envelope_must_follow_the_point_scope_even_with_a_fresh_key() {
+    let mut observation = row("source", true);
+    let crate::ObservationBody::RuntimeDistribution(point) = &mut observation.body else { unreachable!() };
+    point.scope = MeasurementScope::Server;
+    observation.key = point.key().unwrap();
+    assert!(!observation.is_valid_sample());
+    let rebuilt = crate::Observation::sample(observation.source, observation.key, observation.body);
+    assert_eq!(rebuilt.scope, MeasurementScope::Server);
+    assert!(rebuilt.is_valid_sample());
+}

@@ -283,3 +283,37 @@ fn the_knowledge_catalogue_preserves_sql_server_question_tags_and_owner_refusals
     assert!(allowed.admit_value(&decoded).is_ok());
     assert!(excluded.admit_value(&decoded).is_err());
 }
+
+#[test]
+fn the_counter_scope_belongs_to_the_original_even_when_the_key_is_unchanged() {
+    use culprit_model::{
+        NativeIdentity,
+        catalog::{NativeCatalogCounters, NativeCatalogDefinition},
+        native_counters::NativeCounterSet,
+    };
+    let point = NativeCounterSet {
+        identity: NativeIdentity::new("relation"),
+        scope: MeasurementScope::Node,
+        counters: vec![],
+        properties: [("size".into(), "1".into())].into(),
+        ratios: vec![],
+        ratio_gaps: vec![],
+    };
+    let sample = Observation::from_counters("sizes", point.clone()).unwrap();
+    assert_eq!(sample.scope, MeasurementScope::Node);
+    assert!(!sample.with_scope(MeasurementScope::Database).is_valid_sample());
+
+    let catalog = NativeCatalogDefinition {
+        identity: point.identity.clone(),
+        object_type: "table".into(),
+        properties: Default::default(),
+        definition: None,
+        predicate: None,
+    };
+    let key = catalog.key().unwrap();
+    let body = ObservationBody::CatalogCounters(Box::new(NativeCatalogCounters { catalog, counters: point }));
+    let sample = Observation::sample("tables", key, body);
+    assert_eq!(sample.scope, MeasurementScope::Node);
+    assert!(sample.is_valid_sample());
+    assert!(!sample.with_scope(MeasurementScope::Database).is_valid_sample());
+}
