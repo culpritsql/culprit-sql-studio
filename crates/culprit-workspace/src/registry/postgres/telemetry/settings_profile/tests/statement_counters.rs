@@ -75,7 +75,7 @@ async fn counter_reader(
     writable: bool,
 ) -> (PostgresSnapshotReader<Read>, Arc<AtomicBool>) {
     let (mut reader, active) = reader(request, writable).await;
-    reader.select_fixture(Recipe::Statements, Some(reader.fixture_io().profile.native_guard()));
+    reader.select_fixture(Recipe::Statements, Some(reader.fixture_io().profile.clone()));
     reader.fixture_io_mut().original.replies = [
         Ok(vec![metadata_row(writable, FROM, Some("5000"))]),
         Ok(vec![test_support::member_at("127.0.0.1", INITIAL_MEMBER)]),

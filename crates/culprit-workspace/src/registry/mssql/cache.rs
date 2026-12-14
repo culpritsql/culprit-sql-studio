@@ -1,6 +1,6 @@
 use super::{MssqlBinding, builtin_guard};
 use culprit_core::{
-    read_adapter::{GuardedTelemetrySource, SourceProfileGuard},
+    read_adapter::GuardedTelemetrySource,
     telemetry::{CollectionRequest, SourceProfileAdmission, TelemetrySource},
 };
 use culprit_model::error::Result;
@@ -17,8 +17,7 @@ impl MssqlBinding {
         }
         let guard = builtin_guard(request, admission)?;
         let (binding, focus) = culprit_core::facts::mssql::CacheBinding::admit(request, read)?;
-        let reader =
-            self.0.open_cache(read, &request.budget, focus, guard.as_ref().map(SourceProfileGuard::native_guard))?;
+        let reader = self.0.open_cache(read, &request.budget, focus, guard.clone())?;
         let source = binding.bind(reader, request)?;
         match guard {
             Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),

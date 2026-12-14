@@ -3,7 +3,7 @@
 use super::*;
 #[cfg(test)]
 use culprit_core::read_adapter::FrozenObservation;
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_transaction};
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_transaction};
 use culprit_model::{ActivityKey, error::Result, identity::NativeIdentity};
 use culprit_postgres_portable::capture::PostgresQuestion;
 #[cfg(test)]
@@ -25,23 +25,18 @@ pub(in crate::registry::postgres) fn profile_source(
     if bounded_budget(&request.budget) != request.budget {
         return Err(invalid());
     }
-    open(driver, request, Some(SourceProfileGuard::new(request, admission)?))
+    open(driver, request, Some(admission.open_guard(request)?))
 }
 fn open(
     driver: &PostgresProvider,
     request: &CollectionRequest,
-    profile: Option<SourceProfileGuard>,
+    profile: Option<culprit_read::NativeProfileGuard>,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
-    let reader = driver.read_focused(
-        selected(&request)?,
-        request.budget.clone(),
-        profile.as_ref().map(SourceProfileGuard::native_guard),
-        Ok(None),
-    );
+    let reader = driver.read_focused(selected(&request)?, request.budget.clone(), profile.clone(), Ok(None));
     let frozen = FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_transaction), &request)?;
     Ok(match profile {
         Some(guard) => Box::new(culprit_core::read_adapter::GuardedTelemetrySource::new(frozen, guard)),

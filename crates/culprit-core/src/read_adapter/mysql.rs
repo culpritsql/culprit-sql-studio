@@ -193,12 +193,12 @@ pub fn prepare_mysql_profile(
         return Err(CollectionStop::InvalidPage.error());
     }
     // The guard checks the complete request, including the registered selector, before native work.
-    let guard = super::SourceProfileGuard::new(request, admission)?;
+    let guard = admission.open_guard(request)?;
     if !declaration.kind.accepts_subject(&request.subject) {
         return Err(CollectionStop::InvalidPage.error());
     }
     let selection = mysql_capture_selection(request, declaration.kind)?;
-    Ok((selection, guard.native_guard(), policy.clone()))
+    Ok((selection, guard, policy.clone()))
 }
 
 pub fn mysql_instance_discovery_budget(

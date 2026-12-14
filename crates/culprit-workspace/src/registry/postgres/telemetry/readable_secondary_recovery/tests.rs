@@ -119,20 +119,16 @@ fn frozen(
 fn with_profile(
     io: Scripted,
     request: &CollectionRequest,
-    profile: Option<SourceProfileGuard>,
+    profile: Option<ReadProfile>,
 ) -> FrozenSource<
     BoundFrozenReader<
         culprit_postgres_knowledge::secondary_recovery::RecoveryRead,
         culprit_protocol::read_metrics::ClientReadMetrics,
     >,
 > {
-    let reader = FocusedReader::from_fixture(
-        io,
-        selected(request).unwrap(),
-        request.budget.clone(),
-        profile.as_ref().map(SourceProfileGuard::native_guard),
-        super::super::required_major(profile.as_ref()),
-    );
+    let (guard, required_major) = ReadProfile::into_reader(profile);
+    let reader =
+        FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), guard, required_major);
     FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_recovery), request).unwrap()
 }
 #[tokio::test]
@@ -290,7 +286,7 @@ async fn source_owned_builtin_verification_refuses_forged_policy_foreign_scope_a
     )
     .unwrap();
     let mut source =
-        with_profile(scripted(&request, true), &request, Some(SourceProfileGuard::new(&request, &profile).unwrap()));
+        with_profile(scripted(&request, true), &request, Some(ReadProfile::bind(&request, &profile).unwrap()));
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
@@ -325,7 +321,7 @@ async fn source_owned_builtin_verification_refuses_forged_policy_foreign_scope_a
     )
     .unwrap();
     let mut source =
-        with_profile(scripted(&request, true), &request, Some(SourceProfileGuard::new(&request, &profile).unwrap()));
+        with_profile(scripted(&request, true), &request, Some(ReadProfile::bind(&request, &profile).unwrap()));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(
         source.query_count(),
@@ -345,7 +341,7 @@ async fn source_owned_builtin_verification_refuses_forged_policy_foreign_scope_a
         || true,
     )
     .unwrap();
-    assert!(SourceProfileGuard::new(&request, &profile).is_err());
+    assert!(ReadProfile::bind(&request, &profile).is_err());
     let active = Arc::new(AtomicBool::new(true));
     let owner = active.clone();
     let profile = SourceProfileAdmission::for_builtin(
@@ -356,7 +352,7 @@ async fn source_owned_builtin_verification_refuses_forged_policy_foreign_scope_a
         move || owner.load(Ordering::SeqCst),
     )
     .unwrap();
-    let guard = SourceProfileGuard::new(&request, &profile).unwrap();
+    let guard = ReadProfile::bind(&request, &profile).unwrap();
     active.store(false, Ordering::SeqCst);
     let mut source = with_profile(scripted(&request, true), &request, Some(guard));
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);

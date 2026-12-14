@@ -2,7 +2,7 @@
 
 use super::builtin_safety;
 use super::telemetry::{
-    activity, blocking, bound_source, invalid, job_source, progress, readable_secondary_recovery, required_major,
+    ReadProfile, activity, blocking, bound_source, invalid, job_source, progress, readable_secondary_recovery,
     transaction_metadata,
 };
 use culprit_core::telemetry::NativeDataset;
@@ -90,7 +90,7 @@ impl Route {
                 if self.bounded_budget(&request.budget) != request.budget {
                     return Err(invalid());
                 }
-                let guard = culprit_core::read_adapter::SourceProfileGuard::new(request, profile)?;
+                let guard = ReadProfile::bind(request, profile)?;
                 snapshot_source_with_profile(driver, request, recipe, Some(guard))
             }
             _ => Err(unsupported()),
@@ -120,16 +120,10 @@ pub(super) fn snapshot_source_with_profile(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     recipe: Recipe,
-    profile: Option<culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<ReadProfile>,
 ) -> Result<Box<dyn TelemetrySource>> {
-    let required_major = required_major(profile.as_ref())?;
-    let reader = driver.read_pages(
-        recipe,
-        request.subject.clone(),
-        request.budget.clone(),
-        profile.map(|guard| guard.native_guard()),
-        required_major,
-    );
+    let (guard, required_major) = ReadProfile::into_reader(profile);
+    let reader = driver.read_pages(recipe, request.subject.clone(), request.budget.clone(), guard, required_major?);
     Ok(Box::new(bound_source(reader, request)?))
 }
 struct Registration {

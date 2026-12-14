@@ -518,7 +518,7 @@ async fn the_final_native_member_process_and_role_guard_runs_before_any_complete
 /// The shared guard delegates to the actual scripted native reader; it does not interpret any SQL or output.
 struct ProfiledBlockingRead {
     native: NativeReader,
-    guard: culprit_core::read_adapter::SourceProfileGuard,
+    guard: culprit_read::NativeProfileGuard,
     active: std::sync::Arc<std::sync::atomic::AtomicBool>,
     retire_after: Option<usize>,
 }
@@ -599,14 +599,15 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
         )
         .unwrap();
         assert!(admission.qualification().is_none());
-        let guard = culprit_core::read_adapter::SourceProfileGuard::new(&request, &admission).unwrap();
-        let mut reader = ProfiledBlockingRead { native: scripted(), guard: guard.clone(), active, retire_after: stop };
+        let profile = ReadProfile::bind(&request, &admission).unwrap();
+        let mut reader =
+            ProfiledBlockingRead { native: scripted(), guard: profile.guard.clone(), active, retire_after: stop };
         let capture = capture_with_profile(
             &mut reader,
             "fixture.invalid",
             9,
             &request,
-            Some(&guard),
+            Some(&profile),
             culprit_postgres_provider::native_test_support::inspection::owner().grammar(),
         )
         .await;
@@ -614,7 +615,7 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
             assert!(capture.is_err(), "retired after native dispatch {stop}");
             assert_eq!(reader.native.calls.len(), stop);
             reader.active.store(true, Ordering::Release);
-            assert!(guard.ensure_active().is_err());
+            assert!(profile.guard.ensure_active().is_err());
         } else {
             let captured = capture.unwrap();
             let (_, result) = captured.description.observation.focused_blocking_result().unwrap();
@@ -631,10 +632,10 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
         || true,
     )
     .unwrap();
-    let guard = culprit_core::read_adapter::SourceProfileGuard::new(&request, &admission).unwrap();
+    let profile = ReadProfile::bind(&request, &admission).unwrap();
     let mut reader = ProfiledBlockingRead {
         native: scripted(),
-        guard: guard.clone(),
+        guard: profile.guard.clone(),
         active: Arc::new(AtomicBool::new(true)),
         retire_after: None,
     };
@@ -645,7 +646,7 @@ async fn builtin_focused_blocking_uses_the_same_native_reader_and_refuses_every_
             "fixture.invalid",
             9,
             &request,
-            Some(&guard),
+            Some(&profile),
             culprit_postgres_provider::native_test_support::inspection::owner().grammar()
         )
         .await

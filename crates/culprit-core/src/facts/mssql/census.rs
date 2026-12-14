@@ -57,7 +57,7 @@ pub fn activity_read_approval(
     verify_builtin: impl FnOnce(&BuiltinRecipeSafety) -> Result<bool>,
 ) -> Result<culprit_mssql::activity::profile::ActivityReadApproval<culprit_read::NativeProfileGuard>> {
     use culprit_mssql::activity::profile::ActivityReadApproval;
-    let guard = crate::read_adapter::SourceProfileGuard::new(request, admission)?.native_guard();
+    let guard = admission.open_guard(request)?;
     if let Some(policy) = admission.builtin_policy() {
         if !verify_builtin(policy)? {
             return Err(CollectionStop::SourceChanged.error());

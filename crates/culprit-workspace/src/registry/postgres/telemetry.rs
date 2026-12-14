@@ -74,11 +74,29 @@ pub(crate) fn safety_source(
     }
 }
 
-pub(super) fn required_major(profile: Option<&culprit_core::read_adapter::SourceProfileGuard>) -> Result<Option<u32>> {
-    profile
-        .and_then(culprit_core::read_adapter::SourceProfileGuard::builtin_policy)
-        .map(super::builtin_safety::validated_major)
-        .transpose()
+/// Keep the driver's version decision with the exact native guard that authorized this request.
+/// Snapshot readers require the verdict on open. Focused readers own its refusal during describe.
+#[derive(Clone)]
+pub(super) struct ReadProfile {
+    guard: culprit_read::NativeProfileGuard,
+    required_major: Result<Option<u32>>,
+}
+
+impl ReadProfile {
+    pub(super) fn bind(request: &CollectionRequest, admission: &SourceProfileAdmission) -> Result<Self> {
+        let guard = admission.open_guard(request)?;
+        let required_major = admission.builtin_policy().map(super::builtin_safety::validated_major).transpose();
+        Ok(Self { guard, required_major })
+    }
+
+    pub(super) fn into_reader(
+        profile: Option<Self>,
+    ) -> (Option<culprit_read::NativeProfileGuard>, Result<Option<u32>>) {
+        match profile {
+            Some(profile) => (Some(profile.guard), profile.required_major),
+            None => (None, Ok(None)),
+        }
+    }
 }
 
 pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {

@@ -3,7 +3,7 @@
 use super::*;
 #[cfg(test)]
 use culprit_core::read_adapter::FrozenObservation;
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, SourceProfileGuard, bind_postgres_blocking};
+use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_blocking};
 use culprit_model::error::Result;
 #[cfg(test)]
 use culprit_pgwire_host::NativeRead;
@@ -28,23 +28,19 @@ pub(in crate::registry::postgres) fn profile_source(
     if bounded_budget(&request.budget) != request.budget {
         return Err(invalid());
     }
-    open(driver, request, Some(SourceProfileGuard::new(request, admission)?))
+    open(driver, request, Some(ReadProfile::bind(request, admission)?))
 }
 fn open(
     driver: &PostgresProvider,
     request: &CollectionRequest,
-    profile: Option<SourceProfileGuard>,
+    profile: Option<ReadProfile>,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
-    let reader = driver.read_focused(
-        selected(&request)?,
-        request.budget.clone(),
-        profile.as_ref().map(SourceProfileGuard::native_guard),
-        super::required_major(profile.as_ref()),
-    );
+    let (guard, required_major) = ReadProfile::into_reader(profile);
+    let reader = driver.read_focused(selected(&request)?, request.budget.clone(), guard, required_major);
     Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_blocking), &request)?))
 }
 fn selected(request: &CollectionRequest) -> Result<BlockingRequest> {
@@ -83,11 +79,11 @@ async fn capture_with_profile<R: NativeRead>(
     host: &str,
     port: u16,
     request: &CollectionRequest,
-    profile: Option<&culprit_core::read_adapter::SourceProfileGuard>,
+    profile: Option<&ReadProfile>,
     grammar: &culprit_model::dialect::grammar::GrammarProfile,
 ) -> Result<FrozenObservation> {
     if let Some(profile) = profile {
-        profile.ensure_active()?;
+        profile.guard.ensure_active()?;
     }
     request.validate()?;
     let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
@@ -99,11 +95,7 @@ async fn capture_with_profile<R: NativeRead>(
         budget: &request.budget,
         grammar,
     };
-    let guard = profile.map(culprit_core::read_adapter::SourceProfileGuard::native_guard);
-    let required_major = profile
-        .and_then(|profile| profile.builtin_policy())
-        .map(super::super::builtin_safety::validated_major)
-        .transpose();
+    let (guard, required_major) = ReadProfile::into_reader(profile.cloned());
     let read = native_capture::capture(
         reader,
         host,
