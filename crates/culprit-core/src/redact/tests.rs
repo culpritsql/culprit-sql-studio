@@ -2522,6 +2522,26 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
 }
 
 #[test]
+fn sharing_masks_partition_qualifiers_without_reclassifying_child_tables_or_indexes_as_roots() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    for (parent, expected) in [
+        ("hidden_partition_db.public.events", "….public.events"),
+        ("public.events", "public.events"),
+        ("hidden_partition_db.public.'private_partition_literal'", "…"),
+    ] {
+        snapshot.tables[0].partition_of = Some(parent.into());
+        snapshot.indexes[0].partition_of = Some(parent.into());
+        let shared = redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+        assert_eq!(shared.tables[0].partition_of.as_deref(), Some(expected));
+        assert_eq!(shared.indexes[0].partition_of.as_deref(), Some(expected));
+        let wire = serde_json::to_string(&shared).unwrap();
+        assert!(!wire.contains("hidden_partition_db"));
+        assert!(!wire.contains("private_partition_literal"));
+    }
+}
+
+#[test]
 fn redact_identifier_chain_respects_grammar_ident_keep_parts_and_rejects_bidi_r45b_h2() {
     let roster = culprit_portable_roster::builtin_roster();
 
