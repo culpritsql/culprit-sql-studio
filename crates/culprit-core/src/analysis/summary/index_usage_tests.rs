@@ -76,7 +76,7 @@ fn dotted_index_identities_keep_catalog_spelling_query_rank_and_operator_order()
     }
     let uses = usage(&snapshot);
     assert_eq!(uses.len(), 6);
-    for (pair, id) in uses.chunks_exact(2).zip(["first", "second", "small"]) {
+    for (pair, id) in uses.as_chunks::<2>().0.iter().zip(["first", "second", "small"]) {
         for row in pair {
             assert_eq!(row.query_id, id);
             assert_eq!(row.index, r#"ix.["region"]"#);
