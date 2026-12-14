@@ -2,10 +2,9 @@
 //! replica role and observation clocks never supply member identity or a native process/counter generation.
 use super::{
     ActivityCaptureHeader, CollectionDescription, FocusedSnapshotHeader, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE,
-    PagedCaptureHeader, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadExecutionScope,
-    TelemetryCollection, same_time,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryCollection,
 };
-use culprit_model::{coverage::StateSourceCoverage, identity::SharedResourceKind, valid_digest};
+use culprit_model::{coverage::StateSourceCoverage, identity::SharedResourceKind};
 use culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use culprit_protocol::connection_control::COLLECTOR_CONNECTION_SOURCE;
 use culprit_protocol::{ActivityPopulation, CollectionTarget, SourcePartition};
@@ -110,30 +109,8 @@ impl CollectionDescription {
                 && header.execution.partition == self.partition
                 && header.execution.database_writable == snapshot.database_writable;
         }
-        if let Some(header) = self.observation.source_read_header() {
-            let Some(question) = self.observation.source_read_question() else { return false };
-            let Ok(scope) = SourceReadExecutionScope::from_context(question, &header.execution) else {
-                return false;
-            };
-            let header_valid = match &self.observation {
-                SourceObservation::Snapshot {
-                    header: Some(SnapshotCaptureHeader::SourceRead(_)),
-                    scope: Some(_),
-                    ..
-                } => self.observation.covers_request(),
-                SourceObservation::PagedSnapshot {
-                    snapshot,
-                    header: Some(PagedCaptureHeader::SourceRead(header)),
-                    scope: Some(_),
-                } => {
-                    snapshot.is_valid()
-                        && question.accepts_dataset(snapshot.dataset)
-                        && valid_digest(&header.focus_key)
-                        && same_time(&snapshot.observed_from, &header.execution.observed_from)
-                }
-                _ => false,
-            };
-            return header_valid && self.partition == SourcePartition::Target && scope.matches_target(&self.target);
+        if let Some(valid) = self.observation.snapshot_read_partition(&self.target, &self.partition) {
+            return valid;
         }
         if let SourceObservation::QueryHistory(history) = &self.observation
             && history.acquisition_owner.as_ref().is_some_and(|owner| {
