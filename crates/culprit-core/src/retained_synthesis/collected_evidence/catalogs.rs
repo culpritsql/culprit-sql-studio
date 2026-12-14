@@ -30,7 +30,7 @@ pub struct CatalogContext {
     foreign_keys: Vec<ForeignKey>,
     constraints: Vec<ConstraintIssue>,
     sequences: Vec<culprit_model::resources::SequenceCapacity>,
-    coverage: CatalogCoverage<SnapshotDataset>,
+    pub(super) coverage: CatalogCoverage<SnapshotDataset>,
     pub(in crate::retained_synthesis) provenance: CatalogProvenance,
 }
 impl CatalogContext {
@@ -122,10 +122,6 @@ impl CatalogContext {
     }
     pub fn issues(&self) -> &[culprit_model::derived_diagnosis::DerivedContextIssue] {
         self.coverage.issues()
-    }
-    fn has_constraint_inputs(&self) -> bool {
-        self.projected_datasets().contains(&SnapshotDataset::ForeignKeys)
-            && self.projected_datasets().contains(&SnapshotDataset::CheckConstraints)
     }
 
     pub fn settings_complete(&self) -> bool {

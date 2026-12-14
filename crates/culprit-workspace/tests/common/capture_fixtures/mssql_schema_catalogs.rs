@@ -137,9 +137,9 @@ impl CatalogFacts {
             ),
             (
                 SnapshotDataset::CheckConstraints,
-                culprit_core::source_id::CHECK_CONSTRAINTS,
+                culprit_model::coverage::sources::CHECK_CONSTRAINTS,
                 vec![record(
-                    culprit_core::source_id::CHECK_CONSTRAINTS,
+                    culprit_model::coverage::sources::CHECK_CONSTRAINTS,
                     ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
                         culprit_core::facts::MssqlFact::MssqlCheckConstraint(Box::new(self.check)),
                     )),
