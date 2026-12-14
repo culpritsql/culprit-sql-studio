@@ -3811,7 +3811,7 @@ fn ysql_unstable_writes_describe_key_share_locks_and_cumulative_spreads() {
 
 /// Automatic tuning forced plan 9 for the demo's query 9 on Oct 3; the plan scans order_items for an order id, and an
 /// index leading with order_id exists. The scan keeps `kept` of the table's 1.5M rows.
-fn forced_scan(kept: f64, include: &[&str], created_at_latest: Option<&str>) -> Option<Finding> {
+fn forced_scan_snapshot(kept: f64, include: &[&str], created_at_latest: Option<&str>) -> Snapshot {
     let mut s = snapshot("mssql-demo.json");
     s.tuning = Some(TuningAdvice {
         plan_scope: culprit_mssql_portable::reports::tuning::QueryStoreScope::Local,
@@ -3842,8 +3842,12 @@ fn forced_scan(kept: f64, include: &[&str], created_at_latest: Option<&str>) -> 
         let scan = &mut fixture.root.children[0];
         scan.est_rows = 1_500_000.0 * kept;
     });
+    s
+}
+
+fn forced_scan(kept: f64, include: &[&str], created_at_latest: Option<&str>) -> Option<Finding> {
     {
-        let snapshot = s;
+        let snapshot = forced_scan_snapshot(kept, include, created_at_latest);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
@@ -3851,6 +3855,38 @@ fn forced_scan(kept: f64, include: &[&str], created_at_latest: Option<&str>) -> 
     .findings
     .into_iter()
     .find(|f| f.id == "tuning-advice:forced-scan:9")
+}
+
+#[test]
+fn ambiguous_query_store_peers_authorize_neither_scan_advice_nor_inactivity() {
+    let mut snapshot = forced_scan_snapshot(1.8 / 1_500_000.0, &[], None);
+    let check = |snapshot: &Snapshot| crate::check_analysis::run("tuning-advice", snapshot);
+    let scan = "tuning-advice:forced-scan:9";
+    assert!(find(&check(&snapshot), scan).is_some());
+    let mut peer = query(&mut snapshot, "9").clone();
+    peer.plan = None;
+    peer.plans.clear();
+    peer.plan_id = None;
+    snapshot.workload.as_mut().unwrap().queries.push(peer);
+    for _ in 0..2 {
+        let facts = check(&snapshot);
+        assert!(find(&facts, scan).is_none());
+        let native = find(&facts, "tuning-advice:forced-plans").expect("SQL Server still reports forcing");
+        assert!(native.queries.is_empty());
+        snapshot.workload.as_mut().unwrap().queries.reverse();
+    }
+
+    let mut pending = recommend("9", "9", "10");
+    pending.recommendations[0].last_execution = Some("2026-10-01T00:00:00Z".into());
+    snapshot.tuning = Some(pending);
+    let force = "tuning-advice:force:9";
+    let facts = check(&snapshot);
+    let ambiguous = find(&facts, force).expect("native recommendation");
+    assert!(!ambiguous.inactive);
+    assert!(ambiguous.queries.is_empty());
+    snapshot.workload.as_mut().unwrap().queries.retain(|q| q.id != "9");
+    let facts = check(&snapshot);
+    assert!(find(&facts, force).expect("query missing from this window").inactive);
 }
 
 #[test]
