@@ -180,23 +180,28 @@ async fn zero_or_missing_timing_and_no_recorded_work_never_prove_fast_storage_or
 async fn incomplete_eof_or_changed_original_counter_receipt_cannot_supply_an_interval() {
     let captures = Box::pin(originals(Case::Postgres17, 1_263_000)).await;
     let original = captures.iter().map(|capture| capture.verified_original().unwrap()).collect::<Vec<_>>();
-    let borrowed = original.iter().collect::<Vec<_>>();
-    let mut input = super::super::super::commit_pipeline::inputs(&borrowed, original[0].original()).unwrap();
     let reference = original[0].reference(0).unwrap();
+    let gap = read_gap(&original[2]);
+    let mut input = original.clone();
     input[2].rows.clear();
-    input[2].read_complete = false;
+    input[2].gaps = &gap;
     let owner = crate::fixture_admission::fixture_engine(original[0].source().target.engine());
     let access = culprit_model::engine_access::EngineAccess::admitted(owner);
-    let report = culprit_core::analysis::commit_pipeline::explain_in(&input, &reference, access).unwrap();
+    let report =
+        culprit_core::analysis::commit_pipeline::explain_in(&input.iter().collect::<Vec<_>>(), &reference, access)
+            .unwrap();
     assert!(report.intervals.is_empty());
     assert!(report.interval_gaps.iter().any(|gap| gap.reason == Issue::IncompleteRead));
     assert_eq!(
         report.interval_gaps.iter().find(|gap| gap.reason == Issue::IncompleteRead).unwrap().after_capture.as_ref(),
         Some(original[2].original())
     );
-    let mut input = super::super::super::commit_pipeline::inputs(&borrowed, original[0].original()).unwrap();
-    input[2].rows[0].reference.payload_sha256 = digest(b"changed-native-counter-original");
-    assert!(culprit_core::analysis::commit_pipeline::explain_in(&input, &reference, access).is_err());
+    let mut input = original;
+    replace_first_payload_digest(&mut input[2], digest(b"changed-native-counter-original"));
+    assert!(
+        culprit_core::analysis::commit_pipeline::explain_in(&input.iter().collect::<Vec<_>>(), &reference, access)
+            .is_err()
+    );
 }
 
 #[tokio::test]

@@ -310,11 +310,10 @@ async fn evaluate_arm(
     let rev = history(episode, seq + 1).await;
     let rev_orig = rev.verified_original().unwrap();
     let borrowed: Vec<&NativeProjection<'_>> = vec![&rev_orig, &orig, &before_orig, &after_orig];
-    let inputs = super::super::commit_pipeline::inputs(&borrowed[1..], orig.original()).unwrap();
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let owner = roster.require(&orig.source().target.engine()).unwrap();
     let report = culprit_core::analysis::commit_pipeline::explain_in(
-        &inputs,
+        &borrowed[1..],
         &first_ref,
         culprit_model::engine_access::EngineAccess::admitted(owner),
     )

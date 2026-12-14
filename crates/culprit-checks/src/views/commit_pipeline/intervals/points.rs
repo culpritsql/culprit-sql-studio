@@ -18,7 +18,7 @@ impl<'a> CounterFrames<'a> {
     pub fn observe<Sample: OperationalSample + 'a>(
         &mut self,
         capture: &Capture<'a>,
-        rows: impl IntoIterator<Item = Result<(&'a DiagnosticEvidenceRef, &'a str, &'a Sample)>>,
+        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a str, &'a Sample)>,
         classify: impl Fn(&str, &NativeCounterSet, &NativeCounterSample) -> Option<CommitPipelineCounterKind>,
         report: &mut CommitPipelineReport<Sample::Fact>,
     ) -> Result<()> {
@@ -29,8 +29,7 @@ impl<'a> CounterFrames<'a> {
                 return Err(locate_error!(invalid()));
             }
         }
-        for row in rows {
-            let (reference, source, body) = row?;
+        for (reference, source, body) in rows {
             let (coverage, points, files) = sources.get_mut(source).ok_or_else(|| locate_error!(invalid()))?;
             let origin = || {
                 context.map(|context| CommitPipelineOriginal {
