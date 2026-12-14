@@ -1,6 +1,7 @@
 use crate::client::{Client, QueryOutput};
 use culprit_clickhouse_knowledge::reads::{
-    explain_statement, invalid_response, server_version, supports_pruning_plan_output,
+    Identity, LiveProcesses, LiveProcessesRead, Session, explain_statement, invalid_response, server_version,
+    supports_pruning_plan_output,
 };
 use culprit_clickhouse_portable::plan::{self, ClickHousePlanFacts};
 use culprit_model::plan::ParsedPlan;
@@ -12,6 +13,14 @@ use culprit_model::{
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Instant;
+
+const LIVE_SQL_BYTES: u32 = 4096;
+
+/// Hold one HTTP session across identity and the interactive process listing.
+pub(super) async fn live(session: &impl Session) -> Result<LiveProcessesRead> {
+    let owner = Identity::read(session).await?;
+    LiveProcesses::capture(session, &owner, LIVE_SQL_BYTES).await
+}
 
 fn read(sql: &str, engine: ResolvedEngine) -> Result<&str> {
     let statement = sql::single_statement_for_grammar(sql, engine.grammar())?;
@@ -78,3 +87,6 @@ pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Res
     let [Value::String(raw)] = row.as_slice() else { return Err(invalid_response()) };
     Ok(EstimatedPlan { parsed: plan::parse(raw)?, statement: statement.into() })
 }
+
+#[cfg(test)]
+mod tests;

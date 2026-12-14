@@ -2,8 +2,6 @@ use culprit_model::{Result, t};
 
 use super::{DeclaredRead, Identity, LiveProcesses, Session, instant, invalid_response, query_rows};
 
-const LIVE_SQL_BYTES: u32 = 4096;
-
 pub struct LiveProcess {
     pub id: String,
     pub user: String,
@@ -24,17 +22,12 @@ pub struct LiveProcessesRead {
 }
 
 impl LiveProcesses {
-    pub async fn read(session: &impl Session) -> Result<LiveProcessesRead> {
-        let owner = Identity::read(session).await?;
-        Self::capture(session, &owner).await
-    }
-
-    pub async fn capture(session: &impl Session, owner: &Identity) -> Result<LiveProcessesRead> {
+    pub async fn capture(session: &impl Session, owner: &Identity, preview_bytes: u32) -> Result<LiveProcessesRead> {
         let read = &Self::READ;
         let rows = query_rows::<Self>(
             session,
             read.statements[0],
-            vec![("row_limit", (read.row_limit + 1).to_string()), ("text_bytes", LIVE_SQL_BYTES.to_string())],
+            vec![("row_limit", (read.row_limit + 1).to_string()), ("text_bytes", preview_bytes.to_string())],
         )
         .await?;
         // Check the lookahead row before letting it change the published coverage.
