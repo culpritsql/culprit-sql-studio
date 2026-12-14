@@ -14,6 +14,7 @@ use culprit_model::{CaptureIdentity, locate_error};
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::connection_control::CollectorConnectionDescription;
+use culprit_protocol::source_read::ReadQuestion;
 use culprit_protocol::{SampleHistoryHeader, SourceReadHeader, TelemetryRange};
 
 impl CollectionDescription {

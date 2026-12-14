@@ -4,8 +4,9 @@ use crate::telemetry::SourceObservation;
 use culprit_model::{SourceContinuity, StateSourceCoverage};
 use culprit_protocol::{SourcePartition, source_read::QuestionDefinition};
 
-pub type SourceReadExecutionScope =
-    culprit_protocol::source_read::SourceReadExecutionScope<culprit_mssql::source_read::SharedResourceReadScope>;
+pub type SourceReadExecutionScope = culprit_protocol::source_read::SourceReadExecutionScope<
+    <SourceReadQuestion as culprit_protocol::source_read::ReadQuestion>::SharedAuthority,
+>;
 
 impl SourceReadFocus {
     /// The reader names the operation it actually ran. A detached focus cannot relabel its result.

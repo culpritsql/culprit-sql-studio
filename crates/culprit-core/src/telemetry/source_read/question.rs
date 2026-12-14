@@ -21,6 +21,13 @@ pub enum SourceReadQuestion {
     Mysql(MysqlQuestion),
 }
 impl ReadQuestion for SourceReadQuestion {
+    type Dataset = SnapshotDataset;
+    type SharedAuthority = culprit_mssql::source_read::SharedResourceReadScope;
+
+    fn accepts_dataset(self, dataset: SnapshotDataset) -> bool {
+        self.dataset() == Some(dataset)
+    }
+
     fn policy(self) -> ReadPolicy {
         self.definition().policy()
     }
@@ -105,9 +112,6 @@ impl SourceReadQuestion {
                 .is_some_and(|fact| fact.fits_restricted_source_read(source, question.dataset))),
             SnapshotRows::Unscoped => super::super::unscoped_operational_row_fits(row, source),
         }
-    }
-    pub fn accepts_dataset(self, dataset: SnapshotDataset) -> bool {
-        self.dataset() == Some(dataset)
     }
     pub(in crate::telemetry) fn reserves_source(collection: TelemetryCollection, source: &str) -> bool {
         Self::all().any(|question| question.collection() == collection && question.policy().source == Some(source))
