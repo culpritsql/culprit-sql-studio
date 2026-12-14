@@ -85,8 +85,12 @@ fn contributes_to_episode(
     if let Some(matches) = episode.matches_task_input(reference, source, &row.record) {
         return Ok(matches);
     }
-    if let Some(matches) = episode.contributes_original_page(reference, source, row, originals)? {
-        return Ok(matches);
+    if let Some(report) = &episode.report
+        && report.prerequisite() == Some(reference)
+    {
+        let Some((original, position)) = originals.resolve(report.evidence())? else { return Ok(false) };
+        let primary = (original.source(), &original.records()[position].row().record);
+        return Ok(report.matches_prerequisite(episode, primary, (source, &row.record)));
     }
     let expected = scope.key()?;
     if primary.is_some()

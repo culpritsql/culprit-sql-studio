@@ -1,16 +1,13 @@
 use super::{
-    DiagnosticEpisode, DiagnosticReport, EngineFact, Explanation, OriginalProjection, ResolvedEngine, Result,
-    RetainedAccess, Roster, invalid, operational_point,
+    EngineFact, Explanation, OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster, invalid,
+    operational_point,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::operational_reports::SingleSource;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
-use crate::telemetry::{
-    ActivityObservation, CollectionDescription, ExportedRecord, PageWaitObservation, SourceObservation,
-    TaskSpaceObservation,
-};
+use crate::telemetry::{ActivityObservation, SourceObservation, TaskSpaceObservation};
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::locate_error;
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
@@ -194,92 +191,25 @@ pub(super) fn task_space_report(
     SingleSource::original(original, access.owner(), access.roster())?.task_space()
 }
 
-// The selected page is independently authenticated and remains distinct from the focused report body.
-
-fn page_observation(row: &ExportedRecord) -> Option<&PageWaitObservation> {
-    row.record.operational()?.body.page_wait()
-}
-
-pub(crate) trait MssqlRetainedExplanation {
-    fn focused_report(
+impl super::SelectedReport<'_, '_> {
+    /// The ancestry check has already bound the report, focus and observation together
+    /// through the native report owner. Select only the required report reader here.
+    pub(super) fn explain_native(
         &self,
-        report: &DiagnosticReport,
-        original: &dyn OriginalProjection<NativeProjection>,
-        position: usize,
-        owner: ResolvedEngine,
-        roster: &Roster,
-    ) -> Result<Explanation>;
-}
-
-impl MssqlRetainedExplanation for crate::facts::MssqlFact {
-    fn focused_report(
-        &self,
-        report: &DiagnosticReport,
-        original: &dyn OriginalProjection<NativeProjection>,
-        position: usize,
-        owner: ResolvedEngine,
-        roster: &Roster,
+        report: &NativeDiagnosticReport,
+        engine: RetainedAccess<'_>,
     ) -> Result<Explanation> {
-        use crate::facts::MssqlFact;
-        match (self, report) {
-            (
-                MssqlFact::FocusedRequestMemoryScope { .. },
-                DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { .. }),
-            ) => request_memory(original, position, owner, roster),
-            (
-                MssqlFact::FocusedCompilationAdmissionScope { .. },
-                DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { .. }),
-            ) => compilation(original, position),
-            (
-                MssqlFact::FocusedPageWaitScope { .. },
-                DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. }),
-            ) => page(original, position),
-            (
-                MssqlFact::PageWaitWritersScope { .. },
-                DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { .. }),
-            ) => writers(original, position, owner),
-            (
-                MssqlFact::PageTaskHoldersScope { .. },
-                DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders { .. }),
-            ) => holders(original, position),
-            _ => Err(locate_error!(invalid())),
-        }
-    }
-}
-
-impl DiagnosticEpisode {
-    pub(in crate::retained_synthesis::checks_synthesis) fn contributes_original_page(
-        &self,
-        reference: &DiagnosticEvidenceRef,
-        source: &CollectionDescription,
-        row: &ExportedRecord,
-        originals: &super::IncidentReferences<'_>,
-    ) -> Result<Option<bool>> {
-        if let Some(report) = &self.report
-            && let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { page, .. })
-            | DiagnosticReport::Native(NativeDiagnosticReport::PageTaskHolders { page, .. }) = report
-            && page.as_ref() == reference
-        {
-            let Some((original, position)) = originals.resolve(report.evidence())? else {
-                return Ok(Some(false));
-            };
-            let report_source = original.source();
-            if !report.matches_observation(self, report_source, original.records()[position].row()) {
-                return Ok(Some(false));
+        let original = self.original;
+        let position = self.position;
+        match report {
+            NativeDiagnosticReport::RequestMemory { .. } => {
+                request_memory(original, position, engine.owner(), engine.roster())
             }
-            let Some(point) = page_observation(row) else { return Ok(Some(false)) };
-            use crate::facts::{EngineFact, MssqlFact};
-            let SourceObservation::Snapshot { scope: Some(EngineFact::Mssql(fact)), .. } = &report_source.observation
-            else {
-                return Ok(Some(false));
-            };
-            return Ok(Some(match fact {
-                MssqlFact::PageWaitWritersScope { focus, .. } => focus.matches_page(source, point, reference),
-                MssqlFact::PageTaskHoldersScope { focus, .. } => focus.matches_page(source, point, reference),
-                _ => false,
-            }));
+            NativeDiagnosticReport::CompilationAdmission { .. } => compilation(original, position),
+            NativeDiagnosticReport::PageWait { .. } => page(original, position),
+            NativeDiagnosticReport::PageWaitWriters { .. } => writers(original, position, engine.owner()),
+            NativeDiagnosticReport::PageTaskHolders { .. } => holders(original, position),
         }
-        Ok(None)
     }
 }
 
