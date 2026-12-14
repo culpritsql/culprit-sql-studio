@@ -3,7 +3,7 @@
 #[cfg(test)]
 use super::IndexStat;
 use super::{
-    Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, QueryStat, Snapshot, check_query_plan, diagnosis,
+    Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, Snapshot, check_query_plan, diagnosis,
     large_includes_in, widen_fix_in,
 };
 use crate::analysis::evidence::Requirement as Evidence;
@@ -67,14 +67,6 @@ pub(crate) fn scan_groups_in<'s>(
 ) -> Vec<ScanGroup<'s>> {
     let admitted = indexed_app_queries(snapshot, access.profile())
         .filter_map(|(position, query)| Some((position, query, check_query_plan(query, plans)?)));
-    select_scans(snapshot, access, admitted)
-}
-
-pub(super) fn select_scans<'s>(
-    snapshot: &Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-    admitted: impl Iterator<Item = (usize, &'s QueryStat, crate::analysis::plan_presentation::PlanInput<'s>)>,
-) -> Vec<ScanGroup<'s>> {
     use culprit_checks::indexes::filter_groups::{self, PlanReading};
     let reading = admitted.map(|(position, query, input)| PlanReading { position, query, input: input.portable() });
     let owner = crate::native_spec(access.resolved());

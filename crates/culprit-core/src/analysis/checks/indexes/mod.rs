@@ -1,7 +1,7 @@
 #[cfg(test)]
 pub(crate) use crate::analysis::support::counters_may_be_reset;
 pub(crate) use crate::analysis::support::{check_query_plan, large_includes_in};
-pub(crate) use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
+pub(crate) use crate::{Finding, IndexStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
 pub(crate) use culprit_model::{Capability, Fix, t};
 
@@ -75,25 +75,6 @@ pub(crate) fn widen_fix(snapshot: &Snapshot, existing: &IndexStat, include: &[St
 
 pub(crate) fn widen_fix_in(source: crate::ResolvedSnapshot<'_>, existing: &IndexStat, include: &[String]) -> Fix {
     source.policies().modify_existing_index(&source.wire().server, source.engine(), &existing.base, include).into_fix()
-}
-
-/// A heavy statement needs only its own admitted plan. The catalog scan groups
-/// statements by table and keys, but each node qualifies independently.
-pub(crate) fn indexable_scans_for<'a>(
-    snapshot: &Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-    position: usize,
-    query: &'a QueryStat,
-    input: crate::analysis::plan_presentation::PlanInput<'a>,
-) -> Vec<u32> {
-    let admitted =
-        culprit_check_kit::statement_handle::app_queries_with_profile(std::slice::from_ref(query), access.profile())
-            .map(|query| (position, query, input));
-    filtered_scan::select_scans(snapshot, access, admitted)
-        .into_iter()
-        .flat_map(|group| group.queries)
-        .map(|scan| scan.node.id)
-        .collect()
 }
 
 /// The catalog rows admitted by the host. Views can share target selection without

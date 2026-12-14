@@ -1,8 +1,8 @@
 use super::{
     QueryStat, Severity, Snapshot, counter_days, counter_days_for_rate, counter_rate_per_day,
-    counter_rate_per_day_since, counters_may_be_reset, find_lock_holder_in, is_monitoring_query_in, log_next_waits,
-    query_handle, query_handle_of, runs_of, runs_of_all, runs_phrase, scans_sentence, setting_change, statement_handle,
-    statement_handle_of, statement_runs, watched_days,
+    counter_rate_per_day_since, counters_may_be_reset, find_lock_holder_in, handles::is_monitoring_query_in,
+    log_next_waits, query_handle, query_handle_of, runs_of, runs_of_all, runs_phrase, scans_sentence, setting_change,
+    statement_handle, statement_handle_of, statement_runs, watched_days,
 };
 use culprit_check_kit::settings::days_between;
 use culprit_check_kit::workload_finding::{amount_severity_of, query_cost, severity_for_time_of};

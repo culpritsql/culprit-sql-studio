@@ -176,8 +176,9 @@ fn admitted_plan_policy_alone_selects_the_parent_for_a_filtered_partition_scan()
 
 #[test]
 fn single_statement_selection_matches_the_catalog_scan_and_excludes_monitoring() {
-    use crate::analysis::indexes::{indexable_scans_for, scan_groups};
+    use crate::analysis::indexes::{IndexCatalogRows, scan_groups};
     use crate::analysis::support::check_query_plan;
+    use culprit_checks::indexes::filter_groups::PlanReading;
 
     let snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     let access = crate::analysis::test_engine_access(&snapshot);
@@ -193,12 +194,22 @@ fn single_statement_selection_matches_the_catalog_scan_and_excludes_monitoring()
             .filter(|scan| scan.position == position)
             .map(|scan| scan.node.id)
             .collect();
-        assert_eq!(indexable_scans_for(&snapshot, access, position, query, plan), expected);
+        let select = |reading: PlanReading<'_, QueryStat>| {
+            reading.indexable_nodes(
+                snapshot.workload.as_ref(),
+                access.profile(),
+                &IndexCatalogRows::from_snapshot(&snapshot),
+                |schema, table| {
+                    crate::native_spec(access.resolved()).permits_table_index_advice(&snapshot, schema, table)
+                },
+            )
+        };
+        assert_eq!(select(PlanReading { position, query, input: plan.portable() }), expected);
         if !expected.is_empty() {
             let mut monitor = query.clone();
             monitor.text = "SELECT * FROM pg_catalog.pg_class".into();
             let input = check_query_plan(&monitor, Some(plans)).unwrap();
-            assert!(indexable_scans_for(&snapshot, access, position, &monitor, input).is_empty());
+            assert!(select(PlanReading { position, query: &monitor, input: input.portable() }).is_empty());
         }
     }
 }

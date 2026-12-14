@@ -57,8 +57,13 @@ pub const ID: &str = "heavy-query";
 const HEAVY_SHARE: f64 = 0.05;
 const HEAVY_QUERIES: usize = 6;
 
-/// Supplemental observations for the exact query selected from the admitted base.
-/// Native plan evaluation stays with the host.
+/// Only an admitted native plan can supply a catalog-qualified lookup.
+pub struct StatementPlan {
+    pub policy: PlanPolicy,
+    pub key_lookups: Option<PlanInsight>,
+}
+
+/// The portable check owns the proof of work for one statement.
 #[derive(Default)]
 pub struct QueryProof {
     pub position: usize,
@@ -77,7 +82,9 @@ pub struct QueryProof {
 
 /// Only these queries come from the admitted snapshot. Each read is keyed by its selected row position.
 pub trait Observations: Send + Sync {
-    fn read(&self, position: usize) -> QueryProof;
+    fn plan(&self, position: usize) -> Option<StatementPlan>;
+    fn rules(&self) -> &'static culprit_check_kit::engine_policy::PlanAnalysisPolicy;
+    fn permits_table(&self, schema: &str, table: &str) -> bool;
     fn lock_holder(&self, position: usize) -> LockHolder;
 }
 
@@ -96,9 +103,24 @@ pub struct Context<'a> {
 impl Context<'_> {
     /// Resolve portable observations for one selected row, using only its admitted plan.
     pub fn read(&self, position: usize, query: &QueryStat) -> QueryProof {
-        let mut proof = self.support.read(position);
-        proof.position = position;
+        let mut proof = QueryProof {
+            position,
+            statistics_maintenance: self.support.rules().statistics_maintenance_operation(&query.text).is_some(),
+            ..Default::default()
+        };
+        if let Some(observation) = self.support.plan(position) {
+            proof.plan_policy = Some(observation.policy);
+            proof.key_lookups = observation.key_lookups;
+        }
         let plan = admitted_plan(query, &proof);
+        if let Some(input) = plan {
+            let context = crate::plan_runs::query_run_context(query, self.profile.statement_metrics().reads);
+            proof.cheap_plan = crate::plan_runs::runs_cheaply_with_context(input, &context);
+            proof.indexable_scans = crate::indexes::filter_groups::PlanReading { position, query, input }
+                .indexable_nodes(self.snapshot.workload.as_ref(), self.profile, self.catalog, |schema, table| {
+                    self.support.permits_table(schema, table)
+                });
+        }
         proof.kind = Some(statement_kind(&query.text, self.profile, plan));
         proof.verb = culprit_check_kit::statement_handle::first_verb(culprit_model::sql::main_statement(&query.text))
             .map(|(_, verb)| verb);
@@ -452,12 +474,7 @@ pub fn decide<'a>(
         _ => None,
     };
     let profile = cx.profile;
-    let idle = idle_time(
-        cx.history.wait_source(w.kind()),
-        q,
-        profile.statement_metrics().reads,
-        q.temporary_work.as_ref().is_none_or(|work| work.has_measurements() && !work.has_observed_work()),
-    );
+    let idle = idle_time(cx.history.wait_source(w.kind()), q, profile.statement_metrics().reads);
     let hot = input.and_then(|p| Some((p, culprit_plans::insights::working_step_in(p)?))).filter(|_| idle.is_none());
     // A plan that does no real work (a point lookup), run cheaply as measured.
     let cheap_plan = input.is_some() && proof.cheap_plan;
@@ -528,9 +545,7 @@ pub fn decide<'a>(
         (remedy, verify) = (Remedy::StatisticsMaintenance, Verify::StatisticsRefreshes);
     }
     let mut actionability = Actionability::default();
-    if let Some(rewrite) =
-        input.and_then(|plan| catalog(cx).late_filter_rewrite(q.rows_handled_per_execution(), plan, kind))
-    {
+    if let Some(rewrite) = input.and_then(|plan| catalog(cx).late_filter_rewrite(q, plan, kind)) {
         plan_node = rewrite.nodes.first().copied();
         verify = Verify::Quoted(rewrite.verify.to_string());
         remedy = Remedy::Rewrite(rewrite);
