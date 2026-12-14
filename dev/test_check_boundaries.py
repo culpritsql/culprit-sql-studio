@@ -1090,6 +1090,7 @@ class FinalArchitectureTests(unittest.TestCase):
         for sink in ("notify", "notify-webhook", "notify-all"):
             with self.subTest(sink=sink):
                 workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
+                workspace.packages["culprit-core"]["dependencies"].pop("culprit-read", None)
                 manifest = workspace.packages["culprit-workspace"]
                 manifest["dependencies"]["optional-store"] = {"optional": True, "package": "culprit-store-registry"}
                 manifest["features"][sink].append("dep:optional-store")
@@ -1140,8 +1141,8 @@ class FinalArchitectureTests(unittest.TestCase):
                     BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
 
     def test_shared_runtime_services_cannot_acquire_native_readers(self):
-        for consumer in ("culprit-evidence", "culprit-warehouse", "culprit-notify", "culprit-collector",
-                         "culprit-collector-host", "culprit-synthesis", "culprit-store-registry"):
+        for consumer in ("culprit-archive-web", "culprit-evidence", "culprit-warehouse", "culprit-notify",
+                         "culprit-collector", "culprit-collector-host", "culprit-synthesis", "culprit-store-registry"):
             with self.subTest(consumer=consumer):
                 workspace = self.fixture()
                 workspace.packages[consumer] = {"dev-dependencies": {"culprit-read": "1"}}
@@ -1150,7 +1151,287 @@ class FinalArchitectureTests(unittest.TestCase):
                     'cfg(unix)': {"build-dependencies": {"native": {"package": "culprit-read", "optional": True}}}
                 }
                 with self.assertRaisesRegex(RuntimeError, rf"{consumer} directly depends on culprit-read"):
+                    BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
+                with self.assertRaisesRegex(RuntimeError, rf"{consumer}.*culprit-read"):
                     BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+        for forbidden in ("culprit-read", BOUNDARIES.DRIVER_STREAM):
+            for manifest in (
+                {"dev-dependencies": {forbidden: "1"}},
+                {"dev-dependencies": {"reader_alias": {"package": forbidden, "workspace": True}}},
+                {"target": {'cfg(unix)': {"dev-dependencies": {"reader_alias": {"package": forbidden}}}}},
+            ):
+                with self.subTest(consumer="culprit-core", forbidden=forbidden, manifest=manifest):
+                    workspace = self.fixture()
+                    workspace.workspace[forbidden] = {"path": f"crates/{forbidden}"}
+                    workspace.packages["culprit-core"] = manifest
+                    with self.assertRaisesRegex(RuntimeError, rf"culprit-core directly depends on {forbidden}"):
+                        BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+
+    def test_core_rejects_read_and_driver_stream_across_renamed_optional_target_build_and_indirect_edges(self):
+        for target in ("culprit-read", BOUNDARIES.DRIVER_STREAM):
+            direct_shapes = (
+                ("renamed-direct", {"dependencies": {"reader_alias": {"package": target}}}),
+                ("renamed-workspace", {"dependencies": {"reader_alias": {"package": target, "workspace": True}}}),
+                ("shadowed-workspace-alias", {"dependencies": {"serde": {"package": target, "workspace": True}}}),
+                ("optional-explicit-dep", {
+                    "dependencies": {"reader_alias": {"package": target, "optional": True}},
+                    "features": {"default": [], "extra": ["dep:reader_alias"]},
+                }),
+                ("optional-implicit", {
+                    "dependencies": {"reader_alias": {"package": target, "optional": True}},
+                }),
+                ("target-specific", {
+                    "target": {'cfg(windows)': {"dependencies": {"reader_alias": {"package": target}}}},
+                }),
+                ("build", {
+                    "build-dependencies": {"reader_alias": {"package": target}},
+                }),
+                ("target-build", {
+                    "target": {'cfg(unix)': {"build-dependencies": {"reader_alias": {"package": target, "optional": True}}}},
+                }),
+            )
+            for label, manifest in direct_shapes:
+                with self.subTest(target=target, shape=label):
+                    workspace = self.fixture()
+                    workspace.workspace["serde"] = "1"
+                    workspace.workspace[target] = {"path": f"crates/{target}"}
+                    workspace.packages["culprit-core"] = manifest
+                    if label == "optional-explicit-dep":
+                        workspace.reject_dependencies("culprit-core", (), {target})
+                        workspace.reject_dependencies("culprit-core", ("default",), {target})
+                    with self.assertRaisesRegex(RuntimeError, rf"culprit-core directly depends on {target}"):
+                        BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
+                    with self.assertRaisesRegex(RuntimeError, rf"culprit-core .*forbidden manifest dependencies .*{target}"):
+                        BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+
+            # Indirect via a permitted owner (`culprit-pgwire-host`), where `verify_direct_owner_dependencies` passes.
+            with self.subTest(target=target, shape="indirect-permitted-owner"):
+                workspace = self.fixture()
+                workspace.workspace[target] = {"path": f"crates/{target}"}
+                workspace.packages["culprit-core"] = {"dependencies": {"wire": {"package": BOUNDARIES.PGWIRE_HOST}}}
+                workspace.packages[BOUNDARIES.PGWIRE_HOST] = {
+                    "dependencies": {"reader_alias": {"package": target, "workspace": True}},
+                }
+                BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
+                with self.assertRaisesRegex(RuntimeError, rf"culprit-core .*forbidden manifest dependencies .*{target}"):
+                    BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+
+            # Indirect via a neutral relay crate not listed in `default_rules()["culprit-core"]`.
+            with self.subTest(target=target, shape="indirect-neutral-relay"):
+                workspace = self.fixture()
+                workspace.workspace[target] = {"path": f"crates/{target}"}
+                workspace.packages["culprit-core"] = {
+                    "dependencies": {"relay": {"package": "culprit-neutral-relay"}},
+                    "features": {"default": [], "activate": ["relay/hidden"]},
+                }
+                workspace.packages["culprit-neutral-relay"] = {
+                    "features": {"hidden": ["dep:reader_alias"]},
+                    "target": {
+                        'cfg(windows)': {
+                            "build-dependencies": {
+                                "reader_alias": {"package": target, "workspace": True, "optional": True},
+                            },
+                        },
+                    },
+                }
+                self.assertNotIn("culprit-neutral-relay", BOUNDARIES.default_rules()["culprit-core"])
+                workspace.reject_dependencies("culprit-core", (), {target})
+                workspace.reject_dependencies("culprit-core", ("default",), {target})
+                with self.assertRaisesRegex(
+                    RuntimeError, rf"culprit-core \('activate', 'default'\): forbidden manifest dependencies {target}$"
+                ):
+                    BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+
+    def test_final_graphs_checks_core_and_archive_web_across_all_selections_and_targets(self):
+        notifications = dict(BOUNDARIES.notification_selections())
+
+        def run_final(injected_package=None, injected_selection=None, injected_leak=None):
+            seen = []
+
+            def graph(package, features=None, target=None, *, edges="normal,build"):
+                seen.append((package, features, target, edges))
+                if package == "culprit-workspace" and features in notifications:
+                    return set(notifications[features])
+                if (package, (features, target)) == (injected_package, injected_selection):
+                    return {injected_leak}
+                if package == "culprit-core" and features is BOUNDARIES.ALL_FEATURES:
+                    return {"roxmltree"}
+                return set()
+
+            with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
+                    patch.object(BOUNDARIES, "verify_final_manifest_graphs"), \
+                    patch.object(BOUNDARIES, "verify_isolated_source_manifests"), \
+                    patch.object(BOUNDARIES, "verify_sqlite_knowledge_manifests"), \
+                    patch.object(BOUNDARIES, "verify_warehouse_reader_manifests"), \
+                    patch.object(BOUNDARIES, "verify_provider_graphs"), \
+                    patch.object(BOUNDARIES, "verify_warehouse_compositions"), \
+                    patch.object(BOUNDARIES, "verify_final_source"), \
+                    patch.object(BOUNDARIES, "verify_read_features") as read_features, \
+                    patch.object(BOUNDARIES, "tree_output", return_value=[]), \
+                    redirect_stdout(StringIO()):
+                BOUNDARIES.verify_final_graphs()
+            return seen, read_features
+
+        seen, read_features = run_final()
+        for package in ("culprit-core", "culprit-archive-web"):
+            for features, target in BOUNDARIES.FINAL_SELECTIONS:
+                self.assertIn((package, features, target, "normal,build"), seen)
+                if package == "culprit-archive-web":
+                    read_features.assert_any_call("culprit-archive-web", features, target=target)
+
+        for selection in ((None, None), ("", None)):
+            with self.subTest(package="culprit-core", selection=selection, leak="roxmltree"):
+                with self.assertRaisesRegex(RuntimeError, r"culprit-core \[.*\] includes forbidden build dependencies: roxmltree"):
+                    run_final("culprit-core", selection, "roxmltree")
+
+        for package, leaks in (
+            ("culprit-core", ("culprit-read", BOUNDARIES.DRIVER_STREAM)),
+            ("culprit-archive-web", ("culprit-read", BOUNDARIES.DRIVER_STREAM)),
+        ):
+            for leak in leaks:
+                for selection in BOUNDARIES.FINAL_SELECTIONS:
+                    with self.subTest(package=package, leak=leak, selection=selection):
+                        with self.assertRaisesRegex(
+                            RuntimeError, rf"{package} \[.*\] includes forbidden build dependencies: {leak}"
+                        ):
+                            run_final(package, selection, leak)
+
+    def test_workspace_rejects_direct_normal_and_build_knowledge_while_allowing_dev(self):
+        knowledge_rules = list(BOUNDARIES.final_knowledge_rules(BOUNDARIES.ROOT))
+        self.assertEqual(len(knowledge_rules), 7)
+        for _, knowledge_pkg, _, allowed_consumers in knowledge_rules:
+            self.assertNotIn("culprit-workspace", allowed_consumers)
+            workspace = self.fixture()
+            workspace.workspace[knowledge_pkg] = {"path": f"crates/{knowledge_pkg}"}
+            workspace.packages["culprit-workspace"] = {
+                "dev-dependencies": {knowledge_pkg: {"workspace": True}},
+                "target": {
+                    'cfg(unix)': {
+                        "dev-dependencies": {"knowledge_alias": {"package": knowledge_pkg, "workspace": True}},
+                    },
+                },
+            }
+            BOUNDARIES.verify_direct_owner_dependencies(workspace, knowledge_rules)
+
+            forbidden_shapes = (
+                ("normal", {"dependencies": {knowledge_pkg: {"workspace": True}}}),
+                ("renamed-workspace", {"dependencies": {"knowledge_alias": {"package": knowledge_pkg, "workspace": True}}}),
+                ("optional", {"dependencies": {knowledge_pkg: {"workspace": True, "optional": True}}}),
+                ("target-normal", {
+                    "target": {'cfg(unix)': {"dependencies": {"knowledge_alias": {"package": knowledge_pkg, "optional": True}}}},
+                }),
+                ("build", {"build-dependencies": {knowledge_pkg: {"workspace": True}}}),
+                ("target-build", {
+                    "target": {
+                        'cfg(windows)': {
+                            "build-dependencies": {
+                                "knowledge_alias": {"package": knowledge_pkg, "workspace": True, "optional": True},
+                            },
+                        },
+                    },
+                }),
+            )
+            for label, manifest in forbidden_shapes:
+                with self.subTest(knowledge=knowledge_pkg, shape=label):
+                    workspace = self.fixture()
+                    workspace.workspace[knowledge_pkg] = {"path": f"crates/{knowledge_pkg}"}
+                    workspace.packages["culprit-workspace"] = manifest
+                    with self.assertRaisesRegex(
+                        RuntimeError, rf"culprit-workspace directly depends on {knowledge_pkg} outside its composition boundary"
+                    ):
+                        BOUNDARIES.verify_direct_owner_dependencies(workspace, knowledge_rules)
+
+            with self.subTest(knowledge=knowledge_pkg, shape="resolved-incoming"):
+                with patch.object(BOUNDARIES, "tree_output", return_value=[f"{knowledge_pkg} v0.6.5", "culprit-workspace v0.6.5"]):
+                    with self.assertRaisesRegex(
+                        RuntimeError, rf"{knowledge_pkg} has forbidden direct normal/build consumers: culprit-workspace"
+                    ):
+                        BOUNDARIES.verify_knowledge_consumers(knowledge_pkg, allowed_consumers)
+
+    def test_protocol_rejects_transitive_tokio_core_and_drivers_in_manifest_and_resolved_graphs(self):
+        forbidden_targets = ("tokio", "culprit-core", "tiberius", "tokio-postgres", "mysql_async", "rusqlite")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ws_deps = "\n".join(f'{name} = "1"' for name in forbidden_targets)
+            (root / "Cargo.toml").write_text(
+                f'[workspace.dependencies]\nculprit-model = {{ path = "crates/culprit-model" }}\n{ws_deps}\n'
+            )
+            for package in BOUNDARIES.LOWER_TRANSPORT:
+                manifest = root / "crates" / package / "Cargo.toml"
+                manifest.parent.mkdir(parents=True)
+                manifest.write_text(f'[package]\nname = "{package}"\n')
+            BOUNDARIES.verify_lower_transport_manifests(root)
+
+            protocol_manifest = root / "crates/culprit-protocol/Cargo.toml"
+            base_text = protocol_manifest.read_text()
+            for leak in forbidden_targets:
+                for section in ("dependencies", "dev-dependencies", "target.'cfg(unix)'.build-dependencies"):
+                    for declaration in (
+                        f'{leak} = "1"\n',
+                        f'hidden = {{ package = "{leak}", workspace = true, optional = true }}\n',
+                    ):
+                        with self.subTest(graph="lower-transport", leak=leak, section=section, declaration=declaration.strip()):
+                            protocol_manifest.write_text(f"{base_text}\n[{section}]\n{declaration}")
+                            with self.assertRaisesRegex(
+                                RuntimeError, rf"culprit-protocol/Cargo\.toml .* forbidden dependency {leak}"
+                            ):
+                                BOUNDARIES.verify_lower_transport_manifests(root)
+            protocol_manifest.write_text(base_text)
+
+        for leak in forbidden_targets:
+            for shape in ("direct", "renamed-workspace", "transitive"):
+                with self.subTest(graph="final-manifest", leak=leak, shape=shape):
+                    workspace = self.fixture()
+                    workspace.workspace[leak] = "1"
+                    if shape == "direct":
+                        workspace.packages["culprit-protocol"] = {"dependencies": {leak: "1"}}
+                    elif shape == "renamed-workspace":
+                        workspace.packages["culprit-protocol"] = {
+                            "dependencies": {"hidden": {"package": leak, "workspace": True}},
+                        }
+                    else:
+                        workspace.packages["culprit-protocol"] = {
+                            "dependencies": {"culprit-model": {"path": "../culprit-model"}},
+                            "features": {"default": [], "extra": ["culprit-model/hidden"]},
+                        }
+                        workspace.packages["culprit-model"] = {
+                            "features": {"hidden": ["dep:hidden_dep"]},
+                            "target": {
+                                'cfg(windows)': {
+                                    "build-dependencies": {
+                                        "hidden_dep": {"package": leak, "workspace": True, "optional": True},
+                                    },
+                                },
+                            },
+                        }
+                    with self.assertRaisesRegex(
+                        RuntimeError, rf"culprit-protocol .*forbidden manifest dependencies .*{leak}"
+                    ):
+                        BOUNDARIES.verify_final_manifest_graphs(workspace, {"culprit-protocol"}, [])
+
+            with self.subTest(graph="foundation-resolved", leak=leak):
+                def foundation_tree(command, **_):
+                    if "--invert" in command:
+                        packages = ("culprit-mssql", "culprit-core", "culprit-mssql-provider")
+                    else:
+                        pkg = command[command.index("--package") + 1]
+                        packages = (pkg, leak) if pkg == "culprit-protocol" else (pkg,)
+                    return subprocess.CompletedProcess(command, 0, stdout="\n".join(f"{name} v0.1.0" for name in packages))
+
+                with patch.object(BOUNDARIES.subprocess, "run", side_effect=foundation_tree), redirect_stdout(StringIO()):
+                    with self.assertRaisesRegex(
+                        RuntimeError, rf"culprit-protocol .*forbidden build dependencies: {leak}"
+                    ):
+                        BOUNDARIES.verify_foundation_dependencies()
+
+            forbidden_set = BOUNDARIES.final_forbidden_dependencies("culprit-protocol", [])
+            for features, target in BOUNDARIES.FINAL_SELECTIONS:
+                with self.subTest(graph="final-resolved", leak=leak, features=features, target=target):
+                    with patch.object(BOUNDARIES, "dependencies", return_value={leak}):
+                        with self.assertRaisesRegex(
+                            RuntimeError, rf"culprit-protocol \[.*\] includes forbidden build dependencies: {leak}"
+                        ):
+                            BOUNDARIES.verify("culprit-protocol", features, forbidden_set, target=target)
 
     def test_only_streaming_drivers_and_the_wire_host_can_own_row_delivery(self):
         stream = "culprit-driver-stream"
