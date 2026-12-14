@@ -24,12 +24,8 @@ pub(crate) fn explain(
             source: source.as_ref(),
             definitions: None,
         };
-        crate::analysis::compilation::explain(evidence).and_then(|mut report| {
-            if let Some(baseline) = &snapshot.compilations_before {
-                report.comparison = Some(crate::analysis::compilation::compare(evidence, baseline)?);
-            }
-            Ok(report)
-        })
+        crate::analysis::compilation::qualify(evidence)
+            .and_then(|current| current.explain(snapshot.compilations_before.as_ref()))
     } else {
         Err(culprit_model::error::Error::invalid(culprit_model::t!("view.compilation.invalid")))
     };

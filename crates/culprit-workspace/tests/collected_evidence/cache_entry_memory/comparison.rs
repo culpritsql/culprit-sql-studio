@@ -100,6 +100,25 @@ async fn missing_or_unpublished_baseline_body_and_foreign_native_process_never_l
 }
 
 #[tokio::test]
+async fn publishing_one_cache_capture_to_two_destinations_cannot_create_a_second_baseline() {
+    use crate::capture_fixtures::ReadOnlyFixture;
+    let [_, (source, rows)] = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_comparison_evidence();
+    let sequence = 100_241;
+    let store = Fixture::with_sequence(source.clone(), rows.clone(), sequence).await;
+    let current = store.read_families(FAMILY).await;
+    let mirror = ReadOnlyFixture::capture_selected(source, rows, sequence, "2020-01-01T12:00:00Z", FAMILY).await;
+    assert_ne!(current.range_id(), mirror.range_id());
+    assert_eq!(current.capture(), mirror.capture());
+    assert_eq!(current.source(), mirror.source());
+    assert!(collected_resources::cache_entry_memory(&current, None).is_ok());
+    assert!(collected_resources::cache_entry_memory(&mirror, None).is_ok());
+    assert_eq!(
+        collected_resources::cache_entry_memory(&current, Some(&mirror)).err().and_then(|error| error.detail),
+        Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract))
+    );
+}
+
+#[tokio::test]
 async fn a_baseline_is_explicit_distinct_and_of_the_original_cache_entry_dataset() {
     let [_, (source, rows)] = crate::capture_fixtures::cache_entry_memory::cache_entry_memory_comparison_evidence();
     let fixture = Fixture::new(source, rows).await;

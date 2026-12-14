@@ -1,9 +1,10 @@
 //! Bind Query Store compilation observations and definitions to the owner's pure interpreter.
 use culprit_model::Result;
 use culprit_model::coverage::SourceOutcome;
-use culprit_mssql::query_store::compilation::report::{self as owner, BoundCompilationCase, CompilationReport};
-use culprit_mssql::query_store::definitions::binding::DefinitionIndex;
-use culprit_mssql_portable::reports::compilation::QueryStoreDefinitionRead;
+use culprit_mssql::query_store::compilation::report::{
+    CompilationReport,
+    evidence::{BoundCompilation, QualifiedCompilation},
+};
 
 mod comparison;
 #[cfg(test)]
@@ -31,26 +32,11 @@ pub struct CompilationEvidence<'a> {
 }
 
 pub fn explain(input: CompilationEvidence<'_>) -> Result<CompilationReport> {
-    qualify(input).map(QualifiedCompilation::explain)
-}
-
-/// A checked compiler snapshot with the selected definition receipts bound to its exact statements.
-pub struct QualifiedCompilation<'a> {
-    source: Option<&'a SourceOutcome>,
-    definitions: Option<QueryStoreDefinitionRead>,
-    cases: Vec<BoundCompilationCase<'a>>,
+    qualify(input)?.explain(None)
 }
 
 pub fn qualify(input: CompilationEvidence<'_>) -> Result<QualifiedCompilation<'_>> {
     check_definition_binding(input.context, input.observations, input.source, input.definitions)?.qualify(input.engine)
-}
-
-/// Definition receipts and observations are checked before selecting the source's policy.
-pub struct BoundCompilationEvidence<'a> {
-    context: Option<&'a culprit_protocol::NativeReadContext>,
-    source: Option<&'a SourceOutcome>,
-    definitions: Option<QueryStoreDefinitionRead>,
-    cases: Vec<BoundCompilationCase<'a>>,
 }
 
 pub fn check_definition_binding<'a>(
@@ -58,31 +44,9 @@ pub fn check_definition_binding<'a>(
     observations: &'a [&'a crate::Observation],
     source: Option<&'a SourceOutcome>,
     evidence: Option<QueryStoreDefinitionEvidence<'a>>,
-) -> Result<BoundCompilationEvidence<'a>> {
-    owner::validate_context(context)?;
+) -> Result<BoundCompilation<'a>> {
     let definitions = evidence.map(|evidence| evidence.for_compiler(context)).transpose()?;
-    let cases = owner::bind_cases(observations.iter().copied(), definitions.as_ref(), source)?;
-    Ok(BoundCompilationEvidence {
-        context,
-        source,
-        definitions: definitions.as_ref().map(DefinitionIndex::report),
-        cases,
-    })
-}
-
-impl<'a> BoundCompilationEvidence<'a> {
-    pub fn qualify(self, engine: culprit_model::engine_access::EngineAccess) -> Result<QualifiedCompilation<'a>> {
-        if let Some(context) = self.context {
-            engine.require_owner(context.target.engine())?;
-        }
-        Ok(QualifiedCompilation { source: self.source, definitions: self.definitions, cases: self.cases })
-    }
-}
-
-impl QualifiedCompilation<'_> {
-    pub fn explain(self) -> CompilationReport {
-        owner::explain_cases(self.cases, self.source, self.definitions)
-    }
+    BoundCompilation::bind(context, observations.iter().copied(), source, definitions.as_ref())
 }
 
 #[cfg(test)]

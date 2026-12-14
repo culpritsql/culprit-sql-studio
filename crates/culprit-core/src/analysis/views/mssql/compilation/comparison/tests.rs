@@ -102,6 +102,29 @@ fn absent_capture_context_does_not_authorize_another_engines_compilation_report_
 }
 
 #[test]
+fn one_admitted_compilation_read_produces_the_same_entries_and_exact_comparison_together() {
+    let previous = baseline(&observation("9007199254740993"));
+    let row = current("9007199254740994");
+    let source = source(SourceState::Collected);
+    let input = CompilationEvidence {
+        engine: crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+        context: Some(&after()),
+        observations: &[&row],
+        source: Some(&source),
+        definitions: None,
+    };
+    let admitted = crate::analysis::compilation::qualify(input).unwrap();
+    let mut invalid = previous.clone();
+    invalid.points[0].compilations = "invalid".into();
+    assert!(admitted.compare(&invalid).is_err());
+    let combined = admitted.explain(Some(&previous)).unwrap();
+    let mut separate = crate::analysis::compilation::explain(input).unwrap();
+    separate.comparison = Some(super::compare(input, &previous).unwrap());
+    assert_eq!(serde_json::to_value(&combined).unwrap(), serde_json::to_value(&separate).unwrap());
+    assert_eq!(combined.comparison.unwrap().entries[0].compilations, "1");
+}
+
+#[test]
 fn exact_counter_changes_above_double_precision_are_not_lifetime_count_or_memory_totals() {
     let previous = baseline(&observation("9007199254740993"));
     let row = current("9007199254740994");
