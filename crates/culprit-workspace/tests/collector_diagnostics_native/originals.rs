@@ -410,6 +410,10 @@ fn a_source_group_cannot_omit_an_original_fragment_or_borrow_changed_native_valu
         .collect::<Vec<_>>();
     let evidence = DiagnosticOriginalEvidence::new(&source, &episode.first.capture_ref(), &originals).unwrap();
     assert!(evidence.matches_episode(episode));
+    assert!(evidence.starts_episode(episode).unwrap());
+    let mut wrong_first = episode.clone();
+    wrong_first.first = originals[1].reference.clone();
+    assert!(!evidence.starts_episode(&wrong_first).unwrap());
     let mut omitted = episode.clone();
     let Some(DiagnosticReport::OriginalObservation { peers, .. }) = &mut omitted.report else { unreachable!() };
     peers.clear();
