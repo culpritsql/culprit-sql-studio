@@ -37,10 +37,6 @@ pub(super) trait CaptureEnvelope {
     fn is_recorded_execution_selection(&self, dataset: SnapshotDataset) -> bool;
     fn matches_recorded_execution_scope(&self, dataset: SnapshotDataset, scope: &DiagnosticScope) -> bool;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
-    fn request_work_entry(
-        &self,
-        context: &culprit_protocol::NativeReadContext,
-    ) -> culprit_model::error::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
 }
 
 impl CaptureEnvelope for ClickhouseFact {
@@ -109,24 +105,6 @@ impl CaptureEnvelope for ClickhouseFact {
             ClickhouseFact::Observation(point) => validation::point_fits(point, source),
             ClickhouseFact::CurrentRequestWork(_) | ClickhouseFact::ClickHouseInvestigationScope { .. } => false,
         }
-    }
-
-    fn request_work_entry(
-        &self,
-        context: &culprit_protocol::NativeReadContext,
-    ) -> culprit_model::error::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>
-    {
-        let ClickhouseFact::CurrentRequestWork(row) = self else {
-            return Err(culprit_model::locate_error!(culprit_model::Error::invalid(culprit_model::t!(
-                "view.current_request_work.invalid"
-            ))));
-        };
-        culprit_checks::views::current_request_work::entry(
-            context,
-            row.as_ref(),
-            row.key()?,
-            culprit_clickhouse_knowledge::health::word_request_work(row),
-        )
     }
 }
 

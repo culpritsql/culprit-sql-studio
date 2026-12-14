@@ -3,6 +3,11 @@
 use culprit_model::i18n::{Message, ReportText};
 use culprit_model::{Metric, format};
 
+/// Native details belong to the same point that supplied the request and its measurement clock.
+pub trait ExplainRequestWork {
+    fn explain_request_work(&self) -> RequestWorkDetails;
+}
+
 pub struct RequestWorkDetails {
     pub title: Option<String>,
     pub explanation: ReportText,

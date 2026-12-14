@@ -44,10 +44,6 @@ pub(super) trait MysqlRecords: Sized {
         row: &Observation,
     ) -> Result<Option<bool>>;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
-    fn request_work_entry(
-        &self,
-        context: &culprit_protocol::NativeReadContext,
-    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
 }
 
@@ -155,23 +151,6 @@ impl MysqlRecords for MysqlFact {
             Self::MariadbGalera(point) => galera_point_fits_source(point, source),
             _ => true,
         }
-    }
-
-    fn request_work_entry(
-        &self,
-        context: &culprit_protocol::NativeReadContext,
-    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
-        let Self::CurrentRequestWork(row) = self else {
-            return Err(culprit_model::locate_error!(culprit_model::Error::invalid(culprit_model::t!(
-                "view.current_request_work.invalid"
-            ))));
-        };
-        culprit_checks::views::current_request_work::entry(
-            context,
-            row.as_ref(),
-            row.key()?,
-            culprit_mysql_knowledge::request_work::details(&row.work),
-        )
     }
 
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {

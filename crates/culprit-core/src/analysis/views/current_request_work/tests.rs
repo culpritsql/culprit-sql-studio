@@ -133,6 +133,7 @@ fn native_event_counters_and_stage_estimates_remain_exact_without_a_percent_or_m
     let input = snapshot();
     let report = explain(&input, true).unwrap();
     let entry = &report.entries[0];
+    assert_eq!(entry.observation_key, input.observations[0].key);
     for (key, value) in [
         ("view.current_request_work.metric.timer_wait_ps", "18446744073709551615"),
         ("view.current_request_work.metric.rows_examined", "9007199254740993"),
@@ -275,13 +276,15 @@ fn schema_context_zero_examined_and_unavailable_sql_keep_their_limits() {
 
 #[test]
 fn contradictory_native_schema_event_or_header_is_rejected_before_explanation() {
-    for changed in ["database", "event", "clock", "source", "count"] {
+    for changed in ["database", "event", "clock", "source", "key", "scope", "count"] {
         let mut input = snapshot();
         match changed {
             "database" => mutate_mysql(&mut input, |obs| obs.database = "another_database".into()),
             "event" => mutate_mysql(&mut input, |obs| obs.work.statement_event_id = "5".into()),
             "clock" => mutate_mysql(&mut input, |obs| obs.observed_at = "2026-11-15T10:00:02Z".into()),
             "source" => input.coverage.source = "another-source".into(),
+            "key" => input.observations[0].key = "altered".into(),
+            "scope" => input.observations[0].scope = culprit_model::MeasurementScope::Server,
             _ => input.coverage.records = 0,
         }
         assert!(explain(&input, false).is_err(), "{changed}");
