@@ -13,7 +13,7 @@ fn report() -> Report {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    report.put_shared_fixture(culprit_core::SharedDetail::CounterRatios(Box::new(CounterRatioReport {
+    report.put_native_fixture(culprit_core::NativeDetail::CounterRatios(Box::new(CounterRatioReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("private-native-failure-transcript")),
         read_complete: false,

@@ -8,7 +8,7 @@ import { t } from "../../lib/i18n";
 import type { HealthSection } from "../../components/Health";
 
 export function configuredLogRateHealth(report: Report): HealthSection {
-  const rates = sectionBody(report, "shared", "configured_log_rates");
+  const rates = sectionBody(report, "native", "configured_log_rates");
   const read = report.snapshot.pressure?.configured_log_rates;
   const issue = observationReadIssue(SOURCE_IDS.CONFIGURED_LOG_RATES, report.snapshot.sources ?? []);
   return {

@@ -1,5 +1,4 @@
 import type { NativeDetail } from "../../gen/NativeDetail";
-import type { SharedDetail } from "../../gen/SharedDetail";
 import type { PageWaitObservation } from "./facts";
 
 // The admitted sections bind each portable record to its capture, context and evidence types.
@@ -18,7 +17,7 @@ export type QueryWaitFragmentReport = NativeBody<"query_wait_fragments">;
 export type StorageReport = NativeBody<"storage">;
 export type TableMemoryReport = NativeBody<"table_memory">[number];
 
-export type ConfiguredLogRateReport = Extract<SharedDetail, { kind: "configured_log_rates" }>["body"];
+export type ConfiguredLogRateReport = NativeBody<"configured_log_rates">;
 export type HyperscaleLogComponentReport = NativeBody<"hyperscale_log_components">;
 export type InstanceResourceReport = NativeBody<"instance_resources">;
 export type MemoryClerkReport = NativeBody<"memory_clerks">;

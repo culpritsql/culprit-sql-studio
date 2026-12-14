@@ -9,7 +9,7 @@ fn counters(state: SourceState, reason: LocalizedText) -> ReportSection {
         reason: Some(reason),
     };
     let report = culprit_mssql::resources::performance::ratios::explain(&[], Some(&source), true).unwrap();
-    SharedDetail::CounterRatios(Box::new(report)).bind(origin()).unwrap()
+    NativeDetail::CounterRatios(Box::new(report)).bind(origin()).unwrap()
 }
 
 fn origin() -> SectionProvenance {

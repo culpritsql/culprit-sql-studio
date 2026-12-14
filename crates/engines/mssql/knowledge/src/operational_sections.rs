@@ -12,6 +12,8 @@ pub trait OperationalSections {
     fn query_compilation(&mut self);
     fn compiler_admission(&mut self);
     fn performance_counters(&mut self);
+    fn counter_ratios(&mut self);
+    fn configured_log_rates(&mut self);
     fn hyperscale_log_components(&mut self);
     fn memory_clerks(&mut self);
     fn tempdb_metadata_memory(&mut self);
@@ -34,7 +36,7 @@ pub trait OperationalSections {
     fn completed_spills(&mut self);
     fn cleanup(&mut self);
 }
-pub fn steps<Host: OperationalSections>() -> [PreparationStep<fn(&mut Host)>; 29] {
+pub fn steps<Host: OperationalSections>() -> [PreparationStep<fn(&mut Host)>; 31] {
     [
         PreparationStep::new(0, Host::suspect_pages),
         PreparationStep::new(1, Host::memory_failures),
@@ -44,6 +46,8 @@ pub fn steps<Host: OperationalSections>() -> [PreparationStep<fn(&mut Host)>; 29
         PreparationStep::new(7, Host::query_compilation),
         PreparationStep::new(8, Host::compiler_admission),
         PreparationStep::new(11, Host::performance_counters),
+        PreparationStep::new(12, Host::counter_ratios),
+        PreparationStep::new(17, Host::configured_log_rates),
         PreparationStep::new(18, Host::hyperscale_log_components),
         PreparationStep::new(19, Host::memory_clerks),
         PreparationStep::new(20, Host::tempdb_metadata_memory),

@@ -37,6 +37,7 @@ pub mod replica_view;
 pub mod replication;
 pub mod replication_reports;
 pub mod replication_trends;
+pub mod report_sections;
 pub mod request_work;
 pub mod resource_discovery;
 pub mod runtime_distribution_report;

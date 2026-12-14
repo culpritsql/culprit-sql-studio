@@ -96,7 +96,7 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
         serde_json::to_value(&absent).unwrap(),
         serde_json::to_value(culprit_workspace::reports::display(&absent)).unwrap(),
     ] {
-        assert!(culprit_workspace::reports::displayed_detail(&wire, "shared", "configured_log_rates").is_none());
+        assert!(culprit_workspace::reports::displayed_detail(&wire, "native", "configured_log_rates").is_none());
     }
 
     snapshot.pressure.as_mut().unwrap().native.configured_log_rates = Some(Box::new(read));
@@ -108,16 +108,16 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
     let expected = present.sections.configured_log_rates().unwrap();
     let display = serde_json::to_value(culprit_workspace::reports::display(&present)).unwrap();
     assert_eq!(
-        *culprit_workspace::reports::displayed_detail(&display, "shared", "configured_log_rates").unwrap(),
+        *culprit_workspace::reports::displayed_detail(&display, "native", "configured_log_rates").unwrap(),
         serde_json::to_value(expected).unwrap()
     );
     assert_eq!(
-        culprit_workspace::reports::displayed_detail(&display, "shared", "configured_log_rates").unwrap()["entries"][0]
+        culprit_workspace::reports::displayed_detail(&display, "native", "configured_log_rates").unwrap()["entries"][0]
             ["bytes_per_second"],
         "9007199254740993"
     );
     assert_eq!(
-        culprit_workspace::reports::displayed_detail(&display, "shared", "configured_log_rates").unwrap()["entries"][1]
+        culprit_workspace::reports::displayed_detail(&display, "native", "configured_log_rates").unwrap()["entries"][1]
             ["bytes_per_second"],
         "0"
     );
