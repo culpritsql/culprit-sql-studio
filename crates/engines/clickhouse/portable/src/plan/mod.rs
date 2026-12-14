@@ -16,6 +16,7 @@ pub use native::{CLICKHOUSE_MAX_PLAN_NODES, ClickHouseOperatorShape, ClickHouseP
 pub type OwnerFacts = ClickHousePlanFacts;
 
 pub const CODEC_CLICK_HOUSE_JSON: CodecRegistration<OwnerFacts> = CodecRegistration {
+    requires_statement_binding: false,
     tag: "click-house-json",
     label: catalog_key!("core.engines.clickhouse.plan_format"),
     priority: 0,

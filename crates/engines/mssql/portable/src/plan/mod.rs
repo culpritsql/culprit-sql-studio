@@ -95,6 +95,7 @@ fn compare_native_inputs(
 }
 
 pub const CODEC_SHOWPLAN_XML: CodecRegistration<OwnerFacts> = CodecRegistration {
+    requires_statement_binding: true,
     tag: "showplan-xml",
     label: culprit_model::catalog_key!("engine.plans.format.showplan_xml"),
     priority: 1,

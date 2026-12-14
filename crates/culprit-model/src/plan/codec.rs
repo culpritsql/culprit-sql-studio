@@ -169,6 +169,9 @@ pub trait PlanCodec: Sync {
 }
 
 pub struct CodecRegistration<F: NativePlanFacts> {
+    /// A cached batch may contain multiple statements. A bare cache payload
+    /// cannot authorize selecting one when the codec requires native binding.
+    pub requires_statement_binding: bool,
     pub tag: &'static str,
     pub label: CatalogKey<'static>,
     pub priority: u16,

@@ -29,6 +29,7 @@ impl SqlitePlanRule {
 }
 
 pub const CODEC_SQLITE_TEXT: CodecRegistration<OwnerFacts> = CodecRegistration {
+    requires_statement_binding: false,
     tag: "sqlite-text",
     label: catalog_key!("engine.plans.format.sqlite_text"),
     priority: 7,

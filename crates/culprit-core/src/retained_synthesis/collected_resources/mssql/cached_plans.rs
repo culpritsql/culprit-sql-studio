@@ -127,7 +127,9 @@ fn explain_definition(
             if cached::payload_available(payload, kind, &mut entry) {
                 #[cfg(any(test, feature = "native-plan-codecs"))]
                 {
-                    engine.require_parser("showplan-xml")?;
+                    crate::analysis::plan_presentation::scope(engine.roster())
+                        .require_codec(&engine.id(), culprit_mssql_portable::plan::CODEC_SHOWPLAN_XML.tag)
+                        .map_err(|refusal| culprit_plans::PlanReadError::from(refusal).into_error())?;
                     let parsed = native.parse().and_then(crate::facts::mssql::bind_plan);
                     cached::parsed(&mut entry, parsed_statement(parsed)?);
                 }
@@ -159,11 +161,5 @@ fn parsed_statement(parsed: Result<Plan>) -> Result<Option<Plan>> {
 
 fn parsed_native(native: &NativeRetainedPlan, engine: RetainedAccess<'_>) -> Result<Option<Plan>> {
     let DefinitionPayload::Available { text, .. } = &native.definition.plan else { return Ok(None) };
-    let Some(format) = engine.detect(text)? else { return Ok(None) };
-    // A generic batch has no SQL Server statement-offset proof. Its heaviest statement
-    // cannot stand in for the selected definition.
-    if format.tag == "showplan-xml" {
-        return Ok(None);
-    }
-    engine.parse(text)
+    crate::analysis::plan_presentation::scope(engine.roster()).read_cache_definition(text, &engine.id())
 }

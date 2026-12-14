@@ -90,13 +90,15 @@ pub enum PlanSource<'a> {
     Detect,
     Hint(&'a EngineId),
     Retained(&'a EngineId),
+    /// A cache definition with no independent native statement selector.
+    CachedDefinition(&'a EngineId),
 }
 
 impl PlanSource<'_> {
     fn expected(&self) -> Option<&EngineId> {
         match self {
             Self::Detect => None,
-            Self::Hint(id) | Self::Retained(id) => Some(id),
+            Self::Hint(id) | Self::Retained(id) | Self::CachedDefinition(id) => Some(id),
         }
     }
 }
@@ -176,6 +178,31 @@ pub fn detect_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     Ok(Some(DetectedFormat { tag: format.tag, owner: owner.id.clone() }))
 }
 
+impl<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static> PlanScope<'_, F, E> {
+    /// An uninterpretable original is evidence of an unavailable plan. An
+    /// absent or refused owner must stop the read, never become a payload gap.
+    pub fn read_retained(
+        self,
+        text: &str,
+        owner: &EngineId,
+        observe: impl FnMut(PlanReadStep, &'static PlanPolicy),
+    ) -> Result<Option<PlanWire<F>>> {
+        retained(read_plan_in(text, PlanSource::Retained(owner), false, self, observe))
+    }
+
+    pub fn read_cache_definition(self, text: &str, owner: &EngineId) -> Result<Option<PlanWire<F>>> {
+        retained(read_plan_in(text, PlanSource::CachedDefinition(owner), false, self, |_, _| {}))
+    }
+}
+
+fn retained<P>(read: std::result::Result<P, PlanReadError>) -> Result<Option<P>> {
+    match read {
+        Ok(plan) => Ok(Some(plan)),
+        Err(PlanReadError::Invalid(_)) => Ok(None),
+        Err(refusal) => Err(refusal.into_error()),
+    }
+}
+
 pub fn read_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     text: &str,
     source: PlanSource<'_>,
@@ -209,6 +236,11 @@ pub fn read_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
         Some(Selected::Native(owner, registration)) => {
             scope.check_expected(owner.id, source.expected())?;
             scope.registration(owner.id)?;
+            // A bare batch has no authority to replace the selected statement
+            // with whichever one a general purpose importer would choose.
+            if registration.requires_statement_binding && matches!(source, PlanSource::CachedDefinition(_)) {
+                return Err(Error::invalid(t!("collection.invalid_source")).into());
+            }
             let codec = registration.codec.ok_or_else(|| EngineRefusal::ParserNotInstalled { id: owner.id.clone() })?;
             observe(PlanReadStep::Codec, owner.policy);
             let mut parsed = codec.parse(&probe, owner.policy).map_err(|error| unreadable(registration, error))?;
