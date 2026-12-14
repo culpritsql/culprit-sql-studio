@@ -1152,8 +1152,16 @@ async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold()
         .find(|row| row.finding.check == "sync-stats-refresh")
         .expect("sync-stats-refresh synthesized from database WaitCounters capture");
     assert_eq!(finding.finding.facts.cause, Some(culprit_model::finding::FindingCause::SynchronousStatisticsRefresh));
-    assert_eq!(finding.inputs, vec![capture.verified_original().unwrap().reference(0).unwrap()]);
+    let mut original = capture.verified_original().unwrap();
+    let expected = [original.reference(0).unwrap()];
+    assert_eq!(finding.inputs, expected);
     assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
+
+    original.rows.reverse();
+    let reversed = policy().analyze_originals(&[&original], RECORDED_AT, &display(), vec![]).unwrap();
+    reversed.validate().unwrap();
+    let replayed = reversed.findings.iter().find(|row| row.finding.check == "sync-stats-refresh").unwrap();
+    assert_eq!(replayed.inputs, expected);
 }
 
 fn azure_backup_input(records: u32) -> (DatabaseIdentity, CollectionDescription, MssqlBackupHistoryObservation) {

@@ -9,12 +9,7 @@ use culprit_evidence::original_projection::analysis::{
 use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation};
-use culprit_model::{
-    Environment,
-    analysis_provenance::AnalysisOrigin,
-    coverage::{SourceOutcome, SourceState},
-    locate_error,
-};
+use culprit_model::{Environment, analysis_provenance::AnalysisOrigin, coverage::SourceState, locate_error};
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
