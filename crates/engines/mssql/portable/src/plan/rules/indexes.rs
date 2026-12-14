@@ -2,6 +2,7 @@ use super::predicates::filter_columns;
 use super::*;
 use crate::plan::is_column_operand;
 use culprit_model::SqlIdent;
+use culprit_model::plan::PlanIndexHint;
 use culprit_model::plan_facts::PlanIndexSpool;
 use culprit_model::{
     i18n::{Message, MessageValue},
@@ -33,7 +34,7 @@ fn lookups(n: &PlanNode) -> f64 {
 }
 
 fn many_lookups(n: &PlanNode) -> bool {
-    n.kind == NodeKind::Lookup && n.op.contains("Lookup") && lookups(n) >= MANY_RUNS
+    n.kind == NodeKind::Lookup && lookups(n) >= MANY_RUNS
 }
 
 pub(super) fn key_lookups(cx: &Cx) -> Vec<Draft> {
@@ -121,31 +122,44 @@ pub(super) fn key_lookups(cx: &Cx) -> Vec<Draft> {
     out
 }
 
+/// Only an actionable, directly paired lookup can already be proposing a hint's covering index.
+struct LookupCoverage<'a> {
+    table: &'a culprit_model::PlanRelationName,
+    keys: Vec<String>,
+    outputs: Vec<String>,
+}
+
+impl<'a> LookupCoverage<'a> {
+    fn from_join(join: &'a PlanNode) -> Option<Self> {
+        let (access, lookup) = join.direct_index_lookup()?;
+        if !many_lookups(lookup) {
+            return None;
+        }
+        let table = lookup.names.relation.as_ref()?;
+        let keys = filter_columns(&conditions(access));
+        (!keys.is_empty()).then(|| Self { table, keys, outputs: output_columns(lookup) })
+    }
+
+    fn covers(&self, hint: &PlanIndexHint) -> bool {
+        hint.target.as_ref().is_some_and(|target| same_original_subject(self.table, target))
+            && self.keys.len() == hint.equality.len() + hint.inequality.len()
+            && self
+                .keys
+                .iter()
+                .zip(hint.equality.iter().chain(&hint.inequality))
+                .all(|(key, requested)| key.eq_ignore_ascii_case(requested.as_str()))
+            && hint
+                .include
+                .iter()
+                .all(|requested| self.outputs.iter().any(|column| column.eq_ignore_ascii_case(requested.as_str())))
+    }
+}
+
 pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
     let policy = *cx.policy;
-    // A key lookup on the same table with the same keys already proposes this index, with the columns it needs.
-    let lookups: Vec<(String, Vec<String>)> = cx
-        .nodes
-        .iter()
-        .filter(|n| n.kind == NodeKind::Lookup)
-        .filter_map(|n| {
-            let seek = cx.parent(n)?.children.first().filter(|s| s.id != n.id)?;
-            let keys = filter_columns(&conditions(seek)).into_iter().map(|k| k.to_ascii_lowercase()).collect();
-            Some((n.names.relation.as_ref()?.relation.as_str().to_ascii_lowercase(), keys))
-        })
-        .collect();
-    let mut hints: Vec<_> = cx
-        .plan
-        .index_hints
-        .iter()
-        .filter(|h| {
-            let keys: Vec<String> =
-                h.equality.iter().chain(&h.inequality).map(|c| c.as_str().to_ascii_lowercase()).collect();
-            !h.target.as_ref().is_some_and(|target| {
-                lookups.iter().any(|(t, k)| t.eq_ignore_ascii_case(target.relation.as_str()) && *k == keys)
-            })
-        })
-        .collect();
+    let lookups: Vec<_> = cx.nodes.iter().filter_map(|node| LookupCoverage::from_join(node)).collect();
+    let mut hints: Vec<_> =
+        cx.plan.index_hints.iter().filter(|hint| !lookups.iter().any(|lookup| lookup.covers(hint))).collect();
     hints.sort_by(|a, b| b.impact_pct.total_cmp(&a.impact_pct));
     hints
         .into_iter()
@@ -245,6 +259,8 @@ fn is_eager_index_spool(node: &PlanNode) -> bool {
     node.kind == NodeKind::Spool && node.facts().index_spool == Some(PlanIndexSpool::Eager)
 }
 
+const MAX_SPOOL_KEYS: usize = 4;
+
 pub(super) fn eager_spool(cx: &Cx) -> Vec<Draft> {
     let mut out = Vec::new();
     for n in cx.nodes.iter().filter(|n| is_eager_index_spool(n)) {
@@ -253,6 +269,7 @@ pub(super) fn eager_spool(cx: &Cx) -> Vec<Draft> {
         // column an index on the table could have.
         let keys: Vec<String> = filter_columns(n.seek_predicate.as_deref().unwrap_or(""))
             .into_iter()
+            .take(MAX_SPOOL_KEYS)
             .filter(|k| is_column_operand(k))
             .collect();
         let include = output_columns(n);

@@ -472,6 +472,18 @@ fn a_lookup_cannot_hide_a_distinct_or_unaddressed_index_request() {
             ),
         ),
         ("different key", lookup.replace(r#"Name="[CustomerId]""#, r#"Name="[Status]""#)),
+        (
+            "four keys are only a prefix",
+            lookup
+                .replace(
+                    r#"Name="[CustomerId]" ColumnId="2""#,
+                    r#"Name="[CustomerId]" /><Column Name="[A]" /><Column Name="[B]" /><Column Name="[C]""#,
+                )
+                .replace(
+                    r#"as [m].[CustomerId],0)=[@p1]""#,
+                    r#"as [m].[CustomerId],0)=[@p1] AND [A]=1 AND [B]=1 AND [C]=1 AND [D]=1""#,
+                ),
+        ),
     ] {
         let plan = parse(&xml).unwrap();
         let input = ContributionInput { plan: plan.portable(), policy: &crate::PLAN_POLICY, context: &context };
