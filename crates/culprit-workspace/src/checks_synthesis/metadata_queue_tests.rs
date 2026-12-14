@@ -77,6 +77,53 @@ async fn canonical_pending_gate_and_granted_holder_have_distinct_roles_sql_calle
     }
 }
 #[tokio::test]
+async fn saved_gate_and_holder_roles_must_belong_to_their_leading_activity_receipt() {
+    use culprit_protocol::NativeRecordIdentity;
+
+    let (source, records) =
+        crate::capture_fixtures::metadata_queue::metadata_queue_evidence(MetadataQueueCase::Observed);
+    let fixture = Fixture::new(source, records).await;
+    let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
+    let original = capture.verified_original().unwrap();
+    let incident = explanations::blocking_in(&original, crate::fixture_admission::fixture_roster()).unwrap();
+    let mut accepted = Vec::new();
+    assert_eq!(incident.culprits.len(), 2);
+    for participant in &incident.culprits {
+        assert!(participant.is_valid());
+        let role = participant.causal_role.as_ref().unwrap().kind;
+        let [primary, peer] = participant.evidence.as_slice() else { panic!("expected a role and a related request") };
+        let NativeRecordIdentity::Activity(related) = &peer.native_key else { panic!("expected an activity row") };
+        assert_eq!(&participant.caller.as_ref().unwrap().evidence, primary);
+
+        let mut exchanged = participant.clone();
+        match exchanged.identity.as_mut().unwrap() {
+            DerivedQueryIdentity::Activity { actor, .. } => *actor = related.clone(),
+            DerivedQueryIdentity::NativeWaitOwner(owner) => {
+                *owner = ActivityWaitOwner::Session {
+                    id: related.session.id.clone(),
+                    generation: Some(related.session.generation.clone()),
+                };
+            }
+            _ => panic!("unexpected queue participant"),
+        }
+        let mut reversed = participant.clone();
+        reversed.evidence.reverse();
+        let mut missing = participant.clone();
+        missing.evidence.pop();
+        let mut caller = participant.clone();
+        caller.caller.as_mut().unwrap().evidence = peer.clone();
+        for (defect, query) in
+            [("actor", exchanged), ("order", reversed), ("missing peer", missing), ("caller", caller)]
+        {
+            if query.is_valid() {
+                accepted.push((role, defect));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "accepted invalid queue roles {accepted:?}");
+}
+
+#[tokio::test]
 async fn labels_modes_parallel_groups_native_prefixes_and_reused_actors_cannot_manufacture_a_cascade() {
     use MetadataQueueCase::*;
     for case in [
