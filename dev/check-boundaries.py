@@ -2376,16 +2376,22 @@ CHECK_OPERATION = re.compile(
 )
 CHECK_INVOCATION = re.compile(r"\bcheck\s*!\s*")
 CHECK_REGISTRATION = re.compile(
-    rf"\s*\w+\s*:\s*({PATH.pattern})\s*,\s*kit\s*=\s*{PATH.pattern}\s*,\s*evidence\s*=\s*\S"
+    rf"\s*\w+\s*:\s*({PATH.pattern})\s*,\s*kit\s*=\s*{PATH.pattern}"
+    rf"(?:\s*,\s*observes\s*=\s*({PATH.pattern}))?\s*,?\s*"
 )
 MACRO_DELIMITERS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
 CHECK_DECLARATION = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckDecl\s*>")
+
+
+CHECK_REQUIREMENTS = re.compile(r",\s*&\s*\[\s*Requirement\s*::\s*\w+")
+ADDITIONAL_OBSERVATION = re.compile(r"\bRequirement\s*::\s*Additional\s*\(")
 
 
 class RegisteredCheckDeclaration(NamedTuple):
     identity: str
     path: Path
     id_argument: int | None
+    observation: bool
 
 
 def lazy_check_initializer(syntax, declaration):
@@ -2431,13 +2437,13 @@ def check_registrations(path, syntax, *, source=None, offset=0):
         except RuntimeError as err:
             raise RuntimeError(site) from err
         arguments = syntax[start:end]
-        declaration = CHECK_REGISTRATION.match(arguments)
+        declaration = CHECK_REGISTRATION.fullmatch(arguments)
         if not declaration:
             raise RuntimeError(site)
         owner = declaration[1]
         if owner in registered:
             raise RuntimeError(location(path, source or syntax, position, f"duplicate registered check {owner}"))
-        registered[owner] = position
+        registered[owner] = position, declaration[2] is not None
     return registered
 
 
@@ -2528,11 +2534,12 @@ def registered_declaration(module, declaration, constants, families):
     shared = TYPED_CHECK_ARGUMENT.findall(module.syntax, body, end)
     if shared:
         identity = families.get(path_parts(shared[0])) if len(shared) == 1 and not identity else None
-    if not identity:
+    if not identity or not CHECK_REQUIREMENTS.search(module.syntax, body, end):
         return None
+    additional = ADDITIONAL_OBSERVATION.search(module.syntax, body, end)
     constructor = DECLARED_ID_ARGUMENT.search(module.syntax, body, end)
     site = module.offset + constructor.start("parse") if constructor else None
-    return RegisteredCheckDeclaration(identity, module.path, site)
+    return RegisteredCheckDeclaration(identity, module.path, site, additional is not None)
 
 
 def imported_check_values(module, values):
@@ -2560,10 +2567,12 @@ def check_owners(crates, rust, declaration_sites=None):
                 if not registrations:
                     continue
                 imported = imported_check_values(module, declarations)
-                for name, position in registrations.items():
+                for name, (position, observed) in registrations.items():
                     declared = imported.get(path_parts(name))
                     if not declared:
                         raise RuntimeError(location(path, body, position, f"cannot identify the registered CheckDecl {name}"))
+                    if declared.observation != observed:
+                        raise RuntimeError(location(path, body, position, f"observation binding disagrees with {name}"))
                     if declared.identity in owners:
                         raise RuntimeError(location(path, body, position, f"duplicate registered check {declared.identity}"))
                     if declaration_sites is not None and declared.id_argument is not None:
