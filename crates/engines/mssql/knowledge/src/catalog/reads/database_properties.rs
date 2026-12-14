@@ -179,9 +179,7 @@ pub async fn collect_posture(
     properties: Option<&DatabasePropertiesRead>,
 ) -> Option<DatabasePosture> {
     let last_integrity_check_days =
-        properties.filter(|read| read.read_complete).and_then(|read| read.observation.as_deref()).and_then(|props| {
-            crate::catalog::database_properties::integrity_check_age_days(props, probe.is_azure_sql_database())
-        });
+        properties.and_then(|read| read.scan_integrity_check_days(probe.capabilities.deployment));
 
     let unencrypted_sessions = if probe.can_read_dmvs() {
         crate::session::one(client, crate::catalog::database_properties::UNENCRYPTED_SESSION_COUNT_SQL)

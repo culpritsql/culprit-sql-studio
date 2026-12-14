@@ -102,6 +102,50 @@ fn body_read_gaps_and_unavailable_or_inapplicable_sources_never_become_measured_
 }
 
 #[test]
+fn mssql_integrity_check_skips_azure_sql_db_and_replicas_and_handles_never_checked_databases() {
+    use crate::platform::Deployment;
+    let mut original = read();
+    let point = original.observation.as_mut().unwrap();
+    point.local_replica_role =
+        Some(MssqlDatabaseReplicaRole::NotInAvailabilityGroup { observed_at: point.observed_at.clone() });
+    point.last_good_checkdb_without_offset = Some("2019-12-02T12:00:00".into());
+    assert!(original.is_valid());
+    for available in
+        [Deployment::Boxed, Deployment::Linux, Deployment::Express, Deployment::Rds, Deployment::ManagedInstance]
+    {
+        let age = original.scan_integrity_check_days(available).unwrap();
+        assert!(age > 29.0 && age < 30.0);
+    }
+    for managed in
+        [Deployment::AzureSqlDatabase, Deployment::AzureHyperscale, Deployment::AzureSynapse, Deployment::Unknown]
+    {
+        assert!(original.scan_integrity_check_days(managed).is_none());
+    }
+    assert!(original.retained_integrity_check_days().is_none());
+
+    for primary in [Some(false), None, Some(true)] {
+        let mut read = original.clone();
+        let point = read.observation.as_mut().unwrap();
+        point.local_replica_role = Some(MssqlDatabaseReplicaRole::LocalAvailabilityGroup {
+            source: MssqlDatabaseReplicaRoleSource::HadrDatabaseReplicaStates,
+            observed_at: point.observed_at.clone(),
+            replica_id: "11111111-2222-3333-4444-555555555555".into(),
+            group_database_id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee".into(),
+            is_primary: primary,
+        });
+        assert!(read.is_valid());
+        assert_eq!(read.scan_integrity_check_days(Deployment::Boxed).is_some(), primary == Some(true));
+    }
+
+    let point = original.observation.as_mut().unwrap();
+    point.last_good_checkdb_without_offset = Some("1900-01-01T00:00:00".into());
+    point.catalog_created_without_offset = Some("2019-12-27T12:00:00".into());
+    assert!(original.scan_integrity_check_days(Deployment::Boxed).is_none());
+    original.observation.as_mut().unwrap().catalog_created_without_offset = Some("2018-01-01T00:00:00".into());
+    assert!(original.scan_integrity_check_days(Deployment::Boxed).unwrap() > 400.0);
+}
+
+#[test]
 fn last_recorded_checkdb_is_informational_primary_reported_metadata_with_unknown_offset() {
     for (native, expected) in [
         (Some("2019-12-28T23:10:00.003"), Some("2019-12-28T23:10:00.003".to_owned())),
