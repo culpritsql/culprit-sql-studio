@@ -820,6 +820,7 @@
   "incident.agent.step.unnamed": "Step {id} was the last recorded step in this run and failed.",
   "incident.native.ag.reason": "Data movement is suspended on local availability replica {replica}. SQL Server reported {reason}.",
   "incident.native.agent.failure": "SQL Server Agent job {job} failed in history record {run}.",
+  "model.absence.plan_recovery_unproven": "Fresh, sufficiently sampled plan runs have not established recovery against the earlier fast-plan baseline.",
   "native_logs.mssql.attention.explanation": "SQL Server recorded a client attention. This can accompany a cancellation or a client timeout; it does not distinguish them, prove an HTTP timeout, or show that a transaction rolled back.",
   "native_logs.mssql.attention.investigation": "Compare independently retained blocking, memory grants and open transactions from the same native session generation. Confirm why the client cancelled before changing timeout settings.",
   "native_logs.mssql.attention.title": "Client attention recorded",
