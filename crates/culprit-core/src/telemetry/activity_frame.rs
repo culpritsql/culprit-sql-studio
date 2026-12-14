@@ -75,12 +75,8 @@ impl<'a> ActivityFrameEvidence<'a> {
         self.native
     }
 
-    pub(super) fn native_context(&self) -> &NativeReadContext {
+    pub fn context(&self) -> &NativeReadContext {
         &self.context
-    }
-
-    pub fn context(&self) -> NativeReadContext {
-        self.context.clone()
     }
 
     pub fn is_qualified(&self) -> bool {
@@ -160,12 +156,12 @@ fn validate_reference_shape<'a>(
         let Some(reference) = row.reference else { continue };
         if !reference.is_valid()
             || reference.row_ordinal >= native.observations
-            || capture.as_ref().is_some_and(|expected| *expected != reference.capture_ref())
+            || capture.as_ref().is_some_and(|expected| !reference.belongs_to(expected))
             || !positions.insert((&reference.batch_id, reference.row_ordinal))
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        capture = Some(reference.capture_ref());
+        capture.get_or_insert_with(|| reference.capture_ref());
         references.insert(row.observation.key.clone(), reference);
     }
     if !references.is_empty() && references.len() != rows.len() {

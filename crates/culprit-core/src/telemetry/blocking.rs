@@ -15,7 +15,7 @@ impl ActivityFrameEvidence<'_> {
             && self
                 .source()
                 .activity_blocking_result()
-                .is_some_and(|result| result.settled() && result.has_visible_point(&self.context(), self.native()))
+                .is_some_and(|result| result.settled() && result.has_visible_point(self.context(), self.native()))
     }
 
     /// Completes the selected owner-context question, never a full lock population or SQL-acquisition history.

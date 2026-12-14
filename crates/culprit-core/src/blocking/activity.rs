@@ -6,7 +6,7 @@ use culprit_protocol::blocking::from_activity;
 
 pub fn analyze_activity_in(frame: &ActivityFrameEvidence<'_>, engine: ResolvedEngine) -> Result<Option<Blocking>> {
     EngineAccess::admitted(engine).require_owner(frame.source().target.engine())?;
-    from_activity(frame.index(), &frame.context(), engine.spec())
+    from_activity(frame.index(), frame.context(), engine.spec())
 }
 
 #[cfg(test)]
@@ -51,7 +51,7 @@ mod tests {
             "38282cce3ed7e723c50381653c76b7681bc946d0bce111b92d324d0b7181c0a2"
         );
         assert_eq!(scoped.chains[0].wait_type.as_deref(), Some("LCK_M_X"));
-        let other_words = from_activity(frame.index(), &frame.context(), declining.spec()).unwrap().unwrap();
+        let other_words = from_activity(frame.index(), frame.context(), declining.spec()).unwrap().unwrap();
         assert!(other_words.chains[0].wait_type.is_none());
         assert_ne!(scoped.chains[0].headline, other_words.chains[0].headline);
 

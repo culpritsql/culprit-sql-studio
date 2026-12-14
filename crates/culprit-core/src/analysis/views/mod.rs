@@ -50,7 +50,7 @@ pub(crate) fn activity_read<'frame, 'source>(
 ) -> culprit_checks::views::activity::ActivityRead<'frame, 'source, crate::telemetry::ActivityObservation> {
     culprit_checks::views::activity::ActivityRead {
         source: &frame.source().source,
-        context: frame.context(),
+        context: frame.context().clone(),
         native: frame.native(),
         read_complete: frame.read_complete(),
         qualified: frame.is_qualified(),

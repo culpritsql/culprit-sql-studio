@@ -110,7 +110,7 @@ fn validate_tasks(source: &CollectionDescription, frame: &ActivityFrameEvidence<
         || !source.observation.covers_request()
         || frame.source().captured_range()?.scope_id != original.source_scope_id
         || frame.capture_ref().is_some_and(|actual| &actual != original)
-        || !context.matches_earlier_scope(&frame.context())
+        || !context.matches_earlier_scope(frame.context())
     {
         return Err(CollectionStop::InvalidPage.error());
     }

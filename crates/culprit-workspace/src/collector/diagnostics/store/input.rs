@@ -350,7 +350,6 @@ impl CaptureStore {
             return Err(locate_error!(integrity()));
         }
         let frame = original.activity_frame()?;
-        let context = frame.context();
         if !frame.supports_page_task_population(&original.source) {
             return Err(locate_error!(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,
@@ -358,6 +357,7 @@ impl CaptureStore {
             )));
         }
         let requests = frame.page_wait_task_requests()?;
+        let context = frame.context().clone();
         Ok((original, context, requests))
     }
 
