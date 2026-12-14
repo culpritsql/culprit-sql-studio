@@ -248,7 +248,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     RecipeSubject
     CollectorCaptureOutcome CollectorConnectionDescription CollectorConnectionNativeLink
     CollectorConnectionObservation CollectorConnectionOriginalEvidence
-    DiagnosticRevision EpisodeHistory EpisodeRevision
+    DiagnosticRevision EpisodeHistory EpisodeRevision SecondaryRecoveryPoint
     ProviderReadCoverage ProviderReadDisposition ProviderReadGap ProviderSetupAccounting
     SourceObservation
     ActivityRequestFocus ActivityWaitFocus
@@ -387,7 +387,7 @@ def binding_owners():
         "postgres-knowledge": frozenset(name + ".ts" for name in """
             HypertableChunk HypertableStorage PostgresCleanupPin PostgresFact
             PostgresErrorInterval PostgresErrorReading
-            PostgresReadableSecondaryRecoveryPoint PostgresRecoveryEndpoint PostgresRecoveryProcess
+            PostgresRecoveryEndpoint PostgresRecoveryProcess
             PostgresRecoveryRelationEdge PostgresRelationLockMode PostgresRelationLockTag PostgresLockPoint PostgresLockBlocker
             PostgresSettingsAcquisition PostgresSettingsAcquisitionGap PostgresSettingsAdviceLimit
             PostgresSettingsContext PostgresSettingsFormat PostgresSettingsRead
@@ -423,7 +423,7 @@ def binding_owners():
             ClickHouseOriginalCondition WindowClickHouseCapture
         """.split()),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
-            MssqlReadableSecondaryRecoveryPoint MssqlRecoveryEndpoint MssqlRedoRequest
+            MssqlRecoveryEndpoint MssqlRedoRequest
 
             RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
             ExecutionGrantObservation ExecutionGrantQueue ExecutionGrantResourceObservation ExecutionGrantState MssqlStoredTempdbDataLimits MssqlWorkloadGroupTempdbObservation RequestGrantAssociation RequestMemorySnapshot
