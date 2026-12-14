@@ -7,7 +7,7 @@ mod safety;
 pub use safety::{DeclaredRecipe, RecipeKind, SAFETY_POLICY_VERSION, declared_recipes};
 pub mod sources;
 pub use culprit_clickhouse_knowledge::evidence::{
-    CURRENT_REQUEST_WORK, CapturedFact, ClickHouseInvestigation, CurrentRequestBinding, CurrentRequestWork,
+    CURRENT_REQUEST_WORK, CapturedFact, ClickHouseInvestigation, CurrentRequestWork,
 };
 use culprit_clickhouse_knowledge::{
     evidence::{ClickHouseAcquisition, ClickHouseQueryResources},
@@ -28,7 +28,7 @@ pub use execution::EstimatedPlan;
 use std::sync::Arc;
 pub type CaptureReader = reads::CaptureReader<client::Client>;
 pub use culprit_clickhouse_knowledge::reads::{
-    ActivityFocus, ActivityFrame, ActivitySamples, Capture, CaptureSelection, FocusedSample, OperationalCapture,
+    ActivityFocus, ActivityFrame, ActivitySamples, Capture, CaptureSelection, OperationalCapture,
 };
 
 pub fn component_version() -> ComponentVersion {

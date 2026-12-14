@@ -1,14 +1,17 @@
 //! Bracket the declared process-list read on the same native session.
 use super::*;
 use crate::{
-    evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK, CurrentRequestBinding, CurrentRequestWork},
+    evidence::{self, ActivityClocks, CURRENT_REQUEST_WORK, CurrentRequestWork},
     reads::ProcessRow,
 };
 use culprit_model::{
     NativeIdentity,
-    identity::{ActivityKey, ActivityScopeBasis},
+    identity::{ActivityKey, ActivityScopeBasis, FocusedRequestBinding, FocusedRequestMembership},
 };
-use culprit_protocol::NativeReadContext;
+use culprit_protocol::{
+    NativeReadContext,
+    request_work::{FocusedRequestOutcome, FocusedRequestRead},
+};
 
 pub struct ActivityFocus {
     pub target: CollectionTarget,
@@ -25,12 +28,6 @@ pub struct ActivitySamples {
     pub native_rows: u32,
     pub capped: bool,
     pub points: Vec<CurrentRequestWork>,
-}
-
-pub struct FocusedSample {
-    pub context: NativeReadContext,
-    pub binding: CurrentRequestBinding,
-    pub sample: Option<CapturedFact>,
 }
 
 pub struct ActivityFrame {
@@ -127,13 +124,13 @@ impl ActivityFrame {
         }
     }
 
-    pub fn focused(self, actor: &ActivityKey, statement: &NativeIdentity) -> Result<FocusedSample> {
+    pub fn focused(self, actor: &ActivityKey, statement: &NativeIdentity) -> Result<FocusedRequestRead<CapturedFact>> {
         if self.capped {
             return Err(CollectionStop::SourceChanged.error());
         }
         let (binding, sample) = match self.rows.first() {
             Some(row) => row.focused(actor, self.clocks.processes, &self.context.observed_until)?,
-            None => (CurrentRequestBinding::ParticipantMissing, None),
+            None => (FocusedRequestBinding::ParticipantMissing, None),
         };
         let sample = sample
             .map(|point| {
@@ -143,6 +140,17 @@ impl ActivityFrame {
                 CapturedFact::new(CURRENT_REQUEST_WORK.source(), ClickhouseFact::CurrentRequestWork(Box::new(point)))
             })
             .transpose()?;
-        Ok(FocusedSample { context: self.context, binding, sample })
+        let membership =
+            if sample.is_some() { FocusedRequestMembership::Observed } else { FocusedRequestMembership::NotObserved };
+        Ok(FocusedRequestRead {
+            context: self.context,
+            coverage: StateSourceCoverage::observed(
+                CURRENT_REQUEST_WORK.source().into(),
+                u32::from(sample.is_some()),
+                true,
+            ),
+            outcome: FocusedRequestOutcome { binding, membership },
+            observations: sample.into_iter().collect(),
+        })
     }
 }

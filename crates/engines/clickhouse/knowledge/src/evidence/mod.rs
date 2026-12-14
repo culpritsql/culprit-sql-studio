@@ -26,8 +26,8 @@ pub use execution_context::{
 };
 mod activity;
 pub use activity::{
-    ActivityClocks, CURRENT_REQUEST_WORK, ClickHouseProcessInterval, CurrentRequestBinding, CurrentRequestWork,
-    RequestCounters, RequestWorkDeclaration, RequestWorkScope, clickhouse_running_actor, clickhouse_running_statement,
+    ActivityClocks, CURRENT_REQUEST_WORK, ClickHouseProcessInterval, CurrentRequestWork, RequestCounters,
+    RequestWorkDeclaration, RequestWorkScope, clickhouse_running_actor, clickhouse_running_statement,
     observed_partition, verifies_partition,
 };
 mod async_failures;

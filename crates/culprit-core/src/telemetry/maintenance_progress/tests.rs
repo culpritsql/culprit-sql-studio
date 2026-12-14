@@ -405,6 +405,39 @@ fn source(snapshot: &MaintenanceProgressSnapshot) -> CollectionDescription {
 }
 
 #[test]
+fn the_maintenance_route_preserves_its_distinct_native_command_source_and_original_receipt() {
+    use culprit_postgres_knowledge::request_work::acquisition::{PostgresProgressFrame, ProgressRead};
+    use culprit_protocol::request_work::FocusedRequestRead;
+    let mut original = snapshot();
+    let focus = focus(&original);
+    original.result.focus = Some(Box::new(focus.clone()));
+    original.result.binding = FocusedRequestBinding::Matched;
+    assert!(original.is_valid());
+    let request = crate::telemetry::CollectionRequest {
+        subject: culprit_protocol::CollectionSubject::Database,
+        selection: crate::telemetry::CollectionSelection::focused_request_snapshot(
+            SnapshotDataset::MaintenanceProgress,
+            focus,
+        ),
+        budget: Default::default(),
+    };
+    let read = ProgressRead {
+        actor: None,
+        sql: None,
+        progress: PostgresProgressFrame::Maintenance(FocusedRequestRead {
+            context: original.context.clone(),
+            coverage: original.coverage.clone(),
+            outcome: original.result.outcome(),
+            observations: vec![base_pg_point()],
+        }),
+    };
+    let frame = crate::read_adapter::bind_postgres_focused_frame(read, &request).unwrap();
+    assert_ne!(frame.description.source, original.coverage.source);
+    assert_eq!(serde_json::to_vec(&frame.description).unwrap(), serde_json::to_vec(&source(&original)).unwrap());
+    assert_eq!(frame.records, vec![crate::telemetry::TelemetryRecord::Operational(original.observations[0].clone())]);
+}
+
+#[test]
 fn maintenance_progress_requires_database_scope_on_the_snapshot_export_and_reopened_row() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut input = snapshot();

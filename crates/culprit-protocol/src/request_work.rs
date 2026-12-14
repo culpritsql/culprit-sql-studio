@@ -159,16 +159,39 @@ impl<'a> RequestWorkPoint<'a> {
     }
 }
 
-/// Native request work before the host attaches the original receipt and a wire record.
+/// One native read. Attaching the original activity receipt preserves its context and coverage.
 #[derive(Clone)]
-pub struct FocusedRequestRead<Row> {
+pub struct FocusedRequestRead<Row, Outcome = FocusedRequestOutcome> {
     pub context: NativeReadContext,
     pub coverage: StateSourceCoverage,
-    pub outcome: FocusedRequestOutcome,
+    pub outcome: Outcome,
     pub observations: Vec<Row>,
 }
 
 impl<Row> FocusedRequestRead<Row> {
+    /// Bind exactly the returned rows to the observed source. A missing original remains an independent read.
+    pub fn bind<Actor, Sample>(
+        self,
+        focus: Option<Box<crate::activity::ActivityRequestFocus<Actor>>>,
+        project: fn(Row, crate::ObservedSourceId) -> Result<Sample>,
+    ) -> Result<FocusedRequestRead<Sample, FocusedRequestResult<Actor>>> {
+        if !self.outcome.accepts_readback(&self.coverage, self.observations.len(), true) {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let outcome = FocusedRequestResult {
+            focus,
+            database_writable: self.context.database_writable,
+            binding: self.outcome.binding,
+            membership: self.outcome.membership,
+        };
+        let observations = self
+            .observations
+            .into_iter()
+            .map(|row| project(row, self.coverage.source.as_str().into()))
+            .collect::<Result<_>>()?;
+        Ok(FocusedRequestRead { context: self.context, coverage: self.coverage, outcome, observations })
+    }
+
     /// Report readback gaps without editing the original membership, count or coverage.
     pub fn reported_source(&self, read_complete: bool) -> Result<culprit_model::SourceOutcome> {
         let observed = self.observations.len();

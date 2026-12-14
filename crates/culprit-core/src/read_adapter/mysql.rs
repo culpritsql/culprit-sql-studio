@@ -2,7 +2,6 @@
 
 use super::FrozenObservation;
 use crate::telemetry::NativeDataset;
-use crate::telemetry::SnapshotInput;
 use crate::{
     Observation,
     facts::{EngineFact, MysqlFact},
@@ -124,14 +123,11 @@ fn mysql_blocking_request(request: &CollectionRequest, detail: BlockingDetail) -
 }
 
 fn mysql_work_request(request: &CollectionRequest) -> Result<culprit_protocol::request_work::NativeRequestOrigin> {
-    use crate::telemetry::{CurrentRequestWorkProfile, SnapshotSelectionFocus};
-    let CollectionSelection::Snapshot {
-        dataset: SnapshotDataset::CurrentRequestWork,
-        input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
-    } = &request.selection
-    else {
-        return Err(CollectionStop::InvalidPage.error());
-    };
+    use crate::telemetry::CurrentRequestWorkProfile;
+    let focus = request
+        .selection
+        .database_request_focus(SnapshotDataset::CurrentRequestWork)
+        .ok_or_else(|| CollectionStop::InvalidPage.error())?;
     if !CurrentRequestWorkProfile::MysqlStatementEvent.accepts_focus(focus) {
         return Err(CollectionStop::InvalidPage.error());
     }
@@ -356,34 +352,18 @@ pub fn bind_mysql_current_request(
     read: MysqlCurrentRequestRead,
     focus: Option<Box<ActivityRequestFocus>>,
 ) -> Result<crate::telemetry::CurrentRequestWorkSnapshot> {
-    use crate::telemetry::{
-        CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult, bind_mysql_request_work,
-    };
+    use crate::telemetry::{CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, bind_mysql_request_work};
 
     let origin = focus.as_deref().map(ActivityRequestFocus::request_origin);
     if !valid_current_request_read(&read, origin) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    let profile = CurrentRequestWorkProfile::MysqlStatementEvent;
-    let source = profile.source();
-    let snapshot = CurrentRequestWorkSnapshot {
-        profile,
-        source: source.into(),
-        result: FocusedRequestResult {
-            focus,
-            database_writable: read.context.database_writable,
-            binding: read.outcome.binding,
-            membership: read.outcome.membership,
-        },
-        context: read.context,
-        coverage: read.coverage,
-        observations: read
-            .observations
-            .into_iter()
-            .map(|point| bind_mysql_request_work(point, source))
-            .collect::<Result<_>>()?,
-    };
-    snapshot.is_valid().then_some(snapshot).ok_or_else(|| CollectionStop::InvalidPage.error())
+    CurrentRequestWorkSnapshot::from_read(
+        CurrentRequestWorkProfile::MysqlStatementEvent,
+        read,
+        focus,
+        bind_mysql_request_work,
+    )
 }
 
 fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
@@ -532,19 +512,12 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             Ok(FrozenObservation { description, records })
         }
         FrozenCapture::CurrentRequest(read) => {
-            use crate::telemetry::SnapshotSelectionFocus;
-            let CollectionSelection::Snapshot {
-                dataset: SnapshotDataset::CurrentRequestWork,
-                input:
-                    Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(original), partition: None }),
-            } = &request.selection
-            else {
-                return Err(CollectionStop::InvalidPage.error());
-            };
-            let snapshot = bind_mysql_current_request(*read, Some(original.clone()))?;
-            let description = mysql_request_description(&snapshot);
-            let records = snapshot.observations.into_iter().map(TelemetryRecord::Operational).collect();
-            Ok(FrozenObservation { description, records })
+            let original = request
+                .selection
+                .database_request_focus(SnapshotDataset::CurrentRequestWork)
+                .ok_or_else(|| CollectionStop::InvalidPage.error())?;
+            let snapshot = bind_mysql_current_request(*read, Some(Box::new(original.clone())))?;
+            Ok(FrozenObservation::current_work(snapshot))
         }
         FrozenCapture::Deadlocks { database, history, events } => {
             let description = CollectionDescription {
@@ -587,26 +560,6 @@ fn bind_instance_rows(
         })
         .collect::<Result<_>>()?;
     Ok(FrozenObservation { description, records })
-}
-
-fn mysql_request_description(snapshot: &crate::telemetry::CurrentRequestWorkSnapshot) -> CollectionDescription {
-    CollectionDescription {
-        target: snapshot.context.target.clone(),
-        partition: snapshot.context.partition.clone(),
-        source: snapshot.source.clone(),
-        continuity: SourceContinuity::Unverified,
-        observation: SourceObservation::current_request_work(
-            snapshot.profile,
-            StateSnapshotDescription {
-                dataset: SnapshotDataset::CurrentRequestWork,
-                observed_from: snapshot.context.observed_from.clone(),
-                observed_until: snapshot.context.observed_until.clone(),
-                records: snapshot.coverage.records,
-                sources: vec![snapshot.coverage.clone()],
-            },
-            Box::new(snapshot.result.clone()),
-        ),
-    }
 }
 
 #[cfg(test)]
