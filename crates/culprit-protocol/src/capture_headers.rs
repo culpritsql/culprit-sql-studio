@@ -86,6 +86,20 @@ pub enum SnapshotCompletionHeader<Settings> {
 }
 
 impl<Q, S, Settings> SourceCompletionFields<Q, S, SnapshotCompletionHeader<Settings>> {
+    /// On successful completion the native header takes precedence over the original execution.
+    /// A changed reader cannot attest either context.
+    pub fn verified_execution<'a>(&'a self, original: &'a NativeReadContext) -> Option<&'a NativeReadContext> {
+        match self {
+            Self::Changed => None,
+            Self::Snapshot { header: Some(header), .. } => Some(match header {
+                SnapshotCompletionHeader::SourceRead { execution }
+                | SnapshotCompletionHeader::LocalResource { execution }
+                | SnapshotCompletionHeader::Acquisition { execution, .. } => execution.as_ref(),
+            }),
+            Self::Verified | Self::QueryHistory(_) | Self::Snapshot { header: None, .. } => Some(original),
+        }
+    }
+
     pub fn snapshot_acquisition(
         snapshot: S,
         execution: impl Into<Box<NativeReadContext>>,

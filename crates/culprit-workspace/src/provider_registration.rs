@@ -11,7 +11,7 @@ use culprit_model::{
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 use std::sync::Arc;
-#[cfg(feature = "collector")]
+#[cfg(all(test, feature = "collector"))]
 mod profile;
 #[cfg(feature = "collector")]
 use {
@@ -179,7 +179,7 @@ impl ProviderRegistration {
         self.validate_profile(request, profile)?;
         let source =
             provider.telemetry()?.telemetry_source(culprit_core::TelemetryRequest::Profiled { request, profile })?;
-        Ok(Box::new(profile::ProfileSource::new(source, profile.clone())))
+        Ok(profile.watch_source(source))
     }
 
     pub fn qualification_component(&self) -> Option<&ComponentVersion> {

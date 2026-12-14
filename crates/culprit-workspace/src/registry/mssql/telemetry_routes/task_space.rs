@@ -248,6 +248,11 @@ async fn question_request(writable: bool) -> CollectionRequest {
     }
 }
 
+pub(super) async fn task_space_reader(as_question: bool) -> Box<TelemetrySource> {
+    let request = if as_question { question_request(true).await } else { request() };
+    source(with_native_role(replies(3, 16), Some("READ_WRITE")), &request, Some(1)).0
+}
+
 #[tokio::test]
 async fn boxed_factory_pages_reuse_the_shared_native_owner_without_global_database_authority() {
     let req = request();

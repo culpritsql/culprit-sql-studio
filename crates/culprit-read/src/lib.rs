@@ -38,7 +38,10 @@ pub use observation::{
     ReadApproval, ReadProgress, ReaderCheckpoint, ReaderObservation, ReaderObserver, StatementObserver,
     StatementSettlement,
 };
-pub use profile::{NativeProfileApproval, NativeProfileGuard, ProfileSelection, SourceProfileAdmission};
+pub use profile::{
+    NativeProfileApproval, NativeProfileGuard, ProfileDomain, ProfileSelection, SourceProfileAdmission,
+    bind_profiled_source,
+};
 pub use session::{CursorStep, StreamingCursor};
 
 const BUFFERED_BATCHES: usize = 1;

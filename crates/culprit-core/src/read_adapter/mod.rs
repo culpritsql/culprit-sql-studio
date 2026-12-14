@@ -18,6 +18,7 @@ pub use yugabyte::{
 
 pub use culprit_read::ObservationReader;
 pub use culprit_read::PageBinding;
+pub use culprit_read::bind_profiled_source;
 use culprit_read::invalid_source;
 pub use frozen::{FrozenObservation, FrozenSource};
 pub use mysql::{
@@ -25,7 +26,6 @@ pub use mysql::{
     bind_mysql_progress, mysql_instance_discovery_budget, mysql_profile_selectors, mysql_read_catalog,
     prepare_mysql_capture, prepare_mysql_profile,
 };
-pub use profile::bind_profiled_source;
 pub use snapshot::{SnapshotRecheck, SnapshotRecord, SnapshotSource};
 
 mod postgres;
