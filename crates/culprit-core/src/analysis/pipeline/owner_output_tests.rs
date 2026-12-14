@@ -137,15 +137,27 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     assert_eq!(assessment.statements.len(), 19);
     assert!(assessment.per_day.is_none(), "a short observation cannot establish daily rates");
     analyzer.revision = None;
+    // The catalog evidence for these checks survives storage and presentation.
+    for (id, schema, table) in [
+        ("filtered-scan:public.orders(customer_id)", "public", "orders"),
+        ("hot-updates:archive.wide", "archive", "wide"),
+        ("filtered-scan:public.order_items(product_id)", "public", "order_items"),
+    ] {
+        let finding = admitted.findings.iter().find(|f| f.id == id).expect("catalog finding");
+        assert_eq!(
+            finding.facts.catalog_refs,
+            [culprit_model::finding::CatalogObjectRef::Table { schema: schema.to_owned(), table: table.to_owned() }]
+        );
+    }
     assert_eq!(
         culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "a0bb59d993ba3945120867c3baf028365d7aecca8e1f7895a9180c3f1cb1eeb8"
+        "39ee1b7c9835e2e1ead0a01ec9bd3bdf8aca13014f225916971c8f56811e58b9"
     );
     // Pin presentation independently from the storage layout of the advice parts.
     let target = culprit_model::AdvicePresentation::granted_for(owner);
     let presented = culprit_model::present_json_string(&admitted, target).unwrap();
     assert_eq!(
         culprit_model::plan::digest(presented.as_bytes()),
-        "e01f19185f1b226d0445fb1d3f82ddf37db131cdc3a5fa00c70a1b1bea788345"
+        "278cf10f2d7656c79f73134f7e3ec5fa5e4fec0a6b6125621262d2f9fbc7d0db"
     );
 }
