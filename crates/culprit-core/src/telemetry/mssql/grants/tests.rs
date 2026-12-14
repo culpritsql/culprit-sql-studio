@@ -318,6 +318,30 @@ fn available_statement_needs_complete_native_text_positive_bytes_and_nonzero_han
 }
 
 #[test]
+fn empty_statement_grants_still_require_the_native_reader_after_header_relabelling() {
+    use culprit_model::OwnerVisitor;
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+    use culprit_protocol::CollectionTarget;
+
+    let mut empty = read();
+    empty.observations.clear();
+    let snapshot = header(&mut empty);
+    snapshot.records = 0;
+    snapshot.sources = vec![StateSourceCoverage::observed(crate::source_id::GRANTS.into(), 0, false)];
+    assert!(OwnerVisitor::walk(&empty, &mut |id| id == &MSSQL).is_ok());
+
+    header(&mut empty).dataset = SnapshotDataset::Operational;
+    let CollectionTarget::Database(target) = &mut empty.description.target else { panic!() };
+    target.engine = POSTGRES;
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut empty.description.partition else {
+        panic!()
+    };
+    member.engine = POSTGRES;
+    assert!(OwnerVisitor::walk(&empty.description, &mut |id| id == &POSTGRES).is_ok());
+    assert!(OwnerVisitor::walk(&empty, &mut |id| id == &POSTGRES).is_err());
+}
+
+#[test]
 fn matching_foreign_database_and_member_do_not_own_sql_server_grants() {
     use culprit_mssql::plan_cache::grants::StatementGrantRead;
     use culprit_protocol::CollectionTarget;
