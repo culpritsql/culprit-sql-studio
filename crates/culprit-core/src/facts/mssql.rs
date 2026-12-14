@@ -13,7 +13,6 @@ use culprit_protocol::NativeReadContext;
 mod logical_capture;
 pub(super) mod sharing;
 pub use logical_capture::LogicalBinding;
-mod agent_incident;
 mod backup_history;
 pub use backup_history::{bind_backup_history, bind_backup_history_capture};
 mod blocking;

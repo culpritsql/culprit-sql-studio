@@ -8,7 +8,6 @@ use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{ComponentVersion, ResolvedEngine, error::Error, finding::SubjectKind, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription};
-use culprit_protocol::reports::incident_history_report::IncidentHistoryEvidence;
 
 use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
 use culprit_evidence::original_projection::{

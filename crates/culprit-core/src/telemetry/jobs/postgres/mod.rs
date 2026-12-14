@@ -1,7 +1,7 @@
 //! Bind Timescale scheduler points to the host's checked capture.
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::error::Result;
-use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleOriginal, TimescaleOriginalSource};
+use culprit_postgres_knowledge::timescale::jobs::evidence::TimescaleOriginal;
 
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TimescaleJobPoint, TimescaleJobsMetadata};
 
@@ -15,7 +15,7 @@ impl CollectionDescription {
         else {
             return None;
         };
-        scheduler_original(metadata, self, snapshot)
+        metadata.original(super::scheduler_original(self, snapshot)?)
     }
 }
 
@@ -61,26 +61,7 @@ pub(crate) fn timescale_metadata_matches_source(
     source: &CollectionDescription,
     snapshot: &StateSnapshotDescription,
 ) -> bool {
-    scheduler_original(metadata, source, snapshot).is_some()
-}
-
-fn scheduler_original<'a>(
-    metadata: &'a TimescaleJobsMetadata,
-    source: &'a CollectionDescription,
-    snapshot: &'a StateSnapshotDescription,
-) -> Option<TimescaleOriginal<'a>> {
-    if snapshot.dataset != SnapshotDataset::Jobs || !snapshot.is_valid() {
-        return None;
-    }
-    metadata.original(TimescaleOriginalSource {
-        source: &source.source,
-        target: &source.target,
-        partition: &source.partition,
-        observed_from: &snapshot.observed_from,
-        observed_until: &snapshot.observed_until,
-        records: snapshot.records,
-        coverage: &snapshot.sources,
-    })
+    super::scheduler_original(source, snapshot).and_then(|header| metadata.original(header)).is_some()
 }
 
 pub type TimescaleJobsSnapshot =

@@ -358,6 +358,12 @@ fn failed_steps_require_an_unbroken_history_and_the_recorded_run_window_on_one_s
     concurrent.instance_id = "13".into();
     let pairs = |step: &MssqlAgentHistory, other: &MssqlAgentHistory, summary: &MssqlAgentHistory| {
         failed_agent_run_steps([(2, summary), (0, step), (1, other)])
+            .into_iter()
+            .map(|(summary, failed)| {
+                assert!(std::ptr::eq(failed.history, step));
+                (summary, failed.position)
+            })
+            .collect::<Vec<_>>()
     };
     assert_eq!(pairs(&step, &concurrent, &summary), [(2, 0)]);
     assert!(failed_agent_run_steps([(2, &summary), (0, &step)]).is_empty());

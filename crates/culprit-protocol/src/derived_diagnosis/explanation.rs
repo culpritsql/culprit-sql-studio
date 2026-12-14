@@ -95,6 +95,16 @@ impl<Q> IncidentExplanation<Q> {
         Self { mechanism: Some(explanation), action: Some(action), verify: Some(verify), ..Self::default() }
     }
 
+    /// Keep a contextual row and its capture inseparable on the published explanation.
+    pub fn cite(&mut self, reference: crate::DiagnosticEvidenceRef, label: Message, availability: Message) {
+        self.context_evidence.push(IncidentHistoryEvidence {
+            label: label.into(),
+            capture: reference.capture_ref(),
+            reference: Some(reference),
+            availability: availability.into(),
+        });
+    }
+
     pub fn append_mechanism_message(&mut self, message: Message) {
         append_paragraph(&mut self.mechanism, Some(message));
     }
