@@ -44,6 +44,78 @@ fn snapshot() -> SessionMemorySnapshot {
 }
 
 #[test]
+fn a_declared_session_memory_server_must_match_the_observed_instance() {
+    let mut batch = snapshot();
+    let row = &mut batch.observations[0];
+    row.identity.qualifiers.insert("server_uuid".into(), "c161d78b-0000-4000-8000-000000000002".into());
+    assert!(row.is_valid());
+    assert!(!batch.is_valid());
+
+    // A provider can omit this native qualifier. It cannot contradict its original owner.
+    batch.observations[0].identity.qualifiers.remove("server_uuid");
+    assert!(batch.is_valid());
+}
+
+#[test]
+fn exporting_and_reopening_a_session_allocation_require_its_native_owner_dataset_and_both_clocks() {
+    use crate::read_adapter::bind_mysql_frozen;
+    use crate::telemetry::{
+        CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord, SnapshotDataset,
+        SourceObservation,
+    };
+    use culprit_model::{CaptureIdentity, StateSourceCoverage};
+    use culprit_mysql_knowledge::{frozen_capture::FrozenCapture, resource_discovery::InstanceRead};
+    use culprit_protocol::CollectionSubject;
+
+    let batch = snapshot();
+    let request = CollectionRequest {
+        subject: CollectionSubject::Shared { resource: batch.resource.clone() },
+        selection: CollectionSelection::plain_snapshot(InstanceRead::SessionMemory.dataset()),
+        budget: Default::default(),
+    };
+    let capture = FrozenCapture::SessionMemory {
+        snapshot: batch,
+        coverage: StateSourceCoverage::observed(SOURCE.into(), 1, true),
+    };
+    let mut frame = bind_mysql_frozen(capture, &request).unwrap();
+    let row = frame.records.pop().unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let capture = CaptureIdentity { observation_id: "allocation".into(), revision: None };
+    let bind = |source: &CollectionDescription| {
+        ExportedRecord::new_in(
+            source,
+            &capture,
+            row.clone(),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+    };
+    let sent = bind(&frame.description).unwrap();
+    sent.record.validate_retained_native_row(&frame.description).unwrap();
+    for change in ["instance", "dataset", "allocation", "context"] {
+        let mut source = frame.description.clone();
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        match change {
+            "instance" => {
+                source.target = culprit_protocol::CollectionTarget::Shared(
+                    culprit_mysql_knowledge::instance::resource(
+                        culprit_mysql_knowledge::reads::Flavor::Mysql,
+                        "c161d78b-0000-4000-8000-000000000002",
+                    )
+                    .unwrap(),
+                );
+            }
+            "dataset" => snapshot.dataset = SnapshotDataset::Operational,
+            "allocation" => snapshot.observed_from = "2026-11-13T10:00:00.550000Z".into(),
+            "context" => snapshot.observed_until = "2026-11-13T10:00:00.550000Z".into(),
+            _ => unreachable!(),
+        }
+        assert!(snapshot.is_valid());
+        assert!(bind(&source).is_err(), "export {change}");
+        assert!(sent.record.validate_retained_native_row(&source).is_err(), "reopened {change}");
+    }
+}
+
+#[test]
 fn exact_native_allocations_zero_and_unknown_survive_the_operational_wire_contract() {
     let value = observation();
     let obs = crate::Observation::engine_sample(
