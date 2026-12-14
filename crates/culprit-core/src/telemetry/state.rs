@@ -70,7 +70,7 @@ impl NativeDataset {
                 match dataset.unscoped_read(&source.target, plain) {
                     UnscopedRead::Refused => Some(false),
                     UnscopedRead::Processor(read) => Some(source.matches_processor_read(read)),
-                    UnscopedRead::ChangeCapture(_) | UnscopedRead::Standard => None,
+                    UnscopedRead::ChangeCapture(_) | UnscopedRead::RequestMeasurement | UnscopedRead::Standard => None,
                 }
             }
             Self::Mysql(dataset) => dataset.partition_verdict(),
@@ -78,23 +78,22 @@ impl NativeDataset {
         }
     }
 
-    pub(super) fn unscoped_row_verdict(
-        self,
-        row: &crate::Observation,
-        source: &CollectionDescription,
-    ) -> Result<Option<bool>> {
-        use culprit_mssql::operations::change_capture::ChangeCaptureSample;
+    pub(super) fn unscoped_row_verdict(self, row: &crate::Observation, source: &CollectionDescription) -> Option<bool> {
+        use culprit_mssql::{facts::snapshot::SnapshotSample, operations::change_capture::ChangeCaptureSample};
 
-        let Self::Mssql(dataset) = self else { return Ok(None) };
+        let Self::Mssql(dataset) = self else { return None };
         let accepted = match dataset.unscoped_read(&source.target, true) {
             UnscopedRead::Refused => false,
             UnscopedRead::Processor(read) => source.accepts_processor_row(read, row),
             UnscopedRead::ChangeCapture(family) => row
                 .change_capture_point()
                 .is_some_and(|point| point.family() == family && source.accepts_change_capture_point(point)),
-            UnscopedRead::Standard => super::unscoped_operational_row_fits(row, source)?,
+            UnscopedRead::RequestMeasurement => row.native_fact().is_some_and(|point| {
+                source.source_read_context().is_ok_and(|context| point.matches_request_measurement(dataset, &context))
+            }),
+            UnscopedRead::Standard => return None,
         };
-        Ok(Some(accepted))
+        Some(accepted)
     }
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {

@@ -1,6 +1,6 @@
 //! Capture-local task allocation/deallocation observations. Native request counters may include reservations,
 //! cached objects and earlier statements in the same batch. They are not footprint, spill time or allocator proof.
-use super::participant::RequestObservation;
+use super::participant::{RequestCapture, RequestObservation};
 use culprit_model::{
     ActivityScopeBasis, Counter, NativeIdentity, Result,
     dialect::GrammarProfile,
@@ -183,6 +183,14 @@ impl<Request: RequestObservation> TaskSpaceObservation<Request> {
     }
 
     /// The counter and its optional request checks share the same acquisition interval.
+    pub fn fits_context(&self, context: &culprit_protocol::NativeReadContext) -> bool {
+        RequestCapture::new(context).is_some_and(|capture| self.matches_capture(&capture))
+    }
+
+    fn matches_capture(&self, capture: &RequestCapture<'_>) -> bool {
+        self.within_bounds(&capture.bounds) && self.fits_database_capture(capture.database)
+    }
+
     pub fn within_bounds(&self, bounds: &ObservationBounds) -> bool {
         bounds.contains(&self.observed_at)
             && [&self.before_check, &self.after_check]

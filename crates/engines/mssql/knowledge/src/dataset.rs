@@ -15,6 +15,7 @@ pub use focus::FocusedSelection;
 pub enum UnscopedRead {
     Refused,
     Processor(ProcessorRead),
+    RequestMeasurement,
     ChangeCapture(MssqlChangeCaptureFamily),
     Standard,
 }
@@ -114,6 +115,7 @@ impl DatasetRules for MssqlDataset {
             {
                 UnscopedRead::Refused
             }
+            Self::CurrentRequestMemory | Self::TaskSpace => UnscopedRead::RequestMeasurement,
             Self::ProcessCpu => UnscopedRead::Processor(ProcessorRead::ProcessCpu),
             Self::NumaNodes => UnscopedRead::Processor(ProcessorRead::NumaNodes),
             Self::Cdc => UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::Cdc),

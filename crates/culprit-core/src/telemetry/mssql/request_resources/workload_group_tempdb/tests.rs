@@ -1,5 +1,7 @@
 use crate::telemetry::NativeDataset;
-use crate::telemetry::{CollectionDescription, ExecutionGrantObservation, SnapshotDataset, request_grant_fits_source};
+use crate::telemetry::{
+    CollectionDescription, ExecutionGrantObservation, SnapshotDataset, request_memory_acquisition_context,
+};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::SharedResourceKind;
 use culprit_model::identity::DatabaseIdentity;
@@ -218,7 +220,7 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
             snapshot.dataset = SnapshotDataset::Operational;
         }
         if invalid == "engine" {
-            assert!(!request_grant_fits_source(&grant, &source));
+            assert!(!request_memory_acquisition_context(&source).is_ok_and(|context| grant.fits_context(&context)));
         }
         let owner_id = if invalid == "engine" {
             culprit_portable_roster::engine_ids::POSTGRES

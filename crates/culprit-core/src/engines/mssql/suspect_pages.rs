@@ -3,21 +3,29 @@ use crate::{
     LocalCaptureAnalysisKind, LocalSnapshotReport,
     local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport},
     retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection},
-    telemetry::{TelemetryRecord, retained_suspect_pages_from_captured, suspect_page_context},
+    telemetry::{
+        CollectionDescription, TelemetryRecord, retained_suspect_pages, retained_suspect_pages_from_captured,
+        suspect_page_context,
+    },
 };
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::suspect_pages::READ;
+
+fn check_sample(source: &CollectionDescription, row: &crate::Observation) -> culprit_model::Result<()> {
+    retained_suspect_pages(source, &[row], true).map(drop)
+}
 
 pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
     claims: |key| READ.owns_retained_read(key),
     check_description: |source| suspect_page_context(source).map(drop),
     check_record: |source, record| {
         let TelemetryRecord::Operational(row) = record else { return Err(CollectionStop::InvalidPage.error()) };
-        row.require_declared_sample(source)
+        check_sample(source, row)
     },
     plain_records: false,
     meaning: ReadProjection::Selected {
         source: READ.selected.source,
+        check_sample,
         kind: LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::SuspectPages),
         publish: |source| {
             let description = crate::telemetry::selected_suspect_pages_description(source)?;
