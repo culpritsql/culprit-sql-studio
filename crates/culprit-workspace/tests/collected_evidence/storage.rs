@@ -129,7 +129,8 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
             )
             .unwrap(),
         )),
-    );
+    )
+    .unwrap();
     // The fixture attaches one independent original read, not a chart projection from the demo's old sources.
     snapshot.clear_spaces();
     let raw = serde_json::to_vec(&snapshot).unwrap();

@@ -257,7 +257,7 @@ fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_
     let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
     let evidence = snapshot();
-    crate::facts::mysql::set_session_memory(&mut original, Some(evidence.clone()));
+    crate::facts::mysql::set_session_memory(&mut original, Some(evidence.clone())).unwrap();
     crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();
@@ -309,7 +309,7 @@ fn sharing_projects_session_memory_labels_database_and_open_properties_without_l
     row.native_properties.insert("private-session-extension".into(), "private-session-value".into());
     row.native_properties.insert("thread_instrumentation".into(), "private-session-state".into());
     assert!(read.is_valid());
-    crate::facts::mysql::set_session_memory(&mut original, Some(read.clone()));
+    crate::facts::mysql::set_session_memory(&mut original, Some(read.clone())).unwrap();
     crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let retained = crate::facts::mysql::session_memory(&shared).unwrap();

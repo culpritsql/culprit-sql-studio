@@ -41,7 +41,8 @@ mod tests {
             crate::facts::mysql::set_cluster_health(
                 &mut snapshot,
                 Some(ClusterHealth { ready, flow_control_paused: Some(paused), ..Default::default() }),
-            );
+            )
+            .unwrap();
             let findings = test_kit_run(&ClusterHealthCheck, &snapshot);
             assert_eq!(!findings.is_empty(), expected);
             if let Some(finding) = findings.first() {

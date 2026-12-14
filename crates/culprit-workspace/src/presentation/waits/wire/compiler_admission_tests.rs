@@ -59,7 +59,8 @@ fn data() -> Report {
                 )),
             )],
         }),
-    );
+    )
+    .unwrap();
     data.put_native_fixture(culprit_core::NativeDetail::CompilerAdmission(Box::new(CompilerAdmissionReport {
         source_state: Some(SourceState::Partial),
         source_reason: Some(culprit_model::i18n::ReportText::display_only("Synthetic partial native gateway read.")),

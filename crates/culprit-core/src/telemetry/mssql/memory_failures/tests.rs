@@ -332,7 +332,7 @@ fn sharing_hides_pool_identity_and_free_form_diagnostics_without_changing_typed_
     let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    crate::facts::mssql::set_memory_failures(&mut original, Some(captured.clone()));
+    crate::facts::mssql::set_memory_failures(&mut original, Some(captured.clone())).unwrap();
     crate::redact::stamp_snapshot_for_test(&mut original);
 
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
@@ -411,7 +411,7 @@ fn native_buffers_are_omitted_from_the_counters_only_projection() {
     let mut snap: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    crate::facts::mssql::set_memory_failures(&mut snap, Some(snapshot(vec![observation()])));
+    crate::facts::mssql::set_memory_failures(&mut snap, Some(snapshot(vec![observation()]))).unwrap();
     assert!(crate::facts::mssql::memory_failures(&snap).is_some());
     assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("memory_failures").is_none());
     assert_eq!(
@@ -433,7 +433,7 @@ fn sharing_projects_private_oom_documents_and_descriptions_without_forgetting_na
     assert!(read.is_valid());
     let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
-    crate::facts::mssql::set_memory_failures(&mut original, Some(read.clone()));
+    crate::facts::mssql::set_memory_failures(&mut original, Some(read.clone())).unwrap();
     crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-oom-"));

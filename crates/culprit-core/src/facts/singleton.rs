@@ -1,7 +1,7 @@
 //! Binding and admission for unkeyed, single-read snapshot observations.
 //! Keyed samples and recorded histories are separate populations.
 
-use super::{EngineFact, NativeSlot};
+use super::{EngineFact, NativeFact, NativeSlot};
 use crate::RecordedProviderAcquisition;
 use crate::observation::PROVIDER_ACQUISITION;
 use crate::telemetry::MaintenanceProgressSnapshot;
@@ -67,7 +67,10 @@ impl SnapshotDraft {
                 continue;
             }
             let (_, source, scope) = row.body.snapshot_binding().ok_or(EngineRefusal::InvalidSource)?;
-            if selected.is_some() || !row.is_snapshot_envelope(source, scope) {
+            if selected.is_some()
+                || !row.is_snapshot_envelope(source, scope)
+                || row.body.engine_fact().is_some_and(|fact| fact.engine() != self.server.engine)
+            {
                 return Err(EngineRefusal::InvalidSource.into());
             }
             selected = Some(index);
@@ -126,12 +129,17 @@ impl SnapshotDraft {
     }
 
     fn try_replace_singleton(&mut self, select: Select, value: Option<EngineFact>) -> Result<()> {
+        if value.as_ref().is_some_and(|fact| fact.engine() != self.server.engine) {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
         self.replace_body(|body| body.engine_fact().is_some_and(select), value.map(ObservationBody::Engine))
     }
 
-    pub(super) fn replace_singleton(&mut self, select: Select, value: Option<impl Into<EngineFact>>) {
+    pub(super) fn replace_singleton<T: NativeFact>(&mut self, select: Select, value: Option<T>) -> Result<()> {
+        if value.is_none() && T::ENGINE != self.server.engine {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
         self.try_replace_singleton(select, value.map(Into::into))
-            .expect("typed snapshot setter must supply its registered variant");
     }
 
     pub fn jobs_fact(&self) -> Result<Option<&EngineFact>> {
@@ -280,11 +288,11 @@ macro_rules! snapshot_field {
 
         $(
             $(#[$set_attr])*
-            pub fn $set(snapshot: &mut Snapshot, value: Option<$input>) {
+            pub fn $set(snapshot: &mut Snapshot, value: Option<$input>) -> culprit_model::Result<()> {
                 snapshot.replace_singleton(
                     $get::SELECT,
                     value.map(Into::into).map($fact::$variant),
-                );
+                )
             }
         )?
     };

@@ -31,7 +31,8 @@ fn recorded() -> Snapshot {
             observed_until: "2026-11-15T12:00:01Z".into(),
             observations: vec![row],
         }),
-    );
+    )
+    .unwrap();
     snapshot.sources.push(SourceOutcome {
         source: culprit_model::SourceId::parse(source_id::QUERY_COMPILATION).expect("a valid source identifier"),
         state: SourceState::Collected,

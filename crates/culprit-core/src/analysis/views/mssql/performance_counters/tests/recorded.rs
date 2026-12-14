@@ -35,7 +35,7 @@ fn snapshot(recorded: RecordedOperationalRead) -> Snapshot {
         serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![outcome(SourceState::Collected)];
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample()]);
-    crate::facts::mssql::set_database_performance_counters(&mut snapshot, Some(recorded));
+    crate::facts::mssql::set_database_performance_counters(&mut snapshot, Some(recorded)).unwrap();
     snapshot
 }
 fn captured(read: CapturedOperationalRead) -> RecordedOperationalRead {

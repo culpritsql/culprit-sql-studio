@@ -22,7 +22,8 @@ fn explicit_withdrawals_preserve_each_raw_family_without_fabricated_native_conte
     crate::facts::mssql::set_change_capture(
         &mut snapshot,
         serde_json::from_value(serde_json::json!({"cdc":[original.clone()],"change_feed":[original.clone()]})).unwrap(),
-    );
+    )
+    .unwrap();
     let access = crate::analysis::test_engine_access(&snapshot);
     let reports = operational_reports::explain(&mut snapshot, access).unwrap();
     let cdc = reports.cdc().unwrap();
@@ -63,7 +64,8 @@ fn a_foreign_snapshot_does_not_publish_withdrawn_sql_server_change_history() {
     crate::facts::mssql::set_change_capture(
         &mut snapshot,
         serde_json::from_value(serde_json::json!({"cdc":[original.clone()],"change_feed":[original]})).unwrap(),
-    );
+    )
+    .unwrap();
     let access = crate::analysis::test_engine_access(&snapshot);
     let reports = operational_reports::explain(&mut snapshot, access).unwrap();
     assert!(reports.cdc().is_none());

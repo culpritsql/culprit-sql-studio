@@ -47,7 +47,7 @@ fn persisted_raw_properties_reanalyze_to_the_same_report_and_sharing_keeps_an_ex
         group_database_id: "71bd65c3-bd16-4d08-b5ae-d72e3bf2f6d4".into(),
         is_primary: Some(true),
     });
-    crate::facts::mssql::set_database_properties(&mut snapshot, Some(Box::new(read)));
+    crate::facts::mssql::set_database_properties(&mut snapshot, Some(Box::new(read))).unwrap();
     let before = snapshot_report(&snapshot, crate::analysis::test_engine_access(&snapshot)).unwrap().unwrap();
     let restored: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let after = snapshot_report(&restored, crate::analysis::test_engine_access(&restored)).unwrap().unwrap();

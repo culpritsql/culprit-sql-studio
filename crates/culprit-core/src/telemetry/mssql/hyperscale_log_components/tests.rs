@@ -157,7 +157,8 @@ fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_
         Some(Box::new(
             CapturedOperationalRead::captured(description, reference, vec![position], vec![observation], true).unwrap(),
         )),
-    );
+    )
+    .unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let text = serde_json::to_string(&shared).unwrap();
     assert!(crate::facts::mssql::hyperscale_log_components(&shared).is_none());

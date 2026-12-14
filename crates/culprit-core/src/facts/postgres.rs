@@ -283,11 +283,14 @@ pub fn timescale_jobs(snapshot: &Snapshot) -> Option<(&TimescaleJobsSnapshot, bo
 }
 
 #[cfg(test)]
-pub fn set_timescale_jobs(snapshot: &mut Snapshot, value: Option<(Box<TimescaleJobsSnapshot>, bool)>) {
+pub fn set_timescale_jobs(
+    snapshot: &mut Snapshot,
+    value: Option<(Box<TimescaleJobsSnapshot>, bool)>,
+) -> culprit_model::Result<()> {
     snapshot.replace_singleton(
         EngineFact::is_jobs_fact,
         value.map(|(snapshot, read_complete)| PostgresFact::TimescaleJobs { snapshot, read_complete }),
-    );
+    )
 }
 
 snapshot_field!(Postgres, PostgresFact::LogFailures(PostgresLogFailuresSnapshot) => log_failures,

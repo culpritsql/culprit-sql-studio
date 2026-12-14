@@ -63,7 +63,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
         .is_err()
     );
     let mut scan = empty_scan();
-    culprit_core::facts::mssql::set_memory_clerks(&mut scan, Some(Box::new(original.clone())));
+    culprit_core::facts::mssql::set_memory_clerks(&mut scan, Some(Box::new(original.clone()))).unwrap();
     let scan_report = culprit_core::analysis::memory_clerks::explain_snapshot(&scan).unwrap().unwrap();
     assert_eq!(scan_report.entries.len(), clerks.entries.len());
     let coverage = original.source_coverage(culprit_core::source_id::PERFORMANCE_COUNTERS).unwrap();

@@ -923,7 +923,8 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
             wal_bytes: Some(100.0),
             before: Some(culprit_model::measurement::CounterReading { at: taken_at, count: 50.0, reference }),
         }),
-    );
+    )
+    .unwrap();
     snapshot.indexes[0].filter = Some("tenant = 'literal-value-canary'".into());
     snapshot.indexes[0].definition =
         Some("CREATE INDEX ix ON public.orders (id) WHERE tenant = 'literal-value-canary'".into());

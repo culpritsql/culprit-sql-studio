@@ -175,7 +175,7 @@ async fn an_existing_requested_component_population_is_never_overwritten() {
         .unwrap()
         .into_operational_read()
         .unwrap();
-    culprit_core::facts::mssql::set_hyperscale_log_components(&mut batch.requested, Some(Box::new(read)));
+    culprit_core::facts::mssql::set_hyperscale_log_components(&mut batch.requested, Some(Box::new(read))).unwrap();
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
     let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace

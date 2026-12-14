@@ -298,7 +298,7 @@ fn replacing_native_failures_with_another_engines_read_preserves_the_original() 
 fn clearing_another_engines_failure_slot_cannot_erase_the_current_read() {
     let mut snapshot = mysql_snapshot_with_failures();
     let saved = snapshot.observations.clone();
-    crate::facts::mssql::set_extended_events(&mut snapshot, None);
+    assert!(crate::facts::mssql::set_extended_events(&mut snapshot, None).is_err());
     assert_eq!(snapshot.observations, saved);
 }
 

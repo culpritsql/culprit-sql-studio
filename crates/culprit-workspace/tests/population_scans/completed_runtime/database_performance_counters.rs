@@ -244,7 +244,8 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
                 Some(RecordedOperationalRead::Unavailable {
                     reason: culprit_model::message!("view.performance_counters.invalid"),
                 }),
-            );
+            )
+            .unwrap();
         }
         let (_home, workspace, state) =
             captured.workspace(batch, if conflict { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });

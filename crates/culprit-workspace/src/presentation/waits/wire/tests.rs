@@ -378,7 +378,8 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
             observed_until: "2026-11-13T10:00:01Z".into(),
             observations: vec![],
         }),
-    );
+    )
+    .unwrap();
     culprit_core::facts::mssql::set_task_space(
         &mut data.snapshot,
         Some(TaskSpaceSnapshot {
@@ -387,7 +388,8 @@ fn participant_views_bound_entries_and_retain_task_identity_without_raw_payloads
             observed_until: "2026-11-13T10:00:01Z".into(),
             observations: vec![],
         }),
-    );
+    )
+    .unwrap();
     let response = render_granted_fixture_report(&data).unwrap();
     for (name, count) in [("page_waits", PARTICIPANT_ENTRIES + 2), ("task_space", PARTICIPANT_ENTRIES + 3)] {
         assert_eq!(response[name]["entries_retained"], count);
@@ -540,7 +542,7 @@ fn compilation_report_data(entries: usize) -> Report {
         observations,
     };
     assert!(raw.is_valid());
-    culprit_core::facts::mssql::set_query_compilation(&mut data.snapshot, Some(raw));
+    culprit_core::facts::mssql::set_query_compilation(&mut data.snapshot, Some(raw)).unwrap();
     data.snapshot.workload.as_mut().unwrap().queries[0].text =
         "SELECT private_value FROM compilation_sql_body_canary".into();
     data.put_native_fixture(culprit_core::NativeDetail::QueryCompilation(Box::new(CompilationReport {
@@ -1013,7 +1015,8 @@ fn shared_node_resources_remain_bounded_and_separate_from_database_signals() {
                 })
                 .collect(),
         }),
-    );
+    )
+    .unwrap();
     let resources = culprit_core::facts::yugabyte::node_resources_mut(&mut data.snapshot).unwrap();
     let mut failed = resources.nodes[0].clone();
     failed.node = "ffffffffffffffffffffffffffffffff".into();
@@ -1061,7 +1064,8 @@ fn termination_output_bounds_records_and_keeps_native_limits_without_repeating_h
                 10_000
             ],
         }),
-    );
+    )
+    .unwrap();
     let history = culprit_core::facts::yugabyte::termination_history_mut(&mut data.snapshot).unwrap();
     let mut older = history.events[0].clone();
     older.reason = culprit_yugabyte_portable::reports::TerminationReason::Sigsegv;
@@ -1113,7 +1117,8 @@ fn activity_output_is_bounded_and_does_not_repeat_raw_history_or_invent_duration
                 })
                 .collect(),
         }),
-    );
+    )
+    .unwrap();
     let result = render_granted_fixture_report(&data).unwrap();
     assert!(result["activity"]["period"]["partial"].as_bool().unwrap());
     let category = &result["activity"]["categories"][0];
