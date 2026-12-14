@@ -272,6 +272,15 @@ fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_
     assert_eq!(shared_evidence.observations[0].current_bytes, evidence.observations[0].current_bytes);
     let mut expected = evidence.observations[0].current_context.clone().unwrap();
     let lookup = original.redaction_stamps.as_ref().unwrap().lookup();
+    let server = lookup.mask(culprit_model::SensitiveKind::NativeIdentity, INSTANCE_UUID);
+    assert_ne!(server, culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(shared_evidence.resource.native.id, server);
+    let qualifiers = &shared_evidence.observations[0].identity.qualifiers;
+    assert_eq!(qualifiers["server_uuid"], server);
+    assert_eq!(
+        qualifiers["server_started_second"],
+        lookup.mask(culprit_model::SensitiveKind::NativeQualifierValue, "1770000000")
+    );
     let database = expected.database.as_deref().unwrap();
     let masked = lookup.mask(culprit_model::SensitiveKind::DatabaseName, database);
     assert_ne!(masked, database);
@@ -286,6 +295,29 @@ fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_
         )
         .unwrap()
     );
+}
+
+#[test]
+fn sharing_cannot_make_a_foreign_session_allocation_match_its_instance() {
+    let roster = culprit_portable_roster::builtin_roster();
+    for keyed in [false, true] {
+        let mut original: crate::SnapshotDraft =
+            serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
+        let mut evidence = snapshot();
+        let foreign = "c161d78b-0000-4000-8000-000000000002";
+        evidence.observations[0].identity.qualifiers.insert("server_uuid".into(), foreign.into());
+        assert!(!evidence.is_valid());
+        crate::facts::mysql::set_session_memory(&mut original, Some(evidence)).unwrap();
+        original.redaction_stamps = None;
+        if keyed {
+            crate::redact::stamp_snapshot_for_test(&mut original);
+        }
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+        assert!(crate::facts::mysql::session_memory(&shared).is_none());
+        assert_eq!(shared.source_outcome(SOURCE).unwrap().state, culprit_model::SourceState::Unavailable);
+        let wire = serde_json::to_string(&shared).unwrap();
+        assert!(!wire.contains(foreign) && !wire.contains(INSTANCE_UUID));
+    }
 }
 
 #[test]
