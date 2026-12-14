@@ -14,7 +14,7 @@ use crate::reads::{
 use culprit_model::{DatabaseIdentity, Error, Result, SharedResourceIdentity, StateSourceCoverage};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition, SourceShutdown};
 
-pub use activity::{ActivityFocus, ActivityFrame, ActivitySamples};
+pub use activity::{ActivityFocus, ActivityFrame};
 
 pub enum CaptureSelection {
     Operational(Option<Box<ClickHouseInvestigation>>),

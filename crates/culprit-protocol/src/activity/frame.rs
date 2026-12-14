@@ -80,6 +80,24 @@ where
         Self::validate(source, rows.iter().map(ActivityFrameRow::unreferenced), read_complete, invalid_page)
     }
 
+    /// Native adapters publish every observed row, even when source visibility was partial.
+    /// The snapshot cannot supply a different role or clock from the held reader.
+    pub fn from_native(
+        source: &'a Source,
+        rows: &'a [RequestPoint<N, L>],
+        context: &NativeReadContext,
+        owner: culprit_model::EngineId,
+    ) -> Result<Self> {
+        if context.target.engine() != owner {
+            return Err(invalid_page());
+        }
+        let frame = Self::census(source, rows, true)?;
+        if frame.context() != context {
+            return Err(invalid_page());
+        }
+        Ok(frame)
+    }
+
     /// Live source mismatches carry a distinct refusal after structural checks have succeeded.
     pub fn live_census(source: &'a Source, rows: &'a [RequestPoint<N, L>], read_complete: bool) -> Result<Self> {
         Self::validate(source, rows.iter().map(ActivityFrameRow::unreferenced), read_complete, || {

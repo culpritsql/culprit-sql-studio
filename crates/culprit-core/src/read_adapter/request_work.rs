@@ -2,9 +2,8 @@
 use super::FrozenObservation;
 use crate::Observation;
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionDescription, CollectionRequest, CurrentRequestWorkProfile,
-    CurrentRequestWorkSnapshot, FocusedRequestResult, FocusedSnapshotHeader, MaintenanceProgressSnapshot,
-    SourceObservation, TelemetryRecord,
+    ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot,
+    FocusedRequestResult, FocusedSnapshotHeader, MaintenanceProgressSnapshot, SourceObservation, TelemetryRecord,
 };
 use culprit_model::{Result, SourceContinuity, StateSourceCoverage, error_detail::CollectionStop};
 use culprit_protocol::{NativeReadContext, ObservedSourceId, request_work::FocusedRequestRead};
@@ -46,13 +45,6 @@ pub(super) fn bind_maintenance_read<Row>(
 }
 
 impl FrozenObservation {
-    pub(super) fn for_request(self, request: &CollectionRequest) -> Result<Self> {
-        self.description
-            .matches_request(request)
-            .map_err(|mismatch| CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch))?;
-        Ok(self)
-    }
-
     pub(crate) fn current_work(snapshot: CurrentRequestWorkSnapshot) -> Self {
         Self::request_read(
             snapshot.source,

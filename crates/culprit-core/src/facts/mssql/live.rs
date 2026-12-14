@@ -2,21 +2,22 @@
 
 use crate::{LiveState, WaitStat, telemetry::*};
 use culprit_model::error::Result;
-use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::activity::live::{LiveReading, LiveSessionInput, project_validated};
 
 pub fn bind_live(read: LiveReading) -> Result<LiveState> {
     let frame = read.census;
     let taken_at = frame.snapshot.at.clone();
-    let description = super::bind_census_description(&frame.context, frame.snapshot);
-    if description.activity_read_context()? != frame.context {
-        return Err(CollectionStop::InvalidPage.error());
-    }
+    let description = CollectionDescription::plain_activity(&frame.context, crate::source_id::SESSIONS, frame.snapshot);
     let (observations, statements): (Vec<_>, Vec<_>) =
         frame.rows.into_iter().map(|row| (super::bind_activity_point(row.point), row.sql)).unzip();
     let activity_census = ActivityCensusRead { source: description, observations, read_complete: true };
     let projected = {
-        let census = activity_census.frame()?;
+        let census = ActivityFrameEvidence::from_native(
+            &activity_census.source,
+            &activity_census.observations,
+            &frame.context,
+            culprit_mssql::ID,
+        )?;
         project_validated(
             activity_census.observations.iter().zip(statements).map(|(row, sql)| LiveSessionInput {
                 key: &row.key,

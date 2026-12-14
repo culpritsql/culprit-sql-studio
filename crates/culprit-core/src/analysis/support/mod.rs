@@ -3,7 +3,7 @@ mod handles;
 pub(crate) mod tests;
 
 pub use handles::app_queries_in;
-pub(crate) use handles::{app_queries_with_profile, check_query_plan, table_target};
+pub(crate) use handles::{check_query_plan, table_target};
 
 #[cfg(test)]
 use crate::{Finding, FindingFacts};

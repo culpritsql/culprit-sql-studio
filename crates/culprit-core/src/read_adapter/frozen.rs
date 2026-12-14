@@ -2,7 +2,7 @@
 
 use super::invalid_source;
 use crate::telemetry::*;
-use culprit_model::error::Result;
+use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_protocol::{SourceShutdown, TelemetryStream};
 use culprit_read::PagedProgress;
 use culprit_read::{FrozenStream, NativeFrozenCapture, RecordEnvelope};
@@ -11,6 +11,15 @@ pub struct FrozenObservation {
     pub description: CollectionDescription,
     pub records: Vec<TelemetryRecord>,
 }
+impl FrozenObservation {
+    pub(super) fn for_request(self, request: &CollectionRequest) -> Result<Self> {
+        self.description
+            .matches_request(request)
+            .map_err(|mismatch| CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch))?;
+        Ok(self)
+    }
+}
+
 #[async_trait::async_trait]
 pub trait ObservationReader: Send {
     fn check_lifetime(&self) -> Result<()> {

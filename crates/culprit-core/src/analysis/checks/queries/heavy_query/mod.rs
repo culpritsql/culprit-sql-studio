@@ -18,7 +18,9 @@ use culprit_model::{
 #[cfg(test)]
 mod tests;
 
-pub(crate) use portable::{IdleKind, StatementKind};
+use portable::IdleKind;
+#[cfg(test)]
+use portable::StatementKind;
 pub fn heavy_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
         id: culprit_model::CheckId::parse("heavy-query").expect("declared check ID"),
@@ -117,8 +119,7 @@ pub(crate) fn late_filter_rewrite_in(
         indexes: snapshot.indexes.iter().map(crate::analysis::indexes::diagnosis::search_index),
         qualified,
     };
-    let plan = input.portable();
-    catalog.late_filter_rewrite(q, plan, StatementKind::for_plan(&q.text, plan))
+    catalog.statement_rewrite(q, input.portable())
 }
 
 #[cfg(test)]

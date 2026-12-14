@@ -49,6 +49,12 @@ fn the_activity_projection_cannot_replace_the_held_reader_clock_or_role() {
     let frozen = bind_postgres_activity(valid, &request()).unwrap();
     assert!(frozen.records.is_empty());
     assert_eq!(frozen.description.activity_read_context().unwrap(), expected);
+    let mut unrelated = frame();
+    unrelated.snapshot.coverage.source = "unrelated-activity".into();
+    assert!(bind_postgres_activity(unrelated, &request()).is_err());
+    let foreign = partial(engine_ids::MYSQL, "pg_stat_activity", ActivityPopulation::ClientBackends);
+    assert!(bind_postgres_activity(foreign, &request()).is_err());
+
     let mut changed = frame();
     changed.snapshot.database_writable = Some(false);
     assert!(bind_postgres_activity(changed, &request()).is_err());

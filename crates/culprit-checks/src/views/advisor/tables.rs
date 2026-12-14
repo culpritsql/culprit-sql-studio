@@ -39,6 +39,10 @@ impl<'a, T: RefineTable> ObservedTables<'a, T> {
         Self { rows, positions }
     }
 
+    pub(super) fn rows(&self) -> &'a [T] {
+        self.rows
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }

@@ -1,34 +1,22 @@
 //! Attach the admitted recipe and capture custody to the driver's native results.
 
-use culprit_model::{
-    coverage::StateSourceCoverage, error_detail::CollectionStop, identity::SharedResourceKind, time::SourceContinuity,
-};
-use culprit_protocol::{
-    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, CollectionSubject, NativeReadContext,
-    SourceShutdown,
-    activity::{ActivityCounters, RequestResourceCounters},
-};
-
+use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, time::SourceContinuity};
+use culprit_protocol::{CollectionSubject, SourceShutdown};
 use std::sync::Arc;
 
 use super::ClickHouseBinding;
 use super::recipes::telemetry_recipes;
 use culprit_clickhouse_provider::{
-    ActivityFocus, ActivitySamples, CURRENT_REQUEST_WORK, Capture, CaptureReader, CaptureSelection, CapturedFact,
-    ClickHouseInvestigation, CurrentRequestWork, OperationalCapture,
+    ActivityFocus, Capture, CaptureReader, CaptureSelection, CapturedFact, ClickHouseInvestigation, OperationalCapture,
 };
 use culprit_core::{
     Observation, TelemetryProvider,
-    facts::clickhouse::{
-        bind_focused_activity, check_operational_capture, investigation_focus, operational_observation,
-    },
+    facts::clickhouse::{bind_activity, check_operational_capture, investigation_focus, operational_observation},
     read_adapter::{FrozenObservation, FrozenSource, ObservationReader},
     telemetry::*,
 };
-use culprit_model::{Error, ErrorCode, MeasurementScope, ResolvedEngine, Result, Roster, message};
+use culprit_model::{Error, ErrorCode, ResolvedEngine, Result, Roster, message};
 use culprit_read::ReadApproval;
-
-const SOURCE: &str = CURRENT_REQUEST_WORK.source();
 
 #[async_trait::async_trait]
 impl TelemetryProvider for ClickHouseBinding {
@@ -120,10 +108,7 @@ impl ObservationReader for Reader {
                 operational(captured, investigation_focus(&request.selection), self.owner)
             }
             Capture::Activity(captured) => {
-                match request.selection.database_request_focus(SnapshotDataset::CurrentRequestWork) {
-                    Some(focus) => bind_focused_activity(captured, focus),
-                    None => Ok(activity(captured.activity())),
-                }
+                bind_activity(captured, request.selection.database_request_focus(SnapshotDataset::CurrentRequestWork))
             }
         }
     }
@@ -174,82 +159,4 @@ fn operational(
 fn bind_sample(sample: CapturedFact) -> TelemetryRecord {
     let (source, key, fact) = sample.into_parts();
     TelemetryRecord::Operational(Observation::engine_sample(source, key, fact.into()))
-}
-
-fn activity(captured: ActivitySamples) -> FrozenObservation {
-    let records: Vec<_> = captured.points.into_iter().map(activity_row).map(TelemetryRecord::from).collect();
-    let n = records.len() as u32;
-    // The reader's native visibility can omit other users. A missing row cannot prove recovery.
-    let mut coverage = StateSourceCoverage::observed(SOURCE.into(), n, false);
-    if captured.capped {
-        coverage.stopped = Some(CollectionStop::RowLimit);
-    }
-    let snapshot = ActivitySnapshotDescription {
-        epoch: captured.epoch,
-        database_writable: None,
-        observed_from: captured.context.observed_from.clone(),
-        observed_until: captured.context.observed_until.clone(),
-        at: captured.context.observed_until.clone(),
-        scope: MeasurementScope::Node,
-        population: ActivityPopulation::InitialQueriesInCurrentDatabase,
-        native_rows: captured.native_rows,
-        observations: n,
-        coverage,
-    };
-    freeze(captured.context, SourceObservation::plain_activity(snapshot), records)
-}
-
-fn freeze(
-    context: NativeReadContext,
-    observation: SourceObservation,
-    records: Vec<TelemetryRecord>,
-) -> FrozenObservation {
-    FrozenObservation {
-        description: CollectionDescription {
-            target: context.target,
-            partition: context.partition,
-            source: SOURCE.into(),
-            continuity: SourceContinuity::Unverified,
-            observation,
-        },
-        records,
-    }
-}
-
-fn activity_row(row: CurrentRequestWork) -> ActivityObservation {
-    let work = row.work;
-    ActivityObservation {
-        key: row.actor,
-        statement_identity: Some(row.statement_identity),
-        session_context: None,
-        scope: row.scope.into(),
-        state: "running".into(),
-        database: Some(row.database),
-        blocking_status: ActivityBlockingStatus::Unknown,
-        waiting_on_lock: None,
-        idle: false,
-        command: None,
-        last_request_age_ms: None,
-        open_transactions: None,
-        transaction_age_ms: None,
-        elapsed_ms: Some((work.elapsed_us.get() / 1000).to_string()),
-        session_counters: ActivityCounters::default(),
-        request_counters: Some(ActivityCounters {
-            resources: Some(Box::new(RequestResourceCounters {
-                elapsed_us: work.elapsed_us.into(),
-                read_rows: work.read_rows.into(),
-                read_bytes: work.read_bytes.into(),
-                written_rows: work.written_rows.into(),
-                written_bytes: work.written_bytes.into(),
-                memory_bytes: work.memory_bytes.map(Into::into),
-                cpu_us: work.cpu_us.map(Into::into),
-            })),
-            ..Default::default()
-        }),
-        wait: None,
-        query_hash: None,
-        client: None,
-        statement: row.statement,
-        statement_maintenance: None,
-    }
 }

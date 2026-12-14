@@ -10,6 +10,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     NativeReadContext,
+    activity::{ActivityPopulation, ActivitySnapshotDescription, RequestPoint},
     request_work::{FocusedRequestOutcome, FocusedRequestRead},
 };
 
@@ -20,14 +21,6 @@ pub struct ActivityFocus {
     pub scope: ActivityScopeBasis,
     pub statement_identity: NativeIdentity,
     pub epoch: String,
-}
-
-pub struct ActivitySamples {
-    pub context: NativeReadContext,
-    pub epoch: Option<String>,
-    pub native_rows: u32,
-    pub capped: bool,
-    pub points: Vec<CurrentRequestWork>,
 }
 
 pub struct ActivityFrame {
@@ -109,19 +102,32 @@ impl ActivityFrame {
         &self.context
     }
 
-    pub fn activity(self) -> ActivitySamples {
-        let points = self
+    pub fn activity<Session, Lock>(self) -> culprit_protocol::activity::ActivityFrame<RequestPoint<Session, Lock>> {
+        let rows: Vec<_> = self
             .rows
             .iter()
             .filter_map(|row| row.activity(self.clocks.processes, &self.context.observed_until))
+            .map(CurrentRequestWork::into_activity_row)
             .collect();
-        ActivitySamples {
-            context: self.context,
-            epoch: self.epoch,
-            native_rows: self.rows.len() as u32 + u32::from(self.capped),
-            capped: self.capped,
-            points,
+        let observations = rows.len() as u32;
+        // The native reader can omit other users. Absence cannot establish recovery.
+        let mut coverage = StateSourceCoverage::observed(CURRENT_REQUEST_WORK.source().into(), observations, false);
+        if self.capped {
+            coverage.stopped = Some(CollectionStop::RowLimit);
         }
+        let snapshot = ActivitySnapshotDescription {
+            epoch: self.epoch,
+            database_writable: self.context.database_writable,
+            observed_from: self.context.observed_from.clone(),
+            observed_until: self.context.observed_until.clone(),
+            at: self.context.observed_until.clone(),
+            scope: culprit_model::MeasurementScope::Node,
+            population: ActivityPopulation::InitialQueriesInCurrentDatabase,
+            native_rows: self.rows.len() as u32 + u32::from(self.capped),
+            observations,
+            coverage,
+        };
+        culprit_protocol::activity::ActivityFrame { context: self.context, snapshot, rows }
     }
 
     pub fn focused(self, actor: &ActivityKey, statement: &NativeIdentity) -> Result<FocusedRequestRead<CapturedFact>> {
