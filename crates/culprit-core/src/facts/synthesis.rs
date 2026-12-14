@@ -1,27 +1,10 @@
 //! Dispatch retained reads through the concrete variant authenticated in the original.
 use super::EngineFact;
-use crate::evidence::NativeProjection;
-use crate::retained_synthesis::checks_synthesis::explanations::{Explanation, MssqlRetainedExplanation};
-use crate::telemetry::DiagnosticReport;
+use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
 use culprit_checks::views::retained_failures::FailurePoint;
-use culprit_evidence::original_projection::OriginalProjection;
-use culprit_model::{Engine, Result, Roster};
+use culprit_model::Result;
 
 impl EngineFact {
-    pub(crate) fn retained_focused_explanation(
-        &self,
-        report: &DiagnosticReport,
-        original: &dyn OriginalProjection<NativeProjection>,
-        position: usize,
-        owner: Engine,
-        roster: &Roster,
-    ) -> Result<Explanation> {
-        match self {
-            Self::Mssql(fact) => fact.focused_report(report, original, position, owner, roster),
-            _ => Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())),
-        }
-    }
-
     pub(crate) fn retained_failure_point(&self) -> Option<FailurePoint<'_>> {
         if let Self::Mssql(fact) = self {
             let event = fact.failure_point()?;

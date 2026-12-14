@@ -420,6 +420,21 @@ impl DiagnosticReport {
         self.inputs().observation
     }
 
+    pub(crate) fn prerequisite(&self) -> Option<&DiagnosticEvidenceRef> {
+        self.inputs().prerequisite
+    }
+
+    pub(crate) fn matches_prerequisite(
+        &self,
+        episode: &DiagnosticEpisode,
+        primary: (&CollectionDescription, &TelemetryRecord),
+        prerequisite: (&CollectionDescription, &TelemetryRecord),
+    ) -> bool {
+        let Some(receipt) = self.prerequisite() else { return false };
+        let Some(ReportRows::Page(page)) = self.report_rows(episode, primary.0, primary.1) else { return false };
+        page.matches_related_page(prerequisite.0, prerequisite.1, receipt)
+    }
+
     /// Every contributing row participates in pinning, validation and immutable history.
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         self.inputs().references()

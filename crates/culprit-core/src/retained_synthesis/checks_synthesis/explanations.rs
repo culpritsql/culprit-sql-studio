@@ -5,7 +5,6 @@ use crate::retained_synthesis::operational_reports::SingleSource;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub mod mssql;
-pub(crate) use mssql::MssqlRetainedExplanation;
 mod postgres;
 use mssql::agent_steps;
 mod job_history;
@@ -114,11 +113,12 @@ impl<'a> IncidentExplanations<'a> {
 }
 
 fn from_report(
-    SelectedReport { report, original, position }: SelectedReport<'_, '_>,
+    selected: SelectedReport<'_, '_>,
     episode: &DiagnosticEpisode,
     jobs: &job_history::JobHistory<'_>,
     roster: &Roster,
 ) -> Result<Explanation> {
+    let SelectedReport { report, original, position } = selected;
     let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
     match report {
         DiagnosticReport::Blocking { .. } => blocking_impl(original, engine),
@@ -151,12 +151,7 @@ fn from_report(
             }
             original_observation_impl(original, position, engine)
         }
-        _ => original
-            .source()
-            .observation
-            .engine_scope()
-            .ok_or_else(|| locate_error!(invalid()))?
-            .retained_focused_explanation(report, original, position, engine.owner(), engine.roster()),
+        DiagnosticReport::Native(report) => selected.explain_native(report, engine),
     }
 }
 fn operational_point(
