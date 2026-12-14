@@ -663,8 +663,7 @@ fn finite_source_admission_is_question_specific_and_requires_exact_native_cost_s
     assert!(owner.checked_intent().is_err());
 }
 
-#[test]
-fn source_completion_retains_one_actual_result_capture_and_never_completes_the_waiter_question() {
+fn enrolled_collection() -> (Original, crate::telemetry::DiagnosticEpisode, DiagnosticInvestigationIntent) {
     let original = original();
     let enrolled = original.episode.enroll_source_read(original.focus.clone()).unwrap();
     let (recipe, component) = recipe(&original);
@@ -678,6 +677,41 @@ fn source_completion_retains_one_actual_result_capture_and_never_completes_the_w
     )
     .unwrap();
     let collecting = enrolled.transition_source_read(&original.focus, SourceReadStageState::Collecting).unwrap();
+    (original, collecting, intent)
+}
+
+#[test]
+fn the_settled_source_attempt_and_episode_must_name_the_same_result_capture() {
+    use crate::telemetry::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, DiagnosticRevision};
+    use culprit_protocol::{SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
+    let (original, collecting, intent) = enrolled_collection();
+    let result = result_capture(&original);
+    let completed =
+        collecting.complete_source_read(&intent, &description(&original, "2020-01-01T12:00:03Z"), &result).unwrap();
+    let seal = |capture: DiagnosticCaptureRef| {
+        let event = DiagnosticInvestigationEvent {
+            intent: Box::new(intent.clone()),
+            attempt: Some(DiagnosticAttemptReceipt {
+                capture: capture.capture.clone(),
+                manifest_sha256: Some(capture.manifest_sha256.clone()),
+            }),
+            source_work: SourceWorkState::Quiescent,
+            outcome: DiagnosticInvestigationOutcome::Captured { capture },
+        };
+        assert!(event.is_valid());
+        DiagnosticRevision::with_investigation(&collecting, completed.clone(), event, "2020-01-01T12:00:04Z")
+    };
+    let revision = seal(result.clone()).unwrap().unwrap();
+    assert!(revision.is_valid());
+    let mut other = result;
+    other.capture.observation_id = "different-completed-compilation-history".into();
+    other.manifest_sha256 = digest(b"another actual result");
+    assert!(seal(other).is_err());
+}
+
+#[test]
+fn source_completion_retains_one_actual_result_capture_and_never_completes_the_waiter_question() {
+    let (original, collecting, intent) = enrolled_collection();
     let result = result_capture(&original);
     let completed =
         collecting.complete_source_read(&intent, &description(&original, "2020-01-01T12:00:03Z"), &result).unwrap();
