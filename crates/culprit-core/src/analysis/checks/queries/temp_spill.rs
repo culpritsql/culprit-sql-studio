@@ -5,20 +5,15 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::temporary_work::TemporaryWorkDiagnosis;
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, t};
-
-const ID: &str = "temp-spill";
+use culprit_model::finding::CheckInfo;
+use culprit_model::t;
 
 pub fn temp_spill_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.temp_spill.info.title"),
-        category: Category::Queries,
-        engines: engines.where_supported(|_| true),
-        requires: vec![],
-        description: t!("check.temp_spill.info.description"),
-    }
+    TemporaryWorkDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.temp_spill.info.title"),
+        t!("check.temp_spill.info.description"),
+    )
 }
 
 check!(
@@ -27,12 +22,8 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::TemporaryWork)],
 );
 
-pub(crate) fn bind() -> TemporaryWorkDiagnosis {
-    TemporaryWorkDiagnosis::bind(CheckId::parse(ID).expect("declared check ID"))
-}
-
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&bind())
+    context.evaluate(&TemporaryWorkDiagnosis::bind())
 }
 
 #[cfg(test)]

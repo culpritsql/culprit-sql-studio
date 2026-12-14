@@ -159,20 +159,24 @@ pub struct HeavyDiagnosis<'a> {
 }
 
 impl<'a> HeavyDiagnosis<'a> {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse(ID).expect("declared check ID");
+        let mut decl = CheckDecl::new(id, Category::Queries);
+        decl.refine_role = Some(FindingRole::HeavyQuery);
+        decl.requires = &[Requirement::Observed(|scan| {
+            assesses_all_queries(scan, None, |query| query.total_time_ms.is_finite() && query.total_time_ms >= 0.0)
+        })];
+        decl
+    }
+
     pub fn bind(
-        id: CheckId,
         plans: CheckPlans<'a>,
         catalog: AdmittedCatalog<'a>,
         support: Box<dyn Observations + 'a>,
         wait_source: fn(WaitSource, &str) -> String,
         history: IntervalHistoryPolicy,
     ) -> Self {
-        let mut decl = CheckDecl::new(id, Category::Queries);
-        decl.refine_role = Some(FindingRole::HeavyQuery);
-        decl.requires = &[Requirement::Observed(|scan| {
-            assesses_all_queries(scan, None, |query| query.total_time_ms.is_finite() && query.total_time_ms >= 0.0)
-        })];
-        Self { decl, plans, catalog, support, wait_source, history }
+        Self { decl: Self::declaration(), plans, catalog, support, wait_source, history }
     }
 
     pub fn context<'s>(&'s self, base: &'s SnapshotBaseFields, profile: &'static Profile, complete: bool) -> Context<'s>

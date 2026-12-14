@@ -26,7 +26,8 @@ pub struct FailureDiagnosis<'a> {
 }
 
 impl<'a> FailureDiagnosis<'a> {
-    pub fn bind(id: CheckId, policies: &'a AnalysisPolicies, capture_waits: CaptureWords) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("failing-query").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().failing_query);
         declaration.dashboard_slot = Some(DashboardSignalSlot::FailingQuery);
@@ -36,7 +37,11 @@ impl<'a> FailureDiagnosis<'a> {
                 query.costs.as_ref().and_then(QueryCosts::unfinished).is_some()
             })
         })];
-        Self { declaration, policies, capture_waits }
+        declaration
+    }
+
+    pub fn bind(policies: &'a AnalysisPolicies, capture_waits: CaptureWords) -> Self {
+        Self { declaration: Self::declaration(), policies, capture_waits }
     }
 }
 

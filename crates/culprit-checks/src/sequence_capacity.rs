@@ -29,10 +29,19 @@ pub struct SequenceCapacityDiagnosis {
 }
 
 impl SequenceCapacityDiagnosis {
-    pub fn bind(id: CheckId, evidence: Contributed<CapacityEvidence>) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("sequence-capacity").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Maintenance);
         declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
-        Self { declaration, partition_family: culprit_check_kit::partition_tail::table_capacity_family(), evidence }
+        declaration
+    }
+
+    pub fn bind(evidence: Contributed<CapacityEvidence>) -> Self {
+        Self {
+            declaration: Self::declaration(),
+            partition_family: culprit_check_kit::partition_tail::table_capacity_family(),
+            evidence,
+        }
     }
 }
 

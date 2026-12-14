@@ -27,14 +27,19 @@ pub struct ReplicaLagDiagnosis {
 }
 
 impl ReplicaLagDiagnosis {
-    pub fn bind(id: CheckId, owner: Engine, advice: NativeAdvice) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("replica-lag").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Configuration);
         declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
         declaration.refine_role = Some(FindingRole::ReplicaLag);
         declaration.dashboard_slot = Some(DashboardSignalSlot::ReplicaLag);
         // Normalized rows alone cannot qualify complete native replication coverage.
         declaration.requires = &[Requirement::Observed(|_| false)];
-        Self { declaration, owner, advice }
+        declaration
+    }
+
+    pub fn bind(owner: Engine, advice: NativeAdvice) -> Self {
+        Self { declaration: Self::declaration(), owner, advice }
     }
 }
 

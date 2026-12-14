@@ -27,7 +27,8 @@ pub struct BigResultDiagnosis {
 }
 
 impl BigResultDiagnosis {
-    pub fn bind(id: CheckId, plan_widths: Contributed<BTreeMap<usize, f64>>) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("big-result").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability =
             Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
@@ -37,7 +38,11 @@ impl BigResultDiagnosis {
                 query.rows_per_execution().is_some_and(|rows| rows.is_finite() && rows >= 0.0)
             })
         })];
-        Self { declaration, plan_widths }
+        declaration
+    }
+
+    pub fn bind(plan_widths: Contributed<BTreeMap<usize, f64>>) -> Self {
+        Self { declaration: Self::declaration(), plan_widths }
     }
 }
 

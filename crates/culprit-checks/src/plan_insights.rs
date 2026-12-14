@@ -117,13 +117,18 @@ pub struct PlanInsightsDiagnosis {
 }
 
 impl PlanInsightsDiagnosis {
-    pub fn bind(id: CheckId, readings: Contributed<Vec<PlanInsightReading>>) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("plan-insights").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().btree_duplicate_or_fk);
         declaration.capabilities = &[Capability::QueryPlans];
         declaration.refine_role = Some(FindingRole::PlanInsights);
         declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
-        Self { declaration, readings }
+        declaration
+    }
+
+    pub fn bind(readings: Contributed<Vec<PlanInsightReading>>) -> Self {
+        Self { declaration: Self::declaration(), readings }
     }
 }
 

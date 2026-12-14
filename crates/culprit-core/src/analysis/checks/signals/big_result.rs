@@ -1,23 +1,18 @@
 //! Qualify client result rows and their optional plan width for the portable result-volume diagnosis.
 
-use super::{Category, CheckInfo, Finding, t};
+use super::{CheckInfo, Finding, t};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::big_result::BigResultDiagnosis;
 
-const ID: &str = "big-result";
-
 pub fn big_result_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.big_result.info.title"),
-        category: Category::Queries,
-        engines: engines.where_supported(|s| s.query_plans_or_regression),
-        requires: vec![],
-        description: t!("check.big_result.info.description"),
-    }
+    BigResultDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.big_result.info.title"),
+        t!("check.big_result.info.description"),
+    )
 }
 
 check!(BigResultCheck: big_result_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::Rows)]);
@@ -36,10 +31,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> BigR
             Some((position, view.wire().output_row_bytes()?))
         })
         .collect();
-    BigResultDiagnosis::bind(
-        culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), widths),
-    )
+    BigResultDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), widths))
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

@@ -149,15 +149,19 @@ pub struct ParameterSensitiveDiagnosis<'a> {
 }
 
 impl<'a> ParameterSensitiveDiagnosis<'a> {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("parameter-sensitive").expect("declared check ID");
+        let mut declaration = CheckDecl::new(id, Category::Queries);
+        declaration.requires = &[Requirement::Observed(has_runtime_evidence)];
+        declaration
+    }
+
     pub fn bind(
         base: &'a SnapshotBase,
-        id: CheckId,
         log_threshold_ms: Option<f64>,
         parameters: impl Fn(usize) -> Result<Option<String>> + Send + Sync + 'a,
     ) -> Self {
-        let mut declaration = CheckDecl::new(id, Category::Queries);
-        declaration.requires = &[Requirement::Observed(has_runtime_evidence)];
-        Self { base, declaration, log_threshold_ms, parameters: Box::new(parameters) }
+        Self { base, declaration: Self::declaration(), log_threshold_ms, parameters: Box::new(parameters) }
     }
 }
 

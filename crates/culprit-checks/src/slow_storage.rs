@@ -19,7 +19,8 @@ use culprit_model::{
 pub struct SlowStorageDiagnosis(CheckDecl);
 
 impl SlowStorageDiagnosis {
-    pub fn new(id: CheckId) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("slow-storage").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Configuration);
         declaration.dashboard_slot = Some(DashboardSignalSlot::SlowStorage);
         declaration.requires = &[
@@ -30,7 +31,11 @@ impl SlowStorageDiagnosis {
                     == culprit_check_kit::storage::StorageCoverage::Timed
             }),
         ];
-        Self(declaration)
+        declaration
+    }
+
+    pub fn bind() -> Self {
+        Self(Self::declaration())
     }
 }
 

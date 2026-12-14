@@ -4,20 +4,15 @@ use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::replica_lag::ReplicaLagDiagnosis;
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, t};
-
-const ID: &str = "replica-lag";
+use culprit_model::finding::CheckInfo;
+use culprit_model::t;
 
 pub fn replica_lag_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.replica_lag.info.title"),
-        category: Category::Configuration,
-        engines: engines.where_supported(|s| s.operational_signals),
-        requires: vec![],
-        description: t!("check.replica_lag.info.description"),
-    }
+    ReplicaLagDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.replica_lag.info.title"),
+        t!("check.replica_lag.info.description"),
+    )
 }
 
 check!(
@@ -27,11 +22,7 @@ check!(
 );
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> ReplicaLagDiagnosis {
-    ReplicaLagDiagnosis::bind(
-        CheckId::parse(ID).expect("declared check ID"),
-        source.engine(),
-        crate::native_spec(source.engine()).replica_lag_advice(),
-    )
+    ReplicaLagDiagnosis::bind(source.engine(), crate::native_spec(source.engine()).replica_lag_advice())
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

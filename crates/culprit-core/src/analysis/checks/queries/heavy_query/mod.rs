@@ -1,6 +1,6 @@
 //! Supply admitted statement and catalog evidence to the portable workload diagnosis.
 
-use super::{Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, t};
+use super::{CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, t};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
 use crate::{
@@ -21,15 +21,13 @@ mod tests;
 use portable::IdleKind;
 #[cfg(test)]
 use portable::StatementKind;
+
 pub fn heavy_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_model::CheckId::parse("heavy-query").expect("declared check ID"),
-        title: t!("check.heavy_query.info.title"),
-        category: Category::Queries,
-        engines: engines.where_supported(|_| true),
-        requires: vec![],
-        description: t!("check.heavy_query.info.description"),
-    }
+    HeavyDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.heavy_query.info.title"),
+        t!("check.heavy_query.info.description"),
+    )
 }
 
 check!(
@@ -49,7 +47,6 @@ pub(crate) fn bind<'a>(
     let plans = source.plans();
     culprit_check_kit::statement_handle::verify_plan_rows(catalog.base(), source.wire().queries())?;
     Ok(HeavyDiagnosis::bind(
-        culprit_model::CheckId::parse(portable::ID).expect("declared check ID"),
         plans,
         catalog,
         Box::new(Readings { snapshot: source.wire(), access: source.access(), plans, policies: source.policies() }),

@@ -19,7 +19,8 @@ pub struct TemporaryWorkDiagnosis {
 }
 
 impl TemporaryWorkDiagnosis {
-    pub fn bind(id: CheckId) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("temp-spill").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.requires = &[Requirement::Observed(|scan| {
             let fields = scan.base().fields();
@@ -31,7 +32,11 @@ impl TemporaryWorkDiagnosis {
                     })
             })
         })];
-        Self { declaration }
+        declaration
+    }
+
+    pub fn bind() -> Self {
+        Self { declaration: Self::declaration() }
     }
 }
 
