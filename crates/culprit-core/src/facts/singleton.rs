@@ -1,24 +1,11 @@
 //! Binding and admission for unkeyed, single-read snapshot observations.
 //! Keyed samples and recorded histories are separate populations.
 
-use super::{EngineFact, MssqlFact, MysqlFact, PostgresFact, SqliteFact, YugabyteFact};
+use super::EngineFact;
 use crate::telemetry::MaintenanceProgressSnapshot;
 use crate::{Observation, ObservationBody, SnapshotDraft};
 use culprit_model::{EngineRefusal, Result};
 use std::collections::HashSet;
-use std::mem::Discriminant;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum SnapshotSlot {
-    Jobs,
-    NativeFailures,
-    Maintenance,
-    Mssql(Discriminant<MssqlFact>),
-    Mysql(Discriminant<MysqlFact>),
-    Postgres(Discriminant<PostgresFact>),
-    Yugabyte(Discriminant<YugabyteFact<MaintenanceProgressSnapshot>>),
-    Sqlite(Discriminant<SqliteFact>),
-}
 
 pub(crate) fn validate_snapshot_facts(rows: &[Observation]) -> Result<()> {
     let mut occupied = HashSet::new();
@@ -128,15 +115,14 @@ impl SnapshotDraft {
 /// distinguished by the variant, never a caller-provided label.
 macro_rules! snapshot_field {
     ($owner:ident, $fact:ident::$variant:ident($ty:ty) => $get:ident
-        $(, via $select:path)?
+        $(, via $($select:ident)::+)?
         $(, edit $(#[$edit_attr:meta])* $edit:ident)?
         $(, take $take:ident)?
         $(, set $(#[$set_attr:meta])* $set:ident($input:ty))?
     ) => {
         mod $get {
-            use super::*;
             pub(super) const SELECT: $crate::facts::singleton::Select =
-                snapshot_field!(@select $owner, $fact::$variant $(, $select)?);
+                snapshot_field!(@select $owner, $fact::$variant $(, $($select)::+)?);
         }
 
         pub fn $get(snapshot: &Snapshot) -> Option<&$ty> {
@@ -176,10 +162,10 @@ macro_rules! snapshot_field {
         )?
     };
     (@select $owner:ident, $fact:ident::$variant:ident) => {
-        |fact| matches!(fact, EngineFact::$owner($fact::$variant(_)))
+        |fact| matches!(fact, super::EngineFact::$owner(super::$fact::$variant(_)))
     };
-    (@select $owner:ident, $fact:ident::$variant:ident, $select:path) => {
-        $select
+    (@select $owner:ident, $fact:ident::$variant:ident, $($select:ident)::+) => {
+        super::$($select)::+
     };
 }
 

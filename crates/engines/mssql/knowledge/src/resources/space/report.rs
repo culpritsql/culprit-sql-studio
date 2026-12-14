@@ -65,24 +65,7 @@ pub fn render(
     } else {
         SourceState::Collected
     };
-    let sources = native_sources
-        .iter()
-        .map(|source| {
-            let rows = observations.iter().filter(|row| row.source == source.source).count() as u32;
-            let missing = matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial)
-                && (!read_complete || rows != source.records);
-            Ok(SourceOutcome {
-                source: source.source_id()?,
-                state: if missing { SourceState::Partial } else { source.state },
-                reason: (if missing {
-                    Some(culprit_model::message!("view.storage.limit.read"))
-                } else {
-                    source.failure_message(|_| culprit_model::message!("view.storage.summary.unavailable"))
-                })
-                .map(LocalizedText::new),
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let sources = source_outcomes(native_sources, observations.iter().map(|row| row.source), read_complete)?;
     Ok(StorageReport {
         target,
         context,
@@ -104,6 +87,35 @@ pub fn render(
         limitations,
         entries,
     })
+}
+
+/// Keep coverage for the whole native population, independently of the presentation cap.
+pub(super) fn source_outcomes<'a>(
+    native: &[StateSourceCoverage],
+    observations: impl IntoIterator<Item = &'a str>,
+    read_complete: bool,
+) -> Result<Vec<SourceOutcome>> {
+    let mut population = culprit_protocol::captured_snapshot::population::SourcePopulation::new(native)?;
+    for source in observations {
+        population.claim(source)?;
+    }
+    population
+        .into_source_counts()
+        .into_iter()
+        .map(|(source, rows)| {
+            let missing = source.state.has_read_gap(read_complete && rows == source.records as usize);
+            Ok(SourceOutcome {
+                source: source.source_id()?,
+                state: if missing { SourceState::Partial } else { source.state },
+                reason: (if missing {
+                    Some(culprit_model::message!("view.storage.limit.read"))
+                } else {
+                    source.failure_message(|_| culprit_model::message!("view.storage.summary.unavailable"))
+                })
+                .map(LocalizedText::new),
+            })
+        })
+        .collect()
 }
 
 fn render_entry(row: &StorageObservationRow<'_>) -> StorageEntry {
