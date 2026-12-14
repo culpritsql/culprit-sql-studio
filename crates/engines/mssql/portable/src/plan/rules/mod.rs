@@ -20,9 +20,9 @@ mod statistics;
 
 pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence};
 pub use indexes::original_indexed_view_input;
-pub use parameters::{
-    LookupReadComparison, RetainedParameterMechanism, lookup_read_comparison, retained_parameter_mechanism,
-};
+#[cfg(not(target_arch = "wasm32"))]
+pub use parameters::retained::{RetainedParameterMechanism, retained_parameter_mechanism};
+pub use parameters::{LookupReadComparison, lookup_read_comparison};
 pub use predicates::{MismatchAdvice, current_conversions, mismatch_fix};
 pub use statistics::{StaleIndexStatistics, stale_index_statistics, stale_index_statistics_detail};
 

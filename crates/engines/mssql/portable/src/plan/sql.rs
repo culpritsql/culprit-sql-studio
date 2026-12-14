@@ -6,6 +6,7 @@ pub(super) fn parameter_name(name: &str) -> bool {
     parameter_name_is_valid(name) && name.starts_with('@') && !name.starts_with("@@") && name.len() > 1
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Showplan prints a parameter as @name or [@name]. A qualified name is
 /// a column and the spelling inside a literal or comment supplies no input.
 pub(super) fn includes_parameter(tokens: &[Token<'_>], name: &str) -> bool {

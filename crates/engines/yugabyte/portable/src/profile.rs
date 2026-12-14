@@ -16,10 +16,10 @@ use culprit_model::{
         DoubleQuote::Identifier,
         IdentifierQuote, PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode,
     },
-    key, profile, t,
+    key, t,
 };
 #[cfg(feature = "native-profile")]
-use culprit_model::{CreateIndexGrammar, MaintenanceGrammar, WaitPolicyPeriod};
+use culprit_model::{CreateIndexGrammar, MaintenanceGrammar, WaitPolicyPeriod, profile};
 use culprit_model::{i18n::Message, message};
 use culprit_postgres_family_portable as family;
 

@@ -61,10 +61,11 @@ pub const SYNTHETIC_COLUMN_PREFIXES: &[&str] = &["Expr"];
 
 pub use rules::{
     ADVICE_DOWNGRADE_RULES, ConversionEffect, ConversionEvidence, LookupReadComparison, MismatchAdvice, MssqlPlanRule,
-    RetainedParameterMechanism, StaleIndexStatistics, conversion_evidence, current_conversions, lookup_read_comparison,
-    mismatch_fix, original_indexed_view_input, retained_parameter_mechanism, stale_index_statistics,
-    stale_index_statistics_detail,
+    StaleIndexStatistics, conversion_evidence, current_conversions, lookup_read_comparison, mismatch_fix,
+    original_indexed_view_input, stale_index_statistics, stale_index_statistics_detail,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use rules::{RetainedParameterMechanism, retained_parameter_mechanism};
 pub use type_schema::*;
 #[cfg(feature = "plan-codecs")]
 pub use xml_failure::XmlFailure;
