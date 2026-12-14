@@ -1,10 +1,11 @@
 use super::{
     ActivitySnapshotDescription, CaptureIdentity, CollectionDescription, CollectionRequest, CollectionSelection,
-    CollectionSubject, FocusedSnapshotHeader, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-    SourcePartition, SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription,
+    FocusedSnapshotHeader, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourcePartition,
+    SourceReadExecutionScope, SourceReadQuestion,
 };
 use crate::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, PagedSnapshotDescription,
+    StateSnapshotDescription,
 };
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
@@ -14,7 +15,9 @@ use culprit_protocol::connection_control::CollectorConnectionDescription;
 use culprit_protocol::{
     ActivityPopulation, EventHistoryDescription, QueryHistoryDescription, QueryHistoryPopulationBinding,
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, DiagnosticCaptureRef, SampleHistoryDescription};
+use culprit_protocol::{
+    CollectionStop, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, SampleHistoryDescription,
+};
 use std::collections::BTreeSet;
 
 const FROM: &str = "2020-01-01T00:00:00Z";
@@ -384,14 +387,19 @@ fn activity_source_read_defenses_refuse_bad_scope_coverage_and_execution_questio
 #[test]
 fn focused_blocking_defenses_check_coverage_source_and_subject_in_order() {
     let (source, result, _) = crate::telemetry::blocking::tests::fixture(true);
-    let snapshot = source.observation.activity().unwrap();
     let request = request(CollectionSelection::focused_blocking(Box::new(result.focus.clone())));
+    let mut switched = request.clone();
+    let CollectionSelection::Activity { focus: Some(other) } = &mut switched.selection else { unreachable!() };
+    other.parent.payload_sha256 = digest(b"another original participant");
+    assert_rule(
+        source.observation.matches_focused_blocking(&source, &switched),
+        "telemetry.request.focused_blocking_focus_matches",
+    );
     let mut malformed = source.clone();
     let SourceObservation::Activity { snapshot: broken, .. } = &mut malformed.observation else { unreachable!() };
     broken.at.clear();
-    let broken = malformed.observation.activity().unwrap();
     assert_rule(
-        malformed.matches_focused_blocking(&request, broken, &result, &result.focus),
+        malformed.observation.matches_focused_blocking(&malformed, &request),
         "telemetry.request.focused_blocking_covers_request",
     );
     let mut wrong_source = source.clone();
@@ -399,14 +407,14 @@ fn focused_blocking_defenses_check_coverage_source_and_subject_in_order() {
         DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None)
             .into();
     assert_rule(
-        wrong_source.matches_focused_blocking(&request, snapshot, &result, &result.focus),
+        wrong_source.observation.matches_focused_blocking(&wrong_source, &request),
         "telemetry.request.focused_blocking_source_valid",
     );
     let mut wrong_subject = request;
     let SourcePartition::InstanceLocal { member: Some(resource), .. } = &source.partition else { unreachable!() };
     wrong_subject.subject = CollectionSubject::Shared { resource: resource.clone() };
     assert_rule(
-        source.matches_focused_blocking(&wrong_subject, snapshot, &result, &result.focus),
+        source.observation.matches_focused_blocking(&source, &wrong_subject),
         "telemetry.request.focused_blocking_database_subject",
     );
 }
@@ -415,7 +423,6 @@ fn focused_blocking_defenses_check_coverage_source_and_subject_in_order() {
 fn focused_snapshot_defenses_check_coverage_source_subject_and_target() {
     let (source, request) = crate::telemetry::current_request_work::tests::focused_snapshot_request_fixture();
     let SourceObservation::Snapshot {
-        snapshot,
         header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
         ..
     } = &source.observation
@@ -424,13 +431,17 @@ fn focused_snapshot_defenses_check_coverage_source_subject_and_target() {
     };
     let focus = result.focus.as_deref().unwrap();
     assert!(source.matches_request(&request).is_ok());
+    let mut switched = request.clone();
+    let mut other = focus.clone();
+    other.parent.payload_sha256 = digest(b"another original participant");
+    switched.selection = CollectionSelection::focused_request_snapshot(SnapshotDataset::CurrentRequestWork, other);
+    assert_rule(source.matches_request(&switched), "telemetry.request.focused_snapshot_focus_matches");
 
     let mut malformed = source.clone();
     let SourceObservation::Snapshot { snapshot: broken, .. } = &mut malformed.observation else { unreachable!() };
     broken.observed_until.clear();
-    let broken = malformed.observation.snapshot().unwrap();
     assert_rule(
-        malformed.matches_focused_snapshot(&request, broken, result, focus),
+        malformed.observation.matches_focused_snapshot(&malformed, &request),
         "telemetry.request.focused_snapshot_covers_request",
     );
     let mut wrong_source = source.clone();
@@ -438,18 +449,15 @@ fn focused_snapshot_defenses_check_coverage_source_subject_and_target() {
         DatabaseIdentity::server(culprit_portable_roster::engine_ids::MYSQL, "other", "fixture.invalid", 3306, None)
             .into();
     assert_rule(
-        wrong_source.matches_focused_snapshot(&request, snapshot, result, focus),
+        wrong_source.observation.matches_focused_snapshot(&wrong_source, &request),
         "telemetry.request.focused_snapshot_source_valid",
     );
-    assert_rule(
-        wrong_source.validate_focused_snapshot_target(focus),
-        "telemetry.request.focused_snapshot_target_matches",
-    );
+    assert_rule(focus.validate_snapshot_target(&wrong_source), "telemetry.request.focused_snapshot_target_matches");
     let mut wrong_subject = request;
     let SourcePartition::InstanceLocal { member: Some(resource), .. } = &source.partition else { unreachable!() };
     wrong_subject.subject = CollectionSubject::Shared { resource: resource.clone() };
     assert_rule(
-        source.matches_focused_snapshot(&wrong_subject, snapshot, result, focus),
+        source.observation.matches_focused_snapshot(&source, &wrong_subject),
         "telemetry.request.focused_snapshot_database_subject",
     );
 }

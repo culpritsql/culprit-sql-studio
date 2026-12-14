@@ -1,15 +1,13 @@
 //! Ordered admission rules for a source description and its collection request.
 use super::{
-    ActivityBlockingFocusResult, ActivityCaptureHeader, ActivityRequestFocus, ActivitySnapshotDescription,
-    CollectionDescription, CollectionSelection, FocusedRequestResult, FocusedSnapshotHeader, PagedCaptureHeader,
-    Result, SnapshotCaptureHeader, SnapshotDataset, SnapshotSelectionFocus, SourceObservation, SourcePartition,
-    SourceReadExecutionScope, SourceReadFocus, StateSnapshotDescription, TelemetryCollection,
+    ActivityCaptureHeader, ActivitySnapshotDescription, CollectionDescription, CollectionSelection,
+    FocusedSnapshotHeader, PagedCaptureHeader, Result, SnapshotCaptureHeader, SnapshotDataset, SnapshotSelectionFocus,
+    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, TelemetryCollection,
 };
 use crate::telemetry::SnapshotInput;
 use crate::telemetry::SourceReadQuestion;
 use crate::telemetry::{CollectionRequest, invalid_page, require_rule};
 use culprit_model::{CaptureIdentity, locate_error};
-use culprit_protocol::CollectionSubject;
 use culprit_protocol::connection_control::CollectorConnectionDescription;
 use culprit_protocol::source_read::ReadQuestion;
 use culprit_protocol::{SampleHistoryHeader, SourceReadHeader, TelemetryRange};
@@ -22,13 +20,9 @@ impl CollectionDescription {
         }
         match (&self.observation, &request.selection) {
             (
-                SourceObservation::Activity {
-                    snapshot,
-                    header: Some(ActivityCaptureHeader::FocusedBlocking { result }),
-                    ..
-                },
-                CollectionSelection::Activity { focus: Some(focus) },
-            ) => self.matches_focused_blocking(request, snapshot, result, focus),
+                SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { .. }), .. },
+                CollectionSelection::Activity { focus: Some(_) },
+            ) => self.observation.matches_focused_blocking(self, request),
             (
                 SourceObservation::Activity { snapshot, header: None, scope: None },
                 CollectionSelection::Activity { focus: None },
@@ -53,19 +47,18 @@ impl CollectionDescription {
             }
             (
                 SourceObservation::Snapshot {
-                    snapshot,
-                    header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile, result })),
+                    header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile, .. })),
                     scope: None,
+                    ..
                 },
                 CollectionSelection::Snapshot {
                     dataset,
-                    input:
-                        Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
+                    input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(_), partition: None }),
                 },
             ) if (*dataset == SnapshotDataset::MaintenanceProgress && profile.is_none())
                 || (*dataset == SnapshotDataset::CurrentRequestWork && profile.is_some()) =>
             {
-                self.matches_focused_snapshot(request, snapshot, result, focus)
+                self.observation.matches_focused_snapshot(self, request)
             }
             (
                 SourceObservation::Snapshot {
@@ -224,34 +217,6 @@ impl CollectionDescription {
         })
     }
 
-    fn matches_focused_blocking(
-        &self,
-        request: &CollectionRequest,
-        snapshot: &ActivitySnapshotDescription,
-        result: &ActivityBlockingFocusResult,
-        focus: &ActivityRequestFocus,
-    ) -> Result<()> {
-        require_rule(self.observation.covers_request(), || {
-            locate_error!(invalid_page(), "telemetry.request.focused_blocking_covers_request")
-        })?;
-        require_rule(result.is_valid_source(self, snapshot), || {
-            locate_error!(invalid_page(), "telemetry.request.focused_blocking_source_valid")
-        })?;
-        require_rule(&result.focus == focus, || {
-            locate_error!(invalid_page(), "telemetry.request.focused_blocking_focus_matches")
-        })?;
-        require_rule(request.subject == CollectionSubject::Database, || {
-            locate_error!(invalid_page(), "telemetry.request.focused_blocking_database_subject")
-        })?;
-        require_rule(snapshot.coverage.source == self.source, || {
-            locate_error!(invalid_page(), "telemetry.request.focused_blocking_coverage_source_matches")
-        })?;
-        require_rule(snapshot.observations <= request.budget.max_snapshot_rows, || {
-            locate_error!(invalid_page(), "telemetry.request.focused_blocking_observation_limit")
-        })?;
-        Ok(())
-    }
-
     fn matches_connection_attempt(
         &self,
         description: &CollectorConnectionDescription,
@@ -264,38 +229,6 @@ impl CollectionDescription {
             locate_error!(invalid_page(), "telemetry.request.connection_attempt_matches")
         })?;
         Ok(())
-    }
-
-    fn matches_focused_snapshot(
-        &self,
-        request: &CollectionRequest,
-        snapshot: &StateSnapshotDescription,
-        result: &FocusedRequestResult,
-        focus: &ActivityRequestFocus,
-    ) -> Result<()> {
-        require_rule(self.observation.covers_request(), || {
-            locate_error!(invalid_page(), "telemetry.request.focused_snapshot_covers_request")
-        })?;
-        require_rule(result.is_valid_source(self, snapshot), || {
-            locate_error!(invalid_page(), "telemetry.request.focused_snapshot_source_valid")
-        })?;
-        require_rule(result.focus.as_deref() == Some(focus), || {
-            locate_error!(invalid_page(), "telemetry.request.focused_snapshot_focus_matches")
-        })?;
-        require_rule(request.subject == CollectionSubject::Database, || {
-            locate_error!(invalid_page(), "telemetry.request.focused_snapshot_database_subject")
-        })?;
-        self.validate_focused_snapshot_target(focus)?;
-        require_rule(snapshot.records <= request.budget.max_snapshot_rows, || {
-            locate_error!(invalid_page(), "telemetry.request.focused_snapshot_row_limit")
-        })?;
-        Ok(())
-    }
-
-    fn validate_focused_snapshot_target(&self, focus: &ActivityRequestFocus) -> Result<()> {
-        require_rule(focus.target.same_resource(&self.target), || {
-            locate_error!(invalid_page(), "telemetry.request.focused_snapshot_target_matches")
-        })
     }
 
     fn matches_history_request(&self, request: &CollectionRequest) -> Result<()> {

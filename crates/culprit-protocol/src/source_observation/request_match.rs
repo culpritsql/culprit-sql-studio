@@ -9,6 +9,15 @@ use crate::{
     DiagnosticCaptureRef, DiagnosticScopeKey, NativeDatasetRules, PagedSnapshotDescription,
     derived_diagnosis::DerivedDiagnosisDescription, invalid_page, source_read::ReadQuestion,
 };
+use crate::{
+    CollectionRequestFields, CollectionSubject, FocusedSnapshotHeader, SnapshotCaptureHeader,
+    activity::{
+        ActivityBlockingFocusResult, ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint,
+        RequestSession, SnapshotSelectionFocus,
+    },
+    collection_selection::{CollectionSelection, SnapshotInput},
+    request_work::{FocusedRequestResult, RequestCapture},
+};
 use culprit_model::{Result, SourceState, locate_error};
 
 impl ActivitySnapshotDescription {
@@ -88,16 +97,97 @@ impl<D: PartialEq> PagedSnapshotDescription<D> {
     }
 }
 
-impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
-    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<D, Settings, Profile, N, L, Scope, Fact>
+    SourceObservation<
+        DatasetFields<D>,
+        Settings,
+        Profile,
+        FocusedRequestResult<RequestPoint<N, L>>,
+        ActivityBlockingFocusResult<RequestPoint<N, L>>,
+        Scope,
+        Fact,
+    >
 where
     D: NativeDatasetRules + PartialEq + AcquisitionPolicy<Settings>,
-    Fact: ReadScope + SnapshotProof<DatasetFields<D>> + SampleScope + ActivityScope<Blocking>,
+    Fact: ReadScope
+        + SnapshotProof<DatasetFields<D>>
+        + SampleScope
+        + ActivityScope<ActivityBlockingFocusResult<RequestPoint<N, L>>>,
     Fact::Question: ReadQuestion<Dataset = DatasetFields<D>>,
-    Blocking: BlockingReceipt,
-    Request: RequestReceipt<DatasetFields<D>, Profile>,
+    N: RequestSession,
+    L: ActivityLock,
+    ActivityBlockingFocusResult<RequestPoint<N, L>>: BlockingReceipt,
+    FocusedRequestResult<RequestPoint<N, L>>: RequestReceipt<DatasetFields<D>, Profile>,
     Scope: DiagnosticScopeKey,
 {
+    pub fn matches_focused_blocking<Target, Focus, Execution>(
+        &self,
+        source: &impl ActivityFocusSource,
+        request: &CollectionRequestFields<CollectionSelection<D, RequestPoint<N, L>, Target, Focus, Execution>>,
+    ) -> Result<()>
+    where
+        RequestPoint<N, L>: PartialEq,
+    {
+        let Some((snapshot, result)) = self.focused_blocking_result().filter(|_| self.covers_request()) else {
+            return Err(locate_error!(invalid_page(), "telemetry.request.focused_blocking_covers_request"));
+        };
+        if !result.is_valid_source(source, snapshot) {
+            return Err(locate_error!(invalid_page(), "telemetry.request.focused_blocking_source_valid"));
+        }
+        if !matches!(
+            &request.selection,
+            CollectionSelection::Activity { focus: Some(focus) } if focus.as_ref() == &result.focus
+        ) {
+            return Err(locate_error!(invalid_page(), "telemetry.request.focused_blocking_focus_matches"));
+        }
+        if request.subject != CollectionSubject::Database {
+            return Err(locate_error!(invalid_page(), "telemetry.request.focused_blocking_database_subject"));
+        }
+        if snapshot.coverage.source != source.source_name() {
+            return Err(locate_error!(invalid_page(), "telemetry.request.focused_blocking_coverage_source_matches"));
+        }
+        if snapshot.observations > request.budget.max_snapshot_rows {
+            return Err(locate_error!(invalid_page(), "telemetry.request.focused_blocking_observation_limit"));
+        }
+        Ok(())
+    }
+
+    pub fn matches_focused_snapshot<Target, Focus, Execution>(
+        &self,
+        source: &impl RequestCapture<D, RequestPoint<N, L>>,
+        request: &CollectionRequestFields<CollectionSelection<D, RequestPoint<N, L>, Target, Focus, Execution>>,
+    ) -> Result<()>
+    where
+        RequestPoint<N, L>: PartialEq,
+    {
+        let (snapshot, result) = match self {
+            Self::Snapshot {
+                snapshot,
+                header: Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { result, .. })),
+                ..
+            } if self.covers_request() => (snapshot, result),
+            _ => return Err(locate_error!(invalid_page(), "telemetry.request.focused_snapshot_covers_request")),
+        };
+        if !result.is_valid_source(source, snapshot) {
+            return Err(locate_error!(invalid_page(), "telemetry.request.focused_snapshot_source_valid"));
+        }
+        let focus = match &request.selection {
+            CollectionSelection::Snapshot {
+                dataset,
+                input: Some(SnapshotInput::Focused { focus: SnapshotSelectionFocus::Request(focus), partition: None }),
+            } if *dataset == snapshot.dataset && result.focus.as_ref() == Some(focus) => focus,
+            _ => return Err(locate_error!(invalid_page(), "telemetry.request.focused_snapshot_focus_matches")),
+        };
+        if request.subject != CollectionSubject::Database {
+            return Err(locate_error!(invalid_page(), "telemetry.request.focused_snapshot_database_subject"));
+        }
+        focus.validate_snapshot_target(source)?;
+        if snapshot.records > request.budget.max_snapshot_rows {
+            return Err(locate_error!(invalid_page(), "telemetry.request.focused_snapshot_row_limit"));
+        }
+        Ok(())
+    }
+
     pub fn matches_completed_snapshot(&self, dataset: DatasetFields<D>, budget: &CollectionBudget) -> Result<()> {
         let Some(snapshot) = self.snapshot().filter(|_| self.covers_request()) else {
             return Err(locate_error!(invalid_page(), "telemetry.request.snapshot_covers_request"));
@@ -107,6 +197,16 @@ where
         }
         if snapshot.records > budget.max_snapshot_rows {
             return Err(locate_error!(invalid_page(), "telemetry.request.snapshot_row_limit"));
+        }
+        Ok(())
+    }
+}
+
+impl<Row> ActivityRequestFocus<Row> {
+    /// Database-local results must preserve the identity of the originally selected target.
+    pub fn validate_snapshot_target(&self, source: &impl super::CollectionSource) -> Result<()> {
+        if !self.target.same_resource(source.target_partition().0) {
+            return Err(locate_error!(invalid_page(), "telemetry.request.focused_snapshot_target_matches"));
         }
         Ok(())
     }
