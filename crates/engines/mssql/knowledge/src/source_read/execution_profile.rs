@@ -107,19 +107,16 @@ impl CurrentExecutionProfileAnswer {
             && valid_work_receipt(&self.current_work)
             && self.current_work.capture != self.basis.capture
             && self.result.is_source_result_for(&self.current_work)
-            && self.observation.is_valid()
-            && self.observation.belongs_to(&self.result)
-            && matches!(&self.observation.native_key,NativeRecordIdentity::Operational{source,..} if source==CURRENT_EXECUTION_PROFILE_SOURCE)
+            && self.result.admits_operational_singleton(
+                CURRENT_EXECUTION_PROFILE_SOURCE,
+                self.source_state,
+                Some(&self.observation),
+            )
             && ObservationBounds::new(&self.basis_context.observed_until, &self.prerequisite_observed_until).is_some()
             && ObservationBounds::new(&self.prerequisite_observed_until, &self.result_context.observed_from).is_some()
             && ObservationBounds::new(&self.observed_at, &self.checked_until).is_some()
             && ObservationBounds::new(&self.result_context.observed_from, &self.result_context.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.observed_at) && bounds.contains(&self.checked_until))
-            && matches!(
-                self.source_state,
-                culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial
-            )
-            && self.observation.row_ordinal == 0
             && self.evidence.is_valid()
             && match self.profiles {
                 ExecutionProfileAvailability::Observed => self.evidence.profile_rows > 0,

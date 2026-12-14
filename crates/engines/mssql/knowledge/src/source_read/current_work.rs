@@ -9,13 +9,10 @@ use culprit_model::{
     locate_error,
     workload::StatementOrigin,
 };
-use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription};
+use culprit_protocol::{DiagnosticEvidenceRef, StateSnapshotDescription};
 
 pub fn valid_work_receipt(receipt: &DiagnosticEvidenceRef) -> bool {
-    receipt.is_valid()
-        && receipt.row_ordinal == 0
-        && matches!(&receipt.native_key, NativeRecordIdentity::Operational {source, ..}
-            if source == crate::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id)
+    receipt.singleton_operational_key(crate::read_sources::activity::MSSQL_CURRENT_REQUEST_WORK.id).is_some()
 }
 
 pub fn admits_relational_input(cache: &CachedStatementContext, from: &str, until: &str) -> bool {
