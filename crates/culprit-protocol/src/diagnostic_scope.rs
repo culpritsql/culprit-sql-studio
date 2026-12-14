@@ -166,9 +166,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_restart_preserves_the_member_but_neither_the_old_scope_nor_two_missing_keys() {
-        let first = DiagnosticScope {
+    fn database_scope() -> DiagnosticScope<Kind> {
+        DiagnosticScope {
             target: DatabaseIdentity::server(
                 EngineId::from_static("fixture-first"),
                 "orders",
@@ -182,7 +181,57 @@ mod tests {
             population: DiagnosticPopulation::Source { source: Kind::Current, range: TelemetryRange::Current },
             measurement_scope: MeasurementScope::Database,
             native_epoch: Some("first".into()),
+        }
+    }
+
+    #[test]
+    fn a_configured_connection_cannot_impersonate_a_database_episode_by_copying_its_resource_id() {
+        let database = database_scope();
+        let mut route = database.clone();
+        let identity = database.target.telemetry_id().unwrap();
+        route.target =
+            crate::CollectionTarget::ConfiguredConnection(culprit_model::identity::ConfiguredConnectionIdentity {
+                id: culprit_model::Digest::parse(&identity).unwrap(),
+                route_revision: culprit_model::Digest::sha256(b"revision"),
+                name: "primary".into(),
+                engine: database.target.engine(),
+            });
+        assert_eq!(route.target.telemetry_id().unwrap(), identity);
+        assert!(database.is_valid() && route.target.is_valid());
+        assert!(!database.target.same_resource(&route.target));
+        assert!(!database.same_scope(&route));
+        assert!(route.key().is_err() && route.receipt_scope_id().is_err());
+    }
+
+    #[test]
+    fn typed_scope_comparison_preserves_server_incarnations_but_never_collapses_file_paths() {
+        let mut first = database_scope();
+        let mut identity = first.target.database().unwrap().clone();
+        identity.incarnation = Some("native-one".into());
+        first.target = identity.clone().into();
+        identity.database = "renamed".into();
+        let mut next = first.clone();
+        next.target = identity.clone().into();
+        assert_eq!(first.key().unwrap(), next.key().unwrap());
+        assert!(first.same_scope(&next));
+        identity.engine = EngineId::from_static("fixture-second");
+        next.target = identity.into();
+        assert!(!first.same_scope(&next));
+
+        let file = |path: &str| {
+            let mut identity = DatabaseIdentity::file(EngineId::from_static("fixture-file"), "orders", path.into());
+            identity.incarnation = Some("native-one".into());
+            crate::CollectionTarget::Database(identity)
         };
+        first.target = file("first.db");
+        next.target = file("second.db");
+        assert_ne!(first.key().unwrap(), next.key().unwrap());
+        assert!(!first.same_scope(&next));
+    }
+
+    #[test]
+    fn a_restart_preserves_the_member_but_neither_the_old_scope_nor_two_missing_keys() {
+        let first = database_scope();
         let mut next = first.clone();
         assert!(first.same_scope(&next));
         next.native_epoch = Some("second".into());
