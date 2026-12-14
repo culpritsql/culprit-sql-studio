@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use chrono::DateTime;
 use culprit_model::{
-    EngineOwners, Result, SharedResourceIdentity,
+    EngineOwners, Result,
     plan::{DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, deadlock::DeadlockPattern, failure_position_key},
     sql::{redact_identifier_chain_for_grammar, redact_sql_for_grammar},
     time::canonical_time,
@@ -53,6 +53,21 @@ pub struct PostgresLogFailureObservation {
     pub statement: DefinitionPayload,
     pub deadlock: Option<PostgresLogDeadlock>,
 }
+impl culprit_model::plan::NativeFailureEvent for PostgresLogFailureObservation {
+    fn position(&self) -> u32 {
+        self.position
+    }
+    fn valid_event(&self) -> bool {
+        self.is_valid()
+    }
+    fn redact_event(&mut self) {
+        self.redact();
+    }
+    fn redact_event_for_sharing(&mut self) {
+        self.redact_for_sharing();
+    }
+}
+
 impl PostgresLogFailureObservation {
     /// Unknown/named time zones remain unqualified. Do not reinterpret a local clock as UTC.
     pub fn qualified_timestamp(value: &str) -> Option<String> {
@@ -296,47 +311,7 @@ fn redact_statement(payload: &mut DefinitionPayload) {
     payload.redact_for_grammar(PROFILE.grammar());
 }
 
-/// Capture bounds qualify intake, not native event clocks or historical completeness.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = ID)]
-pub struct PostgresLogFailuresSnapshot {
-    pub source: String,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub resource: Option<SharedResourceIdentity>,
-    pub observations: Vec<PostgresLogFailureObservation>,
-}
-
-impl PostgresLogFailuresSnapshot {
-    pub fn from_observations(
-        source: String,
-        observed_from: String,
-        observed_until: String,
-        resource: Option<SharedResourceIdentity>,
-        mut observations: Vec<PostgresLogFailureObservation>,
-    ) -> Result<Self> {
-        observations.sort_by_key(|row| row.position);
-        let snapshot = Self { source, observed_from, observed_until, resource, observations };
-        snapshot.is_valid().then_some(snapshot).ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())
-    }
-
-    pub fn is_valid(&self) -> bool {
-        culprit_protocol::NativeFailureWindow {
-            source: &self.source,
-            observed_from: &self.observed_from,
-            observed_until: &self.observed_until,
-            resource: self.resource.as_ref(),
-        }
-        .accepts(crate::ID, &self.observations, |row| row.is_valid().then_some(row.position))
-    }
-
-    pub fn redact_for_sharing(&mut self) {
-        for row in &mut self.observations {
-            row.redact_for_sharing();
-        }
-    }
-}
+pub type PostgresLogFailuresSnapshot = culprit_protocol::NativeFailureBatch<PostgresLogFailureObservation>;
 
 #[cfg(test)]
 mod tests {

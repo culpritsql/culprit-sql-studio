@@ -1032,9 +1032,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
         Some(row.as_ref())
     }
 
-    pub fn native_failure_buffer(&self) -> Option<&dyn culprit_check_kit::sections::failures::NativeFailureBuffer> {
+    pub fn native_failure_buffer(
+        &self,
+    ) -> Option<culprit_check_kit::sections::failures::FailureView<'_, MssqlExtendedEventObservation>> {
         let Self::ExtendedEvents(buffer) = self else { return None };
-        Some(buffer.as_ref())
+        Some(crate::native_failures::view(buffer))
     }
     fn tuning_evidence(&self) -> Option<TuningEvidence<'_>> {
         Some(match self {

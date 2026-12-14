@@ -1,7 +1,7 @@
 //! Native error-log records retain their source vocabulary; connection numbers never establish a query owner.
 use crate::reads::{Flavor, NativeEvidenceRow, row_integer, row_text};
 use chrono::{DateTime, Utc};
-use culprit_model::{Counter, Error, ErrorCode, Result, SharedResourceIdentity, plan::MAX_NATIVE_FAILURE_OBSERVATIONS};
+use culprit_model::{Counter, Error, ErrorCode, Result, plan::MAX_NATIVE_FAILURE_OBSERVATIONS};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -120,6 +120,18 @@ pub struct MysqlErrorLogObservation {
     pub message: Option<String>,
 }
 
+impl culprit_model::plan::NativeFailureEvent for MysqlErrorLogObservation {
+    fn position(&self) -> u32 {
+        self.position
+    }
+    fn valid_event(&self) -> bool {
+        self.is_valid()
+    }
+    fn redact_event(&mut self) {
+        self.redact();
+    }
+}
+
 impl MysqlErrorLogObservation {
     pub fn establishes_failure(&self) -> bool {
         self.priority == "Error"
@@ -167,48 +179,4 @@ fn bounded_label(value: &str, max_characters: usize) -> bool {
         && !value.chars().any(char::is_control)
 }
 
-/// Capture bounds qualify intake, independently of native event clocks and historical coverage.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct MysqlErrorLogSnapshot {
-    pub source: String,
-    pub observed_from: String,
-    pub observed_until: String,
-    pub resource: Option<SharedResourceIdentity>,
-    pub observations: Vec<MysqlErrorLogObservation>,
-}
-
-impl MysqlErrorLogSnapshot {
-    pub fn from_observations(
-        source: String,
-        observed_from: String,
-        observed_until: String,
-        resource: Option<SharedResourceIdentity>,
-        mut observations: Vec<MysqlErrorLogObservation>,
-    ) -> Result<Self> {
-        observations.sort_by_key(|row| row.position);
-        let snapshot = Self { source, observed_from, observed_until, resource, observations };
-        snapshot.is_valid().then_some(snapshot).ok_or_else(crate::invalid)
-    }
-
-    pub fn is_valid(&self) -> bool {
-        culprit_protocol::NativeFailureWindow {
-            source: &self.source,
-            observed_from: &self.observed_from,
-            observed_until: &self.observed_until,
-            resource: self.resource.as_ref(),
-        }
-        .accepts(crate::ID, &self.observations, |row| row.is_valid().then_some(row.position))
-    }
-
-    pub fn redact(&mut self) {
-        for row in &mut self.observations {
-            row.redact();
-        }
-    }
-
-    pub fn redact_for_sharing(&mut self) {
-        self.redact();
-    }
-}
+pub type MysqlErrorLogSnapshot = culprit_protocol::NativeFailureBatch<MysqlErrorLogObservation>;

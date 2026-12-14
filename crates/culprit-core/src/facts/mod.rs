@@ -100,13 +100,39 @@ impl From<SqliteFact> for EngineFact {
     }
 }
 
+/// The same event binding selects an archive decoder and the owners that
+/// can supply a diagnostic history. Empty histories still require this proof.
+pub(crate) enum FailureHistory {
+    ExtendedEvents,
+    PostgresLog,
+    MysqlErrorLog,
+}
+
+impl FailureHistory {
+    pub(crate) fn for_engine(engine: &culprit_model::EngineId) -> Option<Self> {
+        if culprit_mssql::native_failures::owns_failure_history(engine) {
+            Some(Self::ExtendedEvents)
+        } else if culprit_postgres_knowledge::native_failures::owns_failure_history(engine) {
+            Some(Self::PostgresLog)
+        } else if culprit_mysql_knowledge::native_failures::owns_failure_history(engine) {
+            Some(Self::MysqlErrorLog)
+        } else {
+            None
+        }
+    }
+}
+
 pub(crate) fn native_failure_rows<'a, T: Clone + 'a>(
+    source: &str,
     observations: impl IntoIterator<Item = &'a crate::Observation>,
     point: impl Fn(&EngineFact) -> Option<&T>,
 ) -> culprit_model::error::Result<Vec<T>> {
     observations
         .into_iter()
         .map(|observation| {
+            if observation.source != source || !observation.is_valid_sample() {
+                return Err(CollectionStop::InvalidPage.error());
+            }
             observation.body.engine_fact().and_then(&point).cloned().ok_or_else(|| CollectionStop::InvalidPage.error())
         })
         .collect()
@@ -303,61 +329,59 @@ impl EngineFact {
         resource: Option<culprit_model::identity::SharedResourceIdentity>,
         observations: impl IntoIterator<Item = &'a crate::Observation>,
     ) -> culprit_model::error::Result<Self> {
-        use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
-        use culprit_mysql_knowledge::native_failures::error_log::MysqlErrorLogSnapshot;
-        use culprit_postgres_knowledge::native_failures::log::PostgresLogFailuresSnapshot;
-
-        match engine {
-            ref owner if *owner == culprit_portable_roster::engine_ids::MSSQL => {
-                let rows = native_failure_rows(observations, |fact| {
+        let family = FailureHistory::for_engine(&engine).ok_or_else(|| {
+            if culprit_portable_roster::profile_for_id(&engine).is_some() {
+                CollectionStop::InvalidPage.error()
+            } else {
+                culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source"))
+            }
+        })?;
+        match family {
+            FailureHistory::ExtendedEvents => {
+                let rows = native_failure_rows(&source, observations, |fact| {
                     let Self::Mssql(native) = fact else { return None };
                     native.failure_point()
                 })?;
-                let snapshot = MssqlExtendedEventsSnapshot::from_observations(
+                culprit_protocol::NativeFailureBatch::from_observations(
                     source,
                     observed_from,
                     observed_until,
                     resource,
                     rows,
-                )?;
-                Ok(snapshot.into())
+                )
+                .map(Self::from)
             }
-            ref owner if *owner == culprit_portable_roster::engine_ids::POSTGRES => {
-                let rows = native_failure_rows(observations, Self::postgres_failure_point)?;
-                let snapshot = PostgresLogFailuresSnapshot::from_observations(
+            FailureHistory::PostgresLog => {
+                let rows = native_failure_rows(&source, observations, Self::postgres_failure_point)?;
+                culprit_protocol::NativeFailureBatch::from_observations(
                     source,
                     observed_from,
                     observed_until,
                     resource,
                     rows,
-                )?;
-                Ok(snapshot.into())
+                )
+                .map(Self::from)
             }
-            ref owner if *owner == culprit_portable_roster::engine_ids::MYSQL => {
-                let rows = native_failure_rows(observations, Self::mysql_failure_point)?;
-                let snapshot =
-                    MysqlErrorLogSnapshot::from_observations(source, observed_from, observed_until, resource, rows)?;
-                Ok(snapshot.into())
+            FailureHistory::MysqlErrorLog => {
+                let rows = native_failure_rows(&source, observations, Self::mysql_failure_point)?;
+                culprit_protocol::NativeFailureBatch::from_observations(
+                    source,
+                    observed_from,
+                    observed_until,
+                    resource,
+                    rows,
+                )
+                .map(Self::from)
             }
-            ref owner if *owner == culprit_portable_roster::engine_ids::YUGABYTE => {
-                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
-            }
-            ref owner if *owner == culprit_portable_roster::engine_ids::CLICKHOUSE => {
-                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
-            }
-            ref owner if *owner == culprit_portable_roster::engine_ids::SQLITE => {
-                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
-            }
-            _ => Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source"))),
         }
     }
 
     pub fn is_valid_native_failures_read(&self) -> bool {
-        self.native_failure_buffer().is_some_and(|buffer| buffer.is_valid())
+        self.with_native_failures(|buffer| buffer.is_valid()).unwrap_or(false)
     }
 
     pub fn native_failures_count(&self) -> Option<usize> {
-        self.native_failure_buffer().map(|buffer| buffer.source().count)
+        self.with_native_failures(|buffer| buffer.source().count)
     }
 
     pub fn is_operational_health(&self) -> bool {
@@ -381,7 +405,7 @@ impl EngineFact {
     }
 
     pub fn is_native_failures_fact(&self) -> bool {
-        self.native_failure_buffer().is_some()
+        self.native_failures_count().is_some()
     }
 
     pub fn maintenance_progress(&self) -> Option<&crate::telemetry::MaintenanceProgressSnapshot> {
@@ -978,15 +1002,16 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn native_failure_buffer(
-        &self,
-    ) -> Option<&dyn culprit_check_kit::sections::failures::NativeFailureBuffer> {
-        match self {
-            Self::Mysql(fact) => fact.native_failure_buffer(),
-            Self::Postgres(fact) => fact.native_failure_buffer(),
-            Self::Mssql(fact) => fact.native_failure_buffer(),
-            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
-        }
+    pub(crate) fn with_native_failures<'a, T>(
+        &'a self,
+        visit: impl FnOnce(&dyn culprit_check_kit::sections::failures::NativeFailureBuffer<'a>) -> T,
+    ) -> Option<T> {
+        Some(match self {
+            Self::Mysql(fact) => visit(&fact.native_failure_buffer()?),
+            Self::Postgres(fact) => visit(&fact.native_failure_buffer()?),
+            Self::Mssql(fact) => visit(&fact.native_failure_buffer()?),
+            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => return None,
+        })
     }
 
     fn request_work_entry(

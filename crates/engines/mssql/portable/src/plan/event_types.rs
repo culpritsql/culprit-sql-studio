@@ -71,6 +71,23 @@ pub struct MssqlExtendedEventObservation {
     /// The event's captured sql_text action, not the statement that acquired a resource or caused this event.
     pub statement: DefinitionPayload,
 }
+impl culprit_model::plan::NativeFailureEvent for MssqlExtendedEventObservation {
+    fn position(&self) -> u32 {
+        self.position
+    }
+    fn valid_event(&self) -> bool {
+        self.is_valid()
+    }
+    fn redact_event(&mut self) {
+        self.redact();
+    }
+    fn redact_event_for_sharing(&mut self) {
+        self.redact();
+        self.client = None;
+        self.database = None;
+    }
+}
+
 impl MssqlExtendedEventObservation {
     pub fn qualified_timestamp(value: &str) -> Option<String> {
         canonical_time(value)

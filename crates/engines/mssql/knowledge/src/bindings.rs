@@ -5,7 +5,6 @@ use crate::columnstore_rowgroups::MssqlColumnstoreRowgroup;
 use crate::memory_failures::{
     MemoryFailureJsonDocument, MemoryFailureJsonQualification, MemoryFailureSnapshot, MssqlOutOfMemoryObservation,
 };
-use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 use crate::replication::hyperscale::{MssqlHyperscaleReplica, MssqlReplicationScope};
 use crate::replication::recovery::{MssqlRecoveryEndpoint, MssqlRedoRequest};
 use crate::replication::samples::{
@@ -303,7 +302,6 @@ fn export_engine_declarations() {
     TemporaryResourceContribution::export(&config).unwrap();
     TemporaryResourceMechanism::export(&config).unwrap();
     SharedResourceReadScope::export(&config).unwrap();
-    MssqlExtendedEventsSnapshot::export(&config).unwrap();
     MssqlHyperscaleReplica::export(&config).unwrap();
     AvailabilityGroupContext::export(&config).unwrap();
     AvailabilityReplicaContext::export(&config).unwrap();

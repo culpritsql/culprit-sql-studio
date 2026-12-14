@@ -3,10 +3,11 @@ use super::{
     CollectionDescription, CollectionTarget, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticScope,
     DiagnosticSourceKind, ProviderIncidentSource, SnapshotDataset, SourcePartition,
 };
+use crate::facts::FailureHistory;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SourceObservation;
 use culprit_clickhouse_knowledge::health::original::{owns_operational_source, qualifies_diagnostic_target};
-use culprit_model::{EngineId, MeasurementScope, SharedResourceKind};
+use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_mssql::dataset::IncidentFamily;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::query_store::identity::{qualify_query_history_namespace, qualify_query_history_owner};
@@ -44,7 +45,7 @@ pub(super) fn qualify(source: &CollectionDescription) -> QualifiedInput {
             if events.unavailable_error.is_some() {
                 return Err(DiagnosticInputIneligibility::OriginalSourceUnavailable);
             }
-            if !owns_failure_history(&engine) {
+            if FailureHistory::for_engine(&engine).is_none() {
                 return Err(DiagnosticInputIneligibility::UnsupportedSource);
             }
             if !events.is_valid() || !partition.is_valid_for(target) {
@@ -82,7 +83,7 @@ fn qualify_snapshot(source: &CollectionDescription) -> QualifiedInput {
                 .then(|| (DiagnosticSourceKind::ClickHouseOperational, target.measurement_scope()))
                 .ok_or(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
         }
-        SnapshotDataset::NativeFailures if owns_failure_history(&engine) => {
+        SnapshotDataset::NativeFailures if FailureHistory::for_engine(&engine).is_some() => {
             validate()?;
             failure_scope(target, partition, &source.source)
         }
@@ -95,12 +96,6 @@ fn qualify_snapshot(source: &CollectionDescription) -> QualifiedInput {
             resource_scope(family, target, partition)
         }
     }
-}
-
-fn owns_failure_history(engine: &EngineId) -> bool {
-    culprit_mssql::native_failures::owns_failure_history(engine)
-        || culprit_mysql_knowledge::native_failures::owns_failure_history(engine)
-        || culprit_postgres_knowledge::native_failures::owns_failure_history(engine)
 }
 
 fn deadlock_scope(target: &CollectionTarget, partition: &SourcePartition) -> QualifiedInput {
@@ -175,7 +170,7 @@ impl DiagnosticOriginalCondition {
                 .resource_family()
                 .ok_or(DiagnosticInputIneligibility::UnsupportedSource)
                 .and_then(|family| resource_scope(family, target, partition)),
-            Self::DeadlockEvent if owns_failure_history(&engine) => deadlock_scope(target, partition),
+            Self::DeadlockEvent if FailureHistory::for_engine(&engine).is_some() => deadlock_scope(target, partition),
             Self::DeadlockEvent => return false,
         };
         qualified == Ok((*source, scope.measurement_scope))

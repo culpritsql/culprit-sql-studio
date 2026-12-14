@@ -1,11 +1,11 @@
 import type { NativeFailureViewEvidence } from "../../components/RetainedNativeFailures";
 import type { EngineFact } from "../../gen/EngineFact";
 import type { PostgresLogFailureObservation } from "../../gen/PostgresLogFailureObservation";
-import type { PostgresLogFailuresSnapshot } from "../../gen/PostgresLogFailuresSnapshot";
+import type { NativeFailureBatch } from "../../gen/NativeFailureBatch";
 import { t } from "../../lib/i18n";
 import type { FailureReader } from "../failure-evidence";
 
-function postgresFailuresView(data: PostgresLogFailuresSnapshot): NativeFailureViewEvidence {
+function postgresFailuresView(data: NativeFailureBatch<PostgresLogFailureObservation>): NativeFailureViewEvidence {
   return {
     source: data.source,
     observed_from: data.observed_from,

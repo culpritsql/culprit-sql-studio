@@ -4805,17 +4805,37 @@ class SemanticBoundaryTests(unittest.TestCase):
     def test_collection_contracts_have_one_production_owner(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
+            (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n")
             owners = BOUNDARIES.CAPTURE_TYPE_OWNERS | BOUNDARIES.MYSQL_PRODUCT_TYPES
-            for name in set(owners.values()) | {"culprit-core"}:
+            batches = BOUNDARIES.NATIVE_FAILURE_BATCHES
+            for name in set(owners.values()) | {owner for owner, _ in batches.values()} | {"culprit-core"}:
                 src = root / "crates" / name / "src"
                 src.mkdir(parents=True)
+                (src.parent / "Cargo.toml").write_text(f'[package]\nname = "{name.replace("/", "-")}"\n')
                 (src / "lib.rs").write_text("\n".join(f"pub struct {symbol};" for symbol, owner in
                                                     owners.items() if owner == name))
+            for alias, (owner, event) in batches.items():
+                with (root / "crates" / owner / "src/lib.rs").open("a") as out:
+                    out.write(f"\npub type {alias} = culprit_protocol::NativeFailureBatch<{event}>;")
             core = root / "crates/culprit-core/src/lib.rs"
             permitted = 'pub use culprit_protocol::CollectionTarget; #[cfg(test)] mod fixture { struct CaptureRevision; }'
             core.write_text(permitted)
             BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))
+            for alias, (owner, event) in batches.items():
+                source = root / "crates" / owner / "src/lib.rs"
+                original = source.read_text()
+                for altered in (
+                    original.replace(f"<{event}>", "<ForeignEvent>"),
+                    original.replace(f"type {alias}", f"struct {alias}"),
+                    original.replace("culprit_protocol::NativeFailureBatch", "NativeBatchCopy"),
+                ):
+                    source.write_text(altered)
+                    with self.assertRaisesRegex(RuntimeError, f"{alias} must bind"):
+                        BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))
+                source.write_text(original)
             for declaration in (
+                "pub struct NativeFailureBatch<T>(T);", "pub struct PostgresLogFailureObservation;",
+                "pub struct MssqlExtendedEventObservation;",
                 "pub enum CollectionTarget {}", "pub type SharedResourceKind = u64;", "pub struct MssqlReplicationScope;",
                 "pub enum MariadbGaleraPoint {}", "pub type ClusterHealth = u64;",
                 "pub struct CounterEndpoint;", "pub type InnodbWaitInterval = u64;", "pub struct MssqlManagedInstanceResourceSample;",
@@ -4826,6 +4846,7 @@ class SemanticBoundaryTests(unittest.TestCase):
             core.write_text(permitted)
             driver = root / "crates/engines/mysql/provider/src/lib.rs"
             driver.parent.mkdir(parents=True)
+            (driver.parent.parent / "Cargo.toml").write_text('[package]\nname = "mysql-provider"\n')
             driver.write_text("pub enum Flavor { Mysql, Mariadb }")
             with self.assertRaisesRegex(RuntimeError, "Flavor must be declared once in engines/mysql/knowledge"):
                 BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))

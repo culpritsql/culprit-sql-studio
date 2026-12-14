@@ -1,11 +1,11 @@
 import type { NativeFailureViewEvidence } from "../../components/RetainedNativeFailures";
 import type { EngineFact } from "../../gen/EngineFact";
 import type { MysqlErrorLogObservation } from "../../gen/MysqlErrorLogObservation";
-import type { MysqlErrorLogSnapshot } from "../../gen/MysqlErrorLogSnapshot";
+import type { NativeFailureBatch } from "../../gen/NativeFailureBatch";
 import { t } from "../../lib/i18n";
 import type { FailureReader } from "../failure-evidence";
 
-function mysqlFailuresView(data: MysqlErrorLogSnapshot): NativeFailureViewEvidence {
+function mysqlFailuresView(data: NativeFailureBatch<MysqlErrorLogObservation>): NativeFailureViewEvidence {
   return {
     source: data.source,
     observed_from: data.observed_from,

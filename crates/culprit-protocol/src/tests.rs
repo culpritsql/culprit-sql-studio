@@ -345,6 +345,7 @@ fn export_protocol_declarations() {
     crate::read_metrics::ReadWorkMetrics::<()>::export(&config).unwrap();
     crate::read_metrics::ReadWorkSummary::<()>::export(&config).unwrap();
     StatementCounterSample::export(&config).unwrap();
+    NativeFailureBatch::<()>::export(&config).unwrap();
     StatementCounterSnapshot::<()>::export(&config).unwrap();
     StatementDistribution::export(&config).unwrap();
     RecipePurpose::export(&config).unwrap();

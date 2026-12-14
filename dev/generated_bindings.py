@@ -285,7 +285,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DiagnosticAnalysisIssue DiagnosticAttemptReceipt DiagnosticInvestigationEvent
     DiagnosticInvestigationOutcome
     RecipeCostScope
-    StatementCounterSnapshot
+    NativeFailureBatch StatementCounterSnapshot
     HeadKind
 """.split())
 
@@ -395,7 +395,7 @@ def binding_owners():
             FreezeAge PostgresAnalyzeProgress PostgresClusterProgress PostgresCopyCommand
             PostgresCopyIo PostgresCopyProgress PostgresIndexBuildProgress PostgresIndexBuildWait
             PostgresIndexWaitPhase PostgresLogDeadlock PostgresLogDeadlockProcess
-            PostgresLogDeadlockResource PostgresLogFailureObservation PostgresLogFailuresSnapshot
+            PostgresLogDeadlockResource PostgresLogFailureObservation
             PostgresReplicationGauge PostgresMaintenanceProgressObservation PostgresMaintenanceWork PostgresRecoveryConflictKind PostgresReplicationError PostgresSubscriptionConflict
             PostgresVacuumProgress RecoveryConflictChange RecoveryConflictDeltaGap RetentionCoverage
             RetentionHorizon RetentionObservation RetentionQueryContext RetentionQueryRelationship
@@ -491,7 +491,7 @@ def binding_owners():
             HyperscaleLogComponent
 
             MssqlHyperscaleReplica MssqlManagedInstanceResourceHistory
-            MssqlExtendedEventsSnapshot MssqlManagedInstanceResourceSample MssqlReplicationScope
+            MssqlManagedInstanceResourceSample MssqlReplicationScope
             AvailabilityGroupContext AvailabilityReplicaContext AvailabilityReplicaSample GeoReplicationSample
             MssqlAzureReplicaState MssqlReplicaDatabaseProgress
         """.split()),
@@ -505,7 +505,7 @@ def binding_owners():
             MysqlQuestion MysqlPrerequisite MysqlAnswer MetadataLockContextAnswer MysqlDataset
             MetadataLockContextDescription MetadataQueueCandidate MysqlMetadataLockAvailability MysqlMetadataLockOrigin MysqlMetadataLockPoint
             MysqlMetadataLockResource MysqlMetadataLockTicket MysqlMetadataTransactionEvent
-            MysqlErrorLogObservation MysqlErrorLogSnapshot SessionMemoryContext SessionMemoryObservation SessionMemorySnapshot
+            MysqlErrorLogObservation SessionMemoryContext SessionMemoryObservation SessionMemorySnapshot
             MysqlFact MysqlEventsMetadata
             MysqlScheduledEvent MysqlEventCatalogLayout MysqlEventStatus MysqlEventType MysqlEventSchedulerSetting
             EventStartIdentity EventLocalTime

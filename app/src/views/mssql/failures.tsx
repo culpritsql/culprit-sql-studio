@@ -1,13 +1,13 @@
 import type { NativeFailureViewEvidence } from "../../components/RetainedNativeFailures";
 import type { EngineFact } from "../../gen/EngineFact";
 import type { MssqlExtendedEventObservation } from "../../gen/MssqlExtendedEventObservation";
-import type { MssqlExtendedEventsSnapshot } from "../../gen/MssqlExtendedEventsSnapshot";
+import type { NativeFailureBatch } from "../../gen/NativeFailureBatch";
 import { contextPreview } from "../../lib/context-preview";
 import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import type { FailureReader } from "../failure-evidence";
 
-function extendedEventsView(data: MssqlExtendedEventsSnapshot): NativeFailureViewEvidence {
+function extendedEventsView(data: NativeFailureBatch<MssqlExtendedEventObservation>): NativeFailureViewEvidence {
   return {
     source: data.source,
     observed_from: data.observed_from,

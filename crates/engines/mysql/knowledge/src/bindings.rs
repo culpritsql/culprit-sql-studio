@@ -9,7 +9,7 @@ use crate::innodb_waits::{InnodbWait, InnodbWaitInterval, InnodbWaitReading};
 use crate::jobs::{
     MysqlEventCatalogLayout, MysqlEventSchedulerSetting, MysqlEventStatus, MysqlEventType, MysqlScheduledEvent,
 };
-use crate::native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot};
+use crate::native_failures::error_log::MysqlErrorLogObservation;
 use crate::session_memory::{SessionMemoryContext, SessionMemoryObservation, SessionMemorySnapshot};
 use ts_rs::{Config, TS};
 
@@ -70,7 +70,6 @@ fn export_engine_declarations() {
     SessionMemoryObservation::export(&config).unwrap();
     SessionMemorySnapshot::export(&config).unwrap();
     MysqlErrorLogObservation::export(&config).unwrap();
-    MysqlErrorLogSnapshot::export(&config).unwrap();
     ClusterHealth::export(&config).unwrap();
     MariadbGaleraMetadata::export(&config).unwrap();
     MariadbGaleraPoint::export(&config).unwrap();
