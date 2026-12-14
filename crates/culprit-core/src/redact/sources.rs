@@ -44,8 +44,25 @@ impl<'a, 's> SourceLabels<'a, 's> {
         result
     }
 
-    pub(super) fn native(&self) -> &'static dyn crate::engines::NativeEngineSpec {
-        self.native
+    pub(super) fn statement_error(&self, profile: &culprit_model::Profile, error: &str) -> String {
+        self.native.public_statement_error(profile, error).unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into())
+    }
+
+    pub(super) fn transaction_states(&self) -> &'static [&'static str] {
+        self.native.transaction_states()
+    }
+
+    pub(super) fn project_replication(
+        &mut self,
+        sample: &mut culprit_model::replication::NativeReplicationSample,
+    ) -> culprit_model::Result<()> {
+        let owner = self.native;
+        culprit_model::redact::redact_native_replication_with_labels(
+            sample,
+            self.lookup,
+            |kind, value| self.project(kind, value),
+            |key, name| owner.declares_replication_counter(key, name),
+        )
     }
 
     pub(crate) fn name(&mut self, source: &str) -> String {

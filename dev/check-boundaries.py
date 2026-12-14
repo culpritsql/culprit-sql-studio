@@ -2870,6 +2870,28 @@ def engine_path_owner(path):
     return None
 
 
+def verify_cli_roster(root, rust):
+    """Only application startup and the static argument choices construct a built-in roster."""
+    source = root / "crates/culprit-cli/src"
+    entry_points = {source / "main.rs": "main", source / "conn_cmd.rs": "engine_choices"}
+    for path, body in rust.under(source):
+        if not any(marker in body for marker in ("builtin_roster", "builtin_subset", "culprit_portable_roster")):
+            continue
+        syntax = mask_tokens(without_doc_attributes(body), literals=True)
+        allowed = _function_body_ranges(syntax, (entry_points[path],)) if path in entry_points else []
+        for match in re.finditer(r"\b(?:builtin_roster|builtin_subset)\b", syntax):
+            if match[0] == "builtin_roster" and any(start < match.start() < end for start, end in allowed):
+                continue
+            raise RuntimeError(location(path.relative_to(root), body, match.start(),
+                                        "CLI must use the selected roster outside startup and static engine choices"))
+        for declaration in USE.finditer(syntax):
+            end = syntax.index(";", declaration.end())
+            for parts, alias in import_paths(syntax[declaration.end():end]):
+                if alias == "*" and parts[0] == "culprit_portable_roster":
+                    raise RuntimeError(location(path.relative_to(root), body, declaration.start(),
+                                                "CLI must use the selected roster and import specific portable types"))
+
+
 def verify_core_report_bindings(root, rust):
     """Core supplies native data to Checks. Report bindings may only dispatch through the selected owner."""
     core = root / "crates/culprit-core/src"
@@ -6413,6 +6435,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_secret_holders(root, rust, report=print)
     verify_shared_analysis_policy(root, rust)
     verify_core_report_bindings(root, rust)
+    verify_cli_roster(root, rust)
     verify_dataset_owners(root, rust)
     verify_capture_type_ownership(root, rust)
     verify_capture_registrations(root, rust)

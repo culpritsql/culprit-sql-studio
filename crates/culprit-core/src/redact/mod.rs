@@ -468,10 +468,7 @@ fn redact_snapshot_with<E>(
                 if let Some(error) = &mut costs.top_error
                     && !error.is_empty()
                 {
-                    *error = source_labels
-                        .native()
-                        .public_statement_error(profile, error)
-                        .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into());
+                    *error = source_labels.statement_error(profile, error);
                 }
             }
             q.native_identity = None;
@@ -539,7 +536,7 @@ fn redact_snapshot_with<E>(
     if let Some(p) = &mut s.pressure {
         let mut labels = pressure::redact(&mut p.base, &snapshot.server.database, profile, &lookup);
         if let Some(retention) = p.native.retention.take() {
-            let states = source_labels.native().transaction_states();
+            let states = source_labels.transaction_states();
             let result = source_labels.try_read(|sources| {
                 retention.redact_for_sharing(&snapshot.server.database, states, &mut |kind, value| match kind {
                     SensitiveKind::SourceName => sources.name(value),
