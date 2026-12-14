@@ -3,6 +3,7 @@ use super::{
     native_session_context, owner, request,
 };
 use crate::telemetry::CapturedActivity;
+use crate::telemetry::MssqlDiagnosticFocus;
 use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow, SourceObservation};
 use crate::{blocking, telemetry::activity_frame::tests as frames};
 use culprit_model::NativeIdentity;
@@ -188,7 +189,7 @@ fn a_negative_mars_peer_disqualifies_the_whole_generation_before_any_selection_o
         let selected = ActivityEvidence::select_frame(&frame, &ActivityPolicy::default()).unwrap();
         assert_eq!(selected.conditions.contains_key(&positive.key), !negative);
         assert_eq!(selected.conditions.contains_key(&tail.key), !negative);
-        assert_eq!(frame.page_wait_task_requests().unwrap().is_empty(), negative);
+        assert_eq!(MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap().is_empty(), negative);
         let mut waiter = request("44");
         blocked(&mut waiter, vec![owner("42")]);
         let all = [rows.to_vec(), vec![waiter]].concat();

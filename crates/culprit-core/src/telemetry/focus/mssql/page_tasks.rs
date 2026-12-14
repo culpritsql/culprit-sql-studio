@@ -5,41 +5,10 @@ use crate::telemetry::{
     ActivityFrameEvidence, ActivityRequestFocus, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
     DiagnosticSignal,
 };
-use culprit_model::ActivityScopeBasis;
 use culprit_model::error::Result;
-use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_protocol::{ActivityCondition, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_protocol::{CollectionStop, NativeReadContext};
-
-impl ActivityFrameEvidence<'_> {
-    /// The caller authenticates the frame first. Every eligible retained request is included; capacity policy
-    /// may refuse the resulting request, but cannot silently replace the roster with a prefix or one trigger.
-    pub fn page_wait_task_requests(&self) -> Result<Vec<ActivityRequestSelector>> {
-        if !self.read_complete() {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        let mut requests = Vec::new();
-        for row in self.rows() {
-            let observation = row.observation;
-            if !self.has_session_generation_authority(&observation.key.session)
-                || observation.scope != ActivityScopeBasis::RequestDatabase
-                || observation.key.request.is_none()
-            {
-                continue;
-            }
-            let Some(statement_identity) = &observation.statement_identity else { continue };
-            if row.reference.is_none() {
-                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-            }
-            requests.push(ActivityRequestSelector {
-                key: observation.key.clone(),
-                statement_identity: statement_identity.clone(),
-            });
-        }
-        Ok(requests)
-    }
-}
 
 impl DiagnosticEpisode {
     pub fn matches_page_wait_tasks_focus(&self, focus: &ActivityRequestFocus, context: &NativeReadContext) -> bool {
@@ -82,7 +51,7 @@ impl DiagnosticEpisode {
         if !self.matches_page_wait_tasks_focus(&focus, context) {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let original_requests = frame.page_wait_task_requests()?;
+        let original_requests = MssqlDiagnosticFocus::page_wait_task_requests(frame)?;
         Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
             focus: Box::new(focus),
             original_context: Box::new(context.clone()),
