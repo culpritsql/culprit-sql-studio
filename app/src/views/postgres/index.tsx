@@ -3,6 +3,7 @@ import { count } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import type { EnginePanels } from "../engine-panels";
 import { CountedDeadlockDetails } from "./CountedDeadlockDetails";
+import { HypertableChunks, schemaTableHeading } from "./Hypertable";
 import { TableSignalFacts } from "./TableSignalFacts";
 import { postgresMultixacts } from "./health";
 
@@ -23,6 +24,8 @@ function PostgresOperationalHealthDetails({ report }: { report: Report }) {
 
 export const panels = Object.freeze<EnginePanels>({
   CountedDeadlockDetails,
+  schemaTableHeading,
+  SchemaTableHeaderPanels: HypertableChunks,
   SchemaTableFacts: TableSignalFacts,
   OperationalHealthDetails: PostgresOperationalHealthDetails,
 });

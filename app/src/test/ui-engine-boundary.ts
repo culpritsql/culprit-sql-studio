@@ -39,10 +39,10 @@ function detailPayloads(file: "NativeDetail" | "SharedDetail") {
 }
 const nativeReports = detailPayloads("NativeDetail");
 for (const name of detailPayloads("SharedDetail")) nativeReports.delete(name);
-const aliases = new Set(["sql server", "postgresql", "timescaledb", "yugabytedb", "azure sql", "mariasql", "tsql", "ysql", "docdb", "showplanxml", "sqlplan"]);
+const aliases = new Set(["sql server", "postgresql", "timescaledb", "hypertable", "yugabytedb", "azure sql", "mariasql", "tsql", "ysql", "docdb", "showplanxml", "sqlplan"]);
 const nativeSources = new Set(["docdb-activity-history", "query-store", "performance-schema"]);
 const languages = new Set(["StandardSQL", "MSSQL", "PostgreSQL", "MySQL", "MariaSQL", "SQLite"]);
-const nativeType = /^(?:Mssql|Mysql|MySql|Postgres|Yugabyte|Sqlite|Clickhouse|ClickHouse|Timescale|MariaDb|MariaDB|Docdb)(?:[A-Z]|$)/;
+const nativeType = /^(?:Mssql|Mysql|MySql|Postgres|Yugabyte|Sqlite|Clickhouse|ClickHouse|Timescale|Hypertable|MariaDb|MariaDB|Docdb)(?:[A-Z]|$)/;
 const planField = /^(?:docdb|current_type_schema|operator_shape|page_server_io|compiled_parameters|Parameters|flavor|EstimateCPU|EstimateIO|Rows Removed by Filter|I\/O (?:Read|Write) Time|WAL Bytes)$/;
 const planType = /^(?:DocdbMetrics|MssqlCurrentTableType|MssqlCurrentTypeSchema|MssqlIndexParentKind|PlanPageServerIo)$/;
 
