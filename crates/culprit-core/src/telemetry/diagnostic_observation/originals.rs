@@ -10,7 +10,7 @@ use crate::telemetry::{
     OriginalObservationVerdict, ProviderIncident, diagnostic_original_observed_until, diagnostic_original_source_kind,
 };
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
+use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticOriginals, NativeRecordIdentity};
 
 pub type DiagnosticOriginalRow<'a> = culprit_protocol::DiagnosticOriginalRow<'a, TelemetryRecord>;
 
@@ -53,24 +53,16 @@ impl DiagnosticOriginalEvidence {
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<Self> {
         let kind = diagnostic_original_source_kind(source).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        if source.observation.snapshot().is_some_and(|snapshot| rows.len() != snapshot.records as usize) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let classifier = OriginalCaptureClassifier::new(kind, source, rows)?;
+        let originals = DiagnosticOriginals::new(source, input, rows)?;
+        let classifier = OriginalCaptureClassifier::new(kind, &originals)?;
         let mut healthy_subjects = std::collections::HashMap::new();
-        let mut references = BTreeSet::new();
         let mut conditions = BTreeMap::new();
         let mut groups = BTreeMap::<String, OriginalGroup>::new();
         for row in rows {
-            row.verify(source, input)?;
             if let DiagnosticSourceKind::Provider(family) = kind
                 && family.observes_healthy(source, row.record)
             {
                 healthy_subjects.insert(row.reference.native_key.clone(), row.reference.clone());
-            }
-            let key = row.reference.key()?;
-            if !references.insert(key.clone()) {
-                return Err(culprit_model::locate_error!(invalid()));
             }
             let Some(condition) = classifier.condition(row.record) else { continue };
             let signal = DiagnosticSignal::OriginalObservation {
@@ -86,15 +78,15 @@ impl DiagnosticOriginalEvidence {
                 return Err(DeliveryProblem::Capacity.error());
             }
             group.references.push(row.reference.clone());
-            conditions.insert(key, condition);
+            conditions.insert(row.reference.key()?, condition);
         }
         Ok(Self {
             parent: input.clone(),
             source: source.clone(),
             cleared_boundary_source: cleared_boundary_source(kind, source, rows),
             healthy_subjects,
-            pressure: ReplicationPressureFrame::from_verified(source, rows)?,
-            counter_history: CounterIncidentFrame::from_verified(source, rows)?,
+            pressure: ReplicationPressureFrame::from_verified(&originals)?,
+            counter_history: CounterIncidentFrame::from_verified(&originals)?,
             groups,
             conditions,
         })
@@ -288,9 +280,7 @@ impl DiagnosticOriginalEvidence {
         analyzed_at: &str,
     ) -> Result<DiagnosticObservationUpdate> {
         let scope = self.source.diagnostic_scope()?;
-        if self.source.captured_range()?.scope_id != self.parent.source_scope_id
-            || previous.is_some_and(|checkpoint| checkpoint.target != self.source.target)
-        {
+        if previous.is_some_and(|checkpoint| checkpoint.target != self.source.target) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let at =

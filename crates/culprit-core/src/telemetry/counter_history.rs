@@ -12,7 +12,7 @@ use culprit_mysql_knowledge::member_history::ReplicationMemberInterval;
 use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
 use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 use culprit_postgres_knowledge::replication_errors::PostgresErrorInterval;
-use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticOriginals};
 mod history;
 mod mysql;
 use culprit_mysql_knowledge::admission_history::MysqlConnectionRefusalInterval;
@@ -241,12 +241,10 @@ pub enum CounterIncidentFrame {
     MysqlDigests(MysqlDigestFrame),
 }
 impl CounterIncidentFrame {
-    pub(super) fn from_verified(
-        source: &CollectionDescription,
-        rows: &[DiagnosticOriginalRow<'_>],
-    ) -> Result<Option<Self>> {
+    pub(super) fn from_verified(originals: &DiagnosticOriginals<'_, TelemetryRecord>) -> Result<Option<Self>> {
+        let source = originals.source();
         match CounterHistorySource::for_capture(source) {
-            Some(family) => family.frame(source, rows),
+            Some(family) => family.frame(source, originals.rows()),
             None => Ok(None),
         }
     }

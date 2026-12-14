@@ -1,5 +1,5 @@
 //! An authenticated complete replication capture can open, sustain, or positively clear a subject's incident.
-use super::{CollectionDescription, DiagnosticCaptureRef, DiagnosticOriginalRow, Result, invalid};
+use super::{CollectionDescription, DiagnosticCaptureRef, DiagnosticOriginalRow, Result, TelemetryRecord, invalid};
 use crate::telemetry::replication_trends::member_reading_in_capture;
 use crate::telemetry::{ProviderIncident, ReplicationGauge, ReplicationPressureTrigger};
 use culprit_mysql_knowledge::diagnostic_incident::MysqlDiagnosticIncident;
@@ -7,6 +7,7 @@ use culprit_mysql_knowledge::member_history::{
     ReplicationMemberCondition, ReplicationMemberInterval, ReplicationMemberReading,
 };
 use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::DiagnosticOriginals;
 use culprit_protocol::replication_pressure::{
     ReplicationGaugeReading, ReplicationPressurePoint, ReplicationReadings, qualified_context, replication_history,
 };
@@ -29,21 +30,12 @@ impl ReplicationHistoryFrame {
         if qualified_context(source).is_none() {
             return Ok(None);
         }
-        if source.captured_range()?.scope_id != parent.source_scope_id
-            || !source.observation.snapshot().is_some_and(|header| header.records as usize == rows.len())
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        for row in rows {
-            row.verify(source, parent)?;
-        }
-        Self::from_verified(source, rows)
+        Self::from_verified(&DiagnosticOriginals::new(source, parent, rows)?)
     }
 
-    pub(super) fn from_verified(
-        source: &CollectionDescription,
-        rows: &[DiagnosticOriginalRow<'_>],
-    ) -> Result<Option<Self>> {
+    pub(super) fn from_verified(originals: &DiagnosticOriginals<'_, TelemetryRecord>) -> Result<Option<Self>> {
+        let source = originals.source();
+        let rows = originals.rows();
         let Some(context) = qualified_context(source) else {
             return Ok(None);
         };
