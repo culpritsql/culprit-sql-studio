@@ -1,10 +1,10 @@
 //! Retained catalog coverage records measured datasets separately from their supplied inputs.
 //! Only a registered canonical projection can add a source to a check snapshot.
 use super::ProjectedCatalog;
-use crate::StateSnapshotDescription;
+use crate::{DatasetFields, StateSnapshotDescription};
 use culprit_model::{
-    LocalizedText, Result, SourceId,
-    coverage::{SourceOutcome, SourceState, read_outcome},
+    Capability, LocalizedText, Result, SourceId,
+    coverage::{Coverage, SourceOutcome, SourceState, read_outcome, sources},
     derived_diagnosis::DerivedContextIssue as Issue,
     message,
 };
@@ -78,18 +78,6 @@ impl<D> CatalogCoverage<D> {
         Ok(())
     }
 
-    /// A registered owner maps a native read to its canonical check source, if it supplies one.
-    pub fn record_declared(&mut self, dataset: D, input: u16, source: Option<SourceId>, projected: &ProjectedCatalog) {
-        if let Some(source) = source {
-            self.set_canonical(source, projected.rows.is_empty(), projected.complete);
-        }
-        self.record(dataset, input, projected.complete);
-    }
-
-    pub fn record_combined(&mut self, source: SourceId, empty: bool) {
-        self.set_canonical(source, empty, true);
-    }
-
     fn set_canonical(&mut self, source: SourceId, empty: bool, complete: bool) {
         let state = if !complete {
             SourceState::Partial
@@ -119,6 +107,51 @@ impl<D> CatalogCoverage<D> {
         for outcome in &self.canonical {
             replace_or_insert(sources, outcome.clone());
         }
+    }
+}
+
+impl<D> CatalogCoverage<DatasetFields<D>> {
+    /// A registered interpreter can supply these canonical sources. Native-only
+    /// observations retain the outcomes from their own snapshot instead.
+    pub fn record_declared(&mut self, dataset: DatasetFields<D>, input: u16, projected: &ProjectedCatalog) {
+        let source = match dataset {
+            DatasetFields::Tables => sources::TABLES,
+            DatasetFields::Indexes => sources::INDEXES,
+            DatasetFields::Columns => sources::COLUMNS,
+            DatasetFields::ForeignKeys => sources::FOREIGN_KEYS,
+            DatasetFields::CheckConstraints => sources::CHECK_CONSTRAINTS,
+            DatasetFields::Sequences => sources::SEQUENCE_CAPACITY,
+            _ => return self.record(dataset, input, false),
+        };
+        self.set_canonical(SourceId::from_static(source), projected.rows.is_empty(), projected.complete);
+        self.record(dataset, input, projected.complete);
+    }
+}
+
+impl<D: PartialEq> CatalogCoverage<DatasetFields<D>> {
+    /// Only owners that inspect constraints across both sources opt into this outcome.
+    pub fn record_constraint_issues(&mut self, empty: bool) {
+        if self.has_constraint_inputs() {
+            self.set_canonical(SourceId::from_static(sources::CONSTRAINTS), empty, true);
+        }
+    }
+
+    pub fn has_constraint_inputs(&self) -> bool {
+        self.complete.contains(&DatasetFields::ForeignKeys) && self.complete.contains(&DatasetFields::CheckConstraints)
+    }
+
+    /// Point catalogs establish structural capabilities alone. In particular,
+    /// an index snapshot cannot establish a full interval of index usage.
+    pub fn standalone_capabilities(&self, tables_prove_statistics: bool) -> Coverage {
+        let mut granted = Coverage::default();
+        let tables = self.complete.contains(&DatasetFields::Tables);
+        if tables || self.complete.contains(&DatasetFields::Indexes) {
+            granted.delivered(Capability::TableStats);
+        }
+        if self.complete.contains(&DatasetFields::Statistics) || (tables && tables_prove_statistics) {
+            granted.delivered(Capability::Statistics);
+        }
+        granted
     }
 }
 
@@ -164,11 +197,73 @@ mod tests {
     }
 
     #[test]
+    fn standalone_capabilities_distinguish_measured_structure_from_index_usage() {
+        type Dataset = DatasetFields<()>;
+        for (dataset, complete, table_statistics, structure, statistics) in [
+            (Dataset::Tables, true, true, true, true),
+            (Dataset::Tables, true, false, true, false),
+            (Dataset::Tables, false, true, false, false),
+            (Dataset::Indexes, true, true, true, false),
+            (Dataset::Indexes, false, true, false, false),
+            (Dataset::Columns, true, true, false, false),
+            (Dataset::Statistics, true, false, false, true),
+        ] {
+            let mut coverage = CatalogCoverage::default();
+            coverage.record(dataset, 0, complete);
+            let capabilities = coverage.standalone_capabilities(table_statistics);
+            assert_eq!(capabilities.has(Capability::TableStats), structure, "{dataset:?}");
+            assert_eq!(capabilities.has(Capability::Statistics), statistics, "{dataset:?}");
+            assert!(!capabilities.has(Capability::IndexUsage));
+        }
+    }
+
+    #[test]
+    fn native_statistics_cannot_gain_coverage_through_an_undeclared_canonical_projection() {
+        let mut coverage = CatalogCoverage::default();
+        coverage.record_declared(
+            DatasetFields::<()>::Statistics,
+            2,
+            &ProjectedCatalog { rows: vec![], complete: true },
+        );
+        let mut outcomes = Vec::new();
+        coverage.apply_to(&mut outcomes);
+        assert!(outcomes.is_empty());
+        assert_eq!(coverage.inputs(), [2]);
+        assert_eq!(coverage.issues(), [Issue::PartialCatalog]);
+        assert!(!coverage.standalone_capabilities(true).has(Capability::Statistics));
+    }
+
+    #[test]
+    fn declared_constraints_require_both_complete_sources_and_keep_the_original_source_ids() {
+        type Dataset = DatasetFields<()>;
+        for (foreign_keys, checks) in [(true, true), (true, false), (false, true)] {
+            let mut coverage = CatalogCoverage::default();
+            for (input, dataset, complete) in
+                [(0, Dataset::ForeignKeys, foreign_keys), (1, Dataset::CheckConstraints, checks)]
+            {
+                coverage.record_declared(dataset, input, &ProjectedCatalog { rows: vec![], complete });
+            }
+            coverage.record_constraint_issues(true);
+            let mut outcomes = Vec::new();
+            coverage.apply_to(&mut outcomes);
+            assert_eq!(outcomes[0].source, "foreign_keys");
+            assert_eq!(outcomes[1].source, "check_constraints");
+            assert_eq!(
+                outcomes.get(2).map(|row| row.source.as_str()),
+                (foreign_keys && checks).then_some("constraints")
+            );
+        }
+    }
+
+    #[test]
     fn a_partial_declared_source_keeps_its_input_without_claiming_an_empty_population() {
         let mut coverage = CatalogCoverage::default();
-        for (dataset, index, complete) in [("tables", 7, true), ("indexes", 2, false), ("columns", 5, false)] {
+        type Dataset = DatasetFields<()>;
+        for (dataset, index, complete) in
+            [(Dataset::Tables, 7, true), (Dataset::Indexes, 2, false), (Dataset::Columns, 5, false)]
+        {
             let projection = ProjectedCatalog { rows: vec![], complete };
-            coverage.record_declared(dataset, index, Some(SourceId::from_static(dataset)), &projection);
+            coverage.record_declared(dataset, index, &projection);
         }
         let mut sources = Vec::new();
         coverage.apply_to(&mut sources);
@@ -177,7 +272,7 @@ mod tests {
         assert_eq!(sources[0].state, SourceState::Empty);
         assert_eq!(sources[1].state, SourceState::Partial);
         assert_eq!(coverage.inputs(), [2, 5, 7]);
-        assert_eq!(coverage.datasets(), ["tables"]);
+        assert_eq!(coverage.datasets(), [Dataset::Tables]);
         assert_eq!(coverage.issues(), [Issue::PartialCatalog]);
     }
 }

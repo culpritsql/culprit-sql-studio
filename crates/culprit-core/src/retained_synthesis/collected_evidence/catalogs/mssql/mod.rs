@@ -66,7 +66,7 @@ impl CatalogProjection for RetainedCatalog {
                 catalog.coverage.issue(Issue::PartialCatalog);
             }
         }
-        let assessed = catalog.has_constraint_inputs();
+        let assessed = catalog.coverage.has_constraint_inputs();
         RetainedCatalog::record_constraint_coverage(&mut catalog.coverage, assessed, catalog.constraints.is_empty());
     }
 }

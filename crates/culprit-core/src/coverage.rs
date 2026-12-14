@@ -13,14 +13,13 @@ use culprit_model::error::Error;
 /// External providers may still record custom source names.
 pub mod source_id {
     use culprit_model::coverage::sources::{
-        CATALOG, COLUMNS, DEADLOCKS, FOREIGN_KEYS, HISTOGRAMS, INDEXES, QUERY_COSTS, QUERY_ERRORS, QUERY_WAITS,
-        SETTINGS, STATISTICS, TABLE_STORAGE, TABLES, WORKLOAD,
+        CATALOG, CHECK_CONSTRAINTS, COLUMNS, DEADLOCKS, FOREIGN_KEYS, HISTOGRAMS, INDEXES, QUERY_COSTS, QUERY_ERRORS,
+        QUERY_WAITS, SETTINGS, STATISTICS, TABLE_STORAGE, TABLES, WORKLOAD,
     };
     pub use culprit_model::coverage::sources::{
         CONSTRAINTS, NATIVE_FAILURES, OPEN_TRANSACTIONS, REPLICATION, SEQUENCE_CAPACITY, SIZES, WAITS,
     };
     use culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE as READABLE_SECONDARY_RECOVERY;
-    pub const CHECK_CONSTRAINTS: &str = culprit_mssql::read_sources::catalog::CHECK_CONSTRAINTS.id;
     pub const OBJECTS: &str = culprit_mssql::read_sources::catalog::OBJECTS.id;
     pub const TRIGGERS: &str = culprit_mssql::read_sources::catalog::TRIGGERS.id;
     pub const PARTITIONS: &str = culprit_mssql::read_sources::catalog::PARTITIONS.id;
