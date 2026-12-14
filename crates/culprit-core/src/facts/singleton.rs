@@ -122,7 +122,7 @@ macro_rules! snapshot_field {
     ) => {
         mod $get {
             pub(super) const SELECT: $crate::facts::singleton::Select =
-                snapshot_field!(@select $owner, $fact::$variant $(, $($select)::+)?);
+                $crate::facts::singleton::snapshot_field!(@select $owner, $fact::$variant $(, $($select)::+)?);
         }
 
         pub fn $get(snapshot: &Snapshot) -> Option<&$ty> {
