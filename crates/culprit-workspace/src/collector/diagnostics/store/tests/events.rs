@@ -299,22 +299,35 @@ fn events_must_refer_to_an_existing_episode_revision_not_the_revision_they_are_c
 }
 
 #[test]
+fn the_observed_capture_cannot_move_a_request_to_a_different_row_in_an_admission() {
+    let mut harness = Harness::new();
+    let before = harness.episode();
+    let mut event = harness.admitted();
+    assert!(event.matches_episode(&before));
+    event.intent.focus.activity_participant_mut().unwrap().parent.row_ordinal += 1;
+    for distinct_record in [false, true] {
+        if distinct_record {
+            event.intent.focus.activity_participant_mut().unwrap().parent.record_id = digest(b"another activity row");
+        }
+        assert!(event.is_valid());
+        assert!(!event.matches_episode(&before));
+        assert!(DiagnosticRevision::with_investigation(&before, before.clone(), event.clone(), ANALYZED_AT).is_err());
+    }
+}
+
+#[test]
 fn full_event_original_is_authenticated_even_when_its_compact_native_relation_is_structurally_valid() {
     let mut harness = Harness::new();
     let before = harness.episode();
-    for changed in ["original", "receipt"] {
+    for changed in ["original", "other capture"] {
         let mut event = harness.admitted();
         if changed == "original" {
             event.intent.focus.activity_participant_mut().unwrap().original.elapsed_ms = Some("90001".into());
         } else {
-            event.intent.focus.activity_participant_mut().unwrap().parent.row_ordinal += 1;
-            assert!(event.matches_episode(&before));
-            // The same record at two positions is already inconsistent without a storage read.
-            assert!(
-                DiagnosticRevision::with_investigation(&before, before.clone(), event.clone(), ANALYZED_AT).is_err()
-            );
-            // A distinct, plausible receipt must still be checked against the original capture.
-            event.intent.focus.activity_participant_mut().unwrap().parent.record_id = digest(b"another activity row");
+            // The compact history cannot name every intermediate observation. Authenticate the
+            // supplied receipt against the stored capture even if the request itself matches.
+            event.intent.focus.activity_participant_mut().unwrap().parent.capture.observation_id =
+                digest(b"other capture");
         }
         assert!(event.matches_episode(&before));
         let revision =
