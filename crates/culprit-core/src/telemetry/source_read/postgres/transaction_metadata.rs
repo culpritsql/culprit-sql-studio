@@ -48,18 +48,14 @@ impl SourceReadResponse<'_> {
     fn transaction_metadata(self, focus: &SourceReadFocus) -> Result<TransactionMetadataAnswer> {
         let (key, _, mechanism) =
             focus.transaction_metadata_participant().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let sample = match self.optional_point()? {
-            Some((receipt, row)) => {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                    crate::facts::PostgresFact::PostgresTransactionMetadata(point),
-                )) = &row.body
-                else {
-                    return Err(culprit_model::locate_error!(invalid()));
-                };
-                Some((receipt, point.as_ref()))
-            }
-            None => None,
-        };
+        let sample = self
+            .optional_point()?
+            .map(|(receipt, row)| {
+                row.transaction_metadata_point(self.rows.source())
+                    .map(|point| (receipt, point))
+                    .ok_or_else(|| culprit_model::locate_error!(invalid()))
+            })
+            .transpose()?;
         TransactionMetadataAnswer::from_observation(self.receipts, key, mechanism, sample)
     }
 }

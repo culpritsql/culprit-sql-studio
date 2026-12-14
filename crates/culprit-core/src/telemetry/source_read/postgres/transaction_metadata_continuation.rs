@@ -5,9 +5,7 @@ use super::{
     TransactionMetadataContinuation,
 };
 use crate::telemetry::source_read::invalid;
-use crate::telemetry::{
-    SourceReadAnswer, SourceReadStageState, SourceReadStages, TelemetryRecord, transaction_metadata_fits_source,
-};
+use crate::telemetry::{SourceReadAnswer, SourceReadStageState, SourceReadStages, TelemetryRecord};
 use culprit_model::{ActivityKey, NativeIdentity};
 use culprit_postgres_knowledge::transaction_metadata::{TransactionMetadataAnswer, TransactionMetadataWait};
 use culprit_postgres_portable::capture::PostgresQuestion;
@@ -46,10 +44,7 @@ impl SourceReadFocus {
         };
         let [original_point] = rows else { return false };
         let reference = original_point.reference;
-        let Some(row) = original_point.record.operational() else { return false };
-        let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::PostgresTransactionMetadata(point),
-        )) = &row.body
+        let Some(point) = original_point.record.operational().and_then(|row| row.transaction_metadata_point(source))
         else {
             return false;
         };
@@ -59,7 +54,6 @@ impl SourceReadFocus {
         continuation.request.matches_parent(original_source, actor, &self.basis)
             && continuation.matches_original(reference, &context, point)
             && reference.validate_canonical_record(source, original_point.record).is_ok()
-            && transaction_metadata_fits_source(point, source)
     }
 }
 impl SourceReadFocus {
