@@ -1,4 +1,4 @@
-use super::{CollectionDescription, SnapshotDataset, SourceObservation, SourcePartition};
+use super::{CollectionDescription, SnapshotDataset, SourceObservation};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{ActivityObservation, ExportedRecord, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::identity::{DatabaseIdentity, SharedResourceKind};
@@ -11,6 +11,7 @@ use culprit_model::{
     coverage::{SourceState, StateSourceCoverage},
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::SourcePartition;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, QueryHistoryDescription};
 use serde_json::json;

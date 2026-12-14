@@ -94,17 +94,10 @@ impl CollectionDescription {
     }
 
     pub fn activity_blocking_result(&self) -> Option<&ActivityBlockingFocusResult> {
-        match &self.observation {
-            SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
-                Some(result)
-            }
-            SourceObservation::Activity {
-                header: Some(ActivityCaptureHeader::SourceRead(_)),
-                scope: Some(scope),
-                ..
-            } => scope.activity_blocking_result(),
-            _ => None,
-        }
+        self.observation
+            .focused_blocking_result()
+            .map(|(_, result)| result)
+            .or_else(|| self.metadata_lock_context().map(|(_, _, context)| &context.request))
     }
 
     pub fn focus(&self) -> Option<&ActivityRequestFocus> {

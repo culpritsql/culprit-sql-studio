@@ -480,30 +480,8 @@ impl EngineFact {
             if reader.accepts_point(row))
     }
 
-    pub(crate) fn is_valid_activity_source_read_source(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        snapshot: &culprit_protocol::ActivitySnapshotDescription,
-        header: &culprit_protocol::SourceReadHeader,
-    ) -> bool {
-        match self {
-            Self::Mysql(fact) => fact.is_valid_activity_source_read_source(source, snapshot, header),
-            Self::Mssql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
     pub(crate) fn accepts_activity_row(&self, row: &crate::telemetry::ActivityObservation) -> bool {
-        match self {
-            Self::Mysql(fact) => fact.accepts_activity_row(row),
-            Self::Mssql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn activity_blocking_result(&self) -> Option<&crate::telemetry::ActivityBlockingFocusResult> {
-        match self {
-            Self::Mysql(fact) => fact.activity_blocking_result(),
-            Self::Mssql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
-        }
+        self.metadata_lock_context().is_some_and(|context| context.accepts_row(row))
     }
 
     pub fn scope_activity_focus(&self) -> Option<&crate::telemetry::ActivityRequestFocus> {
