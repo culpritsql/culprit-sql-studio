@@ -55,7 +55,6 @@ pub struct LockTimeDiagnosis<'a> {
     origin: SectionProvenance,
     plans: CheckPlans<'a>,
     log_waits: CaptureWords,
-    handle: fn(&culprit_model::workload::QueryStat) -> Handle,
 }
 
 impl<'a> LockTimeDiagnosis<'a> {
@@ -65,14 +64,13 @@ impl<'a> LockTimeDiagnosis<'a> {
         origin: SectionProvenance,
         plans: CheckPlans<'a>,
         log_waits: CaptureWords,
-        handle: fn(&culprit_model::workload::QueryStat) -> Handle,
     ) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.refine_role = Some(FindingRole::LockTime);
         declaration.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.measured_wait_ms(WaitClass::Lock).is_some())
         })];
-        Self { declaration, policies, origin, plans, log_waits, handle }
+        Self { declaration, policies, origin, plans, log_waits }
     }
 }
 
@@ -162,7 +160,7 @@ impl Diagnosis for LockTimeDiagnosis<'_> {
     }
 
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
-        words(wording, case, self.log_waits, self.handle)
+        words(wording, case, self.log_waits)
     }
 }
 
@@ -203,19 +201,14 @@ fn historical(workload: &Workload, query: &culprit_model::workload::QueryStat, c
     if query_stopped(workload, query, complete).is_some() { Tense::Historical } else { Tense::Current }
 }
 
-fn words(
-    wording: &Wording<'_>,
-    wait: &LockWait<'_>,
-    log_waits: CaptureWords,
-    handle: fn(&culprit_model::workload::QueryStat) -> Handle,
-) -> Words {
+fn words(wording: &Wording<'_>, wait: &LockWait<'_>, log_waits: CaptureWords) -> Words {
     let query = wait.question.query;
     let workload = wait.question.workload;
     let recorded = format::duration(wait.recorded_ms);
     let mut words = Words {
         title: t!(
             "check.lock_time.title.recorded",
-            handle = capitalize(&handle(query).words()),
+            handle = capitalize(&wording.query_handle_of(query).words()),
             tense = if wording.tense() == Tense::Historical { "past" } else { "present" },
             lock = &recorded
         ),
