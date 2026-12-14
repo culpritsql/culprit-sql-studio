@@ -1,5 +1,6 @@
 use super::*;
 use culprit_model::plan_facts::{PlanParameter, PlanParameterComparison, PlanParameterContext};
+use culprit_model::{engine_access::PlanView, plan::NativePlanFacts};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -12,15 +13,16 @@ pub enum RetainedParameterMechanism {
     CachedSelectiveScan { scan_nodes: std::collections::BTreeSet<u32> },
 }
 
-pub fn retained_parameter_mechanism(
-    plan: &PortablePlan,
-    policy: &'static PlanPolicy,
-) -> Option<RetainedParameterMechanism> {
-    if plan.kind != PlanKind::Actual || plan.engine != crate::ID || *policy.id != crate::ID {
+/// A differing representation only supports advice with qualified runtime work
+/// on an actual SQL Server plan. Resolve the plan's policy before interpreting it.
+pub fn retained_parameter_mechanism<F: NativePlanFacts>(view: PlanView<'_, F>) -> Option<RetainedParameterMechanism> {
+    let plan = view.wire().portable();
+    if plan.kind != PlanKind::Actual || view.id() != crate::ID {
         return None;
     }
+    let policy = view.policy();
     let context = plan.facts.parameter_context.as_ref().filter(|context| context.is_valid())?;
-    let cx = Cx::new(plan, policy);
+    let cx = Cx::new(plan, &policy);
     if !cx.node_ids_unique || !has_runtime_evidence(&cx) {
         return None;
     }

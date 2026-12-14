@@ -3,4 +3,4 @@ pub mod agent_steps;
 pub mod catalog_projection;
 mod catalog_subjects;
 mod partition_scope;
-pub mod relational_inputs;
+mod relational_inputs;

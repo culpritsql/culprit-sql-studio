@@ -59,6 +59,14 @@ impl<'a> StoredStatement<'a> {
         self.0
     }
 
+    /// Only a retained batch can carry actual execution or input evidence.
+    pub(crate) fn retained_definition(&self) -> Result<&'a MssqlRetainedPlanDefinition> {
+        match self.0 {
+            Definition::Retained(row) => Ok(row),
+            Definition::Cached(_) => Err(DeliveryProblem::Integrity.error()),
+        }
+    }
+
     pub fn statement(&self) -> (&'a CachedStatementContext, &'a MssqlCachedPayload) {
         match self.0 {
             Definition::Cached(row) => (&row.context, &row.statement),

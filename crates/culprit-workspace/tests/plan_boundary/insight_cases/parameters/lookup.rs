@@ -469,21 +469,21 @@ fn original_parameter_lookup_evidence_survives_redaction_and_a_saved_plan_roundt
 
 #[test]
 fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_selective_scan_and_healthy_controls() {
-    use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism_in};
+    use culprit_mssql_portable::plan::{RetainedParameterMechanism, retained_parameter_mechanism};
 
     let lookup = lookup_plan();
     assert_eq!(
-        retained_parameter_mechanism_in(crate::plan_boundary::portable_input(&lookup)),
+        retained_parameter_mechanism(crate::fixture_admission::admit_plan(&lookup)),
         Some(RetainedParameterMechanism::CachedLookup { lookup_nodes: [2].into() })
     );
 
     let mut equal_int = lookup.clone();
     equal_int.facts_mut().parameter_context.as_mut().unwrap().parameters[0].integer_values_equal = Some(true);
-    assert_eq!(retained_parameter_mechanism_in(crate::plan_boundary::portable_input(&equal_int)), None);
+    assert_eq!(retained_parameter_mechanism(crate::fixture_admission::admit_plan(&equal_int)), None);
 
     let seek = parameterized_seek();
     assert_eq!(
-        retained_parameter_mechanism_in(crate::plan_boundary::portable_input(&seek)),
+        retained_parameter_mechanism(crate::fixture_admission::admit_plan(&seek)),
         Some(RetainedParameterMechanism::UnderestimatedSeek { seek_nodes: [0].into() })
     );
 
@@ -492,7 +492,7 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
         healthy_seek.root.est_rows = 10_000.0;
         healthy_seek.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(10_000.0);
     });
-    assert_eq!(retained_parameter_mechanism_in(crate::plan_boundary::portable_input(&healthy_seek)), None);
+    assert_eq!(retained_parameter_mechanism(crate::fixture_admission::admit_plan(&healthy_seek)), None);
 
     let mut scan_node = measured(4, "Clustered Index Scan", NodeKind::Scan, 50_000.0, 1.0, 1.0);
     scan_node.predicate = Some("[dbo].[orders].[customer]=[@customer]".into());
@@ -510,17 +510,14 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
         issues: vec![PlanParameterIssue::UnsupportedUse],
     });
     assert_eq!(
-        retained_parameter_mechanism_in(crate::plan_boundary::portable_input(&selective_scan)),
+        retained_parameter_mechanism(crate::fixture_admission::admit_plan(&selective_scan)),
         Some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes: [4].into() })
     );
 
     let roster = culprit_portable_roster::builtin_subset(&[ids::MSSQL]).unwrap();
     let view = culprit_core::engines::PlanView::resolve(&selective_scan, &roster).unwrap();
     assert_eq!(
-        culprit_plans::insights::retained_parameter_mechanism_in(PlanInput::for_policy(
-            view.wire().portable(),
-            view.policy()
-        )),
+        retained_parameter_mechanism(view),
         Some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes: [4].into() })
     );
     let mut foreign = selective_scan.portable().clone();
@@ -549,6 +546,6 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
             }
             _ => unreachable!(),
         }
-        assert_eq!(retained_parameter_mechanism_in(crate::plan_boundary::portable_input(&changed)), None, "{control}");
+        assert_eq!(retained_parameter_mechanism(crate::fixture_admission::admit_plan(&changed)), None, "{control}");
     }
 }

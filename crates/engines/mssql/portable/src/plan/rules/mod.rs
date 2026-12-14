@@ -110,7 +110,7 @@ pub(super) fn contribute(
 
 struct Cx<'a> {
     plan: &'a PortablePlan,
-    policy: &'static PlanPolicy,
+    policy: &'a PlanPolicy,
     nodes: Vec<&'a PlanNode>,
     node_ids_unique: bool,
     parent: BTreeMap<u32, &'a PlanNode>,
@@ -118,7 +118,7 @@ struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
-    fn new(plan: &'a PortablePlan, policy: &'static PlanPolicy) -> Self {
+    fn new(plan: &'a PortablePlan, policy: &'a PlanPolicy) -> Self {
         let nodes = plan.nodes();
         let parent = nodes.iter().flat_map(|node| node.children.iter().map(|child| (child.id, *node))).collect();
         let total = plan.total_cost.max(plan.root.subtree_cost).max(nodes.iter().map(|node| node.self_cost).sum());
