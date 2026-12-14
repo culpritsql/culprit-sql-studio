@@ -1,5 +1,6 @@
 //! Evidence about what a family of captured statements differs in.
 
+use crate::evidence::requirements::{QueryMeasure, Requirement};
 use std::sync::LazyLock;
 
 use crate::{Applicability, CheckDecl};
@@ -11,13 +12,15 @@ use culprit_model::{
 /// The optional native cache diagnosis contributes to the same family as
 /// the portable statement diagnosis, restricted to its own engine.
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("query-family").expect("declared check ID"), Category::Queries, || {
-            crate::CheckText {
-                title: culprit_model::t!("check.query_family.info.title"),
-                description: culprit_model::t!("check.query_family.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("query-family").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::FamiliesOrPlanCache)],
+        || crate::CheckText {
+            title: culprit_model::t!("check.query_family.info.title"),
+            description: culprit_model::t!("check.query_family.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|engine| engine.spec().query_family_grouping().is_some());
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration

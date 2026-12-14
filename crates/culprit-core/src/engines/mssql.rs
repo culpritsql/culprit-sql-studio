@@ -128,6 +128,7 @@ impl NativeEngineSpec for Mssql {
                 culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id,
                 culprit_mssql::read_sources::resources::RESOURCE_USE.id,
             ],
+            operational_sources: &[],
             per_node_index_usage_source: None,
         }
     }

@@ -4,9 +4,8 @@ use crate::Finding;
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::check_query_plan;
-use culprit_check_kit::evidence::requirements::QueryMeasure;
+
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::plan_insights::{PlanInsightReading, PlanInsightsDiagnosis};
 
@@ -14,11 +13,7 @@ use culprit_checks::plan_insights::{PlanInsightReading, PlanInsightsDiagnosis};
 use culprit_model::t;
 use culprit_model::{FindingId, SnapshotBase};
 
-check!(
-    PlanInsightsCheck: culprit_checks::plan_insights::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Query(QueryMeasure::CapturedPlans)],
-);
+check!(PlanInsightsCheck: culprit_checks::plan_insights::DECLARATION, kit = run);
 
 pub(crate) fn bind(
     source: crate::ResolvedSnapshot<'_>,

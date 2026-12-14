@@ -3,7 +3,6 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 
 #[cfg(test)]
 use culprit_model::t;
@@ -16,11 +15,7 @@ mod tests;
 
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&ConfigCheck];
 
-check!(
-    ConfigCheck: culprit_check_kit::settings::CONFIGURATION,
-    kit = run,
-    evidence = &[Evidence::Settings, Evidence::ConfigurationApplicability],
-);
+check!(ConfigCheck: culprit_check_kit::settings::CONFIGURATION, kit = run);
 
 pub(crate) fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     let source = context.source;

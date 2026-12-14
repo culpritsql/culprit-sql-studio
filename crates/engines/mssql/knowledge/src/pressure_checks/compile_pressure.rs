@@ -1,6 +1,8 @@
 //! The instance-wide compilation ratio qualifies context for this database's statement families.
 
-use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement};
+use culprit_check_kit::{
+    CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
+};
 use culprit_model::finding::{Category, Confidence, FindingRole, SubjectKind};
 use culprit_model::resources::signal_id;
 use culprit_model::workload::RATE_MIN_HOURS;
@@ -11,20 +13,17 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = super::declaration(
         CheckId::parse("compile-pressure").expect("declared check ID"),
         Category::Configuration,
+        &[Requirement::Pressure {
+            signal: Some(culprit_model::resources::signal_id::COMPILES_PER_BATCH),
+            timed_files: false,
+            complete: false,
+        }],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.compile_pressure.info.title"),
             description: culprit_model::t!("check.compile_pressure.info.description"),
         },
     );
     declaration.refine_role = Some(FindingRole::CompilePressure);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        scan.base()
-            .fields()
-            .pressure
-            .as_ref()
-            .and_then(|pressure| pressure.signal(&culprit_model::MetricKey::from_static(signal_id::COMPILES_PER_BATCH)))
-            .is_some()
-    })];
     declaration
 });
 

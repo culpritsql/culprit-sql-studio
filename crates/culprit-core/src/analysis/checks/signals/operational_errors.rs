@@ -2,25 +2,12 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
-use culprit_check_kit::evidence::requirements::Observation;
+
 use culprit_checks::operational_errors::OperationalErrorsDiagnosis;
 use culprit_model::SnapshotBase;
 
-check!(
-    OperationalErrorsCheck: culprit_checks::operational_errors::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Observed(
-        Observation::OperationalCounters,
-        &[
-            crate::source_id::ARCHIVER,
-            crate::source_id::SUBSCRIPTION_ERRORS,
-            crate::source_id::STANDBY_CONFLICTS,
-            crate::source_id::REDO_PRESSURE,
-        ],
-    )],
-);
+check!(OperationalErrorsCheck: culprit_checks::operational_errors::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> OperationalErrorsDiagnosis {
     let origin = crate::analysis::portable::scan_origin(source, base);

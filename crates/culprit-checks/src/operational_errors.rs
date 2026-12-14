@@ -4,7 +4,8 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue,
-    Scan, Verdict, Wording, Words, evidence::Requirement,
+    Scan, Verdict, Wording, Words,
+    evidence::requirements::{Observation, Requirement},
 };
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
 use culprit_model::resources::{FileScope, OperationalCounter, OperationalCounterKind as Kind};
@@ -19,17 +20,17 @@ fn metric(key: &str, value: MetricValue) -> MetricEvidence {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("operational-errors").expect("declared check ID"), Category::Maintenance, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.operational_errors.info.title"),
-                description: culprit_model::t!("check.operational_errors.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("operational-errors").expect("declared check ID"),
+        Category::Maintenance,
+        &[Requirement::Observed(Observation::OperationalCounters, &[])],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.operational_errors.info.title"),
+            description: culprit_model::t!("check.operational_errors.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
-    // Receipt coverage remains an upper evidence gate until it is in the portable scan.
-    declaration.requires = &[Requirement::Observed(|_| false)];
     declaration
 });
 

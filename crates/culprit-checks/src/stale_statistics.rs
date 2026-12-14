@@ -11,7 +11,8 @@ use culprit_check_kit::statement_handle::{TableTarget, first_verb};
 use culprit_check_kit::workload_finding::{amount_severity_of, query_impact};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
-    Scan, ScoreBasis, Verdict, Wording, Words, evidence::Requirement, severity_score, statistics::StaleStatistics,
+    Scan, ScoreBasis, Verdict, Wording, Words, evidence::requirements::Requirement, severity_score,
+    statistics::StaleStatistics,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, FindingCause, FindingRole, QueryRef, Subject, SubjectKind,
@@ -73,17 +74,17 @@ const MAX_TABLES: usize = 8;
 pub type CapturedStatistics<'a> = BTreeMap<usize, Vec<(&'a PlanRelationName, &'a SqlIdent)>>;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("stale-stats").expect("declared check ID"), Category::Maintenance, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.stale_stats.info.title"),
-                description: culprit_model::t!("check.stale_stats.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("stale-stats").expect("declared check ID"),
+        Category::Maintenance,
+        &[Requirement::Statistics],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.stale_stats.info.title"),
+            description: culprit_model::t!("check.stale_stats.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().stale_stats);
     declaration.capabilities = &[Capability::Statistics];
-    // No complete native statistics source is present in the portable scan.
-    declaration.requires = &[Requirement::Observed(|_| false)];
     declaration.refine_role = Some(FindingRole::StaleStats);
     declaration
 });

@@ -4,12 +4,11 @@ use super::Finding;
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::{indexes::AdmittedCatalog, stale_statistics::StaleStatsDiagnosis};
 use culprit_portable_roster::BuiltinPlanExt;
 
-check!(StaleStatsCheck: culprit_checks::stale_statistics::DECLARATION, kit = run, evidence = &[Evidence::Statistics]);
+check!(StaleStatsCheck: culprit_checks::stale_statistics::DECLARATION, kit = run);
 
 pub(crate) fn bind<'a>(
     source: crate::ResolvedSnapshot<'a>,

@@ -3,11 +3,8 @@
 use super::{Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
-use crate::{
-    ResolvedSnapshot,
-    analysis::{evidence::Requirement as Evidence, plan_presentation::PlanInput},
-};
-use culprit_check_kit::evidence::requirements::QueryMeasure;
+use crate::{ResolvedSnapshot, analysis::plan_presentation::PlanInput};
+
 use culprit_checks::heavy_query::{self as portable, HeavyDiagnosis, Observations, RewriteCatalog, StatementPlan};
 use culprit_checks::indexes::AdmittedCatalog;
 use culprit_model::{
@@ -22,10 +19,7 @@ use portable::IdleKind;
 #[cfg(test)]
 use portable::StatementKind;
 
-check!(
-    HeavyQueryCheck: culprit_checks::heavy_query::DECLARATION, kit = run,
-    evidence = &[Evidence::Query(QueryMeasure::Work)],
-);
+check!(HeavyQueryCheck: culprit_checks::heavy_query::DECLARATION, kit = run);
 
 #[cfg(test)]
 pub(crate) fn heavy_query(snapshot: &Snapshot) -> Vec<Finding> {

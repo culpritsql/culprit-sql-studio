@@ -4,17 +4,12 @@ use super::{Finding, QueryStat, check_query_plan, log_lock_waits};
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::evidence::requirements::QueryMeasure;
+
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::unstable_query::UnstableDiagnosis;
 use culprit_model::{CheckPlans, EngineId};
 
-check!(
-    UnstableQueryCheck: culprit_checks::unstable_query::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Query(QueryMeasure::Variance)],
-);
+check!(UnstableQueryCheck: culprit_checks::unstable_query::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> UnstableDiagnosis {
     let snapshot = source.wire();

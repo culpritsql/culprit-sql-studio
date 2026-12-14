@@ -1,5 +1,5 @@
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_core::analysis::evidence::Requirement;
+use culprit_check_kit::evidence::requirements::Requirement;
 use culprit_core::{Check, Finding, SnapshotDraft as Snapshot};
 use culprit_model::reports::verification::VerifyStatus;
 use culprit_model::{

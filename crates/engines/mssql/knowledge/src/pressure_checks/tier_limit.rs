@@ -1,7 +1,9 @@
 //! Grade tier-limited resources from their selected period and observed accounting population.
 
 use super::utilization::{Dimension, Resource};
-use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement};
+use culprit_check_kit::{
+    CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
+};
 use culprit_model::finding::{Category, Confidence, FindingRole, SubjectKind};
 use culprit_model::resources::{DataIoAccounting, ResourceSample};
 use culprit_model::span::last_span;
@@ -9,15 +11,16 @@ use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
 use std::sync::LazyLock;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        super::declaration(CheckId::parse("tier-limit").expect("declared check ID"), Category::Configuration, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.tier_limit.info.title"),
-                description: culprit_model::t!("check.tier_limit.info.description"),
-            }
-        });
+    let mut declaration = super::declaration(
+        CheckId::parse("tier-limit").expect("declared check ID"),
+        Category::Configuration,
+        &[Requirement::Pressure { signal: None, timed_files: false, complete: false }],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.tier_limit.info.title"),
+            description: culprit_model::t!("check.tier_limit.info.description"),
+        },
+    );
     declaration.refine_role = Some(FindingRole::TierLimit);
-    declaration.requires = &[Requirement::Observed(|scan| scan.base().fields().resources.len() >= 8)];
     declaration
 });
 

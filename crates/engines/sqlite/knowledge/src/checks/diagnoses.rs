@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, Check, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan,
-    Verdict, Wording, Words, evidence::Requirement,
+    Verdict, Wording, Words, evidence::requirements::Requirement,
 };
 use culprit_model::{
     Capability, CheckId, Result, SectionProvenance, Severity, Unit,
@@ -21,29 +21,33 @@ const DEFAULT_LOG_WINDOW_MINUTES: u32 = 24 * 60;
 pub static WAL: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Engines(super::APPLICABLE_ENGINES),
     dashboard_slot: Some(DashboardSignalSlot::OperationalHealth),
-    requires: &[Requirement::Source(reads::WAL_FILE)],
-    ..CheckDecl::new(CheckId::parse("sqlite-wal").expect("registered check id"), Category::Maintenance, || {
-        culprit_check_kit::CheckText {
+
+    ..CheckDecl::new(
+        CheckId::parse("sqlite-wal").expect("registered check id"),
+        Category::Maintenance,
+        &[Requirement::Additional(&[reads::WAL_FILE])],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.sqlite_wal.info.title"),
             description: culprit_model::t!("check.sqlite_wal.info.description"),
-        }
-    })
+        },
+    )
 });
 
 pub static LOG_ERRORS: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Engines(super::APPLICABLE_ENGINES),
     dashboard_slot: Some(DashboardSignalSlot::LoggedErrors),
     capabilities: &[Capability::QueryLog],
-    requires: &[Requirement::Source(reads::QUERY_LOG)],
-    ..CheckDecl::new(CheckId::parse("logged-errors").expect("registered check id"), Category::Queries, || {
-        culprit_check_kit::CheckText {
+
+    ..CheckDecl::new(
+        CheckId::parse("logged-errors").expect("registered check id"),
+        Category::Queries,
+        &[Requirement::Additional(&[])],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.logged_errors.info.title"),
             description: culprit_model::t!("check.logged_errors.info.description"),
-        }
-    })
+        },
+    )
 });
-
-pub const WAL_EVIDENCE_SOURCES: &[&str] = &[reads::WAL_FILE];
 
 pub fn bind_wal<'a>(origin: SectionProvenance, sample: Option<&'a SqliteFileHealth>) -> impl Check + 'a {
     WalDiagnosis(Contributed::new(origin, sample))

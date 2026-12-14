@@ -2,17 +2,12 @@
 
 use crate::analysis::checks::context::CheckContext;
 
-use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::Contributed;
 use culprit_mssql::catalog::index_operations::contention::{history::IndexPopulation, workload::IndexWorkload};
 use culprit_mssql::hot_rows::{ContentionRead, HotRowsDiagnosis};
 
-check!(
-    HotRowsCheck: culprit_mssql::hot_rows::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Source(crate::source_id::INDEX_CONTENTION)],
-);
+check!(HotRowsCheck: culprit_mssql::hot_rows::DECLARATION, kit = run);
 
 fn contention(snapshot: &Snapshot, counters: &IndexPopulation<'_>, workload: &IndexWorkload<'_>) -> ContentionRead {
     ContentionRead::observe(

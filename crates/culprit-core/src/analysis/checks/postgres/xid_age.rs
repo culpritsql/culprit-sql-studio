@@ -2,13 +2,11 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
-use culprit_check_kit::evidence::requirements::TableMeasure;
 
 use culprit_postgres_knowledge::xid_age::XidAgeDiagnosis;
 
-check!(XidAgeCheck: culprit_postgres_knowledge::xid_age::DECLARATION, kit = run, evidence = &[Evidence::Tables(TableMeasure::Xid)]);
+check!(XidAgeCheck: culprit_postgres_knowledge::xid_age::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> XidAgeDiagnosis {
     XidAgeDiagnosis::bind(Contributed::new(

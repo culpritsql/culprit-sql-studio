@@ -1,15 +1,16 @@
 //! Bind the columnar health diagnosis to the original observation set.
 
 use super::context::CheckContext;
-use crate::analysis::evidence::Requirement;
 use crate::{Finding, SnapshotDraft};
 use culprit_check_kit::Check;
 use culprit_clickhouse_knowledge::health::{self, check::DECLARATION};
 use culprit_model::Result;
 
-check!(ColumnarHealthCheck: DECLARATION, kit = run,
-    evidence = &[Requirement::ObservedFn(|snapshot| snapshot.clickhouse_observations().next().is_some(), health::check::SOURCES)],
-);
+check!(ColumnarHealthCheck: DECLARATION, kit = run, observes = has_observations);
+
+fn has_observations(snapshot: &SnapshotDraft) -> bool {
+    snapshot.clickhouse_observations().next().is_some()
+}
 
 fn bind(snapshot: &SnapshotDraft) -> Result<impl Check + '_> {
     Ok(health::check::bind(snapshot.section_origin()?, snapshot.clickhouse_observations().collect()))

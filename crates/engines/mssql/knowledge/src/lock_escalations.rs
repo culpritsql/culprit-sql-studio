@@ -2,7 +2,7 @@
 
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words,
-    evidence::{Requirement, counter_rate_per_day_since},
+    evidence::{counter_rate_per_day_since, requirements::Requirement},
     query_health::{per_execution, since_start_severity},
     statement_handle::TableTarget,
 };
@@ -24,14 +24,15 @@ use super::pressure_checks as kit;
 use crate::catalog::index_operations::contention::history::events::ESCALATIONS_METRIC;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        kit::declaration(CheckId::parse("lock-escalations").expect("declared check ID"), Category::Indexes, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.lock_escalations.info.title"),
-                description: culprit_model::t!("check.lock_escalations.info.description"),
-            }
-        });
-    declaration.requires = &[Requirement::Source("index contention")];
+    let mut declaration = kit::declaration(
+        CheckId::parse("lock-escalations").expect("declared check ID"),
+        Category::Indexes,
+        &[Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.lock_escalations.info.title"),
+            description: culprit_model::t!("check.lock_escalations.info.description"),
+        },
+    );
     declaration.refine_role = Some(FindingRole::LockEscalations);
     declaration
 });

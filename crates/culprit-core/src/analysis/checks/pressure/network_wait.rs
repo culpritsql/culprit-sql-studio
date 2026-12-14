@@ -2,18 +2,11 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::evidence::requirements::QueryMeasure;
+
 use culprit_checks::network_wait::NetworkWaitDiagnosis;
 use culprit_model::Result;
 
-use culprit_model::waits::WaitClass;
-
-check!(
-    NetworkWaitCheck: culprit_checks::network_wait::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Query(QueryMeasure::Waits(WaitClass::Network))],
-);
+check!(NetworkWaitCheck: culprit_checks::network_wait::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> Result<Vec<Finding>> {
     context.evaluate(&NetworkWaitDiagnosis)

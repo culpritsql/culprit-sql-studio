@@ -2,7 +2,10 @@
 
 use std::sync::LazyLock;
 
-use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement};
+use culprit_check_kit::{
+    CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words,
+    evidence::requirements::{Observation, Requirement},
+};
 use culprit_model::finding::{Category, Confidence, QueryRef, SubjectKind};
 use culprit_model::workload::QueryStat;
 use culprit_model::{CheckId, Fix, Result, SectionProvenance, Severity, Unit, format, key, t};
@@ -14,11 +17,18 @@ const HIGH_HOURLY_WAIT_MS: f64 = 60_000.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("sync-stats-refresh").expect("declared check ID");
-    let mut declaration = super::declaration(id, Category::Configuration, || culprit_check_kit::CheckText {
-        title: culprit_model::t!("check.sync_stats_refresh.info.title"),
-        description: culprit_model::t!("check.sync_stats_refresh.info.description"),
-    });
-    declaration.requires = &[Requirement::Observed(|scan| !scan.base().fields().waits.is_empty())];
+    let mut declaration = super::declaration(
+        id,
+        Category::Configuration,
+        &[Requirement::Observed(
+            Observation::SyncStatsWaits,
+            &[culprit_model::coverage::sources::WAITS, culprit_model::coverage::sources::QUERY_WAITS],
+        )],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.sync_stats_refresh.info.title"),
+            description: culprit_model::t!("check.sync_stats_refresh.info.description"),
+        },
+    );
     declaration
 });
 

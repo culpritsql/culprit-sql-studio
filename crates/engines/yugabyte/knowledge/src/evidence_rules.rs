@@ -7,6 +7,7 @@ use culprit_model::{SourceOutcome, t};
 /// YugabyteDB-owned evidence source declarations.
 pub const POLICY: EvidencePolicy = EvidencePolicy {
     settings_sources: &[],
+    operational_sources: &[],
     per_node_index_usage_source: Some(crate::DocdbRead::IndexUsage.source().name),
 };
 

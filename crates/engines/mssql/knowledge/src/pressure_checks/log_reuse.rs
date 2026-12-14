@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 use super::allocation::{AllocationReading, LOG_CAPACITY_SOURCE};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
-    evidence::Requirement, workload_finding::number,
+    evidence::requirements::{Observation, Requirement},
+    workload_finding::number,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
@@ -22,13 +23,13 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         CheckId::parse("log-reuse-blocked").expect("declared check ID"),
         Category::Configuration,
+        &[Requirement::Observed(Observation::Spaces, &[crate::pressure_checks::allocation::LOG_CAPACITY_SOURCE])],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.log_reuse_blocked.info.title"),
             description: culprit_model::t!("check.log_reuse_blocked.info.description"),
         },
     );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-    declaration.requires = &[Requirement::Source(LOG_CAPACITY_SOURCE)];
     declaration
 });
 

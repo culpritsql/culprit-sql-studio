@@ -4,7 +4,10 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
-    evidence::{RateBasis, Requirement, complete_workload, query_stopped},
+    evidence::{
+        RateBasis, complete_workload, query_stopped,
+        requirements::{QueryMeasure, Requirement},
+    },
     statement_handle::Handle,
     workload_finding::{number, statement_evidence, workload_at_least},
 };
@@ -15,20 +18,17 @@ use culprit_model::workload::{Cadence, QueryStat, Workload};
 use culprit_model::{CheckId, Fix, Result, SettingChange, Severity, Unit, format, key, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("jit-overhead").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.jit_overhead.info.title"),
-                description: culprit_model::t!("check.jit_overhead.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("jit-overhead").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::Jit)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.jit_overhead.info.title"),
+            description: culprit_model::t!("check.jit_overhead.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        scan.base().fields().workload.as_ref().is_some_and(|workload| {
-            workload.queries.iter().any(|query| query.costs.as_ref().is_some_and(|costs| costs.jit_ms.is_some()))
-        })
-    })];
     declaration
 });
 

@@ -5,7 +5,10 @@ use std::sync::LazyLock;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Tense, Verdict, Wording, Words,
     engine_policy::AnalysisPolicies,
-    evidence::{Requirement, assesses_all_queries, complete_workload, lock_advice, query_stopped},
+    evidence::{
+        complete_workload, lock_advice, query_stopped,
+        requirements::{QueryMeasure, Requirement},
+    },
     lock_advice::CaptureWords,
     query_health::{ErrorAdvice, FailureSource, LockQuestion, NativeFailure, StatementError, per_execution},
     statement_handle::capitalize,
@@ -22,21 +25,18 @@ const MIN_UNFINISHED_RUNS: f64 = 5.0;
 const MIN_UNFINISHED_SHARE: f64 = 0.01;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("failing-query").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.failing_query.info.title"),
-                description: culprit_model::t!("check.failing_query.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("failing-query").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::Failures)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.failing_query.info.title"),
+            description: culprit_model::t!("check.failing_query.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().failing_query);
     declaration.dashboard_slot = Some(DashboardSignalSlot::FailingQuery);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        assesses_all_queries(scan, Some("query costs"), |query| {
-            query.costs.as_ref().and_then(QueryCosts::unfinished).is_some()
-        })
-    })];
     declaration
 });
 

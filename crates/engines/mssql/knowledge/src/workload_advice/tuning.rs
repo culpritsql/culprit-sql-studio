@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, counter_period::CounterPeriod,
-    evidence::Requirement,
+    evidence::requirements::Requirement,
 };
 use culprit_model::catalog::IndexStat;
 use culprit_model::finding::{

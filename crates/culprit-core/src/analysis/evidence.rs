@@ -5,27 +5,38 @@ use crate::SnapshotDraft as Snapshot;
 use culprit_check_kit::evidence::requirements::{ScanEvidenceSource, TableMeasureFacts, table_is_measured};
 use culprit_model::{check_evidence::CheckEvidence, coverage::SourceState, engine_access::EngineAccess};
 
-use culprit_check_kit::evidence::requirements::{Observation, TableMeasure};
+use culprit_check_kit::evidence::requirements::{Observation, Requirement, TableMeasure};
 
-pub type Requirement<'a> = culprit_check_kit::evidence::requirements::Requirement<'a, Snapshot>;
+struct NativeEvidence {
+    spec: &'static dyn crate::engines::NativeEngineSpec,
+    observation: Option<bool>,
+}
 
-struct NativeEvidence(&'static dyn crate::engines::NativeEngineSpec);
+impl NativeEvidence {
+    fn new(engine: EngineAccess) -> Self {
+        Self { spec: crate::native_spec(engine.resolved()), observation: None }
+    }
+}
 
 impl culprit_check_kit::evidence::requirements::EvidenceContribution<Snapshot> for NativeEvidence {
     fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        self.0.evidence_policy()
+        self.spec.evidence_policy()
+    }
+
+    fn additional_observation(&self, _: &Snapshot) -> Option<bool> {
+        self.observation
     }
 
     fn verifies_index_catalog_sharding(&self) -> bool {
-        self.0.verifies_index_catalog_sharding()
+        self.spec.verifies_index_catalog_sharding()
     }
 
     fn index_catalog_problem(&self, source: &Snapshot, judged: &dyn Fn(&str, &str) -> bool) -> Option<String> {
-        self.0.index_catalog_problem(source, judged)
+        self.spec.index_catalog_problem(source, judged)
     }
 
     fn configuration_applicability_problem(&self, source: &Snapshot) -> Option<String> {
-        self.0.configuration_applicability_problem(source)
+        self.spec.configuration_applicability_problem(source)
     }
 
     fn query_has_internal_retries(&self, source: &Snapshot, query_id: &str) -> bool {
@@ -33,22 +44,31 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<Snapshot> f
             .workload
             .as_ref()
             .and_then(|w| w.query(query_id))
-            .is_some_and(|query| self.0.has_statement_retry_total(query))
+            .is_some_and(|query| self.spec.has_statement_retry_total(query))
     }
 }
 
 pub fn assess_in(requirements: &[Requirement<'_>], s: &Snapshot, engine: EngineAccess) -> CheckEvidence {
-    let contribution = NativeEvidence(crate::native_spec(engine.resolved()));
+    assess_registered(requirements, s, engine, None)
+}
+
+pub(super) fn assess_registered(
+    requirements: &[Requirement<'_>],
+    s: &Snapshot,
+    engine: EngineAccess,
+    observation: Option<bool>,
+) -> CheckEvidence {
+    let contribution = NativeEvidence { observation, ..NativeEvidence::new(engine) };
     culprit_check_kit::evidence::requirements::assess_with(requirements, s, engine, &contribution)
 }
 
 pub fn index_catalog_in(s: &Snapshot, engine: EngineAccess) -> Option<String> {
-    let contribution = NativeEvidence(crate::native_spec(engine.resolved()));
+    let contribution = NativeEvidence::new(engine);
     culprit_check_kit::evidence::requirements::index_catalog_with(s, engine, &contribution)
 }
 
 pub fn index_catalog_for_table_in(s: &Snapshot, schema: &str, table: &str, engine: EngineAccess) -> Option<String> {
-    let contribution = NativeEvidence(crate::native_spec(engine.resolved()));
+    let contribution = NativeEvidence::new(engine);
     culprit_check_kit::evidence::requirements::index_catalog_for_table_with(s, schema, table, engine, &contribution)
 }
 

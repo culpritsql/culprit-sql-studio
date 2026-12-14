@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, Scan, Verdict, Wording, Words,
-    evidence::Requirement, workload_finding::number,
+    evidence::requirements::Requirement, workload_finding::number,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, DashboardSignalSlot, FindingRole, Subject, SubjectKind,
@@ -23,18 +23,19 @@ pub struct NativeAdvice {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("replica-lag").expect("declared check ID"), Category::Configuration, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.replica_lag.info.title"),
-                description: culprit_model::t!("check.replica_lag.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("replica-lag").expect("declared check ID"),
+        Category::Configuration,
+        &[Requirement::Pressure { signal: None, timed_files: false, complete: false }],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.replica_lag.info.title"),
+            description: culprit_model::t!("check.replica_lag.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
     declaration.refine_role = Some(FindingRole::ReplicaLag);
     declaration.dashboard_slot = Some(DashboardSignalSlot::ReplicaLag);
     // Normalized rows alone cannot qualify complete native replication coverage.
-    declaration.requires = &[Requirement::Observed(|_| false)];
     declaration
 });
 

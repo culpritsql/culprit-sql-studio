@@ -15,12 +15,15 @@ struct CountedCheck {
 impl CountedCheck {
     fn new() -> Self {
         CountedCheck {
-            declaration: CheckDecl::new(CheckId::parse("test-replay").unwrap(), Category::Queries, || {
-                culprit_check_kit::CheckText {
+            declaration: CheckDecl::new(
+                CheckId::parse("test-replay").unwrap(),
+                Category::Queries,
+                &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
+                || culprit_check_kit::CheckText {
                     title: "Replay".into(),
                     description: "Counts executions of the embedded check.".into(),
-                }
-            }),
+                },
+            ),
             calls: AtomicUsize::new(0),
         }
     }

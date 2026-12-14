@@ -5,7 +5,7 @@ use std::{sync::LazyLock, time::Duration};
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, GradedSignal, Scan, Tense, Verdict, Wording,
-    Words, evidence::Requirement, workload_finding::number,
+    Words, evidence::requirements::Requirement, workload_finding::number,
 };
 use culprit_model::finding::{Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::resources::signal_id;
@@ -19,25 +19,20 @@ const CANDIDATE_MEMORY_KB: f64 = 16.0 * 1024.0;
 const MAX_CANDIDATES: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Queries, || {
-        culprit_check_kit::CheckText {
+    let mut declaration = CheckDecl::new(
+        CheckId::parse(ID).expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Pressure {
+            signal: Some(culprit_model::resources::signal_id::COMPILATION_WAITING),
+            timed_files: false,
+            complete: true,
+        }],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.compile_queue.info.title"),
             description: culprit_model::t!("check.compile_queue.info.description"),
-        }
-    });
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        scan.base()
-            .fields()
-            .pressure
-            .as_ref()
-            .and_then(|pressure| {
-                pressure
-                    .signal(&MetricKey::from_static(signal_id::COMPILATION_WAITING))
-                    .and_then(|s| s.current_database_queue())
-            })
-            .is_some()
-    })];
     declaration.graded_signal =
         Some(GradedSignal { key: MetricKey::parse(signal_id::COMPILATION_WAITING).expect("a valid signal key") });
     declaration

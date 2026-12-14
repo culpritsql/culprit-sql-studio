@@ -2,16 +2,11 @@
 
 use super::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::evidence::requirements::QueryMeasure;
+
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::plan_warnings::{PlanWarningsDiagnosis, WarningRead};
 
-check!(
-    PlanWarningsCheck: culprit_checks::plan_warnings::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Query(QueryMeasure::CapturedPlans)],
-);
+check!(PlanWarningsCheck: culprit_checks::plan_warnings::DECLARATION, kit = run);
 
 pub(crate) fn bind(
     source: crate::ResolvedSnapshot<'_>,

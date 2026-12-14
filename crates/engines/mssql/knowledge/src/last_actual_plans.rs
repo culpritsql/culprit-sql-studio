@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Verdict, Wording, Words,
-    evidence::Requirement,
+    evidence::requirements::{QueryMeasure, Requirement},
 };
 use culprit_model::{
     Fix, Result, Severity,
@@ -19,18 +19,16 @@ const LIVE_PROFILING: &str = "LIGHTWEIGHT_QUERY_PROFILING";
 
 const SETTING_SCORE: f64 = 4.8;
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut decl =
-        CheckDecl::new(culprit_model::CheckId::parse(ID).expect("declared check ID"), Category::Configuration, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.last_actual_plans.info.title"),
-                description: culprit_model::t!("check.last_actual_plans.info.description"),
-            }
-        });
+    let mut decl = CheckDecl::new(
+        culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        Category::Configuration,
+        &[Requirement::Settings, Requirement::Query(QueryMeasure::Work)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.last_actual_plans.info.title"),
+            description: culprit_model::t!("check.last_actual_plans.info.description"),
+        },
+    );
     decl.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
-    decl.requires = &[Requirement::Observed(|scan| {
-        let fields = scan.base().fields();
-        !fields.settings.is_empty() && fields.workload.as_ref().is_some_and(|w| !w.queries.is_empty())
-    })];
     decl
 });
 

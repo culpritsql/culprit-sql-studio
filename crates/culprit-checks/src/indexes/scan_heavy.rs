@@ -1,4 +1,5 @@
 //! Evaluate full-table read pressure from admitted portable catalog and statement measurements.
+use culprit_check_kit::evidence::requirements::{Requirement, TableMeasure};
 use std::sync::LazyLock;
 
 use super::*;
@@ -25,6 +26,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         culprit_model::CheckId::parse("scan-heavy").expect("declared check ID"),
         Category::Indexes,
+        &[Requirement::Tables(TableMeasure::Scans)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.scan_heavy.info.title"),
             description: culprit_model::t!("check.scan_heavy.info.description"),
@@ -32,7 +34,6 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().scan_heavy);
     declaration.capabilities = &[Capability::TableStats];
-    declaration.requires = &[culprit_check_kit::evidence::Requirement::Observed(has_table_scans)];
     declaration.refine_role = Some(FindingRole::ScanHeavy);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
@@ -466,9 +467,4 @@ fn word_scan_heavy(s: &ScanHeavy<'_>, wording: &Wording<'_>) -> Words {
     }
     words.caveats.push(t!("check.scan_heavy.caveat.counters"));
     words
-}
-
-fn has_table_scans(scan: &Scan<'_>) -> bool {
-    let tables = &scan.base().fields().tables;
-    !tables.is_empty() && tables.iter().all(|table| table.rows.is_some() && table.seq_rows_read.is_some())
 }

@@ -5,7 +5,10 @@ use std::sync::LazyLock;
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
     Verdict, Wording, Words,
-    evidence::{Requirement, assesses_all_queries, complete_workload, query_stopped},
+    evidence::{
+        complete_workload, query_stopped,
+        requirements::{QueryMeasure, Requirement},
+    },
     lock_advice::LockHolder,
     recorded_waits::{IntervalHistoryPolicy, WaitSource},
     workload_finding::{
@@ -152,16 +155,16 @@ impl Context<'_> {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut decl = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Queries, || {
-        culprit_check_kit::CheckText {
+    let mut decl = CheckDecl::new(
+        CheckId::parse(ID).expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::Work)],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.heavy_query.info.title"),
             description: culprit_model::t!("check.heavy_query.info.description"),
-        }
-    });
+        },
+    );
     decl.refine_role = Some(FindingRole::HeavyQuery);
-    decl.requires = &[Requirement::Observed(|scan| {
-        assesses_all_queries(scan, None, |query| query.total_time_ms.is_finite() && query.total_time_ms >= 0.0)
-    })];
     decl
 });
 

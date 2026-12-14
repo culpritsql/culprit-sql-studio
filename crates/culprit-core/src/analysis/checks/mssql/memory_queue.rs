@@ -4,21 +4,12 @@ use crate::analysis::checks::context::CheckContext;
 use culprit_model::engine_access::EngineAccess;
 
 use crate::analysis::checks::pressure::*;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_mssql::memory_queue::MemoryQueueDiagnosis;
 
 mod recorded;
 
-check!(
-    MemoryQueueCheck: culprit_mssql::memory_queue::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Pressure {
-        signal: Some(culprit_model::resources::signal_id::MEMORY_GRANTS_PENDING),
-        timed_files: false,
-        complete: true
-    }],
-);
+check!(MemoryQueueCheck: culprit_mssql::memory_queue::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> MemoryQueueDiagnosis {
     let point = recorded::qualified(source.wire(), EngineAccess::admitted(source.engine()));

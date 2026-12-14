@@ -5,21 +5,12 @@ use crate::analysis::checks::context::CheckContext;
 #[cfg(test)]
 use super::Snapshot;
 use super::{EngineAccess, Finding};
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_checks::worker_pressure::{WordsPolicy, WorkerPressureDiagnosis};
 
 use culprit_model::{SectionProvenance, UtcInstant};
 
-check!(
-    WorkerPressureCheck: culprit_checks::worker_pressure::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Pressure {
-        signal: Some(culprit_model::resources::signal_id::CONNECTIONS),
-        timed_files: false,
-        complete: true,
-    }],
-);
+check!(WorkerPressureCheck: culprit_checks::worker_pressure::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> culprit_model::error::Result<WorkerPressureDiagnosis> {
     let snapshot = source.wire();

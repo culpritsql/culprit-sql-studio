@@ -6,7 +6,7 @@ use culprit_mysql_portable::advice_fragments as frag;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words,
-    evidence::{Requirement, counter_rate_per_day},
+    evidence::counter_rate_per_day,
     settings::{CounterClock, setting_decision, setting_words, settings_change as settings_change_in},
     workload_finding::number as numeric,
 };
@@ -508,7 +508,6 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     static ENGINES: &[culprit_model::EngineId] = &[crate::ID];
     CheckDecl {
         applicability: Applicability::Engines(ENGINES),
-        requires: &[Requirement::Source(crate::reads::sources::SETTINGS.name)],
         ..(*culprit_check_kit::settings::CONFIGURATION).clone()
     }
 });

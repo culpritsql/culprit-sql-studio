@@ -1,7 +1,6 @@
 //! Project qualified cluster status into its owner diagnosis.
 
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::Contributed;
 use culprit_model::SnapshotBase;
@@ -12,11 +11,7 @@ fn has_cluster_health(snapshot: &Snapshot) -> bool {
     crate::facts::mysql::cluster_health(snapshot).is_some()
 }
 
-check!(
-    ClusterHealthCheck: culprit_mysql_knowledge::checks::CLUSTER_HEALTH,
-    kit = run,
-    evidence = &[Evidence::ObservedFn(has_cluster_health, &[crate::source_id::CLUSTER_HEALTH])],
-);
+check!(ClusterHealthCheck: culprit_mysql_knowledge::checks::CLUSTER_HEALTH, kit = run, observes = has_cluster_health);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> ClusterHealthDiagnosis {
     let health = crate::facts::mysql::cluster_health(source.wire()).cloned();

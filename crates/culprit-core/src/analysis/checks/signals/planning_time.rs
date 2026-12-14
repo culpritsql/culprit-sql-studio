@@ -2,16 +2,11 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::evidence::requirements::QueryMeasure;
+
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::planning_time::PlanningTimeDiagnosis;
 
-check!(
-    PlanningTimeCheck: culprit_checks::planning_time::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Query(QueryMeasure::Planning)],
-);
+check!(PlanningTimeCheck: culprit_checks::planning_time::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> PlanningTimeDiagnosis {
     let snapshot = source.wire();

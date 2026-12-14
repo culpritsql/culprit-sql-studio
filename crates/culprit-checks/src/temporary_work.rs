@@ -4,7 +4,10 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
-    evidence::{Requirement, complete_workload, query_stopped},
+    evidence::{
+        complete_workload, query_stopped,
+        requirements::{QueryMeasure, Requirement},
+    },
     statement_handle::capitalize,
     work_comparison::WorkComparison,
 };
@@ -17,24 +20,15 @@ use crate::temporary_work_evidence::{self, Measurement, TemporaryWorkEvidence};
 const MIN_QUERY_CONTEXT_SHARE: f64 = 0.01;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("temp-spill").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.temp_spill.info.title"),
-                description: culprit_model::t!("check.temp_spill.info.description"),
-            }
-        });
-    declaration.requires = &[Requirement::Observed(|scan| {
-        let fields = scan.base().fields();
-        fields.workload.as_ref().is_some_and(|workload| {
-            complete_workload(workload, &fields.sources)
-                && !workload.queries.is_empty()
-                && workload
-                    .queries
-                    .iter()
-                    .all(|query| query.temporary_work.as_ref().is_some_and(StatementTemporaryWork::has_measurements))
-        })
-    })];
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("temp-spill").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::TemporaryWork)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.temp_spill.info.title"),
+            description: culprit_model::t!("check.temp_spill.info.description"),
+        },
+    );
     declaration
 });
 

@@ -1,21 +1,16 @@
 //! Bind one original Query Store population to the two compiler diagnoses.
 
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use crate::{Finding, ResolvedSnapshot, source_id};
+use crate::{Finding, ResolvedSnapshot};
 use culprit_check_kit::Scan;
-use culprit_model::key;
+
 #[cfg(test)]
 use culprit_model::t;
 use culprit_mssql::pressure_checks::{
     compilation_policy::CompilationPolicyDiagnosis, compilation_queue::CompilationQueueDiagnosis, compilations,
 };
 
-check!(
-    CompilationPolicyCheck: culprit_mssql::pressure_checks::compilation_policy::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Source(source_id::QUERY_COMPILATION), Evidence::Incomplete(key!("evidence.compilation_policy_historical"))],
-);
+check!(CompilationPolicyCheck: culprit_mssql::pressure_checks::compilation_policy::DECLARATION, kit = run);
 
 pub(crate) fn bind<'a>(
     source: ResolvedSnapshot<'a>,

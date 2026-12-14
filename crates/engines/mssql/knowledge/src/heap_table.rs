@@ -6,7 +6,10 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording,
     Words,
     counter_period::CounterWindow,
-    evidence::{RateBasis, Requirement},
+    evidence::{
+        RateBasis,
+        requirements::{Requirement, TableMeasure},
+    },
 };
 use culprit_model::catalog::TableStat;
 use culprit_model::finding::{Category, Confidence, FindingFacts, FindingRole, Subject, SubjectKind};
@@ -18,15 +21,14 @@ const MEDIUM_FORWARDED_PER_DAY: f64 = 100_000.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("heap-table").expect("declared check ID");
-    let mut declaration = CheckDecl::new(id, Category::Maintenance, || culprit_check_kit::CheckText {
-        title: culprit_model::t!("check.heap_table.info.title"),
-        description: culprit_model::t!("check.heap_table.info.description"),
+    let mut declaration = CheckDecl::new(id, Category::Maintenance, &[Requirement::Tables(TableMeasure::Heap)], || {
+        culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.heap_table.info.title"),
+            description: culprit_model::t!("check.heap_table.info.description"),
+        }
     });
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.capabilities = &[Capability::TableStats];
-    declaration.requires = &[Requirement::Observed(|scan| {
-        scan.base().fields().tables.iter().any(|table| table.is_heap.is_some() && table.rows.is_some())
-    })];
     declaration.refine_role = Some(FindingRole::HeapTable);
     declaration
 });

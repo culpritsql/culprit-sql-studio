@@ -1,15 +1,19 @@
 //! The `backup-retention-short` check: automated backup retention is shorter than policy or full backups are stale.
 
 use super::*;
+use culprit_check_kit::evidence::requirements::{PostureMeasure, Requirement};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Where(network_posture),
-    ..CheckDecl::new(CheckId::parse("backup-retention-short").expect("declared check ID"), Category::Posture, || {
-        culprit_check_kit::CheckText {
+    ..CheckDecl::new(
+        CheckId::parse("backup-retention-short").expect("declared check ID"),
+        Category::Posture,
+        &[Requirement::Posture(PostureMeasure::BackupRetention)],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.backup_retention_short.info.title"),
             description: culprit_model::t!("check.backup_retention_short.info.description"),
-        }
-    })
+        },
+    )
 });
 
 posture_rule!(decide, |case: &Case| case.stale_full.map(|_| FindingCause::FullBackupAge));

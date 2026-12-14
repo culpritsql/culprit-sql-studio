@@ -1,9 +1,11 @@
 use super::*;
+use culprit_check_kit::evidence::requirements::Requirement;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         culprit_model::CheckId::parse("overlapping-index").expect("declared check ID"),
         Category::Indexes,
+        &[Requirement::IndexCatalog, Requirement::IndexHistory],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.overlapping_index.info.title"),
             description: culprit_model::t!("check.overlapping_index.info.description"),
@@ -12,10 +14,6 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage_or_filtered);
     declaration.index_advice = Some(culprit_model::finding::IndexAdviceRole::Cleanup);
     declaration.capabilities = &[Capability::IndexUsage];
-    declaration.requires = &[
-        culprit_check_kit::evidence::Requirement::Observed(super::has_index_catalog),
-        culprit_check_kit::evidence::Requirement::Observed(super::has_index_history),
-    ];
     declaration
 });
 

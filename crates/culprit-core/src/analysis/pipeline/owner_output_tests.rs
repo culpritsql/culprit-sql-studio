@@ -135,10 +135,12 @@ fn portable_check_output_requires_its_declaration_even_when_the_last_row_is_wron
     admitted.check = fixture_id();
     // A finding family may deliberately differ from the owning check. Its family never proves check ownership.
     let mut plugin = Portable {
-        declaration: CheckDecl::new(fixture_id(), Category::Queries, || CheckText {
-            title: "Test".into(),
-            description: "Test".into(),
-        }),
+        declaration: CheckDecl::new(
+            fixture_id(),
+            Category::Queries,
+            &[culprit_check_kit::evidence::requirements::Requirement::Unknown],
+            || CheckText { title: "Test".into(), description: "Test".into() },
+        ),
         findings: vec![admitted.clone()],
     };
     assert_eq!(culprit_checks::analyze(&scan, &roster, &[&plugin]).unwrap(), vec![admitted]);

@@ -2,19 +2,10 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 
 use culprit_mssql::pressure_checks::compile_pressure::CompilePressureDiagnosis;
 
-check!(
-    CompilePressureCheck: culprit_mssql::pressure_checks::compile_pressure::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Pressure {
-        signal: Some(culprit_model::resources::signal_id::COMPILES_PER_BATCH),
-        timed_files: false,
-        complete: false
-    }],
-);
+check!(CompilePressureCheck: culprit_mssql::pressure_checks::compile_pressure::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&CompilePressureDiagnosis)

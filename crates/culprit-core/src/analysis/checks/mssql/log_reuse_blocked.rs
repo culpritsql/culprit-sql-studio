@@ -2,17 +2,12 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::evidence::requirements::Observation;
+
 use culprit_model::SnapshotBase;
 
 use culprit_mssql::pressure_checks::log_reuse::LogReuseDiagnosis;
 
-check!(
-    LogReuseBlockedCheck: culprit_mssql::pressure_checks::log_reuse::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Observed(Observation::Spaces, &[crate::source_id::LOG_CAPACITY])],
-);
+check!(LogReuseBlockedCheck: culprit_mssql::pressure_checks::log_reuse::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> LogReuseDiagnosis {
     LogReuseDiagnosis::bind(super::storage_capacity::allocation_readings(source, base))

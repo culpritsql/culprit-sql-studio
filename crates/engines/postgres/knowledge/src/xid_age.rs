@@ -4,7 +4,9 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict,
-    Wording, Words, evidence::Requirement, maintenance::cleanup_holders_phrase,
+    Wording, Words,
+    evidence::requirements::{Requirement, TableMeasure},
+    maintenance::cleanup_holders_phrase,
 };
 use culprit_model::catalog::TableStat;
 use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
@@ -13,14 +15,14 @@ use culprit_model::{Capability, CheckId, Fix, MetricKey, Result, Severity, Snaps
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("xid-age").expect("declared check ID");
-    let mut declaration = CheckDecl::new(id, Category::Maintenance, || culprit_check_kit::CheckText {
-        title: culprit_model::t!("check.xid_age.info.title"),
-        description: culprit_model::t!("check.xid_age.info.description"),
+    let mut declaration = CheckDecl::new(id, Category::Maintenance, &[Requirement::Tables(TableMeasure::Xid)], || {
+        culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.xid_age.info.title"),
+            description: culprit_model::t!("check.xid_age.info.description"),
+        }
     });
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.capabilities = &[Capability::TableStats];
-    declaration.requires =
-        &[Requirement::Observed(|scan| scan.base().fields().tables.iter().any(|table| table.xid_age.is_some()))];
     declaration
 });
 

@@ -2,17 +2,12 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::evidence::requirements::QueryMeasure;
+
 use culprit_checks::runtime_variation::ParameterSensitiveDiagnosis;
 
 use culprit_model::{Result, SnapshotBase};
 
-check!(
-    ParameterSensitiveCheck: culprit_checks::runtime_variation::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Query(QueryMeasure::ParameterSpread)],
-);
+check!(ParameterSensitiveCheck: culprit_checks::runtime_variation::DECLARATION, kit = run);
 
 pub(crate) fn bind<'a>(source: crate::ResolvedSnapshot<'a>, base: &'a SnapshotBase) -> ParameterSensitiveDiagnosis<'a> {
     let snapshot = source.wire();

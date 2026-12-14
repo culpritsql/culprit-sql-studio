@@ -4,16 +4,11 @@ use super::Finding;
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_checks::held_cleanup::HeldCleanupDiagnosis;
 use culprit_model::SnapshotBase;
 
-check!(
-    HeldCleanupCheck: culprit_checks::held_cleanup::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Pressure { signal: None, timed_files: false, complete: false }],
-);
+check!(HeldCleanupCheck: culprit_checks::held_cleanup::DECLARATION, kit = run);
 
 pub(crate) fn bind(
     source: crate::ResolvedSnapshot<'_>,

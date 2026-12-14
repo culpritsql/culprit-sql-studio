@@ -1,7 +1,6 @@
 //! Attach the captured native MultiXact readings to the registered diagnosis.
 
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::Contributed;
 
@@ -11,11 +10,7 @@ fn has_multixacts(s: &Snapshot) -> bool {
     crate::facts::postgres::multixacts(s).next().is_some()
 }
 
-check!(
-    MultixactAgeCheck: culprit_postgres_knowledge::multixact::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::ObservedFn(has_multixacts, &[crate::source_id::MULTIXACTS])],
-);
+check!(MultixactAgeCheck: culprit_postgres_knowledge::multixact::DECLARATION, kit = run, observes = has_multixacts);
 
 pub(crate) fn bind<'a>(
     source: crate::ResolvedSnapshot<'a>,

@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, Tense, Verdict, Wording, Words,
-    evidence::{RateBasis, Requirement, assesses_all_queries, complete_workload, query_stopped},
+    evidence::{
+        RateBasis, complete_workload, query_stopped,
+        requirements::{QueryMeasure, Requirement},
+    },
     severity_score as base_score, share_score as score_for_share,
     statement_handle::{Handle, capitalize},
     workload_finding::{number, statement_evidence, workload_at_least, workload_export, workload_ran_phrase},
@@ -24,20 +27,17 @@ const RUNS: &str = key!("common.metric.runs");
 const BYTES: &str = key!("check.big_result.metric.bytes_per_run");
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("big-result").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.big_result.info.title"),
-                description: culprit_model::t!("check.big_result.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("big-result").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::Rows)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.big_result.info.title"),
+            description: culprit_model::t!("check.big_result.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        assesses_all_queries(scan, None, |query| {
-            query.rows_per_execution().is_some_and(|rows| rows.is_finite() && rows >= 0.0)
-        })
-    })];
     declaration
 });
 

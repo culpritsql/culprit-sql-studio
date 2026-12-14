@@ -7,7 +7,11 @@ use crate::table_catalog::TableCatalogIndex;
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
     ScoreBasis, Tense, Verdict, Wording, Words,
-    evidence::{Requirement, assesses_all_queries, complete_workload, query_stopped, severity_for_workload_time},
+    evidence::{
+        complete_workload, query_stopped,
+        requirements::{QueryMeasure, Requirement},
+        severity_for_workload_time,
+    },
     lock_advice::{CaptureWords, LockHolder},
     query_health::totals_basis,
     recorded_waits::{IntervalHistoryPolicy, WaitSource},
@@ -33,17 +37,16 @@ use recorded::Recorded;
 type PlanOwners = BTreeMap<usize, EngineId>;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut decl =
-        CheckDecl::new(CheckId::parse("unstable-query").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.unstable_query.info.title"),
-                description: culprit_model::t!("check.unstable_query.info.description"),
-            }
-        });
+    let mut decl = CheckDecl::new(
+        CheckId::parse("unstable-query").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::Variance)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.unstable_query.info.title"),
+            description: culprit_model::t!("check.unstable_query.info.description"),
+        },
+    );
     decl.refine_role = Some(FindingRole::UnstableQuery);
-    decl.requires = &[Requirement::Observed(|scan| {
-        assesses_all_queries(scan, None, |query| query.stddev_time_ms.is_some() && query.max_time_ms.is_some())
-    })];
     decl
 });
 

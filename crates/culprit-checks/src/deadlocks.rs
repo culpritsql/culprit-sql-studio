@@ -8,7 +8,7 @@ pub mod incident;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis,
     Tense, Verdict, Wording, Words,
-    evidence::{RateBasis, Requirement},
+    evidence::{RateBasis, requirements::Requirement},
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, DashboardSignalSlot, FindingFacts, StatementQuote, Subject, SubjectKind,
@@ -16,7 +16,7 @@ use culprit_model::finding::{
 use culprit_model::format::friendly_date;
 use culprit_model::plan::deadlock::{Deadlock, DeadlockGroup, DeadlockPattern, DeadlockProcess, DeadlockReport};
 use culprit_model::workload::RATE_MIN_HOURS;
-use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, SourceState, Unit, UtcInstant, format, t};
+use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, Unit, UtcInstant, format, t};
 
 /// What the deadlock report establishes about this database.
 pub enum DeadlockCase<'s> {
@@ -141,30 +141,18 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, latest_only: bo
     out
 }
 
-fn complete_graph_history(scan: &Scan<'_>) -> bool {
-    let base = scan.base();
-    let unavailable = base
-        .source_outcome("deadlocks")
-        .is_some_and(|outcome| matches!(outcome.state, SourceState::Partial | SourceState::Unavailable));
-    !unavailable
-        && base
-            .fields()
-            .deadlocks
-            .as_ref()
-            .is_some_and(|report| report.has_database_scope() && report.counted.is_none() && report.note.is_none())
-}
-
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("deadlocks").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.deadlocks.info.title"),
-                description: culprit_model::t!("check.deadlocks.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("deadlocks").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Deadlocks],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.deadlocks.info.title"),
+            description: culprit_model::t!("check.deadlocks.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().deadlocks);
     declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
-    declaration.requires = &[Requirement::Observed(complete_graph_history)];
     declaration
 });
 

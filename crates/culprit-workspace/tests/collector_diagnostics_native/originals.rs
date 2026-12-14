@@ -683,6 +683,42 @@ fn complete_original_definition_identity_accepts_unavailable_sql_but_rejects_mis
 mod history_reconciliation;
 mod replication;
 
+fn require_original_dataset(source: &CollectionDescription, rows: &[TelemetryRecord], other: SnapshotDataset) {
+    let capture = original_capture("source-dataset");
+    let mut switched = source.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut switched.observation else { panic!() };
+    assert_ne!(snapshot.dataset, other);
+    snapshot.dataset = other;
+    assert!(switched.partition_is_consistent());
+    for row in rows {
+        ExportedRecord::new(source, &capture, row.clone()).unwrap();
+        row.validate_retained_native_row(source).unwrap();
+        assert!(ExportedRecord::new(&switched, &capture, row.clone()).is_err());
+        assert!(row.validate_retained_native_row(&switched).is_err());
+    }
+}
+
+#[test]
+fn postgres_cleanup_owners_cannot_move_to_an_unrelated_operational_capture() {
+    let (source, rows) = crate::capture_fixtures::observations::retention_evidence();
+    require_original_dataset(&source, &rows, SnapshotDataset::Operational);
+}
+
+#[test]
+fn a_server_retention_holder_keeps_its_native_scope_through_publication() {
+    use culprit_model::MeasurementScope;
+    let (source, rows) = crate::capture_fixtures::observations::retention_evidence();
+    let original = &rows[1];
+    let exported = ExportedRecord::new(&source, &original_capture("slot-scope"), original.clone()).unwrap();
+    let row = exported.record.operational().unwrap();
+    assert_eq!(row.scope, MeasurementScope::Server);
+    let mut changed = original.clone();
+    let TelemetryRecord::Operational(point) = &mut changed else { panic!() };
+    point.scope = MeasurementScope::Database;
+    assert!(ExportedRecord::new(&source, &original_capture("slot-relabelled"), changed.clone()).is_err());
+    assert!(changed.validate_retained_native_row(&source).is_err());
+}
+
 #[test]
 fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_node() {
     let node = "0123456789abcdef0123456789abcdef";
@@ -714,6 +750,7 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
         culprit_yugabyte_portable::reports::TerminationReason::Sigsegv,
     ] {
         let rows = [row_for(node, reason)];
+        require_original_dataset(&source, &rows, SnapshotDataset::Cleanup);
         let update = observe(&source, &rows, None, "ysql-retained");
         assert_eq!(update.revisions.len(), 1);
         let episode = &update.revisions[0].episode;

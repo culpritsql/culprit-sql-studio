@@ -6,7 +6,7 @@ use assessment::{Assessment, Omissions, trim_includes};
 use culprit_check_kit::IndexTarget;
 use culprit_check_kit::counter_period::CounterWindow;
 use culprit_check_kit::engine_policy::AnalysisPolicies;
-use culprit_check_kit::evidence::{Requirement, all_stopped, complete_workload, silent_long_enough};
+use culprit_check_kit::evidence::{all_stopped, complete_workload, requirements::Requirement, silent_long_enough};
 use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric, measured_table_writes};
 use culprit_check_kit::index_remedy::IndexFix;
 use culprit_check_kit::workload_finding::QueryImpact;
@@ -29,18 +29,17 @@ const MEASURED_READS: f64 = 100.0;
 
 pub const ID: &str = "missing-index";
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut decl = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Indexes, || {
-        culprit_check_kit::CheckText {
+    let mut decl = CheckDecl::new(
+        CheckId::parse(ID).expect("declared check ID"),
+        Category::Indexes,
+        &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::MISSING_INDEXES.id)],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.missing_index.info.title"),
             description: culprit_model::t!("check.missing_index.info.description"),
-        }
-    });
+        },
+    );
     decl.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     decl.capabilities = &[Capability::MissingIndexes];
-    decl.requires = &[
-        Requirement::Observed(|scan| !scan.base().fields().indexes.is_empty()),
-        Requirement::Source(crate::read_sources::catalog::MISSING_INDEXES.id),
-    ];
     decl.refine_role = Some(FindingRole::MissingIndex);
     decl.index_advice = Some(IndexAdviceRole::Add);
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

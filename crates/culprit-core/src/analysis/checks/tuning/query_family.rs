@@ -1,16 +1,15 @@
 //! Bind the portable family check and its optional owner plan-cache diagnosis in one registry slot.
 
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, ResolvedSnapshot};
-use culprit_check_kit::evidence::requirements::QueryMeasure;
+
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
 use culprit_checks::query_family::QueryFamilyDiagnosis;
 use culprit_model::SnapshotBase;
 
 use culprit_mssql::plan_cache::PlanCacheCheck;
 
-check!(QueryFamilyCheck: culprit_check_kit::workload_family::DECLARATION, kit = run, evidence = &[Evidence::Query(QueryMeasure::FamiliesOrPlanCache)]);
+check!(QueryFamilyCheck: culprit_check_kit::workload_family::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&bind(context.source, context.base()))
