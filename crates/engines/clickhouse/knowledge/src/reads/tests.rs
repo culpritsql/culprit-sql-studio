@@ -10,7 +10,8 @@ use culprit_protocol::{
 };
 
 use super::*;
-use crate::health::{self, DashboardStatus};
+use crate::health;
+use culprit_model::reports::dashboard::TileStatus;
 
 mod acquisition;
 
@@ -183,18 +184,18 @@ fn coverage_distinguishes_permission_denied_partial_and_completed_zero() {
         reason: None,
     };
     for (coverage, expected) in [
-        (empty, DashboardStatus::Info),
-        (partial, DashboardStatus::Unavailable),
-        (failure.coverage(source), DashboardStatus::Unavailable),
+        (empty, TileStatus::Info),
+        (partial, TileStatus::Unavailable),
+        (failure.coverage(source), TileStatus::Unavailable),
     ] {
         assert_eq!(health::operational_dashboard(&[], &[outcome(coverage)], None, "ClickHouse").1.status, expected);
     }
     let collected = outcome(Availability::Observed { records: 1, complete: true }.coverage(source));
     let zero = ClickHouseObservation::Replica(replica(0));
     let (_, tile) = health::operational_dashboard(&[zero], &[collected], None, "ClickHouse");
-    assert_eq!(tile.status, DashboardStatus::Info);
+    assert_eq!(tile.status, TileStatus::Info);
     assert_eq!(
-        tile.headline,
+        tile.takeaway,
         culprit_model::t!("provider.clickhouse.replication.observed", replicas = "1", queued = "0")
     );
 }
@@ -381,13 +382,13 @@ fn a_positive_fault_is_reported_despite_partial_coverage() {
     assert_eq!(decision.evidence.impact.score, culprit_check_kit::ScoreBasis::Explicit(45.0));
     let (health, replication) =
         health::operational_dashboard(&points, &[], Some((verdict.severity, &words.title)), "ClickHouse");
-    assert_eq!(health.status, DashboardStatus::Bad);
-    assert_eq!(replication.status, DashboardStatus::Watch);
+    assert_eq!(health.status, TileStatus::Bad);
+    assert_eq!(replication.status, TileStatus::Watch);
     let covered = crate::evidence::CLICKHOUSE_INCIDENT_SOURCES
         .iter()
         .map(|name| SourceOutcome { source: SourceId::parse(name).unwrap(), state: SourceState::Empty, reason: None })
         .collect::<Vec<_>>();
-    assert_eq!(health::operational_dashboard(&[], &covered, None, "ClickHouse").0.status, DashboardStatus::Info);
+    assert_eq!(health::operational_dashboard(&[], &covered, None, "ClickHouse").0.status, TileStatus::Info);
 }
 
 #[test]
