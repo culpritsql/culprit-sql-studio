@@ -1,12 +1,10 @@
 //! Original runtime and optional definitions keep independent authenticated source/row/read contexts.
 use super::query_store_definitions::QueryStoreDefinitionCapture;
-use super::{
-    CollectionDescription, DeliveryProblem, EvidenceCapture, EvidenceFamily, Result, TelemetryRecord, invalid,
-    references,
-};
+use super::{CollectionDescription, EvidenceCapture, Result, TelemetryRecord, invalid};
 use crate::page_server_read_report::CollectedPageServerReadsAnalysis;
 use culprit_core::analysis::page_server_reads::{PageServerReadEvidence, RuntimeEvidence};
 use culprit_model::locate_error;
+use culprit_protocol::TelemetryStream;
 use culprit_protocol::captured_snapshot::CapturedReadRef;
 
 pub fn page_server_reads(
@@ -14,14 +12,10 @@ pub fn page_server_reads(
     definitions: Option<&EvidenceCapture>,
 ) -> Result<CollectedPageServerReadsAnalysis> {
     if let Some(definitions) = definitions {
-        super::query_store_definitions::validate_shared_capture(capture, definitions)?;
+        capture.check_shared_range(definitions)?;
     }
-    culprit_evidence::original_projection::references::validate_capture(capture)?;
-    if capture.families() != [EvidenceFamily::QueryRuntime] || capture.source().query_history().is_none() {
-        return Err(DeliveryProblem::UnsupportedSchema.error());
-    }
+    let read = capture.history_read(TelemetryStream::QueryRuntime)?;
     let context = culprit_evidence::original_projection::context::from_capture(capture);
-    let read = references::captured_read(capture)?;
     let rows = original_rows(capture.source(), &read, &context.records)?;
     let definition_capture = definitions.map(QueryStoreDefinitionCapture::new).transpose()?;
     let report = culprit_core::analysis::page_server_reads::explain_archive(PageServerReadEvidence {
@@ -54,7 +48,7 @@ pub fn original_rows<'a>(
             let TelemetryRecord::QueryRuntime(runtime) = &record.row.record else {
                 return Err(locate_error!(invalid()));
             };
-            Ok(RuntimeEvidence { reference: references::analysis_reference(&original, record)?, runtime })
+            Ok(RuntimeEvidence { reference: original.analysis_reference(record)?, runtime })
         })
         .collect()
 }

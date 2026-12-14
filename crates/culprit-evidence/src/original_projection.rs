@@ -18,6 +18,7 @@ pub mod deadlocks;
 mod domain;
 pub mod finding;
 mod proof;
+mod query_history;
 pub mod references;
 pub mod settings;
 pub mod state;
@@ -198,6 +199,10 @@ impl<'a, Row: RetainedRecord> OriginalProjection<'a, Row> {
 }
 
 impl<D: EvidenceDomain> EvidenceCapture<D> {
+    fn selected_count(&self, stream: TelemetryStream) -> Result<u32> {
+        self.captured_rows(stream).ok_or_else(|| locate_error!(invalid()))
+    }
+
     /// Existing warehouse intake remains responsible for publication, row proof, EOF and recovery authentication.
     pub fn verified_original(&self) -> Result<OriginalProjection<'_, D::Row>> {
         let source = self.source();
@@ -228,7 +233,7 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
             .iter()
             .map(|family| {
                 let stream = family.stream();
-                Ok((stream, self.captured_rows(stream).ok_or_else(|| locate_error!(invalid()))?))
+                Ok((stream, self.selected_count(stream)?))
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(OriginalProjection {

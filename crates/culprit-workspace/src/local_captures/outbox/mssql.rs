@@ -94,7 +94,7 @@ fn explain_page_server_reads(capture: CompletedQueryHistory) -> Result<LocalPage
             let TelemetryRecord::QueryDefinition(definition) = &row.row.record else {
                 return Err(invalid());
             };
-            let CapturedRecordReference::Diagnostic { reference } = analysis_reference(&binding, row)? else {
+            let CapturedRecordReference::Diagnostic { reference } = binding.analysis_reference(row)? else {
                 return Err(invalid());
             };
             Ok(QueryStoreDefinitionRecord { reference: *reference, definition })

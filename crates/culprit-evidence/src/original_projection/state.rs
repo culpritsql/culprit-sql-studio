@@ -218,6 +218,23 @@ impl<'a, T> CapturedRows<'a, T> {
         Ok(entries)
     }
 
+    /// Select the declared dataset before replay. The reconstruction validates the full native
+    /// population, including the sources and row keys of every retained sibling.
+    pub fn reconstruct_selected<D>(
+        capture: &'a EvidenceCapture<D>,
+        dataset: <D::Source as SnapshotEnvelope>::Dataset,
+    ) -> Result<CapturedSnapshotRead<D::Source, T>>
+    where
+        D: EvidenceDomain,
+        D::Source: SnapshotEnvelope + CapturedPopulation<T, Record = D::Row>,
+        D::Row: From<T>,
+        T: SnapshotRow<D::Row> + Clone,
+    {
+        super::references::validate_capture(capture)?;
+        Self::declared_snapshot(capture, dataset)?;
+        CapturedRows::<T>::reconstruct(&capture.verified_original()?)
+    }
+
     /// Reconstruct an owned snapshot for native consumers that must retain it. Sparse selections
     /// preserve their original positions and can never change the declared stream population.
     pub fn reconstruct<Row>(original: &'a OriginalProjection<'a, Row>) -> Result<CapturedSnapshotRead<Row::Source, T>>
