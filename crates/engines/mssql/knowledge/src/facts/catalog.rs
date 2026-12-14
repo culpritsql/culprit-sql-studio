@@ -3,6 +3,7 @@
 use super::MssqlFact;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
 use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::DatasetFields;
 
 impl<Request, Source, Row, Session> From<CatalogRow> for MssqlFact<Request, Source, Row, Session> {
@@ -39,8 +40,13 @@ impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {
         })
     }
 
+    pub fn catalog_dataset(&self) -> Option<DatasetFields<MssqlDataset>> {
+        Some(self.catalog_read()?.dataset(MssqlDataset::IndexOperations))
+    }
+
+    /// Retained structural assessments do not consume native operation counters.
     pub fn retained_catalog_dataset<D>(&self) -> Option<DatasetFields<D>> {
-        self.catalog_read()?.retained_dataset()
+        self.catalog_dataset()?.try_map_native(|_| None)
     }
 
     pub fn definition_key(&self) -> Result<String> {

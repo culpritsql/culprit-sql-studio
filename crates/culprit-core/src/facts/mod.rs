@@ -173,8 +173,9 @@ impl EngineFact {
         observed: Option<crate::telemetry::SnapshotDataset>,
     ) -> culprit_model::Result<()> {
         if let Self::Mssql(fact) = self
-            && let Some(read) = fact.catalog_read()
-            && observed != Some(mssql::catalog_dataset(read))
+            && let Some(required) = fact.catalog_dataset()
+            && observed.and_then(|dataset| dataset.try_map_native(crate::telemetry::NativeDataset::mssql))
+                != Some(required)
         {
             return Err(culprit_model::locate_error!(
                 CollectionStop::InvalidPage.error(),
