@@ -13,7 +13,7 @@ use culprit_model::{
     plan::{ActivityClient, DefinitionPayload},
     t,
 };
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionStop, NativeReadContext};
 
 use super::{MAX_TASK_SPACE_OBSERVATIONS, TaskRequestContext, TaskSpaceObservation};
 use crate::request_work::participant::{RequestObservation, RequestParticipant};
@@ -38,21 +38,36 @@ impl<N: culprit_protocol::activity::NativeSessionDetails, L: culprit_protocol::a
     }
 }
 
+/// Capture clocks include the checks on either side of the allocation reading.
+/// The native coverage name identifies this dataset even when there are no rows.
+pub fn explain_capture<R: TaskSpaceRequest>(
+    observations: &[&TaskSpaceObservation<R>],
+    source: &SourceOutcome,
+    context: &NativeReadContext,
+    engine: culprit_model::engine_access::EngineAccess,
+) -> Result<TaskSpaceReport> {
+    engine.require_owner(crate::ID)?;
+    let database = context.target.database().ok_or_else(invalid)?;
+    let bounds =
+        culprit_model::ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid)?;
+    if context.target.engine() != crate::ID
+        || !context.is_valid()
+        || source.source.as_str() != crate::sources::TASK_SPACE.name
+        || observations.iter().any(|row| !row.within_bounds(&bounds) || !row.fits_database_capture(&database.database))
+    {
+        return Err(locate_error!(invalid()));
+    }
+    explain(observations, Some(source), engine.grammar())
+}
+
 pub fn explain<R: TaskSpaceRequest>(
     observations: &[&TaskSpaceObservation<R>],
     source: Option<&SourceOutcome>,
     grammar: &GrammarProfile,
 ) -> Result<TaskSpaceReport> {
-    let expected =
-        source.map(|source| source.source.as_str()).or_else(|| observations.first().map(|row| row.source.as_str()));
-    let inconsistent = source.is_some_and(|source| {
-        if observations.is_empty() {
-            source.state == SourceState::Collected
-        } else {
-            matches!(source.state, SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable)
-        }
-    });
-    if observations.len() > MAX_TASK_SPACE_OBSERVATIONS || inconsistent {
+    if observations.len() > MAX_TASK_SPACE_OBSERVATIONS
+        || !culprit_model::coverage::consistent_source(source, observations.iter().map(|row| row.source.as_str()))
+    {
         return Err(locate_error!(invalid()));
     }
     let refused = refused_sessions(observations.iter().filter_map(|row| row.request.as_ref()))?;
@@ -60,7 +75,7 @@ pub fn explain<R: TaskSpaceRequest>(
     let entries = observations
         .iter()
         .map(|row| {
-            if !row.is_valid() || expected != Some(row.source.as_str()) {
+            if !row.is_valid() {
                 return Err(locate_error!(invalid()));
             }
             let key = row.key()?;

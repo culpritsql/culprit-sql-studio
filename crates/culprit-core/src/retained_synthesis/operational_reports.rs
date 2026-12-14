@@ -4,12 +4,22 @@ use culprit_model::coverage::StateSourceCoverage;
 
 mod mssql;
 mod mysql;
+use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::native_operations::NativeMeaning;
 use crate::{ConnectionOutcomeSnapshot, LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
 use culprit_core::analysis::compilation::CompilationEvidence;
+use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in, state::CapturedRows};
 use culprit_model::{OwnerVisitor, ResolvedEngine, engine_access::EngineAccess, error::Error, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
-pub(super) use mssql::{execution_grants, task_allocations};
+
+fn admitted(source: &CollectionDescription, owner: ResolvedEngine, roster: &Roster) -> Result<EngineAccess> {
+    let access = EngineAccess::admitted(owner);
+    access.require_owner(source.target.engine())?;
+    if !std::ptr::eq(owner.spec(), roster.require(&owner.id())?.spec()) {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(access)
+}
 
 pub fn explain_in(
     kind: LocalCaptureAnalysisKind,
@@ -27,13 +37,8 @@ pub fn explain_in(
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let context = read.context()?;
-    let access = EngineAccess::admitted(owner);
-    access.require_owner(source.target.engine())?;
     let claims = culprit_model::roster::collect_claims(read).map_err(|_| locate_error!(invalid()))?;
-    let admitted = roster.require(&owner.id())?;
-    if !std::ptr::eq(owner.spec(), admitted.spec()) {
-        return Err(locate_error!(invalid()));
-    }
+    let access = admitted(source, owner, roster)?;
     culprit_model::roster::admit_claims(claims, |id| roster.resolve(id).map(|_| ()))?;
     if let Some(report) =
         crate::retained_synthesis::collected_evidence::native_operations::project_selected_report(read, Some(kind))?
@@ -112,10 +117,45 @@ fn required_source<'a>(read: &'a CapturedOperationalRead, name: &str) -> Result<
 fn rows_for<'a>(read: &'a CapturedOperationalRead, source: &StateSourceCoverage) -> Vec<&'a crate::Observation> {
     read.observations.iter().filter(|row| row.source == source.source).collect()
 }
-fn single_source(read: &CapturedOperationalRead) -> Result<(&StateSourceCoverage, Vec<&crate::Observation>)> {
-    let header = read.description.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    let [coverage] = header.sources.as_slice() else { return Err(locate_error!(invalid())) };
-    Ok((coverage, rows_for(read, coverage)))
+/// One native acquisition. Its outer capture label can differ from the
+/// declared source whose coverage and rows are used for interpretation.
+pub(super) struct SingleSource<'a> {
+    description: &'a CollectionDescription,
+    rows: Vec<&'a crate::Observation>,
+    outcome: culprit_model::SourceOutcome,
+    access: EngineAccess,
+}
+
+impl<'a> SingleSource<'a> {
+    fn coverage(source: &CollectionDescription) -> Result<&StateSourceCoverage> {
+        // An empty acquisition still carries its dataset's engine claim.
+        culprit_protocol::require_capture_owner(source, &source.target.engine())
+            .map_err(|_| locate_error!(invalid()))?;
+        let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+        let [coverage] = header.sources.as_slice() else { return Err(locate_error!(invalid())) };
+        Ok(coverage)
+    }
+
+    /// The local dispatcher has already authenticated the captured read and its owner.
+    fn local(read: &'a CapturedOperationalRead, access: EngineAccess) -> Result<Self> {
+        let coverage = Self::coverage(&read.description)?;
+        let rows = rows_for(read, coverage);
+        let outcome = culprit_model::coverage::read_outcome(coverage, rows.len(), read.read_complete)?;
+        Ok(Self { description: &read.description, rows, outcome, access })
+    }
+
+    pub(super) fn original(
+        original: &'a dyn OriginalProjection<NativeProjection>,
+        owner: ResolvedEngine,
+        roster: &Roster,
+    ) -> Result<Self> {
+        let description = original.source();
+        let coverage = Self::coverage(description)?;
+        let (outcome, rows) = CapturedRows::<crate::Observation>::verified_observations(original, &coverage.source)?;
+        admit_originals_in(&[original], roster)?;
+        let access = admitted(description, owner, roster)?;
+        Ok(Self { description, rows, outcome, access })
+    }
 }
 
 fn invalid() -> Error {

@@ -51,6 +51,7 @@ pub struct OriginalActivity<'a> {
 pub trait ActivityFocusSource {
     fn target_partition(&self) -> (&CollectionTarget, &SourcePartition);
     fn partition_is_consistent(&self) -> bool;
+    fn activity_snapshot(&self) -> Option<(&str, &ActivitySnapshotDescription)>;
     fn original_activity(&self) -> Option<OriginalActivity<'_>>;
 }
 

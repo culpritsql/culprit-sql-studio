@@ -3,7 +3,9 @@
 use super::{ActivityObservation, CollectionDescription, Deserialize, Result, Serialize, TS};
 use culprit_model::{ActivityScopeBasis, ObservationBounds, error_detail::CollectionStop};
 use culprit_protocol::activity::{ActivityFocusSource, OriginalActivity};
-use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, SourcePartition, TelemetryStream};
+use culprit_protocol::{
+    ActivitySnapshotDescription, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, TelemetryStream,
+};
 
 mod blocking;
 mod current_request_work;
@@ -36,12 +38,13 @@ impl ActivityFocusSource for CollectionDescription {
         self.partition_is_consistent()
     }
 
+    fn activity_snapshot(&self) -> Option<(&str, &ActivitySnapshotDescription)> {
+        Some((&self.source, self.observation.activity()?))
+    }
+
     fn original_activity(&self) -> Option<OriginalActivity<'_>> {
-        Some(OriginalActivity {
-            source: &self.source,
-            snapshot: self.observation.activity()?,
-            scope_id: self.captured_range().ok()?.scope_id,
-        })
+        let (source, snapshot) = self.activity_snapshot()?;
+        Some(OriginalActivity { source, snapshot, scope_id: self.captured_range().ok()?.scope_id })
     }
 }
 
