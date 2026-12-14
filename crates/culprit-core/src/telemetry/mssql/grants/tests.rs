@@ -349,6 +349,40 @@ fn matching_foreign_database_and_member_do_not_own_sql_server_grants() {
 }
 
 #[test]
+fn statement_grant_points_require_the_same_dataset_and_native_source_as_their_snapshot() {
+    use crate::telemetry::TelemetryRecord;
+    let mut read = read();
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = crate::test_support::engine(&roster, &read.description.target.engine());
+    let grant = read.observations[0].clone();
+    let key = grant.context.identity.key().unwrap();
+    let point = |source: &str| {
+        TelemetryRecord::Operational(crate::Observation::engine_sample(
+            source,
+            key.clone(),
+            crate::facts::MssqlFact::MssqlStatementGrants(Box::new(grant.clone())).into(),
+        ))
+    };
+    let record = point(crate::source_id::GRANTS);
+    record
+        .clone()
+        .into_export(&read.description, engine.spec())
+        .unwrap()
+        .validate_retained_native_row(&read.description)
+        .unwrap();
+
+    let mut runtime = read.clone();
+    header(&mut runtime).dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime));
+    read.description.source = crate::source_id::CURRENT_REQUEST_MEMORY.into();
+    header(&mut read).sources[0].source = crate::source_id::CURRENT_REQUEST_MEMORY.into();
+    for (source, row) in [(runtime, record), (read, point(crate::source_id::CURRENT_REQUEST_MEMORY))] {
+        assert!(!source.is_valid());
+        assert!(row.clone().into_export(&source.description, engine.spec()).is_err());
+        assert!(row.validate_retained_native_row(&source.description).is_err());
+    }
+}
+
+#[test]
 fn a_relabelled_grant_header_or_shared_target_cannot_authorize_cached_sql() {
     let mut relabelled = read();
     relabelled.description.source = crate::source_id::CURRENT_REQUEST_MEMORY.into();

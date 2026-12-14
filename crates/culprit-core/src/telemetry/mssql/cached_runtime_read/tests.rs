@@ -152,6 +152,58 @@ fn a_query_hash_never_collapses_distinct_entries_or_repairs_a_duplicate_native_k
 }
 
 #[test]
+fn a_runtime_point_cannot_be_relabelled_as_a_statement_grant_during_or_after_paging() {
+    use crate::telemetry::{PagedSnapshotDescription, TelemetryRecord};
+
+    let mut read = read();
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = crate::test_support::engine(&roster, &read.description.target.engine());
+    let record = TelemetryRecord::Operational(read.observations.remove(0));
+    let snapshot = read.description.observation.snapshot().unwrap();
+    let page = PagedSnapshotDescription {
+        dataset: snapshot.dataset,
+        observed_from: snapshot.observed_from.clone(),
+        sources: vec![snapshot.sources[0].source.clone()],
+    };
+    let mut provisional = read.description.clone();
+    provisional.observation = SourceObservation::paged(page);
+    for mut source in [provisional, read.description] {
+        let exported = record.clone().into_export(&source, engine.spec()).unwrap();
+        exported.validate_retained_native_row(&source).unwrap();
+        let dataset = match &mut source.observation {
+            SourceObservation::Snapshot { snapshot, .. } => &mut snapshot.dataset,
+            SourceObservation::PagedSnapshot { snapshot, .. } => &mut snapshot.dataset,
+            _ => unreachable!(),
+        };
+        *dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants));
+        assert!(record.clone().into_export(&source, engine.spec()).is_err());
+        assert!(exported.validate_retained_native_row(&source).is_err());
+    }
+}
+
+#[test]
+fn a_generic_counter_cannot_stand_in_for_an_original_cache_point() {
+    use crate::telemetry::TelemetryRecord;
+    let mut read = read();
+    let source = &read.description;
+    let mut row = read.observations.remove(0);
+    row.body = crate::ObservationBody::CounterSample(NativeCounterSample::gauge(
+        "other-counter",
+        1,
+        CounterUnit::Count,
+        culprit_model::MeasurementScope::Database,
+        "other_native_view",
+        "native_value",
+    ));
+    assert!(row.is_valid());
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = crate::test_support::engine(&roster, &source.target.engine());
+    let other = TelemetryRecord::Operational(row);
+    assert!(other.clone().into_export(source, engine.spec()).is_err());
+    assert!(other.validate_retained_native_row(source).is_err());
+}
+
+#[test]
 fn foreign_facts_undeclared_sources_and_impossible_rosters_are_rejected() {
     for change in ["kind", "native-source", "key", "count", "scope", "clock"] {
         let mut read = read();
