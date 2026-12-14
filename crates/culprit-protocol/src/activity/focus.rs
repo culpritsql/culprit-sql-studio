@@ -156,10 +156,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
             && match subject {
                 CollectionSubject::Database => true,
                 CollectionSubject::ConfiguredConnection { .. } => false,
-                CollectionSubject::Shared { resource } => matches!(
-                    &self.partition,
-                    SourcePartition::InstanceLocal { member: Some(member), .. } if member == resource
-                ),
+                CollectionSubject::Shared { resource } => self.partition.epoch_for_member(resource).is_some(),
             }
     }
 
@@ -168,11 +165,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         let CollectionSubject::Shared { resource } = subject else {
             return Err(culprit_model::locate_error!(invalid_page()));
         };
-        if !self.is_valid_for(subject)
-            || !partition.is_valid_for(&CollectionTarget::Shared(resource.clone()))
-            || !matches!(partition, SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) }
-                if member == resource)
-        {
+        if !self.is_valid_for(subject) || partition.epoch_for_member(resource).is_none() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         Ok(())
@@ -194,12 +187,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
             CollectionTarget::Database(_) => self.target == *target && self.partition == *partition,
             CollectionTarget::ConfiguredConnection(_) => false,
             CollectionTarget::Shared(resource) => {
-                self.is_valid_for(&CollectionSubject::Shared { resource: resource.clone() })
-                    && partition.is_qualified_for(target)
-                    && matches!(
-                        partition,
-                        SourcePartition::InstanceLocal { member: Some(member), .. } if member == resource
-                    )
+                self.partition.epoch_for_member(resource).is_some() && partition.epoch_for_member(resource).is_some()
             }
         }
     }

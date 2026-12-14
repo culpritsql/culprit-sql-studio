@@ -92,3 +92,25 @@ fn incident_selectors_validate_sha256_on_decode_and_match_only_the_original_rout
     assert!(!matches(CollectionTarget::Database(renamed)));
     assert!(!matches(CollectionTarget::Shared(resource(SharedResourceKind::Pool, "one"))));
 }
+
+#[test]
+fn shared_member_epoch_requires_the_exact_owner_and_a_valid_native_generation() {
+    let owner = resource(SharedResourceKind::Instance, "instance-a");
+    let local = |member: SharedResourceIdentity, epoch: Option<&str>| SourcePartition::InstanceLocal {
+        member: Some(member),
+        epoch: epoch.map(str::to_owned),
+    };
+    let partition = local(owner.clone(), Some("native-generation"));
+    assert_eq!(partition.epoch_for_member(&owner), Some("native-generation"));
+    for other in
+        [resource(SharedResourceKind::Instance, "instance-b"), resource(SharedResourceKind::Node, "instance-a")]
+    {
+        assert_eq!(partition.epoch_for_member(&other), None);
+    }
+    for epoch in [None, Some(""), Some("contains\na control")] {
+        assert_eq!(local(owner.clone(), epoch).epoch_for_member(&owner), None);
+    }
+    let pool = resource(SharedResourceKind::Pool, "instance-a");
+    assert_eq!(local(pool.clone(), Some("native-generation")).epoch_for_member(&pool), None);
+    assert_eq!(SourcePartition::Target.epoch_for_member(&owner), None);
+}

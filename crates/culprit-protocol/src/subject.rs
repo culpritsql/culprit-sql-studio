@@ -275,6 +275,19 @@ impl SourcePartition {
         }
     }
 
+    /// Only the exact native member can authenticate its generation. Database and
+    /// instance captures may name the same member without sharing an epoch.
+    pub fn epoch_for_member(&self, owner: &SharedResourceIdentity) -> Option<&str> {
+        match self {
+            Self::InstanceLocal { member: Some(member), epoch: Some(epoch) }
+                if member == owner && self.has_valid_shape() =>
+            {
+                Some(epoch)
+            }
+            _ => None,
+        }
+    }
+
     pub fn native_epoch(&self) -> Option<&str> {
         match self {
             Self::Target => None,
@@ -346,19 +359,13 @@ impl NativeReadContext {
     /// Bind a point to this original native instance, epoch and read interval. Endpoint agreement does not
     /// establish continuous ownership or capacity between reads.
     pub fn contains_instance_point(&self, engine: EngineId, instance_id: &str, epoch: &str, observed_at: &str) -> bool {
-        let (
-            CollectionTarget::Shared(owner),
-            SourcePartition::InstanceLocal { member: Some(member), epoch: Some(original_epoch) },
-        ) = (&self.target, &self.partition)
-        else {
+        let CollectionTarget::Shared(owner) = &self.target else {
             return false;
         };
-        self.has_qualified_local_owner()
-            && owner == member
+        self.partition.epoch_for_member(owner) == Some(epoch)
             && owner.engine == engine
             && owner.kind == SharedResourceKind::Instance
             && owner.telemetry_id().is_ok_and(|original| original == instance_id)
-            && original_epoch == epoch
             && culprit_model::time::ObservationBounds::new(&self.observed_from, &self.observed_until)
                 .is_some_and(|bounds| bounds.contains(observed_at))
     }
