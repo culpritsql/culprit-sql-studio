@@ -12,6 +12,14 @@ pub struct ReadPolicy {
     pub prompt: Option<fn() -> Message>,
 }
 
+impl ReadPolicy {
+    /// A named read is bound to exactly one source, even if its owner returned no rows.
+    /// A general collection can have several sources. Its header still proves their valid shape.
+    pub(crate) fn accepts_sources<'a>(self, mut names: impl Iterator<Item = &'a str>) -> bool {
+        self.source.is_none_or(|selected| names.next() == Some(selected) && names.next().is_none())
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SnapshotRows {
     /// Each row must match the admitted native scope and dataset.
@@ -33,7 +41,7 @@ impl<Dataset: Copy> SnapshotQuestion<Dataset> {
         context: &crate::NativeReadContext,
         coverage: culprit_model::StateSourceCoverage,
     ) -> culprit_model::Result<crate::StateSnapshotDescription<Dataset>> {
-        if self.policy.source.is_some_and(|source| source != coverage.source) {
+        if !self.policy.accepts_sources(std::iter::once(coverage.source.as_str())) {
             return Err(crate::invalid_page());
         }
         crate::StateSnapshotDescription::single_source(self.dataset, context, coverage)

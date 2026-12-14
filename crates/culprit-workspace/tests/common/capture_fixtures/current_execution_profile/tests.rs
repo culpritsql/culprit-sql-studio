@@ -21,13 +21,10 @@ fn exact_adverse_original_and_matched_current_work_nominate_distinct_question_an
         &fixture.basis_source,
         &fixture.basis,
         &fixture.work_source,
-        [(
-            &fixture.work_ref,
-            match &fixture.work.record {
-                TelemetryRecord::Operational(row) => row,
-                _ => panic!(),
-            }
-        )]
+        &[culprit_core::telemetry::DiagnosticOriginalRow {
+            reference: &fixture.work_ref,
+            record: &fixture.work.record,
+        }]
     ));
     let episode = fixture
         .episode
@@ -53,9 +50,13 @@ fn exact_adverse_original_and_matched_current_work_nominate_distinct_question_an
 #[test]
 fn execution_profile_replay_rechecks_both_current_work_and_activity_receipts() {
     let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
-    let TelemetryRecord::Operational(point) = &fixture.work.record else { panic!() };
     let matches = |focus: &SourceReadFocus, basis: &ExportedRecord, work: &culprit_protocol::DiagnosticEvidenceRef| {
-        focus.matches_prerequisite_input(&fixture.basis_source, basis, &fixture.work_source, [(work, point)])
+        focus.matches_prerequisite_input(
+            &fixture.basis_source,
+            basis,
+            &fixture.work_source,
+            &[culprit_core::telemetry::DiagnosticOriginalRow { reference: work, record: &fixture.work.record }],
+        )
     };
     assert!(matches(&fixture.focus, &fixture.basis, &fixture.work_ref));
     let mut basis = fixture.basis.clone();

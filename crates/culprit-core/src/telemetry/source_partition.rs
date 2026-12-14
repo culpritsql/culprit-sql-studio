@@ -83,7 +83,7 @@ impl CollectionDescription {
         if let Some(valid) = self.observation.focused_partition(self) {
             return valid;
         }
-        if let Some(valid) = self.observation.snapshot_read_partition(&self.target, &self.partition) {
+        if let Some(valid) = self.observation.snapshot_read_partition(self) {
             return valid;
         }
         if !self.partition.is_qualified()

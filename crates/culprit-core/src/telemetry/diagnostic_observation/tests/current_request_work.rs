@@ -199,8 +199,7 @@ fn apply(
     input: &(CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, crate::Observation)>),
     previous: &DiagnosticCheckpoint,
 ) -> DiagnosticFocusUpdate {
-    let records =
-        input.2.iter().map(|(_, observation)| TelemetryRecord::Operational(observation.clone())).collect::<Vec<_>>();
+    let records = super::operational_records(&input.2);
     let rows = super::original_rows(&input.2, &records);
     analyze_diagnostic_current_request_work(&input.0, &input.1, &rows, previous, "2020-01-01T01:00:00Z", None).unwrap()
 }
@@ -401,8 +400,7 @@ fn altered_raw_points_or_receipts_fail_and_partial_evidence_cannot_claim_complet
         panic!()
     };
     point.work.created_tmp_disk_tables = Some("999".into());
-    let records =
-        captured.2.iter().map(|(_, observation)| TelemetryRecord::Operational(observation.clone())).collect::<Vec<_>>();
+    let records = super::operational_records(&captured.2);
     let rows = super::original_rows(&captured.2, &records);
     assert!(
         analyze_diagnostic_current_request_work(

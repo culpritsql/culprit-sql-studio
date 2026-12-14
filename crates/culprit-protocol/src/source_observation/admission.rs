@@ -108,7 +108,13 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
             }
             Self::Activity { snapshot, header: Some(ActivityCaptureHeader::SourceRead(header)), scope } => {
                 scope.as_ref().is_some_and(|scope| scope.is_valid_activity_source_read_header(snapshot))
-                    && self.matches_execution(header, None, &snapshot.observed_from, Some(&snapshot.observed_until))
+                    && self.matches_execution(
+                        header,
+                        None,
+                        std::iter::once(snapshot.coverage.source.as_str()),
+                        &snapshot.observed_from,
+                        Some(&snapshot.observed_until),
+                    )
             }
             Self::Snapshot { snapshot, header: None, scope: Some(scope) } => {
                 scope.snapshot_scope_covers_request(snapshot)
@@ -147,15 +153,17 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
             && self.matches_execution(
                 header,
                 Some(snapshot.dataset),
+                snapshot.sources.iter().map(|source| source.source.as_str()),
                 &snapshot.observed_from,
                 Some(&snapshot.observed_until),
             )
     }
 
-    pub(super) fn matches_execution(
+    pub(super) fn matches_execution<'a>(
         &self,
         header: &SourceReadHeader,
         dataset: Option<DatasetFields<D>>,
+        names: impl Iterator<Item = &'a str>,
         from: &str,
         until: Option<&str>,
     ) -> bool
@@ -163,10 +171,9 @@ impl<D: NativeDatasetRules, Settings, Profile, Request, Blocking, Scope, Fact>
         Fact: ReadScope,
         Fact::Question: ReadQuestion<Dataset = DatasetFields<D>>,
     {
+        let Some(question) = self.source_read_question() else { return false };
         valid_digest(&header.focus_key)
-            && self
-                .source_read_question()
-                .is_some_and(|question| question.accepts_execution(dataset, &header.execution))
+            && question.execution_for(dataset, names, &header.execution).is_ok()
             && same_time(from, &header.execution.observed_from)
             && until.is_none_or(|end| same_time(end, &header.execution.observed_until))
     }

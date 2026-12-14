@@ -130,6 +130,7 @@ where
         match self {
             Self::Activity { snapshot, header: Some(ActivityCaptureHeader::SourceRead(header)), scope } => Some(
                 self.covers_request()
+                    && self.matches_read_source(source)
                     && scope.as_ref().is_some_and(|scope| scope.accepts_activity_source(source, snapshot))
                     && &header.execution.target == target
                     && &header.execution.partition == partition

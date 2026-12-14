@@ -43,9 +43,7 @@ impl DiagnosticReport {
                 self.matches_blocking_input(episode, source, select(rows, TelemetryRecord::activity_observation)?)
             }
             ReportRows::RequestMemory => self.matches_request_memory_input(source, rows),
-            ReportRows::CompilationAdmission => {
-                self.matches_compiler_admission_input(source, select(rows, TelemetryRecord::operational)?)
-            }
+            ReportRows::CompilationAdmission => self.matches_compiler_admission_input(source, rows),
         };
         valid.then_some(None).ok_or_else(|| DeliveryProblem::Integrity.error())
     }

@@ -24,17 +24,34 @@ pub enum ObservationOrdinal {
 
 /// Recovery closes admission to new live work. A previously admitted read still owns its result.
 pub trait ReadQuestion: Copy + Eq {
-    type Dataset;
+    type Dataset: Copy + PartialEq;
     type SharedAuthority: SharedReadAuthority;
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId>;
-    fn accepts_dataset(self, dataset: Self::Dataset) -> bool;
-    fn policy(self) -> ReadPolicy;
+    fn contract(self) -> QuestionDefinition<Self::Dataset>;
     fn admit_before(self) -> Option<Self>;
 
-    fn accepts_execution(self, dataset: Option<Self::Dataset>, execution: &crate::NativeReadContext) -> bool {
-        dataset.is_none_or(|dataset| self.accepts_dataset(dataset))
-            && SourceReadExecutionScope::<Self::SharedAuthority>::from_context(self, execution).is_ok()
+    fn accepts_dataset(self, dataset: Self::Dataset) -> bool {
+        self.contract().dataset() == Some(dataset)
+    }
+
+    fn policy(self) -> ReadPolicy {
+        self.contract().policy()
+    }
+
+    /// Activity has no dataset. It cannot stand in for a requested snapshot, or vice versa.
+    fn execution_for<'a>(
+        self,
+        dataset: Option<Self::Dataset>,
+        sources: impl Iterator<Item = &'a str>,
+        context: &crate::NativeReadContext,
+    ) -> Result<SourceReadExecutionScope<Self::SharedAuthority>> {
+        let owner = SourceReadExecutionScope::from_context(self, context)?;
+        let contract = self.contract();
+        if contract.dataset() != dataset || !contract.policy().accepts_sources(sources) {
+            return Err(invalid_page());
+        }
+        Ok(owner)
     }
 
     fn requires_live_episode(self) -> bool {

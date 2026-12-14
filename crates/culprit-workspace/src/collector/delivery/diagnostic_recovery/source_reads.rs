@@ -44,11 +44,14 @@ pub(super) async fn authenticate(
     let points = referenced
         .iter()
         .map(|(reference, row)| match &row.record {
-            TelemetryRecord::Operational(native) => Ok((reference, native)),
+            TelemetryRecord::Operational(_) => {
+                Ok(culprit_core::telemetry::DiagnosticOriginalRow { reference, record: &row.record })
+            }
             _ => Err(locate_error!(invalid(), "delivery.diagnostic_source_read.prerequisite.row_type")),
         })
         .collect::<Result<Vec<_>>>()?;
-    if !focus.matches_prerequisite_input(original.source(), original.record(), &input.range.manifest().source, points) {
+    if !focus.matches_prerequisite_input(original.source(), original.record(), &input.range.manifest().source, &points)
+    {
         return Err(locate_error!(invalid(), "delivery.diagnostic_source_read.prerequisite.input_matches"));
     }
     Ok(())

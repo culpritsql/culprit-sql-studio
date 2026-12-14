@@ -96,13 +96,13 @@ impl DiagnosticEpisode {
 }
 
 impl SourceReadFocus {
-    pub(in crate::telemetry::source_read) fn matches_mssql_input<'a>(
+    pub(in crate::telemetry::source_read) fn matches_mssql_input(
         &self,
         prerequisite: &MssqlPrerequisite,
         original_source: &CollectionDescription,
         original_row: &ExportedRecord,
         source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
+        rows: &[crate::telemetry::DiagnosticOriginalRow<'_>],
     ) -> bool {
         let prerequisite = match prerequisite {
             MssqlPrerequisite::ObservedCurrentExecutionRequest(_)

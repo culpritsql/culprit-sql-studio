@@ -324,8 +324,12 @@ fn answer(f: &Fixture, generation: Option<&str>) -> RelationalInputAnswer {
 fn adverse_original_and_exact_current_plan_share_local_scope_without_manufactured_global_incarnation() {
     let f = fixture();
     assert!(f.focus.target.database().unwrap().incarnation.is_none());
-    let TelemetryRecord::Operational(work) = &f.work.record else { panic!() };
-    assert!(f.focus.matches_prerequisite_input(&f.basis_source, &f.basis, &f.work_source, [(&f.work_ref, work)]));
+    assert!(f.focus.matches_prerequisite_input(
+        &f.basis_source,
+        &f.basis,
+        &f.work_source,
+        &[DiagnosticOriginalRow { reference: &f.work_ref, record: &f.work.record }]
+    ));
     let execution =
         SourceReadExecutionScope::from_context(f.focus.question, &f.basis_source.activity_read_context().unwrap())
             .unwrap();
@@ -394,15 +398,19 @@ fn later_authenticated_current_work_parent_is_the_basis_while_the_first_observat
     .unwrap()
     .unwrap();
     assert_eq!(focus.basis.as_ref(), &selected);
-    let TelemetryRecord::Operational(work) = &f.work.record else { panic!() };
-    assert!(focus.matches_prerequisite_input(&later_source, &later, &f.work_source, [(&f.work_ref, work)]));
+    assert!(focus.matches_prerequisite_input(
+        &later_source,
+        &later,
+        &f.work_source,
+        &[DiagnosticOriginalRow { reference: &f.work_ref, record: &f.work.record }]
+    ));
     let mut substituted_first = focus.clone();
     *substituted_first.basis = first.clone();
     assert!(!substituted_first.matches_prerequisite_input(
         &f.basis_source,
         &f.basis,
         &f.work_source,
-        [(&f.work_ref, work)],
+        &[DiagnosticOriginalRow { reference: &f.work_ref, record: &f.work.record }],
     ));
     let enrolled = f.episode.enroll_source_read(focus.clone()).unwrap();
     assert_eq!(enrolled.first, first);
