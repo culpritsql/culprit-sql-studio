@@ -61,16 +61,10 @@ pub(in crate::retained_synthesis) fn analyze_selected(
     let mut snapshot = super::snapshot(primary, database, None, !primary.is_read_complete(), &policy, engine)?;
     snapshot.taken_at = header.observed_until.clone();
 
-    context.apply(&mut snapshot);
     let mut limitations = report_limitations(&DerivedFindingScope::Catalog, context.settings_complete());
-    context.coverage.standalone_capabilities(engine.owner().tables_dataset_proves_statistics_coverage()).apply_to(
-        &mut snapshot.server,
-        &mut snapshot.notes,
-        &mut snapshot.sources,
-    );
     let companion_inputs = context.inputs().iter().copied().filter(|&idx| idx > 0).collect();
     let issues = context.issues().to_vec();
-    let provenance = context.into_provenance();
+    let provenance = context.apply_primary(&mut snapshot, engine.owner().tables_dataset_proves_statistics_coverage());
     let report =
         finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
     Ok(RetainedCatalogAnalysis { report, limitations, companion_inputs, issues, provenance })

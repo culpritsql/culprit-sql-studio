@@ -1,11 +1,11 @@
 //! Bind admitted native records to the registered catalog interpreter. Only this
 //! layer sees both the concrete record union and the original receipt positions.
 use super::{
-    CatalogContext, CatalogProjection, ConstraintIssue, ObjectDefinitionFact, ObjectDefinitionRecord,
-    OriginalProjection, Result, SnapshotDataset, StateSnapshotDescription, TelemetryRecord,
+    CatalogContext, CatalogProjection, ObjectDefinitionFact, ObjectDefinitionRecord, OriginalProjection, Result,
+    SnapshotDataset, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::evidence::NativeProjection;
-use culprit_model::catalog::{NativeCatalogCounters, NativeCatalogDefinition};
+use culprit_model::catalog::{ConstraintIssue, NativeCatalogCounters, NativeCatalogDefinition};
 use culprit_model::derived_diagnosis::DerivedContextIssue as Issue;
 use culprit_model::native_counters::NativeCounterSet;
 use culprit_mysql_knowledge::catalog::{TableEngines, archive};
@@ -81,8 +81,7 @@ impl CatalogProjection for TableEngines {
             SnapshotDataset::Sequences => archive::sequences(database, catalog_points(original)),
             _ => ProjectedCatalog { rows: Vec::new(), complete: false },
         };
-        catalog.bind_projection(native.dataset, input, projected);
-        Ok(())
+        catalog.bind_projection(native.dataset, input, projected)
     }
 }
 
@@ -115,12 +114,11 @@ impl CatalogProjection for PostgresCatalog {
             SnapshotDataset::Sequences => sequences(catalog_points(original)),
             dataset => relation_definitions(&mut self.relations, dataset, original, postgres_check),
         };
-        catalog.bind_projection(native.dataset, input, projected);
-        Ok(())
+        catalog.bind_projection(native.dataset, input, projected)
     }
 
     fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
-        catalog.coverage.record_constraint_issues(catalog.constraints.is_empty());
+        catalog.coverage.record_constraint_issues(catalog.rows.constraints.is_empty());
     }
 }
 
@@ -137,18 +135,18 @@ impl CatalogProjection for YugabyteCatalog {
             SnapshotDataset::Indexes => self.indexes(catalog_points(original)),
             dataset => relation_definitions(&mut self.relations, dataset, original, yugabyte_check),
         };
-        catalog.bind_projection(native.dataset, input, projected);
-        Ok(())
+        catalog.bind_projection(native.dataset, input, projected)
     }
 
     fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
-        catalog.coverage.record_constraint_issues(catalog.constraints.is_empty());
+        catalog.coverage.record_constraint_issues(catalog.rows.constraints.is_empty());
     }
 }
 
 impl CatalogContext {
-    fn bind_projection(&mut self, ds: SnapshotDataset, index: u16, projected: ProjectedCatalog) {
+    fn bind_projection(&mut self, ds: SnapshotDataset, index: u16, projected: ProjectedCatalog) -> Result<()> {
         self.coverage.record_declared(ds, index, &projected);
-        self.append_catalog(index, projected);
+        self.provenance.append(index, projected, &mut self.rows)?;
+        Ok(())
     }
 }

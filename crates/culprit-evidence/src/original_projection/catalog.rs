@@ -1,6 +1,7 @@
 //! A catalog is an acquisition-time observation. Its source must qualify for the
 //! primary database independently of clock order, completeness or input position.
 pub mod provenance;
+pub mod rows;
 pub mod selection;
 
 use super::state::SnapshotEnvelope;
