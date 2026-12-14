@@ -13,6 +13,7 @@ use culprit_model::{Result, coverage::StateSourceCoverage, error_detail::Collect
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod acquisition;
 mod admission;
 mod binding;
 mod capture;

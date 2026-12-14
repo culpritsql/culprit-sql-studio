@@ -1,8 +1,8 @@
 //! Narrow native policies used to authenticate original observations. Decoding the envelope does
 //! not require a collector, a driver, or an owner-specific roster.
 use crate::{
-    ActivitySnapshotDescription, NativeReadContext, SampleHistoryHeader, SourceReadHeader, StateSnapshotDescription,
-    TelemetryCollection,
+    ActivitySnapshotDescription, DatasetFields, NativeReadContext, SampleHistoryHeader, SourcePartition,
+    SourceReadHeader, StateSnapshotDescription, TelemetryCollection,
 };
 use culprit_model::{EngineId, Result, SourceState};
 
@@ -31,14 +31,12 @@ pub trait SnapshotProof<D> {
     fn scope_focus_key(&self) -> Result<Option<String>>;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription<D>) -> bool;
 }
-/// Only a native dataset can establish local measurement and settings decoder rules.
+/// The installed engines select the native settings namespace, the replication
+/// owners and the supported kinds of local data. Protocol authenticates the read.
 pub trait AcquisitionPolicy<S>: Sized {
-    fn accepts_local_resource(snapshot: &StateSnapshotDescription<crate::DatasetFields<Self>>) -> bool;
-    fn accepts_acquisition(
-        snapshot: &StateSnapshotDescription<crate::DatasetFields<Self>>,
-        execution: &NativeReadContext,
-        settings: Option<&S>,
-    ) -> bool;
+    fn accepts_local_resource(snapshot: &StateSnapshotDescription<DatasetFields<Self>>) -> bool;
+    fn owns_database_replication(engine: &EngineId) -> bool;
+    fn settings_partition<'a>(execution: &'a NativeReadContext, settings: &S) -> Option<&'a SourcePartition>;
 }
 
 pub trait ActivityScope<Blocking> {
