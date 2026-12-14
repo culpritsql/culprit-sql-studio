@@ -382,6 +382,26 @@ fn original_fragments() -> (CollectionDescription, Vec<ExportedRecord>, Diagnost
 }
 
 #[test]
+fn a_reopened_group_preserves_its_source_positions_when_fragments_arrive_in_reverse() {
+    let (source, rows, expected) = original_fragments();
+    let revision = &expected.revisions[0];
+    assert_eq!(revision.inputs.len(), 2);
+    let reversed = rows
+        .iter()
+        .zip(&revision.inputs)
+        .rev()
+        .map(|(row, reference)| DiagnosticOriginalRow { reference, record: &row.record })
+        .collect::<Vec<_>>();
+    let input = revision.episode.first.capture_ref();
+    let evidence = DiagnosticOriginalEvidence::new(&source, &input, &reversed).unwrap();
+    assert!(evidence.starts_episode(&revision.episode).unwrap());
+    assert!(evidence.matches_episode(&revision.episode));
+    let reopened = evidence.observe(None, &[], &revision.analyzed_at).unwrap();
+    assert_eq!(reopened.revisions, expected.revisions);
+    assert_eq!(reopened.checkpoint, expected.checkpoint);
+}
+
+#[test]
 fn different_query_fragments_cannot_share_the_same_original_position() {
     let (source, rows, update) = original_fragments();
     let mut references = update.revisions[0].inputs.clone();
