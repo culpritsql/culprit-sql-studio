@@ -18,6 +18,7 @@ mod admission;
 mod binding;
 mod capture;
 mod completion;
+mod identity;
 mod partition;
 mod publication;
 mod range;
@@ -25,6 +26,7 @@ mod request_match;
 mod response;
 mod window;
 pub use binding::*;
+pub use identity::RecordKey;
 pub use publication::PublishedReadKeys;
 pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
 

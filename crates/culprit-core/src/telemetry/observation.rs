@@ -169,13 +169,7 @@ impl CollectionDescription {
     /// Validate one row against an already qualified source description. Collection admission, manifest reopening
     /// and archived analysis validate the complete immutable metadata before iterating rows.
     pub fn accepts_measurement(&self, key: &NativeMeasurementKey) -> bool {
-        self.is_partition_qualified()
-            && self.query_history().is_some_and(|history| {
-                history.population_binding.resolve(&key.native.qualifiers).is_ok()
-                    && history.dimensions.iter().all(|(dimension, allowed)| {
-                        key.native.qualifiers.get(dimension).is_some_and(|value| allowed.contains(value))
-                    })
-            })
+        self.is_partition_qualified() && self.query_history().is_some_and(|history| history.accepts_measurement(key))
     }
 
     fn require_consistent_partition(&self) -> Result<()> {

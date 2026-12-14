@@ -27,10 +27,6 @@ impl<'a> ScopedHistory<'a> {
         }
     }
 
-    pub fn capture_local(self) -> bool {
-        matches!(self, Self::Readable(_))
-    }
-
     pub(crate) fn published(self) -> PublishedHistory<'a> {
         match self {
             Self::Readable(value) => PublishedHistory::MssqlReadableResourcesContext {
@@ -52,6 +48,10 @@ impl<'a> ScopedHistory<'a> {
 }
 
 impl culprit_protocol::source_observation::SampleProof for ScopedHistory<'_> {
+    fn capture_local(self) -> bool {
+        matches!(self, Self::Readable(_))
+    }
+
     fn matches_source(&self, declared: &impl CollectionSource) -> bool {
         let (target, partition) = declared.target_partition();
         let source = declared.source_name();
