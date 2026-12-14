@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::comparison::{Catalog, ForeignKeyDefinition, changed_settings};
+use super::comparison::{Catalog, ForeignKeyDefinition, Table, changed_settings};
 use crate::indexes::catalog::SearchIndex;
 use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
@@ -10,7 +10,7 @@ use culprit_model::{
     Profile, SourceOutcome, SourceState,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo},
     dialect::GrammarProfile,
-    events::{ChangeEvent, EventAction, EventKind, EventSource, EventTable, reconcile_records},
+    events::{ChangeEvent, EventAction, EventKind, EventSource, EventTable, qualified_subject, reconcile_records},
     i18n::Message,
     message,
     period::epoch,
@@ -49,9 +49,11 @@ pub struct HistorySnapshot<'a> {
     pub workload_start: Option<&'a str>,
 }
 
+type CatalogTables<'a> = BTreeMap<TableKey, &'a Table<'a>>;
+
 impl HistorySnapshot<'_> {
-    fn event_tables(&self) -> BTreeMap<TableKey, EventTable> {
-        self.catalog.keyed_tables().map(|(key, table)| (key, EventTable::new(table.schema, table.name))).collect()
+    fn catalog_tables(&self) -> CatalogTables<'_> {
+        self.catalog.keyed_tables().collect()
     }
 
     fn source_outcome(&self, name: &str) -> Option<&SourceOutcome> {
@@ -203,13 +205,14 @@ fn schema<Identity>(
     if p.catalog.tables.is_empty() || c.catalog.tables.is_empty() {
         return;
     }
-    let (ta, tb) = (p.event_tables(), c.event_tables());
+    let (ta, mut tb) = (p.catalog_tables(), c.catalog_tables());
     let gone = ta.keys().filter(|k| !tb.contains_key(*k)).count();
     if ta.len() > 20 && gone * 2 > ta.len() {
         return;
     }
     for (key, table) in &tb {
         if !ta.contains_key(key) {
+            let table = EventTable::new(table.schema, table.name);
             let name = table.qualified();
             out.push(
                 ChangeEvent::new(
@@ -220,13 +223,14 @@ fn schema<Identity>(
                     message!("engine.history.table_created", table = &name),
                 )
                 .action(EventAction::Created)
-                .table(table.clone())
+                .table(table)
                 .between(after),
             );
         }
     }
     for (key, table) in &ta {
         if !tb.contains_key(key) {
+            let table = EventTable::new(table.schema, table.name);
             let name = table.qualified();
             out.push(
                 ChangeEvent::new(
@@ -237,12 +241,13 @@ fn schema<Identity>(
                     message!("engine.history.table_dropped", table = &name),
                 )
                 .action(EventAction::Dropped)
-                .table(table.clone())
+                .table(table)
                 .between(after),
             );
         }
     }
-    let common: BTreeMap<&TableKey, &EventTable> = tb.iter().filter(|(k, _)| ta.contains_key(*k)).collect();
+    tb.retain(|key, _| ta.contains_key(key));
+    let common = tb;
     if !p.columns.is_empty() && !c.columns.is_empty() {
         columns(p, c, &common, (after, at), out);
     }
@@ -261,7 +266,7 @@ fn schema<Identity>(
 fn columns<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&TableKey, &EventTable>,
+    common: &CatalogTables<'_>,
     (after, at): (&str, &str),
     out: &mut Vec<ChangeEvent<Identity>>,
 ) {
@@ -275,8 +280,8 @@ fn columns<Identity>(
         map
     };
     let (ca, cb) = (by_table(p), by_table(c));
-    for (k, &table) in common {
-        let (Some(a), Some(b)) = (ca.get(*k), cb.get(*k)) else { continue };
+    for (k, table) in common {
+        let (Some(a), Some(b)) = (ca.get(k), cb.get(k)) else { continue };
         let shape = |t: &str, nullable: bool| format!("{t}{}", if nullable { "" } else { " NOT NULL" });
         let mut changes = Vec::new();
         for (name, (display, ty, nullable)) in b {
@@ -300,6 +305,7 @@ fn columns<Identity>(
         if changes.is_empty() {
             continue;
         }
+        let table = EventTable::new(table.schema, table.name);
         let title = if changes.len() == 1 {
             message!("engine.history.columns.one", table = table.qualified(), change = &changes[0])
         } else {
@@ -313,7 +319,7 @@ fn columns<Identity>(
         out.push(
             ChangeEvent::new(EventKind::Table, EventSource::Scans, &table.object_subject("columns"), at, title)
                 .action(EventAction::Changed)
-                .table(table.clone())
+                .table(table)
                 .detail(Message::sequence(changes, "; "))
                 .between(after),
         );
@@ -339,7 +345,7 @@ fn describe(i: &IndexStat) -> String {
 
 fn index_map<'a>(
     s: &'a HistorySnapshot<'a>,
-    common: &BTreeMap<&TableKey, &EventTable>,
+    common: &CatalogTables<'_>,
 ) -> BTreeMap<(TableKey, String), &'a SearchIndex<'a>> {
     s.catalog
         .indexes
@@ -355,7 +361,7 @@ fn index_map<'a>(
 fn indexes<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&TableKey, &EventTable>,
+    common: &CatalogTables<'_>,
     (after, at): (&str, &str),
     out: &mut Vec<ChangeEvent<Identity>>,
     grammar: &GrammarProfile,
@@ -459,7 +465,7 @@ fn describe_fk(fk: &ForeignKey) -> String {
     let mut text = format!(
         "({}) REFERENCES {}({})",
         fk.columns.join(", "),
-        EventTable::new(&fk.ref_schema, &fk.ref_table).qualified(),
+        qualified_subject(&fk.ref_schema, &fk.ref_table),
         fk.ref_columns.join(", ")
     );
     if let Some(rule) = fk.delete_rule.as_deref().filter(|r| !r.is_empty()) {
@@ -470,7 +476,7 @@ fn describe_fk(fk: &ForeignKey) -> String {
 
 fn fk_map<'a>(
     s: &'a HistorySnapshot<'a>,
-    common: &BTreeMap<&TableKey, &EventTable>,
+    common: &CatalogTables<'_>,
 ) -> BTreeMap<ForeignKeyDefinition, &'a ForeignKey> {
     s.foreign_keys
         .iter()
@@ -482,7 +488,7 @@ fn fk_map<'a>(
 fn foreign_keys<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&TableKey, &EventTable>,
+    common: &CatalogTables<'_>,
     (after, at): (&str, &str),
     sources: &[&str],
     out: &mut Vec<ChangeEvent<Identity>>,
@@ -494,45 +500,30 @@ fn foreign_keys<Identity>(
     }
     let (fa, fb) = (fk_map(p, common), fk_map(c, common));
 
-    for (k, b) in &fb {
-        let owner = EventTable::new(&b.schema, &b.table);
-        let table = owner.qualified();
-        match fa.get(k) {
-            None => {
-                out.push(
-                    object_change(
-                        EventKind::Table,
-                        (after, at),
-                        owner,
-                        &b.name,
-                        message!("engine.history.fk.added", name = &b.name, table = &table),
-                        EventAction::Created,
-                    )
-                    .detail(describe_fk(b)),
-                );
-            }
-            Some(a) => {
-                if let (Some(ra), Some(rb)) = (a.delete_rule.as_deref(), b.delete_rule.as_deref())
-                    && !ra.eq_ignore_ascii_case(rb)
-                {
-                    out.push(
-                        object_change(
-                            EventKind::Table,
-                            (after, at),
-                            owner,
-                            &b.name,
-                            message!("engine.history.fk.delete_rule", name = &b.name, table = &table),
-                            EventAction::Changed,
-                        )
-                        .detail(format!(
-                            "ON DELETE {} → ON DELETE {}",
-                            ra.to_ascii_uppercase(),
-                            rb.to_ascii_uppercase()
-                        )),
-                    );
-                }
-            }
+    for (key, current) in &fb {
+        let previous = fa.get(key);
+        let rule_change = previous
+            .and_then(|fk| fk.delete_rule.as_deref())
+            .zip(current.delete_rule.as_deref())
+            .filter(|(a, b)| !a.eq_ignore_ascii_case(b));
+        if previous.is_some() && rule_change.is_none() {
+            continue;
         }
+        let owner = EventTable::new(&current.schema, &current.table);
+        let table = owner.qualified();
+        let (title, action, detail) = match rule_change {
+            Some((old, new)) => (
+                message!("engine.history.fk.delete_rule", name = &current.name, table = &table),
+                EventAction::Changed,
+                format!("ON DELETE {} → ON DELETE {}", old.to_ascii_uppercase(), new.to_ascii_uppercase()),
+            ),
+            None => (
+                message!("engine.history.fk.added", name = &current.name, table = &table),
+                EventAction::Created,
+                describe_fk(current),
+            ),
+        };
+        out.push(object_change(EventKind::Table, (after, at), owner, &current.name, title, action).detail(detail));
     }
     for (k, a) in &fa {
         if !fb.contains_key(k) {
@@ -555,7 +546,7 @@ fn foreign_keys<Identity>(
 
 fn con_map<'a>(
     s: &'a HistorySnapshot<'a>,
-    common: &BTreeMap<&TableKey, &EventTable>,
+    common: &CatalogTables<'_>,
 ) -> BTreeMap<(TableKey, String), &'a ConstraintIssue> {
     s.constraints
         .iter()
@@ -567,7 +558,7 @@ fn con_map<'a>(
 fn constraints<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&TableKey, &EventTable>,
+    common: &CatalogTables<'_>,
     (after, at): (&str, &str),
     sources: &[&str],
     out: &mut Vec<ChangeEvent<Identity>>,
@@ -586,40 +577,30 @@ fn constraints<Identity>(
         }
     };
 
-    for (k, b) in &cb {
-        let owner = EventTable::new(&b.schema, &b.table);
-        let table = owner.qualified();
-        match ca.get(k) {
-            None => {
-                let title = if b.disabled {
-                    message!("engine.history.constraint.is_disabled", name = &b.name, table = &table)
-                } else {
-                    message!("engine.history.constraint.is_untrusted", name = &b.name, table = &table)
-                };
-                out.push(
-                    object_change(EventKind::Table, (after, at), owner, &b.name, title, EventAction::Changed)
-                        .detail(format!("{:?}", b.kind).to_ascii_uppercase()),
-                );
-            }
-            Some(a) if a.disabled != b.disabled => {
-                out.push(
-                    object_change(
-                        EventKind::Table,
-                        (after, at),
-                        owner,
-                        &b.name,
-                        message!("engine.history.constraint.changed", name = &b.name, table = &table),
-                        EventAction::Changed,
-                    )
-                    .detail(message!(
-                        "engine.history.before_after",
-                        before = state(a),
-                        after = state(b)
-                    )),
-                );
-            }
-            Some(_) => {}
+    for (key, current) in &cb {
+        let previous = ca.get(key);
+        if previous.is_some_and(|issue| issue.disabled == current.disabled) {
+            continue;
         }
+        let owner = EventTable::new(&current.schema, &current.table);
+        let table = owner.qualified();
+        let (title, detail) = if let Some(previous) = previous {
+            (
+                message!("engine.history.constraint.changed", name = &current.name, table = &table),
+                message!("engine.history.before_after", before = state(previous), after = state(current)),
+            )
+        } else {
+            let title = if current.disabled {
+                message!("engine.history.constraint.is_disabled", name = &current.name, table = &table)
+            } else {
+                message!("engine.history.constraint.is_untrusted", name = &current.name, table = &table)
+            };
+            (title, format!("{:?}", current.kind).to_ascii_uppercase().into())
+        };
+        out.push(
+            object_change(EventKind::Table, (after, at), owner, &current.name, title, EventAction::Changed)
+                .detail(detail),
+        );
     }
     for (k, a) in &ca {
         if !cb.contains_key(k) {
@@ -661,81 +642,65 @@ fn describe_trigger_events(events: &str) -> String {
     parts.join(" OR ")
 }
 
+struct Trigger<'a> {
+    table: &'a Table<'a>,
+    name: &'a str,
+    events: &'a str,
+}
+
+fn trigger_map<'a>(
+    snapshot: &'a HistorySnapshot<'a>,
+    common: &CatalogTables<'_>,
+) -> BTreeMap<(TableKey, String), Trigger<'a>> {
+    let mut triggers = BTreeMap::new();
+    for table in &snapshot.catalog.tables {
+        for (name, events) in table.options.triggers() {
+            let owner = key(table.schema, table.name);
+            if common.contains_key(&owner) {
+                triggers.insert((owner, name.to_ascii_lowercase()), Trigger { table, name, events });
+            }
+        }
+    }
+    triggers
+}
+
 fn triggers<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&TableKey, &EventTable>,
-    (after, at): (&str, &str),
+    common: &CatalogTables<'_>,
+    interval: (&str, &str),
     out: &mut Vec<ChangeEvent<Identity>>,
 ) {
-    let tr_map = |s: &HistorySnapshot<'_>| -> BTreeMap<(TableKey, String), (EventTable, String, String)> {
-        let mut m = BTreeMap::new();
-        for t in &s.catalog.tables {
-            let tk = key(t.schema, t.name);
-            if !common.contains_key(&tk) {
-                continue;
-            }
-            for (name, events) in t.options.triggers() {
-                m.insert(
-                    (tk.clone(), name.to_ascii_lowercase()),
-                    (EventTable::new(t.schema, t.name), name.to_string(), events.to_string()),
-                );
-            }
+    let (before, after) = (trigger_map(p, common), trigger_map(c, common));
+    for (key, current) in &after {
+        let previous = before.get(key);
+        if previous.is_some_and(|trigger| trigger.events.eq_ignore_ascii_case(current.events)) {
+            continue;
         }
-        m
-    };
-    let (ta, tb) = (tr_map(p), tr_map(c));
-    if ta.is_empty() && tb.is_empty() {
-        return;
+        let table = EventTable::new(current.table.schema, current.table.name);
+        let events = describe_trigger_events(current.events);
+        let (title, action, detail) = if let Some(previous) = previous {
+            (
+                message!("engine.history.trigger.redefined", name = current.name, table = table.qualified()),
+                EventAction::Changed,
+                format!("{} → {events}", describe_trigger_events(previous.events)),
+            )
+        } else {
+            (
+                message!("engine.history.trigger.created", name = current.name, table = table.qualified()),
+                EventAction::Created,
+                events,
+            )
+        };
+        out.push(object_change(EventKind::Code, interval, table, current.name, title, action).detail(detail));
     }
-
-    for (k, (table, name, ev_b)) in &tb {
-        match ta.get(k) {
-            None => {
-                out.push(
-                    object_change(
-                        EventKind::Code,
-                        (after, at),
-                        table.clone(),
-                        name,
-                        message!("engine.history.trigger.created", name = name, table = table.qualified()),
-                        EventAction::Created,
-                    )
-                    .detail(describe_trigger_events(ev_b)),
-                );
-            }
-            Some((_, _, ev_a)) if !ev_a.eq_ignore_ascii_case(ev_b) => {
-                out.push(
-                    object_change(
-                        EventKind::Code,
-                        (after, at),
-                        table.clone(),
-                        name,
-                        message!("engine.history.trigger.redefined", name = name, table = table.qualified()),
-                        EventAction::Changed,
-                    )
-                    .detail(format!(
-                        "{} → {}",
-                        describe_trigger_events(ev_a),
-                        describe_trigger_events(ev_b)
-                    )),
-                );
-            }
-            Some(_) => {}
-        }
-    }
-    for (k, (table, name, ev_a)) in &ta {
-        if !tb.contains_key(k) {
+    for (key, previous) in &before {
+        if !after.contains_key(key) {
+            let table = EventTable::new(previous.table.schema, previous.table.name);
+            let title = message!("engine.history.trigger.dropped", name = previous.name, table = table.qualified());
             out.push(
-                object_change(
-                    EventKind::Code,
-                    (after, at),
-                    table.clone(),
-                    name,
-                    message!("engine.history.trigger.dropped", name = name, table = table.qualified()),
-                    EventAction::Dropped,
-                )
-                .detail(describe_trigger_events(ev_a)),
+                object_change(EventKind::Code, interval, table, previous.name, title, EventAction::Dropped)
+                    .detail(describe_trigger_events(previous.events)),
             );
         }
     }
@@ -1016,8 +981,11 @@ fn statistics<Identity, P, C, V, W>(
     let latest = |s: &HistorySnapshot<'_>| -> BTreeMap<TableKey, (EventTable, String)> {
         let mut map: BTreeMap<TableKey, (EventTable, String)> = BTreeMap::new();
         let mut keep = |schema: &str, table: &str, at: &str| {
-            let entry =
-                map.entry(key(schema, table)).or_insert_with(|| (EventTable::new(schema, table), at.to_string()));
+            let key = key(schema, table);
+            if !used.contains_key(&key.1) {
+                return;
+            }
+            let entry = map.entry(key).or_insert_with(|| (EventTable::new(schema, table), at.to_string()));
             if epoch(at) > epoch(&entry.1) {
                 entry.1 = at.to_string();
             }

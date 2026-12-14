@@ -434,8 +434,8 @@ fn dotted_table_resets_keep_distinct_ids_and_only_date_their_own_counters() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let access = culprit_model::engine_access::EngineAccess::admitted(owner);
-    let dir = tempfile::tempdir().unwrap();
     for affected in [[true, false], [false, true], [true, true]] {
+        let dir = tempfile::tempdir().unwrap();
         let (before, mut after) = scans_with_dotted_names();
         for (index, reset) in after.indexes.iter_mut().zip(affected) {
             if reset {
@@ -443,7 +443,8 @@ fn dotted_table_resets_keep_distinct_ids_and_only_date_their_own_counters() {
             }
         }
         let changes = diff_in(Some(&before), &after, vec![], access);
-        let recorded: Vec<ChangeEvent> = serde_json::from_slice(&serde_json::to_vec(&changes).unwrap()).unwrap();
+        keep_scan(dir.path(), &after, Some(&before), &changes);
+        let recorded = read(dir.path(), &after.id).unwrap().events;
         assert_eq!(recorded, changes);
         let resets: Vec<_> = recorded.iter().filter(|event| is_usage_reset(event)).collect();
         assert_eq!(resets.len(), affected.iter().filter(|&&reset| reset).count());
