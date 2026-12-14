@@ -1,17 +1,17 @@
 //! Only measured work, admitted native access paths and unserved catalog obligations
 //! can contribute a candidate to the consolidated index plan.
-use super::{Advisor, EngineBuiltGroup, FindingLinks, admission, engine_built_finding_links, same_table};
+use super::{Advisor, EngineBuiltGroup, admission, engine_built_finding_links, same_table};
 use crate::indexes::{
     catalog::SearchIndex,
     filter_groups::{ScanCatalog, ScanGroup, selected_queries},
-    filtered_scan::{disabled_leading_index, leading_index},
-    foreign_keys::{observed_keys, parent_quiet, quiet_parent_sentence},
+    filtered_scan::{disabled_leading_index, filtered_scan_finding_id, leading_index},
+    foreign_keys::{observed_keys, parent_quiet, quiet_parent_sentence, unindexed_fk_finding_id},
 };
 use crate::refine::{RefinableFinding, RefineTable};
 use crate::workload_evidence::RecordedStatements;
 use culprit_check_kit::{
     IndexTarget,
-    index_findings::{advice_query, lower_set, write_cost::IndexWriteCost},
+    index_findings::{advice_query, links::CatalogLinks, lower_set, write_cost::IndexWriteCost},
     workload_finding::query_impact,
 };
 use culprit_model::{
@@ -88,7 +88,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         &self,
         candidates: &mut Vec<IndexCandidate>,
         groups: Vec<ScanGroup<'a>>,
-        links: &impl FindingLinks,
+        links: &CatalogLinks<'_>,
     ) {
         let Some(workload) = self.workload else { return };
         for g in groups {
@@ -97,7 +97,11 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
                 continue;
             }
             let queries = selected.iter().map(|query| advice_query(self.workload, query));
-            let Some(finding_id) = links.filtered_scan(&g) else {
+            let linked = self
+                .tables
+                .unique(&g.schema, &g.table)
+                .and_then(|table| links.table_keys(filtered_scan_finding_id(&g)?, table, &g.keys));
+            let Some(finding_id) = linked else {
                 if let Some(absorbed_id) = self.absorbed_by(&g)
                     && let Some(existing) = candidates.iter_mut().find(|c| c.finding_id.as_deref() == Some(absorbed_id))
                 {
@@ -225,7 +229,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         catalog_for_key: impl Fn(&culprit_model::catalog::ForeignKey) -> bool,
         plans: culprit_model::CheckPlans<'_>,
         constraints: &[ConstraintIssue],
-        links: &impl FindingLinks,
+        links: &CatalogLinks<'_>,
     ) -> usize
     where
         P: crate::refine::RefinePlan,
@@ -273,7 +277,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
                     planned.reason.push_str(&also);
                 }
                 if planned.finding_id.is_none() {
-                    planned.finding_id = links.foreign_key(fk);
+                    planned.finding_id = unindexed_fk_finding_id(fk).and_then(|id| links.foreign_key(id, fk));
                 }
                 continue;
             }
@@ -310,7 +314,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
                 table_rows: Some(rows),
                 writes_per_day,
                 write_cost,
-                finding_id: links.foreign_key(fk),
+                finding_id: unindexed_fk_finding_id(fk).and_then(|id| links.foreign_key(id, fk)),
             });
         }
         small

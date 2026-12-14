@@ -9,7 +9,7 @@ use culprit_checks::{
 };
 use culprit_model::{EngineRefusal, Result};
 
-use super::{indexes::diagnosis, mssql, posture};
+use super::{indexes::diagnosis, mssql};
 use crate::{Finding, ResolvedSnapshot};
 
 /// Each binding borrows one immutable acquisition. A missing capability or an unrelated
@@ -63,7 +63,7 @@ impl<'s> CheckContext<'s> {
     }
 
     pub(super) fn posture(&self) -> PostureInput<'s> {
-        self.posture.get_or_init(|| posture::project(self.source.wire(), self.base())).clone()
+        *self.posture.get_or_init(|| PostureInput::bind(self.base(), self.source.wire().posture()))
     }
 
     pub(crate) fn evaluate(&self, check: &dyn Check) -> Result<Vec<Finding>> {

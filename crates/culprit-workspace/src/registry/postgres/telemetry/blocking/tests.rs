@@ -457,7 +457,7 @@ impl crate::collector::capture::SourceFactory<culprit_core::telemetry::BuiltinCa
         crate::collector::capture::test_capture_admission()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         Ok(Box::new(source(self.0.lock().unwrap().take().expect("one owned source acquisition"), request)))
     }
 }

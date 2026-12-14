@@ -127,10 +127,10 @@ impl QualificationFixture {
     pub fn finishes(&self) -> usize {
         self.state.finishes.load(Ordering::SeqCst)
     }
-    pub fn telemetry_source(&self) -> Box<dyn TelemetrySource> {
+    pub fn telemetry_source(&self) -> Box<TelemetrySource> {
         Box::new(self.reader())
     }
-    pub fn reader(&self) -> impl TelemetrySource + use<> {
+    pub fn reader(&self) -> impl CaptureSource<BuiltinCaptureFiles> + use<> {
         self.state.opens.fetch_add(1, Ordering::SeqCst);
         self.state.closed.store(false, Ordering::SeqCst);
         FixtureRead { fixture: self.clone(), rows: Some(self.records.clone()), queries: 0 }
@@ -186,7 +186,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Qualificati
         crate::collector::capture::test_capture_admission()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         assert!(self.source.matches_request(request).is_ok());
         Ok(self.telemetry_source())
     }
@@ -197,7 +197,7 @@ struct FixtureRead {
     queries: u32,
 }
 #[async_trait::async_trait]
-impl TelemetrySource for FixtureRead {
+impl CaptureSource<BuiltinCaptureFiles> for FixtureRead {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.queries += 1;
         Ok(self.fixture.source.clone())

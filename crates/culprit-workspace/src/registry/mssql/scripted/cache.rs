@@ -11,7 +11,7 @@ mod grants;
 mod selected;
 mod snapshots;
 
-type Source = Box<dyn TelemetrySource>;
+type Source = Box<TelemetrySource>;
 
 fn bind(_read: CacheRead, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
     let (driver, trace) = script.provider("fixture.invalid", 1433).unwrap();

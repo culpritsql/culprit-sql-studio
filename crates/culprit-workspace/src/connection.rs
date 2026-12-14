@@ -1222,7 +1222,7 @@ impl Connections<'_> {
         registration: &ProviderRegistration,
         request: &culprit_core::telemetry::CollectionRequest,
         roster: &Roster,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+    ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
         self.require_current_route(route)?;
         let engine = roster.require(&route.stored.engine)?;
         let spec = self.spec_at_route_for_engine(route, engine).await?;

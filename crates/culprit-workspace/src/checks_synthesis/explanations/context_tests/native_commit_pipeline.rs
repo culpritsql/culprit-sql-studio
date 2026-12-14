@@ -46,7 +46,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
         crate::capture_fixture_roster()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
     }
 }

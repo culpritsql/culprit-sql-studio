@@ -9,7 +9,7 @@ use culprit_postgres_provider::{
     native_test_support::{inspection::collect_jobs as collect_from, job_rows as test_support},
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
-fn frozen(io: culprit_postgres_provider::native_test_support::scripted::Reader) -> Box<dyn TelemetrySource> {
+fn frozen(io: culprit_postgres_provider::native_test_support::scripted::Reader) -> Box<TelemetrySource> {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Jobs),

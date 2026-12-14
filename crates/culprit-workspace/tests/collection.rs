@@ -3,7 +3,8 @@ use async_trait::async_trait;
 use culprit_core::{
     LiveState, Provider,
     telemetry::{
-        CollectionDescription, CollectionRead, CollectionRequest, RuntimeMeasurement, TelemetryRecord, TelemetrySource,
+        BuiltinCaptureFiles, CaptureSource, CollectionDescription, CollectionRead, CollectionRequest,
+        RuntimeMeasurement, TelemetryRecord, TelemetrySource,
     },
 };
 use culprit_model::{
@@ -120,7 +121,7 @@ struct PagedStateSource {
     offset: usize,
 }
 #[async_trait]
-impl TelemetrySource for PagedStateSource {
+impl CaptureSource<BuiltinCaptureFiles> for PagedStateSource {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         use culprit_core::telemetry::*;
         let mut source = operational_description(Scenario::OperationalState);
@@ -307,7 +308,7 @@ fn measurement(id: usize) -> TelemetryRecord {
     })
 }
 #[async_trait]
-impl TelemetrySource for TestSource {
+impl CaptureSource<BuiltinCaptureFiles> for TestSource {
     fn read_metrics(&self) -> Option<culprit_core::telemetry::ReadWorkMetrics> {
         if matches!(self.0.scenario, Scenario::MalformedMetrics) {
             return Some(culprit_core::telemetry::ReadWorkMetrics {
@@ -580,7 +581,7 @@ impl culprit_core::TelemetryProvider for TestProvider {
             vec![resource]
         })
     }
-    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<dyn TelemetrySource>> {
+    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         input.require_ordinary()?;
         if matches!(
             self.0.scenario,

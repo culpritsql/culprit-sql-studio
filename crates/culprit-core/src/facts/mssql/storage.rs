@@ -110,12 +110,15 @@ mod tests {
             let sequences: Vec<_> = observations.iter().filter_map(|row| row.body.sequence()).collect();
             assert_eq!(sequences, [&sequence.capacity]);
             let outcomes = coverage.outcomes();
-            let state = outcomes.iter().find(|row| row.source == FILE_CAPACITY.name).unwrap().state;
+            let files = outcomes.iter().find(|row| row.source == FILE_CAPACITY.name).unwrap();
             if duplicated {
-                assert_eq!(state, SourceState::Unavailable);
                 assert_eq!(observations.len(), 1);
+                // The family returned rows before the aggregate storage receipt failed admission.
+                assert_eq!(files.state, SourceState::Partial);
+                assert!(files.reason.is_some());
             } else {
-                assert_eq!(state, SourceState::Collected);
+                assert_eq!(files.state, SourceState::Collected);
+                assert!(files.reason.is_none());
                 let [chart, sequence, stored] = observations.as_slice() else {
                     panic!("expected chart, sequence, and storage read")
                 };

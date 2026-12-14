@@ -7,7 +7,7 @@ impl MssqlBinding {
         &self,
         read: CatalogRead,
         request: &CollectionRequest,
-    ) -> Result<Box<dyn TelemetrySource>> {
+    ) -> Result<Box<TelemetrySource>> {
         let native = self.0.open_catalog(read, &request.budget)?;
         Ok(Box::new(culprit_core::facts::mssql::bind_catalog_capture(native, request, read)?))
     }

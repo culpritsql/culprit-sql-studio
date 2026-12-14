@@ -565,7 +565,7 @@ async fn source_overhead_checked_invariant_refuses_complete_without_engine_misma
             {
                 crate::capture_fixture_roster()
             }
-            async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+            async fn open(&self, _: &CollectionRequest) -> Result<Box<TelemetrySource>> {
                 self.entered.notify_one();
                 std::future::pending().await
             }

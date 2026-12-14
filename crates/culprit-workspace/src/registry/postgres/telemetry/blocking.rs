@@ -17,14 +17,14 @@ pub(in crate::registry::postgres) use culprit_postgres_provider::capture::blocki
 pub(in crate::registry::postgres) fn source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     open(driver, request, None)
 }
 pub(in crate::registry::postgres) fn profile_source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     if bounded_budget(&request.budget) != request.budget {
         return Err(invalid());
     }
@@ -34,7 +34,7 @@ fn open(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     profile: Option<ReadProfile>,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
     let mut request = request.clone();

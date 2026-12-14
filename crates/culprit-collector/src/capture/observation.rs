@@ -2,8 +2,7 @@
 use super::{CaptureStop, writer::ObservationWriter};
 use culprit_model::{Error, Result, error_detail::CollectionStop, locate_error};
 use culprit_protocol::{
-    CollectionReadFields, CollectionStatus, TelemetryStream,
-    collector_outbox::{CaptureReadDomain, CaptureSource},
+    CaptureSource, CollectionReadFields, CollectionStatus, TelemetryStream, collector_outbox::CaptureReadDomain,
 };
 use std::collections::HashSet;
 

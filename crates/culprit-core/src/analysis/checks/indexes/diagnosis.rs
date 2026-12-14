@@ -1,14 +1,10 @@
-//! Adapter for the index diagnoses during the split between portable and native catalog evidence.
+//! Bind the captured index layouts, observation interval and catalog provenance to an admitted scan.
 
 use crate::{Finding, IndexStat, SnapshotDraft as Snapshot};
 use culprit_check_kit::{self as kit, Scan};
 use culprit_model::engine_access::EngineAccess;
 #[cfg(test)]
 use {crate::CheckEngines, culprit_model::engine_access::CheckPlans};
-
-pub(crate) fn index_subject_key(index: &IndexStat) -> String {
-    format!("{}.{}.{}", index.schema, index.table, index.name)
-}
 
 use culprit_checks::indexes::AdmittedCatalog;
 use culprit_checks::indexes::catalog::{SearchIndex, Usage};
@@ -21,19 +17,6 @@ pub(crate) fn usage(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Us
     Usage {
         all_read_members: super::index_usage_covers_all_read_members(snapshot),
         watched_days: crate::analysis::support::watched_days_in(snapshot, profile),
-    }
-}
-
-pub(crate) fn catalog_finding_id(
-    index: &IndexStat,
-    finding: culprit_checks::indexes::catalog::IndexFinding,
-) -> Option<culprit_model::FindingId> {
-    use culprit_checks::indexes::catalog::IndexFinding;
-    match finding {
-        IndexFinding::Duplicate => super::duplicate_index_finding_id(index),
-        IndexFinding::Overlapping => crate::analysis::index_health::overlapping_index_finding_id(index),
-        IndexFinding::Unused => super::unused_index_finding_id(index),
-        IndexFinding::Invalid => super::invalid_index_finding_id(index),
     }
 }
 

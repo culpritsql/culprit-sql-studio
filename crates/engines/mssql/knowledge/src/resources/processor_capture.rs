@@ -10,7 +10,10 @@ use super::{
 use crate::dataset::MssqlDataset;
 use crate::resources::numa_nodes::NumaNodeRead;
 use culprit_model::{SharedResourceKind, StateSourceCoverage, native_counters::NativeCounterSet, valid_digest};
-use culprit_protocol::{CollectionBudget, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionBudget, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
+    source_observation::CollectionSource,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ProcessorRead {
@@ -34,6 +37,20 @@ impl ProcessorRead {
             Self::ProcessCpu => context().is_ok_and(|context| row.fits(&context)),
             Self::NumaNodes => row.is_numa_node(),
         }
+    }
+
+    /// The native source, stream and process identity are one claim. The
+    /// host separately authenticates the envelope before replaying a read.
+    pub fn matches_snapshot<D: From<MssqlDataset> + PartialEq>(
+        self,
+        source: &impl CollectionSource,
+        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
+    ) -> bool {
+        let (target, partition) = source.target_partition();
+        source.source_name() == self.source()
+            && snapshot.dataset == DatasetFields::Native(self.dataset().into())
+            && snapshot.is_valid()
+            && self.accepts_population(target, partition, &snapshot.sources)
     }
 
     pub fn accepts_header(self, has_additional_context: bool) -> bool {

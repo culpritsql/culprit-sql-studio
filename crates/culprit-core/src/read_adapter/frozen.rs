@@ -97,7 +97,7 @@ impl<R: ObservationReader> FrozenSource<R> {
     }
 }
 #[async_trait::async_trait]
-impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
+impl<R: ObservationReader> CaptureSource<BuiltinCaptureFiles> for FrozenSource<R> {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         let pending = self.progress.describing()?;
         let frame = self.reader.observe(&self.request).await?;
@@ -144,9 +144,9 @@ impl<R: ObservationReader> TelemetrySource for FrozenSource<R> {
 #[cfg(test)]
 mod history_completion_tests {
     use super::{
-        CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, FrozenObservation, FrozenSource,
-        ObservationReader, ReadWorkMetrics, Result, SourceCompletion, SourceObservation, TelemetryCollection,
-        TelemetrySource,
+        CaptureSource, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
+        FrozenObservation, FrozenSource, ObservationReader, ReadWorkMetrics, Result, SourceCompletion,
+        SourceObservation, TelemetryCollection,
     };
     use culprit_model::{
         identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},

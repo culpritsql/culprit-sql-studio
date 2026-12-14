@@ -73,7 +73,7 @@ pub fn deadlock_record_size(row: &DeadlockEvent) -> Result<usize> {
 }
 
 #[async_trait::async_trait]
-impl<R> TelemetrySource for RetainedHistorySource<R>
+impl<R> CaptureSource<BuiltinCaptureFiles> for RetainedHistorySource<R>
 where
     R: NativeHistoryCapture<Completion = bool, Work = SourceReadMetrics> + ?Sized,
 {

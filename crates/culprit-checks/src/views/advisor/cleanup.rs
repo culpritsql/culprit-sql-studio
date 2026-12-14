@@ -2,6 +2,7 @@
 //! Catalog decisions and reversible SQL are shared with the diagnoses that supply the links.
 use super::same_table;
 use crate::indexes::catalog::{CatalogReview, IndexFinding, SearchIndex};
+use culprit_check_kit::index_findings::links::CatalogLinks;
 use culprit_model::reports::advice::{CleanupKind, IndexCandidate, IndexCleanup};
 use culprit_model::{AdviceSql, IndexState, ServerInfo, format, t};
 use std::collections::HashSet;
@@ -12,7 +13,7 @@ pub fn index_cleanups<'a>(
     since: &str,
     candidates: &[IndexCandidate],
     table_kind: impl Fn(&str, &str) -> Option<&'a str>,
-    link: impl Fn(usize, IndexFinding) -> Option<String>,
+    links: &CatalogLinks<'_>,
 ) -> Vec<IndexCleanup> {
     let profile = catalog.profile;
     let Ok(server) = profile.server_policy(server) else { return Vec::new() };
@@ -44,7 +45,7 @@ pub fn index_cleanups<'a>(
             reason,
             if keeper_unused { reversible(row) } else { drop_sql(row) },
             caveats,
-            link(position, IndexFinding::Duplicate),
+            IndexFinding::Duplicate.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));
         listed.insert(row.identity());
     }
@@ -65,7 +66,7 @@ pub fn index_cleanups<'a>(
             reason,
             reversible(row),
             vec![t!("view.advisor.cleanup.overlap_caveat", index = row.index.name.as_str())],
-            link(position, IndexFinding::Overlapping),
+            IndexFinding::Overlapping.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));
         listed.insert(row.identity());
     }
@@ -95,11 +96,11 @@ pub fn index_cleanups<'a>(
             reason,
             reversible(row),
             caveats,
-            link(position, IndexFinding::Unused),
+            IndexFinding::Unused.link(links, row.index).map(culprit_model::FindingId::into_string),
         ));
     }
     if catalog.usage.covers_week() && profile.inactive_index_state(server) == IndexState::Invalid {
-        for (position, row) in catalog.rows.iter().enumerate() {
+        for row in &catalog.rows {
             if !row.index.is_disabled
                 || row.index.is_primary_key
                 || row.index.partition_of.is_some()
@@ -121,7 +122,7 @@ pub fn index_cleanups<'a>(
                 reason,
                 drop_sql(row),
                 Vec::new(),
-                link(position, IndexFinding::Invalid),
+                IndexFinding::Invalid.link(links, row.index).map(culprit_model::FindingId::into_string),
             ));
         }
     }

@@ -20,7 +20,7 @@ struct Original {
     calls: Arc<Calls>,
 }
 #[async_trait::async_trait]
-impl TelemetrySource for Original {
+impl CaptureSource<BuiltinCaptureFiles> for Original {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.calls.described.fetch_add(1, Ordering::SeqCst);
         Ok(self.description.clone())

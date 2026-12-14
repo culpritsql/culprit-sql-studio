@@ -64,7 +64,7 @@ pub trait TelemetryProvider: Send + Sync {
     /// Construction must not start database work. Async source methods own their native work until `close` settles it.
     /// The request selects a logical collection, independently of this provider's engine and any export destination.
     /// Unsupported collections must return an explicit error; they must not manufacture successful empty streams.
-    fn telemetry_source(&self, _request: TelemetryRequest<'_>) -> Result<Box<dyn crate::telemetry::TelemetrySource>> {
+    fn telemetry_source(&self, _request: TelemetryRequest<'_>) -> Result<Box<crate::telemetry::TelemetrySource>> {
         Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
     }
 

@@ -84,7 +84,7 @@ impl culprit_core::TelemetryProvider for YugabyteBinding {
     fn telemetry_source(
         &self,
         input: culprit_core::TelemetryRequest<'_>,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+    ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
         let request = input.require_ordinary()?;
         recipes::open(&self.0, request)
     }

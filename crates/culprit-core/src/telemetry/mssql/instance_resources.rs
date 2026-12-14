@@ -5,7 +5,6 @@ use crate::{
     Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
 };
-use culprit_model::locate_error;
 use culprit_mssql::{
     operations::current::points::CurrentPoint,
     resources::{
@@ -13,7 +12,6 @@ use culprit_mssql::{
         sample::{ResourcePoint, ResourceSample},
     },
 };
-use culprit_protocol::CollectionStop;
 
 impl ResourceSample for Observation {
     fn resource_point(&self) -> Option<ResourcePoint<'_>> {
@@ -31,24 +29,17 @@ impl ResourceSample for Observation {
 }
 
 impl CollectionDescription {
-    pub(crate) fn instance_operations<'source, 'rows>(
-        &'source self,
-        observations: impl IntoIterator<Item = &'rows Observation>,
+    pub(crate) fn instance_operations<'a>(
+        &'a self,
+        observations: impl IntoIterator<Item = &'a Observation>,
         read_complete: bool,
-    ) -> Result<OperationalRead<'source, 'rows, Observation>> {
-        let header = self.observation.snapshot().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        OperationalRead::bind(
-            header,
-            self.snapshot_read_context()?,
-            crate::telemetry::mssql_pool_current_authority(self)?,
-            observations,
-            read_complete,
-        )
+    ) -> Result<OperationalRead<'a, Observation>> {
+        OperationalRead::bind(self, crate::telemetry::mssql_pool_current_authority(self)?, observations, read_complete)
     }
 }
 
 pub fn instance_resource_read<'a>(
-    source: &CollectionDescription,
+    source: &'a CollectionDescription,
     observations: impl IntoIterator<Item = &'a Observation>,
     read_complete: bool,
 ) -> Result<InstanceResourceRead> {

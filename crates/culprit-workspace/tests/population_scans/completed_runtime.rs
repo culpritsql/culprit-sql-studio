@@ -87,13 +87,13 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for CapturedRow
         self.roster.clone()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.source.matches_request(request).unwrap();
         Ok(Box::new(self.clone()))
     }
 }
 #[async_trait]
-impl TelemetrySource for CapturedRows {
+impl CaptureSource<BuiltinCaptureFiles> for CapturedRows {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         Ok(self.source.clone())
     }

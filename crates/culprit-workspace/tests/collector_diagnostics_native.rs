@@ -83,7 +83,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
         capture_admission()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.calls.opened.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(FrozenSource::new(
             Reader { frame: self.frame.clone(), calls: self.calls.clone(), queries: 0 },

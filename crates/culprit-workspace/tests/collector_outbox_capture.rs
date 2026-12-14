@@ -70,7 +70,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ScriptFacto
         Ok(())
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         Ok(Box::new(SnapshotSource::new(
             Reader { script: self.0.clone(), pending: self.0.rows.clone().into() },
             ScriptBinding,

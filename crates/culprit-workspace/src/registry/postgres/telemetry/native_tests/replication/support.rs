@@ -532,7 +532,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_>
         crate::collector::capture::test_capture_admission()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         let source = self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))?;
         assert_eq!(source.query_count(), 0, "source construction must remain lazy");
         Ok(source)
@@ -555,7 +555,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ObservedFac
         crate::collector::capture::test_capture_admission()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         let inner = self.provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))?;
         assert_eq!(inner.query_count(), 0);
         Ok(Box::new(ObservedSource {
@@ -568,14 +568,14 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ObservedFac
     }
 }
 struct ObservedSource {
-    inner: Box<dyn TelemetrySource>,
+    inner: Box<TelemetrySource>,
     cancellation: CollectionCancellation,
     finishes: Arc<AtomicUsize>,
     closes: Arc<AtomicUsize>,
     cancel_after_first_page: bool,
 }
 #[async_trait::async_trait]
-impl TelemetrySource for ObservedSource {
+impl CaptureSource<BuiltinCaptureFiles> for ObservedSource {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.inner.describe().await
     }

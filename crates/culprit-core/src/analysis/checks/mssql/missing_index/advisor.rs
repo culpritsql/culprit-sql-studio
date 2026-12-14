@@ -1,16 +1,15 @@
 //! Bind the advisor to the same admitted catalog and plan handles as the missing-index check.
 use super::candidates::{merge_candidates, request_workload};
 use crate::analysis::indexes::{IndexCatalogRows, diagnosis};
-use culprit_model::FindingId;
+use culprit_check_kit::index_findings::links::CatalogLinks;
 use culprit_model::engine_access::CheckPlans;
 use culprit_model::reports::advice::IndexCandidate;
 use culprit_mssql::optimizer_index_check::advisor::Advisor;
-use std::collections::HashSet;
 
 pub(crate) fn candidates(
     source: crate::ResolvedSnapshot<'_>,
     plans: CheckPlans<'_>,
-    findings: &HashSet<&FindingId>,
+    findings: &CatalogLinks<'_>,
 ) -> Vec<IndexCandidate> {
     let candidates = merge_candidates(source.wire());
     if candidates.is_empty() {

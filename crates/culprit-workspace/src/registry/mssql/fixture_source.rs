@@ -16,7 +16,7 @@ impl FixtureSource {
         Self(MssqlBinding(endpoint.provider()))
     }
 
-    pub(crate) fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    pub(crate) fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
     }
 }
@@ -36,7 +36,7 @@ impl SourceFactory<BuiltinCaptureFiles> for FixtureSource {
         crate::capture_fixture_roster()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         FixtureSource::open(self, request)
     }
 }

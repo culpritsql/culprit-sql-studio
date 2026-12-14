@@ -1,12 +1,12 @@
 //! Compose the portable usage diagnosis and the owner's invalid-index contribution in one slot.
 
-use super::diagnosis::{catalog_origin, index_subject_key};
-use super::{CheckInfo, Finding, IndexStat, t};
+use super::diagnosis::catalog_origin;
+use super::{CheckInfo, Finding, t};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Contributed, Scan};
-use culprit_checks::indexes::{CatalogCheck, CatalogRule, filter_groups::PreparedScans, unused::unread_subject_key};
-use culprit_postgres_knowledge::family::invalid_index::{InvalidIndexCheck, InvalidIndexFacts, invalid_subject_key};
+use culprit_checks::indexes::{CatalogCheck, CatalogRule, filter_groups::PreparedScans};
+use culprit_postgres_knowledge::family::invalid_index::{InvalidIndexCheck, InvalidIndexFacts};
 
 pub fn unused_index_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     culprit_checks::indexes::unused::DECLARATION.info(
@@ -92,20 +92,4 @@ pub(crate) fn unused_index(snapshot: &crate::SnapshotDraft) -> Vec<Finding> {
             crate::CheckEngines::Admitted(&roster).plans(),
         )
     }
-}
-
-pub(crate) fn unused_index_finding_id(index: &IndexStat) -> Option<culprit_model::FindingId> {
-    culprit_model::FindingId::new(
-        &culprit_checks::indexes::unused::DECLARATION.id,
-        &unread_subject_key(&index.schema, &index.table),
-    )
-    .ok()
-}
-
-pub(crate) fn invalid_index_finding_id(index: &IndexStat) -> Option<culprit_model::FindingId> {
-    culprit_model::FindingId::new(
-        &culprit_checks::indexes::unused::DECLARATION.id,
-        &invalid_subject_key(&index_subject_key(index)),
-    )
-    .ok()
 }

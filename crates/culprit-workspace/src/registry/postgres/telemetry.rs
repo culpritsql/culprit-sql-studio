@@ -52,7 +52,7 @@ pub(crate) fn safety_source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     match &request.selection {
         CollectionSelection::Activity { focus: None } => activity::profile_source(driver, request, profile),
         CollectionSelection::Activity { focus: Some(_) } => blocking::profile_source(driver, request, profile),
@@ -99,7 +99,7 @@ impl ReadProfile {
     }
 }
 
-pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
     use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_jobs};
     request.validate()?;
     request.subject.require_database()?;

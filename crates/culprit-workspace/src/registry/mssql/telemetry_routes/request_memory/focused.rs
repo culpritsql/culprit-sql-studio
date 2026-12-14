@@ -36,7 +36,7 @@ async fn focused_request() -> (ActivityRequestFocus, CollectionRequest) {
     (focus, request)
 }
 
-fn focused_source(request: &CollectionRequest, changed_owner: bool) -> Box<dyn TelemetrySource> {
+fn focused_source(request: &CollectionRequest, changed_owner: bool) -> Box<TelemetrySource> {
     let mut replies = grant_replies(vec![waiting_grant_row()], true);
     if changed_owner {
         *replies.last_mut().unwrap() = Ok(vec![replace(

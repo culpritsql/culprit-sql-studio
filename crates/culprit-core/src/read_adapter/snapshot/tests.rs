@@ -1,8 +1,9 @@
 //! Every provider uses this lifecycle; native fixtures separately prove protocol completion and source semantics.
 use super::{
-    CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, NativeSettingsContext, PageBinding,
-    PagedSnapshotDescription, ReadWorkMetrics, Result, SnapshotDataset, SnapshotRecheck, SnapshotRecord,
-    SnapshotSource, SourceCompletion, SourceObservation, TelemetryRecord, TelemetrySource, invalid_source,
+    CaptureSource, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
+    NativeSettingsContext, PageBinding, PagedSnapshotDescription, ReadWorkMetrics, Result, SnapshotDataset,
+    SnapshotRecheck, SnapshotRecord, SnapshotSource, SourceCompletion, SourceObservation, TelemetryRecord,
+    invalid_source,
 };
 use culprit_model::ErrorCode;
 use culprit_model::{MeasurementScope, coverage::SourceState, identity::DatabaseIdentity};

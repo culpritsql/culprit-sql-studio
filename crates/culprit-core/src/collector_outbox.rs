@@ -1,13 +1,12 @@
 //! The native selection supplies its existing prerequisite captures to the outbox.
 use crate::telemetry::ReadWorkMetrics;
-use crate::telemetry::{BuiltinCaptureFiles, CollectionRead, CollectionRequest, SourceCompletion, TelemetrySource};
+use crate::telemetry::{BuiltinCaptureFiles, CollectionRequest, SourceCompletion};
 use crate::telemetry::{CollectionDescription, DiagnosticFocus, ObservationReferences, TelemetryRecord};
 use crate::telemetry::{DiagnosticInvestigationIntent, DiagnosticInvestigationLineage};
 use culprit_model::{CaptureIdentity, Result, error_detail::CollectionStop, locate_error};
-use culprit_protocol::SourceShutdown;
 use culprit_protocol::{
-    PagePrerequisite, ReferenceCoverage, TelemetryStream,
-    collector_outbox::{CaptureReadDomain, CaptureReferences, CaptureSource, RecordReferences},
+    PagePrerequisite, ReferenceCoverage,
+    collector_outbox::{CaptureReadDomain, CaptureReferences, RecordReferences},
 };
 
 impl RecordReferences<TelemetryRecord> for ObservationReferences {
@@ -48,7 +47,6 @@ impl CaptureReadDomain for BuiltinCaptureFiles {
         }
     }
 
-    type Session = dyn TelemetrySource;
     type Intent = DiagnosticInvestigationIntent;
     type References = ObservationReferences;
 
@@ -67,38 +65,7 @@ impl CaptureReadDomain for BuiltinCaptureFiles {
         metrics.has_unconfirmed_work()
     }
 
-    fn source_streams(request: &CollectionRequest) -> &'static [TelemetryStream] {
-        request.collection().source_streams()
-    }
-
     fn completion_verified(completion: &SourceCompletion) -> bool {
         completion.is_verified()
-    }
-}
-
-#[async_trait::async_trait]
-impl CaptureSource<BuiltinCaptureFiles> for dyn TelemetrySource + '_ {
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        TelemetrySource::describe(self).await
-    }
-
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        TelemetrySource::read_page(self, stream, cursor).await
-    }
-
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        TelemetrySource::finish(self).await
-    }
-
-    async fn close(&mut self) -> SourceShutdown {
-        TelemetrySource::close(self).await
-    }
-
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        TelemetrySource::read_metrics(self)
-    }
-
-    fn query_count(&self) -> u32 {
-        TelemetrySource::query_count(self)
     }
 }

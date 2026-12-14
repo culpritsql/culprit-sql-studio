@@ -1,5 +1,7 @@
 //! Catalog key comparisons over the recorded access shape and observation window.
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
+use culprit_check_kit::index_findings::links::{CatalogLinks, index_subject_key, invalid_subject_key};
+use culprit_model::FindingId;
 use culprit_model::catalog::{ForeignKey, IndexStat};
 use culprit_model::{EngineOwners, Profile, format::epoch_seconds};
 use std::sync::OnceLock;
@@ -192,11 +194,27 @@ impl Usage {
 
 /// The diagnosis that owns a finding link can differ from the recommended action.
 #[derive(Clone, Copy)]
-pub enum IndexFinding {
+pub(crate) enum IndexFinding {
     Duplicate,
     Overlapping,
     Unused,
     Invalid,
+}
+
+pub fn finding_links(findings: &[impl crate::refine::RefinableFinding]) -> CatalogLinks<'_> {
+    CatalogLinks::new(findings.iter().map(|finding| (&finding.finding().id, finding.facts())))
+}
+
+impl IndexFinding {
+    pub(crate) fn link(self, links: &CatalogLinks<'_>, row: &IndexStat) -> Option<FindingId> {
+        let (declaration, key) = match self {
+            Self::Duplicate => (&super::duplicate::DECLARATION, index_subject_key(row)),
+            Self::Overlapping => (&super::overlap::DECLARATION, index_subject_key(row)),
+            Self::Unused => (&super::unused::DECLARATION, super::unused::unread_subject_key(&row.schema, &row.table)),
+            Self::Invalid => (&super::unused::DECLARATION, invalid_subject_key(&index_subject_key(row))),
+        };
+        links.index(FindingId::new(&declaration.id, &key).ok()?, row)
+    }
 }
 
 /// One catalog and observation window determine all comparisons. Overlap and unused-index

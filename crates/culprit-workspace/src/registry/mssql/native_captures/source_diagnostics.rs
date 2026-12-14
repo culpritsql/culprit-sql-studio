@@ -11,13 +11,13 @@ use std::collections::HashSet;
 
 const MAX_FAILURE_SAMPLES: usize = 4;
 struct SourceDiagnostics {
-    inner: Box<dyn TelemetrySource>,
+    inner: Box<TelemetrySource>,
     capture: CaptureIdentity,
     description: Option<Box<CollectionDescription>>,
     seen: HashSet<NativeRecordIdentity>,
     failure_samples: usize,
 }
-pub(super) fn source(inner: Box<dyn TelemetrySource>, capture: CaptureIdentity) -> Box<dyn TelemetrySource> {
+pub(super) fn source(inner: Box<TelemetrySource>, capture: CaptureIdentity) -> Box<TelemetrySource> {
     Box::new(SourceDiagnostics { inner, capture, description: None, seen: HashSet::new(), failure_samples: 0 })
 }
 impl SourceDiagnostics {
@@ -108,7 +108,7 @@ fn stable(payload: &DefinitionPayload, redact: impl FnOnce(&DefinitionPayload) -
     }
 }
 #[async_trait::async_trait]
-impl TelemetrySource for SourceDiagnostics {
+impl CaptureSource<BuiltinCaptureFiles> for SourceDiagnostics {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         let description = self
             .inner

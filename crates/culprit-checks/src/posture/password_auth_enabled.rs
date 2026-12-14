@@ -2,14 +2,19 @@
 
 use super::*;
 
-posture_rule!(server_posture, decide);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
+    applicability: Applicability::Where(server_posture),
+    ..CheckDecl::new(CheckId::parse("password-auth-enabled").expect("declared check ID"), Category::Posture)
+});
+
+posture_rule!(decide);
 
 pub struct Case {
     production: bool,
     product: &'static str,
 }
 
-fn decide(scan: &Scan<'_>, evidence: &Measurements) -> Option<Case> {
+fn decide(scan: &Scan<'_>, evidence: &PostureSnapshot) -> Option<Case> {
     (evidence.password_auth_enabled == Some(true)).then(|| Case {
         production: scan.environment().is_production(),
         product: product_label(scan.engine(), scan.server()),

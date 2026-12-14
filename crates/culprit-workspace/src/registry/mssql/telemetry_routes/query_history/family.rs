@@ -28,7 +28,7 @@ fn replies(query: NativeRow, availability: i64) -> Replies {
 async fn referenced_source(
     query: NativeRow,
     availability: i64,
-) -> (Box<dyn TelemetrySource>, CollectionDescription, Arc<ReadTrace>) {
+) -> (Box<TelemetrySource>, CollectionDescription, Arc<ReadTrace>) {
     let (mut source, trace) = source(replies(query, availability), &request(), None);
     let description = source.describe().await.unwrap();
     let runtime = source.read_page(TelemetryStream::QueryRuntime, None).await.unwrap();

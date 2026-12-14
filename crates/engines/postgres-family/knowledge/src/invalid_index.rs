@@ -1,5 +1,8 @@
 //! A failed concurrent index build leaves an invalid index with its own maintenance evidence.
-use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric};
+use culprit_check_kit::index_findings::{
+    IndexCase, IndexDecision, IndexMetric,
+    links::{index_subject_key, invalid_subject_key},
+};
 use culprit_check_kit::{
     CheckDecl, Contributed, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, severity_score,
 };
@@ -8,10 +11,6 @@ use culprit_model::finding::{CatalogObjectRef, Confidence, FixActionKind, Subjec
 use culprit_model::{
     EngineOwners, EngineRefusal, Fix, IndexState, Result, Severity, SnapshotBase, Unit, format, key, t,
 };
-
-pub fn invalid_subject_key(index_name: &str) -> String {
-    format!("invalid:{index_name}")
-}
 
 #[derive(EngineOwners)]
 #[engine_owners(api = culprit_model)]
@@ -139,7 +138,7 @@ pub struct InvalidIndex<'s> {
 fn invalid_decision(v: &InvalidIndex<'_>) -> IndexDecision {
     let i = v.index;
     let table_name = format!("{}.{}", i.schema, i.table);
-    let index_name = format!("{}.{}.{}", i.schema, i.table, i.name);
+    let index_name = index_subject_key(i);
     let mut decision = IndexDecision::new(invalid_subject_key(&index_name), subject(SubjectKind::Index, &index_name));
     decision.facts.table = Some(table_name.clone());
     decision.facts.catalog_refs = vec![

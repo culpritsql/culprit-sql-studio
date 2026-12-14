@@ -7,14 +7,13 @@ use crate::workload_advice::TuningAdvice;
 use culprit_check_kit::{
     counter_period::CounterWindow,
     engine_policy::AnalysisPolicies,
-    index_findings::{advice_query, write_cost::IndexWriteCost},
+    index_findings::{advice_query, links::CatalogLinks, write_cost::IndexWriteCost},
     index_remedy::{IndexFix, IndexShape},
 };
 use culprit_model::catalog::{ColumnInfo, IndexStat, TableStat};
 use culprit_model::reports::advice::{AdviceQuery, CandidateSource, IndexCandidate, MergedRequest};
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{FindingId, ResolvedServer, SuggestedSql, format, t};
-use std::collections::HashSet;
 
 pub struct Advisor<'a, P, C, V, W> {
     pub server: ResolvedServer<'a>,
@@ -25,7 +24,7 @@ pub struct Advisor<'a, P, C, V, W> {
     pub columns: &'a [ColumnInfo],
     pub reading: CounterWindow,
     pub covers_week: bool,
-    pub findings: &'a HashSet<&'a FindingId>,
+    pub findings: &'a CatalogLinks<'a>,
 }
 
 impl<P, C, V, W> Advisor<'_, P, C, V, W> {
@@ -86,8 +85,7 @@ impl<P, C, V, W> Advisor<'_, P, C, V, W> {
             write_cost,
             finding_id: FindingId::new(&DECLARATION.id, &candidate.subject_key())
                 .ok()
-                .filter(|id| self.findings.contains(id))
-                .map(FindingId::into_string),
+                .and_then(|id| self.findings.table_keys(id, table, &candidate.keys())),
         };
         assessment.advice(candidate, omissions, remedy, evidence)
     }
