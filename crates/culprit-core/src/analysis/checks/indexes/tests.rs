@@ -393,7 +393,7 @@ fn the_advisor_and_index_findings_measure_the_same_table_and_counter_window() {
         snapshot.pressure.get_or_insert_with(Default::default).uptime_hours = Some(hours);
         let access = crate::analysis::test_engine_access(&snapshot);
         let observed = super::index_write_cost(&snapshot, access, "shop", "orders");
-        let (rate, cost) = IndexWriteCost::advice(observed);
+        let (rate, cost) = IndexWriteCost::advice(observed.as_ref());
         assert_eq!(rate, daily);
         assert_eq!(cost.is_some(), has_cost);
         assert_eq!(cost, write_cost(&snapshot, "shop", "orders"));

@@ -22,7 +22,7 @@ use culprit_model::{
     workload::{QueryStat, Workload},
 };
 
-use culprit_model::reports::advice::{AdviceQuery, IndexAdvice, IndexCandidate};
+use culprit_model::reports::advice::{IndexAdvice, IndexCandidate};
 
 mod admission;
 mod candidates;
@@ -97,20 +97,6 @@ pub fn group_engine_built<'a, P, C, V, W>(
         }
     }
     groups
-}
-
-pub fn advice_query<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, q: &QueryStat<P, C, V, W>) -> AdviceQuery {
-    AdviceQuery {
-        id: q.id.clone(),
-        // Keep the entire private statement through analysis. A partial relation can make a database
-        // look like a table to the disclosure scanner. Each public preview is bounded after projection.
-        text: q.text.clone(),
-        share: workload.map(|w| w.statement_share(q)),
-        runs_per_day: workload.and_then(|w| match w.scans_of(q).filter(|_| !w.cadence(q).is_burst()) {
-            Some(s) => Some(s.per_day(s.runs)),
-            None => w.runs_per_day_of(q),
-        }),
-    }
 }
 
 pub fn catalog_incomplete(connection: String, engine: EngineId, taken_at: String, reason: String) -> IndexAdvice {

@@ -54,7 +54,7 @@ impl IndexWriteCost {
     }
 
     /// The displayed period and the numeric projection use the same counters.
-    pub fn advice(cost: Option<Self>) -> (Option<f64>, Option<String>) {
+    pub fn advice(cost: Option<&Self>) -> (Option<f64>, Option<String>) {
         match cost {
             Some(cost) => (cost.daily, Some(cost.for_new_index())),
             None => (None, None),

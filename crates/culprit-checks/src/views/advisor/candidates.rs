@@ -1,6 +1,6 @@
 //! Only measured work, admitted native access paths and unserved catalog obligations
 //! can contribute a candidate to the consolidated index plan.
-use super::{Advisor, EngineBuiltGroup, FindingLinks, admission, advice_query, engine_built_finding_links, same_table};
+use super::{Advisor, EngineBuiltGroup, FindingLinks, admission, engine_built_finding_links, same_table};
 use crate::indexes::{
     catalog::SearchIndex,
     filter_groups::{ScanCatalog, ScanGroup, selected_queries},
@@ -11,7 +11,7 @@ use crate::refine::{RefinableFinding, RefineTable};
 use crate::workload_evidence::RecordedStatements;
 use culprit_check_kit::{
     IndexTarget,
-    index_findings::{lower_set, write_cost::IndexWriteCost},
+    index_findings::{advice_query, lower_set, write_cost::IndexWriteCost},
     workload_finding::query_impact,
 };
 use culprit_model::{
@@ -60,14 +60,15 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
     }
 
     fn writes(&self, schema: &str, table: &str) -> (Option<f64>, Option<String>) {
-        IndexWriteCost::advice(IndexWriteCost::measure(
+        let cost = IndexWriteCost::measure(
             schema,
             table,
             self.reading,
             self.catalog.usage.covers_week(),
             self.tables.unique(schema, table),
             self.catalog.rows.iter().map(|row| row.index),
-        ))
+        );
+        IndexWriteCost::advice(cost.as_ref())
     }
 
     fn absorbed_by(&self, group: &ScanGroup<'_>) -> Option<&str> {

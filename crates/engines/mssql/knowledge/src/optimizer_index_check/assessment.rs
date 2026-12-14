@@ -5,7 +5,7 @@ use crate::workload_advice::{TuningAdvice, tuning::recommended_create};
 use culprit_check_kit::index_remedy::MAX_INCLUDE;
 use culprit_check_kit::settings::counter_rate_per_day;
 use culprit_check_kit::workload_finding::{QueryImpact, query_impact, severity_for_statement_share};
-use culprit_model::catalog::ColumnInfo;
+use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{Severity, plan::SCAN_ROWS};
 
@@ -58,17 +58,16 @@ pub struct Omissions {
     pub(super) wide: Option<usize>,
 }
 
-pub fn trim_includes(
+pub(super) fn trim_includes<Storage>(
     candidate: &mut Candidate,
     columns: &[ColumnInfo],
-    lob_bytes: Option<f64>,
-    overflow_bytes: Option<f64>,
+    table: &TableStat<Storage>,
 ) -> Omissions {
     let large = included_columns::assess_for_engine(
         &crate::ID,
         columns,
-        lob_bytes,
-        overflow_bytes,
+        table.lob_bytes,
+        table.overflow_bytes,
         &candidate.schema,
         &candidate.table,
         &mut candidate.include,

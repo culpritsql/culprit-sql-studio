@@ -1,35 +1,118 @@
-//! One optimizer entry in the ranked index advisor. Only the approved native SQL
-//! and the matching catalog definition come from the host.
-use super::assessment::{Assessment, Omissions};
-use super::{FilteredIndex, Remainder};
+//! The ranked advisor shares request assessment, predicate proof, payload limits
+//! and measured writes with the corresponding optimizer finding.
+use super::assessment::{Assessment, Omissions, trim_includes};
+use super::{DECLARATION, FilteredIndex, Remainder};
 use crate::optimizer_requests::Candidate;
-use culprit_check_kit::index_remedy::IndexFix;
-use culprit_model::catalog::IndexStat;
+use crate::workload_advice::TuningAdvice;
+use culprit_check_kit::{
+    counter_period::CounterWindow,
+    engine_policy::AnalysisPolicies,
+    index_findings::{advice_query, write_cost::IndexWriteCost},
+    index_remedy::{IndexFix, IndexShape},
+};
+use culprit_model::catalog::{ColumnInfo, IndexStat, TableStat};
 use culprit_model::reports::advice::{AdviceQuery, CandidateSource, IndexCandidate, MergedRequest};
-use culprit_model::{SuggestedSql, format, t};
+use culprit_model::workload::{QueryStat, Workload};
+use culprit_model::{FindingId, ResolvedServer, SuggestedSql, format, t};
+use std::collections::HashSet;
 
-pub struct Evidence {
-    pub queries: Vec<AdviceQuery>,
-    pub since: String,
-    pub table_rows: Option<f64>,
-    pub writes_per_day: Option<f64>,
-    pub write_cost: Option<String>,
-    pub finding_id: Option<String>,
+pub struct Advisor<'a, P, C, V, W> {
+    pub server: ResolvedServer<'a>,
+    pub policies: &'a AnalysisPolicies,
+    pub workload: Option<&'a Workload<P, C, V, W>>,
+    pub uptime_hours: Option<f64>,
+    pub tuning: Option<&'a TuningAdvice>,
+    pub columns: &'a [ColumnInfo],
+    pub reading: CounterWindow,
+    pub covers_week: bool,
+    pub findings: &'a HashSet<&'a FindingId>,
 }
 
-/// The SQL writer can either address a catalog match or supply the remainder
-/// after a filtered index starts serving its predicate.
-pub enum Remedy<'a> {
+impl<P, C, V, W> Advisor<'_, P, C, V, W> {
+    /// The caller binds the exact table and preserves original catalog positions.
+    /// The remedy callback runs only when a filtered definition cannot serve this request.
+    pub fn candidate<'s, Storage>(
+        &self,
+        mut candidate: Candidate,
+        linked: &[&QueryStat<P, C, V, W>],
+        table: &'s TableStat<Storage>,
+        mut indexes: impl Iterator<Item = &'s IndexStat> + Clone,
+        catalog_fix: impl FnOnce(IndexShape<'_>, Option<IndexWriteCost>) -> IndexFix,
+    ) -> Option<IndexCandidate> {
+        if self.server.engine().id() != crate::ID || !candidate.shape().targets(&table.schema, &table.name) {
+            return None;
+        }
+        let assessment = Assessment::measure(&candidate, self.workload, linked, self.uptime_hours, self.tuning);
+        let filter = FilteredIndex::for_request(&candidate, indexes.clone(), table.kind.as_deref(), linked);
+        if !assessment.permits_advice(table.rows, filter.as_ref()) {
+            return None;
+        }
+        let omissions = trim_includes(&mut candidate, self.columns, table);
+        let writes = IndexWriteCost::measure(
+            &candidate.schema,
+            &candidate.table,
+            self.reading,
+            self.covers_week,
+            Some(table),
+            indexes.clone(),
+        );
+        let (writes_per_day, write_cost) = IndexWriteCost::advice(writes.as_ref());
+        let remedy = match filter {
+            Some(filter) => {
+                let remainder = filter.remainder(&candidate.include);
+                let sql = filter.statement(&remainder, self.server, self.policies)?;
+                Remedy::Filtered { filter, remainder, sql }
+            }
+            None => {
+                let fix = catalog_fix(candidate.shape(), writes);
+                let rebuilt = match fix.rebuilt_row {
+                    Some(row) => {
+                        let index = indexes.nth(row)?;
+                        if !candidate.shape().targets(&index.schema, &index.table) {
+                            return None;
+                        }
+                        Some(index)
+                    }
+                    None => None,
+                };
+                Remedy::Catalog { fix, rebuilt }
+            }
+        };
+        let evidence = Evidence {
+            queries: linked.iter().map(|q| advice_query(self.workload, q)).collect(),
+            since: self.reading.period.say(),
+            table_rows: table.rows,
+            writes_per_day,
+            write_cost,
+            finding_id: FindingId::new(&DECLARATION.id, &candidate.subject_key())
+                .ok()
+                .filter(|id| self.findings.contains(id))
+                .map(FindingId::into_string),
+        };
+        assessment.advice(candidate, omissions, remedy, evidence)
+    }
+}
+
+struct Evidence {
+    queries: Vec<AdviceQuery>,
+    since: String,
+    table_rows: Option<f64>,
+    writes_per_day: Option<f64>,
+    write_cost: Option<String>,
+    finding_id: Option<String>,
+}
+
+enum Remedy<'a> {
     Catalog { fix: IndexFix, rebuilt: Option<&'a IndexStat> },
     Filtered { filter: FilteredIndex<'a>, remainder: Remainder, sql: SuggestedSql },
 }
 
 impl Assessment {
-    pub fn permits_advice(&self, rows: Option<f64>, filter: Option<&FilteredIndex<'_>>) -> bool {
+    pub(crate) fn permits_advice(&self, rows: Option<f64>, filter: Option<&FilteredIndex<'_>>) -> bool {
         filter.is_some() || !self.too_small(rows)
     }
 
-    pub fn advice(
+    fn advice(
         self,
         candidate: Candidate,
         omissions: Omissions,

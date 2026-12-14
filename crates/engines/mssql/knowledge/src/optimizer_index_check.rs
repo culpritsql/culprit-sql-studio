@@ -43,7 +43,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 });
 
 pub mod advisor;
-pub mod assessment;
+pub(crate) mod assessment;
 
 pub struct OptimizerIndexes<'a> {
     inputs: Arc<OptimizerInputs<'a>>,
@@ -83,10 +83,7 @@ impl<'a> Diagnosis for OptimizerIndexes<'a> {
             .filter_map(|candidate| {
                 let table = base.table(&candidate.schema, &candidate.table)?;
                 let linked = workload.asking(candidate);
-                Some(decision(
-                    decide(&self.inputs, Some(table), recorded.tuning, candidate.clone(), linked),
-                    Some(table),
-                ))
+                Some(decision(decide(&self.inputs, table, recorded.tuning, candidate.clone(), linked), Some(table)))
             })
             .collect())
     }
@@ -127,7 +124,7 @@ pub struct FilteredIndex<'a> {
     pub keys: Vec<String>,
     pub missing_range: Vec<String>,
 }
-pub enum Remainder {
+enum Remainder {
     /// The index serves it all.
     Nothing,
     /// The index with these columns included: it has the keys, and reads them from the table for each row it finds.
@@ -172,7 +169,7 @@ impl<'a> FilteredIndex<'a> {
         )
     }
 
-    pub fn statement(
+    fn statement(
         &self,
         remainder: &Remainder,
         server: ResolvedServer<'_>,
@@ -207,7 +204,7 @@ impl<'a> FilteredIndex<'a> {
 
     /// What's left of the request once the queries use the literal, given the columns it should include (`include`,
     /// already trimmed of large and surplus ones).
-    pub fn remainder(&self, include: &[String]) -> Remainder {
+    fn remainder(&self, include: &[String]) -> Remainder {
         remaining_columns(
             &self.conditions,
             &self.keys,
@@ -291,30 +288,18 @@ enum Shape<'s> {
 
 fn decide<'s>(
     inputs: &OptimizerInputs<'s>,
-    table: Option<&'s TableStat>,
+    table: &'s TableStat,
     tuning: Option<&TuningAdvice>,
     mut c: Candidate,
     linked: Vec<&'s QueryStat>,
 ) -> IndexRequest<'s> {
     let base = inputs.catalog.base();
-    let trim = |candidate: &mut Candidate| {
-        trim_includes(
-            candidate,
-            &base.fields().columns,
-            table.and_then(|t| t.lob_bytes),
-            table.and_then(|t| t.overflow_bytes),
-        )
-    };
-    if let Some(miss) = FilteredIndex::for_request(
-        &c,
-        base.fields().indexes.iter(),
-        table.and_then(|table| table.kind.as_deref()),
-        &linked,
-    ) {
+    let trim = |candidate: &mut Candidate| trim_includes(candidate, &base.fields().columns, table);
+    if let Some(miss) = FilteredIndex::for_request(&c, base.fields().indexes.iter(), table.kind.as_deref(), &linked) {
         let omissions = trim(&mut c);
         return IndexRequest::Literal(literal_filter(c, linked, miss, omissions.large));
     }
-    let rows = table.and_then(|t| t.rows);
+    let rows = table.rows;
     let lookups = c.lookups();
     // Asked for only before the window: history once that is a day back, otherwise said and kept active.
     let asked = wanted_before_window(base, &inputs.requests, &c);
@@ -371,7 +356,7 @@ fn decide<'s>(
     }
     let writes = || {
         measured_table_writes(
-            table,
+            Some(table),
             base.indexes_on(&c.schema, &c.table),
             base.fields().pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
         )

@@ -166,15 +166,6 @@ pub(crate) fn write_cost_of(snapshot: &Snapshot, schema: &str, table: &str, inde
     write_cost_of_in(snapshot, crate::analysis::test_engine_access(snapshot), schema, table, index)
 }
 
-pub(crate) fn write_cost_in(
-    snapshot: &Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-    schema: &str,
-    table: &str,
-) -> Option<String> {
-    index_write_cost(snapshot, access, schema, table).as_ref().map(IndexWriteCost::for_new_index)
-}
-
 #[cfg(test)]
 fn write_cost_of_in(
     snapshot: &Snapshot,

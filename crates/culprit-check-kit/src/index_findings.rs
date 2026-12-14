@@ -12,6 +12,24 @@ use culprit_model::catalog::{ConstraintIssue, ConstraintKind, ForeignKey, IndexS
 use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, Online};
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::{FindingFacts, MetricKey, Profile, ServerInfo, Severity, Unit, i18n::Message};
+use culprit_model::{
+    reports::advice::AdviceQuery,
+    workload::{QueryStat, Workload},
+};
+
+pub fn advice_query<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, q: &QueryStat<P, C, V, W>) -> AdviceQuery {
+    AdviceQuery {
+        id: q.id.clone(),
+        // Keep the entire private statement through analysis. A partial relation can make a database
+        // look like a table to the disclosure scanner. Each public preview is bounded after projection.
+        text: q.text.clone(),
+        share: workload.map(|w| w.statement_share(q)),
+        runs_per_day: workload.and_then(|w| match w.scans_of(q).filter(|_| !w.cadence(q).is_burst()) {
+            Some(s) => Some(s.per_day(s.runs)),
+            None => w.runs_per_day_of(q),
+        }),
+    }
+}
 
 pub struct IndexDecision {
     subject_key: String,
