@@ -10,6 +10,29 @@ use ts_rs::TS;
 
 pub const MAX_MAINTENANCE_PROGRESS_PHASE_BYTES: usize = 512;
 
+/// One route may search several views. Only the view that returned a
+/// point can supply a positive count. An empty search may name its route.
+pub struct ProgressSources {
+    pub owner: culprit_model::EngineId,
+    pub route: &'static str,
+    pub views: &'static [&'static str],
+    pub empty: &'static str,
+}
+
+impl ProgressSources {
+    pub fn recognizes(&self, source: &str) -> bool {
+        source == self.route || self.views.contains(&source)
+    }
+
+    pub fn admits(&self, coverage: &StateSourceCoverage) -> bool {
+        self.views.contains(&coverage.source.as_str()) || coverage.records == 0 && coverage.source == self.empty
+    }
+
+    pub fn matches_header(&self, route: &str, coverage: &StateSourceCoverage) -> bool {
+        (route == self.route || route == coverage.source) && self.admits(coverage)
+    }
+}
+
 /// The two native progress readers name objects with OIDs in one observed database.
 pub struct ProgressPoint<'a> {
     pub observed_at: &'a str,

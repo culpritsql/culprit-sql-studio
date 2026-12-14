@@ -40,6 +40,7 @@ macro_rules! check {
     };
 }
 
+mod clickhouse;
 pub(crate) mod config;
 pub(crate) mod context;
 pub(crate) mod deadlocks;
@@ -53,6 +54,7 @@ pub(crate) mod posture;
 pub(crate) mod pressure;
 pub(crate) mod queries;
 pub(crate) mod signals;
+mod sqlite;
 pub mod tuning;
 pub(crate) mod yugabyte;
 

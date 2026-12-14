@@ -14,7 +14,6 @@ use culprit_model::{
 
 use crate::galera::ClusterHealth;
 
-pub const CHECKS: &[&str] = &["config", "cluster-health", "missing-histogram", "row-lock-waits"];
 const MINUTE_MS: f64 = 60_000.0;
 
 fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {

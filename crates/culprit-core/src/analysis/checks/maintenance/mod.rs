@@ -20,7 +20,7 @@ pub(crate) use stale_stats::stale_stats;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
-    &crate::engines::COLUMNAR_HEALTH_CHECK,
+    &super::clickhouse::ColumnarHealthCheck,
     &StaleStatsCheck,
     &HeapTableCheck,
     &DeadRowsCheck,

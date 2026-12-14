@@ -3,7 +3,7 @@ use crate::{
     evidence::{
         ClickHouseIncident, ClickHouseInsertFailures, ClickHouseInvestigation, ClickHouseObservation, OperationalSource,
     },
-    health::CHECK_ID,
+    health::check::DECLARATION,
 };
 use culprit_model::i18n::ReportText;
 use culprit_model::{
@@ -217,10 +217,11 @@ pub fn explain_original<'a>(
 }
 
 pub fn supports_finding(point: &ClickHouseObservation, check: &CheckId, id: &FindingId) -> bool {
-    check.as_str() == CHECK_ID
+    check == &DECLARATION.id
         && point
             .incident_subject()
-            .is_some_and(|subject| id.as_str().split_once(':') == Some((CHECK_ID, subject.as_str())))
+            .and_then(|subject| FindingId::new(check, &subject).ok())
+            .is_some_and(|expected| id == &expected)
 }
 
 /// Open the one recorded family that represents the finding within its own qualified capture.
