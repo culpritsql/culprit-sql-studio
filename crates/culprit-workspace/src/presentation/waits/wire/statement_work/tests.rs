@@ -299,6 +299,8 @@ fn local_member_epoch_and_uninterpreted_native_qualifiers_never_leak_into_compac
         total: MeasurementValue::count(17),
     }];
     native.observations[0].key = point.key().unwrap();
+    assert!(!native.is_valid(), "a database observation cannot carry node-local measurements");
+    native.observations[0].scope = MeasurementScope::Node;
     assert!(native.is_valid());
     install(&mut data, native);
     let value = compact(&data);
