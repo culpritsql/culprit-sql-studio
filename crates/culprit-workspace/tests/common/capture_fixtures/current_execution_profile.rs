@@ -178,7 +178,7 @@ pub fn current_execution_profile_result(
     case: ExecutionProfileCase,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let request = focus.execution_profile_request().unwrap();
+    let request = focus.execution_prerequisite().unwrap().request.as_ref();
     let context = NativeReadContext {
         target: focus.target.clone(),
         partition: execution.partition().clone(),

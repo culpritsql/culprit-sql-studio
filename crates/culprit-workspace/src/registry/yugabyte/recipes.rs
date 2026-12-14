@@ -26,26 +26,20 @@ fn selector(route: Route) -> RecipeSelector {
         _ => RecipeSelector::Collection(collection(route)),
     }
 }
-fn open_route(
-    route: Route,
-    driver: &YugabyteProvider,
-    request: &CollectionRequest,
-) -> Result<Box<dyn TelemetrySource>> {
+fn open_route(route: Route, driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
     match route {
-        Route::Activity => {
-            let reader = culprit_core::read_adapter::BoundFrozenReader::new(
-                Box::new(driver.read_activity(&request.budget)),
-                culprit_core::read_adapter::bind_yugabyte_activity,
-            );
-            Ok(Box::new(culprit_core::read_adapter::FrozenSource::new(reader, request)?))
-        }
+        Route::Activity => Ok(Box::new(culprit_core::read_adapter::FrozenSource::bind(
+            Box::new(driver.read_activity(&request.budget)),
+            culprit_core::read_adapter::bind_yugabyte_activity,
+            request,
+        )?)),
         Route::MaintenanceProgress => {
             let origin = culprit_core::read_adapter::yugabyte_progress_origin(request)?;
-            let reader = culprit_core::read_adapter::BoundFrozenReader::new(
+            Ok(Box::new(culprit_core::read_adapter::FrozenSource::bind(
                 Box::new(driver.read_progress(origin.into_owned(), &request.budget)),
                 culprit_core::read_adapter::bind_yugabyte_progress,
-            );
-            Ok(Box::new(culprit_core::read_adapter::FrozenSource::new(reader, request)?))
+                request,
+            )?))
         }
         Route::Operational => {
             let native = driver.read_operational(&request.budget);
@@ -82,7 +76,7 @@ pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
     REGISTRATIONS.iter().map(bind_descriptor).collect()
 }
 
-pub(crate) fn open(driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub(crate) fn open(driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
     let registration =

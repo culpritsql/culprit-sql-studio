@@ -31,7 +31,7 @@ fn source(
     data: Replies,
     request: &CollectionRequest,
     generation: Option<u64>,
-) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
+) -> (Box<TelemetrySource>, Arc<ReadTrace>) {
     let (driver, trace) = scripted::provider("original.invalid", 1433, generation, data).unwrap();
     (MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(request)).unwrap(), trace)
 }
@@ -55,7 +55,7 @@ fn selected_object_replies(target: NativeRow, sample: NativeRow) -> Replies {
     ]
 }
 
-async fn drain(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut TelemetrySource) -> Vec<TelemetryRecord> {
     let mut cursor = None;
     let mut output = Vec::new();
     loop {

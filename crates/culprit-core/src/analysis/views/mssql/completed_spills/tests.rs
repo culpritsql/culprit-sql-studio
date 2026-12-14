@@ -1,4 +1,4 @@
-use super::{CompletedSpillEvidence, CompletedSpillRecord, CompletedSpillReference, explain};
+use super::{CompletedSpillEvidence, CompletedSpillRecord};
 use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
@@ -13,6 +13,7 @@ use culprit_model::{
 use culprit_mssql::plan_cache::runtime::read::{
     CachedRuntimeReadOrigin, cached_statement_read_id, cached_statement_read_key,
 };
+use culprit_mssql::plan_cache::runtime::spills_report::CompletedSpillReference;
 use culprit_mssql::plan_cache::runtime::spills_report::explain_read;
 use culprit_mssql::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlCachedPayload},
@@ -142,14 +143,14 @@ fn a_changed_body_receipt_or_invalid_native_clock_is_integrity_failure() {
     };
     row.counters.get_mut(&CachedRuntimeMetric::SpilledPages).unwrap().total = "65".into();
     let rows = input.rows();
-    assert!(explain(input.view(&rows), None).is_err());
+    assert!(input.view(&rows).explain(None).is_err());
     let mut input = Evidence::runtime(Some("64"));
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut input.source.observation else {
         panic!()
     };
     snapshot.observed_until = "2019-01-01T00:00:00Z".into();
     let rows = input.rows();
-    assert!(explain(input.view(&rows), None).is_err());
+    assert!(input.view(&rows).explain(None).is_err());
 }
 
 #[test]
@@ -190,7 +191,7 @@ fn a_valid_unredacted_definition_cannot_borrow_its_redacted_receipt_and_expose_o
     assert_ne!(canonical.record, definition.records[0]);
     let runtime_rows = runtime.rows();
     let definition_rows = definition.rows();
-    let result = explain(runtime.view(&runtime_rows), Some(definition.view(&definition_rows)));
+    let result = runtime.view(&runtime_rows).explain(Some(definition.view(&definition_rows)));
     assert_eq!(
         result.unwrap_err().detail,
         Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity))
@@ -258,18 +259,58 @@ fn native_and_authenticated_captured_rows_share_one_diagnosis_without_fabricatin
 }
 
 #[test]
+fn the_native_cache_and_spill_report_cannot_discard_a_second_sample_identity_clock_or_coverage() {
+    let input = Evidence::runtime(Some("64"));
+    let native = input.runtime_read();
+    let report_for = |read: &CachedRuntimeRead| {
+        let row = CompletedSpillRecord::native_runtime(read.read_key()?, &read.observations[0])?;
+        input.view(&[row]).explain(None)
+    };
+    assert!(native.is_valid());
+    assert!(explain_read(&native).is_ok());
+    assert!(report_for(&native).is_ok());
+    let owner = culprit_portable_roster::builtin_subset(&[native.description.target.engine()]).unwrap();
+    let engine = owner.require(&native.description.target.engine()).unwrap();
+    let export = |row| {
+        ExportedRecord::new_in(
+            &native.description,
+            &input.references[0].capture,
+            TelemetryRecord::Operational(row),
+            engine,
+        )
+    };
+    assert!(export(native.observations[0].clone()).is_ok());
+
+    let mut identity = native.clone();
+    identity.observations[0].identity = Some(NativeIdentity::new("other-entry"));
+    let mut coverage = native.clone();
+    coverage.observations[0].coverage = Some(input.sources[0].clone());
+    let mut clock = native.clone();
+    clock.observations[0].window = Some(culprit_model::ObservationWindow {
+        observed_from: culprit_model::UtcInstant::parse("2020-01-02T00:00:00Z").unwrap(),
+        observed_until: culprit_model::UtcInstant::parse("2020-01-02T00:01:00Z").unwrap(),
+    });
+    for read in [identity, coverage, clock] {
+        assert!(export(read.observations[0].clone()).is_err());
+        assert!(!read.is_valid());
+        assert!(explain_read(&read).is_err());
+        assert!(report_for(&read).is_err());
+    }
+}
+
+#[test]
 fn a_native_position_from_another_read_cannot_authorize_the_same_cache_entry() {
     let input = Evidence::runtime(Some("64"));
     let read = input.runtime_read();
     let mut row = CompletedSpillRecord::native_runtime(digest(b"another-read"), &read.observations[0]).unwrap();
     let sources = input.sources.clone();
     assert!(
-        explain(
+        CompletedSpillEvidence::explain(
             CompletedSpillEvidence {
-                read_id: &read.read_id().unwrap(),
+                read_id: read.read_id().unwrap(),
                 source: &read.description,
-                rows: std::slice::from_ref(&row),
-                sources: &sources,
+                rows: vec![row.clone()],
+                sources: sources.clone(),
                 read_complete: true
             },
             None
@@ -281,12 +322,12 @@ fn a_native_position_from_another_read_cannot_authorize_the_same_cache_entry() {
         observation_key: digest(b"another-entry"),
     };
     assert!(
-        explain(
+        CompletedSpillEvidence::explain(
             CompletedSpillEvidence {
-                read_id: &read.read_id().unwrap(),
+                read_id: read.read_id().unwrap(),
                 source: &read.description,
-                rows: &[row],
-                sources: &sources,
+                rows: vec![row],
+                sources,
                 read_complete: true
             },
             None
@@ -325,9 +366,9 @@ fn two_distinct_runtime_rows() -> Evidence {
 #[test]
 fn spill_originals_cannot_reuse_position_across_distinct_native_keys() {
     let mut input = two_distinct_runtime_rows();
-    assert!(explain(input.view(&input.rows()), None).is_ok());
+    assert!(CompletedSpillEvidence::explain(input.view(&input.rows()), None).is_ok());
     input.references[1].row_ordinal = input.references[0].row_ordinal;
-    assert!(explain(input.view(&input.rows()), None).is_err());
+    assert!(CompletedSpillEvidence::explain(input.view(&input.rows()), None).is_err());
 }
 
 #[test]
@@ -338,9 +379,9 @@ fn spill_originals_cannot_use_partial_coverage_to_hide_an_incomplete_definition_
     missing.references.clear();
     missing.sources[0].state = SourceState::Partial;
     let rows = runtime.rows();
-    assert!(explain(runtime.view(&rows), Some(missing.view(&[]))).is_err());
+    assert!(runtime.view(&rows).explain(Some(missing.view(&[]))).is_err());
     missing.complete = false;
-    let partial = explain(runtime.view(&rows), Some(missing.view(&[]))).unwrap();
+    let partial = runtime.view(&rows).explain(Some(missing.view(&[]))).unwrap();
     assert_eq!(partial.definition_read_complete, Some(false));
     assert_eq!(partial.definition_sources[0].state, SourceState::Partial);
     assert!(partial.entries[0].statement_preview.is_none());
@@ -356,11 +397,11 @@ fn partial_spill_inputs_keep_their_declared_roles_even_when_no_rows_reopen() {
         input.sources[0].state = SourceState::Partial;
         input.complete = false;
     }
-    let report = explain(runtime.view(&[]), Some(definitions.view(&[]))).unwrap();
+    let report = runtime.view(&[]).explain(Some(definitions.view(&[]))).unwrap();
     assert_eq!((report.native_rows, report.observed_rows), (1, 0));
     assert_eq!(report.definition_read_complete, Some(false));
-    assert!(explain(definitions.view(&[]), None).is_err());
-    assert!(explain(runtime.view(&[]), Some(runtime.view(&[]))).is_err());
+    assert!(definitions.view(&[]).explain(None).is_err());
+    assert!(runtime.view(&[]).explain(Some(runtime.view(&[]))).is_err());
 }
 
 #[test]
@@ -372,8 +413,8 @@ fn native_and_captured_rows_cannot_be_pooled_to_complete_one_declared_read() {
         CompletedSpillRecord::native_runtime(read.read_key().unwrap(), &read.observations[0]).unwrap(),
         CompletedSpillRecord::captured(input.references[1].clone(), &input.records[1]).unwrap(),
     ];
-    assert!(explain(input.view(&rows), None).is_err());
-    assert!(explain(input.view(&captured), None).is_ok(), "the same genuine two-row captured source remains valid");
+    assert!(input.view(&rows).explain(None).is_err());
+    assert!(input.view(&captured).explain(None).is_ok(), "the same genuine two-row captured source remains valid");
 }
 
 #[test]
@@ -413,13 +454,13 @@ fn identical_unqualified_metadata_from_a_different_original_read_cannot_supply_a
     let rows = vec![CompletedSpillRecord::native_runtime(first.read_key().unwrap(), &second.observations[0]).unwrap()];
     let second_read_id = second.read_id().unwrap();
     let input = CompletedSpillEvidence {
-        read_id: &second_read_id,
+        read_id: second_read_id,
         source: &second.description,
-        rows: &rows,
-        sources: &input.sources,
+        rows,
+        sources: input.sources,
         read_complete: true,
     };
-    assert!(explain(input, None).is_err());
+    assert!(CompletedSpillEvidence::explain(input, None).is_err());
     assert_eq!(explain_read(&first).unwrap().entries[0].state, CompletedSpillState::RecordedSpills);
     assert_eq!(explain_read(&second).unwrap().entries[0].state, CompletedSpillState::RecordedSpills);
 }
@@ -431,8 +472,8 @@ fn a_captured_receipt_cannot_be_relabelled_with_another_original_read_owner() {
     let foreign_id =
         cached_statement_read_id(&CaptureIdentity { observation_id: "4".repeat(32), revision: None }).unwrap();
     let mut evidence = input.view(&rows);
-    evidence.read_id = &foreign_id;
-    assert!(explain(evidence, None).is_err());
+    evidence.read_id = foreign_id;
+    assert!(CompletedSpillEvidence::explain(evidence, None).is_err());
     let original = report(&input, None);
     assert_eq!(original.entries[0].observation.captured(), Some(&input.references[0]));
 }
@@ -444,16 +485,16 @@ fn optional_definitions_keep_their_independent_captured_owner_and_cannot_claim_n
     assert_ne!(runtime.read_id, definitions.read_id);
     let runtime_rows = runtime.rows();
     let mut definition_rows = definitions.rows();
-    assert!(explain(runtime.view(&runtime_rows), Some(definitions.view(&definition_rows))).is_ok());
+    assert!(runtime.view(&runtime_rows).explain(Some(definitions.view(&definition_rows))).is_ok());
     let mut borrowed_owner = definitions.view(&definition_rows);
-    borrowed_owner.read_id = &runtime.read_id;
-    assert!(explain(runtime.view(&runtime_rows), Some(borrowed_owner)).is_err());
+    borrowed_owner.read_id = runtime.read_id.clone();
+    assert!(runtime.view(&runtime_rows).explain(Some(borrowed_owner)).is_err());
 
     definition_rows[0].reference = CompletedSpillReference::NativeRead {
         read_key: cached_statement_read_key(&definitions.read_id, &definitions.source).unwrap(),
-        observation_key: definition_rows[0].native_key().unwrap(),
+        observation_key: culprit_protocol::capture_digest(&definitions.records[0].native_identity()).unwrap(),
     };
-    assert!(explain(runtime.view(&runtime_rows), Some(definitions.view(&definition_rows))).is_err());
+    assert!(runtime.view(&runtime_rows).explain(Some(definitions.view(&definition_rows))).is_err());
 }
 
 mod captured_read;

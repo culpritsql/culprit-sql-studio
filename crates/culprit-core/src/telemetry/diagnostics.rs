@@ -1,6 +1,6 @@
 //! Durable diagnostic state references immutable native evidence. Lifecycle and analysis are independent facts.
 #[cfg(test)]
-export_bindings!(DiagnosticSignal, DiagnosticEpisode, DiagnosticReport,);
+export_bindings!(DiagnosticSignal, DiagnosticEpisode,);
 
 use super::{
     ActivityCaptureHeader, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize,
@@ -37,7 +37,6 @@ pub use originals::{
 };
 pub(super) use originals::{OriginalAcquisition, OriginalCaptureClassifier};
 
-use culprit_protocol::DiagnosticInputs;
 pub use culprit_protocol::DiagnosticRecoveryProof;
 pub use culprit_protocol::MAX_DIAGNOSTIC_INPUTS;
 pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 22;
@@ -317,29 +316,9 @@ impl DiagnosticEpisode {
     }
 }
 
-/// A typed reference to a durable result keeps rendering language-neutral and avoids copying native evidence.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-pub enum DiagnosticReport {
-    /// Interpretation of the exact original row, including a source-reported reason when available.
-    OriginalObservation {
-        observation: DiagnosticEvidenceRef,
-        peers: Vec<DiagnosticEvidenceRef>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        verdict: Option<OriginalObservationVerdict>,
-    },
-    Blocking {
-        observation: DiagnosticEvidenceRef,
-        participants: Vec<DiagnosticEvidenceRef>,
-    },
-    CurrentRequestWork {
-        observation: DiagnosticEvidenceRef,
-    },
-    #[serde(untagged)]
-    Native(NativeDiagnosticReport),
-}
+pub type DiagnosticReport =
+    culprit_protocol::diagnostic_revision::DiagnosticReport<OriginalObservationVerdict, NativeDiagnosticReport>;
+
 enum ReportRows<'a> {
     Original,
     Blocking,
@@ -349,43 +328,34 @@ enum ReportRows<'a> {
     CompilationAdmission,
 }
 
-impl DiagnosticReport {
-    pub fn original_verdict(&self) -> Option<OriginalObservationVerdict> {
-        if let Self::OriginalObservation { verdict, .. } = self { *verdict } else { None }
-    }
-    pub fn matches_observation(
-        &self,
-        episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
-        row: &ExportedRecord,
-    ) -> bool {
-        self.report_rows(episode, source, &row.record).is_some()
+impl DiagnosticEpisode {
+    pub fn report_matches_observation(&self, source: &CollectionDescription, row: &ExportedRecord) -> bool {
+        self.report_rows(source, &row.record).is_some()
     }
 
     fn report_rows<'a>(
         &'a self,
-        episode: &DiagnosticEpisode,
         source: &'a CollectionDescription,
         record: &'a TelemetryRecord,
     ) -> Option<ReportRows<'a>> {
-        match (self, &source.observation, record) {
-            (Self::OriginalObservation { observation, verdict, .. }, _, record) => (observation == &episode.latest
-                && episode.original_observation_matches(source, record)
-                && verdict.is_none_or(|reason| {
-                    OriginalObservationVerdict::from_record(&episode.signal, source, record) == Some(reason)
-                }))
+        let answer = self.report.as_ref().filter(|answer| answer.is_valid())?;
+        match (answer, &source.observation, record) {
+            (DiagnosticReport::OriginalObservation { observation, verdict, .. }, _, record) => (observation
+                == &self.latest
+                && self.original_observation_matches(source, record)
+                && *verdict == OriginalObservationVerdict::from_record(&self.signal, source, record))
             .then_some(ReportRows::Original),
             (
-                Self::Blocking { .. },
+                DiagnosticReport::Blocking { .. },
                 SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. },
                 TelemetryRecord::Activity(point),
-            ) => (episode.matches_blocking_focus(&result.focus)
+            ) => (self.matches_blocking_focus(&result.focus)
                 && result.binding == FocusedRequestBinding::Matched
                 && point.key == result.focus.original.key
                 && result.accepts_row(point))
             .then_some(ReportRows::Blocking),
             (
-                Self::CurrentRequestWork { .. },
+                DiagnosticReport::CurrentRequestWork { .. },
                 SourceObservation::Snapshot {
                     snapshot,
                     header:
@@ -394,99 +364,52 @@ impl DiagnosticReport {
                 },
                 TelemetryRecord::Operational(row),
             ) if row.body.engine_fact().is_some_and(|fact| fact.is_current_request_work()) => {
-                (result.focus.as_deref().is_some_and(|focus| episode.matches_current_request_work_focus(focus))
+                (result.focus.as_deref().is_some_and(|focus| self.matches_current_request_work_focus(focus))
                     && result.binding == FocusedRequestBinding::Matched
                     && row.fits_current_request_work_source(source)
-                    && (episode.analysis != DiagnosticAnalysisStatus::Analyzed
+                    && (self.analysis != DiagnosticAnalysisStatus::Analyzed
                         || snapshot
                             .coverage_state()
                             .is_ok_and(|state| state == culprit_model::coverage::SourceState::Collected)))
                 .then_some(ReportRows::CurrentRequestWork)
             }
-            (Self::Native(report), _, TelemetryRecord::Operational(point)) => {
-                episode.native_report_rows(report, source, point)
+            (DiagnosticReport::Native(report), _, TelemetryRecord::Operational(point)) => {
+                self.native_report_rows(report, source, point)
             }
             _ => None,
         }
     }
 
-    fn inputs(&self) -> DiagnosticInputs<'_> {
-        match self {
-            Self::OriginalObservation { observation, peers, .. } => {
-                DiagnosticInputs::from_observation(observation, peers)
-            }
-            Self::Blocking { observation, participants } => {
-                DiagnosticInputs::from_observation(observation, participants)
-            }
-            Self::CurrentRequestWork { observation } => DiagnosticInputs::from_observation(observation, &[]),
-            Self::Native(report) => report.inputs(),
-        }
-    }
-
-    pub fn evidence(&self) -> &DiagnosticEvidenceRef {
-        self.inputs().observation
-    }
-
-    pub(crate) fn prerequisite(&self) -> Option<&DiagnosticEvidenceRef> {
-        self.inputs().prerequisite
-    }
-
-    pub(crate) fn matches_prerequisite(
+    pub(crate) fn report_matches_prerequisite(
         &self,
-        episode: &DiagnosticEpisode,
         primary: (&CollectionDescription, &TelemetryRecord),
         prerequisite: (&CollectionDescription, &TelemetryRecord),
     ) -> bool {
-        let Some(receipt) = self.prerequisite() else { return false };
-        let Some(ReportRows::Page(page)) = self.report_rows(episode, primary.0, primary.1) else { return false };
+        let Some(receipt) = self.report.as_ref().and_then(DiagnosticReport::prerequisite) else { return false };
+        let Some(ReportRows::Page(page)) = self.report_rows(primary.0, primary.1) else { return false };
         page.matches_related_page(prerequisite.0, prerequisite.1, receipt)
     }
+}
 
-    /// Every contributing row participates in pinning, validation and immutable history.
-    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        self.inputs().references()
-    }
-
-    pub fn is_valid(&self) -> bool {
-        let inputs = self.inputs();
-        let correct_roles = match self {
-            Self::Blocking { .. } => inputs.valid_blocking_population(),
-            Self::OriginalObservation { .. } => {
-                inputs.same_stream_participants()
-                    && matches!(
-                        inputs.observation.native_key,
-                        NativeRecordIdentity::Operational { .. }
-                            | NativeRecordIdentity::Replication { .. }
-                            | NativeRecordIdentity::Runtime(_)
-                            | NativeRecordIdentity::Deadlock { .. }
-                    )
-            }
-            Self::CurrentRequestWork { .. } => {
-                matches!(inputs.observation.native_key, NativeRecordIdentity::Operational { .. })
-            }
-            Self::Native(report) => report.roles_are_valid(),
-        };
-        correct_roles && inputs.originals_agree()
-    }
-
+impl CollectionDescription {
     pub fn matches_compiler_admission_input(
         &self,
-        source: &CollectionDescription,
+        answer: &DiagnosticReport,
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> bool {
-        let Self::Native(NativeDiagnosticReport::CompilationAdmission { report }) = self else { return false };
-        source.matches_compiler_report(report, rows)
+        let DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report }) = answer else {
+            return false;
+        };
+        answer.is_valid() && self.matches_compiler_report(report, rows)
     }
 
     /// A focused grant report retains every declared raw participant from the same authenticated input.
-    pub fn matches_request_memory_input(
-        &self,
-        source: &CollectionDescription,
-        rows: &[DiagnosticOriginalRow<'_>],
-    ) -> bool {
-        let Self::Native(NativeDiagnosticReport::RequestMemory { observation, peers }) = self else { return false };
-        self.is_valid()
-            && source
+    pub fn matches_request_memory_input(&self, answer: &DiagnosticReport, rows: &[DiagnosticOriginalRow<'_>]) -> bool {
+        let DiagnosticReport::Native(NativeDiagnosticReport::RequestMemory { observation, peers }) = answer else {
+            return false;
+        };
+        answer.is_valid()
+            && self
                 .request_memory_input(&observation.capture_ref(), rows)
                 .is_ok_and(|(_, receipts)| receipts.is_some_and(|receipts| receipts.matches(observation, peers)))
     }

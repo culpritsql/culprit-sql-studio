@@ -49,8 +49,9 @@ use yugabyte::YugabyteEnvelope;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::operations::{IndexUsageScope, SpaceUsage};
 use crate::{ObservationBody, SnapshotDraft as Snapshot};
+use culprit_model::catalog::IndexUsageScope;
+use culprit_model::resources::SpaceUsage;
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
 use culprit_model::workload::LoggedFailure;
 use culprit_mysql_knowledge::galera::ClusterHealth;
@@ -536,17 +537,6 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn accepts_retained_operational_row(
-        &self,
-        snapshot: &crate::telemetry::StateSnapshotDescription,
-        row: &crate::Observation,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.accepts_retained_operational_row(snapshot, row),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => true,
-        }
-    }
-
     pub(crate) fn accepts_scoped_operational_row(
         &self,
         source: &crate::telemetry::CollectionDescription,
@@ -554,21 +544,10 @@ impl EngineFact {
         row: &crate::Observation,
     ) -> culprit_model::error::Result<Option<bool>> {
         match self {
-            Self::Mssql(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
+            Self::Mssql(fact) => fact.accepts_scoped_operational_row(source, row).map(Some),
             Self::Postgres(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
             Self::Mysql(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => Ok(None),
-        }
-    }
-
-    pub(crate) fn fits_focused_request_memory_source(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        result: &crate::telemetry::ActivityRequestMemoryFocusResult,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.fits_focused_request_memory_source(source, result),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
@@ -609,7 +588,7 @@ impl EngineFact {
     pub(crate) fn redact_for_sharing(
         &mut self,
         grammar: &culprit_model::dialect::grammar::GrammarProfile,
-        database: &str,
+        database: &culprit_model::DatabaseIdentity,
         obs_source: &mut culprit_protocol::ObservedSourceId,
         sources: &mut crate::redact::SourceLabels<'_, '_>,
         lookup: &culprit_model::StampLookup<'_>,
@@ -674,6 +653,7 @@ impl EngineFact {
     pub(crate) fn matches_request_point(
         &self,
         context: &culprit_protocol::NativeReadContext,
+        source: &str,
         profile: Option<crate::telemetry::CurrentRequestWorkProfile>,
         result: &crate::telemetry::FocusedRequestResult,
     ) -> bool {
@@ -695,7 +675,8 @@ impl EngineFact {
                 fact.current_request_work().is_some_and(|point| result.matches_work(context, point))
             }
             (None, Self::Postgres(fact)) => fact.maintenance_point().is_some_and(|point| {
-                result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)
+                point.work.matches_source(source)
+                    && result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)
             }),
             (None, Self::Yugabyte(fact)) => fact.maintenance_point().is_some_and(|point| {
                 result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)

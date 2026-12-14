@@ -112,8 +112,6 @@ pub use scan::{
 };
 mod snapshot;
 mod storage;
-pub(crate) use storage::projected_spaces;
-pub use storage::{BoundOperationalScan, bind_operational_rows, bind_operational_scan};
 mod telemetry;
 pub(crate) use snapshot::memory_clerk_samples;
 pub use snapshot::{
@@ -159,6 +157,13 @@ pub type MssqlFact = culprit_mssql::facts::MssqlFact<
 >;
 
 impl culprit_mssql::facts::snapshot::SnapshotSample for crate::Observation {
+    type NativeFact = MssqlFact;
+
+    fn native_fact(&self) -> Option<&Self::NativeFact> {
+        let EngineFact::Mssql(point) = self.body.engine_fact()? else { return None };
+        Some(point)
+    }
+
     fn sample_identity(&self) -> culprit_protocol::ObservedSample<'_> {
         self.observed_sample()
     }

@@ -9,7 +9,16 @@ use culprit_protocol::{DiagnosticCaptureRef, NativeReadContext};
 
 use super::super::ProcessCpuIntervalReport;
 use super::{field, invalid};
-use crate::resources::processor::MssqlCpuPoolPoint;
+use crate::resources::{
+    processor::{MSSQL_CPU_POOLS_SOURCE, MssqlCpuPoolPoint},
+    processor_capture::ProcessorRead,
+    sample::ResourceSample,
+};
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{
+    captured_snapshot::{CapturedSnapshotRead, OperationalSource},
+    source_observation::CollectionSource,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CpuIntervalUnavailableReason {
@@ -40,17 +49,64 @@ impl CpuIntervalUnavailableReason {
     }
 }
 
-/// Authenticated original pool-capture inputs unpacked from the wire read.
-pub struct CpuPoolOriginal<'a> {
-    pub capture: &'a DiagnosticCaptureRef,
-    pub context: NativeReadContext,
-    pub coverage: Option<&'a StateSourceCoverage>,
-    pub read_complete: bool,
-    /// `None` when a row for the pool source carried an unexpected observation body kind.
-    pub pool_samples: Option<Vec<&'a NativeCounterSet>>,
+/// Only an authenticated original CPU read may contribute to an interval.
+/// An aggregate or scheduler read cannot substitute even on the same host.
+struct CpuPoolOriginal<'a> {
+    capture: &'a DiagnosticCaptureRef,
+    context: NativeReadContext,
+    coverage: Option<&'a StateSourceCoverage>,
+    read_complete: bool,
+    pool_samples: Option<Vec<&'a NativeCounterSet>>,
 }
 
-pub fn explain(first: &CpuPoolOriginal<'_>, second: &CpuPoolOriginal<'_>) -> Result<ProcessCpuIntervalReport> {
+impl<'a> CpuPoolOriginal<'a> {
+    fn from_read<S, Row>(read: &'a CapturedSnapshotRead<S, Row>) -> Result<Self>
+    where
+        S: OperationalSource<Row> + CollectionSource,
+        S::NativeDataset: From<MssqlDataset> + PartialEq,
+        Row: ResourceSample + Clone,
+        S::Record: From<Row>,
+    {
+        if !read.is_valid()
+            || !read
+                .description
+                .operational_header()
+                .is_some_and(|header| ProcessorRead::ProcessCpu.matches_snapshot(&read.description, header))
+        {
+            return Err(locate_error!(invalid()));
+        }
+        let pool_samples = read
+            .observations
+            .iter()
+            .filter(|row| row.sample_identity().source.as_str() == MSSQL_CPU_POOLS_SOURCE)
+            .map(ResourceSample::counter_set)
+            .collect();
+        Ok(Self {
+            capture: &read.origin.capture,
+            context: read.context()?,
+            coverage: read.source_coverage(MSSQL_CPU_POOLS_SOURCE),
+            read_complete: read.read_complete,
+            pool_samples,
+        })
+    }
+}
+
+pub fn compare_cpu_originals<S, Row>(
+    first: &CapturedSnapshotRead<S, Row>,
+    second: &CapturedSnapshotRead<S, Row>,
+) -> Result<ProcessCpuIntervalReport>
+where
+    S: OperationalSource<Row> + CollectionSource,
+    S::NativeDataset: From<MssqlDataset> + PartialEq,
+    Row: ResourceSample + Clone,
+    S::Record: From<Row>,
+{
+    let first = CpuPoolOriginal::from_read(first)?;
+    let second = CpuPoolOriginal::from_read(second)?;
+    explain(&first, &second)
+}
+
+fn explain(first: &CpuPoolOriginal<'_>, second: &CpuPoolOriginal<'_>) -> Result<ProcessCpuIntervalReport> {
     let a = &first.context;
     let b = &second.context;
     let mut report = unavailable(CpuIntervalUnavailableReason::Selection);

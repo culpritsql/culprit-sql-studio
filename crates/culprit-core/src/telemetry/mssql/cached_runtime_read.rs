@@ -1,9 +1,9 @@
 //! Bind the closed observation and tagged dataset to the native cache authority.
 use super::{CollectionDescription, SnapshotDataset};
-use crate::telemetry::{NativeDataset, SourceObservation};
+use crate::telemetry::{NativeDataset, SourceObservation, TelemetryRecord};
 use culprit_mssql::plan_cache::runtime::{
     CachedStatementRuntime,
-    read::{RuntimeSample, StatementSnapshot, StatementSource},
+    read::{RuntimeSample, StatementRecord, StatementSnapshot, StatementSource},
 };
 use culprit_mssql::plan_capture::cache::CacheRead;
 
@@ -12,6 +12,21 @@ pub type CachedRuntimeRead =
 
 impl StatementSource for CollectionDescription {
     type Dataset = SnapshotDataset;
+    type Runtime = crate::Observation;
+
+    fn original_statement<'a>(
+        &self,
+        record: &'a TelemetryRecord,
+    ) -> culprit_model::Result<Option<StatementRecord<'a, Self::Runtime>>> {
+        match record {
+            TelemetryRecord::Operational(row) => Ok(Some(StatementRecord::Runtime(row))),
+            TelemetryRecord::ObjectDefinition(row) => Ok(row
+                .fact
+                .stored_mssql_statement(self)?
+                .map(|statement| StatementRecord::Definition { source: &row.source, key: &row.key, statement })),
+            _ => Ok(None),
+        }
+    }
 
     fn statement_snapshot(&self) -> Option<StatementSnapshot<'_, Self::Dataset>> {
         Some(StatementSnapshot {

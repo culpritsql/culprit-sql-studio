@@ -1,5 +1,6 @@
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_mssql::resources::instance::report::InstanceResourceReport;
+use culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals;
 use culprit_mssql::resources::instance::report::{
     process_cpu::interval::{CpuIntervalUnavailableReason, unavailable as unavailable_cpu_interval},
     unavailable_cpu_original, with_cpu_originals,
@@ -16,7 +17,7 @@ pub(super) fn attach(
         Ok(RecordedOperationalRead::Captured { read: second }),
     ] = entries.as_slice()
     {
-        interval = crate::analysis::instance_resources::compare_cpu_originals(first, second)
+        interval = compare_cpu_originals(first, second)
             .unwrap_or_else(|_| unavailable_cpu_interval(CpuIntervalUnavailableReason::Incomplete));
     }
     let reports = super::super::recorded_operational::explain_entries(

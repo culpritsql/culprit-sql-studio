@@ -15,7 +15,13 @@ use culprit_model::{
     workload::StatementOrigin,
 };
 use culprit_protocol::{
-    DiagnosticEvidenceRef, QueryHistoryDescription, ReferenceCoverage, query_definitions::DefinitionSource,
+    DiagnosticEvidenceRef, ReferenceCoverage, TelemetryStream,
+    captured_snapshot::{
+        CapturedReadRef, CapturedRecordReference,
+        history::{HistorySource, ReferencedRuntime, definitions::QueryDefinitionEvidence},
+    },
+    query_definitions::{DefinitionSource, QueryDefinition},
+    source_observation::CollectionSource,
 };
 
 use crate::query_store::statement_report::{
@@ -41,20 +47,14 @@ pub type PageServerReadReport<Ref, Read> = culprit_mssql_portable::reports::page
     ReferenceCoverage,
 >;
 
-pub struct ArchiveRuntime<'a, Ref> {
-    pub reference: &'a Ref,
-    pub informational_reference: bool,
-    pub runtime: &'a RuntimeMeasurement,
-}
-
-pub struct ArchiveRead<'a, Read> {
-    pub name: &'a str,
-    pub history: &'a QueryHistoryDescription,
-    pub read: &'a Read,
+pub struct ArchiveRead<'a, S> {
+    pub source: &'a S,
+    pub read: &'a CapturedReadRef,
     pub reference_coverage: &'a ReferenceCoverage,
+    pub rows: &'a [ReferencedRuntime<'a, PageServerReadStatistics>],
     pub selected_rows: u32,
     pub read_complete: bool,
-    pub definitions: Option<DefinitionIndex<'a>>,
+    pub definitions: Option<QueryDefinitionEvidence<'a, S>>,
 }
 
 pub struct WorkloadPlanInput<'a> {
@@ -85,9 +85,9 @@ fn render_statement(
     let evidence = match resolved.definition() {
         Some(row) => StatementEvidence {
             binding,
-            payload: row.sql,
-            origin: row.origin,
-            monitoring_template_id: row.monitoring_template_id.map(str::to_owned),
+            payload: &row.definition.sql,
+            origin: row.definition.origin,
+            monitoring_template_id: row.definition.monitoring_template_id.clone(),
             definition: Some(row.reference.clone()),
         },
         None => StatementEvidence {
@@ -132,29 +132,95 @@ fn append_definition_limitations(read: &QueryStoreDefinitionRead, same_capture: 
     }
 }
 
-pub fn render_archive<'a, Ref: Clone + 'a, Read: Clone>(
+impl<'a, S> ArchiveRead<'a, S>
+where
+    S: HistorySource + DefinitionSource + CollectionSource + PartialEq,
+    S::Record: From<&'a QueryDefinition> + From<&'a RuntimeMeasurement>,
+{
+    pub fn explain(self) -> Result<PageServerReadReport<CapturedRecordReference, CapturedReadRef>> {
+        let Self { source, read, reference_coverage, selected_rows, read_complete, definitions, rows } = self;
+        let selection = read.validate_history(
+            source,
+            TelemetryStream::QueryRuntime,
+            reference_coverage,
+            read_complete,
+            rows,
+            |row| (&row.reference, row.runtime.into()),
+        )?;
+        let scope = selection.scope;
+        if selection.selected_rows != selected_rows || scope.target.engine() != crate::ID {
+            return Err(locate_error!(invalid()));
+        }
+        let definitions =
+            definitions.map(|input| DefinitionIndex::for_history(input, source, read, &scope)).transpose()?;
+        let observed_rows = rows.len();
+        let state = fragments::source_state(selected_rows, observed_rows, read_complete, reference_coverage.complete)?;
+        let availability = super::declared_availability(Some(scope.history))?;
+        let entries = runtime_entries(source, rows, definitions.as_ref())?;
+        let mut limitations = common_limitations();
+        if !reference_coverage.complete {
+            limitations.push(t!("view.page_server_reads.limit.references"));
+        }
+        if let Some(qualification) = availability_qualification(availability) {
+            limitations.push(qualification);
+        }
+        let definition_read = definitions.as_ref().map(|index| {
+            let read = index.report();
+            append_definition_limitations(&read, index.shares_original_capture(), &mut limitations);
+            Box::new(read)
+        });
+        let presentation_limited = observed_rows > MAX_FRAGMENT_ENTRIES;
+        if presentation_limited {
+            limitations.push(t!(
+                "view.page_server_reads.limit.presentation",
+                displayed = format::digits(entries.len().to_string())
+            ));
+        }
+        if !read_complete {
+            limitations.push(t!("view.page_server_reads.limit.read"));
+        }
+        Ok(PageServerReadReport {
+            source: source.source_name().to_owned(),
+            availability,
+            read_complete,
+            selected_rows: Some(selected_rows),
+            observed_rows: observed_rows as u32,
+            presentation_limited,
+            source_state: Some(state),
+            source_reason: None,
+            title: REPORT_TITLE.display(),
+            summary: t!(
+                "view.page_server_reads.summary.archive",
+                observed = format::digits(observed_rows.to_string()),
+                selected = format::digits(selected_rows.to_string())
+            ),
+            limitations,
+            entries,
+            reference_coverage: Some(Box::new(reference_coverage.clone())),
+            runtime_read: Some(Box::new(read.clone())),
+            definition_read,
+        })
+    }
+}
+
+fn runtime_entries(
     source: &impl DefinitionSource,
-    input: ArchiveRead<'a, Read>,
-    rows: impl ExactSizeIterator<Item = ArchiveRuntime<'a, Ref>>,
-) -> Result<PageServerReadReport<Ref, Read>> {
-    let ArchiveRead { name, history, read, reference_coverage, selected_rows, read_complete, definitions } = input;
-    let observed_rows = rows.len();
-    let state = fragments::source_state(selected_rows, observed_rows, read_complete, reference_coverage.complete)?;
-    let availability = super::declared_availability(Some(history))?;
-    let validated = rows.map(|row| {
-        let identity =
-            definitions.as_ref().map(|_| runtime_query_identity(source, &row.runtime.key)).transpose()?.flatten();
+    rows: &[ReferencedRuntime<'_, PageServerReadStatistics>],
+    definitions: Option<&DefinitionIndex<'_>>,
+) -> Result<Vec<PageServerReadEntry<CapturedRecordReference, DiagnosticEvidenceRef>>> {
+    let validated = rows.iter().map(|row| {
+        let identity = definitions.map(|_| runtime_query_identity(source, &row.runtime.key)).transpose()?.flatten();
         Ok((row, identity))
     });
-    let entries = fragments::entries(validated, |(row, identity)| {
+    fragments::entries(validated, |(row, identity)| {
         let runtime = row.runtime;
         let statement =
-            definitions.as_ref().map(|index| render_statement(index, &runtime.key, identity.as_ref())).transpose()?;
+            definitions.map(|index| render_statement(index, &runtime.key, identity.as_ref())).transpose()?;
         let mut explanation = match runtime.page_server_reads.as_deref() {
             Some(statistics) => explain_statistics(statistics, None)?,
             None => explain_statistics(&PageServerReadStatistics::default(), None)?,
         };
-        if row.informational_reference {
+        if row.reference.is_informational() {
             explanation.limitations.push(t!("view.page_server_reads.limit.identity"));
         }
         Ok(PageServerReadEntry {
@@ -166,49 +232,6 @@ pub fn render_archive<'a, Ref: Clone + 'a, Read: Clone>(
             explanation,
             statement,
         })
-    })?;
-    let mut limitations = common_limitations();
-    if !reference_coverage.complete {
-        limitations.push(t!("view.page_server_reads.limit.references"));
-    }
-    if let Some(qualification) = availability_qualification(availability) {
-        limitations.push(qualification);
-    }
-    let definition_read = definitions.as_ref().map(|index| {
-        let read = index.report();
-        append_definition_limitations(&read, index.shares_original_capture(), &mut limitations);
-        Box::new(read)
-    });
-    let presentation_limited = observed_rows > MAX_FRAGMENT_ENTRIES;
-    if presentation_limited {
-        limitations.push(t!(
-            "view.page_server_reads.limit.presentation",
-            displayed = format::digits(entries.len().to_string())
-        ));
-    }
-    if !read_complete {
-        limitations.push(t!("view.page_server_reads.limit.read"));
-    }
-    Ok(PageServerReadReport {
-        source: name.to_owned(),
-        availability,
-        read_complete,
-        selected_rows: Some(selected_rows),
-        observed_rows: observed_rows as u32,
-        presentation_limited,
-        source_state: Some(state),
-        source_reason: None,
-        title: REPORT_TITLE.display(),
-        summary: t!(
-            "view.page_server_reads.summary.archive",
-            observed = format::digits(observed_rows.to_string()),
-            selected = format::digits(selected_rows.to_string())
-        ),
-        limitations,
-        entries,
-        reference_coverage: Some(Box::new(reference_coverage.clone())),
-        runtime_read: Some(Box::new(read.clone())),
-        definition_read,
     })
 }
 

@@ -67,6 +67,7 @@ pub type HistoryOf<E> = EpisodeHistory<
 
 pub trait RevisionSignal: PartialEq + Serialize + super::DiagnosticReferences {
     fn is_capture_point(&self) -> bool;
+    fn original_span(&self) -> Option<super::OriginalSpan<'_>>;
     fn key(&self) -> culprit_model::Result<String>;
 }
 
@@ -175,8 +176,12 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
         &self,
         origin: &DiagnosticEvidenceRef,
         matches_signal: impl Fn(&DiagnosticEvidenceRef) -> bool,
-    ) -> bool {
+    ) -> bool
+    where
+        Signal: RevisionSignal,
+    {
         valid_digest(&self.id)
+            && self.signal.original_span().is_none_or(|span| span.accepts(self))
             && self.investigation_event.as_deref().is_none_or(valid_digest)
             && self.first_seen_at.datetime() <= self.last_seen_at.datetime()
             && (self.first != self.latest || self.first_seen_at == self.last_seen_at)

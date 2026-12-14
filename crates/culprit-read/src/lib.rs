@@ -12,6 +12,8 @@ pub use connection_accounting::{ReadConnectionAttemptRecorder, ReadConnectionPha
 mod driver_profile;
 pub use driver_profile::DriverProfile;
 mod fence;
+mod frozen;
+pub use frozen::{FrozenDomain, FrozenObservation, FrozenSource, ObservationReader};
 mod history_capture;
 mod observation;
 pub use history_capture::NativeHistoryCapture;
@@ -20,6 +22,8 @@ pub use paged_capture::NativePagedCapture;
 mod profile;
 pub mod provider_observation;
 mod session;
+mod snapshot;
+pub use snapshot::{PageBinding, SnapshotDomain, SnapshotSource};
 mod snapshot_pages;
 pub use snapshot_pages::SnapshotPages;
 mod statement_accounting;
@@ -34,7 +38,10 @@ pub use observation::{
     ReadApproval, ReadProgress, ReaderCheckpoint, ReaderObservation, ReaderObserver, StatementObserver,
     StatementSettlement,
 };
-pub use profile::{NativeProfileApproval, NativeProfileGuard, ProfileSelection, SourceProfileAdmission};
+pub use profile::{
+    NativeProfileApproval, NativeProfileGuard, ProfileDomain, ProfileSelection, SourceProfileAdmission,
+    bind_profiled_source,
+};
 pub use session::{CursorStep, StreamingCursor};
 
 const BUFFERED_BATCHES: usize = 1;

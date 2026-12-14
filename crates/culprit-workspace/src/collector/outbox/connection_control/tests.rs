@@ -58,7 +58,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for AttemptFact
         crate::collector::capture::test_capture_admission()
     }
 
-    async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, _: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.calls.opens.fetch_add(1, Ordering::SeqCst);
         if self.case == Case::FactoryFailure {
             return Err(culprit_model::Error::new(
@@ -70,7 +70,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for AttemptFact
     }
 }
 #[async_trait::async_trait]
-impl TelemetrySource for AttemptSource {
+impl CaptureSource<BuiltinCaptureFiles> for AttemptSource {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.calls.describes.fetch_add(1, Ordering::SeqCst);
         if self.case == Case::MissingRecorder {

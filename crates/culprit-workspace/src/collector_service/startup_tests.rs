@@ -31,7 +31,7 @@ struct NativeFrame {
     rows: Vec<TelemetryRecord>,
 }
 #[async_trait::async_trait]
-impl ObservationReader for NativeFrame {
+impl ObservationReader<culprit_core::telemetry::BuiltinCaptureFiles> for NativeFrame {
     async fn observe(&mut self, _: &CollectionRequest) -> Result<FrozenObservation> {
         Ok(FrozenObservation { description: self.source.clone(), records: self.rows.clone() })
     }
@@ -57,7 +57,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for NativeFrame
         crate::capture_fixture_roster()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         Ok(Box::new(FrozenSource::new(Self { source: self.source.clone(), rows: self.rows.clone() }, request)?))
     }
 }

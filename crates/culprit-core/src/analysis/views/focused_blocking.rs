@@ -127,7 +127,7 @@ fn explain_with<'a>(
     let metadata_queue = metadata_queue::report(crate::blocking::metadata_queue(frame)?);
     let output_retention = output_retention::report(crate::blocking::output_blocking_in(frame, owner)?);
     let maintenance_progress = if frame.row(&result.focus.original.key).is_some() {
-        crate::analysis::views::maintenance_progress::blocking_entry(source)?.map(Box::new)
+        source.maintenance_progress_in_blocking().map(|point| point.entry().map(Box::new)).transpose()?
     } else {
         None
     };

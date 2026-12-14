@@ -4407,7 +4407,7 @@ class SecretBoundaryTests(unittest.TestCase):
             '[package]\nname="culprit-protocol"\nversion="0.1.0"\n'
             '[dependencies]\nculprit-model={path="../culprit-model"}\n')
         (protocol / "src/lib.rs").write_text(
-            "use culprit_model::Secret; pub struct ConnectionSpec { password: Option<Secret>, token: Option<Secret> }")
+            "pub trait CaptureSource<D> {} use culprit_model::Secret; pub struct ConnectionSpec { password: Option<Secret>, token: Option<Secret> }")
         engine = self.root / "crates/culprit-workspace"
         (engine / "src").mkdir(parents=True)
         (engine / "Cargo.toml").write_text('[package]\nname="culprit-workspace"\nversion="0.1.0"\n[dependencies]\nculprit-core={path="../culprit-core"}\n')
@@ -4738,11 +4738,11 @@ class SecretBoundaryTests(unittest.TestCase):
         holders = BOUNDARIES.verify_secret_holders(root, BOUNDARIES.RustSources(root, strict=True))
         session = Type((root / "crates/culprit-pgwire-host/src/lib.rs", "read", "ReadSession"))
         reader = Type((root / "crates/engines/postgres/provider/src/lib.rs", "jobs", "JobReader"), (session,))
-        adapter = (root / "crates/culprit-core/src/lib.rs", "read_adapter", "frozen")
-        bound = Type((*adapter, "BoundFrozenReader"), (variable("F"), variable("W")))
+        adapter = (root / "crates/culprit-read/src/lib.rs", "frozen")
+        mapped = Type((*adapter, "MappedReader"), (variable("D"), variable("F"), variable("W")))
         self.assertIn(reader, holders)
-        self.assertIn(bound, holders)
-        self.assertIn(Type((*adapter, "FrozenSource"), (bound,)), holders)
+        self.assertIn(mapped, holders)
+        self.assertIn(Type((*adapter, "FrozenSource"), (variable("D"),)), holders)
 
         engine = root / "crates/engines/mssql"
         session = Type((engine / "provider/src/lib.rs", "read", "ReadSession"))
@@ -4756,12 +4756,20 @@ class SecretBoundaryTests(unittest.TestCase):
         (read / "src").mkdir(parents=True)
         (read / "Cargo.toml").write_text('[package]\nname="culprit-read"\nversion="0.1.0"\n')
         source = read / "src/lib.rs"
-        interfaces = "pub trait NativeFrozenCapture {} pub trait NativePagedCapture {}"
-        for interface in ("NativeFrozenCapture", "NativePagedCapture"):
+        interfaces = "pub trait NativeFrozenCapture {} pub trait NativePagedCapture {} pub trait ObservationReader<D> {}"
+        for interface in ("NativeFrozenCapture", "NativePagedCapture", "ObservationReader<()>"):
             with self.subTest(interface=interface):
                 source.write_text(f"{interfaces} struct Session(Box<dyn {interface}>); impl std::fmt::Debug for Session {{}}")
                 with self.assertRaisesRegex(RuntimeError, r"secret holder Session implements Debug"):
                     self.verify()
+
+    def test_erased_session_rejects_formatting_after_controller_binding(self):
+        self.wire.write_text("")
+        protocol = self.root / "crates/culprit-protocol/src/lib.rs"
+        with protocol.open("a") as source:
+            source.write(" type Session = dyn CaptureSource<()>; struct Owned(Box<Session>); impl std::fmt::Debug for Owned {}")
+        with self.assertRaisesRegex(RuntimeError, r"secret holder Owned implements Debug"):
+            self.verify()
 
     def test_native_example_connection_input_requires_protection(self):
         self.wire.write_text("")
@@ -6170,6 +6178,8 @@ class SemanticBoundaryTests(unittest.TestCase):
         native = "crates/engines/mssql/provider/src/"
         host = "crates/culprit-workspace/src/registry/mssql.rs"
         projection = "crates/culprit-core/src/facts/mssql/current_work_capture.rs"
+        frame = "crates/culprit-core/src/read_adapter/request_work.rs"
+        capture = "crates/culprit-protocol/src/source_observation/capture.rs"
         self.assert_frozen_dataset_route("CurrentRequestWork", (
             (host, "TelemetryRequest::Ordinary(request)", "TelemetryRequest::Other(request)"),
             (host, "self.ordinary_source(request)", "self.unregistered_source(request)"),
@@ -6181,12 +6191,14 @@ class SemanticBoundaryTests(unittest.TestCase):
             (host, "bind_current_work_capture(reader, request)", "bind_current_work_capture(reader, request, map_work)"),
             (projection, "Work = SourceReadMetrics", "Work = OtherMetrics"),
             (projection, "request: &CollectionRequest,", "request: &CollectionRequest, map_work: fn(OtherMetrics),"),
-            (projection, "BoundFrozenReader::new(reader, bind_current_work_read)",
-             "BoundFrozenReader::new(other, bind_current_work_read)"),
-            (projection, "BoundFrozenReader::new(reader, bind_current_work_read)",
-             "{BoundFrozenReader::new(reader, bind_current_work_read); BoundFrozenReader::new(other, bind_other)}"),
-            (projection, "BoundFrozenReader::new(reader, bind_current_work_read)",
-             "BoundFrozenReader::new(reader, bind_current_work_read, |work| map_work(work))"),
+            (projection, "FrozenSource::bind(reader, bind_current_work_read, request)",
+             "FrozenSource::bind(other, bind_current_work_read, request)"),
+            (projection, "FrozenSource::bind(reader, bind_current_work_read, request)",
+             "{FrozenSource::bind(reader, bind_current_work_read, request); FrozenSource::bind(other, bind_other, request)}"),
+            (projection, "FrozenSource::bind(reader, bind_current_work_read, request)",
+             "FrozenSource::bind(reader, bind_current_work_read, |work| map_work(work), request)"),
+            (projection, "FrozenSource::bind(reader, bind_current_work_read, request)",
+             "FrozenSource::bind(reader, bind_current_work_read, other)"),
             (native + "telemetry/mod.rs", "current_request_work::open as open_current_work",
              "other::open as open_current_work"),
             (native + "telemetry/current_request_work.rs", "Reader::new(reader, origin)", "Reader::new(other, origin)"),
@@ -6199,9 +6211,18 @@ class SemanticBoundaryTests(unittest.TestCase):
              "type Frame = NativeCurrentWorkRead", "type Frame = OtherRead"),
             ("crates/engines/mssql/knowledge/src/activity/reads/held/telemetry/statements.rs",
              "reader.read_current_request_work(self.as_origin())", "reader.read_current_request_work(other)"),
-            (projection, "BoundFrozenReader::new(reader, bind_current_work_read",
-             "BoundFrozenReader::new(reader, bind_other_read"),
-            (projection, "dataset: SnapshotDataset::CurrentRequestWork", "dataset: SnapshotDataset::Other"),
+            (projection, "FrozenSource::bind(reader, bind_current_work_read",
+             "FrozenSource::bind(reader, bind_other_read"),
+            (projection, "database_request_focus(SnapshotDataset::CurrentRequestWork)",
+             "database_request_focus(SnapshotDataset::Other)"),
+            (projection, "current_work_frame(captured)", "current_work_frame(other)"),
+            (projection, "Some(Box::new(focus.clone()))", "None"),
+            (frame, "Some(snapshot.profile)", "None"),
+            (frame, "snapshot.observations,", "other,"),
+            (frame, "context.observed_until,", "context.observed_from,"),
+            (capture, "header.profile.is_some()", "header.profile.is_none()"),
+            (capture, "DatasetFields::CurrentRequestWork", "DatasetFields::Other"),
+            (capture, "Self::focused_request(snapshot, header)", "Self::focused_request(snapshot, other)"),
         ))
 
     def test_native_failures_requires_the_installed_extended_events_capture(self):
@@ -6222,7 +6243,7 @@ class SemanticBoundaryTests(unittest.TestCase):
              "type Frame = ExtendedEventsFrame", "type Frame = OtherFrame"),
             (projection, "let capture = bind_extended_events(frame)", "let capture = bind_other(frame)"),
             (projection, "Ok(capture)", "Ok(other)"),
-            (projection, "Ok(capture)\n        })", "Ok(capture)\n        }, map_work)"),
+            (projection, "Ok(capture)\n        },", "Ok(capture)\n        }, map_work,"),
             (projection, "dataset: SnapshotDataset::NativeFailures", "dataset: SnapshotDataset::Other"),
         ))
 
@@ -6265,7 +6286,7 @@ class SemanticBoundaryTests(unittest.TestCase):
             (reader, "reads::inventory::Capture", "reads::other::Capture"),
             (reader, "FrozenReader::bind(io, capture)", "FrozenReader::bind(other, capture)"),
             (native, "capture(io, ReadSubject::Selected", "capture(other, ReadSubject::Selected"),
-            (projection, "new(reader, bind_agent_read", "new(reader, unrelated)"),
+            (projection, "bind(reader, bind_agent_read", "bind(reader, unrelated)"),
             (projection, "dataset: SnapshotDataset::Jobs", "dataset: SnapshotDataset::Other"),
         ))
 

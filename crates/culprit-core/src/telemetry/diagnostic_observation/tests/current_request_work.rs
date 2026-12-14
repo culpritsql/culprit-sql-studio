@@ -322,12 +322,7 @@ fn matched_native_work_retains_exact_raw_evidence_without_rewriting_the_symptom_
     assert_eq!(report.references().count(), 1);
     let [(reference, row)] = captured.2.as_slice() else { panic!() };
     let record = TelemetryRecord::Operational(row.clone());
-    report
-        .verify_focused_rows(
-            next,
-            &captured.0,
-            &[crate::telemetry::DiagnosticOriginalRow { reference, record: &record }],
-        )
+    next.verify_focused_rows(&captured.0, &[crate::telemetry::DiagnosticOriginalRow { reference, record: &record }])
         .unwrap();
     assert!(update.revisions[0].inputs.contains(&focus.parent));
     assert!(update.revisions[0].inputs.contains(&captured.2[0].0));
@@ -424,7 +419,7 @@ fn altered_raw_points_or_receipts_fail_and_partial_evidence_cannot_claim_complet
         crate::test_support::engine(&roster, &partial.0.target.engine()),
     )
     .unwrap();
-    assert!(!forged.report.as_ref().unwrap().matches_observation(&forged, &partial.0, &exported));
+    assert!(!forged.report_matches_observation(&partial.0, &exported));
 }
 
 #[test]
@@ -432,18 +427,14 @@ fn a_valid_point_from_an_undeclared_native_source_cannot_supply_the_report() {
     let (first, focus) = original();
     let mut captured = result(&focus, FocusedRequestBinding::Matched, FocusedRequestMembership::Observed, true);
     let update = apply(&captured, &first.checkpoint);
-    let report = update.checkpoint.episodes[0].report.as_ref().unwrap();
+    let episode = &update.checkpoint.episodes[0];
     captured.2[0].1.source = "another-native-source".into();
     assert!(captured.2[0].1.is_valid());
     let [(reference, row)] = captured.2.as_slice() else { panic!() };
     let record = TelemetryRecord::Operational(row.clone());
     assert!(
-        report
-            .verify_focused_rows(
-                &update.checkpoint.episodes[0],
-                &captured.0,
-                &[crate::telemetry::DiagnosticOriginalRow { reference, record: &record }]
-            )
+        episode
+            .verify_focused_rows(&captured.0, &[crate::telemetry::DiagnosticOriginalRow { reference, record: &record }])
             .is_err()
     );
 }

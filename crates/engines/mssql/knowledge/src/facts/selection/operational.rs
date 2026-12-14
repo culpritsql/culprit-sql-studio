@@ -1,0 +1,99 @@
+//! A scope names the only operational sample families that can belong to its receipt.
+//! Empty and unavailable results never authorize substituting an unrelated sample.
+use crate::{
+    agent_jobs::AgentObservation,
+    authority::invalid,
+    dataset::MssqlDataset,
+    facts::{MssqlFact, snapshot::SnapshotSample},
+    request_work::compiler::focus::CompilerEvidence,
+    resources::{performance::DatabaseCounterRead, sample::ResourceSample},
+};
+use culprit_model::{ObservationBounds, Result};
+use culprit_protocol::{
+    DatasetFields, StateSnapshotDescription,
+    activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
+    captured_snapshot::OperationalSource,
+    source_observation::CollectionSource,
+};
+use serde::Serialize;
+
+impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session> {
+    pub fn database_counter_read<'a, D: From<MssqlDataset> + PartialEq>(
+        &'a self,
+        snapshot: &'a StateSnapshotDescription<DatasetFields<D>>,
+        source: &impl CollectionSource,
+    ) -> Result<DatabaseCounterRead<'a>> {
+        let Self::DatabasePerformanceCountersScope { native_database, database_writable } = self else {
+            return invalid();
+        };
+        if !self.snapshot_scope_covers_request(snapshot) {
+            return invalid();
+        }
+        let (target, partition) = source.target_partition();
+        let context = snapshot.read_context(target, partition, Some(*database_writable));
+        DatabaseCounterRead::bind(context, native_database, &snapshot.sources)
+    }
+}
+
+impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session>
+where
+    RequestPoint<N, L>: Serialize,
+    Source: ActivityFocusSource + OperationalSource<Row>,
+    Source::NativeDataset: From<MssqlDataset> + PartialEq,
+    Row: SnapshotSample<NativeFact = Self>
+        + ResourceSample
+        + AgentObservation
+        + CompilerEvidence<Request = RequestPoint<N, L>>,
+{
+    pub fn accepts_scoped_operational_row(&self, source: &Source, row: &Row) -> Result<bool> {
+        let Some(snapshot) = source.operational_header() else { return invalid() };
+        let bounds = || ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until);
+        Ok(match self {
+            Self::FocusedRequestMemoryScope { result } => {
+                let Some(Self::ExecutionGrant(grant)) = row.native_fact() else { return Ok(false) };
+                result.focus.matches_capture_scope(source)
+                    && result.accepts_observation(grant)
+                    && (grant.workload_group_tempdb.is_none()
+                        || source.operational_context().is_ok_and(|context| grant.fits_context(&context)))
+            }
+            Self::PageWaitTargetsScope { .. } | Self::FocusedPageWaitScope { .. } => {
+                let Some(Self::PageWait(page)) = row.native_fact() else { return Ok(false) };
+                page.fits_snapshot(source, snapshot)
+                    && match self {
+                        Self::FocusedPageWaitScope { result } => {
+                            result.focus.matches_capture_scope(source) && result.accepts_observation(page)
+                        }
+                        _ => true,
+                    }
+            }
+            Self::PageTaskHoldersScope { .. } | Self::PageWaitWritersScope { .. } => {
+                let Some(point) = row.native_fact() else { return Ok(false) };
+                self.page_followup(&source.operational_context()?, Some(point)).is_some()
+            }
+            Self::FocusedCompilationAdmissionScope { result } => {
+                result.focus.matches_capture_scope(source) && result.accepts_observation(row)
+            }
+            Self::CacheEntryMemoryScope { focus } => {
+                let Some(Self::MssqlCacheEntryMemory(entry)) = row.native_fact() else { return Ok(false) };
+                bounds().is_some_and(|window| window.contains(&entry.observed_at)) && focus.accepts_entry(entry)
+            }
+            Self::MssqlPoolCurrentScope { authority } => {
+                authority.operational_population(snapshot).is_some_and(|population| population.accepts(row))
+            }
+            Self::MssqlAgentJobsScope { metadata } => row
+                .agent_sample()
+                .is_some_and(|sample| bounds().is_some_and(|window| sample.row.fits(metadata, sample.source, &window))),
+            Self::BackupHistoryScope { .. }
+            | Self::TableMemoryScope { .. }
+            | Self::ColumnstoreRowgroupsScope { .. }
+            | Self::FullTextPopulationsScope { .. } => row
+                .native_fact()
+                .is_some_and(|point| self.selected_read(snapshot, source).is_ok_and(|read| read.contains(point))),
+            Self::DatabasePerformanceCountersScope { .. } => row.counter_set().is_some_and(|sample| {
+                self.database_counter_read(snapshot, source).is_ok_and(|read| read.accepts(sample))
+            }),
+            // Suspect pages are events. Settings and replication also have their own streams.
+            _ => false,
+        })
+    }
+}

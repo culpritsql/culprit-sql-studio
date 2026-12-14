@@ -34,17 +34,12 @@ use crate::{
     plan_cache::PlanCacheUse,
     workload_advice::TuningAdvice,
 };
-
-/// Index-usage counter population for a SQL Server scan.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ScanIndexUsageScope {
-    /// `sys.dm_db_index_usage_stats` records usage only for the connected member.
-    ConnectedMember,
-}
+use culprit_model::catalog::IndexUsageScope;
 
 impl MssqlScanOriginals {
-    pub fn index_usage_scope(&self) -> ScanIndexUsageScope {
-        ScanIndexUsageScope::ConnectedMember
+    /// The sys.dm_db_index_usage_stats counters describe the connected member only.
+    pub fn index_usage_scope(&self) -> IndexUsageScope {
+        IndexUsageScope::ConnectedMember
     }
 }
 
@@ -439,6 +434,6 @@ mod tests {
             plan_cache: None,
             tuning: None,
         };
-        assert_eq!(originals.index_usage_scope(), ScanIndexUsageScope::ConnectedMember);
+        assert_eq!(originals.index_usage_scope(), IndexUsageScope::ConnectedMember);
     }
 }

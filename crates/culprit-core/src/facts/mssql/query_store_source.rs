@@ -28,7 +28,7 @@ impl<R: NativeHistoryCapture> QueryStoreSource<R> {
 }
 
 #[async_trait::async_trait]
-impl<R> TelemetrySource for QueryStoreSource<R>
+impl<R> CaptureSource<BuiltinCaptureFiles> for QueryStoreSource<R>
 where
     R: NativeHistoryCapture<
             Header = HistoryMetadata,

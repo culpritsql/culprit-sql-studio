@@ -13,6 +13,7 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod definitions;
 mod positions;
 use positions::HistoryAdmission;
 
@@ -25,8 +26,34 @@ pub struct HistoryScope<'a> {
     pub history: &'a QueryHistoryDescription,
 }
 
+impl<'a> HistoryScope<'a> {
+    fn checked(source: &'a impl HistorySource) -> Result<Self> {
+        let scope = source.history_scope().ok_or_else(|| locate_error!(invalid_page()))?;
+        if !matches!(scope.target, CollectionTarget::Database(_))
+            || scope.partition != &SourcePartition::Target
+            || !scope.partition.is_qualified_for(scope.target)
+            || !scope.history.is_valid()
+        {
+            return Err(locate_error!(invalid_page()));
+        }
+        Ok(scope)
+    }
+}
+
+/// The source and declared population checked against the selected history stream.
+pub struct HistorySelection<'a> {
+    pub scope: HistoryScope<'a>,
+    pub selected_rows: u32,
+}
+
 pub trait HistorySource: CapturedSource {
     fn history_scope(&self) -> Option<HistoryScope<'_>>;
+}
+
+/// The manifest reference stays attached to the original runtime observation.
+pub struct ReferencedRuntime<'a, PageStatistics> {
+    pub reference: CapturedRecordReference,
+    pub runtime: &'a RuntimeMeasurement<PageStatistics>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
@@ -122,14 +149,16 @@ where
 
     pub fn validate_stream(&self, stream: TelemetryStream) -> Result<u32> {
         validate_bounds(&self.collected_from, &self.collected_until)?;
-        self.read.validate_history(
-            &self.description,
-            stream,
-            &self.reference_coverage,
-            self.read_complete,
-            &self.rows,
-            |row| (&row.reference, (&row.fragment).into()),
-        )
+        self.read
+            .validate_history(
+                &self.description,
+                stream,
+                &self.reference_coverage,
+                self.read_complete,
+                &self.rows,
+                |row| (&row.reference, (&row.fragment).into()),
+            )
+            .map(|selection| selection.selected_rows)
     }
 }
 

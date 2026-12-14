@@ -112,7 +112,7 @@ impl OwnedCaptures {
     async fn capture_prepared(
         &mut self,
         request: CollectionRequest,
-        source: Box<dyn TelemetrySource>,
+        source: Box<TelemetrySource>,
         cancellation: &CollectionCancellation,
     ) -> Result<Captured> {
         Box::pin(async {
@@ -184,7 +184,7 @@ impl SourceFactory<BuiltinCaptureFiles> for InstalledSource<'_> {
         crate::capture_fixture_roster()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         let source = self.provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))?;
         assert_eq!(source.query_count(), 0, "native work starts only after the collector owns the source");
         Ok(match &self.diagnostic {

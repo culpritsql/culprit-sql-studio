@@ -5,12 +5,14 @@ use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::bind_execution_grant;
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::{NativeDataset, SnapshotInput, *},
 };
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::request_work::memory::capture::{GrantLookup, GrantRead};
+
+const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention);
 
 fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
@@ -30,15 +32,9 @@ pub fn grant_request(request: &CollectionRequest) -> Result<Option<GrantLookup>>
             }
             _ => Err(invalid()),
         },
-        CollectionSelection::SourceRead { focus, execution } => {
-            let SourceReadExecutionScope::Local(scope) = execution.as_ref() else {
-                return Err(invalid());
-            };
-            if !execution.matches_target(&focus.target) {
-                return Err(invalid());
-            }
-            let parent = focus.output_request().ok_or_else(invalid)?;
-            GrantLookup::for_request(parent, Some(scope)).map(Some)
+        CollectionSelection::SourceRead { .. } => {
+            let (focus, scope) = request.selection.local_read(QUESTION)?;
+            GrantLookup::for_request(focus.output_request().ok_or_else(invalid)?, Some(scope)).map(Some)
         }
         _ => Err(invalid()),
     }
@@ -72,16 +68,10 @@ fn bind_grant_read(read: GrantRead, request: &CollectionRequest) -> Result<Froze
                 observation,
             }
         }
-        CollectionSelection::SourceRead { focus, execution } => {
-            if !execution.matches_context(&context) {
-                return Err(CollectionStop::SourceChanged.error());
-            }
+        CollectionSelection::SourceRead { .. } => {
+            let focus = request.selection.captured_read(&context)?;
             participants.ok_or_else(invalid)?.bind(focus.output_request().ok_or_else(invalid)?, &context, &grants)?;
-            focus.snapshot_description(
-                SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
-                context,
-                coverage,
-            )?
+            focus.snapshot_description(QUESTION, context, coverage)?
         }
         _ => return Err(invalid()),
     };
@@ -102,6 +92,6 @@ fn bind_grant_read(read: GrantRead, request: &CollectionRequest) -> Result<Froze
 pub fn bind_grant_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = GrantRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<GrantRead, SourceReadMetrics>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_grant_read), request)
+) -> Result<FrozenSource> {
+    FrozenSource::bind(reader, bind_grant_read, request)
 }

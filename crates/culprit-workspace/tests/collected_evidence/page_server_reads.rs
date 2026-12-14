@@ -44,17 +44,16 @@ async fn original_runtime_fragments_reuse_the_pure_explanation_with_no_definitio
                 }
             })
             .collect::<Vec<_>>();
-        let expected = culprit_core::analysis::page_server_reads::explain_archive(
-            culprit_core::analysis::page_server_reads::PageServerReadEvidence {
-                source: &case.source,
-                read,
-                reference_coverage: capture.reference_coverage(),
-                rows: &rows,
-                selected_rows: capture.metrics().selected_rows,
-                read_complete: true,
-                definitions: None,
-            },
-        )
+        let expected = culprit_core::analysis::page_server_reads::PageServerReadEvidence {
+            source: &case.source,
+            read,
+            reference_coverage: capture.reference_coverage(),
+            rows: &rows,
+            selected_rows: capture.metrics().selected_rows,
+            read_complete: true,
+            definitions: None,
+        }
+        .explain()
         .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         if case.name == "native_fragment" {
@@ -233,6 +232,18 @@ async fn missing_rows_or_publication_keep_the_original_selection_as_an_explicit_
         assert!(analysis.report.limitations.contains(&culprit_model::t!("view.page_server_reads.limit.read")));
         assert_eq!(fixture.recovery_object_reads(), before);
     }
+}
+
+#[tokio::test]
+async fn a_valid_postgres_runtime_cannot_authorize_sql_server_page_reads_without_definitions() {
+    let (source, records) = crate::capture_fixtures::queries::query_runtime_fragment_evidence(true);
+    assert_eq!(source.target.engine(), culprit_portable_roster::engine_ids::POSTGRES);
+    let fixture = Fixture::new(source, records).await;
+    let before = fixture.recovery_object_reads();
+    let runtime = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
+    assert_eq!(collected_resources::query_runtime_fragments(&runtime).unwrap().entries.len(), 2);
+    assert!(collected_resources::page_server_reads(&runtime, None).is_err());
+    assert_eq!(fixture.recovery_object_reads(), before);
 }
 
 #[tokio::test]

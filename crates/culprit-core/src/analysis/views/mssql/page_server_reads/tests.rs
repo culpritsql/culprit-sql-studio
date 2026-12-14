@@ -1,4 +1,4 @@
-use super::{PageServerReadEvidence, RuntimeEvidence, Workload, explain_archive, explain_workload};
+use super::{PageServerReadEvidence, RuntimeEvidence, Workload, explain_workload};
 use crate::{SnapshotDraft as Snapshot, page_server_read_report::PageServerReadEntryIdentity, telemetry::*};
 use culprit_model::coverage::SourceState;
 use culprit_model::t;
@@ -179,9 +179,43 @@ impl Evidence {
 }
 
 #[test]
+fn an_empty_history_without_a_native_declaration_still_needs_the_sql_server_owner() {
+    let evidence = Evidence::new(0);
+    for engine in [culprit_portable_roster::engine_ids::MSSQL, culprit_portable_roster::engine_ids::POSTGRES] {
+        let mut source = evidence.source.clone();
+        let CollectionTarget::Database(target) = &mut source.target else { panic!() };
+        target.engine = engine;
+        let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
+        history.native_properties.clear();
+        let read = CapturedReadRef::new(
+            &source,
+            evidence.read.capture.clone(),
+            evidence.read.manifest_sha256.clone(),
+            evidence.read.streams.clone(),
+        )
+        .unwrap();
+        let result = PageServerReadEvidence {
+            source: &source,
+            read: &read,
+            reference_coverage: &evidence.reference_coverage,
+            rows: &[],
+            selected_rows: 0,
+            read_complete: true,
+            definitions: None,
+        }
+        .explain();
+        if source.target.engine() == culprit_portable_roster::engine_ids::MSSQL {
+            assert_eq!(result.unwrap().source_state, Some(SourceState::Empty));
+        } else {
+            assert!(result.is_err());
+        }
+    }
+}
+
+#[test]
 fn native_float_and_bigint_statistics_are_context_not_current_cost_or_delay() {
     let evidence = Evidence::new(2);
-    let report = explain_archive(PageServerReadEvidence {
+    let report = PageServerReadEvidence {
         source: &evidence.source,
         read: &evidence.read,
         reference_coverage: &evidence.reference_coverage,
@@ -189,7 +223,8 @@ fn native_float_and_bigint_statistics_are_context_not_current_cost_or_delay() {
         selected_rows: 2,
         read_complete: true,
         definitions: None,
-    })
+    }
+    .explain()
     .unwrap();
     assert_eq!(report.entries.len(), 2, "tied clocks do not select one representative fragment");
     assert_eq!(report.entries[0].executions, "9007199254740993");
@@ -289,7 +324,7 @@ fn canonical_receipts_reject_changed_counts_scope_dimensions_ordinal_and_noncano
             }
         }
         assert!(
-            explain_archive(PageServerReadEvidence {
+            PageServerReadEvidence {
                 source: &evidence.source,
                 read: &evidence.read,
                 reference_coverage: &evidence.reference_coverage,
@@ -297,7 +332,8 @@ fn canonical_receipts_reject_changed_counts_scope_dimensions_ordinal_and_noncano
                 selected_rows: 1,
                 read_complete: true,
                 definitions: None
-            })
+            }
+            .explain()
             .is_err(),
             "change {change}"
         );
@@ -305,7 +341,7 @@ fn canonical_receipts_reject_changed_counts_scope_dimensions_ordinal_and_noncano
     let mut evidence = Evidence::new(2);
     diagnostic_mut(&mut evidence.references[1]).capture.observation_id = "c".repeat(32);
     assert!(
-        explain_archive(PageServerReadEvidence {
+        PageServerReadEvidence {
             source: &evidence.source,
             read: &evidence.read,
             reference_coverage: &evidence.reference_coverage,
@@ -313,7 +349,8 @@ fn canonical_receipts_reject_changed_counts_scope_dimensions_ordinal_and_noncano
             selected_rows: 2,
             read_complete: true,
             definitions: None
-        })
+        }
+        .explain()
         .is_err()
     );
 }
@@ -324,7 +361,7 @@ fn the_same_valid_original_position_cannot_supply_two_runtime_fragments() {
     let mut rows = evidence.rows();
     rows[1] = RuntimeEvidence { reference: rows[0].reference.clone(), runtime: rows[0].runtime };
     assert!(
-        explain_archive(PageServerReadEvidence {
+        PageServerReadEvidence {
             source: &evidence.source,
             read: &evidence.read,
             reference_coverage: &evidence.reference_coverage,
@@ -332,7 +369,8 @@ fn the_same_valid_original_position_cannot_supply_two_runtime_fragments() {
             selected_rows: 2,
             read_complete: true,
             definitions: None,
-        })
+        }
+        .explain()
         .is_err()
     );
 }
@@ -341,7 +379,7 @@ fn the_same_valid_original_position_cannot_supply_two_runtime_fragments() {
 fn selection_gaps_and_empty_native_selection_never_become_healthy_zero() {
     let evidence = Evidence::new(1);
     assert!(
-        explain_archive(PageServerReadEvidence {
+        PageServerReadEvidence {
             source: &evidence.source,
             read: &evidence.read,
             reference_coverage: &evidence.reference_coverage,
@@ -349,10 +387,11 @@ fn selection_gaps_and_empty_native_selection_never_become_healthy_zero() {
             selected_rows: 1,
             read_complete: true,
             definitions: None
-        })
+        }
+        .explain()
         .is_err()
     );
-    let missing = explain_archive(PageServerReadEvidence {
+    let missing = PageServerReadEvidence {
         source: &evidence.source,
         read: &evidence.read,
         reference_coverage: &evidence.reference_coverage,
@@ -360,13 +399,14 @@ fn selection_gaps_and_empty_native_selection_never_become_healthy_zero() {
         selected_rows: 1,
         read_complete: false,
         definitions: None,
-    })
+    }
+    .explain()
     .unwrap();
     assert_eq!(missing.source_state, Some(SourceState::Partial));
     assert!(missing.entries.is_empty());
     assert!(missing.limitations.contains(&t!("view.page_server_reads.limit.read")));
     let empty_evidence = Evidence::new(0);
-    let empty = explain_archive(PageServerReadEvidence {
+    let empty = PageServerReadEvidence {
         source: &empty_evidence.source,
         read: &empty_evidence.read,
         reference_coverage: &empty_evidence.reference_coverage,
@@ -374,7 +414,8 @@ fn selection_gaps_and_empty_native_selection_never_become_healthy_zero() {
         selected_rows: 0,
         read_complete: true,
         definitions: None,
-    })
+    }
+    .explain()
     .unwrap();
     assert_eq!(empty.source_state, Some(SourceState::Empty));
     assert!(empty.entries.is_empty());
@@ -392,7 +433,7 @@ fn selection_gaps_and_empty_native_selection_never_become_healthy_zero() {
         empty_evidence.read.streams.clone(),
     )
     .unwrap();
-    let unavailable = explain_archive(PageServerReadEvidence {
+    let unavailable = PageServerReadEvidence {
         source: &unavailable_source,
         read: &unavailable_read,
         reference_coverage: &empty_evidence.reference_coverage,
@@ -400,7 +441,8 @@ fn selection_gaps_and_empty_native_selection_never_become_healthy_zero() {
         selected_rows: 0,
         read_complete: true,
         definitions: None,
-    })
+    }
+    .explain()
     .unwrap();
     assert_eq!(unavailable.availability, Some(PageServerReadAvailability::Unavailable));
     assert!(unavailable.limitations.contains(&t!("view.page_server_reads.unavailable")));
@@ -480,7 +522,7 @@ fn plan_summaries_keep_exact_counts_and_never_average_distinct_plans_or_outcomes
 #[test]
 fn bounded_presentation_still_validates_every_original_row_and_retains_full_counts() {
     let mut evidence = Evidence::new(MAX_FRAGMENT_ENTRIES + 1);
-    let report = explain_archive(PageServerReadEvidence {
+    let report = PageServerReadEvidence {
         source: &evidence.source,
         read: &evidence.read,
         reference_coverage: &evidence.reference_coverage,
@@ -488,14 +530,15 @@ fn bounded_presentation_still_validates_every_original_row_and_retains_full_coun
         selected_rows: evidence.records.len() as u32,
         read_complete: true,
         definitions: None,
-    })
+    }
+    .explain()
     .unwrap();
     assert_eq!(report.entries.len(), MAX_FRAGMENT_ENTRIES);
     assert_eq!(report.observed_rows, MAX_FRAGMENT_ENTRIES as u32 + 1);
     assert!(report.presentation_limited && report.read_complete);
     evidence.records.last_mut().unwrap().page_server_reads.as_mut().unwrap().last_pages = Some("0".into());
     assert!(
-        explain_archive(PageServerReadEvidence {
+        PageServerReadEvidence {
             source: &evidence.source,
             read: &evidence.read,
             reference_coverage: &evidence.reference_coverage,
@@ -503,7 +546,8 @@ fn bounded_presentation_still_validates_every_original_row_and_retains_full_coun
             selected_rows: evidence.records.len() as u32,
             read_complete: true,
             definitions: None
-        })
+        }
+        .explain()
         .is_err(),
         "a hidden detail row is still authenticated"
     );

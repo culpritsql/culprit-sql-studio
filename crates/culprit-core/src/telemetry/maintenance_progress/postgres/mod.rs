@@ -4,8 +4,6 @@ use culprit_model::error::Result;
 mod wait;
 pub(crate) use wait::maintenance_matches_waiter;
 
-pub(super) const ENGINE: culprit_model::EngineId = culprit_portable_roster::engine_ids::POSTGRES;
-
 use culprit_postgres_knowledge::maintenance_progress::PostgresMaintenanceProgressObservation;
 
 pub fn bind_postgres_maintenance(

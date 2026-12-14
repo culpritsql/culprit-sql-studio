@@ -107,3 +107,20 @@ pub struct DiagnosticAncestryReference<'a> {
     pub role: DiagnosticAncestryRole,
     pub target: DiagnosticAncestryTarget<'a>,
 }
+
+impl<'a> DiagnosticAncestryReference<'a> {
+    /// Capture-only proofs have a storage lifetime even when no original row exists.
+    pub fn observation_id(self) -> &'a str {
+        match self.target {
+            DiagnosticAncestryTarget::Record(row) => &row.capture.observation_id,
+            DiagnosticAncestryTarget::Capture(proof) => &proof.capture.observation_id,
+        }
+    }
+
+    pub fn record(self) -> Option<&'a DiagnosticEvidenceRef> {
+        match self.target {
+            DiagnosticAncestryTarget::Record(row) => Some(row),
+            DiagnosticAncestryTarget::Capture(_) => None,
+        }
+    }
+}

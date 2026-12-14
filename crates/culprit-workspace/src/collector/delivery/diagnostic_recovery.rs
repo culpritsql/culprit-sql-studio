@@ -365,7 +365,7 @@ async fn authenticate_report_participants(
         .iter()
         .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
         .collect::<Vec<_>>();
-    if let Some(required) = report.verify_focused_rows(episode, &manifest.source, &originals)? {
+    if let Some(required) = episode.verify_focused_rows(&manifest.source, &originals)? {
         let parent =
             load_diagnostic_input(store, &range_id_for(&manifest.contract, &required.activity().capture)?).await?;
         verify_reference(parent.range().manifest(), required.activity())?;
@@ -397,8 +397,7 @@ async fn authenticate_owned_report<'a>(
     }
     let intent = native_intent(manifest)?
         .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.owned_report.intent_present"))?;
-    if !intent.matches_episode(episode) || !report.matches_observation(episode, recovered.source(), recovered.record())
-    {
+    if !intent.matches_episode(episode) || !episode.report_matches_observation(recovered.source(), recovered.record()) {
         return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.owned_report.intent_and_observation_match"));
     }
     authenticate_investigation_intent(store, &manifest.contract, intent, authenticated).await?;

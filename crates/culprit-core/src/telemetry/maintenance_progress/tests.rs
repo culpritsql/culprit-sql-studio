@@ -109,6 +109,7 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
     let variants = [
         (
             MaintenanceCommand::Vacuum,
+            culprit_postgres_knowledge::maintenance_progress::VACUUM_PROGRESS_SOURCE,
             None,
             PostgresMaintenanceWork::Vacuum {
                 progress: Box::new(PostgresVacuumProgress {
@@ -123,6 +124,7 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
         ),
         (
             MaintenanceCommand::Analyze,
+            culprit_postgres_knowledge::maintenance_progress::ANALYZE_PROGRESS_SOURCE,
             None,
             PostgresMaintenanceWork::Analyze {
                 progress: Box::new(PostgresAnalyzeProgress {
@@ -135,6 +137,7 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
         ),
         (
             MaintenanceCommand::Cluster,
+            culprit_postgres_knowledge::maintenance_progress::CLUSTER_PROGRESS_SOURCE,
             Some("0".into()),
             PostgresMaintenanceWork::Cluster {
                 progress: Box::new(PostgresClusterProgress {
@@ -145,8 +148,11 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
         ),
     ];
     let mut keys = Vec::new();
-    for (command, index_oid, work) in variants {
+    for (command, source, index_oid, work) in variants {
         let mut input = snapshot();
+        input.source = source.into();
+        input.coverage.source = source.into();
+        input.observations[0].source = source.into();
         edit_pg_point(&mut input, |point| {
             point.command = command;
             point.index_oid = index_oid;
@@ -383,6 +389,11 @@ fn ysql_backfill_estimates_are_distinct_from_postgresql_phase_heap_work() {
     snapshot.context.database_writable = None;
     snapshot.result.database_writable = None;
     assert!(snapshot.is_valid(), "estimates may be lower than completed work; no fraction is inferred");
+    snapshot.observations.clear();
+    assert!(snapshot.is_valid_read(false));
+    snapshot.source = culprit_postgres_knowledge::maintenance_progress::VACUUM_PROGRESS_SOURCE.into();
+    snapshot.coverage.source.clone_from(&snapshot.source);
+    assert!(!snapshot.is_valid_read(false), "a missing YSQL point cannot claim PostgreSQL's vacuum view");
 }
 
 fn source(snapshot: &MaintenanceProgressSnapshot) -> CollectionDescription {
@@ -401,6 +412,63 @@ fn source(snapshot: &MaintenanceProgressSnapshot) -> CollectionDescription {
             },
             Box::new(snapshot.result.clone()),
         ),
+    }
+}
+
+#[test]
+fn the_maintenance_capture_accepts_only_its_declared_route_or_the_covered_view() {
+    let point = snapshot();
+    let mut capture = source(&point);
+    assert!(capture.partition_is_consistent());
+    capture.source.clone_from(&point.coverage.source);
+    assert!(capture.partition_is_consistent());
+    for name in ["private-progress-origin", "pg_stat_progress_copy", "yugabyte-maintenance-progress"] {
+        capture.source = name.into();
+        assert!(!capture.partition_is_consistent(), "{name}");
+    }
+    let mut absent = point;
+    absent.observations.clear();
+    absent.source = culprit_postgres_knowledge::request_work::acquisition::MAINTENANCE_SOURCE.into();
+    absent.coverage = StateSourceCoverage::observed(absent.source.clone(), 0, false);
+    absent.result.membership = FocusedRequestMembership::NotObserved;
+    assert!(source(&absent).partition_is_consistent());
+    assert!(absent.is_valid());
+}
+
+#[test]
+fn a_consistently_relabelled_index_point_cannot_borrow_the_vacuum_coverage() {
+    let mut read = snapshot();
+    let point = &read.observations[0];
+    assert!(read.is_valid());
+    assert!(point.maintenance_progress_fits(&source(&read)));
+
+    let vacuum = culprit_postgres_knowledge::maintenance_progress::VACUUM_PROGRESS_SOURCE;
+    read.source = vacuum.into();
+    read.coverage.source = vacuum.into();
+    read.observations[0].source = vacuum.into();
+    assert!(pg_point(&read).is_valid(), "the native point itself is unchanged");
+    let substituted = source(&read);
+    assert!(!read.is_valid(), "a CREATE INDEX result cannot be observed by pg_stat_progress_vacuum");
+    assert!(!read.observations[0].maintenance_progress_fits(&substituted));
+    assert!(crate::analysis::maintenance_progress::explain(&read, true).is_err());
+}
+
+#[test]
+fn a_missing_maintenance_row_still_requires_a_declared_native_source() {
+    for complete in [true, false] {
+        let mut read = snapshot();
+        read.observations.clear();
+        if complete {
+            read.coverage = StateSourceCoverage::observed(read.source.clone(), 0, false);
+            read.result.membership = FocusedRequestMembership::NotObserved;
+        }
+        assert!(read.is_valid_read(complete));
+        assert!(source(&read).partition_is_consistent());
+        read.source = "pg_stat_progress_copy".into();
+        read.coverage.source.clone_from(&read.source);
+        assert!(!read.is_valid_read(complete), "COPY is a request-work source, even with no supplied body");
+        assert!(!source(&read).partition_is_consistent());
+        assert!(crate::analysis::maintenance_progress::explain(&read, complete).is_err());
     }
 }
 

@@ -1,17 +1,12 @@
 use super::focus_fixture::{self as test_support, Reader as NativeReader};
 use culprit_core::{
-    read_adapter::{BoundFrozenReader, FrozenSource, bind_yugabyte_progress},
+    read_adapter::{FrozenSource, bind_yugabyte_progress},
     telemetry::*,
 };
 use culprit_model::error_detail::CollectionStop;
-use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_protocol::request_work::FocusedRequestRead;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
-use culprit_yugabyte_knowledge::maintenance_progress::YsqlMaintenanceProgressObservation;
 use culprit_yugabyte_provider::{ProgressReader, progress_budget as bounded_budget};
-fn frozen(
-    io: NativeReader,
-) -> FrozenSource<BoundFrozenReader<FocusedRequestRead<YsqlMaintenanceProgressObservation>, ClientReadMetrics>> {
+fn frozen(io: NativeReader) -> FrozenSource {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_request_snapshot(
@@ -27,7 +22,7 @@ fn frozen(
         test_support::original_focus().request_origin().into_owned(),
         request.budget.clone(),
     );
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_yugabyte_progress), &request).unwrap()
+    FrozenSource::bind(Box::new(reader), bind_yugabyte_progress, &request).unwrap()
 }
 #[tokio::test]
 async fn native_owner_is_held_through_frozen_paging_and_closed_without_a_second_reader() {

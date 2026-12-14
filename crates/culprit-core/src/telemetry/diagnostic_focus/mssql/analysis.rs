@@ -57,7 +57,7 @@ fn tasks(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) ->
         input.analyzed_at,
         input.intent,
     )?;
-    Ok(DiagnosticFocusUpdate { revisions: update.revisions, checkpoint: update.checkpoint })
+    Ok(update.into_commit())
 }
 
 fn page(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {

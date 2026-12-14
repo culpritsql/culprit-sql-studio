@@ -44,52 +44,43 @@ pub(super) fn bind_maintenance_read<Row>(
     snapshot.is_valid().then_some(snapshot).ok_or_else(|| CollectionStop::InvalidPage.error())
 }
 
-impl FrozenObservation {
-    pub(crate) fn current_work(snapshot: CurrentRequestWorkSnapshot) -> Self {
-        Self::request_read(
-            snapshot.source,
-            Some(snapshot.profile),
-            snapshot.context,
-            snapshot.coverage,
-            snapshot.result,
-            snapshot.observations,
-        )
-    }
+pub(crate) fn current_work_frame(snapshot: CurrentRequestWorkSnapshot) -> FrozenObservation {
+    request_read(
+        snapshot.source,
+        Some(snapshot.profile),
+        snapshot.context,
+        snapshot.coverage,
+        snapshot.result,
+        snapshot.observations,
+    )
+}
 
-    /// The maintenance route can collect a different native source for each command.
-    pub(super) fn maintenance(source: &'static str, snapshot: MaintenanceProgressSnapshot) -> Self {
-        Self::request_read(
-            source.into(),
-            None,
-            snapshot.context,
-            snapshot.coverage,
-            snapshot.result,
-            snapshot.observations,
-        )
-    }
+/// The maintenance route can collect a different native source for each command.
+pub(super) fn maintenance_frame(source: &'static str, snapshot: MaintenanceProgressSnapshot) -> FrozenObservation {
+    request_read(source.into(), None, snapshot.context, snapshot.coverage, snapshot.result, snapshot.observations)
+}
 
-    fn request_read(
-        source: String,
-        profile: Option<CurrentRequestWorkProfile>,
-        context: NativeReadContext,
-        coverage: StateSourceCoverage,
-        result: FocusedRequestResult,
-        observations: Vec<Observation>,
-    ) -> Self {
-        let header = FocusedSnapshotHeader { profile, result: Box::new(result) };
-        let description = CollectionDescription {
-            target: context.target,
-            partition: context.partition,
-            source,
-            continuity: SourceContinuity::Unverified,
-            observation: SourceObservation::from_request_read(
-                header,
-                context.observed_from,
-                context.observed_until,
-                coverage,
-            ),
-        };
-        let records = observations.into_iter().map(TelemetryRecord::Operational).collect();
-        Self { description, records }
-    }
+fn request_read(
+    source: String,
+    profile: Option<CurrentRequestWorkProfile>,
+    context: NativeReadContext,
+    coverage: StateSourceCoverage,
+    result: FocusedRequestResult,
+    observations: Vec<Observation>,
+) -> FrozenObservation {
+    let header = FocusedSnapshotHeader { profile, result: Box::new(result) };
+    let description = CollectionDescription {
+        target: context.target,
+        partition: context.partition,
+        source,
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::from_request_read(
+            header,
+            context.observed_from,
+            context.observed_until,
+            coverage,
+        ),
+    };
+    let records = observations.into_iter().map(TelemetryRecord::Operational).collect();
+    FrozenObservation { description, records }
 }

@@ -97,24 +97,25 @@ fn explain_page_server_reads(capture: CompletedQueryHistory) -> Result<LocalPage
             let CapturedRecordReference::Diagnostic { reference } = binding.analysis_reference(row)? else {
                 return Err(invalid());
             };
-            Ok(QueryStoreDefinitionRecord { reference: *reference, definition })
+            Ok(ReferencedQueryDefinition { reference: *reference, definition })
         })
         .collect::<Result<Vec<_>>>()?;
-    let report = culprit_core::analysis::page_server_reads::explain_archive(PageServerReadEvidence {
+    let report = PageServerReadEvidence {
         source: &source,
         read: &read,
         reference_coverage: &reference_coverage,
         rows: &rows,
         selected_rows,
         read_complete: true,
-        definitions: Some(QueryStoreDefinitionEvidence {
+        definitions: Some(QueryDefinitionEvidence {
             source: &source,
             read: &definition_read,
             rows: &definitions,
             selected_rows: selected_definitions,
             read_complete: true,
         }),
-    })?;
+    }
+    .explain()?;
     Ok(LocalPageServerReads {
         report: Box::new(report),
         history_from,
@@ -167,7 +168,7 @@ fn explain_managed_instance_resources(
     let collected_until = captured.collected_until().to_owned();
     let bytes_read = captured.bytes_read();
     let read = Box::new(captured.into_managed_instance_read()?);
-    let report = Box::new(culprit_core::analysis::managed_instance_resources::explain_captured(&read)?);
+    let report = Box::new(read.verified_rows()?.explain());
     Ok(crate::LocalManagedInstanceResources { connection, read, report, collected_from, collected_until, bytes_read })
 }
 

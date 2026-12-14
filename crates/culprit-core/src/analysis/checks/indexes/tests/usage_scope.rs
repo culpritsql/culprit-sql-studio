@@ -1,7 +1,7 @@
 use super::{Snapshot, unused_index, watched_long_enough};
 use crate::analysis::checks::indexes::is_unused;
 use culprit_model::check_evidence::{CheckEvidence, CheckStatus};
-use {crate::operations::IndexUsageScope, culprit_model::reports::advice::CleanupKind};
+use {culprit_model::catalog::IndexUsageScope, culprit_model::reports::advice::CleanupKind};
 
 fn snapshot() -> Snapshot {
     let mut snapshot: Snapshot =

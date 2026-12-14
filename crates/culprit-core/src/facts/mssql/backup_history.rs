@@ -6,7 +6,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::MssqlFact;
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -27,7 +27,7 @@ pub fn bind_backup_history(frame: BackupHistoryFrame) -> Result<FrozenObservatio
 pub fn bind_backup_history_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = BackupHistoryFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<BackupHistoryFrame, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection
@@ -37,5 +37,5 @@ pub fn bind_backup_history_capture(
     {
         return Err(culprit_mssql::row::invalid_data());
     }
-    FrozenSource::new(BoundFrozenReader::new(reader, |frame, _| bind_backup_history(frame)), request)
+    FrozenSource::bind(reader, |frame, _| bind_backup_history(frame), request)
 }

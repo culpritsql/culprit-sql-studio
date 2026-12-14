@@ -4,7 +4,10 @@ use super::{OperationalSpace, StoragePopulation};
 use crate::facts::snapshot::SnapshotSample;
 use crate::{pressure_checks::allocation::CAPACITY_SOURCES, resources::files::MssqlDatabaseFile};
 use culprit_model::{ObservationBounds, SourceState, StateSourceCoverage};
-use culprit_model::{Result, resources::StoragePointRef};
+use culprit_model::{
+    Result,
+    resources::{SpaceUsage, StoragePointRef},
+};
 use culprit_protocol::CollectionStop;
 use culprit_protocol::{CollectionTarget, NativeReadContext, ObservationReadContext};
 use serde::{Deserialize, Serialize};
@@ -92,13 +95,12 @@ impl<Row: StorageEvidence> StorageRead<Row> {
     }
 
     /// Native file rows count towards the census and never become a second allocation.
-    pub fn projected_spaces(&self) -> impl Iterator<Item = (super::ProjectedSpace, &str)> {
+    pub fn projected_spaces(&self) -> impl Iterator<Item = SpaceUsage> {
         let database = self.target.database();
         self.observations.iter().filter_map(move |row| {
             let point = row.storage_row()?;
             let StorageRow::OperationalSpace(native) = point.row else { return None };
-            let projected = native.project(point.key.to_owned(), &database?.database)?;
-            Some((projected, point.source))
+            native.project(point.source, point.key, &database?.database)
         })
     }
 
@@ -161,7 +163,8 @@ pub fn is_valid<'a>(
     observations: impl ExactSizeIterator<Item = Option<StorageObservationRow<'a>>>,
     read_complete: bool,
 ) -> bool {
-    if !target.is_valid()
+    if target.engine() != crate::ID
+        || !target.is_valid()
         || !context.is_valid()
         || sources.is_empty()
         || sources.len() > CAPACITY_SOURCES.len()

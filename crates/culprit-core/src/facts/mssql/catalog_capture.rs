@@ -36,7 +36,7 @@ where
     }
     SnapshotSource::new(reader, CatalogBinding, request)
 }
-impl<R> PageBinding<R> for CatalogBinding
+impl<R> PageBinding<BuiltinCaptureFiles, R> for CatalogBinding
 where
     R: NativePagedCapture<Header = CatalogHeader, Row = CatalogRow, Settings = Infallible, Work = SourceReadMetrics>,
 {

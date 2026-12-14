@@ -14,12 +14,6 @@ impl DiagnosticReferences for DiagnosticSignal {
     }
 }
 
-impl DiagnosticReferences for DiagnosticReport {
-    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        Self::references(self)
-    }
-}
-
 impl DiagnosticReferences for SourceReadFocus {
     fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         Self::references(self)
@@ -49,6 +43,14 @@ impl RevisionEpisode for DiagnosticEpisode {
 
     fn is_valid(&self) -> bool {
         Self::is_valid(self)
+    }
+
+    fn from_history(history: HistoryOf<Self>) -> culprit_model::Result<Self> {
+        let episode = Self(history);
+        if !episode.is_valid() {
+            return Err(culprit_model::locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()));
+        }
+        Ok(episode)
     }
 
     fn history(&self) -> &HistoryOf<Self> {

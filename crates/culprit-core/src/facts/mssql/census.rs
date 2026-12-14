@@ -1,7 +1,7 @@
 //! Bind the settled SQL Server census at the native host.
 
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -11,7 +11,12 @@ use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::activity::ActivityFrame;
 
 pub fn bind_census(frame: ActivityFrame<MssqlActivityPoint>) -> Result<FrozenObservation> {
-    FrozenObservation::activity(frame, culprit_mssql::ID, crate::source_id::SESSIONS, super::bind_activity_point)
+    crate::read_adapter::activity_frame(
+        frame,
+        culprit_mssql::ID,
+        crate::source_id::SESSIONS,
+        super::bind_activity_point,
+    )
 }
 
 pub fn require_census_selection(request: &CollectionRequest) -> Result<()> {
@@ -27,9 +32,9 @@ pub fn bind_census_capture(
         dyn culprit_read::NativeFrozenCapture<Frame = ActivityFrame<MssqlActivityPoint>, Work = SourceReadMetrics>,
     >,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<ActivityFrame<MssqlActivityPoint>, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     require_census_selection(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, |frame, _| bind_census(frame)), request)
+    FrozenSource::bind(reader, |frame, _| bind_census(frame), request)
 }
 
 pub fn activity_read_approval(

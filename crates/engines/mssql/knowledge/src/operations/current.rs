@@ -63,6 +63,7 @@ impl OperationalBatch {
                 }
             }
             OperationalPopulation::Storage(rows) => {
+                rows.require_source(self.source)?;
                 let spaces = match rows.as_ref() {
                     OperationalRows::Files { spaces, files } => {
                         for file in files {

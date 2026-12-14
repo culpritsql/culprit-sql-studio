@@ -106,6 +106,19 @@ impl<Request: PageWaitRequest> PageWaitObservation<Request> {
                     && waiter.original.native_wait_type() == self.request.native_wait_type())
     }
 
+    pub fn fits_snapshot<D: From<crate::dataset::MssqlDataset> + PartialEq>(
+        &self,
+        source: &impl culprit_protocol::source_observation::CollectionSource,
+        snapshot: &StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
+    ) -> bool {
+        let (target, partition) = source.target_partition();
+        snapshot.dataset
+            == culprit_protocol::DatasetFields::Native(crate::dataset::MssqlDataset::PageWaitTargets.into())
+            && source.partition_is_consistent()
+            && ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
+                .is_some_and(|bounds| self.fits_capture(target, partition, &bounds))
+    }
+
     /// A shared target belongs to its own capture and cannot change the affected request's database.
     pub fn fits_capture(
         &self,

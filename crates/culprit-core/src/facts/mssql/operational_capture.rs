@@ -3,7 +3,7 @@
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::time::SourceContinuity;
@@ -44,12 +44,12 @@ pub(super) fn scoped_snapshot(
 pub fn bind_operational_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = OperationalFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<OperationalFrame, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     request.validate()?;
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Operational) {
         return Err(culprit_mssql::row::invalid_data());
     }
-    FrozenSource::with_envelope(BoundFrozenReader::new(reader, bind_frame), request, super::STATE_RECORD_ENVELOPE)
+    FrozenSource::bind_with_envelope(reader, bind_frame, request, super::STATE_RECORD_ENVELOPE)
 }
 fn bind_frame(frame: OperationalFrame, _: &CollectionRequest) -> Result<FrozenObservation> {
     let source = frame.capture_source();

@@ -1,8 +1,8 @@
 //! Every provider uses this lifecycle; native fixtures separately prove protocol completion and source semantics.
 use super::{
-    CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, NativeSettingsContext, PageBinding,
-    PagedSnapshotDescription, ReadWorkMetrics, Result, SnapshotDataset, SnapshotRecheck, SnapshotRecord,
-    SnapshotSource, SourceCompletion, SourceObservation, TelemetryRecord, TelemetrySource, invalid_source,
+    BuiltinCaptureFiles, CaptureSource, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
+    NativeSettingsContext, PagedSnapshotDescription, ReadWorkMetrics, Result, SnapshotDataset, SnapshotRecheck,
+    SnapshotRecord, SnapshotSource, SourceCompletion, SourceObservation, TelemetryRecord, invalid_source,
 };
 use culprit_model::ErrorCode;
 use culprit_model::{MeasurementScope, coverage::SourceState, identity::DatabaseIdentity};
@@ -14,10 +14,13 @@ use culprit_model::{
 };
 use culprit_protocol::SnapshotScope;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream};
-use culprit_read::{NativePagedCapture, ReadBatch, SnapshotBuffer};
+use culprit_read::{NativePagedCapture, PageBinding, ReadBatch, SnapshotBuffer};
 use std::{
     collections::{BTreeMap, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 const FROM: &str = "2026-11-01T00:00:00Z";
@@ -40,6 +43,8 @@ struct Reader {
     batches: VecDeque<Result<ReadBatch<Row>>>,
     scopes: Vec<SnapshotScope>,
     changed: bool,
+    expired: AtomicBool,
+    expire_during_recheck: bool,
     block_begin: bool,
     shutdown: SourceShutdown,
 }
@@ -50,6 +55,8 @@ impl Reader {
             batches: batches.into_iter().collect(),
             scopes: vec![SnapshotScope::complete("fixture")],
             changed: false,
+            expired: AtomicBool::new(false),
+            expire_during_recheck: false,
             block_begin: false,
             shutdown: SourceShutdown::Quiescent,
         }
@@ -60,7 +67,7 @@ impl Reader {
 }
 struct CounterBinding;
 
-impl PageBinding<Reader> for CounterBinding {
+impl PageBinding<BuiltinCaptureFiles, Reader> for CounterBinding {
     fn description(&self, header: &CollectionDescription) -> Result<CollectionDescription> {
         Ok(header.clone())
     }
@@ -133,6 +140,9 @@ impl NativePagedCapture for Reader {
     }
     async fn recheck(&mut self) -> Result<SnapshotRecheck> {
         self.called("recheck");
+        if self.expire_during_recheck {
+            self.expired.store(true, Ordering::Release);
+        }
         Ok(SnapshotRecheck {
             settings_context: None,
             execution: None,
@@ -140,6 +150,12 @@ impl NativePagedCapture for Reader {
             observed_until: UNTIL.into(),
             scopes: std::mem::take(&mut self.scopes),
         })
+    }
+    fn check_lifetime(&self) -> Result<()> {
+        if self.expired.load(Ordering::Acquire) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        Ok(())
     }
     fn query_count(&self) -> u32 {
         0
@@ -211,6 +227,41 @@ async fn an_empty_complete_source_is_distinct_from_not_applicable() {
         assert_eq!(completion.sources[0].state, expected);
         assert_eq!(completion.records, 0);
     }
+}
+
+#[tokio::test]
+async fn losing_the_session_before_the_first_page_never_starts_native_work() {
+    let mut source = source(Reader::new([batch(&[], true)]));
+    source.describe().await.unwrap();
+    source.reader().expired.store(true, Ordering::Release);
+    let error = source.read_page(STREAM, None).await.err().expect("expired session");
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_eq!(*source.reader().calls.lock().unwrap(), ["describe"]);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn an_expired_drained_session_cannot_request_a_final_native_witness() {
+    let mut source = source(Reader::new([batch(&[], true)]));
+    read_empty(&mut source).await;
+    source.reader().expired.store(true, Ordering::Release);
+    let error = source.finish().await.err().expect("expired session");
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert!(!source.reader().calls.lock().unwrap().contains(&"recheck"));
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn losing_the_session_during_verification_withholds_the_provisional_rows() {
+    let mut reader = Reader::new([batch(&[1], true)]);
+    reader.expire_during_recheck = true;
+    let mut source = source(reader);
+    source.describe().await.unwrap();
+    source.read_page(STREAM, None).await.unwrap();
+    let error = source.finish().await.err().expect("expired while reading the final header");
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert!(source.finish().await.is_err());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
 #[tokio::test]

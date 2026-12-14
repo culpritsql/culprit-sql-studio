@@ -1,6 +1,5 @@
 use super::{
-    Evidence, PageServerReadEntryIdentity, PageServerReadEvidence, RuntimeEvidence, SourceState, TelemetryRecord,
-    explain_archive, t,
+    Evidence, PageServerReadEntryIdentity, PageServerReadEvidence, RuntimeEvidence, SourceState, TelemetryRecord, t,
 };
 use crate::reports::page_server_read_report::PageServerReadReport;
 use culprit_model::error::Result;
@@ -33,7 +32,7 @@ fn unresolved(evidence: &mut Evidence, index: usize) {
 }
 
 fn explain(evidence: &Evidence, rows: &[RuntimeEvidence<'_>], read_complete: bool) -> Result<PageServerReadReport> {
-    explain_archive(PageServerReadEvidence {
+    PageServerReadEvidence {
         source: &evidence.source,
         read: &evidence.read,
         reference_coverage: &evidence.reference_coverage,
@@ -41,7 +40,8 @@ fn explain(evidence: &Evidence, rows: &[RuntimeEvidence<'_>], read_complete: boo
         selected_rows: evidence.read.captured_rows(TelemetryStream::QueryRuntime).unwrap(),
         read_complete,
         definitions: None,
-    })
+    }
+    .explain()
 }
 
 #[test]

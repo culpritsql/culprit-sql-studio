@@ -21,8 +21,11 @@ CREDENTIAL_FIELDS = frozenset({
     "connection_string", "api_key", "private_key", "bearer_token", "sas_token",
 })
 FORBIDDEN_TRAITS = {"Debug", "Display", "Serialize"}
-# Both reader interfaces can retain a live authenticated session after the concrete driver is erased.
-NATIVE_CAPTURE_INTERFACES = ("NativeFrozenCapture", "NativePagedCapture")
+# Each layer can retain a live session after erasing the driver's concrete type.
+NATIVE_CAPTURE_INTERFACES = {
+    "culprit_read": ("NativeFrozenCapture", "NativePagedCapture", "ObservationReader"),
+    "culprit_protocol": ("CaptureSource",),
+}
 GRAPH_LIMIT = "The secret holder graph follows native capture handles. Other trait objects, procedural macros and include! are outside its scope."
 ACCESS_METHODS = ("expose_secret", "copy_secret")
 ACCESS_NAME = "(?:" + "|".join(ACCESS_METHODS) + ")"
@@ -366,11 +369,13 @@ def secret_holders(root, rust, report):
     local_items = {(target.path, *item): (kind, target.path)
                    for target in targets for item, kind in target.names.items.items()}
     catalog = HolderCatalog(secret, local_items)
-    if read := libraries.get("culprit_read"):
-        for interface in NATIVE_CAPTURE_INTERFACES:
-            owner = read.resolve((), ("crate", interface), libraries)
+    for crate, interfaces in NATIVE_CAPTURE_INTERFACES.items():
+        if not (library := libraries.get(crate)):
+            continue
+        for interface in interfaces:
+            owner = library.resolve((), ("crate", interface), libraries)
             if owner not in local_items or local_items[owner][0] != "trait":
-                raise RuntimeError(f"{read.path}: unresolved native capture interface {interface}")
+                raise RuntimeError(f"{library.path}: unresolved native capture interface {interface}")
             catalog.seeds.add(owner)
     for target in targets:
         for module in target.modules:

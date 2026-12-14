@@ -31,7 +31,7 @@ DiagnosticCaptureRef.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticFocus.ts
 DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts
 DiagnosticOriginalCondition.ts
-DiagnosticReport.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
+DiagnosticSignal.ts DiagnosticSourceKind.ts
 DistributionPopulation.ts
 ElapsedTimeExplanation.ts EngineFact.ts
 FileFeedPosition.ts FileFeedRange.ts
@@ -44,7 +44,6 @@ ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts I
 IncidentEvidenceRelationship.ts
 IncidentReadGap.ts IncidentReadReport.ts
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
-IndexUsageScope.ts
 JobEntry.ts JobEntryKind.ts
 JobExecutionDiagnostics.ts JobExecutionIdentity.ts
 JobExecutionTime.ts JobsReport.ts LiveState.ts LocalCaptureAnalysisKind.ts
@@ -100,7 +99,6 @@ SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 Snapshot.ts NativeDataset.ts
 SourceReadAnswer.ts SourceReadFocus.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts
-SpacePart.ts SpaceUsage.ts
 StatementEvidence.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts

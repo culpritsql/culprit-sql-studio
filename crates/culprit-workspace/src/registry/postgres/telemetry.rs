@@ -52,7 +52,7 @@ pub(crate) fn safety_source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     match &request.selection {
         CollectionSelection::Activity { focus: None } => activity::profile_source(driver, request, profile),
         CollectionSelection::Activity { focus: Some(_) } => blocking::profile_source(driver, request, profile),
@@ -99,8 +99,8 @@ impl ReadProfile {
     }
 }
 
-pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
-    use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_jobs};
+pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
+    use culprit_core::read_adapter::{FrozenSource, bind_postgres_jobs};
     request.validate()?;
     request.subject.require_database()?;
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Jobs) {
@@ -109,7 +109,7 @@ pub(super) fn job_source(driver: &PostgresProvider, request: &CollectionRequest)
     let mut request = request.clone();
     request.budget = job_budget(&request.budget);
     let reader = driver.read_jobs(request.budget.clone());
-    Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_jobs), &request)?))
+    Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_jobs, &request)?))
 }
 
 #[cfg(test)]

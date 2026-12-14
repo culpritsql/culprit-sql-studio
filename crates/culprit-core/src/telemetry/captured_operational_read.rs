@@ -45,10 +45,13 @@ impl CapturedPopulation<crate::Observation> for CollectionDescription {
             _ => None,
         };
         let rows = observations.into_iter().map(|row| {
-            if !row.is_valid()
-                || retained_scope.is_some_and(|scope| !scope.accepts_retained_operational_row(header, row))
-            {
+            if !row.is_valid() {
                 return Err(culprit_model::locate_error!(invalid()));
+            }
+            if matches!(row.body, crate::ObservationBody::DeclaredSample(_)) {
+                row.require_declared_sample(self)?;
+            } else if let Some(scope) = retained_scope {
+                super::export::validate_scoped_operational(self, header, scope, row)?;
             }
             Ok((row.source.as_str(), row.key.as_str()))
         });

@@ -2,21 +2,20 @@
 use culprit_model::{EngineId, EngineOwners, ResolvedEngine, Result, Roster, error::ErrorDiagnostic};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{CollectedFile, CollectionBudget, CollectionManifest, CollectionStop, RetainedRecord, TelemetryStream};
+use crate::{CollectedFile, CollectionManifest, CollectionStop, RetainedRecord, SourceDomain, TelemetryStream};
 
-pub trait CaptureFileDomain {
-    type Request: Serialize;
+pub trait CaptureFileDomain:
+    SourceDomain<
+        Request: Serialize,
+        Description: EngineOwners<EngineId> + Serialize,
+        Row: RetainedRecord<Source = Self::Description> + DeserializeOwned,
+        ReadMetrics: Serialize,
+    >
+{
     type Investigation: Serialize;
-    type Description: EngineOwners<EngineId> + Serialize;
-    type Row: RetainedRecord<Source = Self::Description> + DeserializeOwned;
-    type ReadMetrics: Serialize;
-    type Completion;
 
-    fn budget(request: &Self::Request) -> &CollectionBudget;
-    fn validate_request(request: &Self::Request) -> Result<()>;
     fn streams(request: &Self::Request) -> &'static [TelemetryStream];
     fn is_snapshot(request: &Self::Request) -> bool;
-    fn describe(request: &Self::Request, description: &Self::Description) -> Result<()>;
     fn validate_investigation(request: &Self::Request, investigation: &Self::Investigation) -> bool;
     fn complete(description: &Self::Description, completion: Self::Completion) -> Result<Option<Self::Description>>;
     fn matches_file_counts(description: &Self::Description, files: &[CollectedFile]) -> bool;
@@ -26,10 +25,10 @@ pub trait CaptureFileDomain {
 }
 
 pub type CaptureFileManifest<D> = CollectionManifest<
-    <D as CaptureFileDomain>::Request,
+    <D as SourceDomain>::Request,
     <D as CaptureFileDomain>::Investigation,
-    <D as CaptureFileDomain>::Description,
-    <D as CaptureFileDomain>::ReadMetrics,
+    <D as SourceDomain>::Description,
+    <D as SourceDomain>::ReadMetrics,
 >;
 
 /// A sealed artifact and its live diagnostic. Only the manifest goes to disk.

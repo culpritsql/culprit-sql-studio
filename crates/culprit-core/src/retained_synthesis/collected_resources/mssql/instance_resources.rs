@@ -8,6 +8,7 @@ use culprit_model::identity::SharedResourceKind;
 use culprit_model::locate_error;
 use culprit_mssql::resources::instance::INSTANCE_RESOURCES_SOURCE;
 use culprit_mssql::resources::instance::report::InstanceResourceReport;
+use culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 /// An independent original shared-instance point. This does not imply pressure on the selected database.
@@ -62,5 +63,5 @@ pub fn process_cpu_interval(
         second,
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
     )?;
-    culprit_core::analysis::instance_resources::compare_cpu_originals(&first, &second)
+    compare_cpu_originals(&first, &second)
 }

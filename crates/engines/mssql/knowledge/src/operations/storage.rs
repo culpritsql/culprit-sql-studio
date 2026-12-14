@@ -5,6 +5,9 @@ use crate::{
     suspect_pages::SuspectPageSample,
 };
 use culprit_model::{Coverage, Result, Source, resources::SequenceCapacity};
+mod scan;
+pub use scan::StorageScan;
+
 #[derive(Clone)]
 pub struct SequenceReading {
     pub key: String,
@@ -18,7 +21,49 @@ pub enum OperationalRows {
     Sequences(Vec<SequenceReading>),
     SuspectPages(SuspectPageSample),
 }
+
+/// The host binds the three keyed payloads to its observation union.
+pub trait OperationalSample: crate::resources::space::read::StorageEvidence {
+    fn allocation_sample(source: &str, reading: SpaceReading) -> Self;
+    fn file_sample(source: &str, key: String, file: MssqlDatabaseFile) -> Self;
+    fn sequence_sample(source: &str, reading: SequenceReading) -> Self;
+}
+
 impl OperationalRows {
+    pub(super) fn require_source(&self, source: &str) -> Result<()> {
+        let matches = match self {
+            Self::Spaces(_) => source == LOG_CAPACITY.name || source == crate::sources::TEMP_CAPACITY.name,
+            Self::Files { .. } => source == FILE_CAPACITY.name,
+            Self::Sequences(_) => source == crate::sources::SEQUENCE_CAPACITY.name,
+            // The typed suspect-pages read retains history separately from measured capacity.
+            Self::SuspectPages(_) => false,
+        };
+        matches.then_some(()).ok_or_else(invalid_data)
+    }
+
+    pub fn into_samples<Row: OperationalSample>(self, source: &str) -> Result<Vec<Row>> {
+        self.require_source(source)?;
+        let mut points = Vec::with_capacity(self.row_count());
+        let allocation = |reading| Row::allocation_sample(source, reading);
+        match self {
+            Self::Spaces(rows) => points.extend(rows.into_iter().map(allocation)),
+            Self::Files { spaces, files } => {
+                points.extend(spaces.into_iter().map(allocation));
+                for file in files {
+                    points.push(Row::file_sample(source, file.key()?, file));
+                }
+            }
+            Self::Sequences(rows) => {
+                points.extend(rows.into_iter().map(|reading| Row::sequence_sample(source, reading)));
+            }
+            Self::SuspectPages(_) => return Err(invalid_data()),
+        }
+        if !points.iter().all(|point| point.is_valid()) {
+            return Err(invalid_data());
+        }
+        Ok(points)
+    }
+
     pub fn row_count(&self) -> usize {
         match self {
             Self::Spaces(rows) => rows.len(),

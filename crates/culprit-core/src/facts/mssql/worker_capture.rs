@@ -5,44 +5,24 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::{MssqlFact, bind_activity_point};
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::request_work::workers::{NativeWorkerStarvationPoint, WorkerReadScope};
 
-fn invalid() -> culprit_model::error::Error {
-    CollectionStop::InvalidPage.error()
-}
+const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation);
 
 pub fn worker_request(request: &CollectionRequest) -> Result<WorkerReadScope> {
     request.validate()?;
-    let CollectionSelection::SourceRead { focus, execution } = &request.selection else { return Err(invalid()) };
-    if focus.question != SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)
-        || !execution.accepts_question(focus.question)
-        || execution.target() != focus.target
-    {
-        return Err(invalid());
-    }
-    match execution.as_ref() {
-        SourceReadExecutionScope::Local(scope) => Ok(WorkerReadScope::Local(scope.clone())),
-        SourceReadExecutionScope::Shared(scope) => Ok(WorkerReadScope::Shared(scope.clone())),
-        SourceReadExecutionScope::Logical(_) => Err(invalid()),
-    }
+    let (focus, execution) = request.selection.selected_read(QUESTION)?;
+    WorkerReadScope::for_target(&focus.target, execution)
 }
 
 fn bind_worker_read(point: NativeWorkerStarvationPoint, request: &CollectionRequest) -> Result<FrozenObservation> {
-    let CollectionSelection::SourceRead { focus, execution } = &request.selection else { return Err(invalid()) };
-    if !execution.matches_context(&point.context) {
-        return Err(CollectionStop::SourceChanged.error());
-    }
+    let focus = request.selection.captured_read(&point.context)?;
     let point = point.map_requests(bind_activity_point);
-    let description = focus.snapshot_description(
-        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
-        point.context.clone(),
-        point.coverage(),
-    )?;
+    let description = focus.snapshot_description(QUESTION, point.context.clone(), point.coverage())?;
     let record = super::operational_capture::native_sample(
         &description.source,
         MssqlFact::MssqlWorkerStarvation(Box::new(point)),
@@ -53,6 +33,6 @@ fn bind_worker_read(point: NativeWorkerStarvationPoint, request: &CollectionRequ
 pub fn bind_worker_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = NativeWorkerStarvationPoint, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<NativeWorkerStarvationPoint, SourceReadMetrics>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_worker_read), request)
+) -> Result<FrozenSource> {
+    FrozenSource::bind(reader, bind_worker_read, request)
 }

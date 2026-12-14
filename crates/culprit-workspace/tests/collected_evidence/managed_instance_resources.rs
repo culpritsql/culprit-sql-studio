@@ -1,4 +1,4 @@
-use culprit_protocol::TelemetryStream;
+use culprit_protocol::{TelemetryStream, captured_snapshot::CapturedPopulation};
 mod interpretation;
 use super::fixture::Fixture;
 use super::*;
@@ -25,14 +25,7 @@ async fn original_mi_history_reuses_one_report_without_current_member_or_operati
                 _ => panic!(),
             })
             .collect::<Vec<_>>();
-        let expected = culprit_core::analysis::managed_instance_resources::explain(
-            culprit_core::analysis::managed_instance_resources::ManagedInstanceResourceEvidence {
-                source: &source,
-                observations: &observations,
-                read_complete: true,
-            },
-        )
-        .unwrap();
+        let expected = source.validate_population(&observations, true).unwrap().explain();
         assert_eq!(analysis.report.as_ref(), &expected);
     }
 }
@@ -49,4 +42,43 @@ async fn missing_interval_body_preserves_original_native_population_without_reco
     assert!(!report.read_complete);
     assert!(report.intervals.is_empty());
     assert_eq!(capture.source(), &source);
+}
+
+#[tokio::test]
+async fn managed_instance_history_preserves_interval_order_and_the_surviving_original_ordinal() {
+    use culprit_core::facts::{EngineFact, MssqlFact};
+    use culprit_core::telemetry::{ResourceSampleRecord, managed_instance_observation};
+
+    let (mut source, records) = managed_instance_resource_case(ManagedInstanceResourceCase::Complete);
+    let SourceObservation::SampleHistory {
+        scope: Some(EngineFact::Mssql(MssqlFact::MssqlManagedInstanceResourcesScope(mut history))),
+        ..
+    } = source.observation
+    else {
+        panic!()
+    };
+    history.coverage.records = 2;
+    history.native_rows = 2;
+    source.observation = managed_instance_observation(*history);
+    let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(first)) = &records[0] else { panic!() };
+    let mut second = first.as_ref().clone();
+    second.started_at.clone_from(&first.ended_at);
+    second.ended_at = "2020-01-01T06:00:30.000000000Z".into();
+    second.io_request = Some("17".into());
+
+    let first = first.as_ref();
+    let expected = source.validate_population([first, &second], true).unwrap().explain();
+    assert!(source.validate_population([&second, first], true).is_err());
+    assert!(source.validate_population([first, first], true).is_err());
+    let fixture = Fixture::new(source, vec![first.clone().into(), second.into()]).await;
+    let capture = fixture.read_families(&[EvidenceFamily::ResourceSamples]).await;
+    let complete = culprit_workspace::collected_resources::managed_instance_resources(&capture).unwrap();
+    assert_eq!(*complete.report, expected);
+
+    fixture.remove_first_row(TelemetryStream::ResourceSamples);
+    let sparse = fixture.read_families(&[EvidenceFamily::ResourceSamples]).await;
+    let report = culprit_workspace::collected_resources::managed_instance_resources(&sparse).unwrap().report;
+    assert!(!report.read_complete);
+    assert_eq!(report.recorded_rows, Some(2));
+    assert_eq!(report.intervals, expected.intervals[1..]);
 }

@@ -37,12 +37,10 @@ pub fn require_agent_selection(request: &crate::telemetry::CollectionRequest) ->
 pub fn bind_agent_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = AgentInventory, Work = SourceReadMetrics>>,
     request: &crate::telemetry::CollectionRequest,
-) -> culprit_model::error::Result<
-    crate::read_adapter::FrozenSource<crate::read_adapter::BoundFrozenReader<AgentInventory, SourceReadMetrics>>,
-> {
-    use crate::read_adapter::{BoundFrozenReader, FrozenSource};
+) -> culprit_model::error::Result<crate::read_adapter::FrozenSource> {
+    use crate::read_adapter::FrozenSource;
     require_agent_selection(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_agent_read), request)
+    FrozenSource::bind(reader, bind_agent_read, request)
 }
 
 fn bind_agent_read(

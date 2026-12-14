@@ -5,6 +5,11 @@ use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 use culprit_protocol::secondary_recovery::{
     RecoveryEndpoint, RecoveryReaderEvidence, RecoveryReaderRole, RecoveryWindow, SecondaryRecoveryPoint,
 };
+use culprit_protocol::{
+    LocalResourceReadScope,
+    activity::{ACTIVITY_SESSIONS_SOURCE, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    request_work::NativeRequestOrigin,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -96,8 +101,7 @@ impl MssqlRecoveryEndpoint {
     }
 }
 
-pub type RecoveryRead =
-    SecondaryRecoveryPoint<culprit_protocol::request_work::NativeRequestOrigin, MssqlRecoveryEndpoint>;
+pub type RecoveryRead = SecondaryRecoveryPoint<NativeRequestOrigin, MssqlRecoveryEndpoint>;
 
 impl RecoveryEndpoint for MssqlRecoveryEndpoint {
     fn observed_at(&self) -> &str {
@@ -155,72 +159,22 @@ impl RecoveryEndpoint for MssqlRecoveryEndpoint {
     }
 }
 
-/// Validate an admitted SQL Server activity focus for a readable-secondary recovery lookup.
-pub fn validate_recovery_focus(
-    is_recovery_focus: bool,
-    target: &culprit_protocol::CollectionTarget,
-    source: &str,
-    statement_identity: &culprit_model::NativeIdentity,
-) -> culprit_model::Result<()> {
-    if !is_recovery_focus
-        || target.engine() != crate::ID
-        || source != culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE
-        || crate::request_work::decode_statement_identity(statement_identity).is_none()
+/// Only the originally selected session and statement can authorize a
+/// recovery read on the same read-only member and process epoch.
+pub fn recovery_origin<N: RequestSession, L: ActivityLock>(
+    focus: &ActivityRequestFocus<RequestPoint<N, L>>,
+    scope: &LocalResourceReadScope,
+) -> culprit_model::Result<NativeRequestOrigin> {
+    let origin = focus.request_origin();
+    if scope.database_writable
+        || !origin.matches_execution(scope)
+        || origin.target.engine() != crate::ID
+        || origin.actor.request.is_none()
+        || focus.source != ACTIVITY_SESSIONS_SOURCE
+        || !focus.is_valid()
+        || crate::request_work::decode_statement_identity(origin.statement_identity).is_none()
     {
         return Err(culprit_protocol::CollectionStop::InvalidPage.error());
     }
-    Ok(())
-}
-
-/// Readable-secondary recovery checks require an accepted read-only local execution scope matching the focus target.
-pub fn validate_recovery_execution(
-    accepts_question: bool,
-    database_writable: bool,
-    matches_target: bool,
-) -> culprit_model::Result<()> {
-    if !accepts_question || database_writable || !matches_target {
-        return Err(culprit_protocol::CollectionStop::InvalidPage.error());
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod focus_validation_tests {
-    use super::*;
-    use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity};
-    use culprit_protocol::{CollectionStop, CollectionTarget, activity::ACTIVITY_SESSIONS_SOURCE};
-
-    #[test]
-    fn recovery_focus_and_execution_validate_mssql_sessions_statement_identity_and_read_only_scope() {
-        let mssql_target =
-            CollectionTarget::Database(DatabaseIdentity::server(crate::ID, "app", "fixture.invalid", 1433, None));
-        let other_target = CollectionTarget::Database(DatabaseIdentity::server(
-            EngineId::from_static("other-engine"),
-            "app",
-            "fixture.invalid",
-            5432,
-            None,
-        ));
-        let valid_statement = crate::request_work::mssql_request_statement_identity("aabbccdd", 0, 20, 5).unwrap();
-        let invalid_statement = NativeIdentity::new("not-a-handle");
-
-        assert!(validate_recovery_focus(true, &mssql_target, ACTIVITY_SESSIONS_SOURCE, &valid_statement).is_ok());
-        for err in [
-            validate_recovery_focus(false, &mssql_target, ACTIVITY_SESSIONS_SOURCE, &valid_statement),
-            validate_recovery_focus(true, &other_target, ACTIVITY_SESSIONS_SOURCE, &valid_statement),
-            validate_recovery_focus(true, &mssql_target, "other-source", &valid_statement),
-            validate_recovery_focus(true, &mssql_target, ACTIVITY_SESSIONS_SOURCE, &invalid_statement),
-        ] {
-            assert_eq!(CollectionStop::from_error(&err.unwrap_err()), CollectionStop::InvalidPage);
-        }
-
-        assert!(validate_recovery_execution(true, false, true).is_ok());
-        for err in [
-            validate_recovery_execution(false, false, true),
-            validate_recovery_execution(true, true, true),
-            validate_recovery_execution(true, false, false),
-        ] {
-            assert_eq!(CollectionStop::from_error(&err.unwrap_err()), CollectionStop::InvalidPage);
-        }
-    }
+    Ok(origin.into_owned())
 }

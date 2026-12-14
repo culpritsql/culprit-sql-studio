@@ -59,7 +59,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
         self.workspace.connections().require_current_route(self.route)
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         let admitted = self.selection.admission();
         if let Some(admitted) = admitted {
             admitted.window.check_start()?;

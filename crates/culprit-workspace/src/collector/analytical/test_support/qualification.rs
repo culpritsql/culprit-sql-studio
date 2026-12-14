@@ -48,6 +48,7 @@ pub struct QualificationFixture {
 #[derive(Default)]
 struct FixtureState {
     opens: AtomicUsize,
+    pages: AtomicUsize,
     finishes: AtomicUsize,
     assessments: AtomicUsize,
     closed: AtomicBool,
@@ -124,13 +125,16 @@ impl QualificationFixture {
     pub fn closed(&self) -> bool {
         self.state.closed.load(Ordering::SeqCst)
     }
+    pub fn pages(&self) -> usize {
+        self.state.pages.load(Ordering::SeqCst)
+    }
     pub fn finishes(&self) -> usize {
         self.state.finishes.load(Ordering::SeqCst)
     }
-    pub fn telemetry_source(&self) -> Box<dyn TelemetrySource> {
+    pub fn telemetry_source(&self) -> Box<TelemetrySource> {
         Box::new(self.reader())
     }
-    pub fn reader(&self) -> impl TelemetrySource + use<> {
+    pub fn reader(&self) -> impl CaptureSource<BuiltinCaptureFiles> + use<> {
         self.state.opens.fetch_add(1, Ordering::SeqCst);
         self.state.closed.store(false, Ordering::SeqCst);
         FixtureRead { fixture: self.clone(), rows: Some(self.records.clone()), queries: 0 }
@@ -186,7 +190,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Qualificati
         crate::collector::capture::test_capture_admission()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         assert!(self.source.matches_request(request).is_ok());
         Ok(self.telemetry_source())
     }
@@ -197,7 +201,7 @@ struct FixtureRead {
     queries: u32,
 }
 #[async_trait::async_trait]
-impl TelemetrySource for FixtureRead {
+impl CaptureSource<BuiltinCaptureFiles> for FixtureRead {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.queries += 1;
         Ok(self.fixture.source.clone())
@@ -215,6 +219,7 @@ impl TelemetrySource for FixtureRead {
         if matches!(self.fixture.case, QualificationFixtureCase::Cancelled) {
             return Err(CollectionStop::Cancelled.error());
         }
+        self.fixture.state.pages.fetch_add(1, Ordering::SeqCst);
         Ok(CollectionRead::Page { records: self.rows.take().unwrap(), next_cursor: None })
     }
     async fn finish(&mut self) -> Result<SourceCompletion> {

@@ -15,7 +15,7 @@ pub fn bind_postgres_blocking(read: BlockingRead, request: &CollectionRequest) -
         Box::new(result),
         read.detail,
     );
-    FrozenObservation::blocking(
+    crate::read_adapter::blocking_frame(
         request,
         frame.context,
         culprit_postgres_knowledge::ID,

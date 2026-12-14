@@ -1729,7 +1729,7 @@ def frozen_projection_mapper(projection, binding, frame):
     if not re.search(signature, projection):
         return ""
     publish = rust_function_body(projection, binding)
-    constructors = list(re.finditer(r"\bBoundFrozenReader::new\s*\(", publish))
+    constructors = list(re.finditer(r"\bFrozenSource::(bind|bind_with_envelope)\s*\(", publish))
     if len(constructors) != 1:
         return ""
     # Only the frame projection is supplied by the binding. Accounting is fixed by the native reader.
@@ -1738,7 +1738,12 @@ def frozen_projection_mapper(projection, binding, frame):
     reader, _, callback_argument = publish[start:end - 1].partition(",")
     if reader.strip() != "reader":
         return ""
-    mapper = callback_argument.strip().removesuffix(",").strip()
+    # Match the trailing request separately from the commas in a closure's parameters.
+    envelope = r",\s*super::STATE_RECORD_ENVELOPE" if constructors[0][1] == "bind_with_envelope" else ""
+    arguments = re.fullmatch(rf"(?s)\s*(.+),\s*&?request{envelope}\s*,?\s*", callback_argument)
+    if not arguments:
+        return ""
+    mapper = arguments[1].strip()
     if re.fullmatch(r"\w+", mapper):
         return mapper
     forwarded = re.fullmatch(r"\|(\w+),\s*_\|\s*(\w+)\(\1\)", mapper)
@@ -1846,6 +1851,43 @@ def projects_recovery_point(root, syntax, engine, projection, mapper, frame, dat
             and binds_recovery_snapshot(root, syntax, dataset))
 
 
+def projects_current_work(root, syntax, projection, mapper, frame, dataset):
+    """Trace the selected focus and its original profile through the shared request-frame constructor."""
+    if dataset != "CurrentRequestWork":
+        return False
+    typed = re.search(rf"\bfn {mapper}\(\s*(\w+):\s*{frame},\s*(\w+):\s*&CollectionRequest", projection)
+    if not typed:
+        return False
+    bound = re.fullmatch(
+        rf"\s*let (\w+)\s*=\s*(\w+)\({typed[1]},\s*(\w+)\({typed[2]}\)\?\)\?;"
+        r"\s*Ok\(crate::read_adapter::current_work_frame\(\1\)\)\s*",
+        rust_function_body(projection, mapper),
+    )
+    if not bound:
+        return False
+    if not re.search(rf"\.database_request_focus\(SnapshotDataset::{dataset}\)", rust_function_body(projection, bound[3])):
+        return False
+    if not re.search(r"CurrentRequestWorkSnapshot::from_read\(\s*CurrentRequestWorkProfile::\w+,\s*read,"
+                     r"\s*Some\(Box::new\(focus\.clone\(\)\)\)", rust_function_body(projection, bound[2])):
+        return False
+
+    core = syntax(root / "crates/culprit-core/src/read_adapter/request_work.rs")
+    original = rust_function_body(core, "current_work_frame")
+    envelope = rust_function_body(core, "request_read")
+    capture = syntax(root / "crates/culprit-protocol/src/source_observation/capture.rs")
+    header = rust_function_body(capture, "from_request_read")
+    return (re.fullmatch(r"\s*request_read\(\s*snapshot\.source,\s*Some\(snapshot\.profile\),"
+                         r"\s*snapshot\.context,\s*snapshot\.coverage,\s*snapshot\.result,"
+                         r"\s*snapshot\.observations,?\s*\)\s*", original)
+            and re.search(r"let header = FocusedSnapshotHeader\s*\{\s*profile,\s*result: Box::new\(result\)", envelope)
+            and re.search(r"observation: SourceObservation::from_request_read\(\s*header,\s*context\.observed_from,"
+                          r"\s*context\.observed_until,\s*coverage,?\s*\)", envelope)
+            and re.search(r"FrozenObservation\s*\{\s*description,\s*records\s*\}\s*$", envelope)
+            and re.search(rf"let dataset = if header\.profile\.is_some\(\)\s*\{{\s*DatasetFields::{dataset}\s*\}}", header)
+            and re.search(r"let snapshot = StateSnapshotDescription\s*\{\s*dataset,", header)
+            and re.search(r"Self::focused_request\(snapshot,\s*header\)\s*$", header))
+
+
 def installed_frozen_datasets(root, engine, rust):
     """Credit a registered snapshot only when Workspace binds the frame acquired by its native reader."""
     provider = root / "crates/engines" / engine / "provider/src"
@@ -1900,6 +1942,7 @@ def installed_frozen_datasets(root, engine, rust):
                 continue
             emission = rf"\bStateSnapshotDescription\s*\{{\s*dataset:\s*SnapshotDataset::{dataset}\b"
             if (re.search(emission, rust_function_body(projection, mapper))
+                    or projects_current_work(root, syntax, projection, mapper, frame, dataset)
                     or projects_recovery_point(root, syntax, engine, projection, mapper, frame, dataset)):
                 found.add(dataset)
                 break
@@ -2014,7 +2057,7 @@ def installed_page_datasets(root, engine, rust, host, provider, catalog, prepare
 
 
 def page_binding(host, binding):
-    start = re.search(rf"\bPageBinding<R>\s+for {re.escape(binding)}\b[^{{}};]*\{{", host)
+    start = re.search(rf"\bPageBinding<BuiltinCaptureFiles,\s*R>\s+for {re.escape(binding)}\b[^{{}};]*\{{", host)
     if not start:
         return ""
     return host[start.end():after_balanced(host, start.end(), BRACES, "{") - 1]

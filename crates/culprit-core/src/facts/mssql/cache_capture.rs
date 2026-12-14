@@ -34,18 +34,13 @@ impl CacheBinding {
         if request.selection == CollectionSelection::plain_snapshot(cache_dataset(read)) {
             return Ok((Self { read, focus_key: None }, None));
         }
-        let CollectionSelection::SourceRead { focus, execution } = &request.selection else {
-            return Err(culprit_mssql::row::invalid_data());
-        };
-        if read != CacheRead::RetainedPlans || focus.question != QUESTION {
+        if read != CacheRead::RetainedPlans {
             return Err(culprit_mssql::row::invalid_data());
         }
+        let (focus, owner) = request.selection.local_read(QUESTION)?;
         let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCurrentRequestPlan { context, .. }) =
             &focus.prerequisite
         else {
-            return Err(culprit_mssql::row::invalid_data());
-        };
-        let SourceReadExecutionScope::Local(owner) = execution.as_ref() else {
             return Err(culprit_mssql::row::invalid_data());
         };
         let selection = CacheFocus { statement: context.as_ref().clone(), owner: owner.clone() };
@@ -58,7 +53,7 @@ impl CacheBinding {
         SnapshotSource::new(native, self, request)
     }
 }
-impl<R> PageBinding<R> for CacheBinding
+impl<R> PageBinding<BuiltinCaptureFiles, R> for CacheBinding
 where
     R: NativePagedCapture<Header = CacheHeader, Row = CacheRow, Settings = Infallible, Work = SourceReadMetrics>,
 {

@@ -15,7 +15,7 @@ pub(crate) fn explain(
     {
         source.state = culprit_model::coverage::SourceState::Empty;
     }
-    let result = if captured.is_valid() && captured.fits_database(&snapshot.database_identity()) {
+    let result = if captured.is_valid_for_database(&snapshot.database_identity()) {
         let rows: Vec<_> = captured.observations.iter().collect();
         let evidence = crate::analysis::compilation::CompilationEvidence {
             engine,

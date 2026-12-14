@@ -75,10 +75,6 @@ pub(super) trait PostgresRecords {
         snapshot: &ActivitySnapshotDescription,
         result: &ActivityBlockingFocusResult,
     ) -> bool;
-    fn maintenance_progress_entry(
-        &self,
-        limitations: &mut Vec<String>,
-    ) -> culprit_model::Result<crate::MaintenanceProgressEntry>;
     fn matches_selection_scope(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn scope_database_writable(&self) -> Option<bool>;
@@ -174,19 +170,6 @@ impl PostgresRecords for PostgresFact {
             }
             _ => false,
         }
-    }
-
-    fn maintenance_progress_entry(
-        &self,
-        limitations: &mut Vec<String>,
-    ) -> culprit_model::Result<crate::MaintenanceProgressEntry> {
-        use culprit_model::{Error, locate_error, t};
-        let row = self
-            .maintenance_point()
-            .ok_or_else(|| locate_error!(Error::invalid(t!("view.maintenance_progress.invalid"))))?;
-        let entry = crate::analysis::maintenance_progress::entry_from_postgres(row)?;
-        Self::collect_maintenance_limitations([self], limitations);
-        Ok(entry)
     }
 
     fn matches_selection_scope(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool {

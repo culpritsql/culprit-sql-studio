@@ -102,7 +102,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn investigation_intent(&self) -> Option<&DiagnosticInvestigationIntent> {
         self.intent.as_ref()
     }
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.calls.opened.fetch_add(1, Ordering::SeqCst);
         if self.auth_failure {
             return Err(culprit_model::Error::new(
@@ -117,7 +117,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 }
 #[async_trait::async_trait]
-impl ObservationReader for Reader {
+impl ObservationReader<BuiltinCaptureFiles> for Reader {
     async fn observe(&mut self, _: &CollectionRequest) -> Result<FrozenObservation> {
         self.queries += 1;
         self.calls.observed.fetch_add(1, Ordering::SeqCst);

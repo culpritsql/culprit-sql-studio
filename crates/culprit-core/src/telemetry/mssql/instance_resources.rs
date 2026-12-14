@@ -1,25 +1,47 @@
-//! Bind the native point to the actual SQL Server capture and sampled source envelope.
+//! Bind the closed resource row and the admitted operational header. SQL Server
+//! owns the selected populations and their distinct visibility and clock claims.
 use super::{CollectionDescription, Result};
-use culprit_model::error::Error;
-use culprit_mssql::resources::instance::{InstanceResourceRead, MssqlInstanceResourceObservation};
-use culprit_protocol::CollectionStop;
-use culprit_protocol::ObservationReadContext;
+use crate::{
+    Observation, ObservationBody,
+    facts::{EngineFact, MssqlFact},
+};
+use culprit_mssql::{
+    operations::current::points::CurrentPoint,
+    resources::{
+        instance::{InstanceResourceRead, MssqlInstanceResourceObservation, report::operational::OperationalRead},
+        sample::{ResourcePoint, ResourceSample},
+    },
+};
 
-pub fn instance_resource_read<'a>(
-    source: &CollectionDescription,
-    observations: impl IntoIterator<Item = &'a crate::Observation>,
-    read_complete: bool,
-) -> Result<InstanceResourceRead> {
-    let (coverage, observation) = source.operational_mssql_point::<MssqlInstanceResourceObservation>(observations)?;
-    let read = InstanceResourceRead {
-        context: ObservationReadContext::Native { context: Box::new(source.snapshot_read_context()?) },
-        source: coverage.clone(),
-        observation: observation.cloned().map(Box::new),
-        read_complete,
-    };
-    read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(invalid()))
+impl ResourceSample for Observation {
+    fn resource_point(&self) -> Option<ResourcePoint<'_>> {
+        match &self.body {
+            ObservationBody::CounterSet(counters) => Some(ResourcePoint::Counters(counters)),
+            ObservationBody::CounterSample(gauge) => Some(ResourcePoint::Gauge(gauge)),
+            ObservationBody::OperationalSpace(space) => Some(ResourcePoint::Space(space)),
+            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::FileIo(file))) => Some(ResourcePoint::FileIo(file)),
+            ObservationBody::Engine(EngineFact::Mssql(fact)) => {
+                MssqlInstanceResourceObservation::select(fact).map(ResourcePoint::Instance)
+            }
+            _ => None,
+        }
+    }
 }
 
-fn invalid() -> Error {
-    CollectionStop::InvalidPage.error()
+impl CollectionDescription {
+    pub(crate) fn instance_operations<'a>(
+        &'a self,
+        observations: impl IntoIterator<Item = &'a Observation>,
+        read_complete: bool,
+    ) -> Result<OperationalRead<'a, Observation>> {
+        OperationalRead::bind(self, crate::telemetry::mssql_pool_current_authority(self)?, observations, read_complete)
+    }
+}
+
+pub fn instance_resource_read<'a>(
+    source: &'a CollectionDescription,
+    observations: impl IntoIterator<Item = &'a Observation>,
+    read_complete: bool,
+) -> Result<InstanceResourceRead> {
+    source.instance_operations(observations, read_complete)?.aggregate()
 }

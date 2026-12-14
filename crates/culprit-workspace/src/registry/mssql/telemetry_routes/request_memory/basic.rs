@@ -16,7 +16,7 @@ fn request() -> CollectionRequest {
     }
 }
 
-fn memory_source(final_context: NativeRow) -> Box<dyn TelemetrySource> {
+pub(super) fn memory_source(final_context: NativeRow) -> Box<TelemetrySource> {
     let other = replace(
         &grant_row(),
         &[

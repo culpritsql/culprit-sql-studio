@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     facts::EngineFact,
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::{
         ActivityObservation, CollectionRequest, CollectionSelection, NativeDataset, PageWaitObservation,
         PageWaitSnapshot, SnapshotDataset, SnapshotInput, TelemetryRecord,
@@ -65,8 +65,8 @@ pub fn page_population_request(request: &CollectionRequest) -> Result<PagePopula
 pub fn bind_page_population_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = PagePopulationRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<PagePopulationRead, SourceReadMetrics>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_page_population), request)
+) -> Result<FrozenSource> {
+    FrozenSource::bind(reader, bind_page_population, request)
 }
 
 fn bind_page_population(read: PagePopulationRead, request: &CollectionRequest) -> Result<FrozenObservation> {
@@ -125,8 +125,8 @@ fn bind_holder_read(read: HolderRead, request: &CollectionRequest) -> Result<Fro
 pub fn bind_holder_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = HolderRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<HolderRead, SourceReadMetrics>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_holder_read), request)
+) -> Result<FrozenSource> {
+    FrozenSource::bind(reader, bind_holder_read, request)
 }
 
 pub fn writer_request(request: &CollectionRequest) -> Result<WriterLookup> {
@@ -153,6 +153,6 @@ fn bind_writer_read(read: WriterRead, request: &CollectionRequest) -> Result<Fro
 pub fn bind_writer_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = WriterRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<WriterRead, SourceReadMetrics>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_writer_read), request)
+) -> Result<FrozenSource> {
+    FrozenSource::bind(reader, bind_writer_read, request)
 }

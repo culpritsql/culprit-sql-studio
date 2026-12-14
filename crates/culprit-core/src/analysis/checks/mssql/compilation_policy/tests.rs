@@ -199,3 +199,36 @@ fn unknown_or_foreign_database_namespace_cannot_lend_a_query_link_or_comparable_
     }
     assert!(crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &foreign).is_empty());
 }
+
+#[test]
+fn sharing_cannot_make_a_foreign_query_store_namespace_the_recorded_database() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let share = |mut snapshot: Snapshot, keyed: bool| {
+        if keyed {
+            crate::redact::stamp_snapshot_for_test(&mut snapshot);
+        }
+        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap()).unwrap()
+    };
+    for keyed in [false, true] {
+        let local = share(recorded(), keyed);
+        let admitted = crate::facts::mssql::query_compilation(&local).unwrap();
+        assert!(admitted.is_valid());
+        assert_eq!(admitted.observations.len(), 1);
+        assert!(!serde_json::to_string(admitted).unwrap().contains("synthetic-query-store-namespace"));
+
+        let mut foreign = recorded();
+        let context = crate::facts::mssql::query_compilation_mut(&mut foreign).unwrap().context.as_mut().unwrap();
+        let CollectionTarget::Database(database) = &mut context.target else { panic!() };
+        database.incarnation = Some("foreign-native-database".into());
+        let original = crate::facts::mssql::query_compilation(&foreign).unwrap();
+        assert!(original.is_valid());
+        assert!(!original.fits_database(&foreign.database_identity()));
+        let withheld = share(foreign, keyed);
+        assert!(crate::facts::mssql::query_compilation(&withheld).is_none());
+        assert!(withheld.sources.iter().any(|outcome| {
+            outcome.source == source_id::QUERY_COMPILATION && outcome.state == SourceState::Unavailable
+        }));
+        assert_eq!(withheld.notes.iter().filter(|note| note.collector == source_id::QUERY_COMPILATION).count(), 1);
+        assert!(!serde_json::to_string(&withheld).unwrap().contains("foreign-native-database"));
+    }
+}

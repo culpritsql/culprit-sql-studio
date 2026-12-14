@@ -1,11 +1,13 @@
 //! Adapters for concrete telemetry routes and their source-owned settlement.
 
 mod activity;
+pub(crate) use activity::{activity_frame, blocking_frame};
 mod frozen;
 mod mysql;
 mod pgwire_activity;
 mod profile;
 mod request_work;
+pub(crate) use request_work::current_work_frame;
 mod snapshot;
 pub use pgwire_activity::{bind_postgres_activity, bind_yugabyte_activity};
 mod yugabyte;
@@ -14,15 +16,17 @@ pub use yugabyte::{
     yugabyte_progress_origin,
 };
 
+pub use culprit_read::ObservationReader;
+pub use culprit_read::PageBinding;
+pub use culprit_read::bind_profiled_source;
 use culprit_read::invalid_source;
-pub use frozen::{BoundFrozenReader, FrozenObservation, FrozenSource, ObservationReader};
+pub use frozen::{FrozenObservation, FrozenSource};
 pub use mysql::{
     MysqlPageBinding, bind_mysql_activity_point, bind_mysql_current_request, bind_mysql_frozen, bind_mysql_instance,
     bind_mysql_progress, mysql_instance_discovery_budget, mysql_profile_selectors, mysql_read_catalog,
     prepare_mysql_capture, prepare_mysql_profile,
 };
-pub use profile::bind_profiled_source;
-pub use snapshot::{PageBinding, SnapshotRecheck, SnapshotRecord, SnapshotSource};
+pub use snapshot::{SnapshotRecheck, SnapshotRecord, SnapshotSource};
 
 mod postgres;
 pub use postgres::{

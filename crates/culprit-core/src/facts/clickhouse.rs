@@ -200,7 +200,7 @@ pub fn bind_activity(
     use culprit_clickhouse_knowledge::evidence::CURRENT_REQUEST_WORK;
     use culprit_model::error_detail::CollectionStop;
     let Some(focus) = focus else {
-        return crate::read_adapter::FrozenObservation::activity(
+        return crate::read_adapter::activity_frame(
             frame.activity(),
             CURRENT_REQUEST_WORK.owner(),
             CURRENT_REQUEST_WORK.source(),
@@ -223,7 +223,7 @@ pub fn bind_activity(
             Ok(Observation::engine_sample(source, key, fact.into()))
         },
     )?;
-    Ok(crate::read_adapter::FrozenObservation::current_work(snapshot))
+    Ok(crate::read_adapter::current_work_frame(snapshot))
 }
 
 pub fn operational_observation(

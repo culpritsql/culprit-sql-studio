@@ -6,19 +6,17 @@ use culprit_mssql::resources::instance::report::snapshot::InstanceSnapshot;
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
-use culprit_mssql::resources::instance::report::explain;
-use culprit_mssql::resources::instance::report::{
-    self as owner, InstanceResourceReport, ProcessCpuIntervalReport, ProcessCpuReport,
-};
+use culprit_mssql::resources::instance::report::{self as owner, InstanceResourceReport, ProcessCpuReport};
 use culprit_mssql_portable::capture::MssqlDataset;
 
-mod numa_nodes;
 mod process_cpu;
-mod schedulers;
-pub use process_cpu::explain_source as explain_process_cpu_source;
+#[cfg(test)]
+mod schedulers {
+    mod tests;
+}
 
 pub fn explain_source<'a>(
-    source: &CollectionDescription,
+    source: &'a CollectionDescription,
     observations: impl IntoIterator<Item = &'a crate::Observation>,
     read_complete: bool,
 ) -> Result<InstanceResourceReport> {
@@ -27,48 +25,23 @@ pub fn explain_source<'a>(
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)) => {
             let mut report = owner::unavailable();
             report.process_cpu = Some(Box::new(process_cpu::explain_profile(source, observations, read_complete)?));
-            return Ok(report);
+            Ok(report)
         }
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) => {
-            return numa_nodes::explain_source(source, observations, read_complete);
-        }
-        SnapshotDataset::Operational => {}
-        _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
-    }
-    let mut rows = Vec::new();
-    for row in observations {
-        if rows.len() >= header.records as usize {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        rows.push(row);
-    }
-    let pool = mssql_pool_current_authority(source)?.filter(|authority| authority.native.is_some());
-    let mut report = if let Some(authority) = pool {
-        if !authority
-            .operational_population(header)
-            .is_some_and(|population| population.accepts_read(rows.iter().copied(), read_complete))
-        {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        owner::pool_operational(source.snapshot_read_context()?, header.coverage_state()?, read_complete)
-    } else {
-        explain(&instance_resource_read(source, rows.iter().copied(), read_complete)?)?
-    };
-    for coverage in &header.sources {
-        let selected = || rows.iter().copied().filter(|row| row.source == coverage.source).collect::<Vec<_>>();
-        match coverage.source.as_str() {
-            crate::source_id::PROCESSOR_TOPOLOGY => {
-                report.process_cpu =
-                    Some(Box::new(process_cpu::explain_source(source, coverage, &selected(), read_complete)?));
+            if !numa_node_header_is_valid(source) {
+                return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
-            crate::source_id::SCHEDULERS => {
-                report.schedulers =
-                    Some(Box::new(schedulers::explain_source(source, coverage, &selected(), read_complete)?));
-            }
-            _ => {}
+            owner::numa_nodes::explain_rows(
+                source.snapshot_read_context()?,
+                &header.sources,
+                observations,
+                header.records,
+                read_complete,
+            )
         }
+        SnapshotDataset::Operational => source.instance_operations(observations, read_complete)?.explain(),
+        _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
     }
-    Ok(report)
 }
 
 fn snapshot_resources(snapshot: &Snapshot) -> InstanceSnapshot<'_> {
@@ -122,11 +95,4 @@ pub fn explain_cpu_recorded(original: &RecordedOperationalRead) -> Result<Proces
         }
         RecordedOperationalRead::Unavailable { reason } => Ok(owner::unavailable_cpu_original(reason)),
     }
-}
-
-pub fn compare_cpu_originals(
-    first: &CapturedOperationalRead,
-    second: &CapturedOperationalRead,
-) -> Result<ProcessCpuIntervalReport> {
-    process_cpu::compare_originals(first, second)
 }

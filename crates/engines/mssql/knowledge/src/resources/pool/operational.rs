@@ -1,24 +1,11 @@
 //! Validate the declared population once against the pool's current membership and native clock.
 //! Instance counters keep their native scope. They are never a selected database allocation.
 use super::MssqlPoolCurrentAuthority;
-use crate::facts::snapshot::SnapshotSample;
 use crate::read_sources::resources::{FILE_LATENCY, TEMP_CAPACITY};
-use crate::resources::space::OperationalSpace;
-use culprit_model::{
-    ObservationBounds, StateSourceCoverage, native_counters::NativeCounterSet, resources::FileIoCounters,
-};
+use crate::resources::sample::{ResourcePoint, ResourceSample};
+use culprit_model::{ObservationBounds, StateSourceCoverage};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionStop, DatasetFields, StateSnapshotDescription, captured_snapshot::population};
-
-pub enum PoolPoint<'a> {
-    Counters(&'a NativeCounterSet),
-    Space(&'a OperationalSpace),
-    FileIo(&'a FileIoCounters),
-}
-
-pub trait PoolSample: SnapshotSample {
-    fn pool_point(&self) -> Option<PoolPoint<'_>>;
-}
 
 pub struct PoolPopulation<'a> {
     authority: &'a MssqlPoolCurrentAuthority,
@@ -46,22 +33,22 @@ impl MssqlPoolCurrentAuthority {
 }
 
 impl PoolPopulation<'_> {
-    pub fn accepts(&self, row: &impl PoolSample) -> bool {
+    pub fn accepts(&self, row: &impl ResourceSample) -> bool {
         if !self.membership_observed || !row.is_valid() {
             return false;
         }
         let source = row.sample_identity().source.as_str();
-        match row.pool_point() {
-            Some(PoolPoint::Counters(counters)) => self.authority.accepts_counter_set(source, counters),
-            Some(PoolPoint::Space(space)) if source == TEMP_CAPACITY.id => {
+        match row.resource_point() {
+            Some(ResourcePoint::Counters(counters)) => self.authority.accepts_counter_set(source, counters),
+            Some(ResourcePoint::Space(space)) if source == TEMP_CAPACITY.id => {
                 self.authority.accepts_tempdb_capacity(space, &self.bounds)
             }
-            Some(PoolPoint::FileIo(file)) if source == FILE_LATENCY.id => self.authority.accepts_file_io(file),
+            Some(ResourcePoint::FileIo(file)) if source == FILE_LATENCY.id => self.authority.accepts_file_io(file),
             _ => false,
         }
     }
 
-    pub fn accepts_read<'a, Row: PoolSample + 'a>(
+    pub fn accepts_read<'a, Row: ResourceSample + 'a>(
         &self,
         rows: impl IntoIterator<Item = &'a Row>,
         complete: bool,

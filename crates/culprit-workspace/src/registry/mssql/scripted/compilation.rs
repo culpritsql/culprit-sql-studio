@@ -73,7 +73,7 @@ pub(super) fn original_focus() -> ActivityRequestFocus {
     }
 }
 
-fn bind(script: Script, request: &CollectionRequest) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
+fn bind(script: Script, request: &CollectionRequest) -> (Box<TelemetrySource>, Arc<ReadTrace>) {
     let (binding, focus) = LogicalBinding::admit(request, QueryCompilation).unwrap();
     let (native, trace) = script.capture(&request.budget, focus);
     (Box::new(binding.bind(native, request).unwrap()), trace)
@@ -162,7 +162,7 @@ fn prerequisite(original: &ActivityRequestFocus) -> CompilationAdmissionReport {
         gateways: vec![],
     }
 }
-fn source(before: NativeRow, after: NativeRow, shutdown: SourceShutdown) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
+fn source(before: NativeRow, after: NativeRow, shutdown: SourceShutdown) -> (Box<TelemetrySource>, Arc<ReadTrace>) {
     bind(Script { before, after, shutdown, ..Default::default() }, &request())
 }
 

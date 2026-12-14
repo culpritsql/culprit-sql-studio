@@ -9,7 +9,7 @@ impl TelemetryProvider for SqliteBinding {
     fn telemetry_source(
         &self,
         input: culprit_core::TelemetryRequest<'_>,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+    ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
         let request = input.require_ordinary()?;
         request.validate()?;
         let recipe = recipes::select(request)?;

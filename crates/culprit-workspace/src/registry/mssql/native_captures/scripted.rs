@@ -17,11 +17,11 @@ use std::{
 
 pub(super) struct SingleSource {
     request: CollectionRequest,
-    source: Mutex<Option<Box<dyn TelemetrySource>>>,
+    source: Mutex<Option<Box<TelemetrySource>>>,
 }
 
 impl SingleSource {
-    pub(super) fn new(request: CollectionRequest, source: Box<dyn TelemetrySource>) -> Self {
+    pub(super) fn new(request: CollectionRequest, source: Box<TelemetrySource>) -> Self {
         Self { request, source: Mutex::new(Some(source)) }
     }
 }
@@ -32,7 +32,7 @@ impl SourceFactory<BuiltinCaptureFiles> for SingleSource {
         crate::capture_fixture_roster()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         if *request != self.request {
             return Err(invalid_data());
         }
@@ -43,7 +43,7 @@ impl SourceFactory<BuiltinCaptureFiles> for SingleSource {
 pub(super) async fn capture(
     connection: &str,
     request: CollectionRequest,
-    source: Box<dyn TelemetrySource>,
+    source: Box<TelemetrySource>,
 ) -> (tempfile::TempDir, Outbox, CollectionManifest, PathBuf) {
     let factory = SingleSource::new(request.clone(), source);
     let directory = tempfile::tempdir().unwrap();

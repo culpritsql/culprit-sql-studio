@@ -1,5 +1,5 @@
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -45,7 +45,7 @@ fn bind_frame(frame: TableMemoryFrame, request: &CollectionRequest) -> Result<Fr
 pub fn bind_table_memory_capture(
     native: Box<dyn culprit_read::NativeFrozenCapture<Frame = TableMemoryFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<TableMemoryFrame, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     table_memory_target(request)?;
-    FrozenSource::new(BoundFrozenReader::new(native, bind_frame), request)
+    FrozenSource::bind(native, bind_frame, request)
 }

@@ -6,10 +6,7 @@ use crate::collector::outbox::{
     CaptureLookup, CaptureRoute, CompletedCaptureBudget, CompletedCaptureLookup, CompletedQueryHistory,
     CompletedSnapshot, Outbox, OutboxDelivery, ScopedCaptureLookup,
 };
-use culprit_core::analysis::{
-    page_server_reads::PageServerReadEvidence,
-    query_store_definitions::{QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord},
-};
+use culprit_core::analysis::page_server_reads::PageServerReadEvidence;
 use culprit_core::telemetry::*;
 use culprit_model::{
     error::Result,
@@ -17,6 +14,7 @@ use culprit_model::{
     limits::OperationHandle,
 };
 use culprit_protocol::TelemetryStream;
+use culprit_protocol::captured_snapshot::history::definitions::{QueryDefinitionEvidence, ReferencedQueryDefinition};
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};

@@ -1,0 +1,103 @@
+//! One account of which row, prerequisite and participants support a durable answer.
+use crate::{DiagnosticEvidenceRef, DiagnosticInputs, NativeRecordIdentity};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// The native owner names the receipts for its question and checks the meaning of each role.
+pub trait NativeAnswer {
+    fn inputs(&self) -> DiagnosticInputs<'_>;
+    fn roles_are_valid(&self) -> bool;
+}
+
+/// A typed reference to a durable result keeps rendering language-neutral and avoids copying native evidence.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum DiagnosticReport<Verdict, Native> {
+    /// Interpretation of the exact original row, including a source-reported reason when available.
+    OriginalObservation {
+        observation: DiagnosticEvidenceRef,
+        peers: Vec<DiagnosticEvidenceRef>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        verdict: Option<Verdict>,
+    },
+    Blocking {
+        observation: DiagnosticEvidenceRef,
+        participants: Vec<DiagnosticEvidenceRef>,
+    },
+    CurrentRequestWork {
+        observation: DiagnosticEvidenceRef,
+    },
+    #[serde(untagged)]
+    Native(Native),
+}
+
+impl<Verdict, Native> From<Native> for DiagnosticReport<Verdict, Native> {
+    fn from(report: Native) -> Self {
+        Self::Native(report)
+    }
+}
+
+impl<Verdict: Copy, Native> DiagnosticReport<Verdict, Native> {
+    pub fn original_verdict(&self) -> Option<Verdict> {
+        if let Self::OriginalObservation { verdict, .. } = self { *verdict } else { None }
+    }
+}
+
+impl<Verdict, Native: NativeAnswer> DiagnosticReport<Verdict, Native> {
+    fn inputs(&self) -> DiagnosticInputs<'_> {
+        match self {
+            Self::OriginalObservation { observation, peers, .. } => {
+                DiagnosticInputs::from_observation(observation, peers)
+            }
+            Self::Blocking { observation, participants } => {
+                DiagnosticInputs::from_observation(observation, participants)
+            }
+            Self::CurrentRequestWork { observation } => DiagnosticInputs::from_observation(observation, &[]),
+            Self::Native(report) => report.inputs(),
+        }
+    }
+
+    pub fn evidence(&self) -> &DiagnosticEvidenceRef {
+        self.inputs().observation
+    }
+
+    pub fn prerequisite(&self) -> Option<&DiagnosticEvidenceRef> {
+        self.inputs().prerequisite
+    }
+
+    /// Every contributing row participates in pinning, validation and immutable history.
+    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        self.inputs().references()
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let inputs = self.inputs();
+        let correct_roles = match self {
+            Self::Blocking { .. } => inputs.valid_blocking_population(),
+            Self::OriginalObservation { .. } => {
+                inputs.same_stream_participants()
+                    && matches!(
+                        inputs.observation.native_key,
+                        NativeRecordIdentity::Operational { .. }
+                            | NativeRecordIdentity::Replication { .. }
+                            | NativeRecordIdentity::Runtime(_)
+                            | NativeRecordIdentity::Deadlock { .. }
+                    )
+            }
+            Self::CurrentRequestWork { .. } => {
+                matches!(inputs.observation.native_key, NativeRecordIdentity::Operational { .. })
+            }
+            Self::Native(report) => report.roles_are_valid(),
+        };
+        correct_roles && inputs.originals_agree()
+    }
+}
+
+impl<Verdict, Native: NativeAnswer> super::DiagnosticReferences for DiagnosticReport<Verdict, Native> {
+    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        Self::references(self)
+    }
+}

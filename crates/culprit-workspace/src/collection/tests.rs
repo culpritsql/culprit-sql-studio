@@ -47,12 +47,12 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Baseline {
         crate::capture_fixture_roster()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         Ok(Box::new(FrozenSource::new(Reader { baseline: self.clone(), queries: 0 }, request)?))
     }
 }
 #[async_trait::async_trait]
-impl ObservationReader for Reader {
+impl ObservationReader<BuiltinCaptureFiles> for Reader {
     async fn observe(&mut self, _: &CollectionRequest) -> Result<FrozenObservation> {
         self.queries += 1;
         self.baseline.native_calls.fetch_add(1, Ordering::SeqCst);

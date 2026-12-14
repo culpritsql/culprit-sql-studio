@@ -9,9 +9,39 @@ pub(crate) use postgres::maintenance_matches_waiter;
 mod yugabyte;
 pub use yugabyte::bind_yugabyte_maintenance;
 
-/// An empty native result and a missing warehouse body carry no row that can identify the owner.
-pub(super) fn supports_target(target: &culprit_protocol::CollectionTarget) -> bool {
-    [postgres::ENGINE, yugabyte::ENGINE].contains(&target.engine())
+use culprit_postgres_knowledge::family::maintenance_progress::ProgressSources;
+const SOURCES: &[ProgressSources] = &[
+    culprit_postgres_knowledge::maintenance_progress::SOURCES,
+    culprit_yugabyte_knowledge::maintenance_progress::SOURCES,
+];
+
+fn profile(target: &culprit_protocol::CollectionTarget) -> Option<&'static ProgressSources> {
+    let owner = target.engine();
+    SOURCES.iter().find(|sources| sources.owner == owner)
+}
+
+/// A captured route carries a source claim even when it returned no row.
+pub(super) fn accepts_header(
+    target: &culprit_protocol::CollectionTarget,
+    route: &str,
+    sources: &[StateSourceCoverage],
+) -> bool {
+    let [coverage] = sources else {
+        return false;
+    };
+    profile(target).is_some_and(|owner| owner.matches_header(route, coverage))
+}
+
+/// Standalone snapshots can have opaque provider labels, including masked
+/// names. Recognized native views still have to agree with their owner.
+fn accepts_coverage(target: &culprit_protocol::CollectionTarget, coverage: &StateSourceCoverage) -> bool {
+    let Some(owner) = profile(target) else {
+        return false;
+    };
+    if SOURCES.iter().any(|sources| sources.recognizes(&coverage.source)) {
+        return owner.admits(coverage);
+    }
+    !super::CurrentRequestWorkProfile::ALL.into_iter().any(|request| request.source() == coverage.source)
 }
 
 pub type MaintenanceProgressSnapshot =
@@ -30,7 +60,7 @@ impl culprit_postgres_knowledge::family::maintenance_progress::ProgressCapture<c
         observed: usize,
         read_complete: bool,
     ) -> bool {
-        supports_target(&context.target)
+        accepts_coverage(&context.target, coverage)
             && FocusedRequestResult::accepts_readback(self, context, coverage, observed, read_complete)
     }
 

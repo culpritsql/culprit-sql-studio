@@ -38,13 +38,13 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for FixtureSour
         crate::collector::capture::test_capture_admission()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         assert!(self.source.matches_request(request).is_ok());
         Ok(Box::new(self.clone()))
     }
 }
 #[async_trait::async_trait]
-impl TelemetrySource for FixtureSource {
+impl CaptureSource<BuiltinCaptureFiles> for FixtureSource {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         Ok(self.source.clone())
     }

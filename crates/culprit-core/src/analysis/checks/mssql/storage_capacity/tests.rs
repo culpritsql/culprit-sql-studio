@@ -1,6 +1,7 @@
 use super::{Finding, StorageCapacityCheck, t};
-use crate::{SnapshotDraft as Snapshot, operations::SpaceUsage};
+use crate::SnapshotDraft as Snapshot;
 use culprit_model::coverage::StateSourceCoverage;
+use culprit_model::resources::SpaceUsage;
 use culprit_model::{
     FileKind,
     resources::{FileScope, StoragePointRef},

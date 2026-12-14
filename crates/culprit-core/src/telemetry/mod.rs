@@ -13,7 +13,7 @@ pub type CollectionManifest = culprit_protocol::CollectionManifest<
     ReadWorkMetrics,
 >;
 
-use async_trait::async_trait;
+pub use culprit_protocol::CaptureSource;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -23,7 +23,7 @@ pub use crate::derived_diagnosis::{
 };
 pub use crate::observation::{Observation, ObservationBody};
 use culprit_model::error::{Error, Result};
-use culprit_protocol::{CollectionReadFields, SourceCompletionFields, SourceShutdown, TelemetryStream};
+use culprit_protocol::{CollectionReadFields, SourceCompletionFields, TelemetryStream};
 
 #[doc(hidden)]
 pub mod publication;
@@ -229,7 +229,7 @@ pub use jobs::{
     TimescaleJobsSnapshot, bind_event_acquisition, check_mysql_event_wire_size,
 };
 pub(crate) use jobs::{
-    agent_accepts_row, agent_metadata_matches_source, timescale_metadata_accepts, timescale_metadata_matches_snapshot,
+    agent_metadata_matches_source, timescale_metadata_accepts, timescale_metadata_matches_snapshot,
     timescale_metadata_matches_source,
 };
 pub(crate) use maintenance_progress::maintenance_matches_waiter;
@@ -530,26 +530,8 @@ pub type SnapshotCompletionHeader = culprit_protocol::SnapshotCompletionHeader<N
 pub type SourceCompletion =
     SourceCompletionFields<QueryHistoryDescription, StateSnapshotDescription, SnapshotCompletionHeader>;
 
-/// A collector owns one source session. A dropped caller must cancel/disconnect native work; never return an
-/// uncertain session to a pool. Paged snapshots may deliver provisional batches from one owned statement; `finish`
-/// must drain its completion and late errors before final coverage can authorize publication.
-/// `describe` reports the source-native observation and retention evidence for the selected logical collection.
-/// Sources do not schedule other databases, persist cursors or publish to destinations; the controller owns those steps.
-#[async_trait]
-pub trait TelemetrySource: Send {
-    async fn describe(&mut self) -> Result<CollectionDescription>;
-    fn query_count(&self) -> u32;
-    /// None when the provider cannot measure its native read tasks.
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        None
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead>;
-    /// Recheck native ownership/identity and finish coverage. Acquired history owners and paged snapshots
-    /// require their typed completion; a plain Verified result cannot bypass those final checks.
-    async fn finish(&mut self) -> Result<SourceCompletion>;
-    /// Finish cancellation/disconnect handling before a controller exits its runtime.
-    async fn close(&mut self) -> SourceShutdown;
-}
+/// A session reading the installed engine union through the protocol's native source contract.
+pub type TelemetrySource = dyn CaptureSource<BuiltinCaptureFiles>;
 
 #[cfg(test)]
 mod tests {

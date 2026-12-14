@@ -14,9 +14,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::facts::EngineFact;
-use crate::operations::{IndexUsageScope, SpaceUsage};
 use crate::telemetry::{DiagnosticRevision, SnapshotDataset, StatementCounterSnapshot};
 use crate::{RecordedProviderAcquisition, RecordedSourceAcquisition};
+use culprit_model::catalog::IndexUsageScope;
+use culprit_model::resources::SpaceUsage;
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
 use culprit_model::workload::LoggedFailure;
 use culprit_model::{
@@ -118,6 +119,18 @@ impl Observation {
             .is_valid_sample()
             .then_some(observation)
             .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+
+    /// The selected registration and the local retained population must admit the same native row.
+    pub(crate) fn require_declared_sample(&self, source: &crate::telemetry::CollectionDescription) -> Result<()> {
+        let ObservationBody::DeclaredSample(sample) = &self.body else {
+            return Err(CollectionStop::InvalidPage.error());
+        };
+        match sample {
+            DeclaredSample::SuspectPages(_) => {
+                crate::telemetry::retained_suspect_pages(source, &[self], true).map(drop)
+            }
+        }
     }
 
     pub fn declared_sample(sample: DeclaredSample) -> Self {

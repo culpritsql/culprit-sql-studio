@@ -2,6 +2,9 @@
 use crate::{DiagnosticCaptureRef, DiagnosticCheckpoint, diagnostic_revision::DiagnosticRevision};
 use serde::{Deserialize, Serialize};
 
+mod transition;
+pub use transition::{CheckedTransition, UpdateViolation};
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DiagnosticUpdate<Episode, Intent> {

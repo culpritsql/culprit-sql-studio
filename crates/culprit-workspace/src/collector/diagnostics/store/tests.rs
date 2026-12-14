@@ -592,7 +592,13 @@ fn recovery_before_enrichment_retains_pending_analysis_and_a_later_result_does_n
     episode.revision = "3".parse().unwrap();
     episode.analysis = DiagnosticAnalysisStatus::Unresolved;
     episode.issue = Some(DiagnosticAnalysisIssue::EvidenceUnavailable);
-    files.commit_diagnostics(input.clone(), update(&input, vec![episode], "no-more-evidence")).unwrap();
+    let closed = files.commit_diagnostics(input.clone(), update(&input, vec![episode], "no-more-evidence")).unwrap();
+    // With no row or current episode left, the revision must still protect the inventory
+    // that proved the request absent until this particular result has been archived.
+    let owner = format!("derived:{}", closed.observation_id);
+    assert!(
+        files.journal.with_conn(|conn| capture_journal::pins::owns_pin(conn, &owner, &empty.observation_id)).unwrap()
+    );
     assert!(
         files
             .diagnostic_input(&empty.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)

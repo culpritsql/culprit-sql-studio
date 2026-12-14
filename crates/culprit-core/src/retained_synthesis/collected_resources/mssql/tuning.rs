@@ -28,9 +28,7 @@ pub fn tuning(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<Tun
     let mut observations = Vec::new();
     let mut sources = Vec::new();
     for input in inputs {
-        input.database()?;
-        input.bounds()?;
-        sources.push(input.outcome()?);
+        sources.push(input.database_outcome()?);
         observations.extend(input.into_rows());
     }
     let report = culprit_core::analysis::tuning::explain(&observations, &sources)

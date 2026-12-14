@@ -5,6 +5,7 @@ use culprit_protocol::{NativeReadContext, ObservationReadContext};
 use super::{InstanceResourceRead, MssqlInstanceResourceObservation};
 
 pub mod numa_nodes;
+pub mod operational;
 pub mod process_cpu;
 pub mod schedulers;
 pub mod snapshot;

@@ -6,9 +6,9 @@ use crate::{
     Observation,
     facts::{EngineFact, MysqlFact},
     telemetry::{
-        ActivityRequestFocus, CollectionDescription, CollectionRequest, ObjectDefinitionFact, ObjectDefinitionRecord,
-        SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, bind_event_acquisition,
-        bind_mariadb_thread_group,
+        ActivityRequestFocus, BuiltinCaptureFiles, CollectionDescription, CollectionRequest, ObjectDefinitionFact,
+        ObjectDefinitionRecord, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
+        bind_event_acquisition, bind_mariadb_thread_group,
     },
 };
 use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
@@ -138,7 +138,7 @@ pub fn bind_mysql_instance(
 
 pub struct MysqlPageBinding;
 
-impl<R> super::PageBinding<R> for MysqlPageBinding
+impl<R> super::PageBinding<BuiltinCaptureFiles, R> for MysqlPageBinding
 where
     R: NativePagedCapture<
             Header = MysqlPagedHeader,
@@ -302,7 +302,7 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
             }),
         ),
     };
-    FrozenObservation::blocking(
+    crate::read_adapter::blocking_frame(
         request,
         context,
         culprit_mysql_knowledge::ID,
@@ -390,7 +390,7 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             };
             Ok(FrozenObservation { description, records })
         }
-        FrozenCapture::Activity(frame) => FrozenObservation::activity(
+        FrozenCapture::Activity(frame) => crate::read_adapter::activity_frame(
             *frame,
             culprit_mysql_knowledge::ID,
             culprit_mysql_knowledge::activity::SOURCE,
@@ -403,7 +403,7 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
                 .database_request_focus(SnapshotDataset::CurrentRequestWork)
                 .ok_or_else(|| CollectionStop::InvalidPage.error())?;
             let snapshot = bind_mysql_current_request(*read, Some(Box::new(original.clone())))?;
-            Ok(FrozenObservation::current_work(snapshot))
+            Ok(crate::read_adapter::current_work_frame(snapshot))
         }
         FrozenCapture::Deadlocks { database, history, events } => {
             let description = CollectionDescription {

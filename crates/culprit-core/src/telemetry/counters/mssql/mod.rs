@@ -1,7 +1,7 @@
 //! Bind the selected processor population to the exact database engine, instance and source.
 mod process_cpu;
-use crate::telemetry::{CollectionDescription, NativeDataset, SnapshotDataset, SourceObservation};
-use culprit_mssql::resources::processor_capture::ProcessorRead;
+use crate::telemetry::{CollectionDescription, SourceObservation};
+use culprit_mssql::resources::{processor_capture::ProcessorRead, sample::ResourceSample};
 pub use process_cpu::cpu_profile_header_is_valid;
 
 impl CollectionDescription {
@@ -14,11 +14,7 @@ impl CollectionDescription {
         let SourceObservation::Snapshot { snapshot, header, scope } = &self.observation else {
             return false;
         };
-        self.source == read.source()
-            && snapshot.dataset == SnapshotDataset::Native(NativeDataset::Mssql(read.dataset()))
-            && snapshot.is_valid()
-            && read.accepts_header(header.is_some() || scope.is_some())
-            && read.accepts_population(&self.target, &self.partition, &snapshot.sources)
+        read.accepts_header(header.is_some() || scope.is_some()) && read.matches_snapshot(self, snapshot)
     }
 }
 

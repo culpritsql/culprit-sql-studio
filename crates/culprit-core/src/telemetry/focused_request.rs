@@ -11,7 +11,7 @@ impl culprit_protocol::request_work::RequestCapture<NativeDataset, ActivityObser
     fn matches_recorded_request(&self, snapshot: &StateSnapshotDescription, result: &FocusedRequestResult) -> bool {
         match snapshot.dataset {
             SnapshotDataset::MaintenanceProgress => {
-                super::maintenance_progress::supports_target(&self.target)
+                super::maintenance_progress::accepts_header(&self.target, &self.source, &snapshot.sources)
                     && self.observation.maintenance_progress_result() == Some((snapshot, result))
             }
             SnapshotDataset::CurrentRequestWork => {
@@ -58,6 +58,6 @@ impl crate::Observation {
             return false;
         }
         let Some(fact) = self.body.engine_fact() else { return false };
-        fact.matches_request_point(context, profile, result)
+        fact.matches_request_point(context, source, profile, result)
     }
 }

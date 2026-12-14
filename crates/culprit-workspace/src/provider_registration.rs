@@ -11,7 +11,7 @@ use culprit_model::{
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 use std::sync::Arc;
-#[cfg(feature = "collector")]
+#[cfg(all(test, feature = "collector"))]
 mod profile;
 #[cfg(feature = "collector")]
 use {
@@ -24,7 +24,7 @@ pub type RecipeQualificationFactory = Arc<
     dyn Fn(
             &ConnectionSpec,
             &culprit_core::telemetry::CollectionRequest,
-        ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>>
+        ) -> Result<Box<culprit_core::telemetry::TelemetrySource>>
         + Send
         + Sync,
 >;
@@ -175,11 +175,11 @@ impl ProviderRegistration {
         provider: &dyn Provider,
         request: &CollectionRequest,
         profile: &SourceProfileAdmission,
-    ) -> Result<Box<dyn TelemetrySource>> {
+    ) -> Result<Box<TelemetrySource>> {
         self.validate_profile(request, profile)?;
         let source =
             provider.telemetry()?.telemetry_source(culprit_core::TelemetryRequest::Profiled { request, profile })?;
-        Ok(Box::new(profile::ProfileSource::new(source, profile.clone())))
+        Ok(profile.watch_source(source))
     }
 
     pub fn qualification_component(&self) -> Option<&ComponentVersion> {
@@ -295,7 +295,7 @@ impl ProviderRegistration {
         &self,
         spec: &ConnectionSpec,
         request: &culprit_core::telemetry::CollectionRequest,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+    ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
         self.qualification_factory
             .as_ref()
             .ok_or_else(|| Error::invalid(culprit_model::t!("engine.registry.invalid_qualification")))?(

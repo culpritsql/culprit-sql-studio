@@ -601,7 +601,7 @@ mod tests {
         invalid.size_bytes = Some(8.0 * 1024.0 * 1024.0);
         invalid.counters_since = Some("2026-10-01T12:00:00Z".into());
         r.snapshot.indexes.push(invalid);
-        r.snapshot.set_index_usage_scope(Some(crate::operations::IndexUsageScope::ObservedMembers));
+        r.snapshot.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::ObservedMembers));
         r.snapshot.server.missing.retain(|missing| missing.capability != culprit_model::Capability::IndexUsage);
         r.snapshot.server.capabilities.push(culprit_model::Capability::IndexUsage);
         assert!(

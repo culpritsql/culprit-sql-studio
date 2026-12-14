@@ -1,13 +1,12 @@
 //! Attach the SQL Server scan's families in stable observation order at native composition.
-use super::{MssqlFact, bind_operational_scan};
+use super::MssqlFact;
 use crate::telemetry::NativeDataset;
 use crate::{
-    Observation, ObservationBody, ResourceSample, SnapshotNative, operations::IndexUsageScope, source_id,
-    telemetry::CompilerAdmissionSnapshot,
+    Observation, ObservationBody, ResourceSample, SnapshotNative, source_id, telemetry::CompilerAdmissionSnapshot,
 };
 use culprit_model::posture::PostureSnapshot;
 use culprit_model::{Coverage, MeasurementScope, SnapshotBaseFields};
-use culprit_mssql::scan::{MssqlScanOriginals, ScanIndexUsageScope};
+use culprit_mssql::scan::MssqlScanOriginals;
 use culprit_mssql::{
     agent_jobs::JOBS as MSSQL_AGENT_JOBS_SOURCE, catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
 };
@@ -110,9 +109,7 @@ pub fn bind_performance_counters(
 
 impl SnapshotNative {
     pub fn bind_mssql_scan(&mut self, base: &mut SnapshotBaseFields, originals: MssqlScanOriginals) -> Coverage {
-        let index_usage_scope = match originals.index_usage_scope() {
-            ScanIndexUsageScope::ConnectedMember => IndexUsageScope::ConnectedMember,
-        };
+        let index_usage_scope = originals.index_usage_scope();
         if let Some(read) = originals.indexed_views {
             self.record_mssql(
                 culprit_model::coverage::sources::INDEXES,
@@ -189,9 +186,7 @@ impl SnapshotNative {
         }
         self.plan_cache = originals.plan_cache;
         self.tuning = originals.tuning;
-        let storage = bind_operational_scan(&base.server.database, originals.storage);
-        self.observations.extend(storage.observations);
-        self.suspect_pages = storage.suspect_pages;
+        let coverage = self.bind_storage(originals.storage);
         if let Some(read) = originals.memory_failures {
             self.record_mssql(read.source.clone(), read.scope, MssqlFact::MemoryFailures(Box::new(read)));
         }
@@ -222,7 +217,7 @@ impl SnapshotNative {
         if let Some(read) = originals.extended_events {
             self.record_mssql(read.source.clone(), MeasurementScope::Server, MssqlFact::ExtendedEvents(Box::new(read)));
         }
-        storage.coverage
+        coverage
     }
 
     fn record_mssql(&mut self, source: impl Into<String>, scope: MeasurementScope, fact: MssqlFact) {

@@ -7,23 +7,12 @@ use culprit_protocol::{CollectionStop, NativeReadContext};
 
 impl CollectionDescription {
     pub(crate) fn database_counter_read(&self) -> Result<DatabaseCounterRead<'_>> {
-        let SourceObservation::Snapshot {
-            snapshot,
-            header: None,
-            scope:
-                Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabasePerformanceCountersScope {
-                    native_database,
-                    database_writable,
-                })),
-        } = &self.observation
+        let SourceObservation::Snapshot { snapshot, header: None, scope: Some(crate::facts::EngineFact::Mssql(scope)) } =
+            &self.observation
         else {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         };
-        if !self.observation.covers_request() {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        let context = snapshot.read_context(&self.target, &self.partition, Some(*database_writable));
-        DatabaseCounterRead::bind(context, native_database, &snapshot.sources)
+        scope.database_counter_read(snapshot, self)
     }
 }
 

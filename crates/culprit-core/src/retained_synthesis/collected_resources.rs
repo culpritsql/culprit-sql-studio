@@ -39,12 +39,10 @@ mod counter_ratios;
 pub use counter_ratios::counter_ratios;
 pub use mssql::compiler_admission::compiler_admission;
 pub use mssql::wait_counters::{wait_counters, wait_counters_in};
-mod maintenance_progress;
-pub use maintenance_progress::maintenance_progress;
+mod focused_requests;
+pub use focused_requests::{current_request_work, maintenance_progress};
 mod maintenance_blocking;
 pub use maintenance_blocking::maintenance_blocking_in;
-mod current_request_work;
-pub use current_request_work::current_request_work;
 pub mod jobs;
 pub use jobs::jobs_in;
 mod replication;
@@ -129,8 +127,6 @@ pub fn explain_operational_in(
     let report = crate::retained_synthesis::operational_reports::explain_in(kind, &read, owner, roster, meaning)?;
     Ok((context, report))
 }
-
-mod query_store_definitions;
 
 mod session_census;
 mod storage;

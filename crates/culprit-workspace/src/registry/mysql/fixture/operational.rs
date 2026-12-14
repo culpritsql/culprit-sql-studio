@@ -80,7 +80,7 @@ impl SourceFactory<BuiltinCaptureFiles> for OperationalSource {
         crate::capture_fixture_roster()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.0
             .as_telemetry()
             .ok_or_else(|| CollectionStop::InvalidPage.error())?

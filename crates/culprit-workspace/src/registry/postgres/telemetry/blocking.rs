@@ -3,7 +3,7 @@
 use super::*;
 #[cfg(test)]
 use culprit_core::read_adapter::FrozenObservation;
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_blocking};
+use culprit_core::read_adapter::{FrozenSource, bind_postgres_blocking};
 use culprit_model::error::Result;
 #[cfg(test)]
 use culprit_pgwire_host::NativeRead;
@@ -17,14 +17,14 @@ pub(in crate::registry::postgres) use culprit_postgres_provider::capture::blocki
 pub(in crate::registry::postgres) fn source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     open(driver, request, None)
 }
 pub(in crate::registry::postgres) fn profile_source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     if bounded_budget(&request.budget) != request.budget {
         return Err(invalid());
     }
@@ -34,14 +34,14 @@ fn open(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     profile: Option<ReadProfile>,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
     let (guard, required_major) = ReadProfile::into_reader(profile);
     let reader = driver.read_focused(selected(&request)?, request.budget.clone(), guard, required_major);
-    Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_blocking), &request)?))
+    Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_blocking, &request)?))
 }
 fn selected(request: &CollectionRequest) -> Result<BlockingRequest> {
     let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {

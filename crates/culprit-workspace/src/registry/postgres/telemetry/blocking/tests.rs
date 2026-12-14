@@ -147,17 +147,9 @@ fn scripted() -> NativeReader {
         ..Default::default()
     }
 }
-fn source(
-    io: NativeReader,
-    request: &CollectionRequest,
-) -> FrozenSource<
-    BoundFrozenReader<
-        culprit_postgres_knowledge::backend_activity::BlockingRead,
-        culprit_protocol::read_metrics::ClientReadMetrics,
-    >,
-> {
+fn source(io: NativeReader, request: &CollectionRequest) -> FrozenSource {
     let reader = FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), None, Ok(None));
-    FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_blocking), request).unwrap()
+    FrozenSource::bind(Box::new(reader), bind_postgres_blocking, request).unwrap()
 }
 #[tokio::test]
 async fn focused_blocking_cannot_replace_the_role_of_the_verified_native_reader() {
@@ -457,7 +449,7 @@ impl crate::collector::capture::SourceFactory<culprit_core::telemetry::BuiltinCa
         crate::collector::capture::test_capture_admission()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         Ok(Box::new(source(self.0.lock().unwrap().take().expect("one owned source acquisition"), request)))
     }
 }

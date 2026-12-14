@@ -1,8 +1,6 @@
-use super::{
-    CollectionDescription, Result, SchedulerReport, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    explain_source,
-};
+use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use crate::{Pressure, SnapshotDraft as Snapshot};
+use culprit_model::Result;
 use culprit_model::{MeasurementScope, t};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -15,6 +13,7 @@ use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     time::ResetMarker,
 };
+use culprit_mssql::resources::instance::report::SchedulerReport;
 use culprit_mssql::resources::{
     MSSQL_SCHEDULER_OBJECT, native_fields::MssqlNativeFieldKind, schedulers::MSSQL_SCHEDULER_FIELDS,
 };
@@ -90,8 +89,10 @@ fn observation(sample: NativeCounterSet) -> crate::Observation {
 }
 
 fn explain(source: &CollectionDescription, rows: &[crate::Observation], complete: bool) -> Result<SchedulerReport> {
-    let coverage = &source.observation.snapshot().unwrap().sources[0];
-    explain_source(source, coverage, &rows.iter().collect::<Vec<_>>(), complete)
+    source
+        .instance_operations(rows, complete)?
+        .schedulers()?
+        .ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())
 }
 
 #[test]

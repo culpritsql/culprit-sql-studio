@@ -381,14 +381,14 @@ fn restored_grant_peers_keep_their_own_receipt_and_original_metrics_in_any_order
     let records = grant_records(&rows);
     let mut reversed = super::original_rows(&rows, &records);
     reversed.reverse();
-    assert!(report.matches_request_memory_input(&source, &reversed));
+    assert!(source.matches_request_memory_input(&report, &reversed));
     let mut changed = rows[0].1.clone();
     changed.wait_ms = Some("10000".into());
     assert!(changed.is_valid());
     assert_eq!(changed.key().unwrap(), rows[0].1.key().unwrap());
     for (first, second) in [(&rows[1].1, &rows[0].1), (&changed, &rows[1].1)] {
         let replaced = [grant_record(first), grant_record(second), grant_record(&rows[2].1)];
-        assert!(!report.matches_request_memory_input(&source, &super::original_rows(&rows, &replaced)));
+        assert!(!source.matches_request_memory_input(&report, &super::original_rows(&rows, &replaced)));
     }
 }
 

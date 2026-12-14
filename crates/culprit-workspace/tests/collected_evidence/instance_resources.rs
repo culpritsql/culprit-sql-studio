@@ -6,6 +6,7 @@ use culprit_model::{
     plan::digest,
     runtime_measurement::MeasurementValue,
 };
+use culprit_mssql::resources::instance::report::process_cpu::interval::compare_cpu_originals;
 use culprit_mssql::resources::{
     instance::INSTANCE_RESOURCES_SOURCE,
     native_fields::MssqlNativeFieldKind,
@@ -21,6 +22,39 @@ use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::coverage::SourceState;
+
+#[test]
+fn the_instance_report_checks_every_declared_source_before_selecting_its_own_point() {
+    use crate::capture_fixtures::instance_resources::instance_resource_evidence;
+    use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
+    use culprit_core::analysis::instance_resources::explain_source;
+
+    let (mut source, points) = instance_resource_evidence(InstanceResourceCase::Exact);
+    let (clerks, records) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
+    let [TelemetryRecord::Operational(point)] = points.as_slice() else { panic!() };
+    let [
+        TelemetryRecord::Operational(first),
+        TelemetryRecord::Operational(second),
+        TelemetryRecord::Operational(foreign),
+    ] = records.as_slice()
+    else {
+        panic!()
+    };
+    let clerk_coverage = &clerks.observation.snapshot().unwrap().sources[0];
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.records += clerk_coverage.records;
+    snapshot.sources.push(clerk_coverage.clone());
+    assert!(source.partition_is_consistent());
+
+    let complete = explain_source(&source, [point, first, second], true).unwrap();
+    let partial = explain_source(&source, [point, first], false).unwrap();
+    assert_eq!(partial.observed_at, complete.observed_at);
+    assert_eq!(partial.read_complete, Some(false));
+
+    assert!(explain_source(&source, [point, first], true).is_err());
+    assert!(explain_source(&source, [point, first, first], true).is_err());
+    assert!(explain_source(&source, [point, foreign], false).is_err());
+}
 
 #[tokio::test]
 async fn original_processor_cpu_source_replays_separately_from_the_instance_resource_point_without_requery() {
@@ -586,7 +620,7 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
     let culprit_core::ObservationBody::CounterSet(sample) = &mut row.body else { panic!() };
     sample.counters[0].value = MeasurementValue::count(2001);
     assert!(!changed.is_valid());
-    assert!(culprit_core::analysis::instance_resources::compare_cpu_originals(&first, &changed).is_err());
+    assert!(compare_cpu_originals(&first, &changed).is_err());
     for input in ["process_utilization", "system_idle"] {
         let mut altered = first.clone();
         let row = altered.observations.iter_mut().find(|row| row.source == MSSQL_CPU_HISTORY_SOURCE).unwrap();
@@ -603,7 +637,7 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
     let SourcePartition::InstanceLocal { epoch, .. } = &mut foreign.description.partition else { panic!() };
     *epoch = Some(digest(b"foreign-process"));
     assert!(!foreign.is_valid());
-    assert!(culprit_core::analysis::instance_resources::compare_cpu_originals(&first, &foreign).is_err());
+    assert!(compare_cpu_originals(&first, &foreign).is_err());
 }
 
 fn replay_cpu_originals(

@@ -30,13 +30,8 @@ impl LogicalBinding {
         {
             return Ok((Self { read, focus_key: None }, None));
         }
-        let CollectionSelection::SourceRead { focus, execution } = &request.selection else {
-            return Err(invalid_data());
-        };
-        let SourceReadExecutionScope::Logical(owner) = execution.as_ref() else { return Err(invalid_data()) };
-        if focus.question != SourceReadQuestion::Mssql(read.question()) {
-            return Err(invalid_data());
-        }
+        let (focus, execution) = request.selection.selected_read(SourceReadQuestion::Mssql(read.question()))?;
+        let owner = execution.logical().ok_or_else(invalid_data)?;
         let query_id = match &focus.prerequisite {
             SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedQueryHistoryFailure { query }) => {
                 Some(query.query_id.clone())
@@ -57,7 +52,7 @@ impl LogicalBinding {
         SnapshotSource::new(native, self, request)
     }
 }
-impl<R> PageBinding<R> for LogicalBinding
+impl<R> PageBinding<BuiltinCaptureFiles, R> for LogicalBinding
 where
     R: NativePagedCapture<Header = LogicalHeader, Row = LogicalRow, Settings = Infallible, Work = SourceReadMetrics>,
 {

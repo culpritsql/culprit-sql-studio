@@ -127,7 +127,7 @@ fn filegroups_cannot_be_rebranded_as_log_or_temp_capacity_even_with_matching_cov
 #[test]
 fn retained_charts_use_native_filegroup_names_and_do_not_invent_missing_evidence() {
     let mut read = StorageRead::from_source(&snapshot_source(), rows(), true).unwrap();
-    let projected = crate::facts::mssql::projected_spaces(&read);
+    let projected = read.projected_spaces().collect::<Vec<_>>();
     let [usage] = projected.as_slice() else { panic!("native files do not add a second allocation") };
     assert_eq!(usage.name, culprit_mssql::resources::space::filegroup_name("sample", "PRIMARY"));
     assert_eq!(usage.used_bytes, 0.0);
@@ -137,20 +137,16 @@ fn retained_charts_use_native_filegroup_names_and_do_not_invent_missing_evidence
     let crate::ObservationBody::OperationalSpace(space) = &mut read.observations[0].body else { panic!() };
     space.native_name = None;
     assert!(read.is_valid());
-    assert!(crate::facts::mssql::projected_spaces(&read).is_empty());
+    assert!(read.projected_spaces().next().is_none());
     assert!(read.space(origin).is_some());
 }
 
-#[test]
-fn retained_tempdb_charts_keep_allocation_labels_and_zero_but_skip_unmeasured_parts() {
+fn tempdb_allocations() -> StorageRead {
     let mut source = snapshot_source();
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = 1;
     header.sources = vec![StateSourceCoverage::collected(crate::source_id::TEMP_CAPACITY.into(), 1)];
-    let mut row = rows().remove(0);
-    row.source = crate::source_id::TEMP_CAPACITY.into();
-    row.key = "shared-tempdb".into();
-    let crate::ObservationBody::OperationalSpace(space) = &mut row.body else { panic!() };
+    let crate::ObservationBody::OperationalSpace(mut space) = rows().remove(0).body else { panic!() };
     space.kind = FileKind::Temp;
     space.scope = culprit_model::resources::FileScope::Server;
     space.population = StoragePopulation::SharedTempdbDataFiles;
@@ -161,13 +157,51 @@ fn retained_tempdb_charts_keep_allocation_labels_and_zero_but_skip_unmeasured_pa
         SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some("0".into()) },
         SpaceAllocation { kind: SpaceAllocationKind::VersionStore, bytes: None },
     ];
-    let read = StorageRead::from_source(&source, vec![row], true).unwrap();
-    let projected = crate::facts::mssql::projected_spaces(&read);
+    let row = crate::Observation::sample(
+        crate::source_id::TEMP_CAPACITY,
+        "shared-tempdb",
+        crate::ObservationBody::OperationalSpace(space),
+    );
+    assert_eq!(row.scope, culprit_model::MeasurementScope::Server);
+    StorageRead::from_source(&source, vec![row], true).unwrap()
+}
+
+#[test]
+fn retained_tempdb_charts_keep_allocation_labels_and_zero_but_skip_unmeasured_parts() {
+    let read = tempdb_allocations();
+    let projected = read.projected_spaces().collect::<Vec<_>>();
     let [usage] = projected.as_slice() else { panic!() };
     assert_eq!(usage.name, culprit_mssql::resources::space::tempdb_name());
     let [measured] = usage.parts.as_slice() else { panic!() };
     assert_eq!(measured.name, SpaceAllocationKind::UserObjects.label());
     assert_eq!(measured.bytes, 0.0);
+}
+
+#[test]
+fn a_native_storage_read_requires_its_owner_even_without_a_database_file() {
+    let mut source = snapshot_source();
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
+    header.records = 1;
+    header.sources = vec![StateSourceCoverage::collected(crate::source_id::FILE_CAPACITY.into(), 1)];
+    let row = rows().remove(0);
+    let mut read = StorageRead::from_source(&source, vec![row.clone()], true).unwrap();
+    assert!(read.is_valid());
+
+    source.target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "sample",
+        "fixture.invalid",
+        1433,
+        None,
+    )
+    .into();
+    assert!(source.partition_is_consistent());
+    assert!(StorageRead::from_source(&source, vec![row], true).is_err());
+    read.target = source.target;
+    let ObservationReadContext::Native { context } = &mut read.context else { panic!() };
+    context.target = read.target.clone();
+    assert!(read.context.is_valid());
+    assert!(!read.is_valid());
 }
 
 #[test]
@@ -462,4 +496,32 @@ fn native_database_file_rows_cannot_acquire_foreign_engine_or_shared_target_auth
         native: NativeIdentity::new("original-instance"),
     });
     assert!(!read.is_valid());
+}
+
+#[test]
+fn recorded_tempdb_allocation_parts_require_their_original_measurements() {
+    use crate::analysis::storage::allocations;
+    let mut snapshot: crate::SnapshotDraft =
+        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+            .unwrap();
+    let read = tempdb_allocations();
+    snapshot.set_spaces(read.projected_spaces().collect());
+    crate::facts::mssql::set_storage_read(&mut snapshot, Some(Box::new(read)));
+    let mut projected = snapshot.spaces().next().unwrap().clone();
+    assert_eq!(projected.parts.len(), 1);
+    // Display labels depend on language and disclosure. Authority belongs to the measured values.
+    projected.parts[0].name = "masked".into();
+    snapshot.set_spaces(vec![projected.clone()]);
+    assert!(allocations(&snapshot).is_ok());
+
+    projected.parts[0].bytes = 1.0;
+    snapshot.set_spaces(vec![projected.clone()]);
+    assert!(allocations(&snapshot).is_err());
+    projected.parts[0].bytes = 0.0;
+    projected.parts.push(projected.parts[0].clone());
+    snapshot.set_spaces(vec![projected.clone()]);
+    assert!(allocations(&snapshot).is_err());
+    projected.parts.clear();
+    snapshot.set_spaces(vec![projected]);
+    assert!(allocations(&snapshot).is_err());
 }

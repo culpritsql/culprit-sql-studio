@@ -129,7 +129,7 @@ fn two_part_relation_owners_remove_the_database_from_a_collector_note() {
 
 #[test]
 fn shared_envelopes_keep_valid_sample_coordinates_without_accepting_arbitrary_slot_metadata() {
-    use crate::operations::IndexUsageScope;
+    use culprit_model::catalog::IndexUsageScope;
     use culprit_model::resources::SequenceCapacity;
     let mut slot = observation(PRIVATE);
     slot.body = ObservationBody::IndexUsageScope(IndexUsageScope::AllReadMembers);
@@ -200,4 +200,32 @@ fn public_native_gaps_replay_only_for_the_admitted_source_owner_and_argument_fre
     labels.outcome(&mut read);
     assert!(!serde_json::to_string(&read).unwrap().contains(PRIVATE));
     assert_eq!(read.reason_text(), Some(omitted.render().as_str()));
+}
+
+#[test]
+fn refused_reads_release_only_their_own_source_labels_for_every_builtin_owner() {
+    let lookup = StampLookup::unstamped();
+    for owner in culprit_portable_roster::builtin_roster().engines() {
+        let mut labels = SourceLabels::new(owner.spec().id, &lookup);
+        let mut reference = SourceLabels::new(owner.spec().id, &lookup);
+        let first = reference.name("accepted-before");
+        let next = reference.name("accepted-after");
+        assert_ne!(first, next);
+        labels
+            .try_read(|labels| {
+                assert_eq!(labels.name("accepted-before"), first);
+                Ok(())
+            })
+            .unwrap();
+        let refused = labels.try_read(|labels| {
+            assert_eq!(labels.name("accepted-before"), first);
+            assert_eq!(labels.name(PRIVATE), next);
+            assert_ne!(labels.name("discarded"), next);
+            Err::<(), _>(culprit_protocol::CollectionStop::InvalidPage.error())
+        });
+        assert!(refused.is_err());
+        assert_eq!(labels.name("accepted-before"), first);
+        assert_eq!(labels.name("accepted-after"), next);
+        assert_ne!(labels.name(PRIVATE), next);
+    }
 }

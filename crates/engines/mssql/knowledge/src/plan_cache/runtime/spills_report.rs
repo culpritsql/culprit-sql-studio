@@ -17,7 +17,7 @@ use crate::plan_cache::definitions::MssqlCachedPayload;
 
 pub mod binding;
 mod native;
-pub use native::{explain_captured, explain_read, observation_key};
+pub use native::{explain_captured, explain_read};
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.completed_spills.title"));

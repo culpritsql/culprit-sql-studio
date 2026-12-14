@@ -4,10 +4,10 @@
 use super::{EngineFact, NativeSlot};
 use crate::RecordedProviderAcquisition;
 use crate::observation::PROVIDER_ACQUISITION;
-use crate::operations::IndexUsageScope;
 use crate::telemetry::MaintenanceProgressSnapshot;
 use crate::telemetry::StatementCounterSnapshot;
 use crate::{Observation, ObservationBody, SnapshotDraft};
+use culprit_model::catalog::IndexUsageScope;
 use culprit_model::{EngineRefusal, Result};
 use culprit_model::{MeasurementScope, posture::PostureSnapshot};
 use std::collections::HashSet;

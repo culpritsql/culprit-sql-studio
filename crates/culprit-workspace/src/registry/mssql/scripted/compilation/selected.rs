@@ -115,7 +115,7 @@ fn selected_source(
     request: &CollectionRequest,
     batches: Vec<Batch>,
     shutdown: SourceShutdown,
-) -> (Box<dyn TelemetrySource>, Arc<ReadTrace>) {
+) -> (Box<TelemetrySource>, Arc<ReadTrace>) {
     bind(Script { batches, shutdown, ..Default::default() }, request)
 }
 fn answer(

@@ -6,11 +6,11 @@ use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::{MssqlFact, bind_activity_point};
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
-use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
+use culprit_model::time::SourceContinuity;
 use culprit_mssql::{request_work::task_space::TaskSpaceRead, row::invalid_data};
 
 pub fn bind_task_space_snapshot(
@@ -24,6 +24,8 @@ pub fn bind_task_space_snapshot(
     }
 }
 
+const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors);
+
 pub fn task_space_request(request: &CollectionRequest) -> Result<Option<culprit_protocol::LocalResourceReadScope>> {
     request.validate()?;
     request.subject.require_database()?;
@@ -32,12 +34,8 @@ pub fn task_space_request(request: &CollectionRequest) -> Result<Option<culprit_
             dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
             input: None,
         } => Ok(None),
-        CollectionSelection::SourceRead { focus, execution }
-            if focus.question == SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors) =>
-        {
-            let SourceReadExecutionScope::Local(scope) = execution.as_ref() else {
-                return Err(invalid_data());
-            };
+        CollectionSelection::SourceRead { .. } => {
+            let (_, scope) = request.selection.local_read(QUESTION)?;
             Ok(Some(scope.clone()))
         }
         _ => Err(invalid_data()),
@@ -47,15 +45,8 @@ fn bind_task_space(read: TaskSpaceRead, request: &CollectionRequest) -> Result<F
     let coverage = read.coverage()?;
     let TaskSpaceRead { context, snapshot, .. } = read;
     let description = match &request.selection {
-        CollectionSelection::SourceRead { focus, execution } => {
-            if !execution.matches_context(&context) {
-                return Err(CollectionStop::SourceChanged.error());
-            }
-            focus.snapshot_description(
-                SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
-                context,
-                coverage,
-            )?
+        CollectionSelection::SourceRead { .. } => {
+            request.selection.captured_read(&context)?.snapshot_description(QUESTION, context, coverage)?
         }
         CollectionSelection::Snapshot {
             dataset: dataset @ SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)),
@@ -91,7 +82,7 @@ fn bind_task_space(read: TaskSpaceRead, request: &CollectionRequest) -> Result<F
 pub fn bind_task_space_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = TaskSpaceRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<TaskSpaceRead, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     task_space_request(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_task_space), request)
+    FrozenSource::bind(reader, bind_task_space, request)
 }

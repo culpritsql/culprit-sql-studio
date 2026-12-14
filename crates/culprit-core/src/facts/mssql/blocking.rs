@@ -2,7 +2,7 @@
 
 use crate::telemetry::CapturedActivity;
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -35,7 +35,7 @@ fn bind_blocking(read: BlockingRead, request: &CollectionRequest) -> Result<Froz
     };
     let result = read.receipt(focus.as_ref().clone());
     let frame = read.frame;
-    FrozenObservation::blocking(
+    crate::read_adapter::blocking_frame(
         request,
         frame.context,
         culprit_mssql::ID,
@@ -56,6 +56,6 @@ pub fn blocking_request(request: &CollectionRequest) -> Result<BlockingLookup> {
 pub fn bind_blocking_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = BlockingRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<BlockingRead, SourceReadMetrics>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_blocking), request)
+) -> Result<FrozenSource> {
+    FrozenSource::bind(reader, bind_blocking, request)
 }

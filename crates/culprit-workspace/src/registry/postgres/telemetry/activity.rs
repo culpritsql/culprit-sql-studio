@@ -1,7 +1,7 @@
 //! Bind the admitted activity request to the original native reader.
 
 use super::*;
-use culprit_core::read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_activity};
+use culprit_core::read_adapter::{FrozenSource, bind_postgres_activity};
 use culprit_model::error::{Error, ErrorCode, Result};
 pub(in crate::registry::postgres) use culprit_postgres_provider::capture::activity_budget as bounded_budget;
 #[cfg(test)]
@@ -10,7 +10,7 @@ mod tests;
 pub(in crate::registry::postgres) fn source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection != CollectionSelection::plain_activity() {
@@ -25,7 +25,7 @@ pub(crate) fn profile_source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection != CollectionSelection::plain_activity() || bounded_budget(&request.budget) != request.budget {
@@ -38,13 +38,13 @@ pub(crate) fn profile_source(
 fn frozen<R: culprit_pgwire_host::NativeRead + 'static>(
     reader: ActivityReader<R>,
     request: &CollectionRequest,
-) -> Result<Box<dyn TelemetrySource>> {
-    Ok(Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_activity), request)?))
+) -> Result<Box<TelemetrySource>> {
+    Ok(Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_activity, request)?))
 }
 #[cfg(all(test, feature = "collector"))]
 pub(crate) fn fixture_source(
     io: crate::registry::postgres::fixtures::Reader,
     request: &CollectionRequest,
-) -> Box<dyn TelemetrySource> {
+) -> Box<TelemetrySource> {
     frozen(ActivityReader::fixture(io, request.budget.clone()), request).unwrap()
 }

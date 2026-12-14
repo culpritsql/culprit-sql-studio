@@ -92,7 +92,7 @@ fn contributes_to_episode(
 ) -> Result<bool> {
     let scope = &episode.scope;
     let primary = episode.report.as_ref().filter(|report| report.evidence() == reference);
-    if primary.is_some_and(|report| !report.matches_observation(episode, source, row)) {
+    if primary.is_some() && !episode.report_matches_observation(source, row) {
         return Ok(false);
     }
     if let Some(matches) = episode.matches_task_input(reference, source, &row.record) {
@@ -103,7 +103,7 @@ fn contributes_to_episode(
     {
         let Some((original, position)) = originals.resolve(report.evidence())? else { return Ok(false) };
         let primary = (original.source(), &original.records()[position].row().record);
-        return Ok(report.matches_prerequisite(episode, primary, (source, &row.record)));
+        return Ok(episode.report_matches_prerequisite(primary, (source, &row.record)));
     }
     let expected = scope.key()?;
     if primary.is_some()

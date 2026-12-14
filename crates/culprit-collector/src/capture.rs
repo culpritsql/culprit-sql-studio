@@ -7,8 +7,8 @@ pub mod writer;
 use culprit_admission::SourceGate;
 use culprit_model::{CaptureIdentity, Result, error_detail::CollectionStop};
 use culprit_protocol::{
-    CaptureArtifact, CaptureFileAdmission, CaptureFileManifest, SourceShutdown,
-    collector_outbox::{CaptureReadDomain, CaptureSource},
+    CaptureArtifact, CaptureFileAdmission, CaptureFileManifest, CaptureSource, SourceShutdown,
+    collector_outbox::CaptureReadDomain,
 };
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::time::Instant;
@@ -50,7 +50,7 @@ pub trait SourceFactory<D: CaptureReadDomain>: Send + Sync {
     }
     /// Authenticate and configure a lazy source. Native database work belongs to describe/read/verify, where the
     /// controller owns admission and durable cancellation state; opening a factory must not issue database queries.
-    async fn open(&self, request: &D::Request) -> Result<Box<D::Session>>;
+    async fn open(&self, request: &D::Request) -> Result<Box<dyn CaptureSource<D>>>;
 }
 
 pub async fn collect_once<D: CaptureReadDomain>(

@@ -10,7 +10,7 @@ pub use focused_result::FocusResult;
 mod focus;
 pub use focus::{FocusIntent, FocusPlan, FocusedCheckpoint};
 mod baseline;
-pub use baseline::ObservationBatch;
+pub use baseline::{Absence, ObservationBatch};
 mod receipts;
 pub use receipts::{DiagnosticReferences, RevisionEvidence};
 mod number;
@@ -21,17 +21,36 @@ mod incident;
 pub use incident::{IncidentRecovery, NativeIncident};
 mod original;
 pub use original::RecoveryInventory;
+mod report;
+pub use report::{DiagnosticReport, NativeAnswer};
+mod groups;
+pub use groups::{OriginalGroups, OriginalSpan};
 mod history;
 pub use history::{
     EpisodeHistory, HistoryOf, RecoveryBasis, ReportOrigin, RevisionReport, RevisionSignal, TransitionViolation,
 };
 
-pub struct DiagnosticCommit<Episode, Intent> {
+pub struct DiagnosticCommit<Episode, Intent, Focuses = ()> {
     pub revisions: Vec<DiagnosticRevision<Episode, Intent>>,
     pub checkpoint: crate::DiagnosticCheckpoint<Episode>,
+    pub focuses: Focuses,
+}
+
+impl<Episode, Intent, Focuses> DiagnosticCommit<Episode, Intent, Focuses> {
+    /// Planning state is transient. Only authenticated revisions and the checkpoint go into the journal.
+    pub fn into_commit(self) -> DiagnosticCommit<Episode, Intent> {
+        DiagnosticCommit { revisions: self.revisions, checkpoint: self.checkpoint, focuses: () }
+    }
 }
 
 impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent> {
+    pub fn with_focuses<Focus>(
+        self,
+        focuses: Vec<(String, Focus)>,
+    ) -> DiagnosticCommit<Episode, Intent, Vec<(String, Focus)>> {
+        DiagnosticCommit { revisions: self.revisions, checkpoint: self.checkpoint, focuses }
+    }
+
     /// Seal a checkpoint only after validating all retained episode owners and original receipts together.
     pub fn publish(
         target: &crate::CollectionTarget,
@@ -51,7 +70,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
         if !checkpoint.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        Ok(Self { revisions, checkpoint })
+        Ok(Self { revisions, checkpoint, focuses: () })
     }
 }
 
@@ -64,12 +83,24 @@ pub trait RevisionEpisode: crate::CheckpointEpisode + PartialEq + Serialize + Si
     type Signal: RevisionSignal;
     type Report: RevisionReport<Self::Signal>;
     type Focus: crate::source_read::ReadFocus<Self::Answer, Episode = Self>;
-    type Answer: crate::source_read::ReadAnswer;
+    type Answer: crate::source_read::ReadAnswer + PartialEq;
 
+    fn from_history(history: HistoryOf<Self>) -> Result<Self>;
     fn history(&self) -> &HistoryOf<Self>;
     fn history_mut(&mut self) -> &mut HistoryOf<Self>;
     fn accepts_read_transition(&self, next: &Self) -> bool;
     fn has_reusable_context(&self, focus: &Self::Focus) -> bool;
+
+    fn settle_recovery(mut self) -> Result<Self> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        self.history_mut().recover_pending_reads()?;
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        Ok(self)
+    }
 
     fn read_stages(&self) -> &crate::source_read::SourceReadStages<Self::Focus, Self::Answer> {
         &self.history().source_reads

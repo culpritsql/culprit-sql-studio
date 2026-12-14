@@ -616,7 +616,7 @@ fn azure_index_recommendations_are_findings_unless_another_finding_has_them() {
         ],
         ..Default::default()
     });
-    s.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::AllReadMembers));
+    s.set_index_usage_scope(Some(culprit_model::catalog::IndexUsageScope::AllReadMembers));
     let report = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

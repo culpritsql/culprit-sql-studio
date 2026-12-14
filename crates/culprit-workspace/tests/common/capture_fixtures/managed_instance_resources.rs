@@ -16,6 +16,18 @@ use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
 use culprit_mssql_portable::reports::managed_instance::MssqlManagedInstanceResourceLayout;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
+pub fn managed_instance_resource_report(
+    case: ManagedInstanceResourceCase,
+) -> culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport {
+    use culprit_protocol::captured_snapshot::CapturedPopulation;
+    let (source, records) = managed_instance_resource_case(case);
+    let observations = records.iter().map(|record| {
+        let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(row)) = record else { panic!() };
+        row.as_ref()
+    });
+    source.validate_population(observations, true).unwrap().explain()
+}
+
 pub fn managed_instance_resource_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();
     let available = MssqlCatalogAvailability::Available;

@@ -47,12 +47,12 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for NativeFixtu
         crate::collector::capture::test_capture_admission()
     }
 
-    async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, _: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         Ok(Box::new(Self { source: self.source.clone(), records: self.records.clone(), closed: self.closed.clone() }))
     }
 }
 #[async_trait::async_trait]
-impl TelemetrySource for NativeFixture {
+impl CaptureSource<BuiltinCaptureFiles> for NativeFixture {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         Ok(self.source.clone())
     }
