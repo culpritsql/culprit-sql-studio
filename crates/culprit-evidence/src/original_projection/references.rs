@@ -25,6 +25,19 @@ pub fn validate_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Resu
 }
 
 impl<D: EvidenceDomain> EvidenceCapture<D> {
+    /// Independent report inputs cannot reuse a range or the same original revision.
+    /// Publishing to another destination changes the range ID, not the measurement.
+    pub fn require_independent_inputs(&self, companions: &[Option<&Self>]) -> Result<()> {
+        for (index, input) in companions.iter().enumerate() {
+            let Some(input) = input else { continue };
+            let mut earlier = std::iter::once(self).chain(companions[..index].iter().copied().flatten());
+            if earlier.any(|other| input.range_id() == other.range_id() || input.capture() == other.capture()) {
+                return Err(DeliveryProblem::InvalidContract.error());
+            }
+        }
+        Ok(())
+    }
+
     /// Selections from one range must pin the same acquisition, even when they request disjoint streams.
     pub fn check_shared_range(&self, companion: &Self) -> Result<()> {
         if self.range_id() == companion.range_id()

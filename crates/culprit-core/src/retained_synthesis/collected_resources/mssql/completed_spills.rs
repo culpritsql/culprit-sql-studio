@@ -1,7 +1,5 @@
 //! Optional definitions share no execution population with the original counters; every receipt stays separate.
-use super::super::{
-    DeliveryProblem, EvidenceCapture, ObjectDefinitionRecord, Result, SourceOutcome, TelemetryRecord, invalid,
-};
+use super::super::{EvidenceCapture, ObjectDefinitionRecord, Result, SourceOutcome, TelemetryRecord, invalid};
 use crate::collected_resource_analysis::CollectedCompletedSpillAnalysis;
 use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotRow};
@@ -12,9 +10,7 @@ pub fn completed_spills(
     capture: &EvidenceCapture,
     definitions: Option<&EvidenceCapture>,
 ) -> Result<CollectedCompletedSpillAnalysis> {
-    if definitions.is_some_and(|definitions| definitions.range_id() == capture.range_id()) {
-        return Err(DeliveryProblem::InvalidContract.error());
-    }
+    capture.require_independent_inputs(&[definitions])?;
     let runtime = CapturedSpills::new::<crate::Observation>(capture, StatementInput::Runtime)?;
     let definitions = definitions
         .map(|capture| CapturedSpills::new::<ObjectDefinitionRecord>(capture, StatementInput::Definitions))
