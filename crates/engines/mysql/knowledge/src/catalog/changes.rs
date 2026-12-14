@@ -1,6 +1,6 @@
 //! Dated native catalog changes observed in one selected database.
 
-use crate::reads::ScanRow;
+use crate::reads::{ScanRow, row_text};
 use culprit_model::{
     catalog::{CatalogChangeEvent, CatalogEventAction, CatalogEventKind},
     events::{EventTable, qualified_subject},
@@ -37,8 +37,8 @@ pub const RECORDED_SETTINGS_SQL: &str = "SELECT VARIABLE_NAME AS n, DATE_FORMAT(
 
 pub fn decode_table_change(row: &impl ScanRow) -> Option<CatalogChange> {
     let at = row.text("at")?;
-    let schema = row.string("s");
-    let name = row.string("n");
+    let schema = row_text(row, "s").ok()?;
+    let name = row_text(row, "n").ok()?;
     let kind = if row.string("kind").eq_ignore_ascii_case("VIEW") {
         CatalogChangeKind::View(qualified_subject(&schema, &name))
     } else {
@@ -48,7 +48,7 @@ pub fn decode_table_change(row: &impl ScanRow) -> Option<CatalogChange> {
 }
 
 pub fn decode_routine_change(row: &impl ScanRow) -> Option<CatalogChange> {
-    let name = qualified_subject(&row.string("s"), &row.string("n"));
+    let name = qualified_subject(&row_text(row, "s").ok()?, &row_text(row, "n").ok()?);
     let procedure = row.string("kind").eq_ignore_ascii_case("PROCEDURE");
     let (created, altered) = (row.text("created"), row.text("altered"));
     let new =
@@ -59,8 +59,8 @@ pub fn decode_routine_change(row: &impl ScanRow) -> Option<CatalogChange> {
 
 pub fn decode_trigger_change(row: &impl ScanRow) -> Option<CatalogChange> {
     let at = row.text("at")?;
-    let table = EventTable::new(row.string("s"), row.string("t"));
-    let name = row.string("n");
+    let table = EventTable::new(row_text(row, "s").ok()?, row_text(row, "t").ok()?);
+    let name = row_text(row, "n").ok()?;
     Some(CatalogChange { kind: CatalogChangeKind::Trigger { table, name }, at })
 }
 
@@ -195,6 +195,9 @@ mod tests {
         assert!(decode_table_change(&row.with_fields(&[("n", "".into())])).is_none());
         assert!(decode_trigger_change(&row.with_fields(&[("t", Value::Bytes(vec![0xff]))])).is_none());
         assert!(decode_trigger_change(&row.with_fields(&[("n", Value::Null)])).is_none());
+        let routine = row.with_fields(&[("altered", "2026-01-01T00:00:00Z".into()), ("kind", "PROCEDURE".into())]);
+        assert!(decode_routine_change(&routine).is_some());
+        assert!(decode_routine_change(&routine.with_fields(&[("s", Value::Null)])).is_none());
     }
 
     #[test]

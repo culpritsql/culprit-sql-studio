@@ -1,6 +1,6 @@
 //! Interactive PostgreSQL reads owned by Knowledge (recorded changes, session signals).
 use crate::family::iso_seconds;
-use crate::row_helpers::{flag, opt_text, string};
+use crate::row_helpers::{flag, opt_text, text};
 use crate::scan::CatalogChange;
 use culprit_model::{events::EventTable, period::epoch};
 use culprit_protocol::NativeRow;
@@ -47,8 +47,8 @@ pub fn recorded_indexes_sql() -> String {
 
 pub fn decode_index_created(row: &impl NativeRow) -> Option<CatalogChange> {
     let at = opt_text(row, "at")?;
-    let table = EventTable::new(string(row, "schema"), string(row, "table_name"));
-    let index = string(row, "index_name");
+    let table = EventTable::new(text(row, "schema").ok()?, text(row, "table_name").ok()?);
+    let index = text(row, "index_name").ok()?;
     Some(CatalogChange::IndexCreated { at, table, index })
 }
 
