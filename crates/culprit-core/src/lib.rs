@@ -36,7 +36,6 @@ pub mod native_log_analysis;
 pub mod plan;
 #[cfg(test)]
 mod plan_facts;
-pub mod plan_format;
 pub mod provenance;
 pub mod read_adapter;
 pub mod redact;
@@ -68,7 +67,6 @@ pub use model::{
 pub use native_log_analysis::{ImportedNativeEvents, NativeLogAnalysis};
 pub use native_log_analysis::{NativeLogArtifact, NativeLogFormat};
 pub use plan::PlanSample;
-pub use plan_format::PlanFormat;
 pub use provenance::ReportEvidence;
 pub use signals::{QueryCosts, TableStorage};
 
