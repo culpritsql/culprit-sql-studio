@@ -36,6 +36,12 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     };
 
 impl NativeEngineSpec for Mysql {
+    fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
+        Some(culprit_check_kit::partition_tail::PartitionPolicy::SequenceCapacity(
+            culprit_mysql_knowledge::operations::PARTITION_BOUNDS,
+        ))
+    }
+
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_mysql_knowledge::sql_lint::CONTRIBUTION
     }

@@ -86,9 +86,7 @@ fn admit_shared_evidence<T>(
 /// Redact a checked snapshot and its plans under the same roster.
 /// Check each plan again as it enters the redaction code.
 pub fn redact_snapshot_in(snapshot: &crate::ResolvedSnapshot<'_>) -> culprit_model::error::Result<Snapshot> {
-    redact_snapshot_with(snapshot.wire(), snapshot.engine().spec(), |plan| {
-        redact_plan_in_roster(plan, snapshot.roster())
-    })
+    redact_snapshot_with(snapshot.wire(), snapshot.engine(), |plan| redact_plan_in_roster(plan, snapshot.roster()))
 }
 
 fn redact_plan_in_roster(
@@ -102,11 +100,12 @@ fn redact_plan_in_roster(
 
 fn redact_snapshot_with<E>(
     snapshot: &Snapshot,
-    profile: &culprit_model::Profile,
+    owner: culprit_model::Engine,
     redact_nested_plan: impl Fn(
         &culprit_portable_roster::BuiltinPlan,
     ) -> std::result::Result<culprit_portable_roster::BuiltinPlan, E>,
 ) -> std::result::Result<Snapshot, E> {
+    let profile = owner.spec();
     let mut s = snapshot.clone();
     let stamps = s.redaction_stamps.take().unwrap_or_default();
     let lookup = stamps.lookup();
@@ -354,7 +353,7 @@ fn redact_snapshot_with<E>(
         };
         sanitized.is_valid().then_some(sanitized)
     };
-    let precomputed_expiry = crate::analysis::partition_tail::compute_partition_expiry_facts(&s, profile);
+    let precomputed_expiry = crate::analysis::partition_tail::for_sharing(owner, &s);
     for table in &mut s.tables {
         table.definition = table.definition.as_deref().map(redact_stmt);
         if let Some(storage) = &mut table.storage {

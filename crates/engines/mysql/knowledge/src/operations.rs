@@ -631,12 +631,19 @@ pub const GROUP_LAYOUT: &str = "/* culprit */ SELECT TABLE_NAME AS table_name, C
     AND TABLE_NAME IN ('replication_group_members','replication_group_member_stats') LIMIT 65";
 pub use crate::galera::galera_status_query;
 
-/// Upper-bound literal from a catalog's range partition declaration.
-pub fn range_upper_literal(bound: &str) -> Option<&str> {
-    const LESS_THAN: &str = "VALUES LESS THAN";
-    let at = bound.to_ascii_uppercase().find(LESS_THAN)?;
-    let after = bound.get(at + LESS_THAN.len()..)?.trim_start().strip_prefix('(')?.trim_start();
-    Some(after.strip_prefix('\'')?.split('\'').next()?.trim())
+/// Each range option belongs to the parent table and records its native partition name after the bound.
+pub const PARTITION_BOUNDS: culprit_check_kit::partition_tail::PartitionBounds =
+    culprit_check_kit::partition_tail::PartitionBounds::ParentOptions(named_upper_literal);
+
+fn named_upper_literal(bound: &str) -> Option<(&str, &str)> {
+    const PREFIX: &str = "VALUES LESS THAN";
+    let bound = bound.trim();
+    if !bound.get(..PREFIX.len())?.eq_ignore_ascii_case(PREFIX) {
+        return None;
+    }
+    let (value, name) = bound[PREFIX.len()..].trim_start().strip_prefix('(')?.split_once("):")?;
+    let literal = value.trim().strip_prefix('\'')?.strip_suffix('\'')?.trim();
+    (!name.trim().is_empty() && !literal.is_empty() && !literal.contains('\'')).then_some((name, literal))
 }
 
 /// Server-wide redo counters without an inferred transaction, database or worker owner.

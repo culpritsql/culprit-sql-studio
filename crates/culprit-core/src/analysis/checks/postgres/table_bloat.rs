@@ -2,6 +2,7 @@
 
 use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, SnapshotBase, t};
@@ -27,10 +28,10 @@ check!(
 );
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> TableBloatDiagnosis {
-    let partitions = crate::analysis::partition_tail::expiring_partitions(
-        source.wire(),
-        culprit_model::engine_access::EngineAccess::admitted(source.engine()),
-    );
+    let partitions = match crate::analysis::partition_tail::policy(source.engine()) {
+        Some(PartitionPolicy::TableBloat(bounds)) => bounds.expiring(base),
+        _ => Vec::new(),
+    };
     TableBloatDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), partitions))
 }
 
