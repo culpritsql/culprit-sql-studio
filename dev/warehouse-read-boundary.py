@@ -73,7 +73,13 @@ class Workspace:
                 for alias, spec in table.get(kind, {}).items():
                     spec = {"version": spec} if isinstance(spec, str) else dict(spec)
                     if spec.get("workspace"):
-                        parent = self.workspace[alias]
+                        package_name = spec.get("package")
+                        key = (
+                            package_name
+                            if package_name in self.workspace
+                            else (alias if alias in self.workspace else (package_name or alias))
+                        )
+                        parent = self.workspace[key]
                         parent = {"version": parent} if isinstance(parent, str) else dict(parent)
                         features = parent.get("features", []) + spec.get("features", [])
                         spec = {**parent, **spec, "features": features}
@@ -252,6 +258,27 @@ class BoundaryControls(unittest.TestCase):
         altered = copy.deepcopy(self.workspace)
         altered.packages["culprit-evidence"].setdefault("dev-dependencies", {})["culprit-collector"] = {"workspace": True}
         self.assertEqual(altered.closure(("evidence",)), self.workspace.closure(("evidence",)))
+
+    def test_member_renamed_workspace_dependency_resolves_package_and_features(self):
+        for alias in ("collector_alias", "serde"):
+            with self.subTest(alias=alias):
+                altered = copy.deepcopy(self.workspace)
+                altered.packages["culprit-evidence"]["dependencies"][alias] = {
+                    "package": "culprit-collector",
+                    "workspace": True,
+                }
+                with self.assertRaisesRegex(AssertionError, "culprit-collector"):
+                    altered.assert_reader(("evidence",))
+        altered = copy.deepcopy(self.workspace)
+        altered.packages["fixture"] = {
+            "dependencies": {"runtime_alias": {"package": "tokio", "workspace": True, "features": ["process"]}},
+        }
+        resolved = altered.dependencies("fixture")["runtime_alias"][0]
+        self.assertEqual(resolved["package"], "tokio")
+        self.assertIn("rt", resolved["features"])
+        self.assertIn("process", resolved["features"])
+        with self.assertRaisesRegex(RuntimeError, r"fixture.*tokio/process"):
+            altered.assert_runtime_features()
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

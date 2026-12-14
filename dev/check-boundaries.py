@@ -252,7 +252,7 @@ def verify_read_features(package, features=None, *, target=None, graph=None):
 
 def default_rules():
     lower_than_synthesis = {"culprit-workspace", "culprit-warehouse", "culprit-synthesis"}
-    archive_host_forbidden = COLLECTION_HOSTS | {DRIVER_STREAM, "culprit-workspace", "culprit-querylog", "keyring", "dirs", "toml"}
+    archive_host_forbidden = COLLECTION_HOSTS | {"culprit-read", DRIVER_STREAM, "culprit-workspace", "culprit-querylog", "keyring", "dirs", "toml"}
     rules = {
         "culprit-mcp": FLEET | NOTIFICATIONS | {"culprit-warehouse"},
         "culprit-app": COLLECTION_HOSTS | NOTIFICATIONS,
@@ -275,7 +275,10 @@ def default_rules():
     rules.update({package: FLEET | CLOUD | SOURCES | PGWIRE_SHARED | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis for package in AUTHENTICATION})
     rules.update({package: FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
                   for package in ("culprit-read", DRIVER_STREAM)})
-    rules["culprit-core"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
+    rules["culprit-core"] = (
+        FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | DATABASE_DRIVERS
+        | {"culprit-read", DRIVER_STREAM, "roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
+    )
     rules["culprit-checks"] = (
         FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
         | {"culprit-core", "culprit-mssql", "culprit-process", "process-wrap"}
@@ -323,7 +326,10 @@ def engine_compositions():
 
 
 def read_adapter_rules():
-    forbidden = COLLECTION_HOSTS | {"culprit-workspace"} | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES
+    forbidden = (
+        COLLECTION_HOSTS | {"culprit-read", DRIVER_STREAM, "culprit-workspace"}
+        | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES
+    )
     return {package: forbidden | ((STORES | RECOVERY) - {package}) for package in STORES | RECOVERY}
 
 
@@ -411,7 +417,7 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
     allowed_consumers = {package: consumers for _, package, _, consumers in knowledge_rules}
     # Native paging and connection lifecycle belong to live readers. Cancellation
     # alone must never make evidence, notifications or storage import those readers.
-    allowed_consumers["culprit-read"] = SOURCES | {"culprit-core", "culprit-workspace", "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
+    allowed_consumers["culprit-read"] = SOURCES | {"culprit-workspace", "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
     allowed_consumers[DRIVER_STREAM] = STREAM_CONSUMERS
     allowed_consumers["culprit-workspace"] = NATIVE_APPLICATIONS
     for application in NATIVE_APPLICATIONS:
@@ -427,6 +433,12 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
                 owner = dependency.get("package", alias)
                 if owner in allowed_consumers and consumer not in allowed_consumers[owner]:
                     raise RuntimeError(f"{consumer} directly depends on {owner} outside its composition boundary")
+    if "culprit-core" in workspace.packages:
+        for alias, declarations in workspace.dependencies("culprit-core", include_dev=True).items():
+            for dependency in declarations:
+                owner = dependency.get("package", alias)
+                if owner in {"culprit-read", DRIVER_STREAM}:
+                    raise RuntimeError(f"culprit-core directly depends on {owner} outside its composition boundary")
 
 
 PROCESS_FORBIDDEN_PACKAGES = {
@@ -437,6 +449,12 @@ PROCESS_FORBIDDEN_PACKAGES = {
 
 def final_forbidden_dependencies(package, knowledge_rules):
     forbidden = {"culprit-core"}
+    if package not in {"culprit-read", DRIVER_STREAM}:
+        forbidden.add("culprit-read")
+    if package != DRIVER_STREAM:
+        forbidden.add(DRIVER_STREAM)
+    if package == "culprit-protocol":
+        forbidden |= KNOWLEDGE_IO | {"keyring", "process-wrap", "ring"}
     if package in ENGINE_NEUTRAL_GRAPHS:
         forbidden |= SOURCES | PORTABLE_ENGINE_PACKAGES | {ROSTER_PACKAGE}
         forbidden.update(owner for _, owner, _, _ in knowledge_rules)
@@ -504,6 +522,18 @@ def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
         forbidden = final_forbidden_dependencies(package, knowledge_rules)
         for features in ((), ("default",), workspace.all_features(package)):
             workspace.reject_dependencies(package, features, forbidden)
+    rules = default_rules()
+    for package in ("culprit-core", "culprit-archive-web"):
+        if package in workspace.packages:
+            all_features = workspace.all_features(package)
+            selections = [(), ("default",), all_features]
+            if package == "culprit-core" and "native-plan-codecs" in all_features:
+                selections.append(tuple(feature for feature in all_features if feature != "native-plan-codecs"))
+            for features in selections:
+                forbidden = rules[package] - (
+                    {"roxmltree"} if package == "culprit-core" and "native-plan-codecs" in features else set()
+                )
+                workspace.reject_dependencies(package, features, forbidden)
     verify_direct_owner_dependencies(workspace, knowledge_rules)
     verify_feature_dependencies(workspace)
 
@@ -559,8 +589,18 @@ def verify_final_graphs(root=ROOT):
             verify(package, features, forbidden, target=target)
             if package == "culprit-warehouse":
                 verify_read_features(package, features, target=target)
+    rules = default_rules()
+    for package in ("culprit-core", "culprit-archive-web"):
+        for features, target in FINAL_SELECTIONS:
+            forbidden = rules[package] - (
+                {"roxmltree"} if package == "culprit-core" and features is ALL_FEATURES else set()
+            )
+            verify(package, features, forbidden, target=target)
+            if package == "culprit-archive-web":
+                verify_read_features(package, features, target=target)
+    adapter_rules = read_adapter_rules()
     for package in sorted(STORES | RECOVERY):
-        verify(package, "", {"culprit-core"}, target="all")
+        verify(package, "", adapter_rules[package] | {"culprit-core"}, target="all")
         verify_read_features(package, "", target="all")
     verify_warehouse_compositions(workspace_guard)
     for package in workspace_guard["RUNTIME_CONSUMERS"]:
@@ -3940,9 +3980,11 @@ def resolved_dependency_entries(root, manifest):
     for location, kind, alias, declaration in dependency_entries(data):
         spec = declaration if isinstance(declaration, dict) else {}
         if spec.get("workspace"):
-            if alias not in inherited:
+            package_name = spec.get("package")
+            key = package_name if package_name in inherited else (alias if alias in inherited else (package_name or alias))
+            if key not in inherited:
                 raise RuntimeError(f"{manifest}: {location} has no workspace dependency")
-            shared = inherited[alias]
+            shared = inherited[key]
             if isinstance(shared, dict):
                 spec = {**shared, **spec}
             base = root
@@ -6776,19 +6818,22 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     print("semantic boundaries: FindingFacts, source-IDs, fail-closed archive-web, and profile ratchets verified")
 
 
-def verify_source_only():
+def verify_source_only(*, overlay=None):
     verify_retired_telemetry_feature()
     verify_lower_transport_manifests()
     verify_semantic_boundaries(strict=True)
     guard = runpy.run_path(str(WAREHOUSE_GUARD))
     knowledge_rules = list(final_knowledge_rules(ROOT))
-    workspace = guard["Workspace"](ROOT)
+    workspace = guard["Workspace"](ROOT, overlay)
     verify_final_manifest_graphs(workspace, FINAL_ROOTS | STORES | RECOVERY, knowledge_rules)
     verify_isolated_source_manifests(workspace)
     verify_sqlite_knowledge_manifests(workspace, knowledge_rules)
     verify_warehouse_reader_manifests(guard, workspace)
     verify_final_source(ROOT, RustSources(ROOT, strict=True), knowledge_rules)
-    subprocess.run([sys.executable, "-B", WAREHOUSE_GUARD], cwd=ROOT, check=True)
+    command = [sys.executable, "-B", WAREHOUSE_GUARD]
+    if overlay is not None:
+        command.extend(["--overlay", str(overlay)])
+    subprocess.run(command, cwd=ROOT, check=True)
 
 
 def main(*, final=False):
@@ -6799,7 +6844,8 @@ def main(*, final=False):
     subprocess.run([sys.executable, "-B", WAREHOUSE_GUARD], cwd=ROOT, check=True)
     if final:
         verify_final_graphs()
-    for package, forbidden in sorted(default_rules().items()):
+    rules = default_rules()
+    for package, forbidden in sorted(rules.items()):
         verify(package, None, forbidden)
     for features, forbidden in engine_compositions():
         verify("culprit-workspace", features, forbidden)
@@ -6813,12 +6859,11 @@ def main(*, final=False):
     verify(
         "culprit-archive-web",
         "",
-        COLLECTION_HOSTS | {"culprit-workspace", "culprit-querylog", "keyring", "culprit-process", "process-wrap", "dirs", "toml"}
-        | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | LOCAL_DATABASE_FILES | DATABASE_DRIVERS,
+        rules["culprit-archive-web"] | AUTHENTICATION | {"culprit-process", "process-wrap"},
     )
     verify_read_features("culprit-archive-web", "")
     verify("culprit-read", "", {"roxmltree"})
-    verify("culprit-core", "", {"roxmltree"})
+    verify("culprit-core", "", rules["culprit-core"])
     verify_portable_graphs()
 
 
@@ -6832,7 +6877,10 @@ if __name__ == "__main__":
     mode.add_argument("--plan-viewer-artifacts", action="store_true", help="Verify the built @culpritsql/plan-viewer React distribution")
     mode.add_argument("--source-only", action="store_true", help="Check source and reader manifests without invoking Cargo")
     mode.add_argument("--final-architecture", action="store_true", help="Run the final architecture checks (the default)")
+    parser.add_argument("--overlay", type=Path, help="Optional manifest overlay directory for --source-only")
     options = parser.parse_args()
+    if options.overlay and not options.source_only:
+        parser.error("--overlay is only valid with --source-only")
     if options.report:
         verify_ceilings(ROOT, report=True, rust=RustSources(ROOT, strict=True))
     elif options.wasm_artifacts:
@@ -6847,6 +6895,6 @@ if __name__ == "__main__":
     elif options.portable:
         verify_portable_graphs()
     elif options.source_only:
-        verify_source_only()
+        verify_source_only(overlay=options.overlay.resolve() if options.overlay else None)
     else:
         main(final=True)
