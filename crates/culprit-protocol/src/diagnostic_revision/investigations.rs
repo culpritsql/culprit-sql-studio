@@ -30,6 +30,18 @@ pub struct DiagnosticInvestigationEvent<Intent> {
     pub outcome: DiagnosticInvestigationOutcome,
 }
 
+impl DiagnosticInvestigationOutcome {
+    /// Before interpreting a retained answer, a source read records only the attempt's native result.
+    pub fn source_read_state<Answer>(&self) -> crate::source_read::SourceReadStageState<Answer> {
+        use crate::source_read::SourceReadStageState;
+        match self {
+            Self::Admitted => SourceReadStageState::Collecting,
+            Self::Captured { capture } => SourceReadStageState::Captured { capture: capture.clone() },
+            Self::Stopped { issue } => SourceReadStageState::Stopped { issue: issue.clone() },
+        }
+    }
+}
+
 impl<Intent: FocusIntent> DiagnosticInvestigationEvent<Intent> {
     pub fn is_valid(&self) -> bool {
         if !self.intent.is_valid() || self.attempt.as_ref().is_some_and(|attempt| !attempt.is_valid()) {

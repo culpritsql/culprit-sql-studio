@@ -18,7 +18,7 @@ use culprit_model::{
 };
 use culprit_protocol::recipes::recipe_catalog_is_valid;
 use culprit_protocol::{
-    CollectionStatus, DiagnosticAnalysisStatus, DiagnosticCaptureRef, FleetWork, SourceWorkState,
+    CollectionStatus, DiagnosticCaptureRef, FleetWork, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
 };
 use culprit_read::cancellation::CollectionCancellation;
@@ -344,30 +344,8 @@ async fn record_attempt(
     source_work: SourceWorkState,
     outcome: DiagnosticInvestigationOutcome,
 ) -> Result<()> {
-    let outcome = match outcome {
-        DiagnosticInvestigationOutcome::Stopped {
-            issue: DiagnosticAnalysisIssue::SourceUnavailable { stopped: Some(CollectionStop::RetentionGap), .. },
-        } if matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. }) => {
-            DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::NativeContextGone }
-        }
-        outcome => outcome,
-    };
-    let (status, issue) = match &outcome {
-        DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::NativeContextGone }
-            if matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. }) =>
-        {
-            (DiagnosticAnalysisStatus::Unresolved, Some(DiagnosticAnalysisIssue::NativeContextGone))
-        }
-        DiagnosticInvestigationOutcome::Stopped { issue } => (DiagnosticAnalysisStatus::Deferred, Some(issue.clone())),
-        DiagnosticInvestigationOutcome::Captured { .. }
-            if matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. }) =>
-        {
-            (DiagnosticAnalysisStatus::Analyzed, None)
-        }
-        _ => (DiagnosticAnalysisStatus::Collecting, None),
-    };
-    let event = DiagnosticInvestigationEvent { intent: Box::new(intent.clone()), attempt, source_work, outcome };
-    record_investigation(outbox, event, status, issue).await
+    let event = intent.record_attempt(attempt, source_work, outcome)?;
+    record_investigation(outbox, event).await
 }
 
 fn stopped_issue(

@@ -15,6 +15,7 @@ mod admission;
 mod execution;
 mod retained;
 mod scope;
+mod settlement;
 pub use execution::DiagnosticSharedOwner;
 pub use scope::RecipeCostScope;
 
