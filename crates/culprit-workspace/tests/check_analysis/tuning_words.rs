@@ -2,7 +2,7 @@
 //! tuning-advice (SQL Server's own recommendations, forced plans and hints). Their messages come from
 //! locales/en.json.
 
-use crate::check_analysis::pins::{fixture, info, pin, pin_text, run, set};
+use crate::check_analysis::pins::{fixture, info, pin, pin_text, run};
 use culprit_core::SnapshotDraft as Snapshot;
 use culprit_model::{platform::Platform, workload::QueryFamily};
 use culprit_mssql::plan_cache::PlanCacheUse;
@@ -205,7 +205,7 @@ verify: After a deploy, no new copies should appear: pg_stat_statements keeps an
     );
 }
 
-fn plan_cache(platform: Option<Platform>, ad_hoc: Option<&str>, single_use_gb: f64) -> Snapshot {
+fn plan_cache(platform: Option<Platform>, ad_hoc: &str, single_use_gb: f64) -> Snapshot {
     let mut s = fixture("mssql-demo.json");
     {
         let server = &mut s.server;
@@ -213,10 +213,13 @@ fn plan_cache(platform: Option<Platform>, ad_hoc: Option<&str>, single_use_gb: f
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(platform, owner).unwrap()
     };
-    s.settings.retain(|x| x.name != "optimize for ad hoc workloads");
-    if let Some(v) = ad_hoc {
-        set(&mut s, "optimize for ad hoc workloads", v);
-    }
+    let option = if s.server.on(Platform::AzureSqlDatabase) {
+        "OPTIMIZE_FOR_AD_HOC_WORKLOADS"
+    } else {
+        "optimize for ad hoc workloads"
+    };
+    let reading = s.settings.iter_mut().find(|row| row.name == option).expect("native setting in the fixture");
+    reading.value = ad_hoc.to_owned();
     let gb = 1024.0 * 1024.0 * 1024.0;
     s.plan_cache = Some(PlanCacheUse {
         single_use_plans: 40_000.0,
@@ -231,10 +234,10 @@ fn plan_cache(platform: Option<Platform>, ad_hoc: Option<&str>, single_use_gb: f
 fn single_use_plans_say_where_the_setting_is_kept() {
     let mut all = Vec::new();
     for (platform, ad_hoc, gb) in [
-        (None, None, 2.0),
-        (Some(Platform::AzureSqlDatabase), Some("0"), 1.0),
-        (Some(Platform::AmazonRds), None, 2.0),
-        (None, Some("1"), 1.0),
+        (None, "0", 2.0),
+        (Some(Platform::AzureSqlDatabase), "0", 1.0),
+        (Some(Platform::AmazonRds), "0", 2.0),
+        (None, "1", 1.0),
     ] {
         all.extend(
             run("query-family", &plan_cache(platform, ad_hoc, gb))

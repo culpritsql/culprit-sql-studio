@@ -1,6 +1,12 @@
 //! SQL Server's declaration spelling and database-level parameterization advice.
 
-use culprit_check_kit::{Wording, workload_family::SampleSplit};
+use culprit_check_kit::{
+    Wording,
+    workload_family::{FamilyPolicy, SampleSplit},
+};
+
+pub const POLICY: FamilyPolicy =
+    FamilyPolicy { sample_split: |text| Some(sample_split(text)), statement_body, parameterize_database };
 
 pub fn sample_split(text: &str) -> SampleSplit {
     match split_declaration(text) {

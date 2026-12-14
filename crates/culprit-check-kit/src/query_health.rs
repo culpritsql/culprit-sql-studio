@@ -51,6 +51,7 @@ pub enum ImageCompression {
 /// assign another engine's error codes, lock clock or isolation settings.
 #[derive(Clone, Copy)]
 pub struct StatementPolicy {
+    pub family: crate::workload_family::FamilyPolicy,
     pub failures: Option<FailureSource>,
     pub image_compression: fn(&[Setting]) -> Option<ImageCompression>,
     pub read_versioning_disabled: fn(&[Setting]) -> bool,
@@ -59,6 +60,7 @@ pub struct StatementPolicy {
 
 impl StatementPolicy {
     pub const EMPTY: Self = Self {
+        family: crate::workload_family::FamilyPolicy::OBSERVED_ONLY,
         failures: None,
         image_compression: |_| None,
         read_versioning_disabled: |_| false,

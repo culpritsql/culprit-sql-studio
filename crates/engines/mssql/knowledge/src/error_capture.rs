@@ -5,6 +5,7 @@ use culprit_model::{AdviceIdentifierQuote, AdviceSql, Fix, Result, SensitiveKind
 use culprit_mssql_portable::{advice_fragments as sql, quote_event_session_identifier, quote_unicode_string};
 
 pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy {
+    family: crate::statement_family::POLICY,
     failures: Some(FailureSource::WindowedAborts { capture: capture_errors }),
     read_versioning_disabled: |settings| crate::catalog::settings::read_committed_snapshot(settings) == Some(false),
     ..StatementPolicy::EMPTY
