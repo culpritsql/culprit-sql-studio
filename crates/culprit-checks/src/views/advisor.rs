@@ -34,8 +34,6 @@ pub mod tables;
 pub struct EngineBuiltGroup<'a, P, C, V, W> {
     pub schema: String,
     pub table: String,
-    /// The table as the plan named it, which the plan-insights finding's id uses.
-    pub plan_table: String,
     pub keys: Vec<String>,
     pub queries: Vec<&'a QueryStat<P, C, V, W>>,
 }
@@ -48,22 +46,24 @@ pub fn same_table(a_schema: &str, a_table: &str, b_schema: &str, b_table: &str) 
 /// A table with conflicting findings has no unambiguous link.
 pub fn engine_built_finding_links(
     findings: &[impl crate::refine::RefinableFinding],
-) -> impl Fn(&str) -> Option<String> + '_ {
+) -> impl Fn(&str, &str) -> Option<String> + '_ {
     use culprit_model::finding::FindingCause;
     let mut by_table = std::collections::HashMap::new();
     for item in findings {
         let finding = item.finding();
         if item.facts().refine_role == Some(FindingRole::PlanInsights)
             && item.facts().cause == Some(FindingCause::AutomaticIndex)
-            && finding.subject.kind == SubjectKind::Table
+            && let Some((schema, table)) = crate::refine::table_subject(item)
         {
             by_table
-                .entry(finding.subject.name.to_ascii_lowercase())
+                .entry(crate::table_catalog::folded_key(schema, table))
                 .and_modify(|link| *link = None)
                 .or_insert(Some(&finding.id));
         }
     }
-    move |table| by_table.get(&table.to_ascii_lowercase()).copied().flatten().map(ToString::to_string)
+    move |schema, table| {
+        by_table.get(&crate::table_catalog::folded_key(schema, table)).copied().flatten().map(ToString::to_string)
+    }
 }
 
 /// Resolve and group engine-built index hints across application statements against catalog table names.
@@ -85,7 +85,6 @@ pub fn group_engine_built<'a, P, C, V, W>(
                 groups.push(EngineBuiltGroup {
                     schema: table.schema.clone(),
                     table: table.name.clone(),
-                    plan_table: target.relation.as_str().to_owned(),
                     keys: keys.to_owned(),
                     queries: Vec::new(),
                 });

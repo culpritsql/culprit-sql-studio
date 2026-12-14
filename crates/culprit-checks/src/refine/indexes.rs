@@ -6,9 +6,6 @@ use culprit_model::finding::{FindingCause, FindingRole};
 use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
 use culprit_model::{format, t};
 
-use culprit_check_kit::index_findings::relation_target_in;
-use culprit_check_kit::sql_lint::unquote_ident_for_grammar;
-
 use super::{
     RefinableFinding, RefineContext, RefinePlan, RefineTable, admitted_query_plan, lifecycle, missing_index_serves_scan,
 };
@@ -52,28 +49,6 @@ pub struct Decision<F> {
     pub action: Action<F>,
 }
 
-fn normal(name: &str, grammar: &culprit_model::dialect::GrammarProfile) -> String {
-    unquote_ident_for_grammar(name, grammar).to_ascii_lowercase()
-}
-
-pub fn same_table<Tb: RefineTable>(tables: &[Tb], a: &str, b: &str) -> bool {
-    let resolve = |name: &str| {
-        let mut found = tables
-            .iter()
-            .map(RefineTable::table_stat)
-            .filter(|t| culprit_plans::insights::catalog_table_matches(name, &t.schema, &t.name));
-        let first = found.next();
-        (first, found.next().is_none())
-    };
-    match (resolve(a), resolve(b)) {
-        ((Some(a), true), (Some(b), true)) => {
-            a.schema.eq_ignore_ascii_case(&b.schema) && a.name.eq_ignore_ascii_case(&b.name)
-        }
-        ((None, true), (None, true)) => a.eq_ignore_ascii_case(b) && a.contains('.') && b.contains('.'),
-        _ => false,
-    }
-}
-
 pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
     policy: Policy,
     cx: &RefineContext<'_, F, P, C, V, W, Tb>,
@@ -99,31 +74,38 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     .map(|into| Action::Move { into, missing_plan_node: true })
             }
             Policy::PlanRequest if f_facts.cause == Some(FindingCause::IndexRequest) => {
-                let leads: Option<Vec<_>> = f
-                    .queries
-                    .iter()
-                    .map(|r| {
-                        let plan = admitted_query_plan(s.statements.query(&r.id)?, cx.plans)?;
-                        let hint = plan.index_hints.iter().find(|h| {
-                            h.target.as_ref().and_then(|name| relation_target_in(&s.server.database, name)).is_some_and(
-                                |(schema, relation)| {
-                                    f.subject.name.eq_ignore_ascii_case(&format!("{schema}.{relation}"))
-                                },
-                            )
-                        })?;
-                        hint.equality.iter().chain(&hint.inequality).next().map(|k| normal(k.as_str(), grammar))
-                    })
-                    .collect();
-                leads
-                    .filter(|leads| !leads.is_empty())
-                    .and_then(|leads| {
-                        findings.iter().position(|g| {
-                            matches!(g.facts().refine_role, Some(FindingRole::MissingIndex | FindingRole::FilteredScan))
-                                && same_table(tables, &g.finding().subject.name, &f.subject.name)
-                                && leads.iter().all(|lead| {
-                                    g.facts().index_keys.first().is_some_and(|key| normal(key, grammar) == *lead)
-                                })
+                let Some(table) = cx.observed_table(f_entry) else { continue };
+                let Some(lead) = f_facts.index_keys.first() else { continue };
+                // The selected hint must still exist on every contributing plan.
+                let supported = !f.queries.is_empty()
+                    && f.queries.iter().all(|reference| {
+                        let Some(plan) =
+                            s.statements.query(&reference.id).and_then(|query| admitted_query_plan(query, cx.plans))
+                        else {
+                            return false;
+                        };
+                        plan.index_hints.iter().any(|hint| {
+                            hint.target
+                                .as_ref()
+                                .and_then(|target| cx.catalog().plan_relation(&s.server.database, target, grammar))
+                                == Some(table)
+                                && hint
+                                    .equality
+                                    .iter()
+                                    .chain(&hint.inequality)
+                                    .map(|key| key.as_str())
+                                    .eq(f_facts.index_keys.iter().map(String::as_str))
                         })
+                    });
+                if !supported {
+                    continue;
+                }
+                findings
+                    .iter()
+                    .position(|g| {
+                        matches!(g.facts().refine_role, Some(FindingRole::MissingIndex | FindingRole::FilteredScan))
+                            && super::table_subject(g) == Some(tables[table].identity())
+                            && g.facts().index_keys.first().is_some_and(|key| key.eq_ignore_ascii_case(lead))
                     })
                     .map(|into| Action::Move { into, missing_plan_node: false })
             }

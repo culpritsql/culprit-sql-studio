@@ -1,6 +1,11 @@
 //! Group admitted plan observations by problem and target and grade their measured workload impact.
 
 use std::cell::OnceCell;
+use std::collections::HashMap;
+
+use crate::table_catalog::TableCatalogIndex;
+use culprit_model::catalog::TableStat;
+use culprit_model::dialect::GrammarProfile;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Verdict,
@@ -41,6 +46,7 @@ pub struct PlanInsightReading {
     plan_share: Option<f64>,
     step: Option<u32>,
     object: Option<String>,
+    relation: Option<culprit_model::PlanRelationName>,
     cause: Option<FindingCause>,
     table_gone: bool,
     actual: bool,
@@ -70,8 +76,22 @@ impl PlanInsightReading {
             };
             let whole_plan = insight.fixed_weight || rule.role == InsightRole::TimedRoot;
             let step = insight.nodes.first().copied().filter(|id| *id != plan.root.id || !whole_plan);
-            let object = step
-                .and_then(|id| nodes.get_or_init(|| plan.nodes()).iter().find(|node| node.id == id)?.object.clone());
+            let node = step.and_then(|id| nodes.get_or_init(|| plan.nodes()).iter().copied().find(|n| n.id == id));
+            let relation = match cause {
+                Some(FindingCause::IndexRequest) => insight
+                    .index_hint
+                    .as_ref()
+                    .filter(|hint| plan.index_hints.contains(hint))
+                    .and_then(|hint| hint.target.as_ref())
+                    .filter(|target| target.schema.is_some()),
+                Some(FindingCause::AutomaticIndex) => {
+                    node.and_then(|n| n.automatic_index_target().map(|(target, _)| target))
+                }
+                Some(FindingCause::PredicateRewrite) => node.and_then(|n| n.advice_relation(owner.plan_policy().plan)),
+                _ => None,
+            }
+            .cloned();
+            let object = node.and_then(|node| node.object.clone());
             let table_gone = culprit_plans::insights::table_gone(plan, &insight).is_some();
             Some(Self {
                 owner: plan.engine.clone(),
@@ -81,6 +101,7 @@ impl PlanInsightReading {
                 plan_share,
                 step,
                 object,
+                relation,
                 cause,
                 table_gone,
                 actual: plan.kind == PlanKind::Actual,
@@ -110,11 +131,44 @@ impl PlanInsightsDiagnosis {
 pub struct InsightGroup<'s> {
     first: PlanInsightReading,
     query: &'s QueryStat,
+    table: Option<&'s TableStat>,
+    index_keys: Vec<String>,
     key: String,
     severity: Severity,
     references: Vec<QueryRef>,
     impact: Option<QueryImpact>,
     queries: usize,
+}
+
+impl PlanInsightReading {
+    /// Index decisions must follow the selected request, even when one
+    /// operator has several optimizer hints for the same table.
+    fn request_keys(&self) -> Vec<String> {
+        if self.cause == Some(FindingCause::IndexRequest)
+            && let Some(hint) = &self.insight.index_hint
+        {
+            return hint.equality.iter().chain(&hint.inequality).map(ToString::to_string).collect();
+        }
+        Vec::new()
+    }
+
+    fn observed_target<'a>(
+        &self,
+        tables: &'a [TableStat],
+        names: &OnceCell<TableCatalogIndex>,
+        database: &str,
+        grammar: &GrammarProfile,
+    ) -> Option<(&'a TableStat, String)> {
+        let target = self.relation.as_ref()?;
+        let names = names.get_or_init(|| TableCatalogIndex::build(tables, grammar));
+        let position = names.plan_relation(database, target, grammar)?;
+        let table = tables.get(position)?;
+        let key = grammar.render_identifier(&table.name).ok()?;
+        let unqualified =
+            self.cause == Some(FindingCause::AutomaticIndex) && names.unique_table_name(&table.name, grammar);
+        let key = if unqualified { key } else { format!("{}.{key}", grammar.render_identifier(&table.schema).ok()?) };
+        Some((table, key))
+    }
 }
 
 impl Diagnosis for PlanInsightsDiagnosis {
@@ -130,6 +184,9 @@ impl Diagnosis for PlanInsightsDiagnosis {
             return if readings.is_empty() { Ok(Vec::new()) } else { Err(EngineRefusal::InvalidSource.into()) };
         };
         let mut groups: Vec<InsightGroup<'_>> = Vec::new();
+        let mut variants = HashMap::<String, Vec<usize>>::new();
+        let grammar = scan.engine().grammar();
+        let names = OnceCell::new();
         for reading in readings {
             let query = workload.queries.get(reading.position).ok_or(EngineRefusal::InvalidSource)?;
             let share = workload.statement_share(query).min(1.0);
@@ -137,11 +194,34 @@ impl Diagnosis for PlanInsightsDiagnosis {
             if !material_plan_share(workload, query) || (reading.insight.severity == Severity::Low && !unweighed) {
                 continue;
             }
-            let target =
-                reading.object.as_deref().map(str::to_ascii_lowercase).unwrap_or_else(|| format!("query-{}", query.id));
+            let observed =
+                reading.observed_target(&scan.base().fields().tables, &names, &scan.server().database, grammar);
+            let (table, target) = match observed {
+                Some((table, target)) => (Some(table), target),
+                None if matches!(
+                    reading.cause,
+                    Some(FindingCause::AutomaticIndex | FindingCause::IndexRequest | FindingCause::PredicateRewrite)
+                ) =>
+                {
+                    (None, format!("query-{}", query.id))
+                }
+                None => (
+                    None,
+                    reading
+                        .object
+                        .as_deref()
+                        .map(str::to_ascii_lowercase)
+                        .unwrap_or_else(|| format!("query-{}", query.id)),
+                ),
+            };
             let key = format!("{}:{target}", reading.insight.rule);
+            let index_keys = reading.request_keys();
             let reference = QueryRef { id: query.id.clone(), plan_node: reading.step, note: None };
-            if let Some(group) = groups.iter_mut().find(|group| group.key == key) {
+            let positions = variants.entry(key.clone()).or_default();
+            if let Some(position) =
+                positions.iter().copied().find(|position| groups[*position].index_keys == index_keys)
+            {
+                let group = &mut groups[position];
                 if !group.references.iter().any(|other| other.id == query.id) {
                     group.references.push(reference);
                 }
@@ -152,9 +232,12 @@ impl Diagnosis for PlanInsightsDiagnosis {
                 };
                 let cap = by_share.min(amount_severity(workload, query, share));
                 let severity = if unweighed { cap.min(Severity::Medium) } else { reading.insight.severity.min(cap) };
+                positions.push(groups.len());
                 groups.push(InsightGroup {
                     first: reading.clone(),
                     query,
+                    table,
+                    index_keys,
                     key,
                     severity,
                     references: vec![reference],
@@ -166,6 +249,14 @@ impl Diagnosis for PlanInsightsDiagnosis {
         Ok(groups
             .into_iter()
             .map(|mut group| {
+                if variants.get(&group.key).is_some_and(|positions| positions.len() > 1) {
+                    let keys: Vec<_> = group
+                        .index_keys
+                        .iter()
+                        .map(|key| culprit_model::plan::format_plan_ident_for_grammar(key, grammar))
+                        .collect();
+                    group.key = culprit_check_kit::index_columns_subject_key(&group.key, &keys);
+                }
                 let queries: Vec<_> =
                     group.references.iter().filter_map(|reference| workload.query(&reference.id)).collect();
                 group.queries = queries.len();
@@ -217,9 +308,10 @@ fn metrics(case: &InsightGroup<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
 }
 
 fn decision(case: InsightGroup<'_>) -> Decision<InsightGroup<'_>> {
-    let subject = match &case.first.object {
-        Some(name) => Subject { kind: SubjectKind::Table, name: name.clone() },
-        None => Subject { kind: SubjectKind::Query, name: case.query.id.clone() },
+    let subject = match (case.table, &case.first.object) {
+        (Some(table), _) => Subject { kind: SubjectKind::Table, name: table.qualified() },
+        (_, Some(name)) => Subject { kind: SubjectKind::Table, name: name.clone() },
+        _ => Subject { kind: SubjectKind::Query, name: case.query.id.clone() },
     };
     let impact = case.impact.as_ref().map_or_else(ImpactEvidence::default, |impact| ImpactEvidence {
         score: ScoreBasis::Explicit(share_score(impact.share)),
@@ -232,6 +324,8 @@ fn decision(case: InsightGroup<'_>) -> Decision<InsightGroup<'_>> {
         evidence: Evidence { impact, metrics: metrics(&case), queries: case.references.clone(), ..Default::default() },
         facts: FindingFacts {
             cause: case.first.cause,
+            catalog_refs: case.table.into_iter().map(Into::into).collect(),
+            index_keys: case.index_keys.clone(),
             workload_dependency: Some(WorkloadDependency::CurrentStatements),
             nothing_to_check: case.first.table_gone.then_some(NothingToCheck::Gone),
             ..Default::default()

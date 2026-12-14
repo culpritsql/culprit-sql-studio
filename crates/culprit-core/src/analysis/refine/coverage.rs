@@ -351,12 +351,32 @@ mod tests {
     }
 
     #[test]
+    fn a_rewrite_must_target_the_same_observed_table_as_the_scan() {
+        let s = snapshot();
+        let mut scan = index_pair(&s).remove(0);
+        scan.subject.name = "shop.eu.orders".into();
+        let observed = CatalogObjectRef::Table { schema: "shop.eu".into(), table: "orders".into() };
+        scan.facts.catalog_refs = vec![observed.clone()];
+        let mut rewrite = finding("plan-insights", "non-sargable", &s.queries()[0].id);
+        rewrite.facts.cause = Some(FindingCause::PredicateRewrite);
+        rewrite.subject = scan.subject.clone();
+        let unrelated = CatalogObjectRef::Table { schema: "shop".into(), table: "eu.orders".into() };
+        for refs in [Vec::new(), vec![unrelated]] {
+            rewrite.facts.catalog_refs = refs;
+            assert!(decide(Policy::Rewrite, &s, &[scan.clone(), rewrite.clone()]).is_empty());
+        }
+        rewrite.facts.catalog_refs = vec![observed];
+        assert_eq!(decide(Policy::Rewrite, &s, &[scan, rewrite]).len(), 1);
+    }
+
+    #[test]
     fn translating_human_text_does_not_change_coverage() {
         let s = spilling_sort_snapshot();
         let id = &s.queries()[0].id;
         let mut rewrite = finding("plan-insights", "non-sargable:shop.orders", id);
         rewrite.facts.cause = Some(FindingCause::PredicateRewrite);
         rewrite.subject = support::subject(SubjectKind::Table, "shop.orders");
+        rewrite.facts.catalog_refs = vec![CatalogObjectRef::Table { schema: "shop".into(), table: "orders".into() }];
         let mut sort = finding("plan-insights", "big-sort:shop.orders", id);
         sort.facts.cause = Some(FindingCause::Sort);
         sort.queries[0].plan_node = Some(8);
@@ -368,7 +388,7 @@ mod tests {
         plan_regression.facts.refine_role = Some(FindingRole::PlanRegression);
         plan_regression.facts.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
         let pairs = [
-            (Policy::Rewrite, vec![finding("filtered-scan", "shop.orders", id), rewrite]),
+            (Policy::Rewrite, vec![index_pair(&s).remove(0), rewrite]),
             (Policy::Heavy, vec![finding("heavy-query", id, id), finding("regression", id, id)]),
             (Policy::ForeignKey, index_pair(&s)),
             (Policy::Regression, vec![plan_regression, finding("regression", id, id)]),

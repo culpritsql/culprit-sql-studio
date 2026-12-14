@@ -9,7 +9,7 @@ use culprit_model::{CheckPlans, Severity};
 
 use super::{
     RefinableFinding, RefineContext, RefinePlan, RefineSnapshot, RefineTable, admitted_query_plan,
-    does_not_explain_elapsed_time, lifecycle, same_table_ref,
+    does_not_explain_elapsed_time, lifecycle,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,17 +138,19 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
         let f = f_entry.finding();
         let f_facts = f_entry.facts();
         let by: Vec<_> = match policy {
-            Policy::Rewrite if f_facts.refine_role == Some(FindingRole::FilteredScan) => findings
-                .iter()
-                .enumerate()
-                .filter(|(_, g)| {
-                    let g_ref = g.finding();
-                    g.facts().cause == Some(FindingCause::PredicateRewrite)
-                        && same_table_ref(&g_ref.subject.name, &f.subject.name, grammar)
-                        && shares_query(f_entry, g)
-                })
-                .map(|(at, _)| at)
-                .collect(),
+            Policy::Rewrite if f_facts.refine_role == Some(FindingRole::FilteredScan) => {
+                let Some(table) = super::table_subject(f_entry) else { continue };
+                findings
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, g)| {
+                        g.facts().cause == Some(FindingCause::PredicateRewrite)
+                            && super::table_subject(*g) == Some(table)
+                            && shares_query(f_entry, g)
+                    })
+                    .map(|(at, _)| at)
+                    .collect()
+            }
             Policy::SpillSort if f_facts.cause == Some(FindingCause::Sort) => {
                 spill_covering_sort(&spilled, f_entry, findings)
             }
