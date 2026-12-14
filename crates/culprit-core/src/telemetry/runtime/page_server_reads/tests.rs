@@ -262,6 +262,8 @@ fn canonical_export_rejects_known_conflicting_capabilities_before_any_receipt_ca
         .err()
         .unwrap();
         assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.runtime_page_reads_match"));
+        let replay = exported.record.validate_retained_native_row(&contradictory).unwrap_err();
+        assert_eq!(replay.diagnostic().unwrap().locator(), error.diagnostic().unwrap().locator());
         assert!(
             CapturedRecordReference::from_export(&parent, &contradictory, &exported, 0).is_err(),
             "an informational position cannot bypass the canonical source/body contract"

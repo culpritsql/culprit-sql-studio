@@ -79,14 +79,17 @@ impl ResourceSampleRecord {
         }
     }
 
-    pub(super) fn normalize_for_source(&mut self, source: &CollectionDescription) -> Result<()> {
+    pub(super) fn canonicalize_instant(&mut self) -> Result<()> {
+        if let Self::Portable(measurement) = self {
+            measurement.at = canonical_time(&measurement.at)
+                .map_err(|error| culprit_model::locate_error!(error, "telemetry.export.resource_sample_time_valid"))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_source(&self, source: &CollectionDescription) -> Result<()> {
         match self {
-            Self::Portable(measurement) => {
-                measurement.at = canonical_time(&measurement.at).map_err(|error| {
-                    culprit_model::locate_error!(error, "telemetry.export.resource_sample_time_valid")
-                })?;
-                validate_resource_sample(measurement, source)
-            }
+            Self::Portable(measurement) => validate_resource_sample(measurement, source),
             Self::ManagedInstance(sample) => source
                 .managed_instance_history()?
                 .accepts(sample)
