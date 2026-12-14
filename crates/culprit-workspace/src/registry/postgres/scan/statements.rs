@@ -46,8 +46,8 @@ fn builtin_statement_definition_decoder_keeps_its_source_id_for_partial_missing_
                     .map(|name| (name.into(), original.text(name)))
                     .chain([("query".into(), text.map(str::to_owned)), ("source_text_bytes".into(), bytes)]),
             );
-            let (id, original) = definition(&native, &metadata).unwrap();
-            let decoded = original.bind(id, &source, 1024, inspection::owner().grammar()).unwrap();
+            let captured = definition(&native, &metadata).unwrap();
+            let decoded = captured.bind(&source, 1024, inspection::owner().grammar()).unwrap();
             assert_eq!(decoded.id, decoded.identity.definition_id(&source).unwrap());
             assert_eq!(decoded.identity.qualifiers["userid"], "10");
             assert_eq!(decoded.identity.qualifiers["stats_since"], "2020-01-01T12:00:00.000000000Z");
@@ -149,8 +149,8 @@ fn restricted_disabled_and_culprit_tagged_definitions_preserve_honest_origin_and
                 .map(|name| (name.into(), original.text(name)))
                 .chain([("query".into(), Some(raw.into())), ("source_text_bytes".into(), Some(raw.len().to_string()))]),
         );
-        let (id, original) = definition(&native, &meta).unwrap();
-        let decoded = original.bind(id, &source, 1024, inspection::owner().grammar()).unwrap();
+        let captured = definition(&native, &meta).unwrap();
+        let decoded = captured.bind(&source, 1024, inspection::owner().grammar()).unwrap();
         assert_eq!(decoded.origin, expected_origin, "{raw}");
         match expected_unavailable {
             Some(reason) => assert_eq!(decoded.sql, DefinitionPayload::Unavailable { reason }, "{raw}"),

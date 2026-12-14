@@ -169,7 +169,7 @@ impl TelemetryRecord {
     // Validate the portable partition structure and required qualification before owner admission.
     // Native acquisition checks remain in partition_is_consistent after the owner walk.
     fn check_source_shape(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
-        if source.has_conflicting_observation_shape()
+        if source.observation.has_conflicting_scope()
             || !source.partition.is_valid_for(&source.target)
             || !source.is_partition_qualified()
                 && matches!(
