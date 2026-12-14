@@ -119,7 +119,7 @@ impl OperationalProjection for Projection {
         )
         .map_err(|error| {
             if CollectionStop::from_error(&error) == CollectionStop::InvalidPage {
-                crate::retained_synthesis::remap_integrity(&error, |error| locate_error!(error))
+                culprit_evidence::original_projection::remap_integrity(&error, |error| locate_error!(error))
             } else {
                 error
             }

@@ -1,5 +1,5 @@
 //! Concrete retained-evidence interpretation for the native composition roots.
-use culprit_model::{Error, error_detail::DeliveryProblem};
+use culprit_evidence::original_projection::remap_integrity;
 
 mod activity;
 pub mod checks_synthesis;
@@ -12,14 +12,10 @@ mod retained_access;
 
 pub use checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
 
-pub(crate) fn remap_integrity(cause: &Error, locate: impl FnOnce(Error) -> Error) -> Error {
-    let error = DeliveryProblem::Integrity.error();
-    if cause.diagnostic().is_some() { error.with_diagnostic_from(cause) } else { locate(error) }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{DeliveryProblem, remap_integrity};
+    use super::remap_integrity;
+    use culprit_model::error_detail::DeliveryProblem;
     use culprit_model::locate_error;
 
     #[test]
