@@ -151,6 +151,38 @@ fn a_new_database_incarnation_invalidates_both_capture_and_final_verification() 
 }
 
 #[test]
+fn final_activity_verification_cannot_drop_the_observed_node_or_restart_witness() {
+    let replacement = Identity { server_uuid: "new-server".into(), ..fixture() };
+    let restart = Identity { uptime_s: 20, ..fixture() };
+    for (final_owner, valid) in [(fixture(), true), (replacement, false), (restart, false)] {
+        assert_eq!(fixture().target("localhost", 8123), final_owner.target("localhost", 8123));
+        let script = Script::new([
+            identity_reply(fixture()),
+            ExpectedQuery::new(
+                Activity::READ.statements[0],
+                vec![("focused", "0".into()), ("owner", "".into()), ("request", "".into()), ("row_limit", "2".into())],
+                Vec::<String>::new(),
+            ),
+            identity_reply(fixture()),
+            identity_reply(final_owner),
+        ]);
+        let mut reader = CaptureReader::new(
+            || Ok(script),
+            "localhost".into(),
+            8123,
+            CaptureSelection::Activity(None),
+            &smallest_capture_budget(),
+        )
+        .unwrap();
+        let Capture::Activity(activity) = complete(reader.observe()).unwrap() else { panic!("activity") };
+        assert!(activity.context().partition.is_qualified());
+        assert_eq!(complete(reader.verify(&SourcePartition::Target)).unwrap(), valid);
+        assert!(complete(reader.verify(&SourcePartition::Target)).is_err());
+        assert_eq!(reader.query_count(), smallest_capture_budget().max_queries);
+    }
+}
+
+#[test]
 fn a_malformed_optional_response_is_unavailable_only_after_settlement() {
     use culprit_protocol::SourceShutdown;
     for shutdown in [SourceShutdown::Quiescent, SourceShutdown::Unconfirmed] {
