@@ -106,6 +106,42 @@ async fn canonical_job_profiles_share_one_projection_and_publish_only_actual_utc
     }
 }
 #[tokio::test]
+async fn scheduler_reads_bind_the_declared_stream_and_receipt_before_interpreting_jobs() {
+    use crate::collected_resources::jobs::from_original;
+
+    for case in [Case::AgentSummaryAndRetries, Case::TimescaleFailed, Case::MysqlLastStart] {
+        let capture = read_case(case).await;
+        let mut original = capture.verified_original().unwrap();
+        from_original(&original).unwrap();
+        original.streams[0].1 += 1;
+        let inflated_population = from_original(&original).is_ok();
+        original.streams[0].1 -= 1;
+        original.receipt.source_scope_id = digest(b"different-scheduler-scope");
+        assert!(original.receipt.is_valid());
+        let foreign_scope = from_original(&original).is_ok();
+        assert_eq!((inflated_population, foreign_scope), (false, false), "{case:?}");
+    }
+}
+
+#[tokio::test]
+async fn scheduler_history_restores_original_positions_and_refuses_two_jobs_at_one_ordinal() {
+    use crate::collected_resources::jobs::from_original;
+    use culprit_core::evidence::OriginalProjectionRecord;
+
+    let capture = read_case(Case::TimescaleFailed).await;
+    let mut original = capture.verified_original().unwrap();
+    let expected = from_original(&original).unwrap();
+    assert!(original.rows.len() > 1);
+    original.rows.reverse();
+    let restored = from_original(&original).unwrap();
+    let row = &original.rows[1];
+    original.rows[1] =
+        OriginalProjectionRecord::new(row.row(), original.rows[0].row_ordinal(), row.native_payload_sha256().into());
+    assert!(from_original(&original).is_err());
+    assert_eq!(restored, expected);
+}
+
+#[tokio::test]
 async fn a_job_event_requires_one_original_from_its_recorded_execution_assessment() {
     let primary = read_case_at(Case::TimescaleFailed, 800).await;
     let context = read_case_at(Case::TimescaleFailed, 801).await;
