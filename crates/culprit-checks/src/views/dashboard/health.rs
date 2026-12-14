@@ -17,12 +17,13 @@ pub struct OperationalTiles {
     pub health: Tile,
     pub replication: Tile,
     pub failures: Option<Tile>,
+    pub connection_source: Option<&'static str>,
     pub statistics_warning: Option<culprit_model::i18n::Message>,
 }
 
 impl OperationalTiles {
     pub fn new(health: Tile, replication: Tile) -> Self {
-        Self { health, replication, failures: None, statistics_warning: None }
+        Self { health, replication, failures: None, connection_source: None, statistics_warning: None }
     }
 }
 

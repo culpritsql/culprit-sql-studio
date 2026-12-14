@@ -6,14 +6,13 @@ use std::collections::HashMap;
 use crate::refine::PortableFacts;
 use culprit_check_kit::{evidence::query_is_history, statement_handle::app_queries_with_profile};
 use culprit_model::{
-    Profile, Severity, SuggestedSql,
+    Severity, SuggestedSql,
     finding::{DashboardSignalSlot, Finding, FindingCause},
     resources::FileReference,
     workload::{QueryStat, Workload},
 };
 
-/// Shared observations from one admitted scan. The hub binds only the portable pressure data,
-/// leaving all native pressure records behind their engine's selected readers.
+/// The portable measurements of one admitted scan. Engine readers supply native tiles separately.
 pub struct DashboardReadings<'a> {
     pub access: culprit_model::EngineAccess,
     pub wait_policy: culprit_check_kit::wait_policy::DashboardWaitPolicy,
@@ -27,7 +26,7 @@ pub struct DashboardReadings<'a> {
 
 impl DashboardReadings<'_> {
     /// A source refusal is more specific than the collector's general note.
-    pub fn collector_note(&self, names: &[&str]) -> Option<String> {
+    pub(super) fn collector_note(&self, names: &[&str]) -> Option<String> {
         culprit_model::coverage::source_problem(self.sources, names).or_else(|| {
             self.notes
                 .iter()
@@ -132,16 +131,20 @@ pub(super) struct Statement<'a, P, C, V, W> {
     pub(super) share: f64,
 }
 
-impl<'a, P, C, V, W> DashboardQueries<'a, P, C, V, W> {
-    pub fn from_workload(workload: Option<&'a Workload<P, C, V, W>>, profile: &Profile, complete: bool) -> Self {
-        let Some(w) = workload else { return Self { workload, rows: Vec::new() } };
-        let rows = app_queries_with_profile(&w.queries, profile)
+impl DashboardReadings<'_> {
+    pub fn queries<'a, P, C, V, W>(
+        &self,
+        workload: Option<&'a Workload<P, C, V, W>>,
+        complete: bool,
+    ) -> DashboardQueries<'a, P, C, V, W> {
+        let Some(w) = workload else { return DashboardQueries { workload, rows: Vec::new() } };
+        let rows = app_queries_with_profile(&w.queries, self.access.profile())
             .map(|query| Statement {
                 query,
                 is_history: query_is_history(Some(w), query, complete),
                 share: w.statement_share(query),
             })
             .collect();
-        Self { workload, rows }
+        DashboardQueries { workload, rows }
     }
 }

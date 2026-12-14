@@ -76,11 +76,8 @@ fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
     });
     let id = &report.snapshot.server.engine;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(id)).unwrap();
-    let engine = culprit_model::engine_access::EngineAccess::admitted(roster.require(id).unwrap());
-    let findings = finding_evidence(&report);
-    let render = || {
-        super::deadlocks::deadlocks(&report.snapshot, &findings, engine.profile(), &|ability| engine.refused(ability))
-    };
+    let source = crate::ResolvedReport::resolve(&report, &roster).unwrap();
+    let render = || dashboard_in(&source).tile(TileKey::Deadlocks).unwrap().clone();
     let english = i18n::scope("en", render);
     let ids = |tile: &Tile| tile.items.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
     assert_eq!(english.items.len(), 3);
@@ -193,7 +190,10 @@ fn the_summary_and_dashboard_count_each_statement_once_in_the_first_three_action
     assert_eq!(summary.opportunities, 4);
     assert_eq!(summary.top_share, Some(expected));
 
-    let tile = super::portable_findings::findings(Some(workload), findings.iter().map(|finding| &finding.base));
+    let tile = culprit_checks::views::dashboard::findings::findings(
+        Some(workload),
+        findings.iter().map(|finding| &finding.base),
+    );
     assert!(tile.takeaway.contains(&culprit_model::format::percent(expected)));
     assert_eq!(tile.metric("context").unwrap().value, Some(1.0));
     assert_eq!(tile.metric("stopped").unwrap().value, Some(1.0));
@@ -233,7 +233,7 @@ fn summary_and_dashboard_limit_old_cached_entries_to_their_share_per_hour() {
     action.queries.push(QueryRef { id: workload.queries[0].id.clone(), plan_node: None, note: None });
     let expected = 250.0 / 2_250.0;
     assert_eq!(workload.statement_share(&workload.queries[0]), expected);
-    let tile = super::portable_findings::findings(Some(workload), [&action.base]);
+    let tile = culprit_checks::views::dashboard::findings::findings(Some(workload), [&action.base]);
     let summary = crate::analysis::summarize_in(&snapshot, &[action], engine);
     assert_eq!(summary.top_share, Some(expected));
     let share = culprit_model::format::percent(expected);

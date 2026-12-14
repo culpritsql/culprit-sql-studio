@@ -1,7 +1,8 @@
 //! The dashboard on the demo reports: every tile says something on every engine, statuses follow the evidence, and a
 //! live read re-ranks what needs a look.
 
-use culprit_core::analysis::dashboard::{with_now, without_now};
+use culprit_checks::views::dashboard::right_now::without_now;
+use culprit_core::analysis::dashboard::with_now;
 use culprit_core::{LiveState, Report};
 use culprit_model::reports::dashboard::{Dashboard, Tile, TileKey, TileStatus};
 use culprit_model::{

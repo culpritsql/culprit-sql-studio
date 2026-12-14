@@ -300,6 +300,7 @@ impl NativeEngineSpec for Mssql {
             culprit_model::reports::dashboard::TileStatus::Good,
             key!("view.dashboard.replication.none_mssql"),
         );
+        tiles.connection_source = Some(crate::source_id::LOGINS);
         tiles.statistics_warning = culprit_mssql::query_store::settings::storage_warning(input.readings.settings);
         tiles
     }

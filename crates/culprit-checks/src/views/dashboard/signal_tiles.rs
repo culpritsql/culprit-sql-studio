@@ -250,7 +250,7 @@ pub fn signal_item(sig: &Signal) -> TileItem {
     item
 }
 
-pub struct ConnectionsTileInput<'a> {
+pub(super) struct ConnectionsTileInput<'a> {
     pub signals: Option<&'a [Signal]>,
     pub server_version: &'a str,
     pub profile: &'a Profile,
@@ -260,7 +260,7 @@ pub struct ConnectionsTileInput<'a> {
     pub detail_signal_keys: &'a [&'a str],
 }
 
-pub fn connections(input: ConnectionsTileInput<'_>) -> Tile {
+pub(super) fn connections(input: ConnectionsTileInput<'_>) -> Tile {
     let find_signal = |key: &MetricKey| input.signals.and_then(|s| s.iter().find(|sig| sig.key == key.as_str()));
     let rate = find_signal(&MetricKey::from_static(signal_id::NEW_CONNECTIONS));
     let used = find_signal(&MetricKey::from_static(signal_id::CONNECTIONS));
@@ -379,7 +379,7 @@ pub(super) fn replication(
     tile
 }
 
-pub fn logged_errors_tile(total: f64, findings: &DashboardFindings<'_>) -> Tile {
+pub(super) fn logged_errors_tile(total: f64, findings: &DashboardFindings<'_>) -> Tile {
     let findings = findings.slot(DashboardSignalSlot::LoggedErrors);
     let worst = findings.iter().filter(|f| f.actionable).max_by_key(|f| f.severity);
     let mut tile = Tile::new(
@@ -410,14 +410,14 @@ pub fn logged_errors_tile(total: f64, findings: &DashboardFindings<'_>) -> Tile 
     tile
 }
 
-pub struct FailuresTileInput<'a, P, C, V, W> {
+pub(super) struct FailuresTileInput<'a, P, C, V, W> {
     pub queries: &'a DashboardQueries<'a, P, C, V, W>,
     pub server: &'a ServerInfo,
     pub profile: &'a Profile,
     pub findings: &'a DashboardFindings<'a>,
 }
 
-pub fn failures<P, C: AsRef<culprit_model::workload::QueryCosts>, V, W>(
+pub(super) fn failures<P, C: AsRef<culprit_model::workload::QueryCosts>, V, W>(
     input: FailuresTileInput<'_, P, C, V, W>,
 ) -> Tile {
     let family = family_in(input.server, input.profile);
@@ -505,7 +505,7 @@ pub struct LockedCheckSummary<'a> {
     pub missing: &'a [Capability],
 }
 
-pub struct StatisticsTileInput<'a, P, C, V, W> {
+pub(super) struct StatisticsTileInput<'a, P, C, V, W> {
     pub server: &'a ServerInfo,
     pub workload: Option<&'a Workload<P, C, V, W>>,
     pub profile: &'a Profile,
@@ -517,7 +517,7 @@ pub struct StatisticsTileInput<'a, P, C, V, W> {
     pub slow_log_note: Option<String>,
 }
 
-pub fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>) -> Tile {
+pub(super) fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>) -> Tile {
     let profile = input.profile;
     let locked = input.locked.len();
     let mut tile = match input.workload {

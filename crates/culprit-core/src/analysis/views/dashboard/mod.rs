@@ -3,20 +3,17 @@
 
 use crate::{LiveState, Report};
 use culprit_checks::views::dashboard::{
-    self as portable, database_time as portable_db_time, findings as portable_findings, indexes as portable_indexes,
-    plans as portable_plans, right_now as portable_now, top_queries as portable_top_queries,
+    assembly::{DashboardAnalysis, DashboardReport},
+    plans as portable_plans, right_now as portable_now,
+    signal_tiles::LockedCheckSummary,
 };
+use culprit_model::Profile;
+use culprit_model::reports::dashboard::{Dashboard, Tile};
 #[cfg(test)]
-use culprit_model::Capability;
+use culprit_model::{Capability, Severity, t};
+
 #[cfg(test)]
-use culprit_model::Severity;
-use culprit_model::reports::dashboard::{Dashboard, Tile, TileKey};
-use culprit_model::{Profile, t};
-
-use culprit_check_kit::workload_finding::window_phrase;
-
-mod deadlocks;
-pub(crate) mod signal_tiles;
+mod io_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -24,7 +21,7 @@ mod waits;
 
 #[cfg(test)]
 use culprit_checks::views::dashboard::database_time::{Trend, trend, trend_spans};
-use culprit_checks::views::dashboard::evidence::{DashboardFindings, DashboardQueries, DashboardReadings};
+use culprit_checks::views::dashboard::evidence::{DashboardFindings, DashboardReadings};
 #[cfg(test)]
 use culprit_checks::views::dashboard::waits::in_sentence;
 #[cfg(test)]
@@ -61,10 +58,14 @@ fn dashboard_with_plans(
     let policies = source.policies();
     let advice = super::advisor::index_advice_with(source, plans);
     let owner = engine.resolved();
-    let profile = engine.profile();
     let s = &report.snapshot;
     let findings = finding_evidence(report);
-    let queries = DashboardQueries::from_workload(s.workload.as_ref(), profile, s.workload_absence_problem().is_none());
+    let observed = crate::engines::OperationalDashboard {
+        source: source.snapshot(),
+        readings: readings(source.snapshot()),
+        findings,
+    };
+    let queries = observed.readings.queries(s.workload.as_ref(), s.workload_absence_problem().is_none());
     let plan_summary = portable_plans::plans(
         &queries,
         plans,
@@ -74,83 +75,51 @@ fn dashboard_with_plans(
             crate::analysis::plan_advice::query_plan_insights_with_policies(s, query, input, Some(engine), policies)
         },
     );
-    let observed = crate::engines::OperationalDashboard {
-        source: source.snapshot(),
-        readings: readings(source.snapshot()),
-        findings,
-    };
     let operations = crate::native_spec(owner).operational_dashboard(&observed);
-    let readings = &observed.readings;
-    let findings = &observed.findings;
-    let tiles = vec![
-        portable_db_time::db_time(&queries),
-        portable_findings::findings(s.workload.as_ref(), report.findings.iter().map(|finding| &finding.base)),
-        portable_top_queries::top_queries(&queries),
-        readings.waits(source.snapshot().waits().as_ref(), s.workload.as_ref()),
-        portable_now::not_read(profile),
-        operations.health,
-        deadlocks::deadlocks(s, findings, profile, &|ability| engine.refused(ability)),
-        portable_indexes::indexes(&advice, s.workload.is_some()),
-        plan_summary.tile,
-        readings.storage(
-            findings,
-            culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref()),
-        ),
-        signal_tiles::connections(s, findings, owner, profile, policies),
-        operations.replication,
-        operations.failures.unwrap_or_else(|| signal_tiles::failures(s, findings, &queries, profile)),
-        signal_tiles::statistics(report, findings, owner, plan_summary.total_captured, operations.statistics_warning),
-    ];
-    let mut d = Dashboard {
-        connection: s.connection.clone(),
-        engine: s.server.engine.clone(),
-        product: s.server.product.clone(),
-        database: s.server.database.clone(),
+    let assessment =
+        DashboardAnalysis { findings: observed.findings, plans: plan_summary, indexes: advice, operations };
+    DashboardReport {
+        readings: observed.readings,
+        report_id: &s.id,
+        connection: &s.connection,
         environment: s.environment,
-        report_id: s.id.clone(),
-        taken_at: s.taken_at.clone(),
-        coverage: s
-            .workload
-            .as_ref()
-            .map(|w| t!("view.dashboard.coverage", source = w.source_name(), window = window_phrase(w))),
-        headline: String::new(),
-        attention: Vec::new(),
-        tiles,
-    };
-    portable::summarize(&mut d);
-    d
+        taken_at: &s.taken_at,
+        storage: culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref()),
+        deadlocks: s.deadlocks.as_ref(),
+        waits: source.snapshot().waits(),
+        locked: report
+            .locked
+            .iter()
+            .map(|l| LockedCheckSummary { title: &l.check.title, missing: &l.missing })
+            .collect(),
+        connection_details: policies.connection_detail_signals_for(owner),
+    }
+    .render(
+        assessment,
+        &queries,
+        report.findings.iter().map(|finding| &finding.base),
+        s.log_failures().map(|failure| failure.count),
+    )
+}
+
+fn live_input(live: &LiveState) -> portable_now::LiveStateInput<'_, crate::blocking::NativeLockEvidence> {
+    portable_now::LiveStateInput {
+        taken_at: &live.taken_at,
+        notes: &live.notes,
+        sessions: &live.sessions,
+        chains: live.blocking.as_ref().map_or(&[], |blocking| blocking.chains.as_slice()),
+        blocking_incomplete: live.blocking_incomplete(),
+    }
 }
 
 /// Sessions right now: blocking first, then an idle open transaction, then what runs.
 pub fn now(profile: &Profile, live: &LiveState) -> Tile {
-    portable_now::now(
-        profile,
-        portable_now::LiveStateInput {
-            taken_at: &live.taken_at,
-            notes: &live.notes,
-            sessions: &live.sessions,
-            chains: live.blocking.as_ref().map_or(&[], |blocking| blocking.chains.as_slice()),
-            blocking_incomplete: live.blocking_incomplete(),
-        },
-    )
+    portable_now::now(profile, live_input(live))
 }
 
-/// Put a live read into the dashboard and re-rank what needs a look.
+/// Apply the recorded session and blocking evidence from this live read.
 pub fn with_now(profile: &Profile, d: &mut Dashboard, live: &LiveState) {
-    replace_now(d, now(profile, live));
-}
-
-/// Sessions couldn't be read: the tile says why and the rest of the dashboard stands.
-pub fn without_now(d: &mut Dashboard, reason: &str) {
-    replace_now(d, portable_now::without_now_tile(reason));
-}
-
-fn replace_now(d: &mut Dashboard, tile: Tile) {
-    match d.tiles.iter_mut().find(|t| t.key == TileKey::Now) {
-        Some(slot) => *slot = tile,
-        None => d.tiles.push(tile),
-    }
-    portable::summarize(d);
+    portable_now::with_now(profile, d, live_input(live));
 }
 
 /// One shared projection for desktop polling, CLI reads and offline/demo consumers.
@@ -165,7 +134,7 @@ pub fn refresh(
             (Some(live), None)
         }
         Err(error) => {
-            without_now(&mut dashboard, &error.message);
+            portable_now::without_now(&mut dashboard, &error.message);
             (None, Some(error))
         }
     };
