@@ -8645,53 +8645,67 @@
     ],
     "index_usage": [
       {
-        "key": "shop.orders.primary",
+        "index": "PRIMARY",
         "ops": [
           "Constant row"
         ],
-        "query_id": "4167fe7f2c20deb7"
+        "query_id": "4167fe7f2c20deb7",
+        "schema": "shop",
+        "table": "orders"
       },
       {
-        "key": "shop.orders.ix_orders_status_created",
+        "index": "ix_orders_status_created",
         "ops": [
           "Index range scan"
         ],
-        "query_id": "c7b5ac9bb4bcecfe"
+        "query_id": "c7b5ac9bb4bcecfe",
+        "schema": "shop",
+        "table": "orders"
       },
       {
-        "key": "shop.products.primary",
+        "index": "PRIMARY",
         "ops": [
           "Constant row"
         ],
-        "query_id": "9b30e6ad79d940fe"
+        "query_id": "9b30e6ad79d940fe",
+        "schema": "shop",
+        "table": "products"
       },
       {
-        "key": "shop.orders.fk_orders_customer",
+        "index": "fk_orders_customer",
         "ops": [
           "Index lookup"
         ],
-        "query_id": "17f97e6ec7a22e0a"
+        "query_id": "17f97e6ec7a22e0a",
+        "schema": "shop",
+        "table": "orders"
       },
       {
-        "key": "shop.order_items.fk_items_order",
+        "index": "fk_items_order",
         "ops": [
           "Index lookup"
         ],
-        "query_id": "b4c0f3861e32013e"
+        "query_id": "b4c0f3861e32013e",
+        "schema": "shop",
+        "table": "order_items"
       },
       {
-        "key": "shop.products.primary",
+        "index": "PRIMARY",
         "ops": [
           "Unique index lookup"
         ],
-        "query_id": "b4c0f3861e32013e"
+        "query_id": "b4c0f3861e32013e",
+        "schema": "shop",
+        "table": "products"
       },
       {
-        "key": "shop.order_items.primary",
+        "index": "PRIMARY",
         "ops": [
           "Index range scan"
         ],
-        "query_id": "7f47c8550af0c644"
+        "query_id": "7f47c8550af0c644",
+        "schema": "shop",
+        "table": "order_items"
       }
     ],
     "no_workload": null,

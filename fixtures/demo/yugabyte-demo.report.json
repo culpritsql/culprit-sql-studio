@@ -8239,11 +8239,13 @@
     "index_notes": [],
     "index_usage": [
       {
-        "key": "public.customers.customers_pkey",
+        "index": "customers_pkey",
         "ops": [
           "Index Scan"
         ],
-        "query_id": "-1395695495724611761"
+        "query_id": "-1395695495724611761",
+        "schema": "public",
+        "table": "customers"
       }
     ],
     "no_workload": null,

@@ -14030,139 +14030,158 @@
     ],
     "index_usage": [
       {
-        "key": "shop.orders.pk_orders",
+        "index": "pk_orders",
         "ops": [
           "Clustered Index Update",
           "Clustered Index Seek"
         ],
-        "query_id": "138"
+        "query_id": "138",
+        "schema": "shop",
+        "table": "orders"
       },
       {
-        "key": "shop.order_items.ix_order_items_product_id",
+        "index": "ix_order_items_product_id",
         "ops": [
           "Index Scan"
         ],
-        "query_id": "263"
+        "query_id": "263",
+        "schema": "shop",
+        "table": "order_items"
       },
       {
-        "key": "shop.orders.pk_orders",
+        "index": "pk_orders",
         "ops": [
           "Clustered Index Seek"
         ],
-        "query_id": "143"
+        "query_id": "143",
+        "schema": "shop",
+        "table": "orders"
       },
       {
-        "key": "shop.customers.ix_customers_email",
+        "index": "ix_customers_email",
         "ops": [
           "Index Scan"
         ],
-        "query_id": "7"
+        "query_id": "7",
+        "schema": "shop",
+        "table": "customers"
       },
       {
-        "key": "shop.customers.pk_customers",
+        "index": "pk_customers",
         "ops": [
           "Key Lookup"
         ],
-        "query_id": "7"
+        "query_id": "7",
+        "schema": "shop",
+        "table": "customers"
       },
       {
-        "key": "shop.orders.pk_orders",
+        "index": "pk_orders",
         "ops": [
           "Clustered Index Seek"
         ],
-        "query_id": "249"
+        "query_id": "249",
+        "schema": "shop",
+        "table": "orders"
       },
       {
-        "key": "shop.order_items.pk_order_items",
+        "index": "pk_order_items",
         "ops": [
           "Clustered Index Scan"
         ],
-        "query_id": "249"
+        "query_id": "249",
+        "schema": "shop",
+        "table": "order_items"
       },
       {
-        "key": "shop.products.pk_products",
+        "index": "pk_products",
         "ops": [
           "Clustered Index Seek"
         ],
-        "query_id": "249"
+        "query_id": "249",
+        "schema": "shop",
+        "table": "products"
       },
       {
-        "key": "shop.orders.ix_orders_customer_id",
+        "index": "ix_orders_customer_id",
         "ops": [
           "Index Seek"
         ],
-        "query_id": "249"
+        "query_id": "249",
+        "schema": "shop",
+        "table": "orders"
       },
       {
-        "key": "shop.order_items.pk_order_items",
+        "index": "pk_order_items",
         "ops": [
           "Clustered Index Scan"
         ],
-        "query_id": "9"
+        "query_id": "9",
+        "schema": "shop",
+        "table": "order_items"
       },
       {
-        "key": "shop.support_tickets.ix_support_tickets_priority",
+        "index": "ix_support_tickets_priority",
         "ops": [
           "Index Seek"
         ],
-        "query_id": "10"
+        "query_id": "10",
+        "schema": "shop",
+        "table": "support_tickets"
       },
       {
-        "key": "shop.support_tickets.pk_support_tickets",
+        "index": "pk_support_tickets",
         "ops": [
           "Key Lookup"
         ],
-        "query_id": "10"
+        "query_id": "10",
+        "schema": "shop",
+        "table": "support_tickets"
       },
       {
-        "key": "shop.orders.pk_orders",
+        "index": "pk_orders",
         "ops": [
           "Clustered Index Scan"
         ],
-        "query_id": "8"
+        "query_id": "8",
+        "schema": "shop",
+        "table": "orders"
       },
       {
-        "key": "shop.orders.pk_orders",
+        "index": "pk_orders",
         "ops": [
           "Clustered Index Update"
         ],
-        "query_id": "161"
+        "query_id": "161",
+        "schema": "shop",
+        "table": "orders"
       },
       {
-        "key": "shop.products.pk_products",
+        "index": "pk_products",
         "ops": [
           "Clustered Index Seek"
         ],
-        "query_id": "6"
+        "query_id": "6",
+        "schema": "shop",
+        "table": "products"
       },
       {
-        "key": "archive.wide.pk_wide",
-        "ops": [
-          "Clustered Index Update",
-          "Clustered Index Scan"
-        ],
-        "query_id": "255"
-      },
-      {
-        "key": "shop.orders.ix_orders_customer_id",
+        "index": "ix_orders_customer_id",
         "ops": [
           "Index Seek"
         ],
-        "query_id": "5"
+        "query_id": "5",
+        "schema": "shop",
+        "table": "orders"
       },
       {
-        "key": "shop.orders.pk_orders",
+        "index": "pk_orders",
         "ops": [
           "Key Lookup"
         ],
-        "query_id": "5"
-      },
-      {
-        "key": "sys.filetable_updates_2105058535.fftupdateidx",
-        "ops": [
-          "Clustered Index Scan"
-        ],
-        "query_id": "35"
+        "query_id": "5",
+        "schema": "shop",
+        "table": "orders"
       }
     ],
     "no_workload": null,

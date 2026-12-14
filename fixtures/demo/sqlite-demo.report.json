@@ -2754,32 +2754,13 @@
     ],
     "index_usage": [
       {
-        "key": "main.orders.ix_orders_status_again",
+        "index": "ix_orders_status_again",
         "ops": [
           "Search"
         ],
-        "query_id": "3c81e035bd6f73fa"
-      },
-      {
-        "key": "main.orders.automatic index",
-        "ops": [
-          "Search"
-        ],
-        "query_id": "500217f7b40055be"
-      },
-      {
-        "key": "main.customers.integer primary key",
-        "ops": [
-          "Search"
-        ],
-        "query_id": "4971a2de8aecdcc6"
-      },
-      {
-        "key": "main.order_items.primary key",
-        "ops": [
-          "Search"
-        ],
-        "query_id": "84456a5661cab4aa"
+        "query_id": "3c81e035bd6f73fa",
+        "schema": "main",
+        "table": "orders"
       }
     ],
     "no_workload": null,
