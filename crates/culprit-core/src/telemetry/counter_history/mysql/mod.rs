@@ -11,6 +11,7 @@ use culprit_mysql_knowledge::{
 };
 
 mod mysql_digest;
+pub(super) use mysql_digest::matches_after as matches_digest;
 
 #[derive(Clone, Debug)]
 pub struct MysqlOperationalFrame {
