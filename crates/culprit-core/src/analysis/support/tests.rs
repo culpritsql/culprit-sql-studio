@@ -1015,6 +1015,7 @@ fn support_phrases_read_as_english_writes_them() {
         crate::analysis::support::since_phrase_in(snapshot, culprit_model::engine_access::EngineAccess::admitted(owner))
     });
     let mut userstat = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
+    userstat.server.product = "MariaDB 11.8.9".into();
     userstat.server.capabilities.retain(|c| *c != Capability::PerformanceSchema);
     userstat.server.capabilities.push(Capability::IndexUsage);
     pin("since userstat", {

@@ -497,7 +497,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     statement_digests_reset_with_table_counters: true,
     per_node_index_usage_resets: false,
     counter_reset_basis: CounterResetBasis::ServerRestart,
-    unknown_counter_start_key,
+    counter_start_override,
     many_keys_phrase,
     bulk_insert_phrase: TextSpec { key: catalog_key!("queries.bulk_insert.mysql"), args: &[] },
     sequence_allocation_advice,
@@ -811,9 +811,11 @@ fn wait_report_scope_and_source(period: WaitPolicyPeriod<'_>, _: bool) -> (WaitS
     )
 }
 
-fn unknown_counter_start_key(server: ServerPolicyInput<'_>) -> Option<&'static str> {
-    (!server.has(Capability::PerformanceSchema) && server.has(Capability::IndexUsage))
-        .then_some(key!("support.since.userstat"))
+fn counter_start_override(server: ServerPolicyInput<'_>) -> Option<culprit_model::CounterStartOverride> {
+    (server.product.has_userstat_index_counters
+        && !server.has(Capability::PerformanceSchema)
+        && server.has(Capability::IndexUsage))
+    .then_some(culprit_model::CounterStartOverride::ObservedOnly(catalog_key!("support.since.userstat")))
 }
 
 fn many_keys_phrase(verb: &str) -> String {

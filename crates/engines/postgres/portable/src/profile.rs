@@ -582,7 +582,7 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     statement_digests_reset_with_table_counters: false,
     per_node_index_usage_resets: false,
     counter_reset_basis: CounterResetBasis::CompareWithServerStart,
-    unknown_counter_start_key,
+    counter_start_override: |_| None,
     many_keys_phrase: family::many_keys_phrase,
     bulk_insert_phrase: family::BULK_INSERT_PHRASE,
     sequence_allocation_advice: family::sequence_allocation_advice,
@@ -816,10 +816,6 @@ fn table_ddl_generated_column_clauses(nullable: bool, default: Option<&str>) -> 
 
 fn mutating_function(_: &str) -> bool {
     false
-}
-
-fn unknown_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
-    None
 }
 
 fn leading_wildcard_wording(named: bool, column: &str) -> Message {

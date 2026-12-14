@@ -116,13 +116,12 @@ impl CounterClock {
         taken_at: &str,
         profile: &Profile,
     ) -> Self {
-        use culprit_model::CounterResetBasis;
+        use culprit_model::{CounterResetBasis, CounterStartOverride};
         let days = counter_days(uptime_hours);
-        if let Some(key) =
-            profile.server_policy(server).ok().and_then(|policy| profile.unknown_counter_start_key(policy))
-            && (days.is_none() || key == culprit_model::key!("support.since.userstat"))
-        {
-            return Self::Owner(key);
+        match profile.server_policy(server).ok().and_then(|policy| profile.counter_start_override(policy)) {
+            Some(CounterStartOverride::ObservedOnly(key)) => return Self::Owner(key),
+            Some(CounterStartOverride::WhenDurationUnknown(key)) if days.is_none() => return Self::Owner(key),
+            Some(CounterStartOverride::WhenDurationUnknown(_)) | None => {}
         }
         if statement_counters_may_have_reset(server, workload, profile) {
             return Self::PerformanceSchema;

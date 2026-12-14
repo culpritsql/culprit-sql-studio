@@ -186,6 +186,61 @@ fn mariadb_userstat_demo() -> Snapshot {
     snapshot
 }
 
+#[test]
+fn index_age_and_counter_wording_agree_on_the_observed_mariadb_source() {
+    use culprit_check_kit::settings::CounterClock;
+
+    let dir = tempfile::tempdir().unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MYSQL).unwrap();
+    let history = reports::SavedHistory::new(dir.path(), &roster);
+    for (product, performance_schema, index_usage, observed_only) in [
+        ("MariaDB 10.11", false, true, true),
+        ("MariaDB 10.11", true, true, false),
+        ("MariaDB 10.11", false, false, false),
+        ("MySQL 8.4.11", false, true, false),
+    ] {
+        let mut snapshot = mariadb_userstat_demo();
+        snapshot.server.product = product.into();
+        if performance_schema {
+            snapshot.server.capabilities.push(Capability::PerformanceSchema);
+        }
+        if !index_usage {
+            snapshot.server.capabilities.retain(|capability| *capability != Capability::IndexUsage);
+        }
+        for index in &mut snapshot.indexes {
+            index.counters_since = None;
+        }
+        date_new_indexes(&history, &mut snapshot, &[], owner).unwrap();
+        let since = observed_only.then_some(snapshot.taken_at.as_str());
+        assert!(snapshot.indexes.iter().all(|index| index.counters_since.as_deref() == since), "{product}");
+
+        let clock = CounterClock::observed::<(), (), (), ()>(
+            &snapshot.server,
+            None,
+            Some(240.0),
+            &snapshot.taken_at,
+            owner.spec(),
+        );
+        assert_eq!(matches!(clock, CounterClock::Owner(_)), observed_only, "{product}");
+        assert_eq!(clock.period().days, (!observed_only).then_some(10.0), "{product}");
+    }
+}
+
+#[test]
+fn cluster_counter_wording_only_overrides_a_missing_duration() {
+    use culprit_check_kit::settings::CounterClock;
+
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+    let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
+    let clock = |hours| {
+        CounterClock::observed::<(), (), (), ()>(&snapshot.server, None, hours, &snapshot.taken_at, owner.spec())
+    };
+    assert!(matches!(clock(None), CounterClock::Owner(_)));
+    assert!(matches!(clock(Some(48.0)), CounterClock::Known { days: 2.0, reset: true }));
+}
+
 // The false flag: someone follows Culprit's own advice (SET GLOBAL userstat = ON) and scans again; the server has
 // been up for months, so every index userstat hasn't seen read was "unused" at once. Its counters count from the
 // first scan that saw them, here this one: no index is old enough to call unused yet.

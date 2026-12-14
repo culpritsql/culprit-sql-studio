@@ -111,6 +111,14 @@ fn current() -> Snapshot {
 fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
     use std::sync::Arc;
 
+    fn assert_refused(snapshot: &mut Snapshot, catalog: MssqlIndexedViewCatalog) {
+        let expected = culprit_model::Error::from(culprit_model::EngineRefusal::InvalidSource);
+        let error = crate::facts::mssql::set_indexed_views(snapshot, Some(Box::new(catalog))).unwrap_err();
+        assert_eq!(error.code, expected.code);
+        assert_eq!(error.message, expected.message);
+        assert!(crate::facts::mssql::indexed_views(snapshot).is_none());
+    }
+
     struct AttachCatalog(MssqlIndexedViewCatalog);
     impl crate::analysis::pipeline::Prepare for AttachCatalog {
         fn name(&self) -> &str {
@@ -122,7 +130,7 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
             snapshot: &mut Snapshot,
             _: crate::analysis::PrepareContext<'_>,
         ) -> culprit_model::error::Result<()> {
-            crate::facts::mssql::set_indexed_views(snapshot, Some(Box::new(self.0.clone()))).unwrap();
+            assert_refused(snapshot, self.0.clone());
             Ok(())
         }
     }
@@ -142,7 +150,7 @@ fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
     let expected = pipeline.run_admitted(foreign.clone(), &roster, owner).unwrap();
     let callback = pipeline.clone().with_prepare(Arc::new(AttachCatalog(catalog.clone())));
     let from_prepare = callback.run_admitted(foreign.clone(), &roster, owner).unwrap();
-    crate::facts::mssql::set_indexed_views(&mut foreign, Some(Box::new(catalog))).unwrap();
+    assert_refused(&mut foreign, catalog);
     let from_input = pipeline.run_admitted(foreign, &roster, owner).unwrap();
     for report in [from_input, from_prepare] {
         assert!(report.sections.indexed_views().is_none());
