@@ -7,7 +7,6 @@ use crate::analytical::{
     test_support::{FixtureDomain, FixtureRecovery, JsonProjection},
 };
 use crate::original_projection::{
-    OriginalProjection,
     context::{from_capture, verified_in},
     references::{from_record, ordered_stream, selected_record},
 };
