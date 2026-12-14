@@ -23,19 +23,19 @@ fn report_for(name: &str) -> CompletedSpillReport {
     let (definition_read_id, definition_rows) = receipts(&definition_source, &definition_records, 2);
     let runtime_sources = outcomes(&case.runtime.0);
     let definition_sources = outcomes(&definition_source);
-    culprit_core::analysis::completed_spills::explain(
+    CompletedSpillEvidence::explain(
         CompletedSpillEvidence {
-            read_id: &runtime_read_id,
+            read_id: runtime_read_id,
             source: &case.runtime.0,
-            rows: &runtime_rows,
-            sources: &runtime_sources,
+            rows: runtime_rows,
+            sources: runtime_sources,
             read_complete: true,
         },
         Some(CompletedSpillEvidence {
-            read_id: &definition_read_id,
+            read_id: definition_read_id,
             source: &definition_source,
-            rows: &definition_rows,
-            sources: &definition_sources,
+            rows: definition_rows,
+            sources: definition_sources,
             read_complete: true,
         }),
     )

@@ -1,6 +1,4 @@
-use super::{
-    CollectionDescription, CompletedSpillEvidence, CompletedSpillRecord, SourceObservation, TelemetryRecord, explain,
-};
+use super::{CollectionDescription, CompletedSpillEvidence, CompletedSpillRecord, SourceObservation, TelemetryRecord};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CachedRuntimeRead, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, StateSnapshotDescription,
@@ -204,10 +202,10 @@ impl Evidence {
     }
     pub fn view<'a>(&'a self, rows: &'a [CompletedSpillRecord<'a>]) -> CompletedSpillEvidence<'a> {
         CompletedSpillEvidence {
-            read_id: &self.read_id,
+            read_id: self.read_id.clone(),
             source: &self.source,
-            rows,
-            sources: &self.sources,
+            rows: rows.to_vec(),
+            sources: self.sources.clone(),
             read_complete: self.complete,
         }
     }
@@ -251,6 +249,8 @@ fn distribution(value: &str) -> CachedCounterDistribution {
 pub(super) fn report(runtime: &Evidence, definitions: Option<&Evidence>) -> CompletedSpillReport {
     let rows = runtime.rows();
     let definition_rows = definitions.map(Evidence::rows);
-    explain(runtime.view(&rows), definitions.zip(definition_rows.as_ref()).map(|(input, rows)| input.view(rows)))
+    runtime
+        .view(&rows)
+        .explain(definitions.zip(definition_rows.as_ref()).map(|(input, rows)| input.view(rows)))
         .unwrap()
 }
