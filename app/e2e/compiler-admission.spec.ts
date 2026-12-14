@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import type { CompilerAdmissionReport } from "../src/gen/CompilerAdmissionReport";
-import type { CompilerAdmissionSnapshot } from "../src/gen/CompilerAdmissionSnapshot";
+import type { CompilerAdmissionSnapshot } from "../src/views/mssql/facts";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import { compilerAdmissionEvidence, compilerAdmissionReport, compilerGateway, compilerWaiter, COMPILER_ADMISSION_SOURCE } from "../src/test/compiler-admission";
 import { openConnection, waitForReport } from "./demo";

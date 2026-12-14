@@ -19,7 +19,7 @@ test("clustered database changes fit the window and can be read from first to la
       events: Array.from({ length: 32 }, (_, index) => ({
         id: `index-${index}`, kind: "index", source: "database", action: null, at, after: null, until: null,
         title: { text: `Index orders_${index + 1} was created on sales.orders` }, detail: null,
-        table: "sales.orders", object: null, minor: false, by: null, job_execution: null,
+        table: { schema: "sales", name: "orders" }, object: null, minor: false, by: null, job_execution: null,
       })),
     });
     eventsChanged();

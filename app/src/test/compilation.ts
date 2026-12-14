@@ -1,6 +1,6 @@
 import english from "../../../locales/en.json" with { type: "json" };
 import type { CompilationReport } from "../views/mssql/reports";
-import type { CompilationSnapshot } from "../gen/CompilationSnapshot";
+import type { CompilationSnapshot } from "../views/mssql/facts";
 import type { MssqlCompilationStage } from "../gen/MssqlCompilationStage";
 import type { Observation } from "../gen/Observation";
 
@@ -40,7 +40,7 @@ export function compilationObservation(index = 0): Observation {
   };
 }
 
-export function compilationEvidence(observations = [compilationObservation()]): CompilationSnapshot<Observation> {
+export function compilationEvidence(observations = [compilationObservation()]): CompilationSnapshot {
   return { source: COMPILATION_SOURCE, observed_from: "2026-11-13T10:00:00Z", observed_until: "2026-11-13T10:00:01Z", observations };
 }
 

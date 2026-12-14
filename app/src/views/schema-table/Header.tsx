@@ -1,8 +1,9 @@
 import { evidencePresentation } from "../../lib/engines";
 import { ChevronRight, Copy } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
+import { TableFact as Fact } from "../../components/EvidenceLayout";
 import { TableSignalFacts } from "../report-evidence";
-import { NativeSchemaTableHeaderPanels } from "../engine-panels";
+import { enginePanels, NativeSchemaTableHeaderPanels } from "../engine-panels";
 import type { Report } from "../../gen/Report";
 import type { TableStat } from "../../gen/TableStat";
 import { copyAndTell } from "../../lib/clipboard";
@@ -17,6 +18,7 @@ import { setState } from "../../lib/store";
 export function Header({ report, table, findings }: { report: Report; table: TableStat; findings: ReturnType<typeof tableFindings> }) {
   const [all, setAll] = useState(false);
   const { snapshot } = report;
+  const heading = enginePanels(snapshot.server.engine)?.schemaTableHeading?.(table);
   const tableSourceState = snapshot.sources?.find((source) => source.source === SOURCE_IDS.TABLES)?.state ?? null;
   const data = table.data_bytes ?? 0;
   const index = table.index_bytes ?? 0;
@@ -62,7 +64,7 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
           {table.name}
         </h2>
         {table.kind === "virtual" && <span className="tag">{t("ui.table_header.virtual")}</span>}
-        {table.kind === "hypertable" && <span className="tag">{t("ui.table_header.hypertable")}</span>}
+        {heading?.badge && <span className="tag">{heading.badge}</span>}
         <button type="button" className="btn ghost icon" title={t("ui.table_header.copy_name")} onClick={() => copyAndTell(tableKey(table), t("ui.table_header.copied_name"))}>
           <Copy size={13} />
         </button>
@@ -74,7 +76,7 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
       </div>
       <div className="td-facts">
         <Fact label={t("common.metric.rows")} value={count(table.rows)} />
-        {table.storage?.hypertable && <Fact label={t("ui.table_header.chunks")} value={count(table.storage.hypertable.chunks)} detail={table.storage.hypertable.compressed_chunks == null ? undefined : t("ui.table_header.in_columnstore", { count: count(table.storage.hypertable.compressed_chunks) })} />}
+        {heading?.counts}
         <Fact
           label={t("common.metric.size")}
           value={bytes(table.total_bytes ?? (data + index || null))}
@@ -122,7 +124,6 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
         )}
         <TableSignalFacts report={report} table={table} />
       </div>
-      <HypertableChunks key={tableKey(table)} table={table} />
       <NativeSchemaTableHeaderPanels report={report} table={table} sourceState={tableSourceState} />
       {findings.length > 0 && (
         <div className="td-findings">
@@ -143,43 +144,5 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
         </div>
       )}
     </header>
-  );
-}
-
-function HypertableChunks({ table }: { table: TableStat }) {
-  const [shown, setShown] = useState(20);
-  const hypertable = table.storage?.hypertable;
-  if (!hypertable) return null;
-  const chunks = hypertable.chunk_details;
-  return (
-    <details className="td-chunks">
-      <summary>{hypertable.dimensions.length > 0 ? t("ui.table_header.chunks_by", { dimensions: hypertable.dimensions.join(", ") }) : t("ui.table_header.managed_chunks")}</summary>
-      {chunks == null ? <p className="muted">{t("ui.table_header.chunks_unread")}</p> : (
-        <>
-          <div className="td-chunk-list">
-            <table>
-              <thead><tr><th>{t("ui.table_header.chunk")}</th><th>{t("common.metric.rows")}</th><th>{t("common.metric.size")}</th><th>{t("ui.table_header.storage")}</th></tr></thead>
-              <tbody>{chunks.slice(0, shown).map((chunk) => <tr key={`${chunk.schema}.${chunk.name}`}>
-                <td title={`${chunk.schema}.${chunk.name}`}>{chunk.name}</td>
-                <td>{count(chunk.rows)}</td><td>{bytes(chunk.total_bytes)}</td>
-                <td>{chunk.compressed ? t("ui.table_header.columnstore") : t("ui.table_header.rowstore")}</td>
-              </tr>)}</tbody>
-            </table>
-          </div>
-          {shown < chunks.length && <button type="button" className="btn small" onClick={() => setShown((n) => n + 20)}>{t("ui.table_header.show_more", { more: 20, remaining: chunks.length - shown })}</button>}
-          <p className="muted">{t("ui.table_header.chunks_note")}</p>
-        </>
-      )}
-    </details>
-  );
-}
-
-function Fact({ label, value, detail, warn }: { label: string; value: string; detail?: ReactNode; warn?: boolean }) {
-  return (
-    <div className={`fact ${warn ? "warn" : ""}`}>
-      <div className="l">{label}</div>
-      <div className="v">{value}</div>
-      {detail && <div className="d">{detail}</div>}
-    </div>
   );
 }

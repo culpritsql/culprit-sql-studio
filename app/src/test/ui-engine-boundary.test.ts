@@ -39,6 +39,20 @@ for (const [kind, code] of examples) {
   });
 }
 
+test("native storage fields, table kinds and types stay with their engine panel", () => {
+  const shared = "app/src/views/schema-table/Header.tsx";
+  for (const [engine, site] of [
+    ["postgres", "const count = table.storage?.hypertable?.chunks;"],
+    ["yugabyte", 'const native = table.storage?.["docdb"];'],
+    ["postgres", 'const selected = table.kind === "hypertable";'],
+    ["postgres", 'import type { HypertableStorage } from "../../gen/HypertableStorage";'],
+  ] as const) {
+    expect(violations(shared, countSites(shared, site), {}), site).not.toEqual([]);
+    expect(countSites("app/src/views/" + engine + "/Owner.tsx", site), site).toEqual({});
+  }
+  expect(countSites(shared, "const bytes = table.storage?.bloat_bytes;")).toEqual({});
+});
+
 test("removing a site requires lowering its reviewed count", () => {
   const path = "packages/culprit-plan-viewer/src/Example.ts";
   const allowed = countSites(path, 'const rawFormat = "showplan-xml";');
@@ -73,6 +87,7 @@ test("the registry can only re-export panels for the declared owner", () => {
 test("owner-specific report imports count even when their names contain no engine id", () => {
   const file = "app/src/components/Generic.tsx";
   expect(countSites(file, 'import type { CdcReport } from "../gen/CdcReport";')).toEqual({ d: 2 });
+  expect(countSites(file, 'import type { CounterRatioReport } from "../gen/CounterRatioReport";')).toEqual({ d: 2 });
   expect(countSites(file, 'import type { ChangeFeedReport } from "../gen/ChangeFeedReport";')).toEqual({ d: 2 });
   expect(countSites(file, 'import type { MemoryParticipantsReport } from "../gen/MemoryParticipantsReport";')).toEqual({ d: 2 });
   expect(countSites(file, 'import type { RetainedFailureReport } from "../gen/RetainedFailureReport";')).toEqual({});

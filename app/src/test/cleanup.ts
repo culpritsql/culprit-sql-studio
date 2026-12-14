@@ -1,7 +1,7 @@
 import english from "../../../locales/en.json" with { type: "json" };
 import type { CleanupExplanation } from "../gen/CleanupExplanation";
 import type { CleanupReport } from "../gen/CleanupReport";
-import type { CleanupSnapshot } from "../gen/CleanupSnapshot";
+import type { CleanupSnapshot } from "../views/mssql/facts";
 import type { Observation } from "../gen/Observation";
 import type { Pressure } from "../gen/Pressure";
 import type { RetentionObservation } from "../gen/RetentionObservation";
@@ -43,7 +43,7 @@ export function persistentVersionObservation(): Observation {
   };
 }
 
-export function persistentVersionRead(observations = [persistentVersionObservation()]): CleanupSnapshot<Observation> {
+export function persistentVersionRead(observations = [persistentVersionObservation()]): CleanupSnapshot {
   return { source: PVS_SOURCE, observed_from: "2026-11-13T10:00:00Z", observed_until: "2026-11-13T10:00:01Z", observations };
 }
 

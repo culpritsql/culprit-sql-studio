@@ -1,6 +1,6 @@
 import type { QueryStat } from "../lib/report-workload";
 import type { TableSignalProps, FindingEvidenceProps } from "../components/BeyondTime";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { ArchiveLookupProps } from "../components/ProviderEvidencePanels";
 import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
 import type { DeadlockReport } from "../gen/DeadlockReport";
@@ -30,6 +30,7 @@ export type EnginePanels = {
   QueryWork?: ComponentType<{ query: QueryStat; target: DatabaseIdentity | null }>;
   StatementGrantPanel?: ComponentType<StatementGrantProps>;
   FindingEvidence?: ComponentType<FindingEvidenceProps>;
+  schemaTableHeading?: (table: TableStat) => { badge: string | null; counts: ReactNode };
   SchemaTableFacts?: ComponentType<TableSignalProps>;
   SchemaColumnStatistics?: ComponentType<TableSignalProps>;
   SchemaTableHeaderPanels?: ComponentType<{ report: Report; table: TableStat; sourceState: SourceState | null }>;

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CounterRatios } from "../components/CounterRatios";
+import { CounterRatios } from "../views/mssql/CounterRatios";
 import type { CounterRatioReport } from "../gen/CounterRatioReport";
 import { t } from "./i18n";
 

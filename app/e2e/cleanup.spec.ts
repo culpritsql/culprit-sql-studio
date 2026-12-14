@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import type { CleanupReport } from "../src/gen/CleanupReport";
-import type { CleanupSnapshot } from "../src/gen/CleanupSnapshot";
+import type { CleanupSnapshot } from "../src/views/mssql/facts";
 import type { RetentionSnapshot } from "../src/gen/RetentionSnapshot";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import type { State } from "../src/lib/store";

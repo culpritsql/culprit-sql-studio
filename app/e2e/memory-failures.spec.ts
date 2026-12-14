@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
+import type { DiagnosticSourceKind } from "../src/gen/DiagnosticSourceKind";
 import type { RetainedFailureReport } from "../src/gen/RetainedFailureReport";
 import type { MemoryFailureSnapshot } from "../src/gen/MemoryFailureSnapshot";
 import type { MssqlOutOfMemoryObservation } from "../src/gen/MssqlOutOfMemoryObservation";
@@ -49,7 +50,7 @@ function retainedEvidence(): MemoryFailureSnapshot {
   };
 }
 
-function explanations(evidence: MemoryFailureSnapshot): RetainedFailureReport {
+function explanations(evidence: MemoryFailureSnapshot): RetainedFailureReport<DiagnosticSourceKind> {
   return {
     title: "Retained memory failures",
     summary: "12 retained observations; no incident count established.",
@@ -70,7 +71,7 @@ function explanations(evidence: MemoryFailureSnapshot): RetainedFailureReport {
   };
 }
 
-async function injectMemory(page: Page, evidence: MemoryFailureSnapshot | null, view: RetainedFailureReport | null, source: SourceOutcome) {
+async function injectMemory(page: Page, evidence: MemoryFailureSnapshot | null, view: RetainedFailureReport<DiagnosticSourceKind> | null, source: SourceOutcome) {
   // Opening a connection renders cached data before its refresh. Install the synthetic capture only after that
   // existing request has finished, so the refresh cannot legitimately replace the test's evidence underneath it.
   await expect.poll(async () => page.evaluate(async (path) => {

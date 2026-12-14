@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import french from "../../locales/fr.json" with { type: "json" };
-import type { PageServerReadReport } from "../src/gen/PageServerReadReport";
+import type { PageServerReadReport } from "../src/views/mssql/reports";
 import type { Api } from "../src/lib/api";
 import { EXACT_PAGE_SERVER_PAGES, pageServerReadReport, unavailablePageServerReads } from "../src/test/page-server-reads";
 import { openConnection, waitForReport } from "./demo";

@@ -1,6 +1,6 @@
 import english from "../../../locales/en.json" with { type: "json" };
 import type { CompilerAdmissionReport } from "../gen/CompilerAdmissionReport";
-import type { CompilerAdmissionSnapshot } from "../gen/CompilerAdmissionSnapshot";
+import type { CompilerAdmissionSnapshot } from "../views/mssql/facts";
 import type { Observation } from "../gen/Observation";
 import { partial } from "./fixtures";
 
@@ -50,7 +50,7 @@ export function compilerWaiter(): Observation {
   });
 }
 
-export function compilerAdmissionEvidence(observations = [compilerWaiter(), compilerGateway()]): CompilerAdmissionSnapshot<Observation> {
+export function compilerAdmissionEvidence(observations = [compilerWaiter(), compilerGateway()]): CompilerAdmissionSnapshot {
   return { source: COMPILER_ADMISSION_SOURCE, context: null, observations };
 }
 

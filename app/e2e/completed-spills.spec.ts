@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
-import type { CachedRuntimeRead } from "../src/gen/CachedRuntimeRead";
+import type { CachedRuntimeRead } from "../src/views/mssql/facts";
 import type { CompletedSpillReport } from "../src/views/mssql/reports";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import { COMPLETED_SPILL_SOURCE, EXACT_SPILL_COUNT, SPILL_FROM, SPILL_UNTIL, completedSpillFixture, partialCompletedSpillFixture } from "../src/test/completed-spills";

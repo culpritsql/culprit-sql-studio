@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import type { Changes } from "../src/gen/Changes";
+import type { Changes } from "../src/lib/report-events";
 import type { ConnectionInfo } from "../src/gen/ConnectionInfo";
 import type { Dashboard } from "../src/gen/Dashboard";
 import type { DashboardLive } from "../src/gen/DashboardLive";

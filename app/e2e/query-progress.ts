@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import type { LiveState } from "../src/gen/LiveState";
-import type { QueryProgress } from "../src/gen/QueryProgress";
+import type { QueryProgress } from "../src/lib/query-progress";
 import type { Api } from "../src/lib/api";
 import { progressLiveState } from "../src/test/query-progress";
 import { openConnection, waitForReport } from "./demo";

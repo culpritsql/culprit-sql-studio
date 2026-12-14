@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
-import type { PageServerReadReport } from "../src/gen/PageServerReadReport";
+import type { PageServerReadReport } from "../src/views/mssql/reports";
 import { pageServerStatementReport } from "../src/test/query-store-statements";
 import { openConnection, waitForReport } from "./demo";
 
