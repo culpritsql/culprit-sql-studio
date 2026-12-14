@@ -2349,21 +2349,10 @@ CHECK_OPERATION = re.compile(
     r"|\bCheckId\s*::\s*(?P<check_id>parse|try_from)\s*\("
 )
 CHECK_INVOCATION = re.compile(r"\bcheck\s*!\s*")
-CHECK_REGISTRATION = re.compile(r"\s*\w+\s*:\s*(\w+)\s*,\s*kit\s*=\s*(?:\w+::)*\w+\s*,\s*evidence\s*=")
+CHECK_REGISTRATION = re.compile(
+    rf"\s*\w+\s*:\s*({PATH.pattern})\s*,\s*kit\s*=\s*{PATH.pattern}\s*,\s*evidence\s*=\s*\S"
+)
 MACRO_DELIMITERS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
-CHECK_INFO_FUNCTION = re.compile(
-    r"\bfn\s+(\w+)\s*\(\s*(?:engines\s*:\s*(?:culprit_core|crate)::CheckEngines\s*<\s*'_\s*>\s*)?\)"
-    r"\s*->\s*(?:\w+::)*CheckInfo\s*\{"
-)
-CHECK_INFO_ID = re.compile(
-    r'\bCheckInfo\s*\{[^{}]*?\bid\s*:\s*(?:(?:(?:culprit_core|culprit_model|crate)::)?CheckId::parse\(\s*)?"([a-z0-9_-]+)"'
-)
-
-
-CHECK_ID_CONSTANT = re.compile(
-    rf'\bid\s*:\s*(?:(?:culprit_core|culprit_model|crate)::)?CheckId::parse\(\s*({PATH.pattern})\s*\)'
-)
-CHECK_DECLARATION_ID = re.compile(r'\bid\s*:\s*(\w+)\.id\.clone\(\)')
 CHECK_DECLARATION = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckDecl\s*>")
 
 
@@ -2371,7 +2360,6 @@ class RegisteredCheckDeclaration(NamedTuple):
     identity: str
     path: Path
     id_argument: int | None
-    is_static: bool
 
 
 def lazy_check_initializer(syntax, declaration):
@@ -2381,57 +2369,9 @@ def lazy_check_initializer(syntax, declaration):
     return init.end(), after_balanced(syntax, init.end(), PARENTHESES, "(")
 
 
-def check_info_identity(
-    body, syntax, start, end, qualified_constants=None, declarations_by_path=None, declaration_sites=None,
-):
-    if literal := CHECK_INFO_ID.search(body, start, end):
-        return literal[1]
-    constants = {name: value for first, last, name, value in string_constants(body, syntax)
-                 if first <= start < last}
-
-    def constant_value(path):
-        parts = path_parts(path)
-        if len(parts) == 1 and parts[0] in constants:
-            return constants[parts[0]]
-        return (qualified_constants or {}).get(parts)
-
-    if value := CHECK_ID_CONSTANT.search(syntax, start, end):
-        return constant_value(value[1])
-    info = syntax[start:end]
-    if value := CHECK_DECLARATION_ID.search(info) or re.search(r"\blegacy_info\(\s*&(\w+)\s*,", info):
-        declarations = [item for item in CHECK_DECLARATION.finditer(syntax) if item[1] == value[1]]
-    elif associated := re.search(rf"\b({PATH.pattern})\s*(\(\s*\))?\s*\.\s*info\s*\(", info):
-        parts = path_parts(associated[1])
-        static = not associated[2]
-        if static or len(parts) > 1:
-            resolved = (declarations_by_path or {}).get(parts)
-            if not resolved or resolved.is_static != static:
-                return None
-            if declaration_sites is not None and resolved.id_argument is not None:
-                declaration_sites.add((resolved.path, resolved.id_argument))
-            return resolved.identity
-        declarations = list(re.finditer(
-            rf"\bfn\s+{parts[0]}\s*\(\s*\)\s*->\s*CheckDecl\s*\{{", syntax,
-        ))
-    else:
-        declarations = []
-    if len(declarations) != 1:
-        return None
-    declaration = declarations[0]
-    if declaration[0].endswith("{"):
-        block = declaration.end() - 1
-        decl_end = after_balanced(syntax, declaration.end(), BRACES, "{")
-    else:
-        initializer = lazy_check_initializer(syntax, declaration)
-        if not initializer:
-            return None
-        block, decl_end = initializer
-    return declared_check_id(body[block:decl_end], constant_value)
-
-
 def declared_check_id(body, constant_value):
     ids = re.findall(
-        rf'\b(?:CheckId::parse|kit::declared|kit::declaration)\(\s*(?:"([a-z0-9_-]+)"|({PATH.pattern}))\s*[,)]',
+        r'\bCheckId::parse\(\s*(?:"([a-z0-9_-]+)"|(\w+))\s*\)',
         body,
     )
     if len(ids) != 1:
@@ -2451,11 +2391,12 @@ def analysis_sources(crates):
             yield source
 
 
-def check_registrations(path, syntax):
+def check_registrations(path, syntax, *, source=None, offset=0):
     registered = {}
     for call in CHECK_INVOCATION.finditer(syntax):
         opening = syntax[call.end():call.end() + 1]
-        site = location(path, syntax, call.start(), "unrecognized production check registration")
+        position = offset + call.start()
+        site = location(path, source or syntax, position, "unrecognized production check registration")
         if opening not in MACRO_DELIMITERS:
             raise RuntimeError(site)
         start = call.end() + 1
@@ -2464,10 +2405,13 @@ def check_registrations(path, syntax):
         except RuntimeError as err:
             raise RuntimeError(site) from err
         arguments = syntax[start:end]
-        info = CHECK_REGISTRATION.match(arguments)
-        if not info:
+        declaration = CHECK_REGISTRATION.match(arguments)
+        if not declaration:
             raise RuntimeError(site)
-        registered[info[1]] = call.start()
+        owner = declaration[1]
+        if owner in registered:
+            raise RuntimeError(location(path, source or syntax, position, f"duplicate registered check {owner}"))
+        registered[owner] = position
     return registered
 
 
@@ -2475,7 +2419,6 @@ LIFETIME_PARAMETERS = r"<\s*'\w+(?:\s*,\s*'\w+)*\s*,?\s*>"
 INHERENT_IMPL = re.compile(
     rf"\bimpl(?:\s*{LIFETIME_PARAMETERS}\s*|\s+)({PATH.pattern})(?:\s*{LIFETIME_PARAMETERS})?\s*\{{"
 )
-CHECK_DECLARATION_FUNCTION = re.compile(r"\bfn\s+(\w+)\s*\(\s*\)\s*->\s*(?:\w+::)*CheckDecl\s*\{")
 
 
 # Only an ID immediately consumed by the declaration itself is a construction site.
@@ -2484,26 +2427,6 @@ DECLARED_ID_ARGUMENT = re.compile(
     r"\bCheckDecl\s*::\s*new\s*\(\s*(?:\w+::)*(?P<parse>CheckId::parse)\(\s*\w*\s*\)"
     r"\s*\.\s*(?:expect|unwrap)\s*\(\s*\)\s*,"
 )
-
-
-def check_declaration_scopes(module):
-    """Only module-level or inherent constructors can declare a shipped diagnosis."""
-    yield (), 0, module.surface
-    for implementation in INHERENT_IMPL.finditer(module.surface):
-        start = implementation.end()
-        stop = after_balanced(module.syntax, start, BRACES, "{") - 1
-        yield path_parts(implementation[1]), start, module_surface(module.syntax[start:stop])
-
-
-def check_declaration_bodies(module):
-    for static in CHECK_DECLARATION.finditer(module.surface):
-        if initializer := lazy_check_initializer(module.syntax, static):
-            yield (static[1],), *initializer, True
-    for owner, start, surface in check_declaration_scopes(module):
-        for method in CHECK_DECLARATION_FUNCTION.finditer(surface):
-            body = start + method.end()
-            end = after_balanced(module.syntax, body, BRACES, "{")
-            yield (*owner, method[1]), body, end, False
 
 
 TYPED_CHECK_FAMILY = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckId\s*>")
@@ -2544,8 +2467,8 @@ def check_kit_families(crates, rust):
 
 
 def check_declarations(crates, rust):
-    """Resolve portable and native declaration IDs by package, module and type."""
-    constants_by_path, declarations = {}, {}
+    """Only direct owner statics in Kit, Checks and Knowledge declare shipped checks."""
+    declarations = {}
     families = check_kit_families(crates, rust)
     manifests = [
         *(crates / "culprit-check-kit").glob("Cargo.toml"),
@@ -2555,27 +2478,35 @@ def check_declarations(crates, rust):
     for manifest in sorted(manifests):
         package = declaration_crate(manifest)
         for path, code in rust.under(manifest.parent / "src"):
-            if "CheckDecl" not in code and "const" not in code:
+            if "CheckDecl" not in code:
                 continue
             for module in rust.modules[path]:
                 constants = {}
                 for _, _, name, value in string_constants(module.body, module_item_surface(module.surface)):
                     constants[name] = value if name not in constants else None
-                    key = (package, *module.name, name)
-                    constants_by_path[key] = value if key not in constants_by_path else None
-                for name, body, end, is_static in check_declaration_bodies(module):
-                    identity = declared_check_id(module.body[body:end], constants.get)
-                    shared = TYPED_CHECK_ARGUMENT.findall(module.syntax, body, end)
-                    if shared:
-                        identity = families.get(path_parts(shared[0])) if len(shared) == 1 and not identity else None
-                    key = (package, *module.name, *name)
-                    if key in declarations or not identity:
+                for declaration in CHECK_DECLARATION.finditer(module.surface):
+                    key = (package, *module.name, declaration[1])
+                    if key in declarations:
                         declarations[key] = None
                         continue
-                    constructor = DECLARED_ID_ARGUMENT.search(module.syntax, body, end)
-                    site = module.offset + constructor.start("parse") if constructor else None
-                    declarations[key] = RegisteredCheckDeclaration(identity, path, site, is_static)
-    return constants_by_path, declarations
+                    declarations[key] = registered_declaration(module, declaration, constants, families)
+    return declarations
+
+
+def registered_declaration(module, declaration, constants, families):
+    initializer = lazy_check_initializer(module.syntax, declaration)
+    if not initializer:
+        return None
+    body, end = initializer
+    identity = declared_check_id(module.body[body:end], constants.get)
+    shared = TYPED_CHECK_ARGUMENT.findall(module.syntax, body, end)
+    if shared:
+        identity = families.get(path_parts(shared[0])) if len(shared) == 1 and not identity else None
+    if not identity:
+        return None
+    constructor = DECLARED_ID_ARGUMENT.search(module.syntax, body, end)
+    site = module.offset + constructor.start("parse") if constructor else None
+    return RegisteredCheckDeclaration(identity, module.path, site)
 
 
 def imported_check_values(module, values):
@@ -2593,46 +2524,27 @@ def imported_check_values(module, values):
 
 
 def check_owners(crates, rust, declaration_sites=None):
+    """Follow each registered path to its unique declaration in the actual import scope."""
     owners = {}
-    declared_constants, declarations = check_declarations(crates, rust)
+    declarations = check_declarations(crates, rust)
     for source in analysis_sources(crates):
-        files = list(rust.under(source / "checks"))
-        # An explicit crate path can name shared check identity data. This still attributes
-        # the registration to the declaring check and never searches unrelated crates.
-        qualified_constants = {
-            ("crate", *module.name, name): value
-            for path, _ in files for module in rust.modules[path]
-            for _, _, name, value in string_constants(module.body, module_item_surface(module.surface))
-        }
-        for path, body in files:
-            syntax = mask_tokens(body, literals=True)
-            registered = check_registrations(path, syntax)
-            missing = set(registered)
-            for info in CHECK_INFO_FUNCTION.finditer(syntax):
-                if info[1] not in registered:
+        for path, body in rust.under(source / "checks"):
+            for module in rust.modules[path]:
+                registrations = check_registrations(path, module.syntax, source=body, offset=module.offset)
+                if not registrations:
                     continue
-                end = after_balanced(syntax, info.end(), BRACES, "{")
-                module = next((module for module in rust.modules[path]
-                               if module.offset <= info.start() < module.offset + len(module.body)
-                               and CHECK_INFO_FUNCTION.match(module.syntax, info.start() - module.offset)), None)
-                constants, imported = qualified_constants, {}
-                if module:
-                    if CHECK_ID_CONSTANT.search(syntax, info.end(), end):
-                        constants = qualified_constants | imported_check_values(module, declared_constants)
-                    else:
-                        imported = imported_check_values(module, declarations)
-                identity = check_info_identity(
-                    body, syntax, info.end(), end, constants, imported, declaration_sites,
-                )
-                if not identity:
-                    raise RuntimeError(location(path, body, info.start(), f"cannot identify the CheckInfo id of {info[1]}"))
-                owners.setdefault(identity, set()).add(path)
-                missing.discard(info[1])
-            if missing:
-                offset = min(registered[name] for name in missing)
-                raise RuntimeError(location(path, body, offset, f"missing registered CheckInfo functions {sorted(missing)}"))
+                imported = imported_check_values(module, declarations)
+                for name, position in registrations.items():
+                    declared = imported.get(path_parts(name))
+                    if not declared:
+                        raise RuntimeError(location(path, body, position, f"cannot identify the registered CheckDecl {name}"))
+                    if declared.identity in owners:
+                        raise RuntimeError(location(path, body, position, f"duplicate registered check {declared.identity}"))
+                    if declaration_sites is not None and declared.id_argument is not None:
+                        declaration_sites.add((declared.path, declared.id_argument))
+                    owners[declared.identity] = {path}
     if rust.strict and not owners:
-        raise RuntimeError("no production check IDs found in culprit-checks/src/checks")
+        raise RuntimeError("no production check IDs found in analysis checks")
     return owners
 
 
