@@ -10,12 +10,11 @@ use culprit_model::{
     Profile, SourceOutcome, SourceState,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo},
     dialect::GrammarProfile,
-    events::{ChangeEvent, EventAction, EventKind, EventSource, reconcile_records},
+    events::{ChangeEvent, EventAction, EventKind, EventSource, EventTable, reconcile_records},
     i18n::Message,
     message,
     period::epoch,
     reports::jobs::NativeJobIdentity,
-    sql,
     workload::Workload,
 };
 
@@ -51,6 +50,10 @@ pub struct HistorySnapshot<'a> {
 }
 
 impl HistorySnapshot<'_> {
+    fn event_tables(&self) -> BTreeMap<TableKey, EventTable> {
+        self.catalog.keyed_tables().map(|(key, table)| (key, EventTable::new(table.schema, table.name))).collect()
+    }
+
     fn source_outcome(&self, name: &str) -> Option<&SourceOutcome> {
         self.sources.iter().find(|s| s.source == name)
     }
@@ -147,7 +150,9 @@ fn date_scan_events<Identity>(
 
 fn explains<Identity>(recorded: &ChangeEvent<Identity>, start: f64, e: &ChangeEvent<Identity>) -> bool {
     let inside = start >= e.start() - 1.0 && start <= e.end() + 1.0;
-    let same_table = recorded.table.as_deref().zip(e.table.as_deref()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    let same_table = recorded.table.as_ref().zip(e.table.as_ref()).is_some_and(|(a, b)| a.same_table(b));
+    let same_object =
+        recorded.object.as_deref().zip(e.object.as_deref()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
     inside
         && match (recorded.kind, e.kind) {
             // A table create/alter timestamp moves on create and alter alike, so "changed" dates either.
@@ -156,23 +161,11 @@ fn explains<Identity>(recorded: &ChangeEvent<Identity>, start: f64, e: &ChangeEv
             }
             // A table's alter date moves when its columns or indexes change.
             (EventKind::Table, EventKind::Index) => same_table && recorded.action == Some(EventAction::Changed),
-            (EventKind::Index, EventKind::Index) => {
-                same_table
-                    && recorded.action == e.action
-                    && recorded
-                        .object
-                        .as_deref()
-                        .zip(e.object.as_deref())
-                        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
-            }
+            (EventKind::Index, EventKind::Index) => same_table && same_object && recorded.action == e.action,
             (EventKind::Code, EventKind::Code) => {
                 same_table
+                    && same_object
                     && (recorded.action == e.action || recorded.action == Some(EventAction::Changed))
-                    && recorded.object.as_deref().zip(e.object.as_deref()).is_some_and(|(a, b)| {
-                        let a_leaf = a.rsplit('.').next().unwrap_or(a);
-                        let b_leaf = b.rsplit('.').next().unwrap_or(b);
-                        a_leaf.eq_ignore_ascii_case(b_leaf)
-                    })
             }
             (EventKind::Setting, EventKind::Setting) => match (recorded.object.as_deref(), e.object.as_deref()) {
                 (None, _) => true,
@@ -183,8 +176,19 @@ fn explains<Identity>(recorded: &ChangeEvent<Identity>, start: f64, e: &ChangeEv
         }
 }
 
-fn scans<Identity>(event: ChangeEvent<Identity>, after: &str) -> ChangeEvent<Identity> {
-    event.between(after)
+fn object_change<Identity>(
+    kind: EventKind,
+    (after, at): (&str, &str),
+    table: EventTable,
+    name: &str,
+    title: Message,
+    action: EventAction,
+) -> ChangeEvent<Identity> {
+    ChangeEvent::new(kind, EventSource::Scans, &table.object_subject(name), at, title)
+        .action(action)
+        .table(table)
+        .object(name)
+        .between(after)
 }
 
 fn schema<Identity>(
@@ -199,44 +203,46 @@ fn schema<Identity>(
     if p.catalog.tables.is_empty() || c.catalog.tables.is_empty() {
         return;
     }
-    let (ta, tb) = (p.catalog.table_names(), c.catalog.table_names());
+    let (ta, tb) = (p.event_tables(), c.event_tables());
     let gone = ta.keys().filter(|k| !tb.contains_key(*k)).count();
     if ta.len() > 20 && gone * 2 > ta.len() {
         return;
     }
-    for (k, name) in &tb {
-        if !ta.contains_key(k) {
-            out.push(scans(
+    for (key, table) in &tb {
+        if !ta.contains_key(key) {
+            let name = table.qualified();
+            out.push(
                 ChangeEvent::new(
                     EventKind::Table,
                     EventSource::Scans,
-                    name,
+                    &name,
                     at,
-                    message!("engine.history.table_created", table = name),
+                    message!("engine.history.table_created", table = &name),
                 )
                 .action(EventAction::Created)
-                .table(name.clone()),
-                after,
-            ));
+                .table(table.clone())
+                .between(after),
+            );
         }
     }
-    for (k, name) in &ta {
-        if !tb.contains_key(k) {
-            out.push(scans(
+    for (key, table) in &ta {
+        if !tb.contains_key(key) {
+            let name = table.qualified();
+            out.push(
                 ChangeEvent::new(
                     EventKind::Table,
                     EventSource::Scans,
-                    name,
+                    &name,
                     at,
-                    message!("engine.history.table_dropped", table = name),
+                    message!("engine.history.table_dropped", table = &name),
                 )
                 .action(EventAction::Dropped)
-                .table(name.clone()),
-                after,
-            ));
+                .table(table.clone())
+                .between(after),
+            );
         }
     }
-    let common: BTreeMap<&TableKey, &String> = tb.iter().filter(|(k, _)| ta.contains_key(*k)).collect();
+    let common: BTreeMap<&TableKey, &EventTable> = tb.iter().filter(|(k, _)| ta.contains_key(*k)).collect();
     if !p.columns.is_empty() && !c.columns.is_empty() {
         columns(p, c, &common, (after, at), out);
     }
@@ -255,7 +261,7 @@ fn schema<Identity>(
 fn columns<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&TableKey, &String>,
+    common: &BTreeMap<&TableKey, &EventTable>,
     (after, at): (&str, &str),
     out: &mut Vec<ChangeEvent<Identity>>,
 ) {
@@ -269,7 +275,7 @@ fn columns<Identity>(
         map
     };
     let (ca, cb) = (by_table(p), by_table(c));
-    for (k, table) in common {
+    for (k, &table) in common {
         let (Some(a), Some(b)) = (ca.get(*k), cb.get(*k)) else { continue };
         let shape = |t: &str, nullable: bool| format!("{t}{}", if nullable { "" } else { " NOT NULL" });
         let mut changes = Vec::new();
@@ -295,22 +301,22 @@ fn columns<Identity>(
             continue;
         }
         let title = if changes.len() == 1 {
-            message!("engine.history.columns.one", table = *table, change = &changes[0])
+            message!("engine.history.columns.one", table = table.qualified(), change = &changes[0])
         } else {
             message!(
                 "engine.history.columns.many",
                 n = changes.len(),
                 count = changes.len().to_string(),
-                table = *table
+                table = table.qualified()
             )
         };
-        out.push(scans(
-            ChangeEvent::new(EventKind::Table, EventSource::Scans, &format!("{table}.columns"), at, title)
+        out.push(
+            ChangeEvent::new(EventKind::Table, EventSource::Scans, &table.object_subject("columns"), at, title)
                 .action(EventAction::Changed)
-                .table(table.to_string())
-                .detail(Message::sequence(changes, "; ")),
-            after,
-        ));
+                .table(table.clone())
+                .detail(Message::sequence(changes, "; "))
+                .between(after),
+        );
     }
 }
 
@@ -333,7 +339,7 @@ fn describe(i: &IndexStat) -> String {
 
 fn index_map<'a>(
     s: &'a HistorySnapshot<'a>,
-    common: &BTreeMap<&TableKey, &String>,
+    common: &BTreeMap<&TableKey, &EventTable>,
 ) -> BTreeMap<(TableKey, String), &'a SearchIndex<'a>> {
     s.catalog
         .indexes
@@ -349,7 +355,7 @@ fn index_map<'a>(
 fn indexes<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&TableKey, &String>,
+    common: &BTreeMap<&TableKey, &EventTable>,
     (after, at): (&str, &str),
     out: &mut Vec<ChangeEvent<Identity>>,
     grammar: &GrammarProfile,
@@ -361,22 +367,14 @@ fn indexes<Identity>(
             dropped.entry(&identity.0).or_default().push(index);
         }
     }
-    let event = |i: &IndexStat, title: Message, action: EventAction| {
-        let table = i.qualified_table();
-        scans(
-            ChangeEvent::new(EventKind::Index, EventSource::Scans, &format!("{table}.{}", i.name), at, title)
-                .action(action)
-                .table(table)
-                .object(i.name.clone()),
-            after,
-        )
-    };
+
     for (identity, &current) in &ib {
         if ia.contains_key(identity) {
             continue;
         }
         let i = current.index;
-        let table = i.qualified_table();
+        let owner = EventTable::new(&i.schema, &i.table);
+        let table = owner.qualified();
         // Renames consume one unmatched definition on the same table.
         if let Some(candidates) = dropped.get_mut(&identity.0)
             && let Some(pos) = candidates.iter().position(|old| {
@@ -386,8 +384,11 @@ fn indexes<Identity>(
         {
             let old = candidates.remove(pos).index;
             out.push(
-                event(
-                    i,
+                object_change(
+                    EventKind::Index,
+                    (after, at),
+                    owner,
+                    &i.name,
                     message!("engine.history.index.renamed", old = &old.name, table = &table, new = &i.name),
                     EventAction::Changed,
                 )
@@ -396,33 +397,54 @@ fn indexes<Identity>(
             continue;
         }
         out.push(
-            event(i, message!("engine.history.index.created", index = &i.name, table = &table), EventAction::Created)
-                .detail(describe(i)),
+            object_change(
+                EventKind::Index,
+                (after, at),
+                owner,
+                &i.name,
+                message!("engine.history.index.created", index = &i.name, table = &table),
+                EventAction::Created,
+            )
+            .detail(describe(i)),
         );
     }
     for i in dropped.into_values().flatten().map(|old| old.index) {
-        let table = i.qualified_table();
+        let owner = EventTable::new(&i.schema, &i.table);
+        let table = owner.qualified();
         out.push(
-            event(i, message!("engine.history.index.dropped", index = &i.name, table = &table), EventAction::Dropped)
-                .detail(describe(i)),
+            object_change(
+                EventKind::Index,
+                (after, at),
+                owner,
+                &i.name,
+                message!("engine.history.index.dropped", index = &i.name, table = &table),
+                EventAction::Dropped,
+            )
+            .detail(describe(i)),
         );
     }
     for (identity, &current) in &ib {
         let Some(&previous) = ia.get(identity) else { continue };
         let (a, b) = (previous.index, current.index);
-        let table = b.qualified_table();
         if a.is_disabled != b.is_disabled {
+            let owner = EventTable::new(&b.schema, &b.table);
+            let table = owner.qualified();
             let (title, action) = if b.is_disabled {
                 (message!("engine.history.index.disabled", index = &b.name, table = &table), EventAction::Dropped)
             } else {
                 (message!("engine.history.index.enabled", index = &b.name, table = &table), EventAction::Created)
             };
-            out.push(event(b, title, action));
+            out.push(object_change(EventKind::Index, (after, at), owner, &b.name, title, action));
         } else if previous.compare_definition(current, grammar, RedactedFilterComparison::History)
             == IndexDefinitionMatch::Different
         {
+            let owner = EventTable::new(&b.schema, &b.table);
+            let table = owner.qualified();
             let title = message!("engine.history.index.redefined", index = &b.name, table = &table);
-            out.push(event(b, title, EventAction::Changed).detail(format!("{} → {}", describe(a), describe(b))));
+            out.push(
+                object_change(EventKind::Index, (after, at), owner, &b.name, title, EventAction::Changed)
+                    .detail(format!("{} → {}", describe(a), describe(b))),
+            );
         }
     }
 }
@@ -435,10 +457,9 @@ fn source_recorded(s: &HistorySnapshot<'_>, names: &[&str]) -> bool {
 
 fn describe_fk(fk: &ForeignKey) -> String {
     let mut text = format!(
-        "({}) REFERENCES {}.{}({})",
+        "({}) REFERENCES {}({})",
         fk.columns.join(", "),
-        fk.ref_schema,
-        fk.ref_table,
+        EventTable::new(&fk.ref_schema, &fk.ref_table).qualified(),
         fk.ref_columns.join(", ")
     );
     if let Some(rule) = fk.delete_rule.as_deref().filter(|r| !r.is_empty()) {
@@ -449,7 +470,7 @@ fn describe_fk(fk: &ForeignKey) -> String {
 
 fn fk_map<'a>(
     s: &'a HistorySnapshot<'a>,
-    common: &BTreeMap<&TableKey, &String>,
+    common: &BTreeMap<&TableKey, &EventTable>,
 ) -> BTreeMap<ForeignKeyDefinition, &'a ForeignKey> {
     s.foreign_keys
         .iter()
@@ -461,7 +482,7 @@ fn fk_map<'a>(
 fn foreign_keys<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&TableKey, &String>,
+    common: &BTreeMap<&TableKey, &EventTable>,
     (after, at): (&str, &str),
     sources: &[&str],
     out: &mut Vec<ChangeEvent<Identity>>,
@@ -472,23 +493,22 @@ fn foreign_keys<Identity>(
         return;
     }
     let (fa, fb) = (fk_map(p, common), fk_map(c, common));
-    let event = |fk: &ForeignKey, title: Message, action: EventAction| {
-        let table = format!("{}.{}", fk.schema, fk.table);
-        scans(
-            ChangeEvent::new(EventKind::Table, EventSource::Scans, &format!("{table}.{}", fk.name), at, title)
-                .action(action)
-                .table(table)
-                .object(fk.name.clone()),
-            after,
-        )
-    };
+
     for (k, b) in &fb {
-        let table = format!("{}.{}", b.schema, b.table);
+        let owner = EventTable::new(&b.schema, &b.table);
+        let table = owner.qualified();
         match fa.get(k) {
             None => {
                 out.push(
-                    event(b, message!("engine.history.fk.added", name = &b.name, table = &table), EventAction::Created)
-                        .detail(describe_fk(b)),
+                    object_change(
+                        EventKind::Table,
+                        (after, at),
+                        owner,
+                        &b.name,
+                        message!("engine.history.fk.added", name = &b.name, table = &table),
+                        EventAction::Created,
+                    )
+                    .detail(describe_fk(b)),
                 );
             }
             Some(a) => {
@@ -496,8 +516,11 @@ fn foreign_keys<Identity>(
                     && !ra.eq_ignore_ascii_case(rb)
                 {
                     out.push(
-                        event(
-                            b,
+                        object_change(
+                            EventKind::Table,
+                            (after, at),
+                            owner,
+                            &b.name,
                             message!("engine.history.fk.delete_rule", name = &b.name, table = &table),
                             EventAction::Changed,
                         )
@@ -513,10 +536,18 @@ fn foreign_keys<Identity>(
     }
     for (k, a) in &fa {
         if !fb.contains_key(k) {
-            let table = format!("{}.{}", a.schema, a.table);
+            let owner = EventTable::new(&a.schema, &a.table);
+            let table = owner.qualified();
             out.push(
-                event(a, message!("engine.history.fk.dropped", name = &a.name, table = &table), EventAction::Dropped)
-                    .detail(describe_fk(a)),
+                object_change(
+                    EventKind::Table,
+                    (after, at),
+                    owner,
+                    &a.name,
+                    message!("engine.history.fk.dropped", name = &a.name, table = &table),
+                    EventAction::Dropped,
+                )
+                .detail(describe_fk(a)),
             );
         }
     }
@@ -524,7 +555,7 @@ fn foreign_keys<Identity>(
 
 fn con_map<'a>(
     s: &'a HistorySnapshot<'a>,
-    common: &BTreeMap<&TableKey, &String>,
+    common: &BTreeMap<&TableKey, &EventTable>,
 ) -> BTreeMap<(TableKey, String), &'a ConstraintIssue> {
     s.constraints
         .iter()
@@ -536,7 +567,7 @@ fn con_map<'a>(
 fn constraints<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&TableKey, &String>,
+    common: &BTreeMap<&TableKey, &EventTable>,
     (after, at): (&str, &str),
     sources: &[&str],
     out: &mut Vec<ChangeEvent<Identity>>,
@@ -554,18 +585,10 @@ fn constraints<Identity>(
             message!("engine.history.constraint.state.untrusted")
         }
     };
-    let event = |con: &ConstraintIssue, title: Message, action: EventAction| {
-        let table = format!("{}.{}", con.schema, con.table);
-        scans(
-            ChangeEvent::new(EventKind::Table, EventSource::Scans, &format!("{table}.{}", con.name), at, title)
-                .action(action)
-                .table(table)
-                .object(con.name.clone()),
-            after,
-        )
-    };
+
     for (k, b) in &cb {
-        let table = format!("{}.{}", b.schema, b.table);
+        let owner = EventTable::new(&b.schema, &b.table);
+        let table = owner.qualified();
         match ca.get(k) {
             None => {
                 let title = if b.disabled {
@@ -573,12 +596,18 @@ fn constraints<Identity>(
                 } else {
                     message!("engine.history.constraint.is_untrusted", name = &b.name, table = &table)
                 };
-                out.push(event(b, title, EventAction::Changed).detail(format!("{:?}", b.kind).to_ascii_uppercase()));
+                out.push(
+                    object_change(EventKind::Table, (after, at), owner, &b.name, title, EventAction::Changed)
+                        .detail(format!("{:?}", b.kind).to_ascii_uppercase()),
+                );
             }
             Some(a) if a.disabled != b.disabled => {
                 out.push(
-                    event(
-                        b,
+                    object_change(
+                        EventKind::Table,
+                        (after, at),
+                        owner,
+                        &b.name,
                         message!("engine.history.constraint.changed", name = &b.name, table = &table),
                         EventAction::Changed,
                     )
@@ -594,15 +623,19 @@ fn constraints<Identity>(
     }
     for (k, a) in &ca {
         if !cb.contains_key(k) {
-            let table = format!("{}.{}", a.schema, a.table);
+            let owner = EventTable::new(&a.schema, &a.table);
+            let table = owner.qualified();
             let was = if a.disabled {
                 message!("engine.history.constraint.was_disabled")
             } else {
                 message!("engine.history.constraint.was_untrusted")
             };
             out.push(
-                event(
-                    a,
+                object_change(
+                    EventKind::Table,
+                    (after, at),
+                    owner,
+                    &a.name,
                     message!("engine.history.constraint.gone", name = &a.name, table = &table),
                     EventAction::Changed,
                 )
@@ -631,11 +664,11 @@ fn describe_trigger_events(events: &str) -> String {
 fn triggers<Identity>(
     p: &HistorySnapshot<'_>,
     c: &HistorySnapshot<'_>,
-    common: &BTreeMap<&TableKey, &String>,
+    common: &BTreeMap<&TableKey, &EventTable>,
     (after, at): (&str, &str),
     out: &mut Vec<ChangeEvent<Identity>>,
 ) {
-    let tr_map = |s: &HistorySnapshot<'_>| -> BTreeMap<(TableKey, String), (String, String, String)> {
+    let tr_map = |s: &HistorySnapshot<'_>| -> BTreeMap<(TableKey, String), (EventTable, String, String)> {
         let mut m = BTreeMap::new();
         for t in &s.catalog.tables {
             let tk = key(t.schema, t.name);
@@ -645,7 +678,7 @@ fn triggers<Identity>(
             for (name, events) in t.options.triggers() {
                 m.insert(
                     (tk.clone(), name.to_ascii_lowercase()),
-                    (t.qualified(), name.to_string(), events.to_string()),
+                    (EventTable::new(t.schema, t.name), name.to_string(), events.to_string()),
                 );
             }
         }
@@ -655,23 +688,17 @@ fn triggers<Identity>(
     if ta.is_empty() && tb.is_empty() {
         return;
     }
-    let event = |table: &str, name: &str, title: Message, action: EventAction| {
-        scans(
-            ChangeEvent::new(EventKind::Code, EventSource::Scans, &format!("{table}.{name}"), at, title)
-                .action(action)
-                .table(table.to_string())
-                .object(name.to_string()),
-            after,
-        )
-    };
+
     for (k, (table, name, ev_b)) in &tb {
         match ta.get(k) {
             None => {
                 out.push(
-                    event(
-                        table,
+                    object_change(
+                        EventKind::Code,
+                        (after, at),
+                        table.clone(),
                         name,
-                        message!("engine.history.trigger.created", name = name, table = table),
+                        message!("engine.history.trigger.created", name = name, table = table.qualified()),
                         EventAction::Created,
                     )
                     .detail(describe_trigger_events(ev_b)),
@@ -679,10 +706,12 @@ fn triggers<Identity>(
             }
             Some((_, _, ev_a)) if !ev_a.eq_ignore_ascii_case(ev_b) => {
                 out.push(
-                    event(
-                        table,
+                    object_change(
+                        EventKind::Code,
+                        (after, at),
+                        table.clone(),
                         name,
-                        message!("engine.history.trigger.redefined", name = name, table = table),
+                        message!("engine.history.trigger.redefined", name = name, table = table.qualified()),
                         EventAction::Changed,
                     )
                     .detail(format!(
@@ -698,10 +727,12 @@ fn triggers<Identity>(
     for (k, (table, name, ev_a)) in &ta {
         if !tb.contains_key(k) {
             out.push(
-                event(
-                    table,
+                object_change(
+                    EventKind::Code,
+                    (after, at),
+                    table.clone(),
                     name,
-                    message!("engine.history.trigger.dropped", name = name, table = table),
+                    message!("engine.history.trigger.dropped", name = name, table = table.qualified()),
                     EventAction::Dropped,
                 )
                 .detail(describe_trigger_events(ev_a)),
@@ -870,7 +901,7 @@ fn usage_reset<Identity>(
         counted += 1;
         if fell(&pairs) {
             started_over += 1;
-            tables.insert(key(&i.schema, &i.table), i.qualified_table());
+            tables.insert(key(&i.schema, &i.table), EventTable::new(&i.schema, &i.table));
         }
     }
     let mut earlier = BTreeMap::new();
@@ -887,7 +918,7 @@ fn usage_reset<Identity>(
             (b.deletes, t.deletes),
         ];
         if pairs.iter().any(|(before, now)| matches!((before, now), (Some(b), Some(n)) if *n < *b - 0.5)) {
-            tables.insert(key(t.schema, t.name), t.qualified());
+            tables.insert(key(t.schema, t.name), EventTable::new(t.schema, t.name));
         }
     }
     if tables.is_empty() {
@@ -909,7 +940,8 @@ fn usage_reset<Identity>(
         );
         return;
     }
-    for name in tables.values() {
+    for table in tables.into_values() {
+        let name = table.qualified();
         out.push(
             ChangeEvent::new(
                 EventKind::StatsReset,
@@ -919,7 +951,7 @@ fn usage_reset<Identity>(
                 message!("engine.history.usage.table", table = name),
             )
             .object(USAGE)
-            .table(name.clone())
+            .table(table)
             .detail(Message::paragraph(vec![message!("engine.history.usage.table_why"), gone.clone()]))
             .minor()
             .between(after),
@@ -970,21 +1002,22 @@ fn statistics<Identity, P, C, V, W>(
     out: &mut Vec<ChangeEvent<Identity>>,
     grammar: &'static GrammarProfile,
 ) {
-    let mut used: BTreeSet<String> = BTreeSet::new();
+    let mut used = BTreeMap::<String, BTreeSet<EventTable>>::new();
     let mut queries: Vec<_> = workload.queries.iter().collect();
     queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
     for q in queries.iter().take(100) {
-        for t in sql::tables_in_for_grammar(&q.text, grammar) {
-            used.insert(t.rsplit('.').next().unwrap_or(&t).to_ascii_lowercase());
+        for table in EventTable::mentioned_in(&q.text, grammar) {
+            used.entry(table.name.to_ascii_lowercase()).or_default().insert(table);
         }
     }
     if used.is_empty() {
         return;
     }
-    let latest = |s: &HistorySnapshot<'_>| -> BTreeMap<TableKey, (String, String)> {
-        let mut map: BTreeMap<TableKey, (String, String)> = BTreeMap::new();
+    let latest = |s: &HistorySnapshot<'_>| -> BTreeMap<TableKey, (EventTable, String)> {
+        let mut map: BTreeMap<TableKey, (EventTable, String)> = BTreeMap::new();
         let mut keep = |schema: &str, table: &str, at: &str| {
-            let entry = map.entry(key(schema, table)).or_insert_with(|| (format!("{schema}.{table}"), at.to_string()));
+            let entry =
+                map.entry(key(schema, table)).or_insert_with(|| (EventTable::new(schema, table), at.to_string()));
             if epoch(at) > epoch(&entry.1) {
                 entry.1 = at.to_string();
             }
@@ -1004,15 +1037,18 @@ fn statistics<Identity, P, C, V, W>(
     let before = p.map(latest).unwrap_or_default();
     let mut found: Vec<ChangeEvent<Identity>> = latest(c)
         .into_iter()
-        .filter(|(k, _)| used.contains(k.1.rsplit('.').next().unwrap_or(&k.1)))
+        .filter(|(key, (table, _))| {
+            used.get(&key.1).is_some_and(|references| references.iter().any(|reference| table.referenced_by(reference)))
+        })
         .filter(|(k, (_, at))| epoch(at).is_some_and(|t| t > since) && before.get(k).is_none_or(|(_, b)| b != at))
         .map(|(_, (table, at))| {
+            let name = table.qualified();
             ChangeEvent::new(
                 EventKind::Statistics,
                 EventSource::Database,
-                &table,
+                &name,
                 &at,
-                message!("engine.history.statistics", table = &table),
+                message!("engine.history.statistics", table = &name),
             )
             .table(table)
             .minor()
@@ -1034,12 +1070,12 @@ mod tests {
     #[test]
     fn one_table_clock_cannot_assign_the_same_instant_to_two_possible_changes() {
         let recorded = ChangeEvent::<()>::new(EventKind::Table, EventSource::Database, "orders", CHANGED, "altered")
-            .table("shop.orders")
+            .table(EventTable::new("shop", "orders"))
             .action(EventAction::Changed);
         let inferred = |name| {
             ChangeEvent::<()>::new(EventKind::Index, EventSource::Scans, name, END, "created")
                 .between(START)
-                .table("shop.orders")
+                .table(EventTable::new("shop", "orders"))
                 .object(name)
                 .action(EventAction::Created)
         };
@@ -1054,6 +1090,26 @@ mod tests {
         assert!(dated.after.is_none());
         assert_eq!(dated.id, before[0].id.replace(END, CHANGED));
         assert_eq!(both[1], before[1]);
+    }
+
+    #[test]
+    fn a_trigger_clock_does_not_match_another_raw_name_with_the_same_suffix() {
+        let table = EventTable::new("shop", "orders");
+        let recorded = ChangeEvent::<()>::new(EventKind::Code, EventSource::Database, "shop.audit", CHANGED, "created")
+            .table(table.clone())
+            .object("audit")
+            .action(EventAction::Created);
+        let mut inferred = [object_change(
+            EventKind::Code,
+            (START, END),
+            table,
+            "other.audit",
+            "created".into(),
+            EventAction::Created,
+        )];
+        let before = inferred.clone();
+        assert!(!date_scan_events(&recorded, recorded.start(), &mut inferred));
+        assert_eq!(inferred, before);
     }
 
     #[test]

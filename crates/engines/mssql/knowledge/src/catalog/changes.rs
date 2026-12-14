@@ -4,6 +4,7 @@ use crate::row::{NativeRow, text};
 use culprit_model::{
     Result,
     catalog::{CatalogChangeEvent, CatalogEventAction, CatalogEventKind},
+    events::{EventTable, qualified_subject},
     i18n::Message,
     message,
     period::epoch,
@@ -18,7 +19,7 @@ pub enum CatalogChangeAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CatalogChangeKind {
     Table,
-    Trigger { table: Option<String> },
+    Trigger { table: Option<EventTable> },
     Code,
 }
 
@@ -52,34 +53,41 @@ impl CatalogChange {
     }
 
     pub fn qualified_name(&self) -> String {
-        format!("{}.{}", self.object.schema, self.object.name)
+        qualified_subject(&self.object.schema, &self.object.name)
     }
-    pub fn parent_table(&self) -> Option<String> {
+    pub fn parent_table(&self) -> Option<EventTable> {
         self.object
             .parent_schema
             .as_ref()
             .zip(self.object.parent_name.as_ref())
-            .map(|(schema, name)| format!("{schema}.{name}"))
+            .map(|(schema, name)| EventTable::new(schema, name))
     }
     pub fn title(&self) -> Message {
-        self.action.title(
-            &self.object.native_type,
-            &self.object.name,
-            &self.qualified_name(),
-            self.parent_table().as_deref(),
-        )
+        self.describe(&self.qualified_name(), &self.kind())
+    }
+
+    fn describe(&self, subject: &str, kind: &CatalogChangeKind) -> Message {
+        let parent = match kind {
+            CatalogChangeKind::Trigger { table } => table.as_ref().map(EventTable::qualified),
+            _ => None,
+        };
+        self.action.title(&self.object.native_type, &self.object.name, subject, parent.as_deref())
     }
 
     pub fn into_event(self) -> CatalogChangeEvent {
         let subject = self.qualified_name();
-        let title = self.title();
+        let kind = self.kind();
+        let title = self.describe(&subject, &kind);
         let action = match self.action {
             CatalogChangeAction::Created => CatalogEventAction::Created,
             CatalogChangeAction::Changed => CatalogEventAction::Changed,
         };
-        let (kind, table, object) = match self.kind() {
-            CatalogChangeKind::Table => (CatalogEventKind::Table, Some(subject.clone()), None),
-            CatalogChangeKind::Trigger { table } => (CatalogEventKind::Code, table, Some(subject.clone())),
+        let (kind, table, object) = match kind {
+            CatalogChangeKind::Table => {
+                let table = EventTable::new(self.object.schema, self.object.name);
+                (CatalogEventKind::Table, Some(table), None)
+            }
+            CatalogChangeKind::Trigger { table } => (CatalogEventKind::Code, table, Some(self.object.name)),
             CatalogChangeKind::Code => (CatalogEventKind::Code, None, Some(subject.clone())),
         };
         CatalogChangeEvent { kind, action, subject, at: self.at, title, detail: None, table, object }
@@ -138,12 +146,29 @@ mod tests {
         assert_eq!(change("U", None).kind(), CatalogChangeKind::Table);
         assert_eq!(
             change("TR", Some(("sales", "orders"))).kind(),
-            CatalogChangeKind::Trigger { table: Some("sales.orders".into()) }
+            CatalogChangeKind::Trigger { table: Some(EventTable::new("sales", "orders")) }
         );
         assert_eq!(change("TR", None).kind(), CatalogChangeKind::Trigger { table: None });
         assert_eq!(change("P", None).kind(), CatalogChangeKind::Code);
         assert_eq!(change("V", None).kind(), CatalogChangeKind::Code);
         assert_eq!(change("FN", None).kind(), CatalogChangeKind::Code);
+    }
+
+    #[test]
+    fn native_table_events_distinguish_dots_in_schema_from_dots_in_name() {
+        let event = |schema: &str, name: &str| {
+            let mut table = change("U", None);
+            table.object.schema = schema.into();
+            table.object.name = name.into();
+            culprit_model::events::ChangeEvent::<()>::from_catalog_change(table.into_event())
+        };
+
+        let dotted_schema = event("sales.eu", "orders");
+        let dotted_table = event("sales", "eu.orders");
+        assert_ne!(dotted_schema.id, dotted_table.id);
+        assert_ne!(dotted_schema.title.text(), dotted_table.title.text());
+        assert_eq!(dotted_schema.table, Some(EventTable::new("sales.eu", "orders")));
+        assert_eq!(dotted_table.table, Some(EventTable::new("sales", "eu.orders")));
     }
 
     #[test]
@@ -154,21 +179,23 @@ mod tests {
         assert_eq!(event.kind, CatalogEventKind::Table);
         assert_eq!(event.action, CatalogEventAction::Created);
         assert_eq!(event.subject, "sales.obj");
-        assert_eq!(event.table.as_deref(), Some("sales.obj"));
+        assert_eq!(event.table, Some(EventTable::new("sales", "obj")));
         assert_eq!(event.object, None);
         assert_eq!(event.detail, None);
 
         let trigger_with_parent = change("TR", Some(("sales", "orders"))).into_event();
         assert_eq!(trigger_with_parent.kind, CatalogEventKind::Code);
         assert_eq!(trigger_with_parent.action, CatalogEventAction::Changed);
-        assert_eq!(trigger_with_parent.table.as_deref(), Some("sales.orders"));
-        assert_eq!(trigger_with_parent.object.as_deref(), Some("sales.obj"));
+        assert_eq!(trigger_with_parent.table, Some(EventTable::new("sales", "orders")));
+        assert_eq!(trigger_with_parent.subject, "sales.obj");
+        assert_eq!(trigger_with_parent.object.as_deref(), Some("obj"));
 
         let trigger_without_parent = change("TR", None).into_event();
         assert_eq!(trigger_without_parent.kind, CatalogEventKind::Code);
         assert_eq!(trigger_without_parent.action, CatalogEventAction::Changed);
         assert_eq!(trigger_without_parent.table, None);
-        assert_eq!(trigger_without_parent.object.as_deref(), Some("sales.obj"));
+        assert_eq!(trigger_without_parent.subject, "sales.obj");
+        assert_eq!(trigger_without_parent.object.as_deref(), Some("obj"));
 
         let proc_event = change("P", None).into_event();
         assert_eq!(proc_event.kind, CatalogEventKind::Code);

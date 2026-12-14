@@ -1,7 +1,9 @@
 //! Timeline event classification, links, correlation, and formatting helpers.
 
 mod record;
+mod table;
 pub use record::{ChangeEvent, in_range, reconcile_records};
+pub use table::{EventTable, qualified_subject};
 
 use std::collections::BTreeSet;
 
@@ -150,7 +152,7 @@ pub trait TimelineEvent {
     fn after(&self) -> Option<&str>;
     fn until(&self) -> Option<&str>;
     fn title_text(&self) -> &str;
-    fn table(&self) -> Option<&str>;
+    fn table(&self) -> Option<&EventTable>;
     fn object(&self) -> Option<&str>;
     fn minor(&self) -> bool;
 
@@ -187,7 +189,7 @@ pub fn correlate_events_for_grammar<E: TimelineEvent>(
         ) {
             continue;
         }
-        let tables = crate::sql::tables_in_for_grammar(&q.text, grammar);
+        let tables = EventTable::mentioned_in(&q.text, grammar);
         // When the query changed, if anything says so exactly: the moment its new plan first ran.
         let exact = q.plan_switch.as_ref().and_then(|s| s.at.as_deref()).and_then(epoch);
         let mut links: Vec<(f64, &E, EventLink)> = events
@@ -216,7 +218,7 @@ pub fn correlate_events_for_grammar<E: TimelineEvent>(
 pub fn link<E: TimelineEvent>(
     e: &E,
     q: &QueryChange,
-    tables: &[String],
+    tables: &[EventTable],
     exact: Option<f64>,
     recent: (f64, f64),
 ) -> Option<(f64, EventLink)> {
@@ -224,7 +226,9 @@ pub fn link<E: TimelineEvent>(
         return None;
     }
     use ChangeStatus::{Improved, New, Regressed, Stopped};
-    let touched = e.table().and_then(|t| tables.iter().find(|q| same_table(q, t)).map(|_| t));
+    let touched =
+        e.table().filter(|table| tables.iter().any(|query| table.referenced_by(query))).map(EventTable::qualified);
+    let touched = touched.as_deref();
     let own_object = e.object().zip(q.object_name.as_deref()).is_some_and(|(a, b)| same_table(a, b));
     let reads = |t: &str| t!("core.events.why.uses", table = t);
     let (score, why, strong) = match (e.kind(), q.status) {
@@ -255,7 +259,7 @@ pub fn link<E: TimelineEvent>(
             // A trigger runs with every write to its table.
             Some(table) => (0.7, t!("core.events.why.trigger", table = table), true),
             None => {
-                let object = e.object().filter(|o| tables.iter().any(|t| same_table(t, o)))?;
+                let object = e.object().filter(|o| tables.iter().any(|t| t.name.eq_ignore_ascii_case(leaf(o))))?;
                 (0.8, t!("core.events.why.reads", object = leaf(object)), true)
             }
         },

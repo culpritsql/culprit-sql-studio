@@ -925,7 +925,10 @@ fn event_value(e: &culprit_core::ChangeEvent) -> Value {
             map.insert(key.into(), json!(clip(value, 200)));
         }
     }
-    for (key, value) in [("table", &e.table), ("object", &e.object), ("by", &e.by)] {
+    if let Some(table) = &e.table {
+        map.insert("table".into(), json!(clip(&table.qualified(), 200)));
+    }
+    for (key, value) in [("object", &e.object), ("by", &e.by)] {
         if let Some(value) = value {
             map.insert(key.into(), json!(clip(value, 200)));
         }

@@ -11,7 +11,7 @@ fn catalog_event() -> ChangeEvent {
     )
     .detail(culprit_model::message!("engine.history.restart_detail"))
     .action(EventAction::Changed)
-    .table("DbO.Items")
+    .table(culprit_model::events::EventTable::new("DbO", "Items"))
     .object("native-instance")
     .between("2026-11-21T09:59:00Z")
     .until("2026-11-21T10:00:01Z")

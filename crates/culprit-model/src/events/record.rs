@@ -1,5 +1,5 @@
 //! A shared timeline retains the original event clock and any native job reference.
-use super::{EventAction, EventKind, EventSource, TimelineEvent};
+use super::{EventAction, EventKind, EventSource, EventTable, TimelineEvent};
 use crate::{
     LocalizedText,
     changes::epoch,
@@ -30,8 +30,8 @@ pub struct ChangeEvent<Identity> {
     pub title: LocalizedText,
     /// Before → after, a definition, what it means.
     pub detail: Option<LocalizedText>,
-    /// The table it touches (`schema.table`, as the database names it), so it can be tied to the queries that use it.
-    pub table: Option<String>,
+    /// The table it touches, with the original component boundaries.
+    pub table: Option<EventTable>,
     /// The object it is about, when that isn't a table (a procedure, a view, a setting).
     pub object: Option<String>,
     /// Routine upkeep rather than news (statistics updates): shown with the queries it may explain, never flagged alone.
@@ -135,8 +135,8 @@ impl<Identity> ChangeEvent<Identity> {
         self
     }
 
-    pub fn table(mut self, table: impl Into<String>) -> Self {
-        self.table = Some(table.into());
+    pub fn table(mut self, table: EventTable) -> Self {
+        self.table = Some(table);
         self
     }
 
@@ -267,8 +267,8 @@ impl<Identity> TimelineEvent for ChangeEvent<Identity> {
     fn title_text(&self) -> &str {
         self.title.text()
     }
-    fn table(&self) -> Option<&str> {
-        self.table.as_deref()
+    fn table(&self) -> Option<&EventTable> {
+        self.table.as_ref()
     }
     fn object(&self) -> Option<&str> {
         self.object.as_deref()

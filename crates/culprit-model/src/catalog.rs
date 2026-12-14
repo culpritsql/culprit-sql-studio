@@ -678,6 +678,6 @@ pub struct CatalogChangeEvent {
     pub at: String,
     pub title: Message,
     pub detail: Option<Message>,
-    pub table: Option<String>,
+    pub table: Option<crate::events::EventTable>,
     pub object: Option<String>,
 }

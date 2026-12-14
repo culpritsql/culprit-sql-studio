@@ -963,7 +963,10 @@ pub fn change_event(event: &mut culprit_core::ChangeEvent, policy: SqlDisclosure
     if let Some(detail) = detail {
         mask_localized_text(detail, policy, masker);
     }
-    *table = masker.mask_opt(policy, SensitiveKind::NativeIdentity, table.as_deref());
+    if let Some(table) = table {
+        table.schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, &table.schema);
+        table.name = masker.mask_if(policy, SensitiveKind::NativeIdentity, &table.name);
+    }
     *object = masker.mask_opt(policy, SensitiveKind::NativeIdentity, object.as_deref());
     *by = masker.mask_opt(policy, SensitiveKind::LoginName, by.as_deref());
     *job_execution = None;
