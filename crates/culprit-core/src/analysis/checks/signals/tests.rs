@@ -1674,6 +1674,51 @@ fn dead_rows_and_heavy_query_surface_scale_factor_and_triggers() {
 }
 
 #[test]
+fn unavailable_checksum_evidence_keeps_observed_failures_without_certifying_absence() {
+    use crate::analysis::checks::KitCheck;
+    use culprit_model::{
+        Coverage, SourceState,
+        check_evidence::CheckEvidence,
+        engine_access::EngineAccess,
+        resources::{FileScope, OperationalCounter, OperationalCounterKind},
+    };
+    use culprit_portable_roster::engine_ids::POSTGRES;
+    use culprit_postgres_knowledge::scan_sources as sources;
+
+    let roster = culprit_portable_roster::builtin_subset(&[POSTGRES]).unwrap();
+    let access = EngineAccess::admitted(roster.require(&POSTGRES).unwrap());
+    let check = operational_errors::OperationalErrorsCheck;
+    let mut snapshot = snapshot_with(POSTGRES);
+    snapshot.set_counters(vec![OperationalCounter {
+        kind: OperationalCounterKind::StandbyConflicts,
+        subject: snapshot.server.database.clone(),
+        scope: FileScope::Database,
+        count: 4.0,
+        since: None,
+        last_event_at: None,
+        before: None,
+    }]);
+    let mut coverage = Coverage::default();
+    coverage.recorded(&sources::ARCHIVER, SourceState::Empty, None);
+    coverage.recorded(&sources::SUBSCRIPTION_ERRORS, SourceState::NotApplicable, None);
+    coverage.recorded(&sources::STANDBY_CONFLICTS, SourceState::Collected, None);
+    let mut previous_version = coverage.clone();
+    previous_version.recorded(&sources::CHECKSUM_FAILURES, SourceState::NotApplicable, None);
+    snapshot.sources = previous_version.outcomes();
+    assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Available));
+
+    coverage.source_failed(&sources::CHECKSUM_FAILURES, &culprit_protocol::CollectionStop::TimedOut.error());
+    snapshot.sources = coverage.outcomes();
+    assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Insufficient(_)));
+    let findings = crate::analysis::checks::test_kit_run(&check, &snapshot);
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].id.starts_with("operational-errors:standby-conflicts:"));
+
+    snapshot.clear_counters();
+    assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Unavailable(_)));
+}
+
+#[test]
 fn checksum_failures_raise_high_database_attention_while_shared_connection_failures_stay_info() {
     use culprit_model::finding::Actionability;
     use culprit_model::resources::FileScope;
