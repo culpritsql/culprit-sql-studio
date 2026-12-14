@@ -154,6 +154,36 @@ fn restored_native_failures_require_the_original_source_key_and_scope_before_ext
 }
 
 #[test]
+fn an_original_incident_must_belong_to_the_declared_native_failure_population() {
+    use crate::{facts::MysqlFact, telemetry::DiagnosticOriginalCondition};
+    let mut source = collection();
+    source.partition = culprit_protocol::SourcePartition::InstanceLocal {
+        member: Some(resource()),
+        epoch: Some("native-start".into()),
+    };
+    let point = row(8);
+    let original = crate::Observation::engine_sample(
+        crate::source_id::NATIVE_FAILURES,
+        point.key().unwrap(),
+        MysqlFact::MysqlErrorLog(Box::new(point)).into(),
+    );
+    let classify = |source: &CollectionDescription, row| {
+        DiagnosticOriginalCondition::from_record(source, &TelemetryRecord::Operational(row))
+    };
+    assert!(matches!(classify(&source, original.clone()), Some(DiagnosticOriginalCondition::MysqlError)));
+    let mut other = original.clone();
+    other.source = "another-native-diagnostic".into();
+    assert!(classify(&source, other).is_none());
+    let mut other = original.clone();
+    other.key = row(4).key().unwrap();
+    assert!(classify(&source, other).is_none());
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+    snapshot.records = 0;
+    snapshot.sources[0] = StateSourceCoverage::collected(crate::source_id::NATIVE_FAILURES.into(), 0);
+    assert!(classify(&source, original).is_none());
+}
+
+#[test]
 fn a_native_failure_read_rejects_an_extra_event_even_with_a_distinct_native_position() {
     use crate::facts::{MysqlFact, NativeFailureRead};
     let source = collection();
