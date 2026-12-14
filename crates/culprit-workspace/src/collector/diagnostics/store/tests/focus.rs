@@ -120,7 +120,7 @@ fn failed_owned_attempt_retains_exact_intent_before_description_and_rejects_fore
     let initial = files.attempt_receipt(&identity, Some(&owner)).unwrap();
     assert_eq!(initial.manifest_sha256, Some(digest(&std::fs::read(&manifest_path).unwrap())));
     assert!(writer.manifest.description.is_none());
-    assert_eq!(writer.manifest.investigation_intent().unwrap(), Some(intent.clone()));
+    assert_eq!(writer.manifest.investigation_intent().unwrap(), Some(&intent));
     let mut foreign = intent.clone();
     foreign.episode_id = digest(b"a different episode with the same original question");
     let foreign = DiagnosticInvestigationLineage::from_intent(&foreign).unwrap();

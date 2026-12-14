@@ -221,12 +221,12 @@ fn paired_lineage_restores_the_admitted_question_with_no_native_header_or_no_nat
         budget: intent.qualification.budget().clone(),
     };
     manifest.investigation = Some(lineage.clone());
-    assert_eq!(manifest.investigation_intent().unwrap(), Some(intent.clone()));
+    assert_eq!(manifest.investigation_intent().unwrap(), Some(&intent));
     let source = case.result(&intent);
     assert!(source.diagnostic_focus().is_none(), "header cannot supply a lost trigger");
     assert_eq!(lineage.intent_for_source(&source).unwrap(), &intent);
     manifest.description = Some(source);
-    assert_eq!(manifest.investigation_intent().unwrap(), Some(intent.clone()));
+    assert_eq!(manifest.investigation_intent().unwrap(), Some(&intent));
     let mut encoded = serde_json::to_value(&lineage).unwrap();
     encoded.as_object_mut().unwrap().remove("focus");
     assert!(serde_json::from_value::<DiagnosticInvestigationLineage>(encoded).is_err());

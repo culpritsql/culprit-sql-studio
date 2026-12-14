@@ -542,7 +542,7 @@ fn initial_owner_lineage_reconstructs_the_exact_intent_without_a_native_source_d
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::Pending));
     let encoded = serde_json::to_vec(&manifest).unwrap();
     let restored: CollectionManifest = serde_json::from_slice(&encoded).unwrap();
-    assert_eq!(restored.investigation_intent().unwrap(), Some(intent.clone()));
+    assert_eq!(restored.investigation_intent().unwrap(), Some(&intent));
     let lineage = restored.investigation.as_ref().unwrap();
     assert!(lineage.matches_request(&restored.request));
     assert_eq!(lineage.intent_key, intent.key().unwrap());

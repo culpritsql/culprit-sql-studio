@@ -75,7 +75,7 @@ impl OutboxExtensions for CollectorExtensions {
             && let Some(intent) = validated.manifest.investigation_intent()?
         {
             // Authenticate both exact originals before the queue/pin/Ready transaction becomes visible.
-            store.verify_investigation_intent(&intent)?;
+            store.verify_investigation_intent(intent)?;
         }
         Ok(())
     }

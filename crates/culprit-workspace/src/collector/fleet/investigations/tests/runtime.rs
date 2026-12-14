@@ -300,7 +300,7 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     };
     let capture = capture.clone();
     let manifest = runtime.fixture.outbox.verify(&capture.capture.observation_id).await.unwrap();
-    assert_eq!(manifest.investigation_intent().unwrap(), Some(intent.clone()));
+    assert_eq!(manifest.investigation_intent().unwrap(), Some(&intent));
     let input = runtime
         .fixture
         .outbox

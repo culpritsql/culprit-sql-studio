@@ -94,7 +94,7 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
         SourceReadStageState::Collecting => {
             let rows = input.rows.iter().map(|row| (&row.reference, &row.row)).collect::<Vec<_>>();
             let next = before.complete_source_read_from_originals(
-                &intent,
+                intent,
                 &original.source,
                 &original.row,
                 &input.source,
@@ -102,7 +102,7 @@ pub(super) fn analyze(input: &DiagnosticInput, original: &OriginalBasis, at: &st
                 &rows,
             )?;
             let event = DiagnosticInvestigationEvent {
-                intent: Box::new(intent),
+                intent: Box::new(intent.clone()),
                 attempt: Some(DiagnosticAttemptReceipt {
                     capture: input.parent.capture.clone(),
                     manifest_sha256: Some(input.parent.manifest_sha256.clone()),

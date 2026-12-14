@@ -79,7 +79,7 @@ async fn authentication_and_description_failures_recover_full_owner_history_with
         let manifest: CollectionManifest = serde_json::from_slice(&bytes).unwrap();
         assert!(matches!(manifest.status, CollectionStatus::Incomplete(_)));
         assert!(manifest.description.is_none());
-        assert_eq!(manifest.investigation_intent().unwrap(), Some(intent.clone()));
+        assert_eq!(manifest.investigation_intent().unwrap(), Some(&intent));
         let history = owner_events(&runtime).await;
         assert_eq!(history.len(), 2);
         let (reference, stopped) = history

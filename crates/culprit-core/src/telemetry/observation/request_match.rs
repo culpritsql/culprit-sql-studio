@@ -2,15 +2,15 @@
 use super::{
     ActivityCaptureHeader, ActivitySnapshotDescription, CollectionDescription, CollectionSelection,
     FocusedSnapshotHeader, PagedCaptureHeader, Result, SnapshotCaptureHeader, SnapshotDataset, SnapshotSelectionFocus,
-    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus, TelemetryCollection,
+    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
 };
 use crate::telemetry::SnapshotInput;
 use crate::telemetry::SourceReadQuestion;
 use crate::telemetry::{CollectionRequest, invalid_page, require_rule};
 use culprit_model::{CaptureIdentity, locate_error};
+use culprit_protocol::SourceReadHeader;
 use culprit_protocol::connection_control::CollectorConnectionDescription;
 use culprit_protocol::source_read::ReadQuestion;
-use culprit_protocol::{SampleHistoryHeader, SourceReadHeader, TelemetryRange};
 
 impl CollectionDescription {
     pub fn matches_request(&self, request: &CollectionRequest) -> Result<()> {
@@ -82,7 +82,7 @@ impl CollectionDescription {
                 },
                 CollectionSelection::Snapshot { dataset, input: None },
             ) => snapshot.matches_dataset(*dataset),
-            _ => self.matches_history_request(request),
+            _ => self.observation.matches_history_request(self, request),
         }
     }
 
@@ -228,59 +228,6 @@ impl CollectionDescription {
         require_rule(&description.attempt == attempt, || {
             locate_error!(invalid_page(), "telemetry.request.connection_attempt_matches")
         })?;
-        Ok(())
-    }
-
-    fn matches_history_request(&self, request: &CollectionRequest) -> Result<()> {
-        let (from, until) =
-            request.bounds().map_err(|_| locate_error!(invalid_page(), "telemetry.request.history_request_bounds"))?;
-        let expected = TelemetryRange::TimeWindow { from: from.to_rfc3339(), until: until.to_rfc3339() }.canonical();
-        let (start, end) = match (&self.observation, request.collection()) {
-            (SourceObservation::QueryHistory(history), TelemetryCollection::QueryHistory) => {
-                require_rule(history.is_valid(), || {
-                    locate_error!(invalid_page(), "telemetry.request.query_history_valid")
-                })?;
-                (history.interval.from.as_str(), history.interval.until.as_str())
-            }
-            (
-                SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None },
-                TelemetryCollection::ResourceHistory,
-            ) => {
-                require_rule(history.is_valid(), || {
-                    locate_error!(invalid_page(), "telemetry.request.retained_resource_history_valid")
-                })?;
-                (history.from.as_str(), history.until.as_str())
-            }
-            (SourceObservation::SampleHistory { header, scope: Some(scope) }, TelemetryCollection::ResourceHistory) => {
-                require_rule(scope.source_history(self, header).is_some(), || {
-                    locate_error!(invalid_page(), "telemetry.request.scoped_resource_history_valid")
-                })?;
-                require_rule(header.expected_records() <= request.budget.max_snapshot_rows, || {
-                    locate_error!(invalid_page(), "telemetry.request.scoped_resource_history_row_limit")
-                })?;
-                (header.from(), header.until())
-            }
-            (SourceObservation::EventHistory { history, scope: None }, TelemetryCollection::DeadlockHistory) => {
-                require_rule(history.is_valid(), || {
-                    locate_error!(invalid_page(), "telemetry.request.deadlock_history_valid")
-                })?;
-                (history.from.as_str(), history.until.as_str())
-            }
-            _ => {
-                return Err(locate_error!(invalid_page(), "telemetry.request.history_collection_matches"));
-            }
-        };
-        require_rule(!self.source.is_empty(), || {
-            locate_error!(invalid_page(), "telemetry.request.history_source_named")
-        })?;
-        require_rule(self.target.is_valid(), || {
-            locate_error!(invalid_page(), "telemetry.request.history_target_valid")
-        })?;
-        require_rule(
-            (TelemetryRange::TimeWindow { from: start.to_owned(), until: end.to_owned() }).canonical().ok()
-                == expected.ok(),
-            || locate_error!(invalid_page(), "telemetry.request.history_window_matches"),
-        )?;
         Ok(())
     }
 }

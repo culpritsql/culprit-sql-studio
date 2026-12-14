@@ -44,7 +44,7 @@ fn initial_manifest(output: &Path) -> CollectionManifest {
     serde_json::from_slice(&std::fs::read(output.join("manifest.json")).unwrap()).unwrap()
 }
 fn assert_owner(manifest: &CollectionManifest, expected: &DiagnosticInvestigationIntent) {
-    assert_eq!(manifest.investigation_intent().unwrap().as_ref(), Some(expected));
+    assert_eq!(manifest.investigation_intent().unwrap(), Some(expected));
     assert!(manifest.investigation.as_ref().unwrap().matches_request(&manifest.request));
 }
 fn question(output: PathBuf, stage: FailureStage) -> AdmittedQuestion {

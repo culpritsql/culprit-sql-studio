@@ -190,7 +190,7 @@ pub async fn load_diagnostic_input(
             .as_ref()
             .ok_or_else(|| locate_error!(invalid(), "delivery.diagnostic_recovery.input.source_read_lineage_present"))?
             .intent_for_source(&range.manifest().source)?;
-        source_reads::authenticate(store, &intent).await?;
+        source_reads::authenticate(store, intent).await?;
         // A control input attests the committed capture pointer. It neither loads nor interprets history rows.
         if BuiltinCaptureFiles::result_focus(&range.manifest().source, range.manifest().investigation.as_ref())?
             .is_none()
@@ -233,7 +233,7 @@ pub async fn load_diagnostic_checkpoint(
     Ok(RecoveredDiagnosticCheckpoint { range, checkpoint })
 }
 
-fn native_intent(manifest: &RangeManifest) -> Result<Option<DiagnosticInvestigationIntent>> {
+fn native_intent(manifest: &RangeManifest) -> Result<Option<&DiagnosticInvestigationIntent>> {
     let Some(owner) = &manifest.investigation else { return Ok(None) };
     owner
         .intent_for_source(&manifest.source)
@@ -380,12 +380,12 @@ async fn authenticate_report_participants(
     Ok(())
 }
 
-async fn authenticate_owned_report(
+async fn authenticate_owned_report<'a>(
     store: &dyn RecoveryRead<NativeRange>,
-    manifest: &RangeManifest,
+    manifest: &'a RangeManifest,
     episode: &DiagnosticEpisode,
     authenticated: &mut BTreeSet<String>,
-) -> Result<DiagnosticInvestigationIntent> {
+) -> Result<&'a DiagnosticInvestigationIntent> {
     let report = episode
         .report
         .as_ref()
@@ -400,7 +400,7 @@ async fn authenticate_owned_report(
     {
         return Err(locate_error!(invalid(), "delivery.diagnostic_recovery.owned_report.intent_and_observation_match"));
     }
-    authenticate_investigation_intent(store, &manifest.contract, &intent, authenticated).await?;
+    authenticate_investigation_intent(store, &manifest.contract, intent, authenticated).await?;
     Ok(intent)
 }
 

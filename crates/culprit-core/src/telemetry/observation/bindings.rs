@@ -47,6 +47,9 @@ impl culprit_protocol::source_observation::CollectionSource for super::Collectio
     fn source_name(&self) -> &str {
         &self.source
     }
+    fn continuity(&self) -> &culprit_model::SourceContinuity {
+        &self.continuity
+    }
     fn target_partition(&self) -> (&CollectionTarget, &SourcePartition) {
         (&self.target, &self.partition)
     }
