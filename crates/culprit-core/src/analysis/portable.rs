@@ -99,10 +99,6 @@ pub fn analyze_portable_snapshot(
             );
         }
     }
-    for check in extra {
-        if ids.insert(&check.declaration().id) {
-            findings.extend(context.extension(*check)?);
-        }
-    }
+    findings.extend(context.extensions(extra, ids)?);
     Ok(findings)
 }

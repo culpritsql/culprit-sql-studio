@@ -70,7 +70,11 @@ impl<'s> CheckContext<'s> {
         Ok(self.admitted.evaluate(check)?.into_iter().map(Finding::from).collect())
     }
 
-    pub(crate) fn extension(&self, check: &dyn Check) -> Result<Vec<culprit_check_kit::Finding>> {
-        self.admitted.evaluate(check)
+    pub(in crate::analysis) fn extensions<'c>(
+        &self,
+        checks: &[&'c dyn Check],
+        claimed: std::collections::BTreeSet<&'c culprit_model::CheckId>,
+    ) -> Result<Vec<culprit_check_kit::Finding>> {
+        self.admitted.evaluate_extensions(checks, claimed)
     }
 }
