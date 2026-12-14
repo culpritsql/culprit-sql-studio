@@ -357,7 +357,10 @@ fn absorption_updates_share_labels_by_identity_and_preserves_custom_labels() {
     let (first, second) = (&s.queries()[0], &s.queries()[1]);
     let mut target = finding("heavy-query", &first.id, &[&first.id]);
     let source = finding("heavy-query", &second.id, &[&second.id]);
-    support::apply_query_impact(&mut target, &support::query_impact(&s, &[first]).unwrap());
+    support::apply_query_impact(
+        &mut target,
+        &culprit_check_kit::workload_finding::query_impact(s.workload.as_ref().unwrap(), &[first]).unwrap(),
+    );
     // Display words can change independently of the numeric state and label identity.
     target.impact.label = "A translated share label".into();
     let mut findings = vec![target.clone(), source.clone()];

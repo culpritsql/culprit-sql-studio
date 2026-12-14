@@ -17,6 +17,9 @@ use crate::{Finding, FindingFacts};
 use crate::{QueryStat, SnapshotDraft as Snapshot};
 #[cfg(test)]
 pub(crate) use culprit_check_kit::index_findings::subject;
+use culprit_model::EngineId;
+#[cfg(test)]
+use culprit_model::Severity;
 #[cfg(test)]
 use culprit_model::finding::{
     Category, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole, Impact, Subject,
@@ -25,9 +28,10 @@ use culprit_model::finding::{
 use culprit_model::format;
 #[cfg(test)]
 use culprit_model::key;
-use culprit_model::{EngineId, Severity};
 
-use culprit_check_kit::{lock_advice::LockHolder, workload_finding::QueryImpact};
+use culprit_check_kit::lock_advice::LockHolder;
+#[cfg(test)]
+use culprit_check_kit::workload_finding::QueryImpact;
 
 #[cfg(test)]
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
@@ -89,18 +93,6 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
             facts: FindingFacts { base: facts, ..Default::default() },
         },
     }
-}
-
-pub fn severity_for_time_of(snapshot: &Snapshot, queries: &[&QueryStat], time_ms: f64, share: f64) -> Severity {
-    culprit_check_kit::workload_finding::severity_for_time_of(snapshot.workload.as_ref(), queries, time_ms, share)
-}
-
-pub fn burst_hours(snapshot: &Snapshot, q: &QueryStat, hours: f64) -> f64 {
-    culprit_check_kit::workload_finding::burst_hours(snapshot.workload.as_ref(), q, hours)
-}
-
-pub fn query_impact(snapshot: &Snapshot, queries: &[&QueryStat]) -> Option<QueryImpact> {
-    culprit_check_kit::workload_finding::query_impact(snapshot.workload.as_ref()?, queries)
 }
 
 pub(crate) fn index_work_is_material(snapshot: &Snapshot, queries: &[&QueryStat]) -> bool {

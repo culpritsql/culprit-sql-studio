@@ -254,8 +254,12 @@ mod telemetry_finding {
                 {
                     return Some(t!("model.absence.plan_regression_unassessed"));
                 }
-                return crate::finding_facts::plan_recovery_problem(baseline, &self.snapshot)
-                    .or_else(|| self.refinement_absence_problem(finding));
+                return culprit_mssql::plan_replacement::recovery_problem(
+                    baseline,
+                    self.snapshot.workload.as_ref(),
+                    &self.snapshot.sources,
+                )
+                .or_else(|| self.refinement_absence_problem(finding));
             }
             if self.assessments.iter().any(|a| {
                 a.check == check

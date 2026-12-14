@@ -158,7 +158,7 @@ pub fn project_with(
 }
 
 fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
-    let FindingFacts { base, statement_grant, plan_baseline: _ } = facts;
+    let FindingFacts { base, statement_grant } = facts;
     let culprit_model::finding::FindingFacts {
         advice: _,
         cause: _,
@@ -170,6 +170,7 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &Ident
         lock_wait: _,
         deadlock_group,
         plan_change: _,
+        plan_baseline: _,
         plan_timeline,
         recommended_plan: _,
         runtime_variation: _,

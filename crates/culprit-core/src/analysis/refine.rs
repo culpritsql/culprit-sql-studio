@@ -514,7 +514,7 @@ mod tables_tests {
         let ids: Vec<String> = w.queries.iter().take(3).map(|q| q.id.clone()).collect();
         let share = |of: &[String]| {
             let qs: Vec<&QueryStat> = of.iter().filter_map(|id| w.query(id)).collect();
-            support::query_impact(&s, &qs).unwrap().share
+            culprit_check_kit::workload_finding::query_impact(s.workload.as_ref().unwrap(), &qs).unwrap().share
         };
         let about = |check: &str, of: &[String], share: Option<f64>| {
             let mut f = finding(check, &of.join("+"), Category::Queries, subject(SubjectKind::Table, "public.x"));
