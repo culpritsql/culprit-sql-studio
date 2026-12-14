@@ -96,7 +96,6 @@ pub struct Context<'a> {
     pub snapshot: &'a SnapshotBaseFields,
     pub profile: &'static Profile,
     pub support: &'a dyn Observations,
-    pub wait_source: fn(WaitSource, &str) -> String,
     pub history: IntervalHistoryPolicy,
     pub complete: bool,
     catalog: &'a AdmittedCatalog<'a>,
@@ -172,7 +171,6 @@ pub struct HeavyDiagnosis<'a> {
     plans: CheckPlans<'a>,
     catalog: AdmittedCatalog<'a>,
     support: Box<dyn Observations + 'a>,
-    wait_source: fn(WaitSource, &str) -> String,
     history: IntervalHistoryPolicy,
 }
 
@@ -181,10 +179,9 @@ impl<'a> HeavyDiagnosis<'a> {
         plans: CheckPlans<'a>,
         catalog: AdmittedCatalog<'a>,
         support: Box<dyn Observations + 'a>,
-        wait_source: fn(WaitSource, &str) -> String,
         history: IntervalHistoryPolicy,
     ) -> Self {
-        Self { plans, catalog, support, wait_source, history }
+        Self { plans, catalog, support, history }
     }
 
     pub fn context<'s>(&'s self, base: &'s SnapshotBaseFields, profile: &'static Profile, complete: bool) -> Context<'s>
@@ -196,7 +193,6 @@ impl<'a> HeavyDiagnosis<'a> {
             profile,
             catalog: &self.catalog,
             support: self.support.as_ref(),
-            wait_source: self.wait_source,
             history: self.history,
             tables: std::cell::OnceCell::new(),
             complete,
@@ -768,7 +764,7 @@ fn render(cx: &Context<'_>, case: &HeavyCase<'_>) -> Words {
             }
         }),
     }];
-    let waits = WaitWords::new(cx.profile, cx.profile.server_name(&snapshot.server), cx.wait_source, workload, q);
+    let waits = WaitWords::new(cx.profile, cx.profile.server_name(&snapshot.server), workload, q);
     match &case.lead {
         Lead::Idle(idle) => summary.push(idle.evidence(&waits)),
         Lead::Step { plan, node, share } => {

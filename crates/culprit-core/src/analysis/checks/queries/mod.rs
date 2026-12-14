@@ -15,7 +15,8 @@ pub(crate) mod heavy_query;
 pub(crate) mod parameter_sensitive;
 pub(crate) mod plan_insights;
 pub(crate) mod plan_warnings;
-pub(crate) mod recorded_waits;
+#[cfg(test)]
+mod recorded_waits;
 pub(crate) mod regression;
 pub(crate) mod repeated_request;
 pub(crate) mod temp_spill;
@@ -30,7 +31,7 @@ pub(crate) use chatty_query::ChattyQueryCheck;
 pub(crate) use heavy_query::heavy_query;
 #[cfg(test)]
 pub(crate) use heavy_query::slow_log_only;
-pub(crate) use heavy_query::{HeavyQueryCheck, idle_kind_in, late_filter_rewrite_in};
+pub(crate) use heavy_query::{HeavyQueryCheck, late_filter_rewrite_in};
 pub(crate) use parameter_sensitive::ParameterSensitiveCheck;
 pub(crate) use plan_insights::{PlanInsightsCheck, rebuild_plan_insight};
 pub(crate) use plan_warnings::PlanWarningsCheck;

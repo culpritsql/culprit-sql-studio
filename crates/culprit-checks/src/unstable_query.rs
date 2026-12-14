@@ -14,7 +14,7 @@ use culprit_check_kit::{
     },
     lock_advice::{CaptureWords, LockHolder},
     query_health::totals_basis,
-    recorded_waits::{IntervalHistoryPolicy, WaitSource},
+    recorded_waits::IntervalHistoryPolicy,
     statement_handle::capitalize,
     workload_finding::{number, query_impact, rate_per_day_of},
 };
@@ -53,7 +53,6 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 pub struct UnstableDiagnosis {
     plan_owners: Contributed<PlanOwners>,
     capture_waits: CaptureWords,
-    wait_source: fn(WaitSource, &str) -> String,
     local_waits: Option<fn() -> String>,
     history: IntervalHistoryPolicy,
 }
@@ -62,11 +61,10 @@ impl UnstableDiagnosis {
     pub fn bind(
         plan_owners: Contributed<PlanOwners>,
         capture_waits: CaptureWords,
-        wait_source: fn(WaitSource, &str) -> String,
         local_waits: Option<fn() -> String>,
         history: IntervalHistoryPolicy,
     ) -> Self {
-        Self { plan_owners, capture_waits, wait_source, local_waits, history }
+        Self { plan_owners, capture_waits, local_waits, history }
     }
 }
 
@@ -343,7 +341,7 @@ fn words(wording: &Wording<'_>, case: &UnstableQuery<'_>, guidance: &UnstableDia
     } else if let Some(local_waits) = guidance.local_waits.filter(|_| !profile.abilities().sessions) {
         local_waits()
     } else {
-        case.recorded.sentence(profile.server_name(wording.server()), case.excess, guidance.wait_source)
+        case.recorded.sentence(profile.server_name(wording.server()), case.excess)
     };
     f.summary = [spread, why].join(" ");
     f.metric_labels = metric_labels(case);

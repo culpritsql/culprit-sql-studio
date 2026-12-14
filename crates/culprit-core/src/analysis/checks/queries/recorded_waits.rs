@@ -1,28 +1,14 @@
-#[cfg(test)]
-use crate::QueryStat;
-use crate::SnapshotDraft as Snapshot;
-pub(super) use culprit_check_kit::recorded_waits::WaitSource;
-#[cfg(test)]
-use culprit_check_kit::recorded_waits::{LockTotal, RecordedLocks};
+use crate::{QueryStat, SnapshotDraft as Snapshot};
+use culprit_check_kit::recorded_waits::{LockTotal, RecordedLocks, WaitSource};
 
 pub(super) fn wait_source(snapshot: &Snapshot) -> WaitSource {
-    WaitSource::from_interval_history(matches!(
-        snapshot.workload.as_ref().and_then(|workload| workload.kind()),
-        Some(culprit_model::WorkloadKind::IntervalHistory)
-    ))
+    let owner = culprit_portable_roster::builtin_roster().require(&snapshot.server.engine).unwrap();
+    let kind = snapshot.workload.as_ref().and_then(|workload| workload.kind());
+    crate::native_spec(owner).waits().history.wait_source(kind)
 }
 
-#[cfg(test)]
-pub(super) fn read_locks(snapshot: &Snapshot, query: &QueryStat) -> Option<RecordedLocks> {
+fn read_locks(snapshot: &Snapshot, query: &QueryStat) -> Option<RecordedLocks> {
     RecordedLocks::from_query(query, wait_source(snapshot))
 }
 
-pub(super) fn wait_source_label(source: WaitSource, server_name: &str) -> String {
-    match source {
-        WaitSource::IntervalHistory => culprit_model::t!("provider.mssql.source.query_store"),
-        WaitSource::Engine => server_name.into(),
-    }
-}
-
-#[cfg(test)]
 mod tests;

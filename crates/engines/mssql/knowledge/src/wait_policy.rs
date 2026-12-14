@@ -10,7 +10,10 @@ pub use crate::activity::waits::RULES;
 pub static WAITS: WaitPolicy = WaitPolicy {
     dashboard: DashboardWaitPolicy::WaitCounters { database_only: database_only_counters },
     history: IntervalHistoryPolicy {
-        is_interval_history: |kind| matches!(kind, Some(culprit_model::WorkloadKind::IntervalHistory)),
+        interval_source: |kind| {
+            matches!(kind, Some(culprit_model::WorkloadKind::IntervalHistory))
+                .then_some(crate::read_sources::query_store::QUERY_STORE.reads)
+        },
         chatty_locks_key: Some(culprit_model::catalog_key!("check.chatty_query.locks.query_store")),
         planning_caveat_key: Some(culprit_model::catalog_key!("check.planning_time.caveat.query_store")),
         unstable_verify_key: Some(culprit_model::catalog_key!("check.unstable_query.verify.query_store")),
