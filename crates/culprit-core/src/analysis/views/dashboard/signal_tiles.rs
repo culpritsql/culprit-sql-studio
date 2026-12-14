@@ -4,13 +4,12 @@
 use culprit_checks::views::dashboard::signal_tiles::coherent_latency;
 use culprit_checks::views::dashboard::signal_tiles::{
     self as portable, ConnectionsTileInput, FailuresTileInput, LockedCheckSummary, ReplicationTileInput,
-    StatisticsTileInput, StorageTileInput,
+    StatisticsTileInput,
 };
+use culprit_model::Profile;
 use culprit_model::reports::dashboard::{Tile, TileStatus};
-use culprit_model::{Capability, Profile};
 
 use super::{DashboardFindings, DashboardQueries, Report, Snapshot};
-use culprit_checks::views::dashboard::family_in;
 #[cfg(test)]
 use culprit_checks::views::dashboard::severity_status;
 #[cfg(test)]
@@ -30,25 +29,6 @@ pub(super) fn collector_note(s: &Snapshot, names: &[&str]) -> Option<String> {
             .iter()
             .find(|n| names.iter().any(|name| culprit_model::coverage::same_source(name, &n.collector)))
             .map(|n| n.message.to_string())
-    })
-}
-
-pub(super) fn storage(s: &Snapshot, findings: &DashboardFindings<'_>, profile: &Profile) -> Tile {
-    let family = family_in(&s.server, profile);
-    let recorded = s.pressure.as_ref().map_or(&[][..], |pressure| pressure.files.as_slice());
-    let missing_reason = profile.missing_storage_latency_reason(
-        s.setting("track_io_timing").is_some_and(|setting| setting.is_off()),
-        s.server.has(Capability::PerformanceSchema),
-        family,
-    );
-    portable::storage(StorageTileInput {
-        files: recorded,
-        identities: culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref()),
-        database: &s.server.database,
-        profile,
-        missing_reason,
-        collector_note: collector_note(s, &[crate::source_id::FILE_LATENCY, "storage", "files", "signals"]),
-        findings,
     })
 }
 

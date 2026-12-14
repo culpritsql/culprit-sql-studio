@@ -7,9 +7,11 @@ use culprit_checks::views::dashboard::{
     plans as portable_plans, right_now as portable_now, top_queries as portable_top_queries,
 };
 #[cfg(test)]
+use culprit_model::Capability;
+#[cfg(test)]
 use culprit_model::Severity;
 use culprit_model::reports::dashboard::{Dashboard, Tile, TileKey};
-use culprit_model::{Capability, Profile, t};
+use culprit_model::{Profile, t};
 
 use culprit_check_kit::workload_finding::window_phrase;
 
@@ -18,15 +20,29 @@ mod health;
 pub(crate) mod signal_tiles;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
 mod waits;
 
 #[cfg(test)]
 use culprit_checks::views::dashboard::database_time::{Trend, trend, trend_spans};
-use culprit_checks::views::dashboard::evidence::{DashboardFindings, DashboardQueries};
+use culprit_checks::views::dashboard::evidence::{DashboardFindings, DashboardQueries, DashboardReadings};
 #[cfg(test)]
 use culprit_checks::views::dashboard::waits::in_sentence;
 #[cfg(test)]
 use culprit_model::finding::DashboardSignalSlot;
+
+fn readings<'a>(source: &crate::ResolvedSnapshot<'a>) -> DashboardReadings<'a> {
+    let s = source.wire();
+    DashboardReadings {
+        access: source.access(),
+        wait_policy: crate::native_spec(source.engine()).waits().dashboard,
+        server: &s.server,
+        pressure: s.pressure.as_ref().map(|pressure| &pressure.base),
+        settings: &s.settings,
+        sources: &s.sources,
+        notes: &s.notes,
+    }
+}
 
 fn finding_evidence(report: &Report) -> DashboardFindings<'_> {
     DashboardFindings::from_findings(report.findings.iter().map(|finding| &finding.base))
@@ -77,18 +93,22 @@ fn dashboard_with_plans(
             crate::analysis::plan_advice::query_plan_insights_with_policies(s, query, input, Some(engine), policies)
         },
     );
+    let readings = readings(source.snapshot());
     let (health_tile, replication_tile) = operational_tiles(s, &findings, owner, profile);
     let tiles = vec![
         portable_db_time::db_time(&queries),
         portable_findings::findings(s.workload.as_ref(), report.findings.iter().map(|finding| &finding.base)),
         portable_top_queries::top_queries(&queries),
-        waits::waits(source.snapshot()),
+        readings.waits(source.snapshot().waits().as_ref(), s.workload.as_ref()),
         portable_now::not_read(profile),
         health_tile,
         deadlocks::deadlocks(s, &findings, profile, &|ability| engine.refused(ability)),
         portable_indexes::indexes(&advice, s.workload.is_some()),
         plan_summary.tile,
-        signal_tiles::storage(s, &findings, profile),
+        readings.storage(
+            &findings,
+            culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref()),
+        ),
         signal_tiles::connections(s, &findings, owner, profile, policies),
         replication_tile,
         signal_tiles::failures(s, &findings, &queries, profile),
@@ -163,8 +183,4 @@ pub fn refresh(
         }
     };
     crate::DashboardLive { dashboard, live, error }
-}
-
-pub(super) fn missing_reason(s: &Snapshot, capability: Capability) -> Option<&culprit_model::MissingCapability> {
-    s.server.missing.iter().find(|m| m.capability == capability)
 }

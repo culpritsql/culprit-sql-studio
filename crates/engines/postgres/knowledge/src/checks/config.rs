@@ -28,10 +28,6 @@ fn value<'a>(base: &'a SnapshotBase, names: &[&str]) -> Option<&'a str> {
     names.iter().find_map(|name| base.setting(name).map(|setting| setting.value.as_str()))
 }
 
-fn is_on(value: &str) -> bool {
-    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
-}
-
 fn days_between(from: &str, to: &str) -> Option<f64> {
     let start = format::epoch_seconds(from)?;
     let end = format::epoch_seconds(to)?;
@@ -120,7 +116,7 @@ fn decide<'s>(base: &'s SnapshotBase, configuration: Option<&PostgresConfigurati
     let mut out = Vec::new();
     // Planner cost constants are a model of this installation's cache and storage. A default ratio, including on
     // managed storage, proves no slow plan and justifies no database-wide change. Keep them visible in settings.
-    if value(base, &["track_io_timing"]).is_some_and(|v| !is_on(v)) {
+    if crate::settings::io_timing_disabled(&base.fields().settings) {
         out.push(Case::TrackIoTiming);
     }
     out.extend(health(base, configuration));
@@ -130,7 +126,7 @@ fn decide<'s>(base: &'s SnapshotBase, configuration: Option<&PostgresConfigurati
 fn health<'s>(base: &'s SnapshotBase, configuration: Option<&PostgresConfigurationAdvice>) -> Vec<Case<'s>> {
     let fields = base.fields();
     let mut out = Vec::new();
-    if configuration.and_then(|read| read.setting("autovacuum")).is_some_and(|setting| !is_on(&setting.value)) {
+    if configuration.and_then(|read| read.setting("autovacuum")).is_some_and(culprit_model::catalog::Setting::is_off) {
         out.push(Case::AutovacuumOff);
     }
 
@@ -221,7 +217,7 @@ fn evidence<'s>(
 ) -> Decision<PostgresConfigCase<'s>> {
     let severity = verdict(&case).severity;
     let (key, metrics) = match &case {
-        Case::TrackIoTiming => ("track_io_timing", vec![]),
+        Case::TrackIoTiming => (crate::settings::IO_TIMING, vec![]),
         Case::AutovacuumOff => ("autovacuum", vec![]),
         Case::AutovacuumScale { .. } => ("autovacuum-scale", vec![]),
         Case::StatementsNotTracked => ("pg_stat_statements.track", vec![]),
@@ -265,8 +261,7 @@ fn words<P, C, V, W>(
 ) -> Words {
     match *case {
         Case::TrackIoTiming => {
-            let change =
-                setting_change(server, "track_io_timing", &SettingValue::static_fragment(frag::SETTING_ON), profile);
+            let change = crate::settings::timing_change(server, profile);
             setting_words(
                 t!("check.config.track_io_timing.title"),
                 t!("check.config.track_io_timing.summary"),
