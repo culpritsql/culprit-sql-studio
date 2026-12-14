@@ -8,8 +8,8 @@ use culprit_model::time::MeasurementContext;
 use culprit_model::waits::{RecordedWait, WaitClass};
 use culprit_model::workload::{RuntimePopulationCatalog, Workload};
 use culprit_model::{
-    Capability, CollectorNote, IndexState, LocalizedText, MeasurementScope, Profile, ServerInfo, Severity, SourceId,
-    SourceOutcome, SourceState, WorkloadKind, message, t,
+    Capability, CheckId, CollectorNote, EngineRefusal, IndexState, LocalizedText, MeasurementScope, Profile,
+    ServerInfo, Severity, SourceId, SourceOutcome, SourceState, WorkloadKind, message, t,
 };
 
 use crate::refine::PortableFacts;
@@ -127,6 +127,17 @@ pub struct Detection<Output> {
     pub findings: Vec<Output>,
     pub locked: Vec<LockedCheck>,
     pub assessments: Vec<CheckAssessment>,
+}
+
+/// A finding credits its declared check. Its subject ID can belong to a shared finding family.
+pub fn verify_finding_owners<'a, Facts: 'a>(
+    check: &CheckId,
+    findings: impl IntoIterator<Item = &'a Finding<Facts>>,
+) -> culprit_model::Result<()> {
+    if findings.into_iter().any(|finding| &finding.check != check) {
+        return Err(EngineRefusal::InvalidSource.into());
+    }
+    Ok(())
 }
 
 pub fn missing_capabilities(info: &CheckInfo, server: &ServerInfo) -> Vec<Capability> {

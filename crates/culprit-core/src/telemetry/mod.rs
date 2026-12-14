@@ -500,7 +500,11 @@ pub type CollectionRead = CollectionReadFields<TelemetryRecord, String>;
 
 fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDescription) -> Result<bool> {
     use crate::ObservationBody;
-    if let Some(SnapshotDataset::Native(dataset)) = source.observation.snapshot_dataset()
+    let dataset = source.observation.snapshot_dataset();
+    if dataset == Some(SnapshotDataset::NativeFailures) {
+        return Ok(crate::facts::NativeFailureRead::bind(source).is_some_and(|read| read.accepts(row)));
+    }
+    if let Some(SnapshotDataset::Native(dataset)) = dataset
         && let Some(valid) = dataset.unscoped_row_verdict(row, source)
     {
         require_rule(valid, || {

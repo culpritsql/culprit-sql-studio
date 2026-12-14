@@ -25,20 +25,23 @@ impl<'a, Row> Membership<'a, Row> {
     }
 }
 
-pub fn admit<'a, Row>(
+pub fn admit<'a, Row: 'a>(
     sources: &'a [StateSourceCoverage],
-    observations: &'a [Row],
+    observations: impl IntoIterator<Item = &'a Row>,
     read_complete: bool,
     accepts_source: impl Fn(&StateSourceCoverage) -> bool,
     row_key: impl Fn(&'a Row) -> Option<(&'a str, String)>,
 ) -> Option<Membership<'a, Row>> {
     let mut population = SourcePopulation::new(sources).ok()?;
-    if observations.len() > MAX_REPLICATION_OBSERVATIONS || !sources.iter().all(accepts_source) {
+    let observations = observations.into_iter();
+    if observations.size_hint().0 > MAX_REPLICATION_OBSERVATIONS || !sources.iter().all(accepts_source) {
         return None;
     }
     let mut rows = BTreeMap::new();
     for row in observations {
         let (name, key) = row_key(row)?;
+        // The declared sources share the same upper budget. A stream without
+        // a size hint must account for each row before we retain its key.
         population.claim(name).ok()?;
         if rows.insert((name, key), row).is_some() {
             return None;
@@ -80,6 +83,19 @@ mod tests {
                 (("replicas", "b".into()), &rows[0]),
             ]
         );
+    }
+
+    #[test]
+    fn a_borrowed_replication_stream_preserves_rows_and_enforces_the_limit_without_a_size_hint() {
+        let sources = [StateSourceCoverage::collected("replicas".into(), 2)];
+        let rows = [0usize, 1, 2];
+        fn key(n: &usize) -> Option<(&str, String)> {
+            Some(("replicas", n.to_string()))
+        }
+        let read = admit(&sources, rows.iter().filter(|&&n| n == 1), false, |_| true, key).unwrap();
+        let (_, point) = read.into_rows().next().unwrap();
+        assert!(std::ptr::eq(point, &rows[1]));
+        assert!(admit(&sources, rows.iter().filter(|_| true), false, |_| true, key).is_none());
     }
 
     #[test]

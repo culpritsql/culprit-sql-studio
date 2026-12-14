@@ -348,5 +348,9 @@ fn reports_purged_gtids(row: &impl StatusColumns) -> bool {
 
 pub const CHANNEL_ROW: &str = "replication-channels";
 
+pub fn view_owner(name: &str) -> Option<culprit_model::EngineId> {
+    (name == CHANNEL_ROW).then_some(crate::ID)
+}
+
 mod trend;
 pub use trend::CHANNEL_TREND;

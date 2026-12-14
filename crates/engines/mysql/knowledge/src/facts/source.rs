@@ -96,8 +96,4 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             _ => None,
         }
     }
-
-    pub fn permits_unscoped_sample(&self) -> bool {
-        matches!(self, Self::MysqlErrorLog(_))
-    }
 }

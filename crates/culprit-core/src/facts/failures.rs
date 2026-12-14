@@ -46,6 +46,15 @@ impl<'a> NativeFailureRead<'a> {
         Some(Self { family, acquisition })
     }
 
+    pub(crate) fn accepts(&self, row: &Observation) -> bool {
+        let Some(fact) = row.native_failure_fact(self.acquisition.coverage()) else { return false };
+        match self.family {
+            FailureHistory::ExtendedEvents => fact.mssql_failure_point().is_some(),
+            FailureHistory::PostgresLog => fact.postgres_failure_point().is_some(),
+            FailureHistory::MysqlErrorLog => fact.mysql_failure_point().is_some(),
+        }
+    }
+
     pub(crate) fn incident(
         &self,
         record: &crate::telemetry::TelemetryRecord,

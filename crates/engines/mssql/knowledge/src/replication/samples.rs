@@ -1,5 +1,6 @@
 //! Source-owned replication samples and the population each sample can establish.
 use super::hyperscale::{MSSQL_HYPERSCALE_REPLICAS_SOURCE, MssqlHyperscaleReplica, MssqlReplicationScope};
+use super::reads::Selection;
 use culprit_model::{
     Counter,
     identity::native_guid,
@@ -503,13 +504,26 @@ impl Sample<'_> {
         }
     }
 
-    /// Topology rows have a dedicated source and must match its independently captured reader.
-    pub fn topology_source(self) -> Option<&'static str> {
+    fn selection(self) -> Selection {
         match self {
-            Self::Hyperscale(_) => Some(MSSQL_HYPERSCALE_REPLICAS_SOURCE),
-            Self::AzureLocal(_) => Some(MSSQL_AZURE_REPLICA_STATE_SOURCE),
-            _ => None,
+            Self::Availability(_) => Selection::AvailabilityGroup,
+            Self::Geo(_) => Selection::GeoLinks,
+            Self::Hyperscale(_) => Selection::Hyperscale,
+            Self::AzureLocal(_) => Selection::AzureLocalState,
         }
+    }
+
+    /// An embedded scan may choose its own name for availability and geo links.
+    /// A declared name can only carry the matching native record.
+    pub fn accepts_source(self, source: &str) -> bool {
+        match Selection::declared(source) {
+            Some(declared) => declared == self.selection(),
+            None => !self.requires_topology(),
+        }
+    }
+
+    pub fn requires_topology(self) -> bool {
+        is_topology_source(self.selection().source())
     }
 
     pub fn matches_topology_read(self, scope: &MssqlReplicationScope, context: &NativeReadContext) -> bool {
@@ -542,6 +556,10 @@ impl<'a> Sample<'a> {
             false => AvailabilityMovement::Running,
         })
     }
+}
+
+pub fn view_owner(source: &str) -> Option<culprit_model::EngineId> {
+    Selection::declared(source).map(|_| crate::ID)
 }
 
 pub fn topology_coverage_valid(source: &culprit_model::StateSourceCoverage, has_topology_scope: bool) -> bool {

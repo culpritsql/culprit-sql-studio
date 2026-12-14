@@ -80,7 +80,6 @@ impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<Request
             Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) => {
                 matches!(dataset, DatasetFields::Cleanup | DatasetFields::Operational)
             }
-            Self::MssqlExtendedEvent(_) => dataset == DatasetFields::NativeFailures,
             _ => {
                 self.cache_measurement().map(|read| read.dataset()).or_else(|| self.retained_catalog_dataset())
                     == Some(dataset)

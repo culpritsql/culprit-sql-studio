@@ -28,7 +28,9 @@ fn sql_server_pair_preserves_snapshot_and_disclosure_and_refuses_a_foreign_sourc
 
     let mut mixed = original;
     mixed.observations.push(clickhouse_demo().observations.remove(0));
-    let error = SnapshotAcquisition::from_mssql(mixed.checked_pair().unwrap()).err().unwrap();
+    let error = mixed.checked_pair().unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+    let error = SnapshotAcquisition::from_snapshot(mixed).err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
 }
 
