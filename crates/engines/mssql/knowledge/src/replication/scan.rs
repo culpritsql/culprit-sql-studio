@@ -121,10 +121,8 @@ impl ReplicationRead {
                 |row| {
                     let sample = row.fact.as_sample();
                     // Topology has its own selected reader and cannot be attached to a scan without its native scope.
-                    (sample.is_valid()
-                        && sample.topology_source().is_none()
-                        && !super::samples::is_topology_source(&row.source))
-                    .then(|| (row.source.as_str(), sample.key()))
+                    (sample.is_valid() && !sample.requires_topology() && sample.accepts_source(&row.source))
+                        .then(|| (row.source.as_str(), sample.key()))
                 },
             )
             .is_some()

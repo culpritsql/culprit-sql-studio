@@ -1,7 +1,5 @@
 //! Original replication captures use the same pure explanation as scans, without reopening a provider.
-use super::{
-    CollectionDescription, EvidenceCapture, ReplicationObservation, ReplicationSnapshot, Result, SnapshotDataset,
-};
+use super::{CollectionDescription, EvidenceCapture, ReplicationObservation, Result, SnapshotDataset};
 use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::retained_synthesis::remap_integrity;
 use culprit_evidence::original_projection::state::CapturedRows;
@@ -30,35 +28,24 @@ fn replication_impl(
     roster: Option<&culprit_model::Roster>,
 ) -> Result<CollectedResourceAnalysis<ReplicationReport>> {
     let inputs = CapturedRows::<ReplicationObservation>::sources(capture, SnapshotDataset::Replication)?;
-    let mut rows = Vec::new();
-    for input in inputs {
-        rows.extend(input.into_rows().into_iter().cloned());
+    if let Some(roster) = roster {
+        roster.admit_value(capture.source())?;
+        for input in &inputs {
+            roster.admit_value(input.rows())?;
+        }
     }
-    let report = explain_read_impl(capture.source(), rows, capture.is_read_complete(), roster)?;
+    let rows = inputs.into_iter().flat_map(CapturedRows::into_rows);
+    let report = explain_read(capture.source(), rows, capture.is_read_complete())?;
     Ok(capture.with_report(report))
 }
 
 /// The same original-source interpretation serves local authenticated files and warehouse captures.
-pub fn explain_read(
-    source: &CollectionDescription,
-    rows: Vec<ReplicationObservation>,
+pub fn explain_read<'a>(
+    source: &'a CollectionDescription,
+    rows: impl IntoIterator<Item = &'a ReplicationObservation>,
     read_complete: bool,
 ) -> Result<ReplicationReport> {
-    explain_read_impl(source, rows, read_complete, None)
-}
-
-fn explain_read_impl(
-    source: &CollectionDescription,
-    rows: Vec<ReplicationObservation>,
-    read_complete: bool,
-    roster: Option<&culprit_model::Roster>,
-) -> Result<ReplicationReport> {
-    let snapshot = ReplicationSnapshot::from_source(source, rows)
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    if let Some(roster) = roster {
-        roster.admit_value(&(source, &snapshot))?;
-    }
-    culprit_core::analysis::replication::explain(&snapshot, read_complete)
+    crate::analysis::replication::explain_original(source, rows, read_complete)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
 }
 

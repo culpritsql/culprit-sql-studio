@@ -6,7 +6,8 @@ use super::{CollectionDescription, Deserialize, Result, Serialize, TS};
 use crate::telemetry::valid_key;
 use culprit_model::native_counters::NativeCounterSet;
 
-use culprit_mssql::replication::samples::{Sample, is_topology_source};
+use culprit_model::EngineId;
+use culprit_mssql::replication::samples::Sample;
 
 use culprit_model::replication::NativeReplicationSample;
 
@@ -44,26 +45,47 @@ pub fn mysql_channel_observation(measurements: NativeCounterSet) -> Result<Repli
     Ok(ReplicationObservation { source, fact })
 }
 
+/// The same covered view qualifies an empty read, a retained row and its exported owner.
+pub(super) fn view_owner(source: &str) -> Option<EngineId> {
+    culprit_postgres_knowledge::replication::view_owner(source)
+        .or_else(|| culprit_mysql_knowledge::replication::view_owner(source))
+        .or_else(|| culprit_mssql::replication::samples::view_owner(source))
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub struct ReplicationObservation {
     pub source: String,
     pub fact: ReplicationFact,
 }
 impl ReplicationObservation {
+    fn admission_owner(&self) -> Option<EngineId> {
+        view_owner(&self.source)
+    }
+
     pub fn is_valid(&self) -> bool {
         valid_key(&self.source)
             && self.fact.is_valid()
-            && self
-                .fact
-                .owner_sample()
-                .and_then(Sample::topology_source)
-                .map_or_else(|| !is_topology_source(&self.source), |source| source == self.source)
+            && match self.fact.owner_sample() {
+                Some(sample) => {
+                    sample.accepts_source(&self.source)
+                        && self
+                            .admission_owner()
+                            .is_none_or(|engine| culprit_protocol::require_capture_owner(&self.fact, &engine).is_ok())
+                }
+                None => culprit_mssql::replication::samples::view_owner(&self.source).is_none(),
+            }
     }
+
+    pub(super) fn topology_sample(&self) -> Option<Sample<'_>> {
+        self.fact.owner_sample().filter(|sample| sample.requires_topology())
+    }
+
     pub fn fits_source(&self, source: &CollectionDescription) -> bool {
-        if !self.is_valid() {
+        if !self.is_valid() || culprit_protocol::require_capture_owner(self, &source.target.engine()).is_err() {
             return false;
         }
-        let Some(sample) = self.fact.owner_sample().filter(|sample| sample.topology_source().is_some()) else {
+        let Some(sample) = self.topology_sample() else {
             return true;
         };
         let Ok(Some(scope)) = source.replication_topology_scope() else { return false };
