@@ -157,6 +157,40 @@ fn captured(
     (source, input, rows)
 }
 
+fn grant_record(value: &ExecutionGrantObservation) -> TelemetryRecord {
+    TelemetryRecord::Operational(crate::Observation::engine_sample(
+        value.source.clone(),
+        value.key().unwrap(),
+        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(value.clone()))),
+    ))
+}
+
+#[test]
+fn focused_admission_must_check_the_record_around_the_grant_before_interpreting_it() {
+    use crate::telemetry::{DiagnosticOriginalRow, FocusedAnalysisInput};
+
+    let baseline = observe(&memory_frame(1, vec![memory_actor()], true), None);
+    let (source, capture, rows) = captured(focus(&baseline), RequestMemoryMembership::Observed);
+    let (reference, value) = &rows[0];
+    let analyze = |record: &TelemetryRecord| {
+        let input = FocusedAnalysisInput {
+            original_activity: None,
+            source: &source,
+            capture: &capture,
+            rows: &[DiagnosticOriginalRow { reference, record }],
+            analyzed_at: "2020-01-01T01:00:00Z",
+            intent: None,
+        };
+        source.focused_analysis().unwrap().interpret(&input, Some(&baseline.checkpoint))
+    };
+    let mut record = grant_record(value);
+    assert!(analyze(&record).is_ok());
+    let TelemetryRecord::Operational(envelope) = &mut record else { unreachable!() };
+    envelope.key = "different-grant".into();
+    assert!(reference.validate_canonical_record(&source, &record).is_err());
+    assert!(analyze(&record).is_err());
+}
+
 fn references(
     source: &CollectionDescription,
     input: &DiagnosticCaptureRef,
@@ -170,11 +204,7 @@ fn references(
             let row = ExportedRecord::new_in(
                 source,
                 &input.capture,
-                TelemetryRecord::Operational(crate::Observation::engine_sample(
-                    value.source.clone(),
-                    value.key().unwrap(),
-                    crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(value.clone()))),
-                )),
+                grant_record(&value),
                 crate::test_support::engine(&roster, &source.target.engine()),
             )
             .unwrap();
@@ -252,13 +282,7 @@ fn an_exact_waiting_or_granted_point_explains_the_original_request_without_claim
             let exported = ExportedRecord::new_in(
                 &source,
                 &input.capture,
-                TelemetryRecord::Operational(crate::Observation::engine_sample(
-                    rows[0].1.source.clone(),
-                    rows[0].1.key().unwrap(),
-                    crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(
-                        rows[0].1.clone(),
-                    ))),
-                )),
+                grant_record(&rows[0].1),
                 crate::test_support::engine(&roster, &source.target.engine()),
             )
             .unwrap();

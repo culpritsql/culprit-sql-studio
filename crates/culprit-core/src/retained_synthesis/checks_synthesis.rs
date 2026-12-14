@@ -3,7 +3,7 @@
 
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::retained_synthesis::retained_access::RetainedAccess;
-use crate::{BlockingReport, Finding, ResolvedSnapshot, telemetry::*};
+use crate::{Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{ComponentVersion, ResolvedEngine, error::Error, finding::SubjectKind, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
@@ -19,7 +19,6 @@ use culprit_evidence::original_projection::{
 };
 use std::sync::Arc;
 mod catalog_findings;
-mod causal_actors;
 mod changes;
 mod finding_context;
 use finding_context::FindingContext;

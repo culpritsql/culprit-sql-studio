@@ -10,7 +10,7 @@ pub use configuration::{
     CheckpointPressure, DisabledSetting, checkpoint_pressure, disabled_settings, inherits_expensive_autovacuum_scale,
     shared_buffers, wal_buffers,
 };
-pub use partitions::{DefaultPartition, ExpiringPartition, default_partition, partition_tail};
+pub use partitions::{DefaultPartition, default_partition};
 pub use relations::{
     BacklogCause, Bloat, ColdUpdates, DeadRows, DisabledAutovacuum, FreezeRisk, VacuumClock, VacuumScale, bloat,
     cold_updates, dead_rows, disabled_autovacuum, multixact_age, stale_table, vacuum_scale, xid_age,

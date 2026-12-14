@@ -19,6 +19,7 @@ use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 pub(super) mod agent_steps;
+pub(super) mod participants;
 
 pub fn request_memory(
     original: &dyn OriginalProjection<NativeProjection>,
@@ -49,9 +50,8 @@ pub(super) fn bind_grants(
     original: &dyn OriginalProjection<NativeProjection>,
     incident: memory::incident::ReservationIncident<'_, ActivityObservation>,
 ) -> Result<Explanation> {
-    let mut explanation = incident.try_map_queries(|(index, participant)| {
-        super::super::causal_actors::mssql::bind_request(original, index, participant)
-    })?;
+    let mut explanation =
+        incident.try_map_queries(|(index, participant)| participants::bind_request(original, index, participant))?;
     deduplicate(&mut explanation.candidates)?;
     deduplicate(&mut explanation.culprits)?;
     Ok(explanation)
@@ -99,7 +99,7 @@ pub fn writers(
         return Err(locate_error!(invalid()));
     };
     let explanation = incident::writers(focus, &context, observation, &outcome, owner)?;
-    super::super::causal_actors::mssql::bind(explanation, original, position)
+    participants::bind(explanation, original, position)
 }
 
 pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
@@ -121,7 +121,7 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
         return Err(locate_error!(invalid()));
     };
     let explanation = incident::holders(focus, &context, observation, &outcome)?;
-    super::super::causal_actors::mssql::bind(explanation, original, position)
+    participants::bind(explanation, original, position)
 }
 
 /// The source owner selects a family. Bind only the locator carried by that family's native row.
@@ -163,7 +163,7 @@ impl IncidentSample<'_> {
             Self::TaskSpace(task) => {
                 let report = task_space_report(original, access)?;
                 let incident = task.retained_incident(report)?;
-                super::super::causal_actors::mssql::bind(incident, original, position)
+                participants::bind(incident, original, position)
             }
             Self::MemoryFailure(failure) => {
                 let report = crate::retained_synthesis::collected_resources::memory_failures_from_original(original)?;

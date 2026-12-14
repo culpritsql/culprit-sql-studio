@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub(crate) mod canonical;
+pub use canonical::DiagnosticOriginalRow;
 pub(super) mod original_receipts;
 
 pub const EXPORT_FORMAT_VERSION: u32 = 96;

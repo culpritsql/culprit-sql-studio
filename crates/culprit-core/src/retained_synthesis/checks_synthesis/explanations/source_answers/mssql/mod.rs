@@ -6,7 +6,7 @@ mod workers;
 
 use super::super::mssql::task_space_report;
 use super::{AnswerCapture, Explanation, MssqlAnswer, Result, Roster, invalid};
-use crate::retained_synthesis::checks_synthesis::causal_actors::mssql::bind_request;
+use crate::retained_synthesis::checks_synthesis::explanations::mssql::participants::bind_request;
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use culprit_model::locate_error;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;

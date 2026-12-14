@@ -389,7 +389,7 @@ fn scoped_snapshot_redaction_refuses_excluded_plans() {
         let resolved = crate::ResolvedSnapshot::resolve(&snapshot, &roster).err().unwrap().into();
         let opened = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).err().unwrap();
         let redacted =
-            redact_snapshot_with(&snapshot, engine.spec(), |plan| redact_plan_in_roster(plan, &roster)).unwrap_err();
+            redact_snapshot_with(&snapshot, engine, |plan| redact_plan_in_roster(plan, &roster)).unwrap_err();
         for error in [resolved, opened, redacted] {
             assert_eq!(serde_json::to_value(&error).unwrap(), expected);
             let bytes = serde_json::to_string(&error).unwrap();
@@ -2519,6 +2519,26 @@ fn tampered_partition_expiry_facts_cannot_smuggle_literals_database_qualifiers_o
     assert_eq!(recomputed.last_part, "events_2026_02");
     assert_eq!(recomputed.ends_on, "2026-02-28");
     assert_eq!(recomputed.parts, 1);
+}
+
+#[test]
+fn sharing_masks_partition_qualifiers_without_reclassifying_child_tables_or_indexes_as_roots() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    for (parent, expected) in [
+        ("hidden_partition_db.public.events", "….public.events"),
+        ("public.events", "public.events"),
+        ("hidden_partition_db.public.'private_partition_literal'", "…"),
+    ] {
+        snapshot.tables[0].partition_of = Some(parent.into());
+        snapshot.indexes[0].partition_of = Some(parent.into());
+        let shared = redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+        assert_eq!(shared.tables[0].partition_of.as_deref(), Some(expected));
+        assert_eq!(shared.indexes[0].partition_of.as_deref(), Some(expected));
+        let wire = serde_json::to_string(&shared).unwrap();
+        assert!(!wire.contains("hidden_partition_db"));
+        assert!(!wire.contains("private_partition_literal"));
+    }
 }
 
 #[test]

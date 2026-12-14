@@ -1,14 +1,13 @@
 //! Bind already qualified native statements and roles to their canonical host receipt.
-use super::{
-    ActivityObservation, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity, OriginalProjection, Result,
-};
+use super::{ActivityObservation, OriginalProjection, Result};
 use crate::evidence::NativeProjection;
+use crate::{DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_mssql::request_work::participant::RequestParticipant;
 use culprit_protocol::{
     derived_diagnosis::explanation::IncidentExplanation, synthesis_output_budget::incident_queries::deduplicate,
 };
 
-pub(in crate::retained_synthesis::checks_synthesis) fn bind(
+pub(in crate::retained_synthesis::checks_synthesis::explanations) fn bind(
     incident: IncidentExplanation<RequestParticipant<'_, ActivityObservation>>,
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
@@ -19,7 +18,7 @@ pub(in crate::retained_synthesis::checks_synthesis) fn bind(
     Ok(resolved)
 }
 
-pub(in crate::retained_synthesis::checks_synthesis) fn bind_request(
+pub(in crate::retained_synthesis::checks_synthesis::explanations) fn bind_request(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     participant: RequestParticipant<'_, ActivityObservation>,

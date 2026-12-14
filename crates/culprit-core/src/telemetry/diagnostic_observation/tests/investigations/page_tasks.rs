@@ -228,7 +228,7 @@ fn paired_lineage_restores_the_admitted_question_with_no_native_header_or_no_nat
     manifest.description = Some(source);
     assert_eq!(manifest.investigation_intent().unwrap(), Some(&intent));
     let mut encoded = serde_json::to_value(&lineage).unwrap();
-    encoded.as_object_mut().unwrap().remove("focus");
+    assert!(encoded["intent"].as_object_mut().unwrap().remove("focus").is_some());
     assert!(serde_json::from_value::<DiagnosticInvestigationLineage>(encoded).is_err());
 }
 

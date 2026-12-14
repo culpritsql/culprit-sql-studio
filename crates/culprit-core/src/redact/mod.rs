@@ -86,9 +86,7 @@ fn admit_shared_evidence<T>(
 /// Redact a checked snapshot and its plans under the same roster.
 /// Check each plan again as it enters the redaction code.
 pub fn redact_snapshot_in(snapshot: &crate::ResolvedSnapshot<'_>) -> culprit_model::error::Result<Snapshot> {
-    redact_snapshot_with(snapshot.wire(), snapshot.engine().spec(), |plan| {
-        redact_plan_in_roster(plan, snapshot.roster())
-    })
+    redact_snapshot_with(snapshot.wire(), snapshot.engine(), |plan| redact_plan_in_roster(plan, snapshot.roster()))
 }
 
 fn redact_plan_in_roster(
@@ -102,11 +100,12 @@ fn redact_plan_in_roster(
 
 fn redact_snapshot_with<E>(
     snapshot: &Snapshot,
-    profile: &culprit_model::Profile,
+    owner: culprit_model::Engine,
     redact_nested_plan: impl Fn(
         &culprit_portable_roster::BuiltinPlan,
     ) -> std::result::Result<culprit_portable_roster::BuiltinPlan, E>,
 ) -> std::result::Result<Snapshot, E> {
+    let profile = owner.spec();
     let mut s = snapshot.clone();
     let stamps = s.redaction_stamps.take().unwrap_or_default();
     let lookup = stamps.lookup();
@@ -339,12 +338,19 @@ fn redact_snapshot_with<E>(
         }
     }
     s.render_observation_messages();
+    let catalog_name = |name: &str| culprit_model::sql::redact_identifier_chain_for_grammar(name, grammar);
+    let redact_parent = |partition_of: &mut Option<String>| {
+        if let Some(parent) = partition_of {
+            // Absence means a root, which would change the advice issued about this table or index.
+            *parent = catalog_name(parent).unwrap_or_else(|| "…".into());
+        }
+    };
     let sanitize_expiry = |facts: &culprit_model::catalog::PartitionExpiryFacts| {
         if !facts.is_valid() {
             return None;
         }
-        let parent = culprit_model::sql::redact_identifier_chain_for_grammar(&facts.parent, grammar)?;
-        let last_part = culprit_model::sql::redact_identifier_chain_for_grammar(&facts.last_part, grammar)?;
+        let parent = catalog_name(&facts.parent)?;
+        let last_part = catalog_name(&facts.last_part)?;
         let sanitized = culprit_model::catalog::PartitionExpiryFacts {
             parent,
             parts: facts.parts,
@@ -354,8 +360,9 @@ fn redact_snapshot_with<E>(
         };
         sanitized.is_valid().then_some(sanitized)
     };
-    let precomputed_expiry = crate::analysis::partition_tail::compute_partition_expiry_facts(&s, profile);
+    let precomputed_expiry = crate::analysis::partition_tail::for_sharing(owner, &s);
     for table in &mut s.tables {
+        redact_parent(&mut table.partition_of);
         table.definition = table.definition.as_deref().map(redact_stmt);
         if let Some(storage) = &mut table.storage {
             // Never trust a stored PartitionExpiryFacts; only facts recomputed from unredacted tables survive.
@@ -371,6 +378,7 @@ fn redact_snapshot_with<E>(
         }
     }
     for index in &mut s.indexes {
+        redact_parent(&mut index.partition_of);
         if let Some(owner) = index.contention.as_mut().and_then(|counters| counters.source_owner.as_mut()) {
             redact_resource_identity(owner, &lookup);
         }

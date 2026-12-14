@@ -12,18 +12,7 @@ use crate::telemetry::{
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity};
 
-pub struct DiagnosticOriginalRow<'a> {
-    pub reference: &'a DiagnosticEvidenceRef,
-    pub record: &'a TelemetryRecord,
-}
-impl DiagnosticOriginalRow<'_> {
-    pub(super) fn verify(&self, source: &CollectionDescription, input: &DiagnosticCaptureRef) -> Result<()> {
-        if !self.reference.belongs_to(input) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        self.reference.validate_canonical_record(source, self.record)
-    }
-}
+pub type DiagnosticOriginalRow<'a> = culprit_protocol::DiagnosticOriginalRow<'a, TelemetryRecord>;
 
 /// A complete immutable input roster qualifies request generations once before any point is selected.
 /// The caller still authenticates the original manifest; this owner never opens a source or grants an action.

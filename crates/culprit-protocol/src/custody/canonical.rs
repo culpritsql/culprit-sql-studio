@@ -5,6 +5,23 @@ use culprit_model::{CaptureIdentity, Result};
 use serde::Serialize;
 use std::io::{self, Write};
 
+/// A caller-supplied receipt and its original, kept together before choosing a native view.
+/// The caller authenticates the manifest. This proof checks the declared input and exact record bytes.
+pub struct DiagnosticOriginalRow<'a, Row> {
+    pub reference: &'a DiagnosticEvidenceRef,
+    pub record: &'a Row,
+}
+
+impl<'a, Row: RetainedRecord> DiagnosticOriginalRow<'a, Row> {
+    pub fn verify(&self, source: &Row::Source, input: &super::DiagnosticCaptureRef) -> Result<&'a Row> {
+        if !self.reference.belongs_to(input) {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        self.reference.validate_canonical_record(source, self.record)?;
+        Ok(self.record)
+    }
+}
+
 /// Only a record checked against its exact original bytes can issue a diagnostic receipt.
 pub(crate) struct CanonicalRecord<Row> {
     row: ExportedRecord<Row>,
