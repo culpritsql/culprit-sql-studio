@@ -873,9 +873,24 @@ fn sharing_rejects_relabelled_postgres_deadlock_snapshots_before_excluded_childr
     }
 }
 
+fn share_with_private_endpoint(snapshot: &SnapshotDraft) -> SnapshotDraft {
+    let roster = culprit_portable_roster::builtin_roster();
+    assert!(serde_json::to_string(snapshot).unwrap().contains("private-endpoint-canary"));
+    let shared = redact_snapshot_in(&crate::test_support::snapshot(&roster, snapshot)).unwrap();
+    assert!(!serde_json::to_string(&shared).unwrap().contains("private-endpoint-canary"));
+    assert_eq!(shared.server.database, culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(shared.identity.as_ref().unwrap().database, shared.server.database);
+    let admitted =
+        crate::ResolvedSnapshot::resolve(&shared, &roster).expect("a shared snapshot must still admit its identities");
+    assert_eq!(
+        serde_json::to_value(&shared).unwrap(),
+        serde_json::to_value(redact_snapshot_in(&admitted).unwrap()).unwrap()
+    );
+    shared
+}
+
 #[test]
 fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references() {
-    let roster = culprit_portable_roster::builtin_roster();
     use culprit_model::identity::{BaselinePurpose, BaselineReference, ScanReference};
     use culprit_model::resources::{CountBaseline, SizeBaseline};
     let mut snapshot: SnapshotDraft =
@@ -886,19 +901,72 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
     query.resolved_write_target = Some("private_db_canary.public.orders".into());
     snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::POSTGRES,
-        &snapshot.server.database.clone(),
+        &snapshot.server.database,
         "private-endpoint-canary",
         5432,
         None,
     ));
-    let reference = Some(ScanReference::from(&snapshot));
+    let reference = ScanReference::from(&snapshot);
     let measurement = snapshot.workload_measurement();
     snapshot.workload.as_mut().unwrap().history_inputs.push(BaselineReference {
         purpose: BaselinePurpose::WorkloadTrend,
-        scan: reference.clone().unwrap(),
+        scan: reference.clone(),
         measurement: measurement.clone(),
         redaction_stamps: None,
     });
+    snapshot.evictions_before = Some(CountBaseline {
+        count: culprit_model::Counter::new(9_007_199_254_740_993),
+        restarted: false,
+        reference: reference.clone(),
+        measurement: measurement.unwrap(),
+    });
+    snapshot.sizes_before = Some(SizeBaseline { reference: Some(reference), ..Default::default() });
+    snapshot.indexes[0].filter = Some("tenant = 'literal-value-canary'".into());
+    snapshot.indexes[0].definition =
+        Some("CREATE INDEX ix ON public.orders (id) WHERE tenant = 'literal-value-canary'".into());
+    snapshot.columns[0].default = Some("'literal-value-canary'".into());
+    snapshot.tables[0].storage = Some(crate::TableStorage {
+        base: culprit_model::catalog::TableStorage {
+            options: vec![
+                "partition_bound=FOR VALUES IN ('literal-value-canary')".into(),
+                concat!(
+                    "partition_bound=FOR VALUES FROM ('literal-value-canary', '2026-10-01') ",
+                    "TO ('literal-value-canary', '2026-11-01')"
+                )
+                .into(),
+            ],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let shared = share_with_private_endpoint(&snapshot);
+    let output = serde_json::to_string(&shared).unwrap();
+    assert!(!output.contains("literal-value-canary"));
+    assert!(!output.contains("'2026-10-01'") && !output.contains("'2026-11-01'"), "{output}");
+    assert!(output.contains("partition_bound=FOR VALUES FROM ('?', '?') TO ('?', '?')"), "{output}");
+    assert!(!output.contains("private-database-canary"));
+    assert!(!output.contains("private_db_canary"));
+    let query = &shared.workload.as_ref().unwrap().queries[0];
+    assert_eq!(query.object_name.as_deref(), Some("….public.report"));
+    assert_eq!(query.resolved_write_target.as_deref(), Some("….public.orders"));
+    let baseline = shared.evictions_before.as_ref().unwrap();
+    assert_eq!(baseline.count, snapshot.evictions_before.as_ref().unwrap().count);
+    assert_eq!(baseline.reference.database, shared.identity);
+    assert_eq!(shared.sizes_before.as_ref().unwrap().reference.as_ref().unwrap().database, shared.identity);
+}
+
+#[test]
+fn shared_sql_server_tuning_and_contention_keep_only_public_references() {
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MSSQL,
+        &snapshot.server.database,
+        "private-endpoint-canary",
+        1433,
+        None,
+    ));
+    let reference = Some(culprit_model::identity::ScanReference::from(&snapshot));
     snapshot.escalations_before =
         Some(culprit_mssql::catalog::index_operations::contention::history::EscalationBaseline {
             reference: reference.clone(),
@@ -906,16 +974,34 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
         });
     snapshot.contention_before =
         Some(culprit_mssql::catalog::index_operations::contention::history::ContentionBaseline {
-            reference: reference.clone(),
+            reference,
             ..Default::default()
         });
-    snapshot.evictions_before = Some(CountBaseline {
-        count: culprit_model::Counter::new(9_007_199_254_740_993),
-        restarted: false,
-        reference: reference.clone().unwrap(),
-        measurement: measurement.unwrap(),
+    snapshot.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
+        recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
+            script: Some("SELECT 'literal-value-canary'".into()),
+            reason: Some("Value 'literal-value-canary' was observed".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
     });
-    snapshot.sizes_before = Some(SizeBaseline { reference: reference.clone(), ..Default::default() });
+    let shared = share_with_private_endpoint(&snapshot);
+    assert!(!serde_json::to_string(&shared).unwrap().contains("literal-value-canary"));
+    assert_eq!(shared.tuning.as_ref().unwrap().recommendations.len(), 1);
+    assert_eq!(shared.escalations_before.as_ref().unwrap().reference.as_ref().unwrap().database, shared.identity);
+    assert_eq!(shared.contention_before.as_ref().unwrap().reference.as_ref().unwrap().database, shared.identity);
+}
+
+#[test]
+fn shared_sqlite_file_health_keeps_wal_history_without_the_database_path() {
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::file(
+        culprit_portable_roster::engine_ids::SQLITE,
+        &snapshot.server.database,
+        "/private-endpoint-canary/demo.db".into(),
+    ));
+    let reference = Some(culprit_model::identity::ScanReference::from(&snapshot));
     let taken_at = snapshot.taken_at.clone();
     crate::facts::sqlite::set_file_health(
         &mut snapshot,
@@ -925,50 +1011,12 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
         }),
     )
     .unwrap();
-    snapshot.indexes[0].filter = Some("tenant = 'literal-value-canary'".into());
-    snapshot.indexes[0].definition =
-        Some("CREATE INDEX ix ON public.orders (id) WHERE tenant = 'literal-value-canary'".into());
-    snapshot.columns[0].default = Some("'literal-value-canary'".into());
-    snapshot.tables[0].storage = Some(crate::TableStorage {
-base: culprit_model::catalog::TableStorage {
-options: vec![
-            "partition_bound=FOR VALUES IN ('literal-value-canary')".into(),
-            "partition_bound=FOR VALUES FROM ('literal-value-canary', '2026-10-01') TO ('literal-value-canary', '2026-11-01')".into(),
-        ],
-..Default::default()
-},
-..Default::default()
-});
-    snapshot.tuning = Some(culprit_mssql::workload_advice::TuningAdvice {
-        recommendations: vec![culprit_mssql::workload_advice::TuningRecommendation {
-            script: Some("SELECT 'literal-value-canary'".into()),
-            reason: Some("Value 'literal-value-canary' was observed".into()),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let output = serde_json::to_string(&shared).unwrap();
-    assert!(!output.contains("private-endpoint-canary"));
-    assert!(!output.contains("literal-value-canary"));
-    assert!(!output.contains("'2026-10-01'") && !output.contains("'2026-11-01'"), "{output}");
-    assert!(output.contains("partition_bound=FOR VALUES FROM ('?', '?') TO ('?', '?')"), "{output}");
-    assert_eq!(shared.server.database, culprit_model::REDACTED_PLACEHOLDER);
-    assert!(!output.contains("private-database-canary"));
-    assert!(!output.contains("private_db_canary"));
-    assert_eq!(shared.identity.as_ref().unwrap().database, shared.server.database);
-    let query = &shared.workload.as_ref().unwrap().queries[0];
-    assert_eq!(query.object_name.as_deref(), Some("….public.report"));
-    assert_eq!(query.resolved_write_target.as_deref(), Some("….public.orders"));
-    crate::ResolvedSnapshot::resolve(&shared, &roster).expect("a shared snapshot must still admit its identities");
-    assert_eq!(shared.evictions_before.as_ref().unwrap().count, snapshot.evictions_before.as_ref().unwrap().count);
-    assert_eq!(
-        serde_json::to_value(&shared).unwrap(),
-        serde_json::to_value(
-            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
-        )
-        .unwrap()
-    );
+    let shared = share_with_private_endpoint(&snapshot);
+    let health = crate::facts::sqlite::file_health(&shared).unwrap();
+    assert_eq!(health.wal_bytes, Some(100.0));
+    let baseline = health.before.as_ref().unwrap();
+    assert_eq!(baseline.count, 50.0);
+    assert_eq!(baseline.reference.as_ref().unwrap().database, shared.identity);
 }
 
 #[test]
