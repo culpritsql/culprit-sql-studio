@@ -23,7 +23,7 @@ pub fn maintenance_blocking_in(
     let observation = progress.observation_reference()?;
     admit_selected(maintenance, roster)?;
     admit_selected(blocking, roster)?;
-    let mut report = culprit_core::analysis::maintenance_blocking::explain(
+    let report = culprit_core::analysis::maintenance_blocking::explain(
         culprit_core::analysis::maintenance_blocking::MaintenanceProgressEvidence {
             source: maintenance.source(),
             observations: progress.observations,
@@ -34,7 +34,6 @@ pub fn maintenance_blocking_in(
         roster,
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    progress.qualify_report(&mut report.maintenance);
     Ok(CollectedMaintenanceBlockingAnalysis {
         maintenance_context: culprit_evidence::original_projection::context::from_capture(maintenance),
         blocking_context: culprit_evidence::original_projection::context::from_capture(blocking),

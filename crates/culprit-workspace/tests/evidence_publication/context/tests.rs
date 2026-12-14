@@ -279,13 +279,13 @@ fn automatic_lineage_preserves_approval_identity_without_its_private_scope_or_sq
     let public = capture_context(&manifest, &digest(b"owner recovery manifest")).unwrap();
     let lineage = &public.optional.investigation;
     assert_eq!(lineage["intent_key"], intent.key().unwrap());
-    assert_eq!(lineage["recipe_id"], intent.recipe_id);
+    assert_eq!(lineage["recipe_id"], intent.qualification.recipe_id());
     assert_eq!(lineage["admission"]["qualification_key"], intent.qualification.key().unwrap());
     assert_eq!(
         lineage["admission"]["cost_evidence"],
         serde_json::to_value(&intent.qualification.measured().unwrap().evidence).unwrap()
     );
-    assert_eq!(lineage["budget"], serde_json::to_value(&intent.budget).unwrap());
+    assert_eq!(lineage["budget"], serde_json::to_value(intent.qualification.budget()).unwrap());
     for omitted in ["scope", "target", "qualification", "read_metrics"] {
         assert!(lineage.get(omitted).is_none(), "{omitted}");
     }

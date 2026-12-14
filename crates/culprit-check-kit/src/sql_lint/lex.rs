@@ -6,7 +6,10 @@ use culprit_model::sql::lexer::{
     Token, dollar_quote_end, dollar_quoted_end, escape_string_end, opaque_identifier_spans, readings_for_grammar,
     skip_quoted_bytes,
 };
-use culprit_model::sql::{block_comment_end, identifier_without_escapes};
+use culprit_model::sql::{
+    block_comment_end, identifier_without_escapes,
+    scanner::{RawSpan, ScanOptions, scan_spans},
+};
 
 use super::{MAX_LINT_SQL_BYTES, MAX_LINT_STATEMENTS, MAX_LINT_TOKENS_PER_STATEMENT, SqlLintRefusal};
 
@@ -345,41 +348,90 @@ pub fn clean_identifier_for_grammar(raw: &str, grammar: &GrammarProfile) -> Stri
     .to_string()
 }
 
-pub fn identifier_parts_for_grammar(value: &str, grammar: &GrammarProfile) -> Option<Vec<String>> {
-    let mut parts = Vec::new();
-    let mut part = String::new();
-    let mut quoted: Option<char> = None;
-    let mut chars = value.chars().peekable();
+fn unescape_quoted_identifier(body: &str, close: char, backslash_escapes: bool) -> Option<String> {
+    if !backslash_escapes {
+        let doubled = format!("{close}{close}");
+        return Some(body.replace(&doubled, &close.to_string()));
+    }
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars().peekable();
     while let Some(c) = chars.next() {
-        part.push(c);
-        match quoted {
-            Some(close) => {
-                if c == close {
-                    if chars.peek().copied() == Some(close) {
-                        part.push(chars.next().expect("peeked"));
-                    } else {
-                        quoted = None;
-                    }
-                }
+        if c == '\\' {
+            let escaped = chars.next()?;
+            if escaped == '\\' || escaped == close {
+                out.push(escaped);
+            } else if matches!(escaped, 'a' | 'b' | 'e' | 'f' | 'n' | 'r' | 't' | 'v' | '0' | 'x' | 'u' | 'U') {
+                // Fail closed on C/hex/Unicode escape sequences rather than misdecoding them.
+                return None;
+            } else {
+                out.push(escaped);
             }
-            None => match c {
-                '[' if grammar.accept_bracket_identifiers => quoted = Some(']'),
-                '`' if grammar.accept_backtick_identifiers => quoted = Some('`'),
-                '"' => quoted = Some('"'),
-                '.' => {
-                    part.pop();
-                    parts.push(clean_identifier_for_grammar(&part, grammar));
-                    part.clear();
-                }
-                _ => {}
-            },
+        } else if c == close && chars.peek() == Some(&close) {
+            chars.next();
+            out.push(close);
+        } else {
+            out.push(c);
         }
     }
-    if quoted.is_some() {
+    Some(out)
+}
+
+/// Decode each component independently. A dot inside a quoted name
+/// belongs to the identifier, and string literals are never names.
+pub fn identifier_parts_for_grammar(value: &str, grammar: &GrammarProfile) -> Option<Vec<String>> {
+    let mut parts = Vec::new();
+    let mut expect_ident = true;
+    let mut failed = false;
+    scan_spans(value, ScanOptions::for_editor(grammar), |span| match span {
+        RawSpan::Whitespace(_) => true,
+        RawSpan::Word(word) if expect_ident => {
+            if word.is_empty() {
+                failed = true;
+                return false;
+            }
+            parts.push(if grammar.lowercase_bare_catalog_identifiers {
+                word.to_ascii_lowercase()
+            } else {
+                word.to_owned()
+            });
+            expect_ident = false;
+            true
+        }
+        RawSpan::QuotedIdentifier { open, close, body, closed, .. } if expect_ident => {
+            if !closed {
+                failed = true;
+                return false;
+            }
+            let backslash_escapes = match open {
+                '`' => grammar.backtick_identifier_backslash_escapes,
+                '"' => grammar.double_quoted_identifier_backslash_escapes,
+                _ => false,
+            };
+            let Some(unescaped) = unescape_quoted_identifier(body, close, backslash_escapes) else {
+                failed = true;
+                return false;
+            };
+            if unescaped.trim().is_empty() {
+                failed = true;
+                return false;
+            }
+            parts.push(unescaped);
+            expect_ident = false;
+            true
+        }
+        RawSpan::Punct(".") if !expect_ident => {
+            expect_ident = true;
+            true
+        }
+        _ => {
+            failed = true;
+            false
+        }
+    });
+    if failed || expect_ident || parts.is_empty() {
         return None;
     }
-    parts.push(clean_identifier_for_grammar(&part, grammar));
-    (!parts.iter().any(String::is_empty)).then_some(parts)
+    Some(parts)
 }
 
 pub fn unquote_ident_for_grammar(raw: &str, grammar: &GrammarProfile) -> String {

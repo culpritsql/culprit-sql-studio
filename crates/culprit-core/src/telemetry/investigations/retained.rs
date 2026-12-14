@@ -1,7 +1,7 @@
 //! Check the retained question against a request or completed source. Authentication belongs to the caller.
 use super::{
     CollectionDescription, CollectionRequest, CollectionTarget, DiagnosticFocus, DiagnosticInvestigationIntent,
-    DiagnosticInvestigationLineage, Result, invalid, valid_digest,
+    DiagnosticInvestigationLineage, Result, invalid,
 };
 use culprit_model::{error_detail::DeliveryProblem, locate_error};
 
@@ -21,50 +21,28 @@ impl culprit_protocol::ManifestInvestigation<CollectionRequest, CollectionDescri
 
 impl DiagnosticInvestigationLineage {
     pub fn from_intent(intent: &DiagnosticInvestigationIntent) -> Result<Self> {
-        Ok(Self {
-            intent_key: intent.key()?,
-            focus: intent.focus.clone(),
-            episode_id: intent.episode_id.clone(),
-            episode_revision: intent.episode_revision,
-            recipe_id: intent.recipe_id.clone(),
-            recipe_version: intent.recipe_version,
-            budget: intent.budget.clone(),
-            qualification: intent.qualification.clone(),
-            execution: intent.execution.clone(),
-        })
+        Ok(Self { intent_key: intent.digest()?, intent: intent.clone() })
     }
 
-    /// Reconstruct the exact retired intent using only the request's original question and this provenance.
-    /// Parent/cost artifact authentication and selected-source authority remain separate caller-owned checks.
-    pub fn reconstruct(&self, focus: &DiagnosticFocus) -> Result<DiagnosticInvestigationIntent> {
-        if !valid_digest(&self.intent_key) || *focus != self.focus {
+    /// Check the exact native accounting encoding before lending an intent to any reader.
+    /// The caller still authenticates the parent and cost artifacts independently.
+    pub fn checked_intent(&self) -> Result<&DiagnosticInvestigationIntent> {
+        if self.intent.digest()? != self.intent_key {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let intent = DiagnosticInvestigationIntent {
-            episode_id: self.episode_id.clone(),
-            episode_revision: self.episode_revision,
-            recipe_id: self.recipe_id.clone(),
-            recipe_version: self.recipe_version,
-            focus: focus.clone(),
-            budget: self.budget.clone(),
-            qualification: self.qualification.clone(),
-            execution: self.execution.clone(),
-        };
-        if intent.key()? != self.intent_key {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(intent)
+        Ok(&self.intent)
     }
 
-    /// Match immutable provenance, including the exact native accounting encoding, to the original question.
     pub fn matches_intent(&self, focus: &DiagnosticFocus, intent: &DiagnosticInvestigationIntent) -> bool {
-        intent.key().is_ok_and(|expected| self.intent_key == expected && self.reconstruct(focus).is_ok())
+        &intent.focus == focus
+            && intent.digest().is_ok_and(|digest| digest == self.intent_key)
+            && self.checked_intent().is_ok()
     }
 
     /// The source authenticates its actual result scope separately. A capture-level native header cannot
     /// reconstruct or replace the exact original incident participant retained by this owner.
-    pub fn intent_for_source(&self, source: &CollectionDescription) -> Result<DiagnosticInvestigationIntent> {
-        let intent = self.reconstruct(&self.focus)?;
+    pub fn intent_for_source(&self, source: &CollectionDescription) -> Result<&DiagnosticInvestigationIntent> {
+        let intent = self.checked_intent()?;
         if !intent.matches_result_source(source) {
             return Err(culprit_model::locate_error!(invalid()));
         }
@@ -81,20 +59,20 @@ impl DiagnosticInvestigationLineage {
         request: &CollectionRequest,
     ) -> Result<DiagnosticInvestigationIntent> {
         request.validate()?;
-        let intent = self.reconstruct(&self.focus)?;
-        if intent.budget != request.budget
+        let intent = self.checked_intent()?;
+        if *intent.qualification.budget() != request.budget
             || intent.subject() != request.subject
             || intent.selection()? != request.selection
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        Ok(intent)
+        Ok(intent.clone())
     }
 
     /// The immutable intent supplies the original budget, selection and subject. The completed
     /// source must independently agree with that request and its native execution generation.
     pub(in crate::telemetry) fn validate_retained_result(&self, source: &CollectionDescription) -> Result<()> {
-        let intent = self.reconstruct(&self.focus).map_err(|_| {
+        let intent = self.checked_intent().map_err(|_| {
             locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.investigation_intent")
         })?;
         if matches!(source.target, CollectionTarget::ConfiguredConnection(_)) {

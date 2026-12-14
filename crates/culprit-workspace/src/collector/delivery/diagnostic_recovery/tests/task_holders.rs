@@ -307,10 +307,7 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
         &serde_json::to_vec(&DiagnosticInvestigationLineage::from_intent(&intent).unwrap()).unwrap(),
     )
     .unwrap();
-    assert_eq!(
-        serde_json::to_vec(&lineage.reconstruct(&lineage.focus).unwrap().selection().unwrap()).unwrap(),
-        selection_bytes
-    );
+    assert_eq!(serde_json::to_vec(&lineage.checked_intent().unwrap().selection().unwrap()).unwrap(), selection_bytes);
     for change in ["omitted", "injected", "token"] {
         let mut changed = intent.clone();
         let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_requests, .. }) = &mut changed.focus

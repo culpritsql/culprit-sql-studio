@@ -209,7 +209,7 @@ pub fn focused_request_memory_evidence_with_peers(peers: usize) -> (CollectionDe
             .matches_request(&CollectionRequest {
                 subject: fixture.intent.subject(),
                 selection: fixture.intent.selection().unwrap(),
-                budget: fixture.intent.budget
+                budget: fixture.intent.qualification.budget().clone()
             })
             .is_ok()
     );

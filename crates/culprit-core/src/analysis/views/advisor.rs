@@ -138,18 +138,23 @@ mod tests {
         for finding in &mut findings {
             finding.subject.kind = SubjectKind::Table;
             finding.subject.name = "main.Orders".into();
+            finding.facts.catalog_refs =
+                vec![culprit_model::finding::CatalogObjectRef::Table { schema: "main".into(), table: "Orders".into() }];
             finding.facts.refine_role = Some(FindingRole::PlanInsights);
             finding.facts.cause = Some(FindingCause::AutomaticIndex);
         }
-        assert_eq!(engine_built_finding_links(&findings)("main.orders"), None);
+        assert_eq!(engine_built_finding_links(&findings)("main", "orders"), None);
         findings[1].facts.cause = Some(FindingCause::Sort);
-        assert_eq!(engine_built_finding_links(&findings)("main.orders").as_deref(), Some(findings[0].id.as_str()));
-        assert_eq!(engine_built_finding_links(&findings)("archive.orders"), None);
+        assert_eq!(engine_built_finding_links(&findings)("main", "orders").as_deref(), Some(findings[0].id.as_str()));
+        assert_eq!(engine_built_finding_links(&findings)("archive", "orders"), None);
         findings[0].facts.refine_role = Some(FindingRole::MissingIndex);
-        assert_eq!(engine_built_finding_links(&findings)("main.orders"), None);
+        assert_eq!(engine_built_finding_links(&findings)("main", "orders"), None);
         findings[0].facts.refine_role = Some(FindingRole::PlanInsights);
+        let owners = std::mem::take(&mut findings[0].facts.catalog_refs);
+        assert_eq!(engine_built_finding_links(&findings)("main", "orders"), None);
+        findings[0].facts.catalog_refs = owners;
         findings[0].subject.kind = SubjectKind::Query;
-        assert_eq!(engine_built_finding_links(&findings)("main.orders"), None);
+        assert_eq!(engine_built_finding_links(&findings)("main", "orders"), None);
     }
 
     #[test]

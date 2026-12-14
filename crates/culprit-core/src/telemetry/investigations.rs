@@ -7,8 +7,7 @@ use super::{
     FocusedRecipeKind, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector, Result, Serialize,
     SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TS, source_read,
 };
-use crate::telemetry::valid_key;
-use culprit_model::ComponentVersion;
+use culprit_model::{ComponentVersion, Digest};
 use culprit_model::{error_detail::CollectionStop, valid_digest};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::{CollectionBudget, CollectionTarget, DiagnosticCaptureRef};
@@ -27,11 +26,8 @@ pub use scope::RecipeCostScope;
 pub struct DiagnosticInvestigationIntent {
     pub episode_id: String,
     pub episode_revision: culprit_protocol::EpisodeRevision,
-    pub recipe_id: String,
-    pub recipe_version: u32,
     pub focus: DiagnosticFocus,
     pub execution: DiagnosticExecutionBinding,
-    pub budget: CollectionBudget,
     pub qualification: RecipeExecutionAdmission,
 }
 
@@ -41,40 +37,30 @@ pub struct DiagnosticInvestigationIntent {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct DiagnosticInvestigationLineage {
-    pub intent_key: String,
-    /// The admitted question stays immutable when a native header contains only a capture-level association.
-    /// Public analytical metadata projects its opaque key, never this private original request or SQL.
-    pub focus: DiagnosticFocus,
-    pub episode_id: String,
-    pub episode_revision: culprit_protocol::EpisodeRevision,
-    pub recipe_id: String,
-    pub recipe_version: u32,
-    pub budget: CollectionBudget,
-    pub qualification: RecipeExecutionAdmission,
-    pub execution: DiagnosticExecutionBinding,
+    pub intent_key: Digest,
+    pub intent: DiagnosticInvestigationIntent,
 }
 
 impl DiagnosticInvestigationIntent {
     /// Structural validity is suitable for durable storage; it cannot authorize a provider or authenticate evidence.
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.episode_id)
-            && valid_key(&self.recipe_id)
-            && self.recipe_version > 0
             && self.focus.is_valid()
             && self.qualification.is_valid()
             && self.qualification.purpose() == RecipePurpose::Investigation
             && self.focus.selector() == self.qualification.selector()
-            && self.recipe_id == self.qualification.recipe_id()
-            && self.recipe_version == self.qualification.recipe_version()
-            && self.budget == *self.qualification.budget()
             && self.execution.matches_focus(self.qualification.scope(), &self.focus)
     }
 
     pub fn key(&self) -> Result<String> {
+        self.digest().map(Digest::into_string)
+    }
+
+    fn digest(&self) -> Result<Digest> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        culprit_protocol::capture_digest(&("diagnostic-investigation-intent-v1", self))
+        Digest::json(&("diagnostic-investigation-intent-v2", self)).map_err(|_| culprit_model::locate_error!(invalid()))
     }
 
     /// New baselines, recipe versions and revisions cannot create competing outstanding work for this same stage.

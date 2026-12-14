@@ -240,7 +240,7 @@ impl WriterInvestigation {
         let request = CollectionRequest {
             subject: self.intent.subject(),
             selection: self.intent.selection().unwrap(),
-            budget: self.intent.budget.clone(),
+            budget: self.intent.qualification.budget().clone(),
         };
         seal(
             &mut self.files,
@@ -504,7 +504,7 @@ fn failed_pre_authentication_writer_attempt_retains_full_question_and_both_paren
     let request = CollectionRequest {
         subject: fixture.intent.subject(),
         selection: fixture.intent.selection().unwrap(),
-        budget: fixture.intent.budget.clone(),
+        budget: fixture.intent.qualification.budget().clone(),
     };
     let owner = DiagnosticInvestigationLineage::from_intent(&fixture.intent).unwrap();
     let reservation = fixture.files.reserve("fixture", &request).unwrap();

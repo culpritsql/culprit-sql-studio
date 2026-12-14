@@ -1,8 +1,7 @@
 //! A request-bound point carries its own observed role and the exact native request it followed.
 use super::{FocusedRequestOutcome, RequestWorkEvidence};
 use crate::{
-    DatasetFields, DiagnosticEvidenceRef, MAX_FOCUSED_REQUEST_OBSERVATIONS, NativeReadContext,
-    StateSnapshotDescription,
+    DatasetFields, DiagnosticEvidenceRef, NativeReadContext, StateSnapshotDescription,
     activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
 };
 use culprit_model::{
@@ -44,7 +43,7 @@ impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>
         let [coverage] = snapshot.sources.as_slice() else { return false };
         matches!(snapshot.dataset, DatasetFields::MaintenanceProgress | DatasetFields::CurrentRequestWork)
             && snapshot.is_valid()
-            && self.matches_coverage(coverage)
+            && self.outcome().matches_coverage(coverage)
             && match &self.focus {
                 None => self.binding == FocusedRequestBinding::Independent,
                 Some(focus) => {
@@ -53,11 +52,6 @@ impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>
                         && ObservationBounds::new(&focus.original_observed_at, &snapshot.observed_until).is_some()
                 }
             }
-    }
-
-    fn matches_coverage(&self, coverage: &StateSourceCoverage) -> bool {
-        coverage.records as usize <= MAX_FOCUSED_REQUEST_OBSERVATIONS
-            && self.outcome().fits_coverage(coverage.records, coverage.state)
     }
 
     /// The native receipt owns the original membership. A partial readback can omit a point
@@ -69,11 +63,7 @@ impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>
         observed: usize,
         read_complete: bool,
     ) -> bool {
-        observed <= coverage.records as usize
-            && (!read_complete || observed == coverage.records as usize)
-            && coverage.is_valid()
-            && self.matches_coverage(coverage)
-            && self.accepts_read(context, coverage)
+        self.outcome().accepts_readback(coverage, observed, read_complete) && self.accepts_read(context, coverage)
     }
 
     pub fn is_valid_source<D>(

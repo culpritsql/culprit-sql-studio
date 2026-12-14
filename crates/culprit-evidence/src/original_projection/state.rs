@@ -14,7 +14,8 @@ use culprit_protocol::captured_snapshot::{
     CapturedPopulation, CapturedSnapshotPosition, CapturedSnapshotRead, CapturedSource, population::SourcePopulation,
 };
 use culprit_protocol::{
-    CollectionTarget, NativeRecordIdentity, RetainedRecord, SnapshotStreams, StateSnapshotDescription,
+    CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity, RetainedRecord, SnapshotStreams,
+    StateSnapshotDescription,
 };
 use std::collections::HashSet;
 
@@ -73,10 +74,25 @@ impl<'a, T> CapturedRows<'a, T> {
             .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())
     }
 
-    pub fn sources<D>(
+    /// Reject requests for the wrong scope, family or dataset before inspecting
+    /// the row proofs of what may be a perfectly valid but unrelated capture.
+    pub fn database_original<D>(
         capture: &'a EvidenceCapture<D>,
         dataset: <D::Source as SnapshotEnvelope>::Dataset,
-    ) -> Result<Vec<Self>>
+    ) -> Result<super::VerifiedOriginal<'a, D>>
+    where
+        D: EvidenceDomain<Source: SnapshotEnvelope>,
+        T: SnapshotRow<D::Row>,
+    {
+        Self::declared_snapshot(capture, dataset)?;
+        capture.source().target().database().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        capture.verified_original()
+    }
+
+    fn declared_snapshot<D>(
+        capture: &'a EvidenceCapture<D>,
+        dataset: <D::Source as SnapshotEnvelope>::Dataset,
+    ) -> Result<&'a StateSnapshotDescription<<D::Source as SnapshotEnvelope>::Dataset>>
     where
         D: EvidenceDomain<Source: SnapshotEnvelope>,
         T: SnapshotRow<D::Row>,
@@ -89,6 +105,19 @@ impl<'a, T> CapturedRows<'a, T> {
         {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         }
+        Ok(native)
+    }
+
+    pub fn sources<D>(
+        capture: &'a EvidenceCapture<D>,
+        dataset: <D::Source as SnapshotEnvelope>::Dataset,
+    ) -> Result<Vec<Self>>
+    where
+        D: EvidenceDomain<Source: SnapshotEnvelope>,
+        T: SnapshotRow<D::Row>,
+    {
+        let source = capture.source();
+        let native = Self::declared_snapshot(capture, dataset)?;
         let records = capture.records().iter().map(|record| T::read(source, &record.row().record));
         Self::group(source.target(), native, records, capture.is_read_complete())
     }
@@ -122,6 +151,50 @@ impl<'a, T> CapturedRows<'a, T> {
     {
         let source = original.source();
         let native = source.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        let selected = Self::authenticated_rows(original)?;
+        let coverage =
+            native.sources.iter().find(|entry| entry.source == name).ok_or_else(|| locate_error!(invalid()))?;
+        let mut rows = Vec::with_capacity(selected.len());
+        let mut matching = 0;
+        for entry in selected {
+            let (origin, row, _) = entry?;
+            matching += usize::from(origin == name);
+            rows.push(row);
+        }
+        let complete = original.is_read_complete();
+        source.validate_population(rows.iter().copied(), complete)?;
+        Ok((read_outcome(coverage, matching, complete)?, rows))
+    }
+
+    /// Keep each native observation with its exact receipt. A sorted or sparse
+    /// population must never supply a row index in place of its original ordinal.
+    pub fn verified_receipts<Row>(
+        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+    ) -> Result<Vec<(DiagnosticEvidenceRef, &'a T)>>
+    where
+        Row: RetainedRecord + 'a,
+        Row::Source: SnapshotEnvelope + CapturedPopulation<T, Record = Row>,
+        T: SnapshotRow<Row>,
+    {
+        let entries = Self::authenticated_rows(original)?
+            .map(|entry| entry.map(|(_, row, receipt)| (receipt, row)))
+            .collect::<Result<Vec<_>>>()?;
+        original.source().validate_population(entries.iter().map(|(_, row)| *row), original.is_read_complete())?;
+        Ok(entries)
+    }
+
+    /// The caller validates the complete population before publishing any entry.
+    /// Interpretations without receipt links can drop each proof as they go.
+    fn authenticated_rows<Row>(
+        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+    ) -> Result<impl ExactSizeIterator<Item = Result<(&'a str, &'a T, DiagnosticEvidenceRef)>> + 'a>
+    where
+        Row: RetainedRecord + 'a,
+        Row::Source: SnapshotEnvelope + CapturedPopulation<T, Record = Row>,
+        T: SnapshotRow<Row>,
+    {
+        let source = original.source();
+        let native = source.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
         let selected = Self::snapshot_stream(original, native)?;
         let population = source.snapshot_population()?;
         if population.stream != T::FAMILY.stream()
@@ -131,19 +204,11 @@ impl<'a, T> CapturedRows<'a, T> {
         {
             return Err(locate_error!(invalid()));
         }
-        let coverage =
-            native.sources.iter().find(|entry| entry.source == name).ok_or_else(|| locate_error!(invalid()))?;
-        let mut rows = Vec::with_capacity(selected.len());
-        let mut matching = 0;
-        for record in selected {
-            ExportProjection::<Row>::reference(source, original.original(), record)?;
+        Ok(selected.into_iter().map(move |record| {
+            let receipt = ExportProjection::<Row>::reference(source, original.original(), record)?;
             let (origin, row) = T::read(source, &record.row().record).ok_or_else(|| locate_error!(invalid()))?;
-            matching += usize::from(origin == name);
-            rows.push(row);
-        }
-        let complete = original.is_read_complete();
-        source.validate_population(rows.iter().copied(), complete)?;
-        Ok((read_outcome(coverage, matching, complete)?, rows))
+            Ok((origin, row, receipt))
+        }))
     }
 
     /// Reconstruct an owned snapshot for native consumers that must retain it. Sparse selections

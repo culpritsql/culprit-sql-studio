@@ -327,14 +327,14 @@ fn shared_lineage_preserves_exact_selection_subject_budget_and_owner_without_an_
     let request = CollectionRequest {
         subject: intent.subject(),
         selection: intent.selection().unwrap(),
-        budget: intent.budget.clone(),
+        budget: intent.qualification.budget().clone(),
     };
     request.validate().unwrap();
     assert!(lineage.matches_request(&request));
-    assert_eq!(lineage.reconstruct(&intent.focus).unwrap().key().unwrap(), intent.key().unwrap());
+    assert_eq!(lineage.checked_intent().unwrap().key().unwrap(), intent.key().unwrap());
     let restored: DiagnosticInvestigationLineage =
         serde_json::from_slice(&serde_json::to_vec(&lineage).unwrap()).unwrap();
-    assert_eq!(restored.reconstruct(&intent.focus).unwrap().execution, intent.execution);
+    assert_eq!(restored.checked_intent().unwrap().execution, intent.execution);
     for mutation in ["database-selection", "subject", "epoch", "budget"] {
         let mut changed = request.clone();
         match mutation {
@@ -397,8 +397,9 @@ fn retained_ranges_require_the_original_intent_budget_and_execution_generation()
     let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
     NativeRange::validate_investigation(&source, &lineage).unwrap();
     let mut stale = lineage.clone();
-    stale.budget.page_rows = if stale.budget.page_rows == 1 { 2 } else { 1 };
-    stale.budget.validate().unwrap();
+    let budget = &mut stale.intent.qualification.measured_mut().unwrap().tested_budget;
+    budget.page_rows = if budget.page_rows == 1 { 2 } else { 1 };
+    budget.validate().unwrap();
     assert!(NativeRange::validate_investigation(&source, &stale).is_err());
     let mut changed = source.clone();
     let SourcePartition::InstanceLocal { epoch, .. } = &mut changed.partition else { unreachable!() };

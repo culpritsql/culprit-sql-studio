@@ -103,7 +103,7 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
 
     let job = runtime.take_focus().await;
     assert_eq!(job.subject, intent.subject());
-    assert_eq!(job.budget, intent.budget, "the selected route cannot replace the tested budget");
+    assert_eq!(&job.budget, intent.qualification.budget(), "the selected route cannot replace the tested budget");
     let result = runtime.execute(&job).await;
     assert_eq!(result.event.status, CollectionStatus::Complete);
     assert_eq!(runtime.native_calls(), [2; 5]);
@@ -409,7 +409,7 @@ async fn restored_shared_queue_waits_for_fresh_positive_owner_without_consuming_
     assert_eq!(only_intent(&runtime).await, intent, "fresh owner observation cannot rewrite queued provenance");
     let job = runtime.take_focus().await;
     assert_eq!(job.key, key);
-    assert_eq!(job.budget, intent.budget);
+    assert_eq!(&job.budget, intent.qualification.budget());
     let result = runtime.execute(&job).await;
     assert!(matches!(result.outcome, Outcome::FocusedComplete { .. }));
     runtime.finish(result.outcome).await;

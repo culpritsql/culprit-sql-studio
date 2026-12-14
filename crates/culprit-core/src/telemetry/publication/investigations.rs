@@ -38,15 +38,18 @@ enum PublicExecution<'a> {
 }
 
 pub fn lineage(value: &DiagnosticInvestigationLineage) -> Result<Value> {
+    let intent = value.checked_intent().map_err(|_| {
+        locate_error!(DeliveryProblem::Integrity.error(), "evidence.diagnostic_projection.lineage_identity")
+    })?;
     serde_json::to_value(PublicLineage {
-        intent_key: &value.intent_key,
-        episode_id: &value.episode_id,
-        episode_revision: value.episode_revision,
-        recipe_id: &value.recipe_id,
-        recipe_version: value.recipe_version,
-        budget: &value.budget,
-        component: value.qualification.component(),
-        admission: match &value.qualification {
+        intent_key: value.intent_key.as_str(),
+        episode_id: &intent.episode_id,
+        episode_revision: intent.episode_revision,
+        recipe_id: intent.qualification.recipe_id(),
+        recipe_version: intent.qualification.recipe_version(),
+        budget: intent.qualification.budget(),
+        component: intent.qualification.component(),
+        admission: match &intent.qualification {
             RecipeExecutionAdmission::Measured { receipt } => {
                 PublicAdmission::Measured { qualification_key: receipt.key()?, cost_evidence: &receipt.evidence }
             }
@@ -54,7 +57,7 @@ pub fn lineage(value: &DiagnosticInvestigationLineage) -> Result<Value> {
                 PublicAdmission::BuiltinSafety { policy, original_scope_key: scope.key()? }
             }
         },
-        execution: match &value.execution {
+        execution: match &intent.execution {
             DiagnosticExecutionBinding::Database => PublicExecution::Database,
             DiagnosticExecutionBinding::Shared { owner } => PublicExecution::Shared { owner },
             DiagnosticExecutionBinding::NativeRead { execution } => {

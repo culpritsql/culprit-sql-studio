@@ -21,6 +21,7 @@ mod completion;
 mod partition;
 mod publication;
 mod range;
+mod request_match;
 mod window;
 pub use binding::*;
 pub use publication::PublishedReadKeys;

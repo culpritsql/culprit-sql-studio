@@ -39,7 +39,7 @@ fn request_for(fixture: &InvestigationFixture) -> CollectionRequest {
     CollectionRequest {
         subject: fixture.intent.subject(),
         selection: fixture.intent.selection().unwrap(),
-        budget: fixture.intent.budget.clone(),
+        budget: fixture.intent.qualification.budget().clone(),
     }
 }
 

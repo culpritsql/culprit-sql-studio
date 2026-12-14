@@ -182,7 +182,12 @@ fn an_immutable_question_preserves_its_parent_tested_budget_and_independent_nati
     ));
     assert_eq!(intent.focus, DiagnosticFocus::from(scenario.focus.clone()));
     assert_ne!(intent.qualification.measured().unwrap().evidence.capture, intent.focus.parent().capture);
-    assert_eq!(&intent.budget, intent.qualification.budget());
+    let RecipeAdmission::Measured(receipt) = &scenario.recipe.admission else { panic!() };
+    assert_eq!(intent.qualification.budget(), &receipt.tested_budget);
+    let encoded = serde_json::to_value(&intent).unwrap();
+    for field in ["recipe_id", "recipe_version", "budget"] {
+        assert!(encoded.get(field).is_none(), "the approval already owns {field}");
+    }
     assert_eq!(intent.episode_revision, scenario.episode.revision);
     assert_eq!(
         DiagnosticEvidenceRef::from_export(
@@ -259,7 +264,7 @@ fn every_caller_ceiling_must_accommodate_the_exact_tested_budget_without_resizin
         "statement_timeout_ms",
         "total_timeout_ms",
     ] {
-        let mut ceiling = intent.budget.clone();
+        let mut ceiling = intent.qualification.budget().clone();
         match field {
             // These dimensions are already at the protocol minimum: a forbidden zero must not be repaired.
             "page_rows" => ceiling.page_rows = 0,
@@ -277,7 +282,8 @@ fn every_caller_ceiling_must_accommodate_the_exact_tested_budget_without_resizin
             !intent.matches_admission(&scenario.episode, &scenario.recipe, &scenario.component, &ceiling),
             "{field}"
         );
-        assert_eq!(&intent.budget, intent.qualification.budget(), "no smaller budget is silently substituted");
+        let RecipeAdmission::Measured(receipt) = &scenario.recipe.admission else { panic!() };
+        assert_eq!(intent.qualification.budget(), &receipt.tested_budget, "no smaller budget is silently substituted");
     }
 }
 
@@ -292,7 +298,7 @@ fn scope_epoch_component_recipe_and_receipt_changes_cannot_borrow_an_existing_in
         match changed {
             "recipe-id" => recipe.id = "another-source.page-wait-focus".into(),
             "version" => recipe.version += 1,
-            "envelope" => recipe.budget.max_queries = intent.budget.max_queries - 1,
+            "envelope" => recipe.budget.max_queries = intent.qualification.budget().max_queries - 1,
             _ => {
                 let RecipeAdmission::Measured(receipt) = &mut recipe.admission else { panic!() };
                 match changed {
@@ -372,13 +378,11 @@ fn full_intent_identity_binds_receipt_revision_and_budget_while_stage_identity_d
             "revision" => other.episode_revision = "2".parse().unwrap(),
             "parent" => other.focus.activity_participant_mut().unwrap().parent.row_ordinal += 1,
             "recipe" => {
-                other.recipe_version += 1;
-                other.qualification.measured_mut().unwrap().recipe_version = other.recipe_version;
+                other.qualification.measured_mut().unwrap().recipe_version += 1;
             }
             "receipt" => other.qualification.measured_mut().unwrap().evidence.row_ordinal += 1,
             _ => {
-                other.budget.max_queries += 1;
-                other.qualification.measured_mut().unwrap().tested_budget = other.budget.clone();
+                other.qualification.measured_mut().unwrap().tested_budget.max_queries += 1;
             }
         }
         assert!(other.is_valid(), "{changed} still needs external context/authentication");
@@ -417,13 +421,15 @@ fn newer_same_episode_and_qualified_recovery_preserve_owed_work_but_rollback_and
 #[test]
 fn raw_intent_changes_and_unknown_components_fail_storage_validation_without_repairing_their_identity() {
     let scenario = scenario();
-    for invalid in ["id", "revision", "recipe", "budget", "epoch", "component", "unknown-fields"] {
+    for invalid in ["id", "revision", "recipe", "budget", "version", "limit", "epoch", "component", "unknown-fields"] {
         let mut encoded = serde_json::to_value(scenario.intent()).unwrap();
         match invalid {
             "id" => encoded["episode_id"] = serde_json::json!("not-a-digest"),
             "revision" => encoded["episode_revision"] = serde_json::json!("01"),
             "recipe" => encoded["recipe_version"] = serde_json::json!(2),
             "budget" => encoded["budget"]["max_queries"] = serde_json::json!(2),
+            "version" => encoded["qualification"]["receipt"]["recipe_version"] = serde_json::json!(0),
+            "limit" => encoded["qualification"]["receipt"]["tested_budget"]["max_queries"] = serde_json::json!(0),
             "epoch" => encoded["qualification"]["receipt"]["scope"]["data"]["native_epoch"] = serde_json::json!(null),
             "component" => encoded["qualification"]["receipt"]["component"]["version"] = serde_json::json!(null),
             _ => encoded["unrelated_policy"] = serde_json::json!(true),
@@ -433,7 +439,7 @@ fn raw_intent_changes_and_unknown_components_fail_storage_validation_without_rep
                 assert!(!intent.is_valid(), "{invalid}");
                 assert!(intent.key().is_err(), "{invalid}");
             }
-            Err(_) => assert!(matches!(invalid, "unknown-fields" | "revision"), "{invalid}"),
+            Err(_) => assert!(matches!(invalid, "unknown-fields" | "revision" | "recipe" | "budget"), "{invalid}"),
         }
     }
 }
@@ -491,7 +497,7 @@ fn owner_manifest(scenario: &Scenario) -> CollectionManifest {
                 SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
                 Box::new(intent.focus.page_wait().unwrap().clone()),
             ),
-            budget: intent.budget.clone(),
+            budget: intent.qualification.budget().clone(),
         },
         investigation: Some(DiagnosticInvestigationLineage::from_intent(&intent).unwrap()),
         description: None,
@@ -522,7 +528,7 @@ fn public_provenance_never_reuses_an_intent_key_after_the_saved_admission_change
     let public = crate::telemetry::publication::lineage(&saved).unwrap();
     assert_eq!(public["intent_key"], intent.key().unwrap());
     assert!(public.get("focus").is_none());
-    saved.qualification.measured_mut().unwrap().evidence.row_ordinal += 1;
+    saved.intent.qualification.measured_mut().unwrap().evidence.row_ordinal += 1;
     assert!(!saved.matches_intent(&intent.focus, &intent));
     assert!(crate::telemetry::publication::lineage(&saved).is_err());
 }
@@ -540,16 +546,28 @@ fn initial_owner_lineage_reconstructs_the_exact_intent_without_a_native_source_d
     let lineage = restored.investigation.as_ref().unwrap();
     assert!(lineage.matches_request(&restored.request));
     assert_eq!(lineage.intent_key, intent.key().unwrap());
-    assert_eq!(lineage.budget, intent.budget);
-    assert_eq!(lineage.qualification, intent.qualification);
-    assert_eq!(serde_json::to_value(lineage).unwrap()["focus"], serde_json::to_value(&intent.focus).unwrap());
+    assert_eq!(lineage.checked_intent().unwrap(), &intent);
+    assert_eq!(serde_json::to_value(lineage).unwrap()["intent"], serde_json::to_value(&intent).unwrap());
 
     let mut missing_focus = serde_json::to_value(&manifest).unwrap();
-    missing_focus["investigation"].as_object_mut().unwrap().remove("focus").expect("the required saved focus");
+    missing_focus["investigation"]["intent"]
+        .as_object_mut()
+        .unwrap()
+        .remove("focus")
+        .expect("the required saved focus");
     assert!(serde_json::from_value::<CollectionManifest>(missing_focus).is_err());
 
     let mut replaced_focus = manifest;
-    replaced_focus.investigation.as_mut().unwrap().focus.activity_participant_mut().unwrap().parent.row_ordinal += 1;
+    replaced_focus
+        .investigation
+        .as_mut()
+        .unwrap()
+        .intent
+        .focus
+        .activity_participant_mut()
+        .unwrap()
+        .parent
+        .row_ordinal += 1;
     assert!(replaced_focus.investigation_intent().is_err());
 }
 
@@ -562,20 +580,19 @@ fn owner_lineage_rejects_changed_intent_episode_recipe_budget_approval_and_origi
         let mut manifest = owner_manifest(&scenario);
         let lineage = manifest.investigation.as_mut().unwrap();
         match changed {
-            "intent-key" => lineage.intent_key = digest(b"another-admitted-intent"),
-            "episode" => lineage.episode_id = digest(b"another-episode"),
-            "revision" => lineage.episode_revision = "2".parse().unwrap(),
+            "intent-key" => lineage.intent_key = culprit_model::Digest::sha256(b"another-admitted-intent"),
+            "episode" => lineage.intent.episode_id = digest(b"another-episode"),
+            "revision" => lineage.intent.episode_revision = "2".parse().unwrap(),
             "recipe-version" => {
-                lineage.recipe_version += 1;
-                lineage.qualification.measured_mut().unwrap().recipe_version = lineage.recipe_version;
+                lineage.intent.qualification.measured_mut().unwrap().recipe_version += 1;
             }
             "budget" => {
-                lineage.budget.max_queries += 1;
-                lineage.qualification.measured_mut().unwrap().tested_budget = lineage.budget.clone();
+                lineage.intent.qualification.measured_mut().unwrap().tested_budget.max_queries += 1;
             }
-            "receipt" => lineage.qualification.measured_mut().unwrap().evidence.row_ordinal += 1,
+            "receipt" => lineage.intent.qualification.measured_mut().unwrap().evidence.row_ordinal += 1,
             "component" => {
-                lineage.qualification.measured_mut().unwrap().component.revision = Some("another-native-build".into())
+                lineage.intent.qualification.measured_mut().unwrap().component.revision =
+                    Some("another-native-build".into())
             }
             _ => {
                 let CollectionSelection::Snapshot {
@@ -770,7 +787,7 @@ fn builtin_admission_retains_the_exact_original_scope_and_caller_limits_without_
         &caller,
     )
     .unwrap();
-    assert_eq!(intent.budget.max_queries, 1);
+    assert_eq!(intent.qualification.budget().max_queries, 1);
     assert_eq!(intent.qualification.scope().as_activity(), Some(&scenario.episode.scope));
     assert!(intent.qualification.measured().is_none());
     assert!(intent.qualification.cost_evidence().is_none());

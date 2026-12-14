@@ -59,8 +59,8 @@ impl HistoryRevision<'_> {
             && episode.last_seen_at == entry.last_seen_at
             && revision.analyzed_at == entry.recorded_at
             && revision.inputs.len() == entry.input_references as usize
-            && intent.map(|intent| intent.recipe_id.as_str()) == entry.followup_recipe.as_deref()
-            && intent.map(|intent| intent.recipe_version) == entry.followup_recipe_version
+            && intent.map(|intent| intent.qualification.recipe_id()) == entry.followup_recipe.as_deref()
+            && intent.map(|intent| intent.qualification.recipe_version()) == entry.followup_recipe_version
             && description.matches_history_links(
                 &entry.evidence,
                 &evidence_links(revision, IncidentHistoryProvenance::AuthenticatedCapture),
@@ -190,8 +190,11 @@ fn entry(
         original: item.original.cloned(),
         evidence,
         input_references: revision.inputs.len() as u32,
-        followup_recipe: revision.investigation.as_ref().map(|event| event.intent.recipe_id.clone()),
-        followup_recipe_version: revision.investigation.as_ref().map(|event| event.intent.recipe_version),
+        followup_recipe: revision.investigation.as_ref().map(|event| event.intent.qualification.recipe_id().to_owned()),
+        followup_recipe_version: revision
+            .investigation
+            .as_ref()
+            .map(|event| event.intent.qualification.recipe_version()),
         issue: episode.issue.clone(),
         reasons: reasons.into_iter().map(ReportText::from).collect(),
         next_step: if let DiagnosticSignal::OriginalObservation {

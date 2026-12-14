@@ -52,7 +52,7 @@ async fn compiler_publication_preserves_coverage_and_safe_approval_without_origi
         owner["admission"]["cost_evidence"],
         serde_json::to_value(&fixture.intent.qualification.measured().unwrap().evidence).unwrap()
     );
-    assert_eq!(owner["budget"], serde_json::to_value(&fixture.intent.budget).unwrap());
+    assert_eq!(owner["budget"], serde_json::to_value(fixture.intent.qualification.budget()).unwrap());
     assert_eq!(owner["execution"]["kind"], "database");
     for private in ["scope", "target", "partition", "qualification", "read_metrics"] {
         assert!(owner.get(private).is_none(), "{private}");

@@ -314,9 +314,9 @@ impl Investigations {
         if !recipe_catalog_is_valid(&catalog) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let Some(recipe) =
-            catalog.iter().find(|recipe| recipe.id == intent.recipe_id && recipe.version == intent.recipe_version)
-        else {
+        let Some(recipe) = catalog.iter().find(|recipe| {
+            recipe.id == intent.qualification.recipe_id() && recipe.version == intent.qualification.recipe_version()
+        }) else {
             return Ok(Some(DiagnosticAnalysisIssue::Unsupported));
         };
         let Some(component) = planning::metadata(backend.qualification_component(&target.connection))? else {
@@ -459,8 +459,6 @@ pub(super) fn result_matches_intent(
     let Some(lineage) = lineage else {
         return Ok(false);
     };
-    let actual = lineage.reconstruct(&lineage.focus).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
-    Ok(actual.key()? == intent.key()?
-        && actual.matches_result_source(source)
-        && lineage.matches_intent(&intent.focus, intent))
+    let actual = lineage.checked_intent().map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
+    Ok(lineage.intent_key == intent.key()? && actual.matches_result_source(source))
 }

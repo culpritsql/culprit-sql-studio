@@ -192,7 +192,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
     let intent = lineage.intent_for_source(&current.source).unwrap();
     assert!(matches!(intent.qualification, RecipeExecutionAdmission::BuiltinSafety { .. }));
     assert!(intent.qualification.cost_evidence().is_none());
-    assert_eq!(intent.budget.max_queries, 25);
+    assert_eq!(intent.qualification.budget().max_queries, 25);
     let victim=baseline.rows.iter().find(|row|matches!(&row.row.record,TelemetryRecord::Activity(activity) if activity.key.session.id==fixture.builder_pid.to_string())).unwrap();
     let first = victim.reference.clone();
     let TelemetryRecord::Activity(victim) = &victim.row.record else { panic!() };

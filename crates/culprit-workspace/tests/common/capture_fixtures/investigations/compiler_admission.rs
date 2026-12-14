@@ -182,7 +182,7 @@ pub fn compiler_admission_evidence() -> (CollectionDescription, Vec<TelemetryRec
             .matches_request(&CollectionRequest {
                 subject: fixture.intent.subject(),
                 selection: fixture.intent.selection().unwrap(),
-                budget: fixture.intent.budget
+                budget: fixture.intent.qualification.budget().clone()
             })
             .is_ok()
     );

@@ -82,7 +82,7 @@ fn shared_worker_source_result_reuses_the_input_owner_only_with_exact_original_l
         "a dataset/shared label cannot supply the absent admission lineage"
     );
     let mut changed = lineage.clone();
-    changed.intent_key = digest(b"changed-admission");
+    changed.intent_key = culprit_model::Digest::sha256(b"changed-admission");
     assert!(eligible_source(&source, Some(&changed)).is_err());
     let mut changed = source.clone();
     let CollectionTarget::Shared(member) = &mut changed.target else { panic!() };

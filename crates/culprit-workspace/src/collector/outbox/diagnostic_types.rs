@@ -115,9 +115,11 @@ pub(crate) fn controller_target<'a>(
         return Err(locate_error!(problem(OutboxProblem::Integrity)));
     }
     Ok(match &source.observation {
-        obs if obs.is_source_read_result() => {
-            investigation.ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?.focus.target()
-        }
+        obs if obs.is_source_read_result() => investigation
+            .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?
+            .checked_intent()?
+            .focus
+            .target(),
         SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
             &result.focus.target
         }

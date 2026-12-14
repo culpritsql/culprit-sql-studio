@@ -24,9 +24,9 @@ impl ScheduleDomain for NativeSchedule {
             key: intent.key()?,
             episode_stage_key: intent.episode_stage_key()?,
             episode_id: &intent.episode_id,
-            recipe_id: &intent.recipe_id,
-            recipe_version: intent.recipe_version,
-            budget: &intent.budget,
+            recipe_id: intent.qualification.recipe_id(),
+            recipe_version: intent.qualification.recipe_version(),
+            budget: intent.qualification.budget(),
             subject: intent.subject(),
         })
     }

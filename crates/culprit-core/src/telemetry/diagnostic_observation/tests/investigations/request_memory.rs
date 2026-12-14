@@ -71,7 +71,7 @@ fn request_memory_lineage_reconstructs_only_its_exact_original_request_and_teste
     let mut request = CollectionRequest {
         subject: intent.subject(),
         selection: intent.selection().unwrap(),
-        budget: intent.budget.clone(),
+        budget: intent.qualification.budget().clone(),
     };
     let mut manifest = CollectionManifest {
         investigation: Some(owner.clone()),
@@ -87,15 +87,14 @@ fn request_memory_lineage_reconstructs_only_its_exact_original_request_and_teste
     let mut changed = intent.focus.clone();
     changed.activity_participant_mut().unwrap().original.key.request.as_mut().unwrap().generation =
         "replaced-request".into();
-    assert!(owner.reconstruct(&changed).is_err());
+    assert!(!owner.matches_intent(&changed, &intent));
 }
 
 #[test]
 fn memory_stage_is_finite_and_recipe_or_receipt_versions_do_not_make_competing_questions() {
     let (intent, _, _, _) = memory_intent();
     let mut newer = intent.clone();
-    newer.recipe_version += 1;
-    newer.qualification.measured_mut().unwrap().recipe_version = newer.recipe_version;
+    newer.qualification.measured_mut().unwrap().recipe_version += 1;
     assert!(newer.is_valid());
     assert_ne!(newer.key().unwrap(), intent.key().unwrap());
     assert_eq!(newer.episode_stage_key().unwrap(), intent.episode_stage_key().unwrap());

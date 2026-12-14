@@ -218,13 +218,13 @@ fn paired_lineage_restores_the_admitted_question_with_no_native_header_or_no_nat
     manifest.request = CollectionRequest {
         subject: intent.subject(),
         selection: intent.selection().unwrap(),
-        budget: intent.budget.clone(),
+        budget: intent.qualification.budget().clone(),
     };
     manifest.investigation = Some(lineage.clone());
     assert_eq!(manifest.investigation_intent().unwrap(), Some(intent.clone()));
     let source = case.result(&intent);
     assert!(source.diagnostic_focus().is_none(), "header cannot supply a lost trigger");
-    assert_eq!(lineage.intent_for_source(&source).unwrap(), intent);
+    assert_eq!(lineage.intent_for_source(&source).unwrap(), &intent);
     manifest.description = Some(source);
     assert_eq!(manifest.investigation_intent().unwrap(), Some(intent.clone()));
     let mut encoded = serde_json::to_value(&lineage).unwrap();
@@ -289,16 +289,16 @@ fn changed_result_owner_role_parent_or_private_original_cannot_repair_a_paired_r
         assert!(lineage.intent_for_source(&source).is_err(), "{field}");
     }
     let mut private = lineage.clone();
-    private.focus.activity_participant_mut().unwrap().original.statement =
+    private.intent.focus.activity_participant_mut().unwrap().original.statement =
         culprit_model::plan::DefinitionPayload::sql_with_grammar(
             "SELECT secret FROM private_input",
             crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).grammar(),
         );
-    assert!(private.reconstruct(&private.focus).is_err());
+    assert!(private.checked_intent().is_err());
     assert!(!private.matches_request(&CollectionRequest {
         subject: intent.subject(),
         selection: intent.selection().unwrap(),
-        budget: intent.budget.clone()
+        budget: intent.qualification.budget().clone()
     }));
 }
 

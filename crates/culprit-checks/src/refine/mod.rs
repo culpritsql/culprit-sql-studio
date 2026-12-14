@@ -30,17 +30,14 @@ use culprit_model::finding::{
 use culprit_model::plan::{NativePlanFacts, PlanWire, PortablePlan};
 use culprit_model::refinement::RefinementDecision;
 use culprit_model::resources::SizeBaseline;
-use culprit_model::sql::{
-    main_statement,
-    scanner::{RawSpan, ScanOptions, scan_spans},
-};
+use culprit_model::sql::main_statement;
 use culprit_model::waits::WaitStat;
 use culprit_model::workload::{PlanVariant, QueryCosts, QueryStat, Workload};
 use culprit_model::{CheckPlans, FindingId, Profile, ServerInfo, SnapshotBase};
 
 use crate::regression::PlanVariantTiming;
 use culprit_check_kit::sql_lint::{
-    MAX_LINT_SQL_BYTES, MAX_LINT_TOKENS_PER_STATEMENT, TokenizeError, try_tokenize_bounded, unquote_ident_for_grammar,
+    MAX_LINT_SQL_BYTES, MAX_LINT_TOKENS_PER_STATEMENT, TokenizeError, try_tokenize_bounded,
 };
 
 /// Maximum SQL statement or fix byte length lexed during refinement.
@@ -280,94 +277,6 @@ pub(crate) fn admitted_query_plan<'a, P: RefinePlan, C, V, W>(
     plans: Option<CheckPlans<'_>>,
 ) -> Option<&'a PortablePlan> {
     q.plan.as_ref()?.admitted_portable(plans)
-}
-
-fn unescape_quoted_identifier(body: &str, close: char, backslash_escapes: bool) -> Option<String> {
-    if !backslash_escapes {
-        let doubled = format!("{close}{close}");
-        return Some(body.replace(&doubled, &close.to_string()));
-    }
-    let mut out = String::with_capacity(body.len());
-    let mut chars = body.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            let escaped = chars.next()?;
-            if escaped == '\\' || escaped == close {
-                out.push(escaped);
-            } else if matches!(escaped, 'a' | 'b' | 'e' | 'f' | 'n' | 'r' | 't' | 'v' | '0' | 'x' | 'u' | 'U') {
-                // Fail closed on C/hex/Unicode escape sequences rather than misdecoding them.
-                return None;
-            } else {
-                out.push(escaped);
-            }
-        } else if c == close && chars.peek() == Some(&close) {
-            chars.next();
-            out.push(close);
-        } else {
-            out.push(c);
-        }
-    }
-    Some(out)
-}
-
-fn refine_identifier_parts(value: &str, grammar: &GrammarProfile) -> Option<Vec<(String, bool)>> {
-    let mut parts = Vec::new();
-    let mut expect_ident = true;
-    let mut failed = false;
-    scan_spans(value, ScanOptions::for_editor(grammar), |span| match span {
-        RawSpan::Whitespace(_) => true,
-        RawSpan::Word(word) if expect_ident => {
-            if word.is_empty() {
-                failed = true;
-                return false;
-            }
-            parts.push((word.to_owned(), false));
-            expect_ident = false;
-            true
-        }
-        RawSpan::QuotedIdentifier { open, close, body, closed, .. } if expect_ident => {
-            if !closed {
-                failed = true;
-                return false;
-            }
-            let backslash_escapes = match open {
-                '`' => grammar.backtick_identifier_backslash_escapes,
-                '"' => grammar.double_quoted_identifier_backslash_escapes,
-                _ => false,
-            };
-            let Some(unescaped) = unescape_quoted_identifier(body, close, backslash_escapes) else {
-                failed = true;
-                return false;
-            };
-            if unescaped.trim().is_empty() {
-                failed = true;
-                return false;
-            }
-            parts.push((unescaped, true));
-            expect_ident = false;
-            true
-        }
-        RawSpan::Punct(".") if !expect_ident => {
-            expect_ident = true;
-            true
-        }
-        _ => {
-            failed = true;
-            false
-        }
-    });
-    if failed || expect_ident || parts.is_empty() {
-        return None;
-    }
-    Some(parts)
-}
-
-fn normalized_refine_ident(spelling: &str, was_quoted: bool, grammar: &GrammarProfile) -> String {
-    if grammar.catalog_identifier_case_may_be_ambiguous || (!was_quoted && grammar.lowercase_bare_catalog_identifiers) {
-        spelling.to_ascii_lowercase()
-    } else {
-        spelling.to_owned()
-    }
 }
 
 fn normalized_catalog_ident(catalog: &str, grammar: &GrammarProfile) -> String {
@@ -734,33 +643,6 @@ pub fn without_database(text: &str, database: &str, grammar: &GrammarProfile) ->
     text.replace(&prefix, &open)
 }
 
-/// Whether two table references refer to the same table under `grammar`.
-/// When both include a schema qualifier, both schema and table must match; otherwise the table leaf must match.
-pub(crate) fn same_table_ref(a: &str, b: &str, grammar: &GrammarProfile) -> bool {
-    match (refine_identifier_parts(a, grammar), refine_identifier_parts(b, grammar)) {
-        (Some(pa), Some(pb)) => match (pa.as_slice(), pb.as_slice()) {
-            ([.., (sa, saq), (ta, taq)], [.., (sb, sbq), (tb, tbq)]) => {
-                normalized_refine_ident(sa, *saq, grammar) == normalized_refine_ident(sb, *sbq, grammar)
-                    && normalized_refine_ident(ta, *taq, grammar) == normalized_refine_ident(tb, *tbq, grammar)
-            }
-            ([.., (ta, taq)], [.., (tb, tbq)]) => {
-                normalized_refine_ident(ta, *taq, grammar) == normalized_refine_ident(tb, *tbq, grammar)
-            }
-            _ => false,
-        },
-        _ => table_leaf_for_grammar(a, grammar) == table_leaf_for_grammar(b, grammar),
-    }
-}
-
-pub(crate) fn table_leaf_for_grammar(name: &str, grammar: &GrammarProfile) -> String {
-    if let Some(parts) = refine_identifier_parts(name, grammar)
-        && let Some((leaf, _)) = parts.last()
-    {
-        return leaf.to_ascii_lowercase();
-    }
-    unquote_ident_for_grammar(name, grammar).rsplit('.').next().unwrap_or(name).to_ascii_lowercase()
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct WriteTarget {
     pub(crate) verb: &'static str,
@@ -792,13 +674,6 @@ impl TableCatalogIndex {
         )
     }
 
-    #[cfg(test)]
-    fn find_parts(&self, parts: &[(String, bool)], grammar: &GrammarProfile) -> Option<TableMatch> {
-        let ((name, quoted), prefix) = parts.split_last()?;
-        let schema = prefix.last().map(|(schema, quoted)| normalized_refine_ident(schema, *quoted, grammar));
-        self.lookup(schema, normalized_refine_ident(name, *quoted, grammar))
-    }
-
     /// Return a local lookup key only when all supplied qualifiers identify this database.
     fn local_key(
         database: &str,
@@ -810,6 +685,10 @@ impl TableCatalogIndex {
         }
         let schema = name.schema.as_ref().map(|schema| normalized_catalog_ident(schema.as_str(), grammar));
         Some((schema, normalized_catalog_ident(name.relation.as_str(), grammar)))
+    }
+
+    pub(crate) fn unique_table_name(&self, name: &str, grammar: &GrammarProfile) -> bool {
+        matches!(self.lookup(None, normalized_catalog_ident(name, grammar)), Some(TableMatch::Unique(_)))
     }
 
     /// A plan supplies decoded identifiers. Do not split dots inside a quoted component.
@@ -857,10 +736,10 @@ impl TableCatalogIndex {
         if raw.len() > MAX_REFINE_TABLE_NAME_BYTES {
             return None;
         }
-        match self.find_parts(&refine_identifier_parts(raw, grammar)?, grammar)? {
-            TableMatch::Unique(position) => Some(position),
-            TableMatch::Ambiguous => None,
-        }
+        let parts = culprit_check_kit::sql_lint::identifier_parts_for_grammar(raw, grammar)?;
+        let (name, prefix) = parts.split_last()?;
+        let schema = prefix.last().map(|schema| normalized_catalog_ident(schema, grammar));
+        self.lookup(schema, normalized_catalog_ident(name, grammar))?.position()
     }
 
     /// Every modification in the plan must resolve to one and the same catalog row.
@@ -1075,7 +954,7 @@ mod tests {
 
     use super::{
         MAX_REFINE_SQL_BYTES, RefineSnapshot, TableCatalogIndex, creates_something, missing_index_serves_scan,
-        names_table_for_grammar, table_leaf_for_grammar, without_database,
+        names_table_for_grammar, without_database,
     };
 
     #[test]
@@ -1118,8 +997,9 @@ mod tests {
     fn schema_qualified_matching_and_grammar_unquoting_respect_schemas() {
         assert!(missing_index_serves_scan(&["Status".into(), "CreatedAt".into()], &["status".into()]));
         assert!(!missing_index_serves_scan(&["customer_id".into(), "status".into()], &["status".into()]));
-        assert_eq!(table_leaf_for_grammar(r#""shop"."Orders""#, &DOUBLE_GRAMMAR), "orders");
-        assert_eq!(table_leaf_for_grammar("[dbo].[Orders]", &BRACKET_GRAMMAR), "orders");
+        let parts = culprit_check_kit::sql_lint::identifier_parts_for_grammar;
+        assert_eq!(parts(r#""shop"."Orders""#, &DOUBLE_GRAMMAR).unwrap(), ["shop", "Orders"]);
+        assert_eq!(parts("[dbo].[Orders]", &BRACKET_GRAMMAR).unwrap(), ["dbo", "Orders"]);
         assert!(names_table_for_grammar(r#""shop"."orders""#, "shop", "orders", &DOUBLE_GRAMMAR));
         assert!(!names_table_for_grammar(r#""archive"."orders""#, "shop", "orders", &DOUBLE_GRAMMAR));
 
@@ -1401,13 +1281,18 @@ mod tests {
         assert!(names_table_for_grammar("public.Orders", "public", "orders", &pg_like));
         assert!(!names_table_for_grammar(r#""public"."Orders""#, "public", "orders", &pg_like));
         assert!(names_table_for_grammar(r#""public"."Orders""#, "public", "Orders", &pg_like));
-        assert!(super::same_table_ref("public.Orders", "public.orders", &pg_like));
-        assert!(!super::same_table_ref(r#""public"."Orders""#, r#""public"."orders""#, &pg_like));
+        let pg_names = TableCatalogIndex::from_names([("public", "Orders"), ("public", "orders")], &pg_like);
+        assert_eq!(pg_names.find_target("public.Orders", &pg_like), pg_names.find_target("public.orders", &pg_like));
+        assert_ne!(
+            pg_names.find_target(r#""public"."Orders""#, &pg_like),
+            pg_names.find_target(r#""public"."orders""#, &pg_like)
+        );
 
         let mut ci_like = test_grammar(IdentifierQuote::BracketDoubling, true, false, HashLineComment::Disabled);
         ci_like.catalog_identifier_case_may_be_ambiguous = true;
         assert!(names_table_for_grammar("[Shop].[Orders]", "shop", "orders", &ci_like));
-        assert!(super::same_table_ref("[Shop].[Orders]", "shop.orders", &ci_like));
+        let ci_names = TableCatalogIndex::from_names([("shop", "orders")], &ci_like);
+        assert_eq!(ci_names.find_target("[Shop].[Orders]", &ci_like), ci_names.find_target("shop.orders", &ci_like));
     }
 
     #[test]
@@ -1423,8 +1308,12 @@ mod tests {
         assert!(names_table_for_grammar(r"`a\\`.`b`", r"a\", "b", &backslash_ident_grammar));
         assert!(names_table_for_grammar(r"`a\`b`.`tbl`", "a`b", "tbl", &backslash_ident_grammar));
         assert!(!names_table_for_grammar(r"`a\`", "a", "a", &backslash_ident_grammar));
-        assert!(super::same_table_ref(r"`db\.name`.`tbl`", r"`db.name`.`tbl`", &backslash_ident_grammar));
-        assert!(super::same_table_ref(r"`a\\`.`b`", r"`a\\`.`b`", &backslash_ident_grammar));
+        let names = TableCatalogIndex::from_names([("db.name", "tbl"), (r"a\", "b")], &backslash_ident_grammar);
+        assert_eq!(
+            names.find_target(r"`db\.name`.`tbl`", &backslash_ident_grammar),
+            names.find_target(r"`db.name`.`tbl`", &backslash_ident_grammar)
+        );
+        assert_eq!(names.find_target(r"`a\\`.`b`", &backslash_ident_grammar), Some(1));
 
         let mut string_dq_grammar =
             test_grammar(IdentifierQuote::BacktickDoubling, false, true, HashLineComment::Always);

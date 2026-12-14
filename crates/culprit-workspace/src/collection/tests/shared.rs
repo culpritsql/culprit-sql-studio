@@ -50,7 +50,7 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
     let request = CollectionRequest {
         subject: intent.subject(),
         selection: intent.selection().unwrap(),
-        budget: intent.budget.clone(),
+        budget: intent.qualification.budget().clone(),
     };
     let admitted = FleetSourceAdmission {
         window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &request.budget).unwrap(),

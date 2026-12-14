@@ -168,6 +168,17 @@ pub struct FocusedRequestRead<Row> {
     pub observations: Vec<Row>,
 }
 
+impl<Row> FocusedRequestRead<Row> {
+    /// Report readback gaps without editing the original membership, count or coverage.
+    pub fn reported_source(&self, read_complete: bool) -> Result<culprit_model::SourceOutcome> {
+        let observed = self.observations.len();
+        if !self.outcome.accepts_readback(&self.coverage, observed, read_complete) {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        culprit_model::coverage::read_outcome(&self.coverage, observed, read_complete)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct FocusedRequestOutcome {
     pub binding: FocusedRequestBinding,
@@ -192,6 +203,18 @@ impl FocusedRequestOutcome {
                         }
                 }
             }
+    }
+
+    fn accepts_readback(self, coverage: &StateSourceCoverage, observed: usize, read_complete: bool) -> bool {
+        observed <= coverage.records as usize
+            && (!read_complete || observed == coverage.records as usize)
+            && coverage.is_valid()
+            && self.matches_coverage(coverage)
+    }
+
+    fn matches_coverage(self, coverage: &StateSourceCoverage) -> bool {
+        coverage.records as usize <= crate::MAX_FOCUSED_REQUEST_OBSERVATIONS
+            && self.fits_coverage(coverage.records, coverage.state)
     }
 
     pub fn fits_coverage(self, records: u32, state: SourceState) -> bool {
@@ -242,6 +265,24 @@ mod tests {
     use culprit_model::{
         DatabaseIdentity, EngineId, NativeActivityIdentity, SharedResourceIdentity, SharedResourceKind,
     };
+
+    #[test]
+    fn focused_readback_can_omit_an_observed_point_but_cannot_replace_the_native_outcome_or_count() {
+        let observed = FocusedRequestOutcome {
+            binding: FocusedRequestBinding::Independent,
+            membership: FocusedRequestMembership::Observed,
+        };
+        let one = StateSourceCoverage::collected("request".into(), 1);
+        assert!(observed.accepts_readback(&one, 1, true));
+        assert!(observed.accepts_readback(&one, 0, false));
+        assert!(!observed.accepts_readback(&one, 0, true));
+        assert!(!observed.accepts_readback(&one, 2, false));
+        let empty = StateSourceCoverage::observed("request".into(), 0, true);
+        let missing = FocusedRequestOutcome { membership: FocusedRequestMembership::NotObserved, ..observed };
+        assert!(missing.accepts_readback(&empty, 0, true));
+        assert!(!observed.accepts_readback(&empty, 0, true));
+        assert!(!missing.accepts_readback(&one, 0, false));
+    }
 
     #[test]
     fn current_native_scope_cannot_fill_missing_original_authority_or_relax_an_original_role() {

@@ -412,7 +412,10 @@ fn numerically_equal_cost_accounting_cannot_replace_the_original_immutable_inten
     let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
     assert!(result_matches_intent(&source, Some(&lineage), &intent).unwrap());
     let lineage = DiagnosticInvestigationLineage::from_intent(&changed).unwrap();
-    assert!(lineage.reconstruct(&changed.focus).is_ok(), "the other lineage is independently valid");
+    assert!(
+        lineage.checked_intent().is_ok_and(|intent| intent.focus == changed.focus),
+        "the other lineage is independently valid"
+    );
     assert!(!result_matches_intent(&source, Some(&lineage), &intent).unwrap());
 }
 

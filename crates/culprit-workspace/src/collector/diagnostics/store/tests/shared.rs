@@ -135,7 +135,7 @@ impl SharedInvestigation {
         let request = CollectionRequest {
             subject: self.intent.subject(),
             selection: self.intent.selection().unwrap(),
-            budget: self.intent.budget.clone(),
+            budget: self.intent.qualification.budget().clone(),
         };
         let result = ActivityWaitFocusResult {
             focus: self.intent.focus.page_wait().unwrap().clone(),
@@ -436,7 +436,7 @@ fn a_shared_intent_or_epoch_substitution_is_rejected_before_derived_allocation()
     let before = fixture.captures();
     let mut replaced = input.clone();
     let owner = replaced.investigation.as_mut().unwrap();
-    owner.qualification.measured_mut().unwrap().read_metrics.templates[0].client_elapsed_ms = -0.0;
+    owner.intent.qualification.measured_mut().unwrap().read_metrics.templates[0].client_elapsed_ms = -0.0;
     assert!(fixture.files.commit_diagnostics(replaced, update.clone()).is_err());
     assert_eq!(fixture.captures(), before);
     let mut foreign = input;

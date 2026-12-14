@@ -158,7 +158,7 @@ async fn the_real_planner_resolves_a_distinct_followup_ceiling_without_repaying_
         harness.backend.followup_budget =
             caller.map(|max_queries| CollectionBudget { max_queries, ..CollectionBudget::default() });
         let candidate = harness.prepare(&CollectionCancellation::default()).await.unwrap().pop().unwrap();
-        assert_eq!(candidate.intent.budget.max_queries, caller.unwrap_or(6).min(25));
+        assert_eq!(candidate.intent.qualification.budget().max_queries, caller.unwrap_or(6).min(25));
         assert_eq!(harness.inventory.targets[0].schedules[0].budget.max_queries, 6);
         assert!(candidate.intent.qualification.cost_evidence().is_none());
         assert_eq!(harness.backend.verified.load(Ordering::SeqCst), 0, "no measured artifact is invented or resolved");

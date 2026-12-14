@@ -106,7 +106,7 @@ fn failed_owned_attempt_retains_exact_intent_before_description_and_rejects_fore
     intent.qualification.measured_mut().unwrap().read_metrics.templates[0].client_elapsed_ms = 0.0;
     let owner = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
     let mut requested = request(intent.focus.page_wait().unwrap().clone());
-    requested.budget = intent.budget.clone();
+    requested.budget = intent.qualification.budget().clone();
     let reservation = files.reserve("fixture", &requested).unwrap();
     let identity = reservation.entry.identity.clone();
     let writer = crate::collector::record_verification::create(
@@ -159,7 +159,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     let intent = admitted_intent(&input);
     let owner = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
     let mut requested = request(intent.focus.page_wait().unwrap().clone());
-    requested.budget = intent.budget.clone();
+    requested.budget = intent.qualification.budget().clone();
     let reservation = files.reserve("fixture", &requested).unwrap();
     let identity = reservation.entry.identity.clone();
     let directory = reservation.directory.clone();
@@ -236,7 +236,7 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     assert_eq!(snapshot.records, 0);
     assert!(!snapshot.sources[0].complete_scope);
     assert_eq!(result.request, PageWaitRequestState::Missing);
-    assert_eq!(retained.reconstruct(&result.focus.clone().into()).unwrap().key().unwrap(), intent.key().unwrap());
+    assert!(retained.matches_intent(&result.focus.clone().into(), &intent));
     let mut wrong_source = reopened.manifest().clone();
     wrong_source.source.target = culprit_model::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::MSSQL,

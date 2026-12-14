@@ -104,7 +104,7 @@ impl Investigations {
         let request = CollectionRequest {
             subject: job.subject.clone(),
             selection: ready.intent.selection()?,
-            budget: ready.intent.budget.clone(),
+            budget: ready.intent.qualification.budget().clone(),
         };
         let capture = match admitted
             .capture_routed(
@@ -248,9 +248,9 @@ impl Investigations {
         if !recipe_catalog_is_valid(&catalog) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let Some(recipe) =
-            catalog.iter().find(|recipe| recipe.id == intent.recipe_id && recipe.version == intent.recipe_version)
-        else {
+        let Some(recipe) = catalog.iter().find(|recipe| {
+            recipe.id == intent.qualification.recipe_id() && recipe.version == intent.qualification.recipe_version()
+        }) else {
             return Ok(Revalidation::Withheld(DiagnosticAnalysisIssue::Unsupported));
         };
         let Some(component) = planning::metadata(backend.qualification_component(&target.connection))? else {
