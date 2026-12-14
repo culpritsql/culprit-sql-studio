@@ -3,22 +3,14 @@
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_model::{
-    finding::{Category, CheckInfo},
-    resources::signal_id,
-    t,
-};
-use culprit_mssql::pressure_checks::compilation_queue::ID;
+use culprit_model::{finding::CheckInfo, resources::signal_id, t};
 
 pub fn compile_queue_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.compile_queue.info.title"),
-        category: Category::Queries,
-        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
-        requires: vec![],
-        description: t!("check.compile_queue.info.description"),
-    })
+    culprit_mssql::pressure_checks::compilation_queue::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.compile_queue.info.title"),
+        t!("check.compile_queue.info.description"),
+    )
 }
 
 check!(

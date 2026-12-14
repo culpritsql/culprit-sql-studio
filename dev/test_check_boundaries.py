@@ -2771,6 +2771,49 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
             BOUNDARIES.verify_ceilings(self.root)
 
+    def test_graded_signals_follow_only_the_imported_static_check_declaration(self):
+        self.write("crates/culprit-checks/Cargo.toml", '[package]\nname = "culprit-checks"\n')
+        owner = self.write("crates/culprit-checks/src/lib.rs", """
+            pub mod rates {
+                const ID: &str = "portable-churn";
+                pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| {
+                    CheckDecl::new(CheckId::parse(ID).expect("catalog"), category)
+                });
+            }
+            pub mod queue {
+                pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| {
+                    CheckDecl::new(CheckId::parse("queue").expect("catalog"), category)
+                });
+            }
+        """)
+        registration = self.write("crates/culprit-core/src/analysis/checks/rates.rs", """
+            use culprit_checks::rates::POLICY as GRADED;
+            fn portable_info() -> CheckInfo { GRADED.info(roster, title, words) }
+            fn queue_info() -> CheckInfo { culprit_checks::queue::POLICY.info(roster, title, words) }
+            check!(PortableCheck: portable_info, kit = run, evidence = &[]);
+            check!(QueueCheck: queue_info, kit = run, evidence = &[]);
+        """)
+
+        def owners():
+            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
+
+        self.assertEqual(owners(), {"portable-churn": {registration}, "queue": {registration}})
+        BOUNDARIES.verify_ceilings(self.root)
+        for source, before, replacement in (
+            (owner, "pub static POLICY", "#[cfg(test)] pub static POLICY"),
+            (owner, "LazyLock<CheckDecl>", "LazyLock<Other>"),
+            (owner, "pub mod rates", "pub mod different"),
+            (registration, "queue::POLICY", "unrelated::POLICY"),
+            (registration, "GRADED.info", "GRADED().info"),
+            (registration, "as GRADED;", "as GRADED; use culprit_checks::queue::POLICY as GRADED;"),
+        ):
+            with self.subTest(replacement=replacement):
+                original = source.read_text()
+                source.write_text(original.replace(before, replacement))
+                with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
+                    owners()
+                source.write_text(original)
+
     def test_only_the_registered_constructor_argument_can_parse_a_declared_check_id(self):
         self.write("crates/culprit-checks/Cargo.toml", '[package]\nname = "culprit-checks"\n')
         owner = self.write("crates/culprit-checks/src/lib.rs", """

@@ -1,26 +1,18 @@
 //! Attach the qualified original native statement-cache row to its Kit finding.
 
 use crate::analysis::checks::context::CheckContext;
-use culprit_model::{
-    finding::{Category, CheckInfo},
-    key, t,
-};
+use culprit_model::{finding::CheckInfo, key, t};
 
 use crate::analysis::checks::pressure::*;
 use crate::{analysis::evidence::Requirement as Evidence, source_id};
 use culprit_mssql::memory_grant::MemoryGrantDiagnosis;
 
-const ID: &str = "memory-grant";
-
 pub fn memory_grant_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.memory_grant.info.title"),
-        category: Category::Queries,
-        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
-        requires: vec![],
-        description: t!("check.memory_grant.info.description"),
-    })
+    culprit_mssql::memory_grant::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.memory_grant.info.title"),
+        t!("check.memory_grant.info.description"),
+    )
 }
 
 check!(

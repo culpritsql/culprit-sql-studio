@@ -5,9 +5,9 @@
 pub(crate) use crate::Finding;
 #[cfg(test)]
 pub(crate) use crate::{Pressure, SnapshotDraft as Snapshot};
+pub(crate) use culprit_model::finding::CheckInfo;
 #[cfg(test)]
 pub(crate) use culprit_model::finding::Confidence;
-pub(crate) use culprit_model::finding::{Category, CheckInfo};
 #[cfg(test)]
 pub(crate) use culprit_model::waits::WaitClass;
 pub(crate) use culprit_model::{engine_access::EngineAccess, t};
@@ -98,9 +98,9 @@ pub(crate) use health::{grade_findings, grade_on_evidence_in};
 
 pub(crate) fn graded_declarations() -> [&'static culprit_check_kit::CheckDecl; 4] {
     [
-        &worker_pressure::DECLARATION,
-        &held_cleanup::DECLARATION,
-        &crate::analysis::checks::mssql::memory_queue::DECLARATION,
+        &culprit_checks::worker_pressure::DECLARATION,
+        &culprit_checks::held_cleanup::DECLARATION,
+        &culprit_mssql::memory_queue::DECLARATION,
         &culprit_mssql::pressure_checks::compilation_queue::DECLARATION,
     ]
 }

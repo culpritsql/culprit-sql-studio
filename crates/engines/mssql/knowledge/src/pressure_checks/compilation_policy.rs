@@ -22,7 +22,7 @@ use std::sync::LazyLock;
 pub const ID: &str = "compilation-policy";
 const MAX_POLICY_FINDINGS: usize = 5;
 
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Queries);
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.requires = &[

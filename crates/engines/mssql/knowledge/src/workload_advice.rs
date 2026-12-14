@@ -18,11 +18,11 @@ pub(crate) fn handle(query: &culprit_model::workload::QueryStat) -> culprit_chec
 }
 
 fn declaration(
-    id: &str,
+    id: CheckId,
     role: FindingRole,
     requires: &'static [culprit_check_kit::evidence::Requirement],
 ) -> CheckDecl {
-    let mut declaration = CheckDecl::new(CheckId::parse(id).expect("declared check ID"), Category::Queries);
+    let mut declaration = CheckDecl::new(id, Category::Queries);
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     declaration.capabilities = &[Capability::IntervalHistory];
     declaration.requires = requires;

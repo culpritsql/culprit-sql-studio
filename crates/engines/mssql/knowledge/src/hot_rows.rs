@@ -20,13 +20,11 @@ use culprit_model::{
     workload::{PER_DAY_MIN_HOURS, RATE_MIN_HOURS},
 };
 
-pub fn declaration() -> CheckDecl {
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = kit::declaration(CheckId::parse("hot-rows").expect("declared check ID"), Category::Indexes);
     declaration.requires = &[Requirement::Source("index contention")];
     declaration
-}
-
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(declaration);
+});
 
 #[derive(Clone, EngineOwners)]
 #[engine_owners(api = culprit_model)]

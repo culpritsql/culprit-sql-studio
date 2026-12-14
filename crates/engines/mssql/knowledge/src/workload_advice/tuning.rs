@@ -38,8 +38,13 @@ use index_advice::{CreateIndex, DropIndex};
 pub const ID: &str = "tuning-advice";
 pub const SOURCE: &str = "tuning";
 
-static DECLARATION: LazyLock<CheckDecl> =
-    LazyLock::new(|| declaration(ID, FindingRole::TuningAdvice, &[Requirement::Source(SOURCE)]));
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    declaration(
+        culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        FindingRole::TuningAdvice,
+        &[Requirement::Source(SOURCE)],
+    )
+});
 
 struct QueryImpact {
     share: f64,

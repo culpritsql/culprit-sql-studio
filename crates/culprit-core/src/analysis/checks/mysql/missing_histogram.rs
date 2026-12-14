@@ -5,24 +5,17 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_model::{
-    SnapshotBase,
-    finding::{Category, CheckInfo},
-    t,
-};
+use culprit_model::{SnapshotBase, finding::CheckInfo, t};
 #[cfg(test)]
 use culprit_mysql_knowledge::histograms::histogram_steps;
 use culprit_mysql_knowledge::histograms::{HistogramDiagnosis, histogram_queries};
 
 pub fn missing_histogram_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: culprit_model::CheckId::parse("missing-histogram").expect("declared check ID"),
-        title: t!("check.missing_histogram.info.title"),
-        category: Category::Maintenance,
-        engines: vec![culprit_portable_roster::engine_ids::MYSQL],
-        requires: vec![],
-        description: t!("check.missing_histogram.info.description"),
-    })
+    culprit_mysql_knowledge::histograms::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.missing_histogram.info.title"),
+        t!("check.missing_histogram.info.description"),
+    )
 }
 
 check!(

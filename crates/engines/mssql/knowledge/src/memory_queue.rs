@@ -22,7 +22,7 @@ pub use recorded::{MAX_DISPLAYED_CONTEXTS, MAX_STATEMENT_CHARACTERS, QueuePoint}
 
 const MINUTE_MS: f64 = 60_000.0;
 
-pub fn declaration() -> CheckDecl {
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = kit::declaration(
         culprit_model::CheckId::parse("memory-queue").expect("declared check ID"),
         Category::Configuration,
@@ -40,9 +40,7 @@ pub fn declaration() -> CheckDecl {
         key: culprit_model::MetricKey::parse(signal_id::MEMORY_GRANTS_PENDING).expect("a valid signal key"),
     });
     declaration
-}
-
-pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(declaration);
+});
 
 pub struct MemoryQueueDiagnosis {
     point: Contributed<Option<QueuePoint>>,

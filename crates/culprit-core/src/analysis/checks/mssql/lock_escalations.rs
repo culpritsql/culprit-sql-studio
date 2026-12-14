@@ -1,10 +1,7 @@
 //! Bind measured lock counters and admitted statement candidates to SQL Server's escalation diagnosis.
 
 use crate::analysis::checks::context::CheckContext;
-use culprit_model::{
-    finding::{Category, CheckInfo},
-    t,
-};
+use culprit_model::{finding::CheckInfo, t};
 
 use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
@@ -12,17 +9,12 @@ use culprit_check_kit::Contributed;
 use culprit_mssql::catalog::index_operations::contention::{history::IndexPopulation, workload::IndexWorkload};
 use culprit_mssql::lock_escalations::{EscalationRead, LockEscalationsDiagnosis};
 
-const ID: &str = "lock-escalations";
-
 pub fn lock_escalations_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.lock_escalations.info.title"),
-        category: Category::Indexes,
-        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
-        requires: vec![],
-        description: t!("check.lock_escalations.info.description"),
-    })
+    culprit_mssql::lock_escalations::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.lock_escalations.info.title"),
+        t!("check.lock_escalations.info.description"),
+    )
 }
 
 check!(

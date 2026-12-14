@@ -4,23 +4,15 @@ use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_model::{
-    Capability,
-    finding::{Category, CheckInfo},
-    t,
-};
-use culprit_mssql::workload_advice::plan_regression::{ID, PlanRegression};
+use culprit_model::{finding::CheckInfo, t};
+use culprit_mssql::workload_advice::plan_regression::PlanRegression;
 
 pub fn plan_regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    let _ = engines;
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.plan_regression.info.title"),
-        category: Category::Queries,
-        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
-        requires: vec![Capability::IntervalHistory],
-        description: t!("check.plan_regression.info.description"),
-    }
+    culprit_mssql::workload_advice::plan_regression::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.plan_regression.info.title"),
+        t!("check.plan_regression.info.description"),
+    )
 }
 
 check!(

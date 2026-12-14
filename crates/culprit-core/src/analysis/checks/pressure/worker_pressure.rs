@@ -6,29 +6,17 @@ use crate::analysis::checks::context::CheckContext;
 use super::Snapshot;
 use super::{EngineAccess, Finding};
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::{CheckDecl, Contributed};
-use culprit_checks::worker_pressure::{WordsPolicy, WorkerPressureDiagnosis, declaration};
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, SectionProvenance, UtcInstant, t};
-use std::sync::LazyLock;
-
-const ID: &str = "worker-pressure";
-
-fn declared_id() -> CheckId {
-    CheckId::parse(ID).expect("declared check ID")
-}
-
-pub(super) static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| declaration(declared_id()));
+use culprit_check_kit::Contributed;
+use culprit_checks::worker_pressure::{WordsPolicy, WorkerPressureDiagnosis};
+use culprit_model::finding::CheckInfo;
+use culprit_model::{SectionProvenance, UtcInstant, t};
 
 pub fn worker_pressure_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.worker_pressure.info.title"),
-        category: Category::Configuration,
-        engines: engines.where_supported(|s| s.operational_signals),
-        requires: vec![],
-        description: t!("check.worker_pressure.info.description"),
-    }
+    culprit_checks::worker_pressure::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.worker_pressure.info.title"),
+        t!("check.worker_pressure.info.description"),
+    )
 }
 
 check!(
@@ -63,7 +51,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> culprit_model::error:
             (connections::idle, connections::fix)
         };
     let policy = WordsPolicy { idle, fix, queue: culprit_mssql::worker_queue::words };
-    Ok(WorkerPressureDiagnosis::new(declared_id(), queue, policy))
+    Ok(WorkerPressureDiagnosis::bind(queue, policy))
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
