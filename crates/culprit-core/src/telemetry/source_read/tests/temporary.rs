@@ -506,6 +506,59 @@ fn bounded_answer_keeps_full_native_population_counts_and_explicit_receipt_prefi
 }
 
 #[test]
+fn sparse_task_replay_requires_the_original_prefix_and_a_possible_count_after_the_cap() {
+    let original = fixture(true);
+    let tasks = (0..12)
+        .map(|id| {
+            let mut row = task(id);
+            if id >= 10 {
+                row.user_allocated_pages = Some("0".into());
+            }
+            row
+        })
+        .collect();
+    let (source, capture, rows) = result(&original, tasks, culprit_model::coverage::SourceState::Collected);
+    let rows = rows.iter().map(|(receipt, row)| (receipt, row)).collect::<Vec<_>>();
+    let answer = original
+        .focus
+        .temporary_resource_answer(&original.source, &original.original, &source, &capture, &rows)
+        .unwrap();
+    let reopened = rows
+        .iter()
+        .map(|&(receipt, row)| (receipt, row.record.operational().unwrap().body.task_allocation().unwrap()))
+        .collect::<Vec<_>>();
+    let sparse = &reopened[1..];
+    answer.verify_selection(12, false, sparse).unwrap();
+    assert!(answer.verify_selection(12, true, sparse).is_err());
+    assert_eq!(answer.checked_task_contexts.len(), 8);
+    let mut skipped_peer = answer.clone();
+    skipped_peer.checked_task_context_count -= 1;
+    assert!(skipped_peer.is_valid());
+    assert!(skipped_peer.verify_selection(12, false, sparse).is_err());
+
+    // The omitted first position is already accounted for in the four saved receipts.
+    // Positions 4 through 9 are positive and 10 through 11 are measured zeroes.
+    for count in [9, 10, 11] {
+        let mut changed = answer.clone();
+        let allocation = changed
+            .contributions
+            .iter_mut()
+            .find(|row| row.mechanism() == TemporaryResourceMechanism::UserAllocations)
+            .unwrap();
+        let TemporaryResourceContribution::Observed { observations, evidence, .. } = allocation else {
+            panic!("expected positive allocation evidence")
+        };
+        assert_eq!((*observations, evidence.len()), (10, 4));
+        *observations = count;
+        if count == 10 {
+            evidence[3] = reopened[4].0.clone();
+        }
+        assert!(changed.is_valid());
+        assert!(changed.verify_selection(12, false, sparse).is_err());
+    }
+}
+
+#[test]
 fn a_saved_answer_cannot_be_rebound_to_another_database_or_engine_by_reusing_the_basis() {
     use crate::telemetry::{MssqlAnswer, SourceReadAnswer, SourceReadStage};
 

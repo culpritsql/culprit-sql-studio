@@ -466,7 +466,7 @@ async fn a_missing_first_task_row_does_not_hide_an_independently_authenticated_c
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let partial = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(!partial.is_read_complete());
-    let revisions = history(answered(episode, answer), 860_005).await;
+    let revisions = history(answered(episode.clone(), answer.clone()), 860_005).await;
     let output = project(&[&revisions, &basis, &partial], vec![]).unwrap();
     assert!(!output.description.input_read_complete);
     let incident = &output.incidents[0];
@@ -474,6 +474,16 @@ async fn a_missing_first_task_row_does_not_hide_an_independently_authenticated_c
     assert_eq!(incident.candidate_queries[0].evidence, vec![checked[1].clone()]);
     assert_native_caller(&incident.candidate_queries[0]);
     assert!(incident.culprit_queries.is_empty());
+
+    // The visible peer's allocation is still conclusive even if another row is missing.
+    use culprit_mssql::source_read::temporary::{TemporaryResourceContribution, TemporaryResourceMechanism};
+    let mut hidden = answer;
+    let mechanism = TemporaryResourceMechanism::UserAllocations;
+    *hidden.contributions.iter_mut().find(|row| row.mechanism() == mechanism).unwrap() =
+        TemporaryResourceContribution::Unresolved { mechanism };
+    assert!(hidden.is_valid());
+    let forged = history(answered(episode, hidden), 860_006).await;
+    assert!(project(&[&forged, &basis, &partial], vec![]).is_err());
 }
 
 #[tokio::test]

@@ -1,15 +1,12 @@
 //! SQL Server temporary-space evidence. Cleanup, allocation counters and checked requests
 //! remain separate observations. None proves which statement allocated the retained pages.
-use super::operational::{distinct_rows, native_key};
+use super::operational::distinct_rows;
 use crate::{
     operations::transactions::MssqlCleanupHorizon,
     read_sources::activity::TASK_SPACE,
-    request_work::task_space::{
-        TaskSpaceObservation,
-        report::{TaskSpaceRequest, checked_request, refused_sessions},
-    },
+    request_work::task_space::{TaskSpaceObservation, report::TaskSpaceRequest},
 };
-use culprit_model::{ObservationBounds, Result, SourceState, locate_error};
+use culprit_model::{Counter, Result, SourceState, locate_error};
 use culprit_protocol::source_read::SnapshotReceipts;
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
@@ -19,6 +16,7 @@ use std::collections::BTreeSet;
 use ts_rs::TS;
 
 mod report;
+mod selection;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
@@ -108,43 +106,15 @@ impl TemporaryResourceAnswer {
         boundary: &MssqlCleanupHorizon,
         tasks: &[(&DiagnosticEvidenceRef, &TaskSpaceObservation<R>)],
     ) -> Result<Self> {
-        if tasks.len() > MAX_TEMPORARY_ANSWER_TASKS
-            || !boundary.is_valid()
-            || !DiagnosticEvidenceRef::are_distinct(tasks.iter().map(|(receipt, _)| *receipt))
-        {
+        if !boundary.is_valid() {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         let SnapshotReceipts { basis, basis_context, result, result_context, source_state } = read;
-        let mut keys = BTreeSet::new();
-        let bounds = ObservationBounds::new(&result_context.observed_from, &result_context.observed_until)
-            .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
-        for (ordinal, (receipt, task)) in tasks.iter().enumerate() {
-            if task.source != TASK_SPACE.id
-                || native_key(receipt, TASK_SPACE.id) != Some(task.key()?.as_str())
-                || !receipt.belongs_to(&result)
-                || receipt.row_ordinal != ordinal as u32
-                || !task.is_valid()
-                || !task.within_bounds(&bounds)
-                || !keys.insert(&task.task)
-            {
-                return Err(locate_error!(CollectionStop::InvalidPage.error()));
-            }
-        }
-        let refused = refused_sessions(tasks.iter().filter_map(|(_, row)| row.request.as_ref()))?;
-        let mut checked_task_contexts = Vec::new();
-        let mut checked_task_context_count = 0;
-        for (receipt, row) in tasks {
-            let Some(request) = checked_request(row, &refused) else { continue };
-            let Some(statement) = row.statement_identity.as_ref() else { continue };
-            if request.statement_identity() == Some(statement)
-                && result_context.request_key(request.key(), statement).is_some()
-            {
-                checked_task_context_count += 1;
-                if checked_task_contexts.len() < MAX_TEMPORARY_CHECKED_CONTEXTS {
-                    checked_task_contexts.push((*receipt).clone());
-                }
-            }
-        }
+        let observed_tasks =
+            u32::try_from(tasks.len()).map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
+        let checked = selection::checked_contexts(&result, &result_context, observed_tasks, tasks)?;
+        let checked_task_context_count = checked.len() as u32;
+        let checked_task_contexts = checked.into_iter().take(MAX_TEMPORARY_CHECKED_CONTEXTS).cloned().collect();
         let contributions =
             TemporaryResourceMechanism::ALL.iter().map(|&kind| kind.contribution(&basis, boundary, tasks)).collect();
         let answer = Self {
@@ -154,7 +124,7 @@ impl TemporaryResourceAnswer {
             result_context,
             source_state,
             contributions,
-            observed_tasks: tasks.len() as u32,
+            observed_tasks,
             checked_task_context_count,
             checked_task_contexts,
         };
@@ -238,6 +208,15 @@ const MAX_TEMPORARY_EVIDENCE_PER_MECHANISM: usize = 4;
 const MAX_TEMPORARY_CHECKED_CONTEXTS: usize = 8;
 
 impl TemporaryResourceMechanism {
+    fn observed_allocation<R>(self, row: &TaskSpaceObservation<R>) -> bool {
+        let pages = match self {
+            Self::UserAllocations => &row.user_allocated_pages,
+            Self::InternalAllocations => &row.internal_allocated_pages,
+            _ => return false,
+        };
+        pages.as_deref().and_then(Counter::from_native_decimal).is_some_and(|pages| pages.get() > 0)
+    }
+
     fn contribution<R>(
         self,
         basis: &DiagnosticEvidenceRef,
@@ -263,12 +242,7 @@ impl TemporaryResourceMechanism {
         let mut evidence = Vec::new();
         let mut observations = 0;
         for (reference, row) in tasks {
-            let pages = match self {
-                Self::UserAllocations => &row.user_allocated_pages,
-                Self::InternalAllocations => &row.internal_allocated_pages,
-                _ => break,
-            };
-            if pages.as_deref().is_some_and(|value| value.parse::<u64>().is_ok_and(|pages| pages > 0)) {
+            if self.observed_allocation(row) {
                 observations += 1;
                 if evidence.len() < MAX_TEMPORARY_EVIDENCE_PER_MECHANISM {
                     evidence.push((*reference).clone());
