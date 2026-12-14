@@ -105,19 +105,20 @@ impl ReadableSecondaryRecoveryAnswer {
         Ok(answer)
     }
     pub fn is_valid(&self) -> bool {
-        self.result.follows_local_read(self.basis_context.target.engine(), &self.basis, &self.basis_context, &self.result_context)
-            && self.basis.stream == TelemetryStream::ActivityObservations
+        self.result.follows_local_read(
+            self.basis_context.target.engine(),
+            &self.basis,
+            &self.basis_context,
+            &self.result_context,
+        ) && self.basis.stream == TelemetryStream::ActivityObservations
             && self.basis_context.database_writable == Some(false)
             && self.result_context.database_writable == Some(false)
             && crate::telemetry::supports_readable_secondary_recovery(self.result_context.target.engine())
-            && self.observation.as_ref().is_none_or(|r| r.is_valid() && r.belongs_to(&self.result)
-                && r.stream == TelemetryStream::OperationalSamples && matches!(&r.native_key,
-                    NativeRecordIdentity::Operational {source, ..} if source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE))
-            && match self.source_state {
-                culprit_model::coverage::SourceState::Collected => self.observation.is_some(),
-                culprit_model::coverage::SourceState::Partial => true,
-                _ => self.observation.is_none(),
-            }
+            && self.result.admits_operational_singleton(
+                culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
+                self.source_state,
+                self.observation.as_ref(),
+            )
     }
     pub(crate) fn matches_window(
         &self,

@@ -12,7 +12,7 @@ use culprit_model::{ObservationBounds, Result, SharedResourceIdentity, i18n::Mes
 use culprit_protocol::source_read::SharedReadAuthority;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef,
-    LocalResourceReadScope, NativeReadContext, NativeRecordIdentity, SourcePartition, TelemetryStream,
+    LocalResourceReadScope, NativeReadContext, SourcePartition,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -57,19 +57,16 @@ impl WorkerStarvationAnswer {
 
     pub fn is_valid(&self) -> bool {
         self.result.follows_native_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
-            && self.point.is_valid()
             && self.point.belongs_to(&self.result)
-            && self.point.row_ordinal == 0
             && self.matches_worker_scope()
             && self.worker_scope.is_valid()
             && self.worker_scope.engine == crate::ID
             && matches!(&self.result_context.partition,SourcePartition::InstanceLocal{member:Some(member),epoch:Some(_)} if member==&self.worker_scope)
             && ObservationBounds::new(&self.result_context.observed_from, &self.result_context.observed_until)
                 .is_some_and(|bounds| bounds.contains(&self.observed_at))
-            && self.point.stream == TelemetryStream::OperationalSamples
-            && matches!(&self.point.native_key, NativeRecordIdentity::Operational {source,key}
-                if source == WORKER_QUEUE_SOURCE && worker_point_key(&self.result_context, &self.observed_at)
-                    .is_ok_and(|expected| key == &expected))
+            && self.point.singleton_operational_key(WORKER_QUEUE_SOURCE).is_some_and(|key| {
+                worker_point_key(&self.result_context, &self.observed_at).is_ok_and(|expected| key == expected)
+            })
             && matches!(
                 self.source_state,
                 culprit_model::coverage::SourceState::Collected | culprit_model::coverage::SourceState::Partial

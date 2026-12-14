@@ -6,9 +6,7 @@ use culprit_protocol::source_read::SnapshotReceipts;
 use std::collections::BTreeSet;
 
 use culprit_model::{NativeActivityIdentity, SourceState, identity::BlockingRequestState};
-use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream,
-};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -68,10 +66,11 @@ impl TransactionMetadataAnswer {
         let mut sessions = BTreeSet::new();
         self.result.follows_local_read(crate::ID, &self.basis, &self.basis_context, &self.result_context)
             && self.basis.stream == TelemetryStream::ActivityObservations
-            && self
-                .observation
-                .as_ref()
-                .is_none_or(|reference| metadata_observation(reference) && reference.belongs_to(&self.result))
+            && self.result.admits_operational_singleton(
+                POSTGRES_TRANSACTION_METADATA_SOURCE,
+                self.source_state,
+                self.observation.as_ref(),
+            )
             && self.observation.is_some() == self.request_end.is_some()
             && self.request_end.is_none_or(|end| {
                 matches!(
@@ -79,13 +78,6 @@ impl TransactionMetadataAnswer {
                     BlockingRequestState::SameStatement | BlockingRequestState::Changed | BlockingRequestState::Missing
                 )
             })
-            && match self.source_state {
-                SourceState::Collected => self.observation.is_some(),
-                SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable => {
-                    self.observation.is_none()
-                }
-                SourceState::Partial => true,
-            }
             && self.overflowed_backends.len() <= MAX_TRANSACTION_METADATA_BACKENDS
             && (self.observation.is_some() || self.overflowed_backends.is_empty())
             && self.overflowed_backends.iter().all(|actor| actor.is_valid() && sessions.insert(actor))
@@ -93,13 +85,4 @@ impl TransactionMetadataAnswer {
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.basis).chain(self.observation.iter())
     }
-}
-
-/// One result capture carries at most one operational metadata point.
-pub(super) fn metadata_observation(reference: &DiagnosticEvidenceRef) -> bool {
-    reference.is_valid()
-        && reference.stream == TelemetryStream::OperationalSamples
-        && reference.row_ordinal == 0
-        && matches!(&reference.native_key, NativeRecordIdentity::Operational { source, .. }
-            if source == POSTGRES_TRANSACTION_METADATA_SOURCE)
 }
