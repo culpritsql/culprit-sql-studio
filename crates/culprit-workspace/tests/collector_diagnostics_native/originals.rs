@@ -360,6 +360,41 @@ async fn actual_queue_reconciles_repeated_memory_and_history_sources_and_healthy
 }
 
 #[test]
+fn an_empty_original_still_requires_the_capture_for_that_source() {
+    let (source, rows) = diagnostic_original_evidence(Case::MemoryEmpty);
+    assert!(rows.is_empty());
+    let mut parent = DiagnosticCaptureRef {
+        capture: original_capture("empty-memory"),
+        manifest_sha256: digest(b"memory"),
+        source_scope_id: source.captured_range().unwrap().scope_id,
+    };
+    DiagnosticOriginalEvidence::new(&source, &parent, &[]).unwrap();
+    parent.source_scope_id = digest(b"another source");
+    assert!(DiagnosticOriginalEvidence::new(&source, &parent, &[]).is_err());
+}
+
+#[test]
+fn different_query_fragments_cannot_share_the_same_original_position() {
+    let (source, rows) = diagnostic_original_evidence(Case::HistoryMultipleFragments);
+    let update = observe(&source, &rows, None, "two-original-fragments");
+    let mut references = update.revisions[0].inputs.clone();
+    assert_eq!(references.len(), 2);
+    assert_eq!(references[0].batch_id, references[1].batch_id);
+    assert_ne!(references[0].record_id, references[1].record_id);
+    references[1].row_ordinal = references[0].row_ordinal;
+    let originals = rows
+        .iter()
+        .zip(&references)
+        .map(|(record, reference)| DiagnosticOriginalRow { reference, record })
+        .collect::<Vec<_>>();
+    let parent = references[0].capture_ref();
+    for row in &originals {
+        row.verify(&source, &parent).unwrap();
+    }
+    assert!(DiagnosticOriginalEvidence::new(&source, &parent, &originals).is_err());
+}
+
+#[test]
 fn a_source_group_cannot_omit_an_original_fragment_or_borrow_changed_native_values_under_a_receipt() {
     let (source, rows) = diagnostic_original_evidence(Case::HistoryMultipleFragments);
     let update = observe(&source, &rows, None, "complete-original-fragments");
