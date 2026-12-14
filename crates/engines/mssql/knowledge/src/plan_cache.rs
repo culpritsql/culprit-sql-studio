@@ -22,6 +22,7 @@ use culprit_model::{
 };
 
 const AD_HOC_SETTING: &str = "optimize for ad hoc workloads";
+const DATABASE_AD_HOC_SETTING: &str = "OPTIMIZE_FOR_AD_HOC_WORKLOADS";
 const MATERIAL_SINGLE_USE_BYTES: f64 = 256.0 * 1024.0 * 1024.0;
 const MATERIAL_CACHE_SHARE: f64 = 0.25;
 
@@ -70,7 +71,7 @@ impl Diagnosis for PlanCacheCheck<'_> {
             plans: cache.single_use_plans,
             bytes: cache.single_use_bytes,
             share,
-            ad_hoc_on: scan.base().setting(AD_HOC_SETTING).is_some_and(|setting| setting.value.trim() == "1"),
+            action: SingleUseAction::select(scan),
         };
         Ok(vec![decision(plans)?])
     }
@@ -131,37 +132,58 @@ pub struct SingleUsePlans {
     plans: f64,
     bytes: f64,
     share: f64,
-    ad_hoc_on: bool,
+    action: SingleUseAction,
+}
+
+enum SingleUseAction {
+    Parameterize,
+    EnableDatabaseStubs,
+    EnableServerStubs,
+}
+
+impl SingleUseAction {
+    fn select(scan: &Scan<'_>) -> Self {
+        use crate::catalog::settings::SettingsCatalog;
+        let (catalog, name, action) = if scan.server().on(culprit_model::Platform::AzureSqlDatabase) {
+            (SettingsCatalog::Scoped, DATABASE_AD_HOC_SETTING, Self::EnableDatabaseStubs)
+        } else {
+            (SettingsCatalog::Server, AD_HOC_SETTING, Self::EnableServerStubs)
+        };
+        match catalog.switch(&scan.base().fields().settings, name) {
+            Some(false) => action,
+            Some(true) | None => Self::Parameterize,
+        }
+    }
 }
 
 fn single_use_words(wording: &Wording<'_>, plans: &SingleUsePlans) -> Words {
     let bytes = format::bytes(plans.bytes);
     let title = t!("check.query_family.plan_cache.title", share = format::percent(plans.share), size = &bytes);
     let mut summary = vec![t!("check.query_family.plan_cache.summary", plans = format::count(plans.plans))];
-    if !plans.ad_hoc_on {
+    if !matches!(plans.action, SingleUseAction::Parameterize) {
         summary.push(t!("check.query_family.plan_cache.summary_ad_hoc_off"));
     }
-    // Where the setting lives: per database on Azure SQL Database, a server option elsewhere (the DB parameter
-    // group on RDS, which refuses sp_configure).
-    let fix = if plans.ad_hoc_on {
-        Fix { summary: t!("check.query_family.plan_cache.fix.parameterize"), sql: None, cost: None }
-    } else if wording.server().on(culprit_model::Platform::AzureSqlDatabase) {
-        Fix {
+    let fix = match plans.action {
+        SingleUseAction::Parameterize => {
+            Fix { summary: t!("check.query_family.plan_cache.fix.parameterize"), sql: None, cost: None }
+        }
+        SingleUseAction::EnableDatabaseStubs => Fix {
             summary: t!("check.query_family.plan_cache.fix.stub"),
             sql: Some(culprit_model::SuggestedSql::from_fragment(
                 culprit_mssql_portable::advice_fragments::OPTIMIZE_AD_HOC,
             )),
             cost: None,
+        },
+        SingleUseAction::EnableServerStubs => {
+            let change = crate::config_check::advanced_option(
+                wording.setting_change(AD_HOC_SETTING, &culprit_model::SettingValue::number(1)),
+            );
+            let mut summary = vec![t!("check.query_family.plan_cache.fix.stub")];
+            if change.sql.is_none() {
+                summary.push(change.how);
+            }
+            Fix { summary: summary.join(" "), sql: change.sql.map(culprit_model::SuggestedSql::advice), cost: None }
         }
-    } else {
-        let change = crate::config_check::advanced_option(
-            wording.setting_change(AD_HOC_SETTING, &culprit_model::SettingValue::number(1)),
-        );
-        let mut summary = vec![t!("check.query_family.plan_cache.fix.stub")];
-        if change.sql.is_none() {
-            summary.push(change.how);
-        }
-        Fix { summary: summary.join(" "), sql: change.sql.map(culprit_model::SuggestedSql::advice), cost: None }
     };
 
     Words {

@@ -120,7 +120,7 @@ fn settings<'s>(base: &'s SnapshotBase, input: &MssqlConfigInput) -> Vec<Case<'s
     }
 
     for (name, create) in [("is_auto_create_stats_on", true), ("is_auto_update_stats_on", false)] {
-        if crate::catalog::settings::database_option(&fields.settings, name) == Some(false) {
+        if crate::catalog::settings::SettingsCatalog::Database.switch(&fields.settings, name) == Some(false) {
             out.push(Case::AutoStatistics { create });
         }
     }
@@ -147,7 +147,9 @@ fn settings<'s>(base: &'s SnapshotBase, input: &MssqlConfigInput) -> Vec<Case<'s
 fn health(base: &SnapshotBase) -> Vec<Case<'_>> {
     let fields = base.fields();
     let mut out = Vec::new();
-    if crate::catalog::settings::database_option(&fields.settings, "LEGACY_CARDINALITY_ESTIMATION") == Some(true) {
+    if crate::catalog::settings::SettingsCatalog::Scoped.switch(&fields.settings, "LEGACY_CARDINALITY_ESTIMATION")
+        == Some(true)
+    {
         out.push(Case::LegacyCardinalityEstimation);
     }
 
