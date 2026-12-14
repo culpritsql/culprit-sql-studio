@@ -1,13 +1,27 @@
 //! Structural checks shared by export, replay and live partition admission.
 use super::{ReadQuestion, ReadScope, SourceObservation};
+use crate::ActivityPopulation;
 use crate::{
     ActivityCaptureHeader, CollectionTarget, DatasetFields, NativeDatasetRules, PagedCaptureHeader,
     SampleHistoryHeader, SnapshotCaptureHeader, SourcePartition,
 };
+use culprit_model::{MeasurementScope, SharedResourceKind};
 
 impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
     SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
 {
+    /// Only an unfiltered instance census can establish server-wide session membership.
+    pub fn has_qualified_instance_activity(&self, target: &CollectionTarget, partition: &SourcePartition) -> bool {
+        let Self::Activity { snapshot: frame, header: None, scope: None } = self else { return false };
+        let CollectionTarget::Shared(instance) = target else { return false };
+        instance.kind == SharedResourceKind::Instance
+            && partition.epoch_for_member(instance).is_some_and(|epoch| frame.epoch.as_deref() == Some(epoch))
+            && frame.is_valid()
+            && frame.scope == MeasurementScope::Server
+            && frame.population == ActivityPopulation::UserSessionsCurrentRequestsAndBlockers
+            && frame.database_writable.is_none()
+    }
+
     /// A declaration can carry a native scope only where the corresponding reader
     /// uses it. In particular a scoped record must not hide a file-feed range.
     pub fn has_conflicting_scope(&self) -> bool {

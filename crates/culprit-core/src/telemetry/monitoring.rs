@@ -215,14 +215,7 @@ impl SourceProfileAdmission {
                     CollectionTarget::Shared(owner) => {
                         context.database_writable.is_none()
                             && match owner.kind {
-                                SharedResourceKind::Instance => {
-                                    context.has_qualified_local_owner()
-                                        && matches!(
-                                            &context.partition,
-                                            SourcePartition::InstanceLocal { member: Some(member), .. }
-                                                if member == owner
-                                        )
-                                }
+                                SharedResourceKind::Instance => context.partition.epoch_for_member(owner).is_some(),
                                 SharedResourceKind::Pool => context.partition == SourcePartition::Target,
                                 _ => false,
                             }
