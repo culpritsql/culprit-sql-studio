@@ -5,28 +5,20 @@ use culprit_model::{
     t,
 };
 use culprit_protocol::{
-    StatementCounterRead, StatementCounterSample,
+    StatementCounterRead, StatementPoint,
     reports::statement_work_report::{StatementWorkEntry, StatementWorkReport},
 };
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.statement_work.title"));
 
-/// Retained comparisons require the same counter semantics without allocating a presentation for each row.
-pub fn validate_measurements(read: &StatementCounterRead<'_>) -> Result<()> {
-    for point in read.points() {
-        point.measurements(None::<()>).map_err(|_| locate_error!(invalid()))?;
-    }
-    Ok(())
-}
-
 pub fn explain<Retries>(
     read: &StatementCounterRead<'_>,
-    native_retries: impl Fn(&StatementCounterSample) -> Option<(Retries, Vec<Metric>)>,
+    native_retries: impl Fn(&StatementPoint<'_>) -> Option<(Retries, Vec<Metric>)>,
 ) -> Result<StatementWorkReport<Retries>> {
     let mut entries = Vec::with_capacity(read.points().len());
     for point in read.points() {
-        let (retries, native_metrics) = match native_retries(point.sample()) {
+        let (retries, native_metrics) = match native_retries(point) {
             Some((counts, metrics)) => (Some(counts), metrics),
             None => (None, Vec::new()),
         };

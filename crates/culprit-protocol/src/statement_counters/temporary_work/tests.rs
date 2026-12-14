@@ -12,7 +12,7 @@ fn sample(totals: Vec<StatementCounter>) -> StatementCounterSample {
         member: None,
         identity: NativeQueryIdentity { query_id: "native-query".into(), qualifiers: Default::default() },
         scope: culprit_model::MeasurementScope::Database,
-        observed_at: "2020-01-01T12:00:00.123456789Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00.123456789Z").unwrap(),
         reset: culprit_model::time::ResetMarker::Unknown,
         totals,
         distributions: vec![],
@@ -168,9 +168,11 @@ fn malformed_identity_clock_reset_values_and_unbounded_time_conversion_do_not_yi
     let mut bad = good.clone();
     bad.reset = culprit_model::time::ResetMarker::At("not-a-time".into());
     assert!(bad.temporary_work("native").is_err());
-    let mut bad = good;
-    bad.observed_at = "not-a-time".into();
-    assert!(bad.temporary_work("native").is_err());
+    for clock in ["not-a-time", "2020-01-01T12:00:00.1234567891Z"] {
+        let mut wire = serde_json::to_value(&good).unwrap();
+        wire["observed_at"] = serde_json::json!(clock);
+        assert!(serde_json::from_value::<StatementCounterSample>(wire).is_err());
+    }
     for value in [-1.0, f64::NAN, f64::INFINITY, f64::MAX] {
         let bad = sample(vec![StatementCounter {
             key: RuntimeMetricKey::TemporaryWriteTime,
@@ -179,4 +181,27 @@ fn malformed_identity_clock_reset_values_and_unbounded_time_conversion_do_not_yi
         }]);
         assert!(bad.temporary_work("native").is_err());
     }
+}
+
+#[test]
+fn an_admitted_statement_keeps_outcomes_and_work_on_the_original_scope_and_source() {
+    let source = crate::ObservedSourceId::new("one-source");
+    let sample = sample(vec![
+        metric(RuntimeMetricKey::Errors, RuntimeMetricUnit::Count, u64::MAX),
+        metric(RuntimeMetricKey::Warnings, RuntimeMetricUnit::Count, 0),
+        metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, 17),
+        metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 8192 }, 23),
+    ]);
+    let key = sample.key().unwrap();
+    let envelope = |key| crate::ObservedSample { source: &source, key, identity: None, window: None };
+    assert!(crate::StatementPoint::bind(envelope("another-statement"), sample.scope, &sample).is_none());
+    assert!(crate::StatementPoint::bind(envelope(&key), culprit_model::MeasurementScope::Node, &sample).is_none());
+    let point = crate::StatementPoint::bind(envelope(&key), sample.scope, &sample).unwrap();
+    let (work, outcomes) = point.measurements(None::<()>).unwrap();
+    assert_eq!(point.source(), &source);
+    assert_eq!(outcomes.errors, Some(Counter::new(u64::MAX)));
+    assert_eq!(outcomes.warnings, Some(Counter::new(0)));
+    assert_eq!(work, sample.temporary_work(&source).unwrap());
+    assert_eq!(work.len(), 2);
+    assert!(work.iter().all(StatementTemporaryWork::is_valid));
 }

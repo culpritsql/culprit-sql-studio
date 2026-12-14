@@ -208,7 +208,7 @@ fn cumulative_statement_counters_preserve_exact_values_and_reset_uncertainty() {
             query_id: "fingerprint".into(),
             qualifiers: [("userid".into(), "17".into())].into(),
         },
-        observed_at: "2020-01-01T00:00:00Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2020-01-01T00:00:00Z").unwrap(),
         reset: culprit_model::time::ResetMarker::Unknown,
         totals: vec![
             StatementCounter {
@@ -241,7 +241,7 @@ fn native_picosecond_totals_keep_exact_precision_and_node_scope() {
         member: culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef"),
         identity: NativeQueryIdentity { query_id: "digest".into(), qualifiers: Default::default() },
         scope: culprit_model::MeasurementScope::Node,
-        observed_at: "2026-11-11T00:00:00Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2026-11-11T00:00:00Z").unwrap(),
         reset: culprit_model::time::ResetMarker::Unknown,
         totals: vec![StatementCounter {
             key: RuntimeMetricKey::Duration,

@@ -17,7 +17,7 @@ fn point() -> StatementCounterSample {
             qualifiers: [("userid".into(), "41".into()), ("dbid".into(), "9".into())].into(),
         },
         scope: MeasurementScope::Database,
-        observed_at: "2026-01-01T12:00:00Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2026-01-01T12:00:00Z").unwrap(),
         reset: ResetMarker::At("2026-01-01T10:00:00Z".into()),
         totals: vec![
             counter(RuntimeMetricKey::Executions, RuntimeMetricUnit::Count, MeasurementValue::count(4)),

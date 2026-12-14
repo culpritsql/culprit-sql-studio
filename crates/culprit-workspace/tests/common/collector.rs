@@ -151,7 +151,7 @@ pub(crate) fn cumulative_queries(destination: &str, schema: &str) -> Recovery {
             query_id: "fingerprint".into(),
             qualifiers: [("userid".into(), "17".into()), ("dbid".into(), "42".into())].into(),
         },
-        observed_at: "2020-01-01T12:00:00Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00Z").unwrap(),
         reset: culprit_model::ResetMarker::Unknown,
         totals: vec![
             StatementCounter {

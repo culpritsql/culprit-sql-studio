@@ -1,10 +1,9 @@
 //! One original cumulative statement counter point and its independently reset distributions.
 use super::{NativeReadContext, SourcePartition};
-use chrono::DateTime;
 use culprit_model::{
     MeasurementScope, NativeQueryIdentity, ResetMarker, Result, SharedResourceIdentity, SharedResourceKind,
     reports::statement_outcomes::StatementOutcomeCounts,
-    runtime_measurement::{MAX_STATEMENT_METRICS, MeasurementValue, RuntimeMetric, RuntimeMetricKey},
+    runtime_measurement::{MAX_STATEMENT_METRICS, RuntimeMetric},
     time::valid_reset,
 };
 use serde::{Deserialize, Serialize};
@@ -58,7 +57,7 @@ pub struct StatementCounterSample {
     pub identity: NativeQueryIdentity,
     /// A database observed on one distributed node is not a database-wide or cluster-wide total.
     pub scope: MeasurementScope,
-    pub observed_at: String,
+    pub observed_at: culprit_model::UtcInstant,
     /// Unknown remains unknown: two observations alone do not establish a safe delta.
     pub reset: ResetMarker,
     pub totals: Vec<StatementCounter>,
@@ -84,23 +83,13 @@ impl StatementCounterSample {
         if !self.is_valid() {
             return Err(crate::invalid_page());
         }
-        let total = |key| match self.totals.iter().find(|counter| counter.key == key).map(|counter| &counter.total) {
-            None => Ok(None),
-            Some(MeasurementValue::Integer(value)) => Ok(Some(*value)),
-            Some(MeasurementValue::Real(_)) => Err(crate::invalid_page()),
-        };
-        Ok(StatementOutcomeCounts {
-            errors: total(RuntimeMetricKey::Errors)?,
-            warnings: total(RuntimeMetricKey::Warnings)?,
-            retries,
-        })
+        Ok(temporary_work::RecordedTotals::read(&self.totals)?.outcomes(retries))
     }
 
     pub fn key(&self) -> Result<String> {
         self.identity.statement_counter_key()
     }
     pub fn is_valid(&self) -> bool {
-        let mut keys = std::collections::BTreeSet::new();
         let mut distributions = std::collections::BTreeSet::new();
         self.identity.is_valid()
             && match (self.scope, self.member.as_ref()) {
@@ -109,15 +98,18 @@ impl StatementCounterSample {
                 _ => false,
             }
             && valid_reset(&self.reset)
-            && self.observed_at.len() <= 64
-            && DateTime::parse_from_rfc3339(&self.observed_at).is_ok()
             && !self.totals.is_empty()
-            && self.totals.len() <= MAX_STATEMENT_METRICS
-            && self.totals.iter().all(|metric| metric.is_valid() && keys.insert(&metric.key))
+            && valid_totals(&self.totals)
             && self.distributions.len() <= MAX_STATEMENT_METRICS
             && self
                 .distributions
                 .iter()
                 .all(|distribution| distribution.is_valid() && distributions.insert(&distribution.statistics.key))
     }
+}
+
+fn valid_totals(counters: &[StatementCounter]) -> bool {
+    let mut keys = std::collections::BTreeSet::new();
+    counters.len() <= MAX_STATEMENT_METRICS
+        && counters.iter().all(|metric| metric.is_valid() && keys.insert(&metric.key))
 }

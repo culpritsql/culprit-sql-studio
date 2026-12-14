@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use culprit_check_kit::{index_findings::table_writes_per_day, settings::per_day_is_measured};
+use culprit_check_kit::{
+    counter_period::CounterWindow, index_findings::table_writes_per_day, settings::per_day_is_measured,
+};
 use culprit_model::{
     finding::{FindingRole, SubjectKind},
     format, key,
@@ -12,7 +14,7 @@ use culprit_model::{
 };
 
 use crate::{
-    indexes::{CounterReading, catalog::CatalogReview, scan_heavy::full_scans_measured},
+    indexes::{catalog::CatalogReview, scan_heavy::full_scans_measured},
     refine::{RefinableFinding, RefineTable},
     workload_evidence::RecordedStatements,
 };
@@ -95,7 +97,7 @@ impl TableActivity<'_> {
     }
 }
 
-fn scan_reason(reading: CounterReading, scans: f64, rows: f64, days: f64, queries: &[AdviceQuery]) -> String {
+fn scan_reason(reading: CounterWindow, scans: f64, rows: f64, days: f64, queries: &[AdviceQuery]) -> String {
     [
         t!(
             "view.advisor.table.scan_heavy",
@@ -117,7 +119,7 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W>(
     tables: impl IntoIterator<Item = &'a TableActivity<'a>>,
     findings: &[F],
     statements: &RecordedStatements<'_, P, C, V, W>,
-    reading: CounterReading,
+    reading: CounterWindow,
     since: &str,
 ) -> Vec<TableAdvice> {
     let mut by_table = HashMap::<_, Vec<_>>::new();

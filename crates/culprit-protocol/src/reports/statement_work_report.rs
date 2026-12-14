@@ -25,7 +25,7 @@ pub struct StatementWorkEntry<Retries> {
     pub identity: NativeQueryIdentity,
     /// The population declared by this native point, independent from the member that read it.
     pub scope: MeasurementScope,
-    pub observed_at: String,
+    pub observed_at: culprit_model::UtcInstant,
     pub reset: ResetMarker,
     pub work: Vec<TemporaryWorkExplanation>,
     pub outcomes: StatementOutcomeCounts<Retries>,

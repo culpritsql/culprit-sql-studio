@@ -1,5 +1,5 @@
 //! Continuity and regression thresholds for one native statement digest lifetime.
-use culprit_model::{Counter, NativeQueryIdentity, ObservationBounds, StateSourceCoverage, parse_utc_instant};
+use culprit_model::{Counter, NativeQueryIdentity, ObservationBounds, StateSourceCoverage, UtcInstant};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
@@ -34,18 +34,18 @@ pub fn complete_digest_capture(sources: &[StateSourceCoverage]) -> bool {
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct MysqlDigestReading {
-    pub observed_at: String,
-    pub executions: String,
-    pub elapsed_picoseconds: String,
+    pub observed_at: UtcInstant,
+    pub executions: Counter,
+    pub elapsed_picoseconds: Counter,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub disk_tables: Option<String>,
+    pub disk_tables: Option<Counter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub rows_examined: Option<String>,
+    pub rows_examined: Option<Counter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub sort_merge_passes: Option<String>,
+    pub sort_merge_passes: Option<Counter>,
     pub reference: DiagnosticEvidenceRef,
 }
 
@@ -69,10 +69,9 @@ struct DigestWork {
 }
 impl DigestWork {
     fn between(start: &MysqlDigestReading, end: &MysqlDigestReading) -> Option<Self> {
-        let delta = |earlier: &str, later: &str| later.parse::<u64>().ok()?.checked_sub(earlier.parse().ok()?);
+        let delta = |earlier: Counter, later: Counter| later.get().checked_sub(earlier.get());
         // Missing instrumentation is unknown. A backwards counter on two observed endpoints breaks continuity.
-        let optional_delta = |before: &Option<String>, after: &Option<String>| match before.as_ref().zip(after.as_ref())
-        {
+        let optional_delta = |before: Option<Counter>, after: Option<Counter>| match before.zip(after) {
             Some((a, b)) => delta(a, b).map(Some),
             None => Some(None),
         };
@@ -83,11 +82,11 @@ impl DigestWork {
             && start.reference.capture != end.reference.capture)
             .then_some(())?;
         Some(Self {
-            executions: delta(&start.executions, &end.executions)?,
-            elapsed_ps: delta(&start.elapsed_picoseconds, &end.elapsed_picoseconds)?,
-            disk_tables: optional_delta(&start.disk_tables, &end.disk_tables)?,
-            rows_examined: optional_delta(&start.rows_examined, &end.rows_examined)?,
-            sort_merge_passes: optional_delta(&start.sort_merge_passes, &end.sort_merge_passes)?,
+            executions: delta(start.executions, end.executions)?,
+            elapsed_ps: delta(start.elapsed_picoseconds, end.elapsed_picoseconds)?,
+            disk_tables: optional_delta(start.disk_tables, end.disk_tables)?,
+            rows_examined: optional_delta(start.rows_examined, end.rows_examined)?,
+            sort_merge_passes: optional_delta(start.sort_merge_passes, end.sort_merge_passes)?,
         })
     }
     fn regressed_from(&self, baseline: &Self) -> bool {
@@ -126,7 +125,7 @@ impl MysqlDigestRegression {
     fn windows(&self) -> Option<(DigestWork, DigestWork)> {
         let birth = digest_birth(&self.digest)?;
         let key = self.digest.statement_counter_key().ok()?;
-        let first = parse_utc_instant(&self.start.observed_at).ok()?;
+        let first = self.start.observed_at.datetime();
         // MariaDB can report FIRST_SEEN at whole-second precision. A truncate and recreation
         // during the first sample's second could otherwise look like one continuing entry.
         if birth / 1_000_000 >= u64::try_from(first.timestamp()).ok()?
@@ -163,9 +162,9 @@ impl MysqlDigestRegression {
         let Some((base, recent)) = self.windows() else { return vec![] };
         let mut details = vec![message!(
             "incident.mysql.digest.windows",
-            from = MessageValue::Timestamp(self.start.observed_at.clone()),
-            middle = MessageValue::Timestamp(self.middle.observed_at.clone()),
-            until = MessageValue::Timestamp(self.end.observed_at.clone()),
+            from = MessageValue::Timestamp(self.start.observed_at.to_string()),
+            middle = MessageValue::Timestamp(self.middle.observed_at.to_string()),
+            until = MessageValue::Timestamp(self.end.observed_at.to_string()),
             baseline_calls = MessageValue::Digits(base.executions.to_string()),
             recent_calls = MessageValue::Digits(recent.executions.to_string())
         )];
@@ -190,12 +189,6 @@ impl MysqlDigestReading {
         self.reference.is_valid()
             && matches!(&self.reference.native_key,
             NativeRecordIdentity::Operational { source, key: row } if source == MYSQL_DIGEST_SOURCE && row == key)
-            && [&self.executions, &self.elapsed_picoseconds]
-                .into_iter()
-                .chain(self.disk_tables.as_ref())
-                .chain(self.rows_examined.as_ref())
-                .chain(self.sort_merge_passes.as_ref())
-                .all(|value| Counter::parse(value).is_ok())
     }
 }
 

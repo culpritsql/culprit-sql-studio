@@ -174,6 +174,7 @@ pub(crate) fn how_many_in(
     counter_period_in(snapshot, engine).how_many(total, days, noun, per_day)
 }
 
+#[cfg(test)]
 pub(crate) fn counter_period_in(
     snapshot: &Snapshot,
     engine: culprit_model::engine_access::EngineAccess,
@@ -188,6 +189,7 @@ pub(crate) fn counter_period_in(
     .period()
 }
 
+#[cfg(test)]
 pub fn counters_measure_a_day_in(snapshot: &Snapshot, days: f64, profile: &culprit_model::Profile) -> bool {
     culprit_check_kit::settings::counters_measure_a_day(&snapshot.server, snapshot.workload.as_ref(), days, profile)
 }
@@ -269,6 +271,7 @@ pub fn scans_sentence(snapshot: &Snapshot, q: &QueryStat, of: &str) -> Option<St
     culprit_check_kit::workload_finding::scans_sentence(snapshot.workload.as_ref(), q, of)
 }
 
+#[cfg(test)]
 pub fn counter_days_for_rate(snapshot: &Snapshot) -> Option<f64> {
     culprit_check_kit::settings::counter_days_for_rate(snapshot.pressure.as_ref().and_then(|p| p.uptime_hours))
 }

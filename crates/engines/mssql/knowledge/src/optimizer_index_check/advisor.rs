@@ -1,10 +1,10 @@
 //! One optimizer entry in the ranked index advisor. Only the approved native SQL
 //! and the matching catalog definition come from the host.
 use super::assessment::{Assessment, Omissions};
-use super::{FilteredIndex, Remainder, SelectedIndex};
+use super::{FilteredIndex, Remainder};
 use crate::optimizer_requests::Candidate;
 use culprit_check_kit::index_remedy::IndexFix;
-use culprit_model::catalog::missing_index_includes;
+use culprit_model::catalog::IndexStat;
 use culprit_model::reports::advice::{AdviceQuery, CandidateSource, IndexCandidate, MergedRequest};
 use culprit_model::{SuggestedSql, format, t};
 
@@ -20,7 +20,7 @@ pub struct Evidence {
 /// The SQL writer can either address a catalog match or supply the remainder
 /// after a filtered index starts serving its predicate.
 pub enum Remedy<'a> {
-    Catalog { fix: IndexFix, rebuilt: Option<SelectedIndex<'a>> },
+    Catalog { fix: IndexFix, rebuilt: Option<&'a IndexStat> },
     Filtered { filter: FilteredIndex<'a>, remainder: Remainder, sql: SuggestedSql },
 }
 
@@ -114,7 +114,7 @@ impl Explanation {
         Self { linked, reason, verify: Vec::new() }
     }
 
-    fn catalog(&mut self, candidate: &Candidate, fix: IndexFix, rebuilt: Option<SelectedIndex<'_>>) -> Definition {
+    fn catalog(&mut self, candidate: &Candidate, fix: IndexFix, rebuilt: Option<&IndexStat>) -> Definition {
         self.verify.push(t!("view.advisor.optimizer.verify_plan"));
         if self.linked > 0 {
             self.verify.push(match fix.widens.as_deref() {
@@ -127,8 +127,8 @@ impl Explanation {
                 let mut requested = candidate.keys();
                 requested.extend_from_slice(&candidate.include);
                 let mut include = index.include.to_vec();
-                include.extend(missing_index_includes(&index.keys, index.include, &requested));
-                (index.key_names(), include, index.filter.map(str::to_owned))
+                include.extend(index.missing_includes(&requested));
+                (index.key_names().into_iter().map(str::to_owned).collect(), include, index.filter.clone())
             }
             None => (candidate.keys(), candidate.include.clone(), None),
         };
@@ -138,14 +138,14 @@ impl Explanation {
     fn filtered(&mut self, filter: FilteredIndex<'_>, remainder: Remainder, sql: SuggestedSql) -> Option<Definition> {
         let columns = format::list(&filter.columns());
         let literals = filter.literals();
-        let index = &filter.index;
+        let index = filter.index;
         let (keys, include, widens) = match remainder {
             Remainder::Index { keys, include } => {
                 self.reason.push(t!(
                     "view.advisor.optimizer.parameter_finds",
                     n = self.linked,
                     columns = &columns,
-                    index = index.name,
+                    index = &index.name,
                     literals = &literals,
                     keys = format::list(filter.equality()),
                     range = format::list(&filter.missing_range)
@@ -158,12 +158,12 @@ impl Explanation {
                     "view.advisor.optimizer.parameter_serves",
                     n = self.linked,
                     columns = &columns,
-                    index = index.name,
+                    index = &index.name,
                     literals = &literals,
                     missing = format::list(&missing)
                 ));
                 self.reason.push(t!("view.advisor.optimizer.rest_included", n = missing.len()));
-                (index.key_names(), missing, Some(index.name.to_owned()))
+                (index.key_names().into_iter().map(str::to_owned).collect(), missing, Some(index.name.to_owned()))
             }
             Remainder::Nothing => return None,
         };
@@ -174,7 +174,7 @@ impl Explanation {
                 None => t!("view.advisor.optimizer.verify_seek_new"),
             });
         }
-        Some(Definition { keys, include, sql: Some(sql), filter: index.filter.map(str::to_owned), widens })
+        Some(Definition { keys, include, sql: Some(sql), filter: index.filter.clone(), widens })
     }
 
     fn exclusions(&mut self, candidate: &Candidate, omissions: Omissions) {

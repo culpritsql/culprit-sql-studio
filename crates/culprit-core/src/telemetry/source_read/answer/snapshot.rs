@@ -8,6 +8,7 @@ use crate::telemetry::{
     TelemetryRecord,
 };
 use culprit_model::Result;
+use culprit_protocol::source_read::ReadQuestion;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, SourceReadHeader, source_read::SnapshotReceipts};
 
 pub(in crate::telemetry::source_read) struct SourceReadSnapshot<'a> {

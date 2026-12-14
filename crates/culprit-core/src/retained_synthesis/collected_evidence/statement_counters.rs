@@ -66,7 +66,7 @@ pub fn analyze_statement_counters_in<'a>(
     let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
     let context = primary_snapshot.context().ok_or_else(|| locate_error!(invalid()))?;
     culprit_model::engine_access::EngineAccess::admitted(engine.owner()).require_owner(context.target.engine())?;
-    culprit_checks::views::statement_work::validate_measurements(primary_snapshot)?;
+    primary_snapshot.validate_measurements()?;
     let complete = primary_snapshot.read_complete() && primary_snapshot.coverage().complete_scope;
     let counter_only =
         StatementQueryMetrics::counter_only_limits(counters.rows().iter().map(|row| row.sample), complete)?;

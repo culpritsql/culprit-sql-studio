@@ -68,7 +68,7 @@ pub fn mysql_digest_sample(
         member: None,
         identity,
         scope: MeasurementScope::Database,
-        observed_at: source.observation.snapshot().unwrap().observed_from.clone(),
+        observed_at: culprit_model::UtcInstant::parse(&source.observation.snapshot().unwrap().observed_from).unwrap(),
         reset: ResetMarker::Unknown,
         distributions: vec![],
         totals: vec![

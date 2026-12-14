@@ -291,8 +291,7 @@ pub trait NativeEngineSpec: Send + Sync {
     /// Only a native measurement owner can publish a retry breakdown and its associated metrics.
     fn statement_retries(
         &self,
-        _source: &str,
-        _sample: &culprit_protocol::StatementCounterSample,
+        _point: &culprit_protocol::StatementPoint<'_>,
     ) -> Option<(crate::StatementRetryCounts, Vec<culprit_model::Metric>)> {
         None
     }

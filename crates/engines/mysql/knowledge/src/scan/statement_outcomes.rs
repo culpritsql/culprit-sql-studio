@@ -2,7 +2,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
-    Counter, DatabaseIdentity, ErrorCode, NativeQueryIdentity, ObservationBounds, Result, StateSourceCoverage,
+    Counter, DatabaseIdentity, ErrorCode, NativeQueryIdentity, ObservationWindow, Result, StateSourceCoverage,
+    UtcInstant,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext, SourcePartition};
 
@@ -10,7 +11,7 @@ use crate::{invalid, reads::NativeEvidenceRow, workload::SUMMARY};
 
 pub struct DigestPoint {
     pub identity: NativeQueryIdentity,
-    pub observed_at: String,
+    pub observed_at: UtcInstant,
     pub executions: Counter,
     pub errors: Option<Counter>,
     pub warnings: Option<Counter>,
@@ -30,9 +31,9 @@ impl DigestPoint {
         let warnings = optional("SUM_WARNINGS")?;
         let executions = Counter::new(row.unsigned("calls")?.ok_or_else(invalid)?);
         let identity = digest_identity(row, database, has_birth)?;
-        let observed_at = row.native_text("observed_at")?.filter(|value| !value.is_empty()).ok_or_else(invalid)?;
-        if !identity.is_valid() || observed_at.len() > 64 || chrono::DateTime::parse_from_rfc3339(&observed_at).is_err()
-        {
+        let observed_at =
+            UtcInstant::try_from(row.native_text("observed_at")?.ok_or_else(invalid)?).map_err(|_| invalid())?;
+        if !identity.is_valid() {
             return Err(invalid());
         }
         Ok(Self { identity, observed_at, executions, errors, warnings })
@@ -81,29 +82,22 @@ impl StatementOutcomeRead {
         let mut keys = BTreeSet::new();
         for point in &points {
             if !crate::digest_history::matches_schema(&point.identity, &database.database)
-                || point.observed_at.len() > 64
                 || !keys.insert(point.identity.statement_counter_key()?)
             {
                 return Err(invalid());
             }
         }
-        let mut clocks = points.iter().map(|point| point.observed_at.as_str());
-        // The published native bounds bracket the same read as the roster.
-        let context = clocks.next().map(|first| {
-            let (from, until) = clocks.fold((first, first), |(from, until), at| (from.min(at), until.max(at)));
+        let context = ObservationWindow::covering(points.iter().map(|point| &point.observed_at)).map(|window| {
             Box::new(NativeReadContext {
                 target: database.into(),
                 partition: SourcePartition::Target,
-                observed_from: from.into(),
-                observed_until: until.into(),
+                observed_from: window.observed_from.into(),
+                observed_until: window.observed_until.into(),
                 database_writable: None,
             })
         });
-        if let Some(context) = &context {
-            let bounds = ObservationBounds::new(&context.observed_from, &context.observed_until).ok_or_else(invalid)?;
-            if !context.is_valid() || points.iter().any(|point| !bounds.contains(&point.observed_at)) {
-                return Err(invalid());
-            }
+        if context.as_ref().is_some_and(|context| !context.is_valid()) {
+            return Err(invalid());
         }
         let source = StateSourceCoverage::observed(SUMMARY.into(), points.len() as u32, false);
         Ok(Self { context, source, points })
@@ -136,7 +130,7 @@ mod tests {
                         query_id: format!("{index:032x}"),
                         qualifiers: [("schema".into(), "shop".into())].into(),
                     },
-                    observed_at: culprit_model::UtcInstant::parse(at).unwrap().into(),
+                    observed_at: UtcInstant::parse(at).unwrap(),
                     executions: Counter::new(1),
                     errors: None,
                     warnings: None,

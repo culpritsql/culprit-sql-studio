@@ -1381,7 +1381,7 @@ mod tests {
                         qualifiers: Default::default(),
                     },
                     scope: culprit_model::MeasurementScope::Database,
-                    observed_at: "2020-01-01T12:00:00.123456789Z".into(),
+                    observed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00.123456789Z").unwrap(),
                     reset: culprit_model::time::ResetMarker::Unknown,
                     work: vec![],
                 })

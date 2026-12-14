@@ -1,6 +1,7 @@
 //! Choose the native publication owner before projecting an authenticated observation.
 use crate::telemetry::{CollectionDescription, SnapshotCaptureHeader, SourceObservation, SourceReadExecutionScope};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
+use culprit_protocol::source_read::ReadQuestion;
 use serde::Serialize;
 use serde_json::Value;
 

@@ -13,6 +13,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::ActivityWaitClass;
 use culprit_protocol::collector_fleet::ActivityPolicy;
+use culprit_protocol::source_read::ReadQuestion;
 
 pub(super) fn original_log_wait() -> Original {
     let roster = culprit_portable_roster::builtin_roster();

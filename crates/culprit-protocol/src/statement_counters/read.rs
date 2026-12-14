@@ -2,7 +2,7 @@
 
 use std::{borrow::Cow, collections::HashSet};
 
-use super::StatementCounterSample;
+use super::{StatementCounterSample, temporary_work::RecordedTotals};
 use crate::{CollectionBudget, NativeReadContext, ObservedSample, invalid_page, valid_key};
 use culprit_model::{
     MeasurementScope, Result, SourceState, StateSourceCoverage, reports::statement_outcomes::StatementOutcomeCounts,
@@ -11,7 +11,7 @@ use culprit_model::{
 
 /// A single admitted envelope. The query key, scope and sample always refer to the same point.
 pub struct StatementPoint<'a> {
-    source: &'a str,
+    source: &'a crate::ObservedSourceId,
     key: &'a str,
     sample: &'a StatementCounterSample,
 }
@@ -25,7 +25,11 @@ impl<'a> StatementPoint<'a> {
         if !observed.is_valid() || scope != sample.scope || !sample.is_valid() || sample.key().ok()? != observed.key {
             return None;
         }
-        Some(Self { source: observed.source.as_str(), key: observed.key, sample })
+        Some(Self { source: observed.source, key: observed.key, sample })
+    }
+
+    pub fn source(&self) -> &'a crate::ObservedSourceId {
+        self.source
     }
 
     pub fn key(&self) -> &'a str {
@@ -36,12 +40,21 @@ impl<'a> StatementPoint<'a> {
         self.sample
     }
 
+    fn totals(&self) -> Result<RecordedTotals> {
+        if !StatementTemporaryWork::valid_source(self.source) {
+            return Err(invalid_page());
+        }
+        RecordedTotals::read(&self.sample.totals)
+    }
+
     /// A native point can carry both families of temporary work as well as independent outcome counters.
     pub fn measurements<Retries>(
         &self,
         retries: Option<Retries>,
     ) -> Result<(Vec<StatementTemporaryWork>, StatementOutcomeCounts<Retries>)> {
-        Ok((self.sample.temporary_work(self.source)?, self.sample.outcomes(retries)?))
+        let totals = self.totals()?;
+        let outcomes = totals.outcomes(retries);
+        Ok((totals.temporary_work(self.source), outcomes))
     }
 }
 
@@ -91,6 +104,11 @@ impl<'a> StatementCounterRead<'a> {
         &self.points
     }
 
+    /// Retained comparisons check every original, without materializing unused work descriptions.
+    pub fn validate_measurements(&self) -> Result<()> {
+        self.points.iter().try_for_each(|point| point.totals().map(|_| ()))
+    }
+
     pub fn coverage(&self) -> &'a StateSourceCoverage {
         self.coverage
     }
@@ -121,7 +139,7 @@ fn qualified_points<'a>(
     let mut points = Vec::with_capacity(observations.len());
     for point in observations {
         let point = point.ok_or_else(invalid_page)?;
-        if point.source != coverage.source
+        if point.source.as_str() != coverage.source
             || !keys.insert(point.key)
             || !bounds.contains(&point.sample.observed_at)
             || !point.sample.matches_population(context)

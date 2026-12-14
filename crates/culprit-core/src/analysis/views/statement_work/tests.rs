@@ -31,7 +31,7 @@ fn row(key: RuntimeMetricKey, value: u64) -> crate::Observation {
         member: None,
         identity: NativeQueryIdentity { query_id: "native-query".into(), qualifiers: Default::default() },
         scope: MeasurementScope::Database,
-        observed_at: "2020-01-01T12:00:00.123456789Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00.123456789Z").unwrap(),
         reset: ResetMarker::Unknown,
         totals: vec![StatementCounter { key, unit: RuntimeMetricUnit::Count, total: MeasurementValue::count(value) }],
         distributions: vec![],
@@ -189,7 +189,7 @@ fn node_row(user: &str, top: &str) -> crate::Observation {
             .into(),
         },
         scope: MeasurementScope::Node,
-        observed_at: "2020-01-01T12:00:00.123456789Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00.123456789Z").unwrap(),
         reset: ResetMarker::Unknown,
         totals: vec![StatementCounter {
             key: RuntimeMetricKey::TemporaryBlocksWritten,

@@ -63,12 +63,12 @@ impl StatementTemporaryWork {
         match self {
             Self::BlockIo { source, bytes_per_block, read_time_ms, write_time_ms, .. } => {
                 Self::valid_source(source)
-                    && bytes_per_block.is_none_or(valid_page_size)
+                    && bytes_per_block.is_none_or(Self::valid_page_size)
                     && [read_time_ms, write_time_ms].into_iter().all(|value| value.is_none_or(nonnegative))
             }
             Self::TableCreation { source, .. } => Self::valid_source(source),
             Self::SpaceUsage { source, bytes_per_page, usage_pages_total } => {
-                Self::valid_source(source) && valid_page_size(*bytes_per_page) && nonnegative(*usage_pages_total)
+                Self::valid_source(source) && Self::valid_page_size(*bytes_per_page) && nonnegative(*usage_pages_total)
             }
         }
     }
@@ -89,10 +89,10 @@ impl StatementTemporaryWork {
             Self::SpaceUsage { usage_pages_total, .. } => *usage_pages_total > 0.0,
         }
     }
-}
 
-fn valid_page_size(bytes: u32) -> bool {
-    bytes.is_power_of_two() && (512..=1_048_576).contains(&bytes)
+    pub(crate) fn valid_page_size(bytes: u32) -> bool {
+        bytes.is_power_of_two() && (512..=1_048_576).contains(&bytes)
+    }
 }
 
 fn positive_counts<'a>(values: impl IntoIterator<Item = &'a Option<Counter>>) -> bool {

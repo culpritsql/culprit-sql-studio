@@ -62,7 +62,7 @@ fn evidence(complete: bool, calls: u64) -> (CollectionDescription, Vec<Telemetry
             .into(),
         },
         scope: MeasurementScope::Database,
-        observed_at: snapshot.observed_until.clone(),
+        observed_at: culprit_model::UtcInstant::parse(&snapshot.observed_until).unwrap(),
         reset: ResetMarker::At("2020-01-01T10:00:00Z".into()),
         totals: vec![
             StatementCounter {
@@ -284,7 +284,7 @@ fn counter_row(
         member: None,
         identity,
         scope: MeasurementScope::Database,
-        observed_at: observed_at.into(),
+        observed_at: culprit_model::UtcInstant::parse(observed_at).unwrap(),
         reset: ResetMarker::At(since),
         totals: vec![
             StatementCounter {

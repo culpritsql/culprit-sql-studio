@@ -9,6 +9,7 @@ use crate::telemetry::WaitCounterBinding;
 use culprit_model::locate_error;
 use culprit_model::{plan::DefinitionPayload, time::canonical_time};
 use culprit_mssql::query_store::page_server_reads::matches_declaration;
+use culprit_protocol::source_read::ReadQuestion;
 use culprit_protocol::{IncidentDatabaseSelector, TelemetryStream};
 
 impl TelemetryRecord {

@@ -3,6 +3,7 @@ use super::{StatementCounter, StatementCounterSample};
 use crate::CollectionStop;
 use culprit_model::{
     Counter, Error, Result,
+    reports::statement_outcomes::StatementOutcomeCounts,
     runtime_measurement::{MeasurementValue, RuntimeMetricKey, RuntimeMetricUnit},
     workload::StatementTemporaryWork,
 };
@@ -13,48 +14,73 @@ impl StatementCounterSample {
         if !self.is_valid() || !StatementTemporaryWork::valid_source(source) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let mut blocks = BlockWork::default();
-        let mut tables = TableWork::default();
-        for metric in &self.totals {
+        Ok(RecordedTotals::read(&self.totals)?.temporary_work(source))
+    }
+}
+
+/// A point can contribute to both families and still have independent outcomes.
+/// Keep the validation pass independent of formatting and allocation of a report.
+#[derive(Default)]
+pub(super) struct RecordedTotals {
+    blocks: BlockWork,
+    tables: TableWork,
+    errors: Option<Counter>,
+    warnings: Option<Counter>,
+}
+
+impl RecordedTotals {
+    pub(super) fn read(totals: &[StatementCounter]) -> Result<Self> {
+        let mut captured = Self::default();
+        for metric in totals {
             match metric.key {
+                RuntimeMetricKey::Errors => captured.errors = Some(count(metric)?),
+                RuntimeMetricKey::Warnings => captured.warnings = Some(count(metric)?),
                 RuntimeMetricKey::TemporaryBlocksRead => {
-                    blocks.set_page_size(metric.unit)?;
-                    blocks.read = Some(count(metric)?);
+                    captured.blocks.set_page_size(metric.unit)?;
+                    captured.blocks.read = Some(count(metric)?);
                 }
                 RuntimeMetricKey::TemporaryBlocksWritten => {
-                    blocks.set_page_size(metric.unit)?;
-                    blocks.written = Some(count(metric)?);
+                    captured.blocks.set_page_size(metric.unit)?;
+                    captured.blocks.written = Some(count(metric)?);
                 }
-                RuntimeMetricKey::TemporaryReadTime => blocks.read_ms = Some(milliseconds(metric)?),
-                RuntimeMetricKey::TemporaryWriteTime => blocks.write_ms = Some(milliseconds(metric)?),
-                RuntimeMetricKey::TemporaryTables => tables.created = Some(count(metric)?),
-                RuntimeMetricKey::TemporaryDiskTables => tables.disk = Some(count(metric)?),
-                RuntimeMetricKey::SortMergePasses => tables.passes = Some(count(metric)?),
+                RuntimeMetricKey::TemporaryReadTime => captured.blocks.read_ms = Some(milliseconds(metric)?),
+                RuntimeMetricKey::TemporaryWriteTime => captured.blocks.write_ms = Some(milliseconds(metric)?),
+                RuntimeMetricKey::TemporaryTables => captured.tables.created = Some(count(metric)?),
+                RuntimeMetricKey::TemporaryDiskTables => captured.tables.disk = Some(count(metric)?),
+                RuntimeMetricKey::SortMergePasses => captured.tables.passes = Some(count(metric)?),
                 _ => {}
             }
         }
-        let work = [
-            StatementTemporaryWork::BlockIo {
+        Ok(captured)
+    }
+
+    pub(super) fn outcomes<Retries>(&self, retries: Option<Retries>) -> StatementOutcomeCounts<Retries> {
+        StatementOutcomeCounts { errors: self.errors, warnings: self.warnings, retries }
+    }
+
+    pub(super) fn temporary_work(self, source: &str) -> Vec<StatementTemporaryWork> {
+        let mut work = Vec::new();
+        let blocks = self.blocks;
+        if blocks.page_bytes.is_some() || blocks.read_ms.is_some() || blocks.write_ms.is_some() {
+            work.push(StatementTemporaryWork::BlockIo {
                 source: source.into(),
                 bytes_per_block: blocks.page_bytes,
                 read_blocks: blocks.read,
                 written_blocks: blocks.written,
                 read_time_ms: blocks.read_ms,
                 write_time_ms: blocks.write_ms,
-            },
-            StatementTemporaryWork::TableCreation {
+            });
+        }
+        let tables = self.tables;
+        if tables.created.is_some() || tables.disk.is_some() || tables.passes.is_some() {
+            work.push(StatementTemporaryWork::TableCreation {
                 source: source.into(),
                 created_tables: tables.created,
                 disk_tables: tables.disk,
                 sort_merge_passes: tables.passes,
-            },
-        ];
-        // Invalid evidence rejects the point, even when the other family is valid.
-        // Only a valid family without any observed metric may be absent.
-        if !work.iter().all(StatementTemporaryWork::is_valid) {
-            return Err(culprit_model::locate_error!(invalid()));
+            });
         }
-        Ok(work.into_iter().filter(StatementTemporaryWork::has_measurements).collect())
+        work
     }
 }
 

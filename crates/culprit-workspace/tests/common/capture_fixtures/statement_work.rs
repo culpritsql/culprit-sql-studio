@@ -98,7 +98,7 @@ pub fn statement_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<Tel
                 qualifiers: [("schema".into(), database.into())].into(),
             },
             scope: culprit_model::MeasurementScope::Database,
-            observed_at: "2020-01-01T12:00:00.123456Z".into(),
+            observed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00.123456Z").unwrap(),
             reset: culprit_model::ResetMarker::Unknown,
             totals,
             distributions: vec![],
@@ -185,7 +185,11 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
                         .into(),
                     },
                     scope: culprit_model::MeasurementScope::Node,
-                    observed_at: format!("2020-01-01T12:00:00.{}00000000Z", ordinal + 1),
+                    observed_at: culprit_model::UtcInstant::try_from(format!(
+                        "2020-01-01T12:00:00.{}00000000Z",
+                        ordinal + 1
+                    ))
+                    .unwrap(),
                     reset: culprit_model::ResetMarker::Unknown,
                     totals,
                     distributions: vec![],
@@ -239,7 +243,8 @@ fn record(index: usize, totals: Vec<StatementCounter>) -> TelemetryRecord {
             qualifiers: [("opaque-context".into(), "native-qualified-identity".into())].into(),
         },
         scope: culprit_model::MeasurementScope::Database,
-        observed_at: format!("2020-01-01T12:00:00.{}00000000Z", index + 1),
+        observed_at: culprit_model::UtcInstant::try_from(format!("2020-01-01T12:00:00.{}00000000Z", index + 1))
+            .unwrap(),
         reset: if index == 0 {
             culprit_model::ResetMarker::Unknown
         } else {

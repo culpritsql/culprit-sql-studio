@@ -27,7 +27,7 @@ fn sample(calls: u64, observed_at: &str) -> StatementCounterSample {
         member: None,
         scope: MeasurementScope::Database,
         identity: NativeQueryIdentity { query_id: "42".into(), qualifiers },
-        observed_at: observed_at.into(),
+        observed_at: culprit_model::UtcInstant::parse(observed_at).unwrap(),
         reset: ResetMarker::At("2026-10-01T00:00:00.000000000Z".into()),
         totals: vec![
             StatementCounter {

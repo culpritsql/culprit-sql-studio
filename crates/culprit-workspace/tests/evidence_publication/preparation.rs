@@ -411,7 +411,7 @@ fn cumulative_query_facts_keep_exact_totals_units_and_resets_in_the_analytical_c
             query_id: "fingerprint".into(),
             qualifiers: [("userid".into(), "17".into())].into(),
         },
-        observed_at: "2020-01-01T06:00:00Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2020-01-01T06:00:00Z").unwrap(),
         reset: culprit_model::ResetMarker::Unknown,
         totals: vec![
             StatementCounter {
