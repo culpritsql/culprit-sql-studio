@@ -5,7 +5,7 @@ use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{ActivityObservation, TaskSpaceObservation};
-use culprit_evidence::original_projection::state::CapturedRows;
+use culprit_evidence::original_projection::state::{CapturedRows, SnapshotEnvelope};
 use culprit_model::locate_error;
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
 use culprit_mssql::request_work::memory::receipts::RecordedGrant;
@@ -24,7 +24,7 @@ pub fn request_memory(
     roster: &Roster,
 ) -> Result<Explanation> {
     let description = original.source();
-    let coverage = SingleSource::coverage(description)?;
+    let (_, coverage) = description.sole_source()?;
     let entries = CapturedRows::<crate::Observation>::verified_receipts(original)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let access = SingleSource::admit_original(original, owner, roster)?;
@@ -89,13 +89,11 @@ fn page_followup<'a>(
     position: usize,
 ) -> Result<(NativeReadContext, PageFollowup<'a, ActivityObservation>, culprit_model::SourceOutcome)> {
     let source = original.source();
-    let coverage = SingleSource::coverage(source)?;
-    let (outcome, observations) =
-        CapturedRows::<crate::Observation>::verified_observations(original, &coverage.source)?;
-    let (0, &[point]) = (position, observations.as_slice()) else { return Err(locate_error!(invalid())) };
+    let input = CapturedRows::<crate::Observation>::from_single_original(original)?;
+    let point = input.focused_point(position)?;
     let (context, result) =
         source.page_followup(Some(point)).map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    Ok((context, result, outcome))
+    Ok((context, result, input.outcome()?))
 }
 
 pub fn writers(original: &NativeProjection<'_>, position: usize, owner: ResolvedEngine) -> Result<Explanation> {

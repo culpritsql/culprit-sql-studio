@@ -189,7 +189,7 @@ pub fn current_work(
     owner: ResolvedEngine,
     roster: &Roster,
 ) -> Result<Explanation> {
-    let point = SingleSource::original(original, owner, roster)?.focused_point(position)?;
+    let point = SingleSource::original(original, owner, roster)?.input.focused_point(position)?;
     let report = crate::analysis::current_request_work::explain_recorded(
         original.source(),
         std::slice::from_ref(point),

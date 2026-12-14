@@ -26,6 +26,31 @@ pub trait SnapshotEnvelope {
 
     fn snapshot(&self) -> Option<&StateSnapshotDescription<Self::Dataset>>;
     fn target(&self) -> &CollectionTarget;
+
+    /// Header-only acquisitions still carry the dataset and scope's owner claims.
+    fn sole_source(&self) -> Result<(&StateSnapshotDescription<Self::Dataset>, &StateSourceCoverage)>
+    where
+        Self: Sized + culprit_model::EngineOwners<culprit_model::EngineId>,
+    {
+        culprit_protocol::require_capture_owner(self, &self.target().engine()).map_err(|_| locate_error!(invalid()))?;
+        let header = self.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+        let [coverage] = header.sources.as_slice() else { return Err(locate_error!(invalid())) };
+        Ok((header, coverage))
+    }
+
+    /// The caller's admitted policy must be the one selected by the operation's roster.
+    fn admitted_access(
+        &self,
+        owner: culprit_model::ResolvedEngine,
+        roster: &culprit_model::Roster,
+    ) -> Result<culprit_model::engine_access::EngineAccess> {
+        let access = culprit_model::engine_access::EngineAccess::admitted(owner);
+        access.require_owner(self.target().engine())?;
+        if !std::ptr::eq(owner.spec(), roster.require(&owner.id())?.spec()) {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(access)
+    }
 }
 
 /// The concrete record owner identifies one native family and validates its payload.
@@ -137,6 +162,31 @@ impl<'a, T> CapturedRows<'a, T> {
         let selected = Self::snapshot_stream(original, native)?;
         let records = selected.into_iter().map(|(_, record)| T::read(source, &record.row().record));
         Self::group(source.target(), native, records, original.is_read_complete())
+    }
+
+    /// Operational reports use the same sole-source rule whether the body was
+    /// already bound by a local reader or reconstructed from individual positions.
+    pub fn from_single_read<S>(read: &'a CapturedSnapshotRead<S, T>) -> Result<Self>
+    where
+        S: SnapshotEnvelope + CapturedPopulation<T>,
+    {
+        let source = &read.description;
+        let (native, coverage) = source.sole_source()?;
+        source.validate_population(&read.observations, read.read_complete)?;
+        Ok(Self::at_snapshot(source.target(), native, coverage, read.observations.iter().collect(), read.read_complete))
+    }
+
+    pub fn from_single_original<Row>(original: &'a OriginalProjection<'a, Row>) -> Result<Self>
+    where
+        Row: RetainedRecord + 'a,
+        Row::Source: SnapshotEnvelope + CapturedPopulation<T, Record = Row>,
+        T: SnapshotRow<Row>,
+    {
+        let source = original.source();
+        let (native, coverage) = source.sole_source()?;
+        let rows = Self::verified_rows(original, |_, _, _| ())?;
+        let rows = rows.into_iter().map(|((), row)| row).collect();
+        Ok(Self::at_snapshot(source.target(), native, coverage, rows, original.is_read_complete()))
     }
 
     /// Borrow the entire native population in its original order, with coverage for the named
@@ -301,15 +351,25 @@ impl<'a, T> CapturedRows<'a, T> {
             .sources
             .iter()
             .zip(grouped)
-            .map(|(coverage, rows)| Self {
-                coverage,
-                rows,
-                target,
-                observed_from: &native.observed_from,
-                observed_until: &native.observed_until,
-                read_complete,
-            })
+            .map(|(coverage, rows)| Self::at_snapshot(target, native, coverage, rows, read_complete))
             .collect())
+    }
+
+    fn at_snapshot<Dataset>(
+        target: &'a CollectionTarget,
+        native: &'a StateSnapshotDescription<Dataset>,
+        coverage: &'a StateSourceCoverage,
+        rows: Vec<&'a T>,
+        read_complete: bool,
+    ) -> Self {
+        Self {
+            coverage,
+            rows,
+            target,
+            observed_from: &native.observed_from,
+            observed_until: &native.observed_until,
+            read_complete,
+        }
     }
 
     pub fn shared(&self, kinds: &[SharedResourceKind]) -> Result<&'a SharedResourceIdentity> {
@@ -340,11 +400,20 @@ impl<'a, T> CapturedRows<'a, T> {
 
     /// A focused aggregate keeps its one native row or an independent gap, never a selected prefix.
     pub fn single_row(&self) -> Result<Option<&'a T>> {
-        match self.rows.as_slice() {
-            [] => Ok(None),
-            [row] => Ok(Some(*row)),
+        match (self.coverage.records, self.rows.as_slice()) {
+            (0, []) => Ok(None),
+            (1, []) if !self.read_complete => Ok(None),
+            (1, [row]) => Ok(Some(*row)),
             _ => Err(locate_error!(invalid())),
         }
+    }
+
+    /// The only addressable point of a focused answer is its original singleton.
+    pub fn focused_point(&self, position: usize) -> Result<&'a T> {
+        if position != 0 {
+            return Err(locate_error!(invalid()));
+        }
+        self.single_row()?.ok_or_else(|| locate_error!(invalid()))
     }
 
     /// Borrow the native slice shape for a focused read, including a gap with no retained point.
