@@ -59,10 +59,11 @@ async fn captures_from_fixture(
     let work = retained(work_source, vec![fixture.work.record], sequence + 1).await;
     let detail = work.verified_original().unwrap();
     let work_ref = detail.reference(0).unwrap();
+    let original_episode = fixture.episode.into_history();
     let mut episode = DiagnosticEpisode::start(
         original.source().diagnostic_scope().unwrap(),
-        fixture.episode.signal,
-        fixture.episode.first_seen_at,
+        original_episode.signal,
+        original_episode.first_seen_at,
         first,
     )
     .unwrap();

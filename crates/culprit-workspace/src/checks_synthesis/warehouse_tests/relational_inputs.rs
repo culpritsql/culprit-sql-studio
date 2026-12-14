@@ -124,10 +124,11 @@ async fn captures(case: TvpLoopCase) -> Captures {
         "2020-01-01T12:00:02Z",
     )
     .await;
+    let original_episode = fixture.episode.into_history();
     let mut episode = DiagnosticEpisode::start(
         activity.source().diagnostic_scope().unwrap(),
-        fixture.episode.signal,
-        fixture.episode.first_seen_at,
+        original_episode.signal,
+        original_episode.first_seen_at,
         basis.clone(),
     )
     .unwrap();
@@ -378,10 +379,11 @@ async fn custom_retained_gold(
         "2020-01-01T12:00:02Z",
     )
     .await;
+    let original_episode = fixture.episode.into_history();
     let mut episode = DiagnosticEpisode::start(
         activity.source().diagnostic_scope().unwrap(),
-        fixture.episode.signal,
-        fixture.episode.first_seen_at,
+        original_episode.signal,
+        original_episode.first_seen_at,
         basis.clone(),
     )
     .unwrap();
