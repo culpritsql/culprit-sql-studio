@@ -2,7 +2,6 @@
 
 use super::*;
 use culprit_core::evidence::NativeRange;
-use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticEvidenceRef;
@@ -12,12 +11,12 @@ pub(super) async fn authenticate_episode(
     contract: &culprit_evidence::delivery::contract::Contract,
     episode: &DiagnosticEpisode,
 ) -> Result<()> {
-    let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { parent, page, .. }) = &episode.signal else {
+    let Some(point) = episode.signal.task_point() else {
         return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.episode.signal_variant"));
     };
-    let (original, recovered) = originals(store, contract, parent, page).await?;
+    let (original, recovered) = originals(store, contract, point.parent, point.page).await?;
     let page_source = recovered.source();
-    if !matches!(page_source.page_wait_targets().and_then(|capture| capture.original_activity), Some(activity) if *activity == parent.capture_ref()
+    if !matches!(page_source.page_wait_targets().and_then(|capture| capture.original_activity), Some(activity) if *activity == point.parent.capture_ref()
     ) {
         return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.episode.original_activity_matches"));
     }
@@ -25,7 +24,7 @@ pub(super) async fn authenticate_episode(
     let activity = activity_rows(&rows)?;
     let frame = ActivityFrameEvidence::new(&original.range().manifest().source, &activity, true)?;
     let DiagnosticFocusPlan::Ready(focus) =
-        plan_page_task_holder_focus(page_source, &recovered.record().record, page, &frame)?
+        plan_page_task_holder_focus(page_source, &recovered.record().record, point.page, &frame)?
     else {
         return Err(locate_error!(invalid(), "delivery.diagnostic_task_holder.episode.focus_available"));
     };
