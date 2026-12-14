@@ -1,8 +1,8 @@
 //! Native diagnostic eligibility and focus are decided against the authenticated original.
 use super::{
     BuiltinCaptureFiles, CollectionDescription, DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSourceKind, Error, Result,
-    SnapshotDataset, SourceObservation, SourceReadFocus, StateSnapshotDescription, TelemetryRecord,
+    DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSourceKind, Error, FocusedAnalysis,
+    Result, SnapshotDataset, SourceObservation, SourceReadFocus, StateSnapshotDescription, TelemetryRecord,
     diagnostic_original_source_kind,
 };
 use culprit_model::error_detail::OutboxProblem;
@@ -14,39 +14,63 @@ fn integrity() -> Error {
     OutboxProblem::Integrity.error()
 }
 
+/// The collector and offline analysis select the same route from the authenticated question.
+/// Only the focused interpreter receives a borrowed intent. The other routes cannot silently reuse it.
+pub(crate) enum DiagnosticRoute<'a> {
+    Activity,
+    Original(DiagnosticSourceKind),
+    RecordedExecution,
+    SourceRead,
+    Focused(FocusedAnalysis<'a>, Option<&'a DiagnosticInvestigationIntent>),
+}
+
+pub(crate) fn diagnostic_route<'a>(
+    source: &'a CollectionDescription,
+    investigation: Option<&'a DiagnosticInvestigationLineage>,
+) -> Result<Option<DiagnosticRoute<'a>>> {
+    use DiagnosticRoute::*;
+    let intent = investigation_intent(source, investigation)?;
+    if let Some(kind) = diagnostic_original_source_kind(source) {
+        return Ok(intent.is_none().then_some(Original(kind)));
+    }
+    let database = matches!(source.target, CollectionTarget::Database(_));
+    if matches!(intent.map(|intent| &intent.focus), Some(DiagnosticFocus::RecordedExecution { .. })) {
+        return Ok(database.then_some(RecordedExecution));
+    }
+    if matches!(source.observation, SourceObservation::Activity { header: None, scope: None, .. }) {
+        return Ok((database && intent.is_none()).then_some(Activity));
+    }
+    // A shared worker read is bound by the exact target, member, epoch and question above.
+    if source.observation.is_source_read_result() {
+        let requested = matches!(intent.map(|intent| &intent.focus), Some(DiagnosticFocus::SourceRead { .. }));
+        return Ok((requested && source.observation.covers_request()).then_some(SourceRead));
+    }
+    Ok(source
+        .focused_analysis()
+        .filter(|analysis| analysis.admits(&source.target, intent))
+        .map(|analysis| Focused(analysis, intent)))
+}
+
 pub fn eligible_source(
     source: &CollectionDescription,
     investigation: Option<&DiagnosticInvestigationLineage>,
 ) -> Result<bool> {
-    let intent = investigation_intent(source, investigation)?;
-    if diagnostic_original_source_kind(source).is_some() {
-        return Ok(investigation.is_none());
-    }
-    if intent.is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. })) {
-        return Ok(matches!(source.target, CollectionTarget::Database(_)));
-    }
-    Ok(match (&source.observation, &source.target) {
-        (SourceObservation::Activity { header: None, scope: None, .. }, CollectionTarget::Database(_)) => true,
-        // The authenticated intent/Core scope already binds the exact target/member/epoch and supported
-        // question. A shared Worker source result must enter the same durable input owner as a DB result.
-        (obs, _) if obs.is_source_read_result() => {
-            source.observation.covers_request()
-                && intent.is_some_and(|intent| matches!(intent.focus, DiagnosticFocus::SourceRead { .. }))
-        }
-        (_, target) => source.focused_analysis().is_some_and(|analysis| analysis.admits(target, intent)),
-    })
+    Ok(diagnostic_route(source, investigation)?.is_some())
 }
 
-/// Canonical identity closure is required for history receipts; unavailable SQL bodies remain independent.
-/// Both local commit and archive replay use the authenticated manifest's original reference coverage.
+/// Query history also needs complete canonical identity coverage. A SQL body may be unavailable.
 pub fn eligible_manifest(
     source: &CollectionDescription,
     investigation: Option<&DiagnosticInvestigationLineage>,
     references: &ReferenceCoverage,
 ) -> Result<bool> {
-    Ok(eligible_source(source, investigation)?
-        && (diagnostic_original_source_kind(source) != Some(DiagnosticSourceKind::QueryHistory)
-            || references.is_valid() && references.complete))
+    Ok(match diagnostic_route(source, investigation)? {
+        None => false,
+        Some(DiagnosticRoute::Original(DiagnosticSourceKind::QueryHistory)) => {
+            references.is_valid() && references.complete
+        }
+        Some(_) => true,
+    })
 }
 
 /// Cached prerequisites retain immutable evidence only. They never recreate pending analysis obligations.

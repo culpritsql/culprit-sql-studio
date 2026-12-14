@@ -23,7 +23,17 @@ pub use originals::{DiagnosticOriginalEvidence, DiagnosticOriginalRow, observe_d
 
 pub type DiagnosticActivityRow<'a> = ReferencedObservation<'a, ActivityObservation>;
 
-impl DiagnosticActivityRow<'_> {
+impl<'a> DiagnosticActivityRow<'a> {
+    pub(crate) fn from_originals(rows: &[DiagnosticOriginalRow<'a>]) -> Result<Vec<Self>> {
+        rows.iter()
+            .map(|row| {
+                let observation =
+                    row.record.activity_observation().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+                Ok(Self { reference: row.reference, observation })
+            })
+            .collect()
+    }
+
     pub(super) fn verify(&self, source: &CollectionDescription, input: &DiagnosticCaptureRef) -> Result<()> {
         if !self.reference.belongs_to(input) {
             return Err(culprit_model::locate_error!(invalid()));

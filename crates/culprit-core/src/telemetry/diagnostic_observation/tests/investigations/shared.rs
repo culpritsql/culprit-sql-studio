@@ -499,52 +499,25 @@ fn shared_result_cannot_change_the_database_incident_without_exact_admitted_inte
 
 #[test]
 fn the_analysis_entry_point_refuses_an_unrelated_intent_on_an_ordinary_activity_capture() {
-    use crate::collector_diagnostics::DiagnosticAnalysisInput;
-    use crate::telemetry::DIAGNOSTIC_CONTROLLER_VERSION;
-    use culprit_protocol::collector_fleet::ActivityPolicy;
-
     let shared = shared_scenario();
     let intent = shared.intent();
     let (source, parent, rows) = baseline(2, false, &shared.member);
     assert!(rows.is_empty());
     assert!(!intent.matches_result_source(&source));
-    let analyze = |investigation| {
-        DiagnosticAnalysisInput {
-            original_activity: None,
-            source: &source,
-            parent: &parent,
-            controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-            investigation,
-            rows: &[],
-            checkpoint: None,
-            original_history: None,
-            historical_episodes: &[],
-            counter_predecessors: &[],
-            replication_predecessors: &[],
-        }
-        .analyze(&ActivityPolicy::default(), "2020-01-01T01:00:00Z")
-    };
+    let analyze = |investigation| super::super::analyze_capture(&source, &parent, &[], None, investigation);
     assert!(analyze(None).is_ok());
-    assert!(analyze(Some(&intent)).is_err());
+    let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
+    assert!(analyze(Some(&lineage)).is_err());
 }
 
 #[test]
 fn shared_focus_interpreter_cannot_resolve_a_wait_after_the_admitted_server_restarted() {
-    use crate::telemetry::FocusedAnalysisInput;
-
     let shared = shared_scenario();
     let intent = shared.intent();
     let (mut source, mut capture) = result(&shared, &intent);
+    let lineage = DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
     let interpret = |source: &CollectionDescription, capture: &DiagnosticCaptureRef| {
-        let input = FocusedAnalysisInput {
-            original_activity: None,
-            source,
-            capture,
-            rows: &[],
-            analyzed_at: "2020-01-01T01:00:00Z",
-            intent: Some(&intent),
-        };
-        source.focused_analysis().unwrap().interpret(&input, Some(&shared.checkpoint))
+        super::super::analyze_capture(source, capture, &[], Some(&shared.checkpoint), Some(&lineage))
     };
     let update = interpret(&source, &capture).unwrap();
     assert_eq!(update.revisions.len(), 1);
