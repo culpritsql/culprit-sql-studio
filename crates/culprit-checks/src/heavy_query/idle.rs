@@ -366,8 +366,9 @@ pub fn idle_time<P, C, V, W: ExaminedWait>(
     source: WaitSource,
     q: &culprit_model::workload::QueryStat<P, C, V, W>,
     read_unit: ReadUnit,
-    no_temporary_work: bool,
 ) -> Option<Idle> {
+    let no_temporary_work =
+        q.temporary_work.as_ref().is_none_or(|work| work.has_measurements() && !work.has_observed_work());
     let text = squeeze(&q.text);
     let named = |list: &[(&str, &'static str)]| -> Option<&'static str> {
         list.iter()

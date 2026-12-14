@@ -96,14 +96,13 @@ pub fn runs_cheaply_in<F: NativePlanFacts, P, C, R, W>(
     query: &QueryStat<P, C, PlanVariant<R>, W>,
     unit: ReadUnit,
 ) -> bool {
-    runs_cheaply_with_context(input, &query_run_context(query, unit))
+    runs_cheaply_with_context(input.portable(), &query_run_context(query, unit))
 }
 
-fn runs_cheaply_with_context<F: NativePlanFacts>(
-    input: crate::plan_presentation::PlanInput<'_, F>,
+pub(crate) fn runs_cheaply_with_context(
+    input: culprit_plans::insights::PlanInput<'_>,
     context: &PlanRunContext,
 ) -> bool {
-    culprit_plans::insights::cheap_plan_runs_in(input.portable(), Some(context))
-        == culprit_plans::insights::CheapPlanRuns::Cheap
+    culprit_plans::insights::cheap_plan_runs_in(input, Some(context)) == culprit_plans::insights::CheapPlanRuns::Cheap
         && !input.wire().nodes().iter().any(|node| node.reads_table_whole())
 }
