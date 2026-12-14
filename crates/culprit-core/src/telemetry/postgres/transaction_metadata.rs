@@ -18,6 +18,20 @@ pub fn transaction_metadata_fits_source(point: &PostgresTransactionMetadata, sou
     })
 }
 
+impl crate::Observation {
+    pub(crate) fn transaction_metadata_point(
+        &self,
+        source: &CollectionDescription,
+    ) -> Option<&PostgresTransactionMetadata> {
+        let crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::PostgresTransactionMetadata(point)) =
+            self.body.engine_fact()?
+        else {
+            return None;
+        };
+        transaction_metadata_fits_source(point, source).then_some(point.as_ref())
+    }
+}
+
 #[cfg(test)]
 pub(in crate::telemetry) mod tests;
 

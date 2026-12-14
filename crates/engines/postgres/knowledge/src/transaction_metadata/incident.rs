@@ -4,12 +4,21 @@ use super::{
     PostgresSlruChange, PostgresTransactionMetadata, SlruEndpoint, TransactionActor, TransactionMetadataAnswer,
     invalid, report,
 };
+use crate::backend_activity::CapturedBackend;
 use culprit_model::{
-    ActivityKey, Result, SourceState, i18n::MessageValue, identity::BlockingRequestState, locate_error, message,
-    plan::ActivityClient,
+    ActivityKey, Result, SourceState,
+    i18n::MessageValue,
+    identity::BlockingRequestState,
+    locate_error, message,
+    plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_protocol::{
-    DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation,
+    DiagnosticEvidenceRef,
+    activity::{ActivityLock, RequestPoint},
+    derived_diagnosis::{
+        CachedStatementEvidence, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity,
+        explanation::IncidentExplanation,
+    },
     reports::incident_history_report::IncidentHistoryEvidence,
 };
 
@@ -78,18 +87,15 @@ impl CounterFollowup<'_> {
     }
 }
 
-pub enum TransactionCandidate<'a, Actor> {
-    Overflow(&'a Actor),
-    Xmin { actor: ActivityKey, client: Option<&'a ActivityClient> },
-}
-
 impl TransactionMetadataAnswer {
-    pub fn retained_explanation<'a, Actor: TransactionActor>(
+    /// The original cache participant may supply a statement. An observed xmin
+    /// holder can only supply a session and client, never its current SQL.
+    pub fn retained_explanation<N: CapturedBackend + Clone, L: ActivityLock, Cached: CachedStatementEvidence>(
         &self,
-        point: Option<&'a PostgresTransactionMetadata<Actor>>,
+        point: Option<&PostgresTransactionMetadata<RequestPoint<N, L>>>,
         continuation: CounterFollowup<'_>,
         mut endpoints: Vec<SlruEndpoint<'_>>,
-    ) -> Result<IncidentExplanation<TransactionCandidate<'a, Actor>>> {
+    ) -> Result<IncidentExplanation<DerivedIncidentQuery<N, Cached>>> {
         endpoints.retain(|endpoint| continuation.selects(self, endpoint.reference()));
         let report = report::explain(self, point, &endpoints)?;
         let mut incident = IncidentExplanation::from_messages(
@@ -111,13 +117,14 @@ impl TransactionMetadataAnswer {
             incident.add_limitation(message);
         }
         let Some(point) = point else { return Ok(incident) };
+        let reference = self.observation.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         for cache in &point.caches {
             let actor = cache.actor.transaction_witness().ok_or_else(|| locate_error!(invalid()))?;
             if cache.overflowed == Some(true)
                 && actor.key.request.is_some()
                 && report.observed_overflows.contains(&actor.key.session)
             {
-                incident.candidates.push(TransactionCandidate::Overflow(&cache.actor));
+                incident.candidates.push(DerivedIncidentQuery::from_qualified_request(&cache.actor, reference.clone()));
             }
         }
         for observed in &report.observed_xmin_sources {
@@ -127,10 +134,23 @@ impl TransactionMetadataAnswer {
                 .client
                 .as_ref()
                 .filter(|client| client.application.is_some() || client.user.is_some() || client.host.is_some());
-            incident.candidates.push(TransactionCandidate::Xmin {
-                actor: ActivityKey { session: session.clone(), request: None, transaction: None },
-                client,
+            incident.candidates.push(DerivedIncidentQuery {
+                causal_role: None,
+                identity: Some(DerivedQueryIdentity::Activity {
+                    actor: ActivityKey { session: session.clone(), request: None, transaction: None },
+                    statement: None,
+                }),
+                sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+                caller: client.map(|client| DerivedCaller {
+                    client: Some(client.clone()),
+                    session_context: None,
+                    evidence: reference.clone(),
+                }),
+                evidence: vec![reference.clone()],
             });
+        }
+        if incident.candidates.iter().any(|candidate| !candidate.is_valid()) {
+            return Err(locate_error!(invalid()));
         }
         Ok(incident)
     }

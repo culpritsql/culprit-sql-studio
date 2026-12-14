@@ -16,19 +16,11 @@ pub struct SlruOriginal<'a> {
 impl SlruOriginal<'_> {
     fn point(&self) -> Result<SlruEndpoint<'_>> {
         self.reference.validate_canonical_record(self.source, self.record)?;
-        let TelemetryRecord::Operational(crate::Observation {
-            body:
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
-                    crate::facts::PostgresFact::PostgresTransactionMetadata(point),
-                )),
-            ..
-        }) = self.record
-        else {
-            return Err(locate_error!(invalid()));
-        };
-        if !crate::telemetry::transaction_metadata_fits_source(point, self.source) {
-            return Err(locate_error!(invalid()));
-        }
+        let point = self
+            .record
+            .operational()
+            .and_then(|row| row.transaction_metadata_point(self.source))
+            .ok_or_else(|| locate_error!(invalid()))?;
         let context = self.source.source_read_context()?;
         let state = self.source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.coverage_state()?;
         SlruEndpoint::new(&self.reference, context, &point.slrus, state, self.read_complete)

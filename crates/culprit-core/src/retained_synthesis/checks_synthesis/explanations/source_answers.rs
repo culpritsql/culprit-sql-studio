@@ -53,7 +53,8 @@ pub fn append(
                 roster,
             ),
             SourceReadAnswer::Postgres(value) => {
-                value.append_retained(selected.result, originals, episode, &mut followup)
+                followup = value.retained_explanation(selected.result, originals, episode)?;
+                Ok(())
             }
             SourceReadAnswer::ReadableSecondaryRecovery(value) => {
                 followup = readable_secondary_recovery::explain(selected.result, value)?;
