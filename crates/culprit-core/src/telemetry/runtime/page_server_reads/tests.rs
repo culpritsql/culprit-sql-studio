@@ -374,3 +374,27 @@ fn canonical_export_preserves_native_null_zero_missing_and_unknown_as_distinct_o
         matches!(&unavailable.record, TelemetryRecord::QueryRuntime(row) if row.page_server_reads.as_ref().unwrap().availability==PageServerReadAvailability::Unavailable)
     );
 }
+
+#[test]
+fn matching_page_statistics_and_header_cannot_authorize_another_engine() {
+    use culprit_evidence::original_projection::validate_native_records;
+    let roster = culprit_portable_roster::builtin_roster();
+    let (mut source, mut row) = original_runtime();
+    let capture = capture();
+    let record = TelemetryRecord::QueryRuntime(row.clone());
+    let owner = crate::test_support::engine(&roster, &source.target.engine());
+    let exported = ExportedRecord::new_in(&source, &capture, record.clone(), owner).unwrap();
+    validate_native_records(&source, [&exported]).unwrap();
+
+    let culprit_protocol::CollectionTarget::Database(target) = &mut source.target else { panic!("database") };
+    target.engine = culprit_portable_roster::engine_ids::POSTGRES;
+    let owner = crate::test_support::engine(&roster, &source.target.engine());
+    assert!(source.partition_is_consistent());
+    assert!(ExportedRecord::new_in(&source, &capture, record, owner).is_err());
+    assert!(validate_native_records(&source, [&exported]).is_err());
+
+    row.page_server_reads = None;
+    capability(&mut source, None);
+    let common = ExportedRecord::new_in(&source, &capture, TelemetryRecord::QueryRuntime(row), owner).unwrap();
+    validate_native_records(&source, [&common]).unwrap();
+}
