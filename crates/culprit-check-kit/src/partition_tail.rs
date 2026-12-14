@@ -3,16 +3,14 @@ use crate::Words;
 use culprit_model::catalog::{PartitionExpiryFacts, TableStat, TableStorage};
 use culprit_model::{CheckId, Fix, Severity, format, t};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
 const EXPIRY_WINDOW_DAYS: f64 = 7.0;
 const URGENT_WITHIN_DAYS: f64 = 2.0;
 
 /// The stable family for catalog space and partition findings, shared by checks that identify an expiring tail.
-pub const TABLE_CAPACITY_FAMILY: &str = "table-bloat";
-
-pub fn table_capacity_family() -> CheckId {
-    CheckId::parse(TABLE_CAPACITY_FAMILY).expect("declared table capacity finding family")
-}
+pub static TABLE_CAPACITY_FAMILY: LazyLock<CheckId> =
+    LazyLock::new(|| CheckId::parse("table-bloat").expect("declared table capacity finding family"));
 
 /// A range-partitioned table whose last partition ends within a week, or ended within one, with no DEFAULT or MAXVALUE
 /// partition to catch what comes after.

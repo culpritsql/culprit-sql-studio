@@ -307,12 +307,7 @@ impl Files {
                     {
                         return Err(locate_error!(integrity()));
                     }
-                    self.validate_report_participants(
-                        report,
-                        &revision.episode,
-                        &report_input,
-                        original_source.as_ref(),
-                    )?;
+                    self.validate_report_participants(&revision.episode, &report_input, original_source.as_ref())?;
                     if let Some(intent) = report_intent {
                         self.verify_investigation_intent(intent)?;
                         if let Some(owner) = &intent.shared_owner
@@ -407,28 +402,26 @@ impl Files {
 
     fn validate_report_participants(
         &mut self,
-        report: &DiagnosticReport,
         episode: &DiagnosticEpisode,
         input: &DiagnosticInput,
         original: Option<&DiagnosticOriginalEvidence>,
     ) -> Result<()> {
         let source = &input.source;
-        if let DiagnosticReport::OriginalObservation { observation, .. } = report {
+        if let Some(DiagnosticReport::OriginalObservation { observation, .. }) = &episode.report {
             let primary = input
                 .rows
                 .iter()
                 .find(|entry| entry.reference == *observation)
                 .ok_or_else(|| locate_error!(integrity()))?;
             if !original.ok_or_else(|| locate_error!(integrity()))?.matches_episode(episode)
-                || !report.matches_observation(episode, source, &primary.row)
+                || !episode.report_matches_observation(source, &primary.row)
             {
                 return Err(locate_error!(integrity()));
             }
             return Ok(());
         }
-        if let Some(required) = report
-            .verify_focused_rows(episode, source, &input.original_rows())
-            .map_err(|_| locate_error!(integrity()))?
+        if let Some(required) =
+            episode.verify_focused_rows(source, &input.original_rows()).map_err(|_| locate_error!(integrity()))?
         {
             let parent =
                 self.diagnostic_input(&required.activity().capture.observation_id, input.controller_version)?;

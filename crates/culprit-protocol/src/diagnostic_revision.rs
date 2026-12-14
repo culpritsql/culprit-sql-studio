@@ -21,6 +21,10 @@ mod incident;
 pub use incident::{IncidentRecovery, NativeIncident};
 mod original;
 pub use original::RecoveryInventory;
+mod report;
+pub use report::{DiagnosticReport, NativeAnswer};
+mod groups;
+pub use groups::{OriginalGroups, OriginalSpan};
 mod history;
 pub use history::{
     EpisodeHistory, HistoryOf, RecoveryBasis, ReportOrigin, RevisionReport, RevisionSignal, TransitionViolation,

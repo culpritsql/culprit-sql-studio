@@ -432,6 +432,38 @@ impl<'a, T> CapturedRows<'a, T> {
         })
     }
 
+    /// Keep a declared empty or unavailable source, but never attribute it
+    /// to a database without a database target and a valid observation clock.
+    pub fn database_outcome(&self) -> Result<SourceOutcome> {
+        self.database()?;
+        self.bounds()?;
+        self.outcome()
+    }
+
+    /// Keep source coverage in declaration order and records in their original
+    /// positions. Grouping by source must never renumber an archive receipt.
+    pub fn bind_database_records<D, Input>(
+        capture: &'a EvidenceCapture<D>,
+        dataset: <D::Source as SnapshotEnvelope>::Dataset,
+        mut bind: impl FnMut(DiagnosticEvidenceRef, &'a D::Row) -> Result<Input>,
+    ) -> Result<(Vec<SourceOutcome>, Vec<Input>)>
+    where
+        D: EvidenceDomain<Source: SnapshotEnvelope>,
+        T: SnapshotRow<D::Row>,
+    {
+        super::references::validate_capture(capture)?;
+        let sources = Self::sources(capture, dataset)?.iter().map(Self::database_outcome).collect::<Result<_>>()?;
+        let rows = capture
+            .records()
+            .iter()
+            .map(|record| {
+                let reference = super::references::from_record(capture, record)?;
+                bind(reference, &record.row().record)
+            })
+            .collect::<Result<_>>()?;
+        Ok((sources, rows))
+    }
+
     pub fn outcome(&self) -> Result<SourceOutcome> {
         read_outcome(self.coverage, self.rows.len(), self.read_complete)
     }
@@ -454,9 +486,7 @@ impl<'a, Fact> CapturedRows<'a, ObjectDefinitionRecord<Fact>> {
         let mut definitions = Vec::new();
         let mut sources = Vec::with_capacity(inputs.len());
         for input in inputs {
-            input.database()?;
-            input.bounds()?;
-            sources.push(input.outcome()?);
+            sources.push(input.database_outcome()?);
             for definition in input.into_rows() {
                 if !keys.insert((&definition.source, &definition.key)) {
                     return Err(locate_error!(invalid()));

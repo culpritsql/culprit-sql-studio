@@ -24,7 +24,6 @@ pub struct CapacityEvidence {
 
 pub struct SequenceCapacityDiagnosis {
     declaration: CheckDecl,
-    partition_family: CheckId,
     evidence: Contributed<CapacityEvidence>,
 }
 
@@ -37,11 +36,7 @@ impl SequenceCapacityDiagnosis {
     }
 
     pub fn bind(evidence: Contributed<CapacityEvidence>) -> Self {
-        Self {
-            declaration: Self::declaration(),
-            partition_family: culprit_check_kit::partition_tail::table_capacity_family(),
-            evidence,
-        }
+        Self { declaration: Self::declaration(), evidence }
     }
 }
 
@@ -59,7 +54,11 @@ impl Diagnosis for SequenceCapacityDiagnosis {
     }
 
     fn finding_family<'a>(&'a self, case: &NearLimit<'_>) -> &'a CheckId {
-        if matches!(case, NearLimit::Partition(_)) { &self.partition_family } else { &self.declaration.id }
+        if matches!(case, NearLimit::Partition(_)) {
+            &culprit_check_kit::partition_tail::TABLE_CAPACITY_FAMILY
+        } else {
+            &self.declaration.id
+        }
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

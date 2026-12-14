@@ -8,12 +8,26 @@ use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::ReplicationGauge;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::diagnostic_revision::{
-    EpisodeHistory, RecoveryBasis, ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal,
+    EpisodeHistory, OriginalSpan, RecoveryBasis, ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport,
+    RevisionSignal,
 };
 
 impl RevisionSignal for DiagnosticSignal {
     fn is_capture_point(&self) -> bool {
-        Self::is_capture_point(self)
+        self.is_task_point() || self.original_span().is_some_and(OriginalSpan::is_point)
+    }
+
+    fn original_span(&self) -> Option<OriginalSpan<'_>> {
+        let Self::OriginalObservation { condition, .. } = self else { return None };
+        Some(if let Some(interval) = condition.counter_interval() {
+            OriginalSpan::Interval { after: interval.evidence().after }
+        } else if let Some(trigger) = condition.replication_pressure() {
+            OriginalSpan::Confirmed { confirmation: &trigger.confirmation.reference }
+        } else if condition.has_current_lifecycle() {
+            OriginalSpan::Current
+        } else {
+            OriginalSpan::Historical
+        })
     }
 
     fn key(&self) -> Result<String> {
@@ -75,7 +89,6 @@ impl DiagnosticEpisode {
     fn envelope_is_valid(&self) -> bool {
         self.signal.is_valid()
             && self.observations_are_consistent()
-            && self.original_point_is_consistent()
             && self.analysis_is_consistent()
             && self.history().recovery_is_consistent(self.signal.recovery_basis())
     }

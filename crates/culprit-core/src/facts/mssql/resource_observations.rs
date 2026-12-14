@@ -51,7 +51,7 @@ pub fn bind_operational_batch(batch: culprit_mssql::operations::current::Operati
     use culprit_mssql::operations::current::OperationalPopulation as Population;
     let source = batch.source;
     Ok(match batch.population {
-        Population::Storage(rows) => super::bind_operational_rows(source, *rows)?,
+        Population::Storage(rows) => rows.into_samples(source)?,
         Population::Files(rows) => bind_file_io(rows),
         Population::Counters(rows) => {
             rows.into_iter().map(|row| Observation::from_counters(source, row)).collect::<Result<_>>()?

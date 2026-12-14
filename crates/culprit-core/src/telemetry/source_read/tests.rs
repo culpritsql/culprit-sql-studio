@@ -200,8 +200,8 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     let report =
         DiagnosticReport::Native(NativeDiagnosticReport::CompilationAdmission { report: prerequisite.clone() });
     assert!(
-        report.matches_compiler_admission_input(
-            &result_source,
+        result_source.matches_compiler_admission_input(
+            &report,
             &references
                 .iter()
                 .zip(&result_rows)

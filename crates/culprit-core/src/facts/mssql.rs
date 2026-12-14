@@ -112,8 +112,6 @@ pub use scan::{
 };
 mod snapshot;
 mod storage;
-pub(crate) use storage::projected_spaces;
-pub use storage::{BoundOperationalScan, bind_operational_rows, bind_operational_scan};
 mod telemetry;
 pub(crate) use snapshot::memory_clerk_samples;
 pub use snapshot::{

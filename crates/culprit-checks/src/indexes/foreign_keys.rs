@@ -35,7 +35,6 @@ pub struct ForeignKeyCheck<'a, Covered> {
     catalog: AdmittedCatalog<'a>,
     covered: Covered,
     plans: CheckPlans<'a>,
-    declaration: CheckDecl,
     words: ForeignKeyWords,
 }
 
@@ -44,11 +43,10 @@ impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> ForeignKeyCheck<'a, Cov
         catalog: AdmittedCatalog<'a>,
         covered: Covered,
         plans: CheckPlans<'a>,
-        id: culprit_model::CheckId,
         policies: &AnalysisPolicies,
     ) -> Self {
         let words = policies.foreign_key_words(catalog.server.engine());
-        Self { catalog, plans, covered, declaration: declaration(id), words }
+        Self { catalog, plans, covered, words }
     }
 }
 
@@ -56,7 +54,7 @@ impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> Diagnosis for ForeignKe
     type Case<'s> = IndexCase<UnindexedFk<'a>>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -95,7 +93,7 @@ impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> Diagnosis for ForeignKe
 }
 impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> culprit_check_kit::Check for ForeignKeyCheck<'a, Covered> {
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
     fn run(&self, scan: &Scan<'_>) -> Result<Vec<culprit_check_kit::Finding>> {
         culprit_check_kit::run_diagnosis(self, scan)
@@ -118,8 +116,9 @@ pub enum UnindexedFk<'s> {
     UuidText(UuidText<'s>),
 }
 
-pub fn declaration(id: culprit_model::CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Indexes);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(culprit_model::CheckId::parse("unindexed-fk").expect("declared check ID"), Category::Indexes);
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().btree_duplicate_or_fk);
     declaration.capabilities = &[Capability::TableStats];
     declaration.requires = &[
@@ -129,7 +128,7 @@ pub fn declaration(id: culprit_model::CheckId) -> CheckDecl {
     declaration.refine_role = Some(FindingRole::UnindexedForeignKey);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
-}
+});
 
 fn decision<'s>(case: UnindexedFk<'s>) -> Decision<IndexCase<UnindexedFk<'s>>> {
     match &case {
@@ -1136,9 +1135,10 @@ pub fn generated_index_name(key: &ForeignKey, profile: &culprit_model::Profile) 
     if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() }
 }
 
-pub fn unindexed_fk_finding_id(id: &culprit_model::CheckId, key: &ForeignKey) -> Option<culprit_model::FindingId> {
+pub fn unindexed_fk_finding_id(key: &ForeignKey) -> Option<culprit_model::FindingId> {
     let table = format!("{}.{}", key.schema, key.table);
-    culprit_model::FindingId::new(id, &culprit_check_kit::index_columns_subject_key(&table, &key.columns)).ok()
+    culprit_model::FindingId::new(&DECLARATION.id, &culprit_check_kit::index_columns_subject_key(&table, &key.columns))
+        .ok()
 }
 
 /// `([customer_id] IS NOT NULL)`, `(a IS NOT NULL AND b IS NOT NULL)`: a filter whose every condition is one of the key

@@ -1,7 +1,10 @@
 use super::*;
 
-pub(super) fn declaration(id: culprit_model::CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Indexes);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = CheckDecl::new(
+        culprit_model::CheckId::parse("overlapping-index").expect("declared check ID"),
+        Category::Indexes,
+    );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage_or_filtered);
     declaration.index_advice = Some(culprit_model::finding::IndexAdviceRole::Cleanup);
     declaration.capabilities = &[Capability::IndexUsage];
@@ -10,7 +13,7 @@ pub(super) fn declaration(id: culprit_model::CheckId) -> CheckDecl {
         culprit_check_kit::evidence::Requirement::Observed(super::has_index_history),
     ];
     declaration
-}
+});
 
 pub struct OverlappingIndex<'s> {
     period: CounterPeriod,

@@ -53,8 +53,10 @@ impl MssqlDiagnosticReport {
                 | (Self::CompilationAdmission { .. }, Signal::CompilationAdmission { .. })
         )
     }
+}
 
-    pub fn inputs(&self) -> DiagnosticInputs<'_> {
+impl culprit_protocol::diagnostic_revision::NativeAnswer for MssqlDiagnosticReport {
+    fn inputs(&self) -> DiagnosticInputs<'_> {
         match self {
             Self::PageWait { observation, blocking_contexts } => {
                 DiagnosticInputs::from_observation(observation, blocking_contexts)
@@ -78,7 +80,7 @@ impl MssqlDiagnosticReport {
         }
     }
 
-    pub fn roles_are_valid(&self) -> bool {
+    fn roles_are_valid(&self) -> bool {
         let observation = self.inputs().observation;
         if !matches!(observation.native_key, NativeRecordIdentity::Operational { .. }) {
             return false;

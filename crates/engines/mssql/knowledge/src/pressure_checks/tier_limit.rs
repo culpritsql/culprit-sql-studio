@@ -6,23 +6,23 @@ use culprit_model::finding::{Category, Confidence, FindingRole, SubjectKind};
 use culprit_model::resources::{DataIoAccounting, ResourceSample};
 use culprit_model::span::last_span;
 use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
+use std::sync::LazyLock;
 
-pub struct TierLimitDiagnosis(CheckDecl);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        super::declaration(CheckId::parse("tier-limit").expect("declared check ID"), Category::Configuration);
+    declaration.refine_role = Some(FindingRole::TierLimit);
+    declaration.requires = &[Requirement::Observed(|scan| scan.base().fields().resources.len() >= 8)];
+    declaration
+});
 
-impl TierLimitDiagnosis {
-    pub fn new(id: CheckId) -> Self {
-        let mut declaration = super::declaration(id, Category::Configuration);
-        declaration.refine_role = Some(FindingRole::TierLimit);
-        declaration.requires = &[Requirement::Observed(|scan| scan.base().fields().resources.len() >= 8)];
-        Self(declaration)
-    }
-}
+pub struct TierLimitDiagnosis;
 
 impl Diagnosis for TierLimitDiagnosis {
     type Case<'s> = TierLimit;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.0
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<TierLimit>>> {

@@ -2771,6 +2771,46 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
             BOUNDARIES.verify_ceilings(self.root)
 
+    def test_native_declaration_can_share_a_typed_family_only_through_its_declared_kit_owner(self):
+        kit = "crates/culprit-check-kit"
+        native = "crates/engines/testdb/knowledge"
+        self.write(f"{kit}/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
+        self.write(f"{native}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
+        family = self.write(f"{kit}/src/lib.rs", """
+            pub mod capacity {
+                pub static FAMILY: LazyLock<CheckId> = LazyLock::new(|| CheckId::parse("finite-table").unwrap());
+            }
+        """)
+        native_owner = self.write(f"{native}/src/lib.rs", """
+            pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| {
+                CheckDecl::new(culprit_check_kit::capacity::FAMILY.clone(), category)
+            });
+        """)
+        registration = self.write("crates/culprit-core/src/analysis/checks/capacity.rs", """
+            fn capacity_info() -> CheckInfo { testdb_knowledge::POLICY.info(roster, title, words) }
+            check!(CapacityCheck: capacity_info, kit = run, evidence = &[]);
+        """)
+
+        def owners():
+            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
+
+        self.assertEqual(owners(), {"finite-table": {registration}})
+        for source, before, replacement in (
+            (family, "pub mod capacity", "pub mod other"),
+            (family, "LazyLock<CheckId>", "LazyLock<String>"),
+            (family, "pub static FAMILY", "#[cfg(test)] pub static FAMILY"),
+            (family, "CheckId::parse", "arbitrary"),
+            (native_owner, "culprit_check_kit::", "another_crate::"),
+            (native_owner, ".clone()", ".other()"),
+            (native_owner, "CheckDecl::new", "select"),
+        ):
+            with self.subTest(replacement=replacement):
+                original = source.read_text()
+                source.write_text(original.replace(before, replacement))
+                with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
+                    owners()
+                source.write_text(original)
+
     def test_graded_signals_follow_only_the_imported_static_check_declaration(self):
         self.write("crates/culprit-checks/Cargo.toml", '[package]\nname = "culprit-checks"\n')
         owner = self.write("crates/culprit-checks/src/lib.rs", """

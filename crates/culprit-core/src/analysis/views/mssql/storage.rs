@@ -3,13 +3,16 @@
 use crate::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::{Result, locate_error};
+use culprit_mssql::resources::space::allocations::AllocationEvidence;
 use culprit_mssql::resources::space::report as owner;
 use culprit_mssql::resources::space::report::StorageReport;
 
-mod allocations;
 #[cfg(test)]
 mod tempdb_log;
-pub(crate) use allocations::AllocationEvidence;
+
+pub(crate) fn allocations(snapshot: &Snapshot) -> Result<Vec<AllocationEvidence<'_>>> {
+    AllocationEvidence::from_read(crate::facts::mssql::storage_read(snapshot), snapshot.spaces())
+}
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<StorageReport>> {
     crate::facts::mssql::storage_read(snapshot).map(explain).transpose()

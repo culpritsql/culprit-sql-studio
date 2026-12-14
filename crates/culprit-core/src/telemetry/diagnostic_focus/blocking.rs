@@ -58,16 +58,17 @@ pub fn analyze_diagnostic_blocking(
     )
 }
 
-impl DiagnosticReport {
+impl DiagnosticEpisode {
     /// The caller authenticates storage once, then the same source-owned closure predicate checks every row.
     pub fn matches_blocking_input<'a>(
         &self,
-        episode: &DiagnosticEpisode,
         source: &'a CollectionDescription,
         rows: impl ExactSizeIterator<Item = (&'a DiagnosticEvidenceRef, &'a ActivityObservation)> + Clone,
     ) -> bool {
-        let Self::Blocking { observation, participants } = self else { return false };
-        if !self.is_valid() || participants.len() + 1 != rows.len() {
+        let Some(report @ DiagnosticReport::Blocking { observation, participants }) = self.report.as_ref() else {
+            return false;
+        };
+        if !report.is_valid() || participants.len() + 1 != rows.len() {
             return false;
         }
         let Some((_, result)) = source.observation.focused_blocking_result() else { return false };
@@ -76,8 +77,8 @@ impl DiagnosticReport {
         };
         result.binding == FocusedRequestBinding::Matched
             && frame.accepts_focused_blocking(result)
-            && episode.matches_blocking_focus(&result.focus)
-            && (episode.analysis != DiagnosticAnalysisStatus::Analyzed || frame.has_complete_owner_context(result))
+            && self.matches_blocking_focus(&result.focus)
+            && (self.analysis != DiagnosticAnalysisStatus::Analyzed || frame.has_complete_owner_context(result))
             && frame.row(&result.focus.original.key).and_then(|row| row.reference) == Some(observation)
             && participants.iter().all(|peer| {
                 matches!(&peer.native_key, NativeRecordIdentity::Activity(key)

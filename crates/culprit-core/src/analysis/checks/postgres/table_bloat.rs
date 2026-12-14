@@ -5,21 +5,16 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_check_kit::partition_tail::PartitionPolicy;
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, SnapshotBase, t};
+use culprit_model::finding::CheckInfo;
+use culprit_model::{SnapshotBase, t};
 use culprit_postgres_knowledge::table_bloat::TableBloatDiagnosis;
 
-pub(crate) const ID: &str = "table-bloat";
-
 pub fn table_bloat_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.table_bloat.info.title"),
-        category: Category::Maintenance,
-        engines: vec![culprit_portable_roster::engine_ids::POSTGRES],
-        requires: vec![],
-        description: t!("check.table_bloat.info.description"),
-    })
+    culprit_postgres_knowledge::table_bloat::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.table_bloat.info.title"),
+        t!("check.table_bloat.info.description"),
+    )
 }
 
 check!(

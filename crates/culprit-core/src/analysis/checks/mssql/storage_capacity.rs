@@ -3,13 +3,14 @@
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::views::mssql::storage::AllocationEvidence;
+use crate::analysis::views::mssql::storage::allocations;
 use culprit_check_kit::Contributed;
 use culprit_check_kit::evidence::requirements::Observation;
 use culprit_model::finding::CheckInfo;
 use culprit_model::{SnapshotBase, t};
-use culprit_mssql::pressure_checks::allocation::{AllocationBytes, AllocationMeasurement, AllocationReading};
+use culprit_mssql::pressure_checks::allocation::AllocationReading;
 use culprit_mssql::pressure_checks::storage_capacity::StorageCapacityDiagnosis;
+use culprit_mssql::resources::space::allocations::AllocationEvidence;
 
 pub fn storage_capacity_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     StorageCapacityDiagnosis::declaration().info(
@@ -36,52 +37,8 @@ pub(crate) fn allocation_readings(
     source: crate::ResolvedSnapshot<'_>,
     base: &SnapshotBase,
 ) -> Contributed<Vec<AllocationReading>> {
-    let snapshot = source.wire();
-    let readings = AllocationEvidence::from_snapshot(snapshot)
-        .ok()
-        .map(|admitted| {
-            snapshot
-                .spaces()
-                .filter_map(|space| {
-                    let native = space
-                        .origin
-                        .as_ref()
-                        .and_then(|origin| admitted.lookup(origin.source.as_str(), origin.key.as_str()));
-                    let (reading, reuse_wait) = if let Some(native) = native {
-                        (
-                            AllocationMeasurement::Exact(AllocationBytes {
-                                total_bytes: native.total_bytes.clone()?,
-                                used_bytes: native.used_bytes.clone()?,
-                                limit_bytes: native.limit_bytes.clone(),
-                                growth_enabled: native.growth_enabled,
-                            }),
-                            native.reuse_wait.clone(),
-                        )
-                    } else {
-                        (
-                            AllocationMeasurement::Chart(AllocationBytes {
-                                total_bytes: space.total_bytes,
-                                used_bytes: space.used_bytes,
-                                limit_bytes: space.limit_bytes,
-                                growth_enabled: space.growth_enabled,
-                            }),
-                            space.reuse_wait.clone(),
-                        )
-                    };
-                    Some(AllocationReading {
-                        origin: space.origin.clone(),
-                        name: space.name.clone(),
-                        subject_key: culprit_model::shareable_stamped_name(&space.name, space.name_token.as_ref()),
-                        kind: space.kind,
-                        scope: space.scope,
-                        parts: space.parts.iter().map(|p| (p.name.clone(), p.bytes)).collect(),
-                        reading,
-                        reuse_wait,
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let readings =
+        allocations(source.wire()).unwrap_or_default().into_iter().map(AllocationEvidence::reading).collect();
     Contributed::new(crate::analysis::portable::scan_origin(source, base), readings)
 }
 

@@ -1,42 +1,6 @@
 //! Read-only operational evidence. Each counter keeps its own scope/reset, and a comparison is made only between
 //! matching sources in scans of the same database. Missing measurements never become zero.
 use crate::SnapshotDraft as Snapshot;
-use culprit_model::{FileKind, resources::FileScope};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct SpaceUsage {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub origin: Option<culprit_model::resources::StoragePointRef>,
-    pub parts: Vec<SpacePart>,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(skip)]
-    pub name_token: Option<culprit_model::RedactionToken>,
-    pub kind: FileKind,
-    pub scope: FileScope,
-    pub total_bytes: f64,
-    pub used_bytes: f64,
-    pub growth_enabled: Option<bool>,
-    pub limit_bytes: Option<f64>,
-    pub reuse_wait: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct SpacePart {
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(skip)]
-    pub name_token: Option<culprit_model::RedactionToken>,
-    pub bytes: f64,
-}
-
 use culprit_model::measurement::CounterReading;
 
 #[cfg(test)]

@@ -104,16 +104,10 @@ pub(super) fn validate_transition<'a>(
     if culprit_model::serialization::json_size(&update.checkpoint, MAX_CHECKPOINT_BYTES).is_err() {
         return Err(locate_error!(integrity()));
     }
-    let transition = update.checked_transition(previous_checkpoint).map_err(|error| match error {
+    update.checked_transition(previous_checkpoint).map_err(|error| match error {
         UpdateViolation::Transition(TransitionViolation::PreviousRevision) => {
             locate_error!(DeliveryProblem::Conflict.error())
         }
         _ => locate_error!(integrity()),
-    })?;
-    for episode in &update.historical_episodes {
-        if episode.original_group_key()?.is_none() {
-            return Err(locate_error!(integrity()));
-        }
-    }
-    Ok(transition)
+    })
 }

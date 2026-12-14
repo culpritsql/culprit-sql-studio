@@ -22,6 +22,39 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::coverage::SourceState;
 
+#[test]
+fn the_instance_report_checks_every_declared_source_before_selecting_its_own_point() {
+    use crate::capture_fixtures::instance_resources::instance_resource_evidence;
+    use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
+    use culprit_core::analysis::instance_resources::explain_source;
+
+    let (mut source, points) = instance_resource_evidence(InstanceResourceCase::Exact);
+    let (clerks, records) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
+    let [TelemetryRecord::Operational(point)] = points.as_slice() else { panic!() };
+    let [
+        TelemetryRecord::Operational(first),
+        TelemetryRecord::Operational(second),
+        TelemetryRecord::Operational(foreign),
+    ] = records.as_slice()
+    else {
+        panic!()
+    };
+    let clerk_coverage = &clerks.observation.snapshot().unwrap().sources[0];
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.records += clerk_coverage.records;
+    snapshot.sources.push(clerk_coverage.clone());
+    assert!(source.partition_is_consistent());
+
+    let complete = explain_source(&source, [point, first, second], true).unwrap();
+    let partial = explain_source(&source, [point, first], false).unwrap();
+    assert_eq!(partial.observed_at, complete.observed_at);
+    assert_eq!(partial.read_complete, Some(false));
+
+    assert!(explain_source(&source, [point, first], true).is_err());
+    assert!(explain_source(&source, [point, first, first], true).is_err());
+    assert!(explain_source(&source, [point, foreign], false).is_err());
+}
+
 #[tokio::test]
 async fn original_processor_cpu_source_replays_separately_from_the_instance_resource_point_without_requery() {
     use crate::capture_fixtures::instance_resources::{ProcessCpuCase, instance_resource_cpu_evidence};

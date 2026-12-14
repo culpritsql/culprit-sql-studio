@@ -6,6 +6,7 @@ use culprit_check_kit::{
 };
 use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
 use culprit_model::{CheckId, Fix, MetricKey, Platform, Severity, Unit, format, resources::signal_id, t};
+use std::sync::LazyLock;
 
 const WAL_SIZE: &str = "max_wal_size";
 
@@ -105,18 +106,17 @@ fn words(c: &RequestedCheckpoints<'_>, how: String) -> Words {
     }
 }
 
-pub struct CheckpointPressureDiagnosis(CheckDecl);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("checkpoint-pressure").expect("declared check ID"), Category::Configuration);
+    declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
+    declaration.requires = &[Requirement::Source("checkpoints")];
+    declaration.graded_signal =
+        Some(GradedSignal { key: MetricKey::parse(signal_id::CHECKPOINTS_REQUESTED).expect("signal key") });
+    declaration
+});
 
-impl CheckpointPressureDiagnosis {
-    pub fn new(id: CheckId) -> Self {
-        let mut declaration = CheckDecl::new(id, Category::Configuration);
-        declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
-        declaration.requires = &[Requirement::Source("checkpoints")];
-        declaration.graded_signal =
-            Some(GradedSignal { key: MetricKey::parse(signal_id::CHECKPOINTS_REQUESTED).expect("signal key") });
-        Self(declaration)
-    }
-}
+pub struct CheckpointPressureDiagnosis;
 
 fn numeric(key: &str, value: f64, unit: Unit) -> MetricEvidence {
     MetricEvidence { key: Some(MetricKey::parse(key).expect("metric key")), value: MetricValue::Number { value, unit } }
@@ -126,7 +126,7 @@ impl Diagnosis for CheckpointPressureDiagnosis {
     type Case<'s> = RequestedCheckpoints<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.0
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<Self::Case<'s>>>> {

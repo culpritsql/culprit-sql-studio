@@ -502,11 +502,7 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
         assert!(revision.inputs.contains(&scenario.refs[0]));
         assert!(revision.inputs.contains(&reference));
         episode
-            .report
-            .as_ref()
-            .unwrap()
             .verify_focused_rows(
-                episode,
                 &source,
                 &[crate::telemetry::DiagnosticOriginalRow { reference: &reference, record: &exported.record }],
             )
