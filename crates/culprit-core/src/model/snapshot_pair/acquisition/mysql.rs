@@ -124,7 +124,7 @@ impl TryFrom<MysqlAcquisition> for Snapshot {
                 .push(Observation::server(log.source.clone(), native_fact(MysqlFact::ErrorLog(Box::new(log)))));
         }
         if let Some(events) = events {
-            let events = bind_event_acquisition(events);
+            let events = bind_event_acquisition(events)?;
             native.observations.push(Observation::database(
                 MYSQL_SCHEDULED_EVENTS_SOURCE,
                 native_fact(MysqlFact::ScheduledEvents { snapshot: Box::new(events), read_complete: true }),

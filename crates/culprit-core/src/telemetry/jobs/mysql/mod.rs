@@ -6,7 +6,7 @@ use culprit_model::SourceContinuity;
 use culprit_model::StateSourceCoverage;
 use culprit_model::error::Result;
 use culprit_mysql_knowledge::jobs::{self, EventAcquisition, ScheduledEventRecord};
-use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
+use culprit_protocol::{CollectionBudget, NativeReadContext};
 
 use culprit_mysql_knowledge::jobs::{
     MysqlEventsMetadata, MysqlScheduledEvent, SOURCE as MYSQL_SCHEDULED_EVENTS_SOURCE,
@@ -72,7 +72,11 @@ pub fn event_fits_source(event: &MysqlScheduledEvent, source: &CollectionDescrip
 }
 
 /// Attach the native event row to the host observation tag shared by collection and scan publication.
-pub fn bind_event_acquisition(read: EventAcquisition) -> MysqlEventsSnapshot {
+pub fn bind_event_acquisition(read: EventAcquisition) -> Result<MysqlEventsSnapshot> {
+    // The host row keeps the event's clock. The native sample clock must agree before it is consumed.
+    if !read.is_valid() {
+        return Err(invalid());
+    }
     let EventAcquisition { context, metadata, sources, observations } = read;
     let observations = observations
         .into_iter()
@@ -84,20 +88,12 @@ pub fn bind_event_acquisition(read: EventAcquisition) -> MysqlEventsSnapshot {
             )
         })
         .collect();
-    MysqlEventsSnapshot { context, metadata, sources, observations }
+    Ok(MysqlEventsSnapshot { context, metadata, sources, observations })
 }
 
 /// Budget the published envelope rather than charging the native reader for unrelated transient fields.
 pub fn check_mysql_event_wire_size(read: &EventAcquisition, budget: &CollectionBudget) -> Result<()> {
-    let value = bind_event_acquisition(read.clone());
-    if !value.is_valid_read(true) {
-        return Err(invalid());
-    }
-    use culprit_model::serialization::{JsonSizeError, json_size};
-    json_size(&value, budget.total_bytes as usize).map(|_| ()).map_err(|error| match error {
-        JsonSizeError::LimitExceeded => CollectionStop::ByteLimit.error(),
-        JsonSizeError::Serialization => invalid(),
-    })
+    bind_event_acquisition(read.clone())?.check_complete_wire(budget)
 }
 
 impl ScheduledEventRecord for crate::Observation {
