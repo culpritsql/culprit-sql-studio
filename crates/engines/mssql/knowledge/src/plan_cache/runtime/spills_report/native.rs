@@ -12,7 +12,7 @@ use culprit_protocol::{
 };
 use std::collections::BTreeMap;
 
-pub fn observation_key(row: &impl RuntimeSample) -> Result<String> {
+pub(super) fn observation_key(row: &impl RuntimeSample) -> Result<String> {
     let identity = row.sample_identity();
     capture_digest(&NativeRecordIdentity::Operational {
         source: identity.source.as_str().to_owned(),

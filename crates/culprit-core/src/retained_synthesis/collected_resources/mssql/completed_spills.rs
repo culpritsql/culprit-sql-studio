@@ -1,5 +1,5 @@
 //! Optional definitions share no execution population with the original counters; every receipt stays separate.
-use super::super::{EvidenceCapture, ObjectDefinitionRecord, Result, SourceOutcome, TelemetryRecord, invalid};
+use super::super::{EvidenceCapture, ObjectDefinitionRecord, Result, TelemetryRecord, invalid};
 use crate::collected_resource_analysis::CollectedCompletedSpillAnalysis;
 use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_evidence::original_projection::state::{CapturedRows, SnapshotRow};
@@ -11,63 +11,25 @@ pub fn completed_spills(
     definitions: Option<&EvidenceCapture>,
 ) -> Result<CollectedCompletedSpillAnalysis> {
     capture.require_independent_inputs(&[definitions])?;
-    let runtime = CapturedSpills::new::<crate::Observation>(capture, StatementInput::Runtime)?;
-    let definitions = definitions
-        .map(|capture| CapturedSpills::new::<ObjectDefinitionRecord>(capture, StatementInput::Definitions))
-        .transpose()?;
-    let runtime_rows = runtime.rows()?;
-    let definition_rows = definitions.as_ref().map(CapturedSpills::rows).transpose()?;
-    let report = culprit_core::analysis::completed_spills::explain(
-        runtime.evidence(&runtime_rows),
-        definitions.as_ref().zip(definition_rows.as_ref()).map(|(input, rows)| input.evidence(rows)),
-    )?;
+    let runtime = reopen::<crate::Observation>(capture, StatementInput::Runtime)?;
+    let records =
+        definitions.map(|input| reopen::<ObjectDefinitionRecord>(input, StatementInput::Definitions)).transpose()?;
+    let report = runtime.explain(records)?;
     Ok(CollectedCompletedSpillAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
-        definition_context: definitions
-            .as_ref()
-            .map(|input| culprit_evidence::original_projection::context::from_capture(input.capture)),
+        definition_context: definitions.map(culprit_evidence::original_projection::context::from_capture),
         report,
     })
 }
 
-struct CapturedSpills<'a> {
-    capture: &'a EvidenceCapture,
-    read_id: String,
-    sources: Vec<SourceOutcome>,
-}
-impl<'a> CapturedSpills<'a> {
-    fn new<Point: SnapshotRow<TelemetryRecord>>(capture: &'a EvidenceCapture, role: StatementInput) -> Result<Self> {
-        culprit_evidence::original_projection::references::validate_capture(capture)?;
-        let read_id = cached_statement_read_id(capture.capture())?;
-        let dataset = role.snapshot(capture.source()).ok_or_else(|| locate_error!(invalid()))?.snapshot.dataset;
-        let inputs = CapturedRows::<Point>::sources(capture, dataset)?;
-        let mut sources = Vec::with_capacity(inputs.len());
-        for input in inputs {
-            input.database()?;
-            input.bounds()?;
-            sources.push(input.outcome()?);
-        }
-        Ok(Self { capture, read_id, sources })
-    }
-    fn rows(&self) -> Result<Vec<CompletedSpillRecord<'_>>> {
-        self.capture
-            .records()
-            .iter()
-            .map(|record| {
-                CompletedSpillRecord::captured(
-                    culprit_evidence::original_projection::references::from_record(self.capture, record)?,
-                    &record.row().record,
-                )
-            })
-            .collect()
-    }
-    fn evidence<'s>(&'s self, rows: &'s [CompletedSpillRecord<'s>]) -> CompletedSpillEvidence<'s> {
-        CompletedSpillEvidence {
-            read_id: &self.read_id,
-            source: self.capture.source(),
-            rows,
-            sources: &self.sources,
-            read_complete: self.capture.is_read_complete(),
-        }
-    }
+fn reopen<Point: SnapshotRow<TelemetryRecord>>(
+    capture: &EvidenceCapture,
+    role: StatementInput,
+) -> Result<CompletedSpillEvidence<'_>> {
+    let source = capture.source();
+    let dataset = role.snapshot(source).ok_or_else(|| locate_error!(invalid()))?.snapshot.dataset;
+    let (sources, rows) =
+        CapturedRows::<Point>::bind_database_records(capture, dataset, CompletedSpillRecord::captured)?;
+    let read_id = cached_statement_read_id(capture.capture())?;
+    Ok(CompletedSpillEvidence { read_id, source, rows, sources, read_complete: capture.is_read_complete() })
 }

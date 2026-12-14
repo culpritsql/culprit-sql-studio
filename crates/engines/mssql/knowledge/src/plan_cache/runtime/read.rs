@@ -25,8 +25,17 @@ pub struct StatementSnapshot<'a, D> {
     pub plain: bool,
 }
 
+/// Borrow a cache statement from the closed record union. The definition
+/// carries its source proof so an unrelated catalog object cannot supply text.
+pub enum StatementRecord<'a, Sample> {
+    Runtime(&'a Sample),
+    Definition { source: &'a str, key: &'a str, statement: crate::plan_capture::StoredStatement<'a> },
+}
+
 pub trait StatementSource: CapturedSource + CollectionSource {
     type Dataset: Serialize;
+    type Runtime: RuntimeSample;
+    fn original_statement<'a>(&self, record: &'a Self::Record) -> Result<Option<StatementRecord<'a, Self::Runtime>>>;
     fn statement_snapshot(&self) -> Option<StatementSnapshot<'_, Self::Dataset>>;
     /// The same native selection identifies both an open page and a completed snapshot.
     fn cache_read(&self) -> Option<CacheRead>;
@@ -80,12 +89,14 @@ pub trait RuntimeSample: SnapshotSample {
 
 /// A statement owns its identity, clock and source coverage. A direct native
 /// read must reject the same competing envelope claims as an exported read.
-pub fn runtime_point<'a>(
+pub(super) fn runtime_point<'a>(
     source: &impl StatementSource,
     row: &'a impl RuntimeSample,
 ) -> Option<&'a CachedStatementRuntime> {
-    (row.is_valid() && CacheRead::Runtime.accepts_sample(source, row.sample_identity()))
-        .then(|| row.cached_runtime())?
+    if !row.is_valid() || !CacheRead::Runtime.accepts_sample(source, row.sample_identity()) {
+        return None;
+    }
+    row.cached_runtime()
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
