@@ -488,6 +488,25 @@ fn detached_relational_input_requires_one_current_work_row_and_the_selected_cach
 }
 
 #[test]
+fn an_archive_gap_cannot_turn_a_declared_plan_into_an_empty_response() {
+    let f = fixture();
+    let context = f.focus.original_context(&f.basis_source).unwrap();
+    let (source, capture, _) = result(&f, Some("9007199254740993"));
+    assert!(f.focus.response_rows(context.clone(), &source, &capture, &[], true).is_err());
+    let partial = f.focus.response_rows(context.clone(), &source, &capture, &[], false).unwrap();
+    assert!(partial.rows.missing_singleton());
+    assert!(partial.rows.optional_record().is_err());
+
+    let (empty, mut capture, _) = result(&f, None);
+    let response = f.focus.response_rows(context.clone(), &empty, &capture, &[], true).unwrap();
+    assert!(!response.rows.missing_singleton());
+    assert!(response.rows.optional_record().unwrap().is_none());
+
+    capture.source_scope_id = digest(b"another-empty-read");
+    assert!(f.focus.response_rows(context, &empty, &capture, &[], false).is_err());
+}
+
+#[test]
 fn retained_plan_answer_checks_the_supplied_export_envelope() {
     let f = fixture();
     let (source, capture, rows) = result(&f, Some("9007199254740993"));

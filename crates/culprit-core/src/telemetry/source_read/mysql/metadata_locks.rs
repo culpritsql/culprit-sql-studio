@@ -5,11 +5,10 @@ use super::{
 };
 use crate::blocking::MetadataQueueEvidence;
 use crate::telemetry::MetadataLockContextReceipt;
-use crate::telemetry::source_read::{invalid, receipts::verify_export};
+use crate::telemetry::source_read::invalid;
 use crate::telemetry::{
     ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, DiagnosticSignal,
-    MetadataLockContextDescription, SourceObservation, SourceReadExecutionScope, SourceReadPrerequisite,
-    SourceReadQuestion, TelemetryRecord,
+    MetadataLockContextDescription, SourceObservation, SourceReadPrerequisite, SourceReadQuestion, TelemetryRecord,
 };
 use culprit_mysql_knowledge::source_question::MysqlMetadataLockFocus;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
@@ -91,46 +90,42 @@ pub fn reopen_mysql_metadata_lock_answer(
     capture: &DiagnosticCaptureRef,
     rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
 ) -> Result<MetadataLockContextAnswer> {
-    let request = focus.metadata_lock_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-    let Some((snapshot, header, result)) = source.metadata_lock_context() else {
+    let Some((_, _, result)) = source.metadata_lock_context() else {
         return Err(culprit_model::locate_error!(invalid()));
     };
-    let focus_key = &header.focus_key;
-    let execution = &header.execution;
-    let scope = SourceReadExecutionScope::from_context(focus.question, execution)?;
-    if !focus.matches_basis(original_source, original, &scope)
-        || !source.partition_is_consistent()
-        || !source.observation.covers_request()
-        || *focus_key != focus.key()?
-        || &result.request.focus != request
-        || !capture.is_source_result_for(&focus.basis)
-        || source.captured_range()?.scope_id != capture.source_scope_id
-        || rows.len() != snapshot.observations as usize
-        || rows.len() > MAX_BLOCKING_PARTICIPANTS as usize
-    {
+    if rows.len() > MAX_BLOCKING_PARTICIPANTS as usize {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    let mut borrowed = Vec::new();
-    for (ordinal, (reference, row)) in rows.iter().enumerate() {
-        if reference.row_ordinal != ordinal as u32 || !reference.belongs_to(capture) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        verify_export(source, reference, row)?;
-        let TelemetryRecord::Activity(observation) = &row.record else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
-        borrowed.push(ActivityFrameRow { observation, reference: Some(*reference) });
-    }
+    let response = focus.read_result(
+        SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
+        original_source,
+        original,
+        source,
+        capture,
+        rows,
+    )?;
+    let borrowed = response
+        .rows
+        .verified()
+        .map(|row| {
+            let row = row?;
+            let TelemetryRecord::Activity(observation) = row.record else {
+                return Err(culprit_model::locate_error!(invalid()));
+            };
+            Ok(ActivityFrameRow { observation, reference: Some(row.reference) })
+        })
+        .collect::<Result<Vec<_>>>()?;
     let frame = ActivityFrameEvidence::new(source, &borrowed, true)?;
     if !result.accepts_frame(&frame) {
         return Err(culprit_model::locate_error!(invalid()));
     }
+    let read = response.receipts;
     let answer = MetadataLockContextAnswer {
-        basis: focus.basis.as_ref().clone(),
-        basis_context: focus.original_context(original_source)?,
-        result: capture.clone(),
-        result_context: execution.as_ref().clone(),
-        source_state: snapshot.coverage.state,
+        basis: read.basis,
+        basis_context: read.basis_context,
+        result: read.result,
+        result_context: read.result_context,
+        source_state: read.source_state,
         observations: rows.iter().map(|(reference, _)| (*reference).clone()).collect(),
         evidence: crate::blocking::metadata_queue(&frame)?,
     };

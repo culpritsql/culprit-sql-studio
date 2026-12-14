@@ -1,6 +1,6 @@
 //! Authenticate the cleanup receipt, source question and full task roster before native interpretation.
 use super::TelemetryRecord;
-use crate::telemetry::source_read::{answer::snapshot::SourceReadSnapshot, invalid};
+use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, SourceReadFocus, SourceReadQuestion, TaskSpaceObservation,
 };
@@ -20,7 +20,7 @@ impl SourceReadFocus {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<TemporaryResourceAnswer> {
-        let result = self.snapshot_result(
+        let result = self.read_result(
             SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
             original_source,
             original,
@@ -37,9 +37,9 @@ impl SourceReadFocus {
     }
 }
 
-impl<'a> SourceReadSnapshot<'a> {
+impl<'a> SourceReadResponse<'a> {
     pub(super) fn task_rows(&self) -> Result<Vec<(&'a DiagnosticEvidenceRef, &'a TaskSpaceObservation)>> {
-        if self.records as usize > MAX_TEMPORARY_ANSWER_TASKS {
+        if self.rows.declared() as usize > MAX_TEMPORARY_ANSWER_TASKS {
             return Err(culprit_model::locate_error!(invalid()));
         }
         self.points()

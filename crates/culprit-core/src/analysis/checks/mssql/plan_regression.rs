@@ -246,6 +246,7 @@ mod tests {
         let slots = inputs.contributions(&supplied).unwrap();
         let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
         let regression = PlanRegression::bind(inputs.base());
+        assert_eq!(super::plan_regression_info(engines).id, culprit_check_kit::Diagnosis::declaration(&regression).id);
         let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(resolved, &scan).unwrap();
         let advice = super::super::tuning_advice::bind(resolved, catalog).unwrap();
         let portable = culprit_checks::analyze(&scan, &roster, &[&regression, &advice]).unwrap();

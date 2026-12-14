@@ -19,7 +19,7 @@ impl SourceReadFocus {
     ) -> Result<TransactionMetadataAnswer> {
         let (key, _, mechanism) =
             self.transaction_metadata_participant().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let result = self.snapshot_result(
+        let result = self.read_result(
             SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata),
             original_source,
             original,

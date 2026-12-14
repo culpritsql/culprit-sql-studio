@@ -43,21 +43,23 @@ impl MssqlAnswer {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
         complete: bool,
     ) -> Result<()> {
-        let response = focus.response_snapshot(self.original().1.clone(), source, self.result(), rows, complete)?;
+        let response = focus.response_rows(self.original().1.clone(), source, self.result(), rows, complete)?;
         let matches = match self {
             Self::QueryCompilation(answer) => {
-                return answer.verify_selection(response.records, complete, response.compilation_candidates());
+                return answer.verify_selection(response.rows.declared(), complete, response.compilation_candidates());
             }
             Self::TemporaryResources(answer) => {
-                return answer.verify_selection(response.records, complete, &response.task_rows()?);
+                return answer.verify_selection(response.rows.declared(), complete, &response.task_rows()?);
             }
             Self::OutputGrantRetention(answer) => {
                 let request = focus.output_request().ok_or_else(|| locate_error!(invalid()))?;
-                answer.verify_selection(request, response.records, complete, &response.grant_rows()?)?;
+                answer.verify_selection(request, response.rows.declared(), complete, &response.grant_rows()?)?;
                 return Ok(());
             }
-            Self::RelationalInputs(answer) if response.missing_singleton() => answer.selection.expects_definition(),
-            Self::WorkerStarvation(_) | Self::CurrentExecutionProfile(_) if response.missing_singleton() => true,
+            Self::RelationalInputs(answer) if response.rows.missing_singleton() => {
+                answer.selection.expects_definition()
+            }
+            Self::WorkerStarvation(_) | Self::CurrentExecutionProfile(_) if response.rows.missing_singleton() => true,
             Self::RelationalInputs(answer) => response.relational_input(focus)? == **answer,
             Self::WorkerStarvation(answer) => response.worker_starvation()? == **answer,
             Self::CurrentExecutionProfile(answer) => response.current_execution_profile(focus)? == **answer,

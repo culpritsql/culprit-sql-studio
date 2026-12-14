@@ -13,7 +13,13 @@ pub fn explain(
     let invalid = || locate_error!(CollectionStop::InvalidPage.error());
     let request = focus.output_request().ok_or_else(invalid)?;
     if read.origin.capture != answer.result
-        || focus.response_scope(&read.description, &answer.result_context, answer.source_state)?.is_none()
+        || crate::telemetry::SourceObservation::response_scope(
+            &read.description,
+            focus,
+            &answer.result_context,
+            answer.source_state,
+        )?
+        .is_none()
     {
         return Err(invalid());
     }
