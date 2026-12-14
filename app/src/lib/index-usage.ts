@@ -13,7 +13,12 @@ export function indexUsage(report: Report): Map<string, IndexUse[]> {
   const out = new Map<string, IndexUse[]>();
   const uses = report.summary?.index_usage;
   if (!uses?.length) return out;
-  const byId = new Map(report.snapshot.workload?.queries.map((q) => [q.id, q]));
+  // Even a peer without a retained plan makes a repeated id ambiguous.
+  const byId = new Map<string, QueryStat | null>();
+  for (const query of report.snapshot.workload?.queries ?? []) {
+    if (!query.id.trim()) continue;
+    byId.set(query.id, byId.has(query.id) ? null : query);
+  }
   for (const entry of uses) {
     const query = byId.get(entry.query_id);
     if (!query) continue;
