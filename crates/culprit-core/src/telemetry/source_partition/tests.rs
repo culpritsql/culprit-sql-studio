@@ -171,6 +171,12 @@ fn unknown_local_authority_keeps_partial_points_capture_local_and_denies_stable_
             crate::test_support::engine(&roster, &native.target.engine()),
         )
         .unwrap();
+        let snapshot = native.observation.activity().unwrap();
+        let position = (&first.capture.observation_id, &row().key);
+        let scoped = (&snapshot.epoch, snapshot.population, snapshot.scope, (&first.capture, position));
+        let expected =
+            native.partition.scoped_id("activity-observation-v1", &native.target, &native.source, &scoped).unwrap();
+        assert_eq!(first.record_id, Some(expected));
         assert_ne!(first.record_id, later.record_id, "collector revisions isolate otherwise unidentified raw points");
         let query = NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() };
         assert!(query.definition_id(&native).is_err());

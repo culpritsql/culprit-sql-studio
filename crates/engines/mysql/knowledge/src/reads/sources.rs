@@ -14,7 +14,7 @@ pub const SESSION_MEMORY: Source = Source {
     delivers: &[],
 };
 pub const NATIVE_FAILURES: Source = Source {
-    name: "native failures",
+    name: culprit_model::coverage::sources::NATIVE_FAILURES,
     reads: culprit_model::catalog_key!("provider.mysql.source.native_failures"),
     delivers: &[],
 };
@@ -44,42 +44,51 @@ pub const CLUSTER_HEALTH: Source = Source {
     delivers: &[],
 };
 pub const SEQUENCE_CAPACITY: Source = Source {
-    name: "sequence_capacity",
+    name: culprit_model::coverage::sources::SEQUENCE_CAPACITY,
     reads: culprit_model::catalog_key!("provider.mysql.source.sequence_capacity"),
     delivers: &[],
 };
 
 /// performance_schema's statement digests (or the slow query log table): runs, time, rows per statement.
 pub const STATEMENTS: Source = Source {
-    name: "workload",
+    name: culprit_model::coverage::sources::WORKLOAD,
     reads: culprit_model::catalog_key!("provider.mysql.source.statements"),
     delivers: &[Capability::PerformanceSchema, Capability::QueryPlans],
 };
 /// information_schema.TABLES and the engine's statistics: rows, sizes, writes.
 pub const TABLES: Source = Source {
-    name: "tables",
+    name: culprit_model::coverage::sources::TABLES,
     reads: culprit_model::catalog_key!("provider.mysql.source.tables"),
     delivers: &[Capability::TableStats],
 };
-pub const COLUMNS: Source =
-    Source { name: "columns", reads: culprit_model::catalog_key!("provider.mysql.source.columns"), delivers: &[] };
+pub const COLUMNS: Source = Source {
+    name: culprit_model::coverage::sources::COLUMNS,
+    reads: culprit_model::catalog_key!("provider.mysql.source.columns"),
+    delivers: &[],
+};
 /// information_schema.STATISTICS with performance_schema's (or userstat's) index usage.
 pub const INDEXES: Source = Source {
-    name: "indexes",
+    name: culprit_model::coverage::sources::INDEXES,
     reads: culprit_model::catalog_key!("provider.mysql.source.indexes"),
     delivers: &[Capability::IndexUsage],
 };
 pub const FOREIGN_KEYS: Source = Source {
-    name: "foreign_keys",
+    name: culprit_model::coverage::sources::FOREIGN_KEYS,
     reads: culprit_model::catalog_key!("provider.mysql.source.foreign_keys"),
     delivers: &[],
 };
 /// Global variables: the settings checks read.
-pub const SETTINGS: Source =
-    Source { name: "settings", reads: culprit_model::catalog_key!("provider.mysql.source.settings"), delivers: &[] };
+pub const SETTINGS: Source = Source {
+    name: culprit_model::coverage::sources::SETTINGS,
+    reads: culprit_model::catalog_key!("provider.mysql.source.settings"),
+    delivers: &[],
+};
 /// performance_schema's wait summaries.
-pub const WAITS: Source =
-    Source { name: "waits", reads: culprit_model::catalog_key!("provider.mysql.source.waits"), delivers: &[] };
+pub const WAITS: Source = Source {
+    name: culprit_model::coverage::sources::WAITS,
+    reads: culprit_model::catalog_key!("provider.mysql.source.waits"),
+    delivers: &[],
+};
 /// SHOW GLOBAL STATUS: buffer pool, temp tables, row locks, connections, uptime.
 pub const GLOBAL_STATUS: Source = Source {
     name: "global status",
@@ -88,7 +97,7 @@ pub const GLOBAL_STATUS: Source = Source {
 };
 /// information_schema.INNODB_TRX: the oldest open transaction.
 pub const OPEN_TRANSACTIONS: Source = Source {
-    name: "open transactions",
+    name: culprit_model::coverage::sources::OPEN_TRANSACTIONS,
     reads: culprit_model::catalog_key!("provider.mysql.source.open_transactions"),
     delivers: &[],
 };
@@ -98,19 +107,19 @@ pub const SIGNALS: Source =
     Source { name: "signals", reads: culprit_model::catalog_key!("provider.mysql.source.signals"), delivers: &[] };
 /// Errors and warnings per statement digest.
 pub const QUERY_ERRORS: Source = Source {
-    name: "query errors",
+    name: culprit_model::coverage::sources::QUERY_ERRORS,
     reads: culprit_model::catalog_key!("provider.mysql.source.query_errors"),
     delivers: &[],
 };
 /// Column histograms (MySQL 8's COLUMN_STATISTICS, MariaDB's column_stats).
 pub const HISTOGRAMS: Source = Source {
-    name: "histograms",
+    name: culprit_model::coverage::sources::HISTOGRAMS,
     reads: culprit_model::catalog_key!("provider.mysql.source.histograms"),
     delivers: &[],
 };
 /// performance_schema's file I/O summaries: read and write latency.
 pub const FILE_LATENCY: Source = Source {
-    name: "file latency",
+    name: culprit_model::coverage::sources::FILE_LATENCY,
     reads: culprit_model::catalog_key!("provider.mysql.source.file_latency"),
     delivers: &[],
 };
@@ -128,7 +137,7 @@ pub const SERVER_VARIABLES: Source = Source {
 };
 /// SHOW REPLICA STATUS (or SLAVE STATUS): asynchronous channels.
 pub const REPLICATION: Source = Source {
-    name: "replication",
+    name: culprit_model::coverage::sources::REPLICATION,
     reads: culprit_model::catalog_key!("provider.mysql.source.replication"),
     delivers: &[],
 };

@@ -105,17 +105,25 @@ async fn the_same_job_in_two_captures_keeps_its_own_policy_and_exact_receipt_on_
     let custom = policy(301, "user_schema").await;
     let native = native.verified_original().unwrap();
     let custom = custom.verified_original().unwrap();
-    assert_ne!(native.capture_manifest_sha256(), custom.capture_manifest_sha256());
+    // Recovery attests the same synthetic local manifest for these two distinct captures.
+    // The local digest alone cannot identify which current policy was actually recorded.
+    assert_ne!(native.capture(), custom.capture());
+    assert_eq!(native.capture_manifest_sha256(), custom.capture_manifest_sha256());
     let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&native, &custom];
-    let history = explanations::IncidentExplanations::new(originals);
-    for (original, retention) in [(&custom, false), (&native, true), (&custom, false)] {
-        let answer =
-            history.for_episode_in(&original_episode(original), crate::fixture_admission::fixture_roster()).unwrap();
-        assert_eq!(answer.action.unwrap().render().contains("retention cutoff"), retention);
-        let [receipt] = answer.context_evidence.as_slice() else { panic!("expected exactly the selected definition") };
-        let expected = original.reference(0).unwrap();
-        assert_eq!(receipt.capture, expected.capture_ref());
-        assert_eq!(receipt.reference.as_ref(), Some(&expected));
+    for order in [[(&custom, false), (&native, true)], [(&native, true), (&custom, false)]] {
+        let history = explanations::IncidentExplanations::new(originals);
+        for (original, retention) in order.into_iter().cycle().take(4) {
+            let answer = history
+                .for_episode_in(&original_episode(original), crate::fixture_admission::fixture_roster())
+                .unwrap();
+            assert_eq!(answer.action.unwrap().render().contains("retention cutoff"), retention);
+            let [receipt] = answer.context_evidence.as_slice() else {
+                panic!("expected exactly the selected definition")
+            };
+            let expected = original.reference(0).unwrap();
+            assert_eq!(receipt.capture, expected.capture_ref());
+            assert_eq!(receipt.reference.as_ref(), Some(&expected));
+        }
     }
 }
 

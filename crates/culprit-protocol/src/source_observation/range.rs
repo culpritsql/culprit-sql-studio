@@ -1,23 +1,34 @@
 //! Declared time range and history completeness are independent of file framing.
 use super::*;
+
+pub(super) struct ObservationRange {
+    pub range: TelemetryRange,
+    pub sample_is_capture_local: bool,
+}
+
 impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
     SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+where
+    Fact: SampleScope + SnapshotProof<Dataset>,
+    Blocking: BlockingReceipt,
+    Request: RequestReceipt<Dataset, Profile>,
+    Scope: DiagnosticScopeKey,
 {
-    pub fn range(&self) -> Result<TelemetryRange>
-    where
-        Fact: SampleScope + SnapshotProof<Dataset>,
-        Blocking: BlockingReceipt,
-        Request: RequestReceipt<Dataset, Profile>,
-        Scope: DiagnosticScopeKey,
-    {
-        Ok(match self {
+    pub fn range(&self) -> Result<TelemetryRange> {
+        Ok(self.observation_range()?.range)
+    }
+
+    /// Keep the native sample qualification with the range that established it.
+    pub(super) fn observation_range(&self) -> Result<ObservationRange> {
+        let mut sample_is_capture_local = false;
+        let range = match self {
             Self::QueryHistory(history) => TelemetryRange::NativeInterval { interval: history.interval.clone() },
             Self::SampleHistory { header, scope } => {
-                if scope.as_ref().is_some_and(|scope| scope.sample_proof(header).is_none())
-                    || (matches!(header, SampleHistoryHeader::BoundedSource { .. }) && scope.is_none())
-                {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
+                sample_is_capture_local = match scope {
+                    Some(scope) => scope.sample_proof(header).ok_or_else(crate::invalid_page)?.capture_local(),
+                    None if matches!(header, SampleHistoryHeader::Retained(_)) => false,
+                    None => return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
+                };
                 TelemetryRange::TimeWindow { from: header.from().to_owned(), until: header.until().to_owned() }
             }
             Self::EventHistory { history, scope } => {
@@ -60,9 +71,14 @@ impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
                 return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
             }
             Self::Snapshot { .. } | Self::PagedSnapshot { .. } => TelemetryRange::Current,
-        })
+        };
+        Ok(ObservationRange { range, sample_is_capture_local })
     }
+}
 
+impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+    SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+{
     fn bound_sample_header(&self) -> Option<&SampleHistoryHeader>
     where
         Fact: SampleScope,

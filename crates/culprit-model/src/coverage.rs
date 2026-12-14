@@ -25,6 +25,13 @@ pub mod sources {
     pub const SETTINGS: &str = "settings";
     pub const FILE_LATENCY: &str = "file latency";
     pub const DEADLOCKS: &str = "deadlocks";
+    pub const SIZES: &str = "sizes";
+    pub const CONSTRAINTS: &str = "constraints";
+    pub const WAITS: &str = "waits";
+    pub const NATIVE_FAILURES: &str = "native failures";
+    pub const OPEN_TRANSACTIONS: &str = "open transactions";
+    pub const REPLICATION: &str = "replication";
+    pub const SEQUENCE_CAPACITY: &str = "sequence_capacity";
 }
 
 /// What actually happened when a source was read. Notes are prose, never a success/failure protocol.

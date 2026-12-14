@@ -1,10 +1,9 @@
 //! Export identity excludes delivery attempts, redaction, endpoint aliases and observation timestamps.
 use super::{CollectionDescription, SourceObservation, TelemetryRecord};
+use culprit_model::CaptureIdentity;
 use culprit_model::error::Result;
-use culprit_model::{CaptureIdentity, time::canonical_time};
+use culprit_protocol::{EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION, batch_id, source_observation::RecordKey};
 use serde::Serialize;
-
-use culprit_protocol::{EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION, batch_id};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;
@@ -14,48 +13,23 @@ impl CollectionDescription {
     pub fn logical_source_id(&self) -> Result<String> {
         self.partition.logical_source_id(&self.target, &self.source)
     }
+
     pub fn scoped_id(&self, domain: &str, identity: &impl Serialize) -> Result<String> {
-        match &self.observation {
-            SourceObservation::Activity { snapshot, header: None, scope: None } => source_scoped_id(
-                domain,
-                self,
-                &snapshot.population.receipt_identity(&snapshot.epoch, snapshot.scope, identity),
-            ),
-            _ => match self.observation.range()? {
-                culprit_protocol::TelemetryRange::Focused { key } => source_scoped_id(domain, self, &(key, identity)),
-                _ => source_scoped_id(domain, self, identity),
-            },
-        }
+        SourceObservation::scoped_id(self, domain, identity)
     }
 
-    fn point_record_id(&self, domain: &str, capture: &CaptureIdentity, identity: &impl Serialize) -> Result<String> {
-        if self.is_partition_qualified() {
-            self.scoped_id(domain, identity)
-        } else {
-            self.scoped_id(domain, &(capture, identity))
-        }
-    }
     pub fn captured_range(&self) -> Result<culprit_protocol::CapturedRange> {
-        if !self.partition_is_consistent() {
-            return Err(culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error()));
-        }
-        Ok(culprit_protocol::CapturedRange {
-            scope_id: self.scoped_id(culprit_protocol::CAPTURE_SCOPE_DOMAIN, &())?,
-            range: self.observation.range()?.canonical()?,
-        })
+        SourceObservation::captured_range(self)
     }
 }
 
-fn source_scoped_id(domain: &str, source: &CollectionDescription, identity: &impl Serialize) -> Result<String> {
-    source.partition.scoped_id(domain, &source.target, &source.source, identity)
-}
 pub type ExportedRecord = culprit_protocol::ExportedRecord<TelemetryRecord>;
 
 impl culprit_protocol::CaptureExport for TelemetryRecord {
     type Source = CollectionDescription;
 
     fn export(source: &CollectionDescription, capture: &CaptureIdentity, record: Self) -> Result<ExportedRecord> {
-        Self::check_source_shape(source, &record)?;
+        SourceObservation::check_export_partition(source, record.stream())?;
         Self::new_for_profile(source, capture, record, Self::original_profile(source)?)
     }
 
@@ -65,7 +39,7 @@ impl culprit_protocol::CaptureExport for TelemetryRecord {
         record: Self,
         owner: culprit_model::ResolvedEngine,
     ) -> Result<ExportedRecord> {
-        Self::check_source_shape(source, &record)?;
+        SourceObservation::check_export_partition(source, record.stream())?;
         if source.target.engine() != owner.id() {
             return Err(culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error()));
         }
@@ -81,20 +55,7 @@ impl culprit_protocol::RetainedRecord for TelemetryRecord {
     fn declared_population(
         source: &CollectionDescription,
     ) -> Option<culprit_protocol::captured_snapshot::CapturedStreamRows> {
-        use culprit_protocol::{TelemetryStream, captured_snapshot::CapturedStreamRows};
-        source
-            .observation
-            .activity()
-            .map(|activity| CapturedStreamRows {
-                stream: TelemetryStream::ActivityObservations,
-                rows: activity.observations,
-            })
-            .or_else(|| {
-                source
-                    .observation
-                    .snapshot()
-                    .map(|snapshot| CapturedStreamRows { stream: snapshot.dataset.stream(), rows: snapshot.records })
-            })
+        source.observation.declared_population()
     }
 
     fn source_owner(source: &CollectionDescription) -> culprit_model::EngineId {
@@ -137,40 +98,39 @@ impl ScopedRecord<'_> {
 }
 
 impl TelemetryRecord {
+    pub(super) fn record_key(&self) -> RecordKey<'_> {
+        match self {
+            Self::QueryRuntime(row) => RecordKey::Runtime(&row.key),
+            Self::QueryWaits(row) => RecordKey::Waits { key: &row.key, category: &row.category },
+            Self::QueryDefinition(row) => RecordKey::QueryDefinition(&row.id),
+            Self::PlanDefinition(row) => RecordKey::PlanDefinition(&row.id),
+            Self::ResourceSample(row) => RecordKey::ResourceSample { at: row.at(), replica_id: row.replica_id() },
+            Self::Activity(row) => RecordKey::Activity(&row.key),
+            Self::DiagnosticCheckpoint(row) => RecordKey::DiagnosticCheckpoint(&row.id),
+            Self::Deadlock(row) => RecordKey::Deadlock { position: &row.position, ordinal: row.graph_ordinal },
+            Self::Operational(row) => RecordKey::Operational { source: &row.source, key: &row.key },
+            Self::WaitCounter(row) => RecordKey::WaitCounter { source: &row.source, wait_type: &row.wait_type },
+            Self::Replication(row) => RecordKey::Replication { source: &row.source, key: row.fact.key() },
+            Self::Setting(row) => {
+                RecordKey::Setting { source: &row.source, namespace: &row.namespace, name: &row.name }
+            }
+            Self::Tuning(row) => RecordKey::Tuning { source: &row.source, key: row.fact.key() },
+            Self::ObjectDefinition(row) => {
+                RecordKey::ObjectDefinition { source: &row.source, key: &row.key, version: &row.version }
+            }
+            Self::CollectorConnection(row) => RecordKey::CollectorConnection(&row.original.capture),
+            Self::DerivedIncident(row) => RecordKey::DerivedIncident { analysis_id: &row.analysis_id, key: row.key() },
+            Self::DerivedFinding(row) => RecordKey::DerivedFinding { analysis_id: &row.analysis_id, key: row.key() },
+            Self::DerivedChange(row) => RecordKey::DerivedChange { analysis_id: &row.analysis_id, key: row.key() },
+        }
+    }
+
     // Canonical record reconstruction is a native operation and never issues an admitted handle.
     fn original_profile(source: &CollectionDescription) -> Result<&'static culprit_model::Profile> {
         let id = source.target.engine();
         crate::engines::native_spec_for_id(&id)
             .record_profile()
             .ok_or_else(|| culprit_model::EngineRefusal::unknown(id.as_str()).into())
-    }
-
-    fn invalid_source_partition() -> culprit_model::error::Error {
-        culprit_model::locate_error!(
-            culprit_model::error_detail::CollectionStop::InvalidPage.error(),
-            "telemetry.export.source_partition_valid"
-        )
-    }
-
-    // Validate the portable partition structure and required qualification before owner admission.
-    // Native acquisition checks remain in partition_is_consistent after the owner walk.
-    fn check_source_shape(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
-        if source.observation.has_conflicting_scope()
-            || !source.partition.is_valid_for(&source.target)
-            || !source.is_partition_qualified()
-                && matches!(
-                    record,
-                    TelemetryRecord::QueryDefinition(_)
-                        | TelemetryRecord::PlanDefinition(_)
-                        | TelemetryRecord::QueryRuntime(_)
-                        | TelemetryRecord::QueryWaits(_)
-                        | TelemetryRecord::ResourceSample(_)
-                        | TelemetryRecord::Deadlock(_)
-                )
-        {
-            return Err(Self::invalid_source_partition());
-        }
-        Ok(())
     }
 
     fn new_for_profile(
@@ -180,107 +140,9 @@ impl TelemetryRecord {
         profile: &culprit_model::Profile,
     ) -> Result<ExportedRecord> {
         culprit_protocol::require_capture_owner(&ScopedRecord { source, record: &record }, profile.id)?;
-        Self::encode(source, capture, record, profile)
-    }
-
-    fn encode(
-        source: &CollectionDescription,
-        capture: &CaptureIdentity,
-        record: TelemetryRecord,
-        profile: &culprit_model::Profile,
-    ) -> Result<ExportedRecord> {
-        if !source.partition_is_consistent() {
-            return Err(Self::invalid_source_partition());
-        }
+        SourceObservation::check_export_acquisition(source)?;
         let record = record.into_export(source, profile)?;
-        let interval = source
-            .query_history()
-            .map(|history| {
-                Ok::<_, culprit_model::error::Error>((
-                    history.interval.native_id.clone(),
-                    canonical_time(&history.interval.from)?,
-                    canonical_time(&history.interval.until)?,
-                ))
-            })
-            .transpose()?;
-        let record_id = match &record {
-            TelemetryRecord::QueryDefinition(definition) => Some(definition.id.clone()),
-            TelemetryRecord::PlanDefinition(definition) => Some(definition.id.clone()),
-            TelemetryRecord::QueryRuntime(row) if row.key.references.is_resolved() => Some(source.scoped_id(
-                "runtime-native-row-v2",
-                &(
-                    interval.as_ref().ok_or_else(|| {
-                        culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error())
-                    })?,
-                    &row.key.native,
-                ),
-            )?),
-            TelemetryRecord::QueryWaits(row) if row.key.references.is_resolved() => Some(source.scoped_id(
-                "wait-native-row-v2",
-                &(
-                    interval.as_ref().ok_or_else(|| {
-                        culprit_model::locate_error!(culprit_model::error_detail::CollectionStop::InvalidPage.error())
-                    })?,
-                    &row.key.native,
-                    &row.category,
-                ),
-            )?),
-            TelemetryRecord::ResourceSample(row) => Some(row.record_id(source, capture)?),
-            TelemetryRecord::Activity(row) => Some(source.point_record_id(
-                "activity-observation-v1",
-                capture,
-                &(&capture.observation_id, &row.key),
-            )?),
-            TelemetryRecord::Deadlock(row) => {
-                Some(source.scoped_id("deadlock-event-v1", &(&row.position, row.graph_ordinal))?)
-            }
-            TelemetryRecord::DiagnosticCheckpoint(row) => Some(source.point_record_id(
-                "diagnostic-checkpoint-v1",
-                capture,
-                &(&capture.observation_id, &row.id),
-            )?),
-            TelemetryRecord::Operational(row) => Some(source.point_record_id(
-                "state-observation-v1",
-                capture,
-                &(&capture.observation_id, &row.source, &row.key),
-            )?),
-            TelemetryRecord::WaitCounter(row) => Some(source.point_record_id(
-                "wait-counter-observation-v1",
-                capture,
-                &(&capture.observation_id, &row.source, &row.wait_type),
-            )?),
-            TelemetryRecord::Replication(row) => Some(source.point_record_id(
-                "replication-observation-v1",
-                capture,
-                &(&capture.observation_id, &row.source, row.fact.key()),
-            )?),
-            TelemetryRecord::Setting(row) => Some(source.point_record_id(
-                "setting-observation-v1",
-                capture,
-                &(&capture.observation_id, &row.source, &row.namespace, &row.name),
-            )?),
-            TelemetryRecord::Tuning(row) => Some(source.point_record_id(
-                "tuning-observation-v1",
-                capture,
-                &(&capture.observation_id, &row.source, row.fact.key()),
-            )?),
-            TelemetryRecord::ObjectDefinition(row) => {
-                Some(source.point_record_id("object-definition-v1", capture, &(&row.source, &row.key, &row.version))?)
-            }
-            TelemetryRecord::CollectorConnection(row) => {
-                Some(source.scoped_id("collector-connection-attempt-v1", &row.original.capture)?)
-            }
-            TelemetryRecord::DerivedIncident(row) => {
-                Some(source.scoped_id("derived-incident-v1", &(&row.analysis_id, row.key()))?)
-            }
-            TelemetryRecord::DerivedFinding(row) => {
-                Some(source.scoped_id("derived-finding-v1", &(&row.analysis_id, row.key()))?)
-            }
-            TelemetryRecord::DerivedChange(row) => {
-                Some(source.scoped_id("derived-change-v1", &(&row.analysis_id, row.key()))?)
-            }
-            TelemetryRecord::QueryRuntime(_) | TelemetryRecord::QueryWaits(_) => None,
-        };
+        let record_id = SourceObservation::record_id(source, capture, record.record_key())?;
         Ok(ExportedRecord {
             format_version: EXPORT_FORMAT_VERSION,
             representation_version: REPRESENTATION_VERSION,
@@ -295,10 +157,11 @@ impl TelemetryRecord {
 #[cfg(test)]
 mod tests {
     mod wire;
-    use super::{CaptureIdentity, CollectionDescription, ExportedRecord, TelemetryRecord, canonical_time};
+    use super::{CaptureIdentity, CollectionDescription, ExportedRecord, TelemetryRecord};
     use crate::telemetry::DatabaseIdentityExt;
     use culprit_model::identity::DatabaseIdentity;
     use culprit_model::time::ObservationBounds;
+    use culprit_model::time::canonical_time;
     use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 
     #[test]

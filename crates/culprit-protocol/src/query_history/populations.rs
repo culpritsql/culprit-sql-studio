@@ -79,6 +79,15 @@ impl QueryHistoryPopulationBinding {
 }
 
 impl QueryHistoryDescription {
+    /// The immutable history has already been admitted. A row must still resolve
+    /// its population and supply an allowed value for every declared dimension.
+    pub fn accepts_measurement(&self, key: &culprit_model::runtime_measurement::NativeMeasurementKey) -> bool {
+        self.population_binding.resolve(&key.native.qualifiers).is_ok()
+            && self.dimensions.iter().all(|(dimension, allowed)| {
+                key.native.qualifiers.get(dimension).is_some_and(|value| allowed.contains(value))
+            })
+    }
+
     /// A standalone caller receives no selection authority from an invalid or incomplete declaration.
     pub fn execution_population(&self, qualifiers: &BTreeMap<String, String>) -> Result<QueryExecutionPopulation<'_>> {
         if !self.is_valid() {

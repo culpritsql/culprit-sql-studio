@@ -1905,3 +1905,37 @@ async fn postgres_and_mysql_settings_history_and_companion_catalogs_project_thro
         my_gold.changes
     );
 }
+
+#[tokio::test]
+async fn a_column_cannot_be_exported_or_reopened_under_another_definition_dataset() {
+    use culprit_core::telemetry::ExportedRecord;
+
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let (source, mut rows) = column_rows(&primary, "2020-01-01T10:02:00Z");
+    let row = rows.pop().unwrap();
+    let capture = culprit_model::CaptureIdentity { observation_id: "catalog-definition".into(), revision: None };
+    let engine = crate::fixture_admission::fixture_engine(source.target.engine());
+
+    let column = ExportedRecord::new_in(&source, &capture, row.clone(), engine).unwrap();
+    column.record.validate_retained_native_row(&source).unwrap();
+    let TelemetryRecord::ObjectDefinition(definition) = &column.record else { panic!("column definition") };
+    let expected = source
+        .partition
+        .scoped_id(
+            "object-definition-v1",
+            &source.target,
+            &source.source,
+            &(&definition.source, &definition.key, &definition.version),
+        )
+        .unwrap();
+    assert_eq!(column.record_id, Some(expected));
+
+    let mut other = source;
+    let SourceObservation::Snapshot { snapshot, .. } = &mut other.observation else { panic!("catalog snapshot") };
+    snapshot.dataset = SnapshotDataset::ForeignKeys;
+    assert!(snapshot.accepts(row.stream(), &definition.source));
+    assert!(other.partition_is_consistent());
+    assert!(column.record.validate_retained_native_row(&other).is_err());
+    assert!(ExportedRecord::new_in(&other, &capture, row, engine).is_err());
+}
