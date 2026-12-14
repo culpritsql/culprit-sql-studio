@@ -373,13 +373,21 @@ fn a_mixed_catalog_join_stays_in_the_workload_without_union_advice_on_either_pat
     assert!(!access.profile().is_monitoring_text(&query.text));
 
     for label in ["pg_catalog.pg_class", "pg_class"] {
-        crate::analysis::plan_fixture::edit(query.plan.as_mut().unwrap(), |plan| {
+        // Change just the label, keeping the parser's fully qualified relation.
+        let plan = query.plan.as_mut().unwrap();
+        plan.edit_portable(|plan| {
             let join = &mut plan.root.children[0];
             join.children[0].object = Some(label.into());
             join.children[0].names.relation = crate::analysis::plan_fixture::relation("pg_catalog.pg_class");
             join.predicate = Some("(a.owner_id = $1 OR s.relname = $2)".into());
-        });
-        assert!(rewrite_for_fixture(&snapshot, &query, query.plan.as_ref().unwrap()).is_none());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            plan.root.children[0].children[0].names.relation,
+            crate::analysis::plan_fixture::relation("pg_catalog.pg_class")
+        );
+        assert!(rewrite_for_fixture(&snapshot, &query, query.plan.as_ref().unwrap()).is_none(), "{label}");
         let fix = fix_for_scan(&snapshot, &query);
         assert!(!fix.summary.contains("UNION rewrite"), "{}", fix.summary);
     }
