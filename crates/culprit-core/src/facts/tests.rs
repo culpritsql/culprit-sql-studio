@@ -183,6 +183,40 @@ fn replacing_a_snapshot_entry_collapses_duplicates_without_touching_other_observ
 }
 
 #[test]
+fn shared_snapshot_fields_do_not_borrow_ambiguous_or_relabelled_posture() {
+    let mut snapshot: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    snapshot.set_posture(Some(Box::default()));
+    assert!(snapshot.checked_pair().is_ok());
+    let original = snapshot.observations.last().unwrap().clone();
+    for change in [
+        (|row: &mut Observation| row.source = "unrelated".into()) as fn(&mut Observation),
+        |row| row.key = "keyed".to_owned(),
+        |row| row.scope = MeasurementScope::Server,
+        |row| row.identity = Some(culprit_model::NativeIdentity::new("other-acquisition")),
+        |row| {
+            row.coverage = Some(culprit_model::SourceOutcome {
+                source: culprit_model::SourceId::parse(culprit_model::posture::POSTURE_SOURCE).unwrap(),
+                state: culprit_model::SourceState::Collected,
+                reason: None,
+            })
+        },
+    ] {
+        let mut invalid = snapshot.clone();
+        change(invalid.observations.last_mut().unwrap());
+        assert!(invalid.checked_pair().is_err());
+        assert!(invalid.posture().is_none());
+        assert!(invalid.posture_mut().is_none());
+    }
+    snapshot.observations.push(original);
+    assert!(snapshot.checked_pair().is_err());
+    assert!(snapshot.posture().is_none());
+    assert!(snapshot.posture_mut().is_none());
+    snapshot.set_posture(Some(Box::default()));
+    assert!(snapshot.checked_pair().is_ok());
+}
+
+#[test]
 fn sqlite_file_health_keeps_its_current_wire_tag_and_cannot_be_a_publication_header() {
     use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
 
