@@ -342,7 +342,7 @@ impl EngineFact {
                     let Self::Mssql(native) = fact else { return None };
                     native.failure_point()
                 })?;
-                culprit_protocol::NativeFailureBatch::from_observations(
+                culprit_model::native_failures::NativeFailureBatch::from_observations(
                     source,
                     observed_from,
                     observed_until,
@@ -353,7 +353,7 @@ impl EngineFact {
             }
             FailureHistory::PostgresLog => {
                 let rows = native_failure_rows(&source, observations, Self::postgres_failure_point)?;
-                culprit_protocol::NativeFailureBatch::from_observations(
+                culprit_model::native_failures::NativeFailureBatch::from_observations(
                     source,
                     observed_from,
                     observed_until,
@@ -364,7 +364,7 @@ impl EngineFact {
             }
             FailureHistory::MysqlErrorLog => {
                 let rows = native_failure_rows(&source, observations, Self::mysql_failure_point)?;
-                culprit_protocol::NativeFailureBatch::from_observations(
+                culprit_model::native_failures::NativeFailureBatch::from_observations(
                     source,
                     observed_from,
                     observed_until,

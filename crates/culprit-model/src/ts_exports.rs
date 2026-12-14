@@ -45,6 +45,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::native_counters::CounterNature::export(&config)?;
     crate::native_counters::NativeCounterSample::export(&config)?;
     crate::native_counters::NativeCounterSet::export(&config)?;
+    crate::native_failures::NativeFailureBatch::<()>::export(&config)?;
     crate::native_counters::CounterRatioGap::export(&config)?;
     crate::native_counters::CounterRatioIssue::export(&config)?;
     crate::native_counters::CounterRatioKind::export(&config)?;

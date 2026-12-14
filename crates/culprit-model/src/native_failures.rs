@@ -3,18 +3,28 @@
 
 use std::collections::BTreeSet;
 
-use chrono::DateTime;
-use culprit_model::{
-    EngineId, EngineOwners, Result, SharedResourceIdentity, SharedResourceKind,
-    ids::valid_evidence_key,
-    plan::{MAX_NATIVE_FAILURE_OBSERVATIONS, NativeFailureEvent},
+use crate::{
+    EngineId, EngineOwners, Result, SharedResourceIdentity, SharedResourceKind, ids::valid_evidence_key,
+    plan::MAX_NATIVE_FAILURE_OBSERVATIONS,
 };
+use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// Native identity and disclosure policy for a retained event. The row owns its
+/// event clock. A batch supplies only its independent acquisition bounds.
+pub trait NativeFailureEvent: crate::EngineOwners<crate::EngineId> {
+    fn position(&self) -> u32;
+    fn valid_event(&self) -> bool;
+    fn redact_event(&mut self);
+    fn redact_event_for_sharing(&mut self) {
+        self.redact_event();
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, EngineOwners)]
 #[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, owner = Self::engine)]
+#[engine_owners(api = crate, id = crate::EngineId, owner = Self::engine)]
 pub struct NativeFailureBatch<Event> {
     pub source: String,
     pub observed_from: String,
@@ -42,7 +52,7 @@ impl<Event: NativeFailureEvent> NativeFailureBatch<Event> {
     ) -> Result<Self> {
         observations.sort_unstable_by_key(NativeFailureEvent::position);
         let batch = Self { source, observed_from, observed_until, resource, observations };
-        batch.is_valid().then_some(batch).ok_or_else(crate::invalid_page)
+        batch.is_valid().then_some(batch).ok_or_else(|| crate::error_detail::CollectionStop::InvalidPage.error())
     }
 
     pub fn is_valid(&self) -> bool {

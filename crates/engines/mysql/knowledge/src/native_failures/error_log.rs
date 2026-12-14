@@ -120,7 +120,7 @@ pub struct MysqlErrorLogObservation {
     pub message: Option<String>,
 }
 
-impl culprit_model::plan::NativeFailureEvent for MysqlErrorLogObservation {
+impl culprit_model::native_failures::NativeFailureEvent for MysqlErrorLogObservation {
     fn position(&self) -> u32 {
         self.position
     }
@@ -179,4 +179,4 @@ fn bounded_label(value: &str, max_characters: usize) -> bool {
         && !value.chars().any(char::is_control)
 }
 
-pub type MysqlErrorLogSnapshot = culprit_protocol::NativeFailureBatch<MysqlErrorLogObservation>;
+pub type MysqlErrorLogSnapshot = culprit_model::native_failures::NativeFailureBatch<MysqlErrorLogObservation>;

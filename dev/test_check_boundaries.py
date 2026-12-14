@@ -4816,7 +4816,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                                                     owners.items() if owner == name))
             for alias, (owner, event) in batches.items():
                 with (root / "crates" / owner / "src/lib.rs").open("a") as out:
-                    out.write(f"\npub type {alias} = culprit_protocol::NativeFailureBatch<{event}>;")
+                    out.write(f"\npub type {alias} = culprit_model::native_failures::NativeFailureBatch<{event}>;")
             core = root / "crates/culprit-core/src/lib.rs"
             permitted = 'pub use culprit_protocol::CollectionTarget; #[cfg(test)] mod fixture { struct CaptureRevision; }'
             core.write_text(permitted)
@@ -4827,7 +4827,7 @@ class SemanticBoundaryTests(unittest.TestCase):
                 for altered in (
                     original.replace(f"<{event}>", "<ForeignEvent>"),
                     original.replace(f"type {alias}", f"struct {alias}"),
-                    original.replace("culprit_protocol::NativeFailureBatch", "NativeBatchCopy"),
+                    original.replace("culprit_model::native_failures::NativeFailureBatch", "NativeBatchCopy"),
                 ):
                     source.write_text(altered)
                     with self.assertRaisesRegex(RuntimeError, f"{alias} must bind"):

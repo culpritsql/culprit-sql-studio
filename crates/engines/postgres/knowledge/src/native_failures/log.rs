@@ -53,7 +53,7 @@ pub struct PostgresLogFailureObservation {
     pub statement: DefinitionPayload,
     pub deadlock: Option<PostgresLogDeadlock>,
 }
-impl culprit_model::plan::NativeFailureEvent for PostgresLogFailureObservation {
+impl culprit_model::native_failures::NativeFailureEvent for PostgresLogFailureObservation {
     fn position(&self) -> u32 {
         self.position
     }
@@ -311,7 +311,8 @@ fn redact_statement(payload: &mut DefinitionPayload) {
     payload.redact_for_grammar(PROFILE.grammar());
 }
 
-pub type PostgresLogFailuresSnapshot = culprit_protocol::NativeFailureBatch<PostgresLogFailureObservation>;
+pub type PostgresLogFailuresSnapshot =
+    culprit_model::native_failures::NativeFailureBatch<PostgresLogFailureObservation>;
 
 #[cfg(test)]
 mod tests {

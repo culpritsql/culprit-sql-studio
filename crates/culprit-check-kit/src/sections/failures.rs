@@ -60,12 +60,12 @@ pub trait NativeFailureBuffer<'a> {
 /// Presentation is attached by the event owner. Metadata queries and invalid
 /// capture paths never construct a single translated explanation.
 pub struct FailureView<'a, Event> {
-    pub batch: &'a culprit_protocol::NativeFailureBatch<Event>,
+    pub batch: &'a culprit_model::native_failures::NativeFailureBatch<Event>,
     pub limitations: fn(&[Event]) -> Vec<ReportText>,
     pub explain: fn(&Event) -> RetainedFailureExplanation,
 }
 
-impl<'a, Event: culprit_model::plan::NativeFailureEvent> NativeFailureBuffer<'a> for FailureView<'a, Event> {
+impl<'a, Event: culprit_model::native_failures::NativeFailureEvent> NativeFailureBuffer<'a> for FailureView<'a, Event> {
     fn source(&self) -> FailureSource<'a> {
         FailureSource::new(&self.batch.source, &self.batch.observations, self.batch.resource.as_ref())
     }

@@ -37,8 +37,6 @@ pub use capture_headers::{
 pub mod connection;
 mod event_history;
 pub use event_history::{DeadlockEvent, EventHistoryDescription};
-mod failure_capture;
-pub use failure_capture::NativeFailureBatch;
 pub mod collector_diagnostics;
 pub mod collector_outbox;
 pub mod connection_outcomes;

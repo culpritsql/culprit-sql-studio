@@ -71,7 +71,7 @@ pub struct MssqlExtendedEventObservation {
     /// The event's captured sql_text action, not the statement that acquired a resource or caused this event.
     pub statement: DefinitionPayload,
 }
-impl culprit_model::plan::NativeFailureEvent for MssqlExtendedEventObservation {
+impl culprit_model::native_failures::NativeFailureEvent for MssqlExtendedEventObservation {
     fn position(&self) -> u32 {
         self.position
     }

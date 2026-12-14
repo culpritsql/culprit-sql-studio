@@ -120,7 +120,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     ObservedWaitResource WaitResourceKind
     FileIoCounters FileSize FileSizeLimit
     StatementOrigin StatementTemporaryWork
-    ConnectionOutcomeObservation NativeReplicationSample MeasurementValue CounterNature NativeCounterSample NativeCounterSet CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
+    ConnectionOutcomeObservation NativeReplicationSample MeasurementValue CounterNature NativeCounterSample NativeCounterSet NativeFailureBatch CounterRatioGap CounterRatioIssue CounterRatioKind CounterRatioSupport NativeCounterRatio
     ReplicationCondition ReplicationEntry ReplicationField ReplicationFieldGroup
     ReplicationReference
     CounterUnit
@@ -285,7 +285,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DiagnosticAnalysisIssue DiagnosticAttemptReceipt DiagnosticInvestigationEvent
     DiagnosticInvestigationOutcome
     RecipeCostScope
-    NativeFailureBatch StatementCounterSnapshot
+    StatementCounterSnapshot
     HeadKind
 """.split())
 

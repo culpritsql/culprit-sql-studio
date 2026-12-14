@@ -6017,7 +6017,7 @@ CAPTURE_TYPE_OWNERS = {
     "SessionMemoryObservation": "engines/mysql/knowledge",
     "SessionMemorySnapshot": "engines/mysql/knowledge",
     "MysqlErrorLogObservation": "engines/mysql/knowledge",
-    "NativeFailureBatch": "culprit-protocol",
+    "NativeFailureBatch": "culprit-model",
     "MssqlExtendedEventObservation": "engines/mssql/portable",
     "PostgresLogFailureObservation": "engines/postgres/knowledge",
     "MariadbGaleraPoint": "engines/mysql/knowledge",
@@ -6158,7 +6158,7 @@ def verify_type_declarations(root, rust, scope, owners, batches=None):
             owner = owners[name]
             if name in batches:
                 event = batches[name][1]
-                target = rf"\s*=\s*culprit_protocol\s*::\s*NativeFailureBatch\s*<\s*{event}\s*>\s*;"
+                target = rf"\s*=\s*culprit_model\s*::\s*native_failures\s*::\s*NativeFailureBatch\s*<\s*{event}\s*>\s*;"
                 if match[1] != "type" or not re.match(target, match.string[match.end():]):
                     raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                                 f"{name} must bind the native failure batch to {event}"))

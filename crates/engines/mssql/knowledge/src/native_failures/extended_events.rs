@@ -81,7 +81,8 @@ impl ExtendedEventsFrame {
     }
 }
 
-pub type MssqlExtendedEventsSnapshot = culprit_protocol::NativeFailureBatch<MssqlExtendedEventObservation>;
+pub type MssqlExtendedEventsSnapshot =
+    culprit_model::native_failures::NativeFailureBatch<MssqlExtendedEventObservation>;
 
 #[cfg(test)]
 mod tests {

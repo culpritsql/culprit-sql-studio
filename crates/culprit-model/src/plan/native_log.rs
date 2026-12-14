@@ -7,17 +7,6 @@ use crate::{Result, error_detail::CollectionStop};
 
 pub const MAX_NATIVE_FAILURE_OBSERVATIONS: usize = 4096;
 
-/// Native identity and disclosure policy for a retained event. The row owns its
-/// event clock. A batch supplies only its independent acquisition bounds.
-pub trait NativeFailureEvent: crate::EngineOwners<crate::EngineId> {
-    fn position(&self) -> u32;
-    fn valid_event(&self) -> bool;
-    fn redact_event(&mut self);
-    fn redact_event_for_sharing(&mut self) {
-        self.redact_event();
-    }
-}
-
 /// Distinguish positions in one supplied capture. The enclosing capture qualifies the source.
 pub fn failure_position_key(native: &str, position: u32) -> Result<String> {
     if position as usize >= MAX_NATIVE_FAILURE_OBSERVATIONS {
