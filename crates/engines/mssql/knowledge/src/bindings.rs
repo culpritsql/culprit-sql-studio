@@ -312,4 +312,5 @@ fn export_engine_declarations() {
     MssqlManagedInstanceResourceHistory::export(&config).unwrap();
     MssqlManagedInstanceResourceSample::export(&config).unwrap();
     MssqlReplicationScope::export(&config).unwrap();
+    crate::query_store::page_server_reads::report::CollectedPageServerReadsAnalysis::<()>::export(&config).unwrap();
 }

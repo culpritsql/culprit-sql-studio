@@ -6,6 +6,7 @@ mod bindings;
 pub use family_knowledge as family;
 pub mod activity;
 pub mod activity_report;
+pub mod analysis_policy;
 pub mod dashboard;
 pub mod diagnostic_incident;
 pub mod docdb;

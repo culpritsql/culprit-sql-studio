@@ -1,10 +1,6 @@
 //! A source declares whether facts belong to its target or one connected native compute member. Routing intent,
 //! replica role and observation clocks never supply member identity or a native process/counter generation.
-use super::{
-    CollectionDescription, MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, SnapshotCaptureHeader, SnapshotDataset,
-    SourceObservation, TelemetryCollection,
-};
-use culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
+use super::{CollectionDescription, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, TelemetryCollection};
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::connection_control::COLLECTOR_CONNECTION_SOURCE;
 use culprit_protocol::source_observation::SampleScope;
@@ -13,7 +9,9 @@ impl CollectionDescription {
     /// A shared pool Operational snapshot needs its native authority even when no rows are read.
     pub(super) fn requires_operational_scope(&self) -> bool {
         self.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational)
-            && culprit_mssql::resources::pool::is_mssql_pool_shared_target(&self.target)
+            && <dyn crate::NativeEngineSpec>::with_engine(&self.target.engine(), |spec| {
+                spec.requires_operational_scope(&self.target)
+            })
     }
 
     /// Structural native-instance census ownership; storage authenticity and selected-source admission stay separate.
@@ -55,9 +53,7 @@ impl CollectionDescription {
         if let SourceObservation::SampleHistory { header, scope: Some(scope) } = &self.observation {
             return scope.source_history(self, header).is_some();
         }
-        if self.source == MSSQL_READABLE_RESOURCE_HISTORY_SOURCE
-            || self.source == MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE
-        {
+        if <dyn crate::NativeEngineSpec>::any_engine_claims_scoped_sample_history_source(&self.source) {
             return false;
         }
         if let SourceObservation::Snapshot { snapshot, header: None, scope: Some(scope) } = &self.observation {
@@ -77,8 +73,9 @@ impl CollectionDescription {
             scope: None,
         } = &self.observation
         {
-            return super::state::local_resource_read(snapshot)
-                .is_some_and(|read| read.accepts_partition(&self.target, &self.partition));
+            return <dyn crate::NativeEngineSpec>::with_engine(&self.target.engine(), |spec| {
+                spec.local_resource_accepts_partition(snapshot, &self.target, &self.partition)
+            });
         }
         if let Some(valid) = SourceObservation::focused_partition(self) {
             return valid;
@@ -88,11 +85,9 @@ impl CollectionDescription {
         }
         if !self.partition.is_qualified()
             && self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)
-            && culprit_mssql::native_failures::extended_events::permits_unidentified_member(
-                &self.target,
-                &self.partition,
-                &self.source,
-            )
+            && <dyn crate::NativeEngineSpec>::with_engine(&self.target.engine(), |spec| {
+                spec.permits_unidentified_failure_member(&self.target, &self.partition, &self.source)
+            })
         {
             return true;
         }

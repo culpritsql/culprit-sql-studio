@@ -217,6 +217,39 @@ pub fn fits_index_filter_parts(
     !asking.is_empty() && asking.iter().all(|(_, text)| matches(grammar, table, filter, text))
 }
 
+/// Mask literal values on a catalog index while retaining filter matching facts for redacted scans.
+pub fn redact_index_stat<'a>(
+    index: &mut culprit_model::catalog::IndexStat,
+    queries: impl Fn() -> Vec<(&'a str, &'a str)>,
+    grammar: &GrammarProfile,
+    lookup: &culprit_model::StampLookup<'_>,
+) {
+    culprit_model::redact::redact_partition_parent(&mut index.partition_of, grammar);
+    let redact_expr = |text: &str| culprit_model::sql::redact_expression_for_grammar(text, grammar);
+    let redact_stmt = |text: &str| culprit_model::sql::redact_sql_for_grammar(text, grammar);
+    if let Some(facts) = &mut index.filter_facts {
+        facts.fingerprint = lookup.mask(culprit_model::SensitiveKind::FilterFingerprint, &facts.fingerprint);
+        if let Some(equalities) = &mut facts.equalities {
+            for (_, value) in equalities {
+                *value = redact_expr(value);
+            }
+        }
+    } else if let Some(filter) = &index.filter {
+        index.filter_facts = Some(culprit_model::catalog::IndexFilterFacts {
+            fingerprint: lookup.mask(culprit_model::SensitiveKind::FilterFingerprint, filter),
+            matching_queries: queries()
+                .into_iter()
+                .filter(|(_, text)| matches(grammar, &index.table, filter, text))
+                .map(|(id, _)| id.to_owned())
+                .collect(),
+            equalities: filter_equalities(filter)
+                .map(|pairs| pairs.into_iter().map(|(column, value)| (column, redact_expr(&value))).collect()),
+        });
+    }
+    index.filter = index.filter.as_deref().map(redact_expr);
+    index.definition = index.definition.as_deref().map(redact_stmt);
+}
+
 #[cfg(test)]
 mod tests {
     use super::{filter_equalities, same_literal};

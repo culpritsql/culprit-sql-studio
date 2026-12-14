@@ -6,18 +6,15 @@ use culprit_protocol::ObservationReadContext;
 
 use culprit_model::SensitiveKind;
 pub(crate) use culprit_model::redact::{
-    visit_baseline_sensitive, visit_identity, visit_if_path, visit_localized_text, visit_measurement,
-    visit_native_identity, visit_native_replication_sample, visit_reference, visit_resource_counter_set,
-    visit_resource_identity, visit_resource_measurement_fields, visit_scope,
+    visit_baseline_sensitive, visit_identity, visit_localized_text, visit_measurement, visit_native_identity,
+    visit_native_replication_sample, visit_reference, visit_resource_counter_set, visit_resource_identity,
+    visit_resource_measurement_fields, visit_scope, visit_space_usage,
 };
-pub(crate) use culprit_protocol::redact::{
-    visit_partition, visit_read_context, visit_statement_counter_sample, visit_target,
-};
+pub(crate) use culprit_protocol::redact::{visit_read_context, visit_statement_counter_sample, visit_wait_counters};
 
 use crate::ConnectionOutcomeSnapshot;
 use crate::model::SnapshotDraft as Snapshot;
 use crate::telemetry::*;
-use culprit_model::time::ResetMarker;
 
 /// Visit every sensitive `(kind, raw)` label in `snapshot` so workspace ingress stamps the exact set.
 pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
@@ -66,9 +63,12 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
             grants.visit_sensitive(visit, visit_activity_context);
         }
         for read in &pressure.native.grants {
-            visit_target(&read.description.target, visit);
-            visit_partition(&read.description.partition, visit);
-            visit(SensitiveKind::ObservationId, &read.capture.observation_id);
+            culprit_mssql::redact::snapshot::visit_statement_grant_fields(
+                &read.description.target,
+                &read.description.partition,
+                &read.capture,
+                visit,
+            );
         }
         if let Some(replication) = &pressure.native.replication {
             visit_replication(replication, visit);
@@ -78,9 +78,6 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
         visit_observation(obs, visit);
         if let crate::ObservationBody::Engine(fact) = &obs.body {
             fact.visit_sensitive(visit);
-            if let Some(read) = fact.maintenance_progress() {
-                super::maintenance_progress::visit(read, visit);
-            }
         }
     }
     if let Some(read) = snapshot.statement_work() {
@@ -158,10 +155,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
         }
     }
     for space in snapshot.spaces() {
-        visit_if_path(&space.name, visit);
-        for part in &space.parts {
-            visit_if_path(&part.name, visit);
-        }
+        visit_space_usage(space, visit);
     }
 }
 
@@ -182,22 +176,6 @@ pub(crate) fn visit_observation(observation: &crate::Observation, visit: &mut dy
     }
 }
 
-fn visit_wait_counters(read: &WaitCounterSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    if let Some(ObservationReadContext::Native { context }) = &read.context {
-        visit_read_context(context, visit);
-    }
-    for source in &read.sources {
-        visit(SensitiveKind::SourceName, &source.source);
-    }
-    for row in &read.observations {
-        visit(SensitiveKind::SourceName, &row.source);
-        visit(SensitiveKind::WaitType, &row.wait_type);
-        if let ResetMarker::Generation(generation) = &row.reset {
-            visit(SensitiveKind::ResetGeneration, generation);
-        }
-    }
-}
-
 pub(crate) fn visit_connection_outcomes(read: &ConnectionOutcomeSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
     culprit_protocol::redact::visit_connection_outcomes(
         &read.target,
@@ -209,16 +187,16 @@ pub(crate) fn visit_connection_outcomes(read: &ConnectionOutcomeSnapshot, visit:
 }
 
 pub(crate) fn visit_statement_work(read: &StatementCounterSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {
-    visit(SensitiveKind::SourceName, &read.source);
-    if let Some(context) = &read.context {
-        visit_read_context(context, visit);
-    }
-    for row in &read.observations {
-        visit_observation(row, visit);
-        if let crate::ObservationBody::StatementCounters(sample) = &row.body {
-            visit_statement_counter_sample(sample, visit);
-        }
-    }
+    culprit_protocol::redact::visit_statement_work(
+        read,
+        |row, visit| {
+            visit_observation(row, visit);
+            if let crate::ObservationBody::StatementCounters(sample) = &row.body {
+                visit_statement_counter_sample(sample, visit);
+            }
+        },
+        visit,
+    );
 }
 
 fn visit_replication(read: &ReplicationSnapshot, visit: &mut dyn FnMut(SensitiveKind, &str)) {

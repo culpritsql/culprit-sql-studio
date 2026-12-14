@@ -10,6 +10,7 @@ mod bindings;
 
 pub mod activity;
 pub mod agent_jobs;
+pub mod analysis_policy;
 pub mod backup_history;
 #[cfg(feature = "plan-codecs")]
 pub mod capture_recipes;

@@ -1,9 +1,8 @@
 //! Open provider source labels are data. Only registered terminology is public.
 //! A single projection keeps each coverage outcome joined to its notes and retained rows.
 use crate::Observation;
-use culprit_model::redact::DetachedLabels;
-use culprit_model::{CollectorNote, EngineId, coverage::SourceOutcome};
-use culprit_model::{SensitiveKind, SourceId, StampLookup};
+use culprit_model::{CollectorNote, EngineId, StampLookup, coverage::SourceOutcome};
+use culprit_protocol::redact::{SourceLabelPolicy, SourceLabelProjector, SourceLabels as ProtocolSourceLabels};
 
 /// Shared by snapshot redaction and every display projection of a source reference.
 pub fn public_source_name(owner: &EngineId, source: &str) -> bool {
@@ -18,75 +17,17 @@ fn registered_source(owner: &EngineId, native: &dyn crate::engines::NativeEngine
         || !native.public_evidence_issues(source).is_empty()
 }
 
-pub(crate) struct SourceLabels<'a, 's> {
+pub(crate) struct CoreSourceLabelPolicy<'a> {
     owner: &'a EngineId,
     native: &'static dyn crate::engines::NativeEngineSpec,
-    lookup: &'a StampLookup<'s>,
-    detached: DetachedLabels,
 }
 
-impl<'a, 's> SourceLabels<'a, 's> {
-    pub(super) fn new(owner: &'a EngineId, lookup: &'a StampLookup<'s>) -> Self {
-        Self { owner, native: crate::engines::native_spec_for_id(owner), lookup, detached: DetachedLabels::default() }
+impl SourceLabelPolicy for CoreSourceLabelPolicy<'_> {
+    fn is_registered_source(&self, source: &str) -> bool {
+        registered_source(self.owner, self.native, source)
     }
 
-    /// Only published reads occupy local ordinals. If the post-projection check refuses a
-    /// read, a second sharing pass will see only the gap and must assign the same labels.
-    pub(crate) fn try_read<T>(
-        &mut self,
-        project: impl FnOnce(&mut Self) -> culprit_model::error::Result<T>,
-    ) -> culprit_model::error::Result<T> {
-        let start = self.detached.checkpoint();
-        let result = project(self);
-        if result.is_err() {
-            self.detached.rollback(start);
-        }
-        result
-    }
-
-    pub(super) fn statement_error(&self, profile: &culprit_model::Profile, error: &str) -> String {
-        self.native.public_statement_error(profile, error).unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into())
-    }
-
-    pub(super) fn transaction_states(&self) -> &'static [&'static str] {
-        self.native.transaction_states()
-    }
-
-    pub(super) fn project_replication(
-        &mut self,
-        sample: &mut culprit_model::replication::NativeReplicationSample,
-    ) -> culprit_model::Result<()> {
-        let owner = self.native;
-        culprit_model::redact::redact_native_replication_with_labels(
-            sample,
-            self.lookup,
-            |kind, value| self.project(kind, value),
-            |key, name| owner.declares_replication_counter(key, name),
-        )
-    }
-
-    pub(crate) fn name(&mut self, source: &str) -> String {
-        if registered_source(self.owner, self.native, source) {
-            return source.to_owned();
-        }
-        self.detached.distinct(SensitiveKind::SourceName, source, self.lookup)
-    }
-
-    /// A native sample can hold both registered source names and open provider keys.
-    pub(super) fn project(&mut self, kind: SensitiveKind, value: &str) -> String {
-        match kind {
-            SensitiveKind::SourceName => self.name(value),
-            _ => self.detached.distinct(kind, value, self.lookup),
-        }
-    }
-
-    /// A registered key never authorizes retaining the caller's cached text or arguments.
-    fn public_evidence_issue(&self, source: &str, message: Option<&culprit_model::i18n::Message>) -> bool {
-        let Some(culprit_model::i18n::Message::Catalog { key, arguments }) = message else { return false };
-        if !arguments.is_empty() {
-            return false;
-        }
-        let key = key.as_str();
+    fn is_public_evidence_issue(&self, source: &str, key: &str) -> bool {
         matches!(
             (source, key),
             (crate::source_id::SESSIONS, "view.connection_outcomes.invalid")
@@ -99,50 +40,98 @@ impl<'a, 's> SourceLabels<'a, 's> {
             .any(|declared| culprit_model::i18n::catalog_key_text(declared) == key)
     }
 
-    pub(super) fn note(&mut self, note: &mut CollectorNote, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
-        if note.table.is_none() && self.public_evidence_issue(&note.collector, note.message.source()) {
-            note.refresh_language();
-        } else {
-            note.message.set(culprit_model::message!("core.redact.collection_omitted"));
-        }
-        note.collector = self.name(&note.collector);
-        note.table = note
-            .table
-            .as_deref()
-            .and_then(|table| culprit_model::sql::redact_identifier_chain_for_grammar(table, grammar));
+    fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String> {
+        self.native.public_statement_error(profile, error)
     }
 
-    pub(super) fn outcome(&mut self, source: &mut SourceOutcome) {
-        if self.public_evidence_issue(
-            &source.source,
-            source.reason.as_ref().and_then(culprit_model::LocalizedText::source),
-        ) {
-            source.refresh_language();
-        } else if let Some(reason) = &mut source.reason {
-            reason.set(culprit_model::message!("core.redact.collection_omitted"));
-        }
-        source.source =
-            SourceId::try_from(self.name(&source.source)).expect("a valid source ID or a bounded public label");
+    fn transaction_states(&self) -> &'static [&'static str] {
+        self.native.transaction_states()
     }
 
-    pub(super) fn observation(&mut self, observation: &mut Observation) {
-        // A snapshot slot cannot claim a captured sample's key or timing. Validate before
-        // dropping the optional private identity so a malformed receipt cannot become valid.
-        if !observation.is_valid_sample() {
-            observation.key.clear();
-            observation.window = None;
-        } else if observation.body.has_provider_sample_key() {
-            observation.key = self.project(SensitiveKind::ObservationId, &observation.key);
-        }
-        observation.identity = None;
-        observation.source = self.name(&observation.source).into();
-        if let Some(coverage) = &mut observation.coverage {
-            self.outcome(coverage);
-        }
+    fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {
+        self.native.declares_replication_counter(key, native_name)
     }
 }
 
-impl culprit_mssql::redact::snapshot::SourceLabels for SourceLabels<'_, '_> {
+pub(crate) struct SourceLabels<'a, 's> {
+    inner: ProtocolSourceLabels<'a, 's, CoreSourceLabelPolicy<'a>>,
+}
+
+impl<'a, 's> SourceLabels<'a, 's> {
+    pub(super) fn new(owner: &'a EngineId, lookup: &'a StampLookup<'s>) -> Self {
+        let policy = CoreSourceLabelPolicy { owner, native: crate::engines::native_spec_for_id(owner) };
+        Self { inner: ProtocolSourceLabels::new(policy, lookup) }
+    }
+
+    pub(super) fn withholds_replication_topology_source(&self, source: &str) -> bool {
+        self.inner.policy().native.withholds_replication_topology_source(source)
+    }
+
+    /// Only published reads occupy local ordinals. If the post-projection check refuses a
+    /// read, a second sharing pass will see only the gap and must assign the same labels.
+    pub(crate) fn try_read<T>(
+        &mut self,
+        project: impl FnOnce(&mut Self) -> culprit_model::error::Result<T>,
+    ) -> culprit_model::error::Result<T> {
+        let mut inner_fn = Some(project);
+        // Delegate checkpoint/rollback through the underlying protocol SourceLabels.
+        let ptr = self as *mut Self;
+        self.inner.try_read(|_| {
+            let project = inner_fn.take().expect("invoked once");
+            // SAFETY: `try_read` saves a checkpoint before and rolls back after `project` returns;
+            // the outer closure does not access `self.inner` concurrently.
+            project(unsafe { &mut *ptr })
+        })
+    }
+
+    pub(super) fn statement_error(&self, profile: &culprit_model::Profile, error: &str) -> String {
+        self.inner.statement_error(profile, error)
+    }
+
+    pub(super) fn transaction_states(&self) -> &'static [&'static str] {
+        self.inner.transaction_states()
+    }
+
+    pub(super) fn project_replication(
+        &mut self,
+        sample: &mut culprit_model::replication::NativeReplicationSample,
+    ) -> culprit_model::Result<()> {
+        self.inner.project_replication(sample)
+    }
+
+    pub(crate) fn name(&mut self, source: &str) -> String {
+        self.inner.name(source)
+    }
+
+    pub(super) fn public_evidence_issue(&self, source: &str, message: Option<&culprit_model::i18n::Message>) -> bool {
+        self.inner.public_evidence_issue(source, message)
+    }
+
+    pub(super) fn note(&mut self, note: &mut CollectorNote, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
+        self.inner.note(note, grammar, || culprit_model::message!("core.redact.collection_omitted"));
+    }
+
+    pub(super) fn outcome(&mut self, source: &mut SourceOutcome) {
+        self.inner.outcome(source, || culprit_model::message!("core.redact.collection_omitted"));
+    }
+
+    pub(super) fn observation(&mut self, observation: &mut Observation) {
+        let is_valid = observation.is_valid_sample_for(self.inner.policy().owner);
+        let has_key = observation.body.has_provider_sample_key();
+        self.inner.redact_observation_envelope(
+            is_valid,
+            has_key,
+            &mut observation.key,
+            &mut observation.window,
+            &mut observation.identity,
+            &mut observation.source,
+            &mut observation.coverage,
+            || culprit_model::message!("core.redact.collection_omitted"),
+        );
+    }
+}
+
+impl SourceLabelProjector for SourceLabels<'_, '_> {
     type Row = Observation;
 
     fn name(&mut self, raw: &str) -> String {
@@ -153,7 +142,7 @@ impl culprit_mssql::redact::snapshot::SourceLabels for SourceLabels<'_, '_> {
         Self::observation(self, row);
     }
 
-    fn try_read(&mut self, project: impl FnOnce(&mut Self) -> culprit_model::Result<()>) -> culprit_model::Result<()> {
+    fn try_read<T>(&mut self, project: impl FnOnce(&mut Self) -> culprit_model::Result<T>) -> culprit_model::Result<T> {
         Self::try_read(self, project)
     }
 }

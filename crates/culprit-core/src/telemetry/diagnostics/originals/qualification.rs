@@ -6,11 +6,9 @@ use super::{
 use crate::facts::FailureHistory;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::SourceObservation;
-use culprit_clickhouse_knowledge::health::original::{owns_operational_source, qualifies_diagnostic_target};
 use culprit_model::{MeasurementScope, SharedResourceKind};
 use culprit_mssql::dataset::IncidentFamily;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
-use culprit_mssql::query_store::identity::{qualify_query_history_namespace, qualify_query_history_owner};
 use culprit_protocol::DiagnosticInputIneligibility;
 
 pub type DiagnosticInputQualification = culprit_protocol::DiagnosticInputQualification<DiagnosticSourceKind>;
@@ -35,7 +33,9 @@ pub(super) fn qualify(source: &CollectionDescription) -> QualifiedInput {
     let engine = target.engine();
     let input = match &source.observation {
         SourceObservation::QueryHistory(history) => {
-            qualify_query_history_owner(name, target, partition, history.acquisition_owner.as_deref())?;
+            <dyn crate::NativeEngineSpec>::with_engine(&engine, |spec| {
+                spec.qualifies_query_history_owner(name, target, partition, history.acquisition_owner.as_deref())
+            })?;
             if !history.is_valid() {
                 return Err(DiagnosticInputIneligibility::InvalidSource);
             }
@@ -73,16 +73,17 @@ fn qualify_snapshot(source: &CollectionDescription) -> QualifiedInput {
             .then_some(())
             .ok_or(DiagnosticInputIneligibility::InvalidSource)
     };
+    if snapshot.dataset == SnapshotDataset::Operational
+        && matches!(source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
+        && let Some(verdict) = <dyn crate::NativeEngineSpec>::with_engine(&engine, |spec| {
+            spec.qualifies_operational_diagnostic_source(target, partition, &source.source)
+        })
+    {
+        validate()?;
+        verdict?;
+        return Ok((DiagnosticSourceKind::ClickHouseOperational, target.measurement_scope()));
+    }
     match snapshot.dataset {
-        SnapshotDataset::Operational
-            if matches!(source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
-                && owns_operational_source(&engine, &source.source) =>
-        {
-            validate()?;
-            qualifies_diagnostic_target(target, partition, &source.source)
-                .then(|| (DiagnosticSourceKind::ClickHouseOperational, target.measurement_scope()))
-                .ok_or(DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
-        }
         SnapshotDataset::NativeFailures if FailureHistory::for_engine(&engine).is_some() => {
             validate()?;
             failure_scope(target, partition, &source.source)
@@ -116,7 +117,9 @@ fn failure_scope(target: &CollectionTarget, partition: &SourcePartition, source:
         partition.diagnostic_member(target, |kind| kind == SharedResourceKind::Instance)?;
         MeasurementScope::Server
     } else {
-        culprit_mssql::native_failures::extended_events::qualify_database_events(target, partition, source)?;
+        <dyn crate::NativeEngineSpec>::with_engine(&target.engine(), |spec| {
+            spec.qualifies_database_failure_events(target, partition, source)
+        })?;
         MeasurementScope::Database
     };
     Ok((DiagnosticSourceKind::NativeFailures, measurement))
@@ -160,8 +163,10 @@ impl DiagnosticOriginalCondition {
                     && condition.fits_scope(target, partition, &scope.source, scope.measurement_scope);
             }
             Self::Mssql(MssqlOriginalCondition::QueryHistory { .. }) => {
-                qualify_query_history_namespace(&scope.source, target, partition)
-                    .map(|()| (DiagnosticSourceKind::QueryHistory, MeasurementScope::Database))
+                <dyn crate::NativeEngineSpec>::with_engine(&engine, |spec| {
+                    spec.qualifies_query_history_namespace(&scope.source, target, partition)
+                })
+                .map(|()| (DiagnosticSourceKind::QueryHistory, MeasurementScope::Database))
             }
             Self::MysqlError | Self::PostgresFailure | Self::Mssql(MssqlOriginalCondition::ExtendedEvent) => {
                 failure_scope(target, partition, &scope.source)

@@ -15,15 +15,7 @@ pub struct SessionReadSource<'a> {
     pub partition: &'a SourcePartition,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum NativeReadSettlement {
-    Pending,
-    Quiescent,
-    Unconfirmed,
-}
+pub use culprit_protocol::read_metrics::NativeReadSettlement;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

@@ -19,14 +19,7 @@ use crate::request_work::page_waits::{
 };
 use crate::request_work::task_space::TaskSpaceSnapshot;
 
-/// The same mapping covers the native header, row and attached coverage.
-pub trait SourceLabels {
-    type Row;
-    fn name(&mut self, raw: &str) -> String;
-    fn observation(&mut self, row: &mut Self::Row);
-    /// Publish all labels of one read together, or release them all on refusal.
-    fn try_read(&mut self, project: impl FnOnce(&mut Self) -> Result<()>) -> Result<()>;
-}
+pub use culprit_protocol::redact::SourceLabelProjector as SourceLabels;
 
 fn project_source(name: &mut String, labels: &mut impl SourceLabels) {
     // An invalid label must not become a valid native observation after projection.
@@ -250,6 +243,66 @@ impl<Request> TaskSpaceSnapshot<Request> {
                 redact_request(request);
             }
         }
+    }
+}
+
+pub fn redact_statement_grant_fields(
+    target: &mut CollectionTarget,
+    partition: &mut SourcePartition,
+    capture: &mut culprit_model::CaptureIdentity,
+    observations: &mut [crate::plan_cache::grants::StatementGrantStatistics],
+    grammar: &culprit_model::dialect::grammar::GrammarProfile,
+    lookup: &StampLookup<'_>,
+) {
+    redact_target(target, lookup);
+    redact_partition(partition, lookup);
+    capture.observation_id = lookup.mask(SensitiveKind::ObservationId, &capture.observation_id);
+    capture.revision = None;
+    for row in observations {
+        row.statement.redact_for_grammar(grammar);
+    }
+}
+
+pub fn visit_statement_grant_fields(
+    target: &CollectionTarget,
+    partition: &SourcePartition,
+    capture: &culprit_model::CaptureIdentity,
+    visit: &mut dyn FnMut(SensitiveKind, &str),
+) {
+    visit_target(target, visit);
+    visit_partition(partition, visit);
+    visit(SensitiveKind::ObservationId, &capture.observation_id);
+}
+
+impl<Source, Row> crate::plan_cache::runtime::read::CachedRuntimeRead<Source, Row>
+where
+    Source: crate::plan_cache::runtime::read::StatementSource<Runtime = Row>,
+    Row: crate::plan_cache::runtime::read::RuntimeSample + Clone,
+    Source::Record: From<Row>,
+{
+    pub fn redact_uncaptured(
+        &mut self,
+        labels: &mut impl SourceLabels<Row = Row>,
+        lookup: &StampLookup<'_>,
+        open_plain_snapshot: impl FnOnce(
+            &mut Source,
+        ) -> Option<(
+            &mut CollectionTarget,
+            &mut SourcePartition,
+            &mut String,
+            &mut [StateSourceCoverage],
+        )>,
+        runtime: impl Fn(&mut Row) -> Option<&mut CachedStatementRuntime>,
+    ) -> Result<()> {
+        if !self.is_valid() || self.is_captured() {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        let Some((target, partition, source, sources)) = open_plain_snapshot(&mut self.description) else {
+            return Err(CollectionStop::InvalidPage.error());
+        };
+        CacheRead { target, partition, source, sources, observations: &mut self.observations }
+            .redact(labels, lookup, runtime)?;
+        self.is_valid().then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
     }
 }
 

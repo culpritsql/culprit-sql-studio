@@ -11,12 +11,7 @@ use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObserva
 
 use culprit_postgres_portable::capture::PostgresDataset;
 
-use culprit_model::{
-    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
-    native_counters::NativeCounterSet,
-    replication::NativeReplicationSample,
-    time::ObservationBounds,
-};
+use culprit_model::{native_counters::NativeCounterSet, replication::NativeReplicationSample};
 use culprit_protocol::ActivitySnapshotDescription;
 
 use crate::facts::EngineFact;
@@ -167,14 +162,17 @@ impl PostgresRecords for PostgresFact {
         result: &ActivityBlockingFocusResult,
     ) -> bool {
         match self {
-            PostgresFact::BlockingMaintenanceProgress(point) => {
-                result.binding == FocusedRequestBinding::Matched
-                    && result.membership == FocusedRequestMembership::Observed
-                    && result.request_end == BlockingRequestState::SameStatement
-                    && maintenance_matches_waiter(point, &result.focus)
-                    && ObservationBounds::new(&snapshot.at, &snapshot.observed_until)
-                        .is_some_and(|bounds| bounds.contains(&point.observed_at))
-            }
+            PostgresFact::BlockingMaintenanceProgress(point) => point.matches_focused_blocking_waiter(
+                &snapshot.at,
+                &snapshot.observed_until,
+                result.binding,
+                result.membership,
+                result.request_end,
+                &result.focus.target.engine(),
+                &result.focus.original.key,
+                &result.focus.statement_identity,
+                SessionNativeContext::client_database_oid(&result.focus.original),
+            ),
             _ => false,
         }
     }
@@ -442,17 +440,7 @@ pub fn bind_sessions(
     owner: culprit_model::ResolvedEngine,
     read: culprit_postgres_knowledge::backend_activity::LiveSessions,
 ) -> crate::LiveState {
-    let waits = read
-        .active_waits()
-        .into_iter()
-        .map(|wait| crate::WaitStat {
-            mechanism: None,
-            category: wait.category,
-            wait_type: wait.wait_type,
-            wait_ms: None,
-            tasks: Some(wait.tasks),
-        })
-        .collect();
+    let waits = read.wait_stats();
     let locks = read.locks.into_iter().map(bind_backend_lock).collect::<Vec<_>>();
     let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &locks, &read.unqualified_owners);
     crate::LiveState {

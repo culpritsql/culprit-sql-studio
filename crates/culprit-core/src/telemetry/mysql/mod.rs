@@ -20,7 +20,7 @@ use crate::{
 use culprit_mysql_knowledge::{capture_dataset::MysqlCaptureDataset, session_memory::SessionMemorySnapshot, synthesis};
 
 impl CollectionDescription {
-    pub(super) fn mysql_sample_verdict(&self, row: &Observation) -> Option<bool> {
+    pub(crate) fn mysql_sample_verdict(&self, row: &Observation) -> Option<bool> {
         let SnapshotDataset::Native(NativeDataset::Mysql(dataset)) = self.observation.snapshot_dataset()? else {
             return None;
         };

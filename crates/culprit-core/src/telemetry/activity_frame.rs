@@ -21,6 +21,9 @@ impl ActivityFrameSource<ActivityObservation> for CollectionDescription {
     fn observed_blocking(&self) -> Option<&ActivityBlockingFocusResult> {
         self.activity_blocking_result()
     }
+    fn has_qualified_instance_activity(&self) -> bool {
+        Self::has_qualified_instance_activity(self)
+    }
 }
 
 #[cfg(test)]

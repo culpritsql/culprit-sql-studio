@@ -166,6 +166,55 @@ impl ClickhouseFact {
     pub fn current_request_work(&self) -> Option<&CurrentRequestWork> {
         if let Self::CurrentRequestWork(point) = self { Some(point) } else { None }
     }
+
+    pub fn validates_operational_scope(&self, is_operational_dataset: bool, snapshot_valid: bool) -> bool {
+        is_operational_dataset && snapshot_valid && self.investigation().is_some_and(ClickHouseInvestigation::is_valid)
+    }
+
+    pub fn matches_operational_partition(
+        &self,
+        is_operational_dataset: bool,
+        source: &str,
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+    ) -> bool {
+        is_operational_dataset
+            && self.investigation().is_some_and(|focus| focus.matches_capture(source, target, partition))
+    }
+
+    pub fn matches_operational_selection(
+        &self,
+        is_operational_dataset: bool,
+        source: &str,
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+        covers_request: bool,
+        requested: &Self,
+    ) -> bool {
+        self.investigation().is_some_and(|focus| {
+            is_operational_dataset
+                && requested.investigation() == Some(focus)
+                && focus.matches_capture(source, target, partition)
+        }) && covers_request
+    }
+
+    pub fn is_valid_operational_selection(
+        &self,
+        is_operational_dataset: bool,
+        subject: &culprit_protocol::CollectionSubject,
+    ) -> bool {
+        is_operational_dataset
+            && matches!(subject, culprit_protocol::CollectionSubject::Database)
+            && self.investigation().is_some_and(ClickHouseInvestigation::is_valid)
+    }
+
+    pub fn matches_operational_target(
+        &self,
+        is_operational_dataset: bool,
+        target: &culprit_protocol::CollectionTarget,
+    ) -> bool {
+        is_operational_dataset && self.investigation().is_some_and(|focus| focus.matches_target(target))
+    }
 }
 
 impl culprit_protocol::SamplePayload for ClickhouseFact {

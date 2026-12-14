@@ -43,6 +43,14 @@ pub(super) fn local_resource_read(snapshot: &StateSnapshotDescription) -> Option
     LocalResourceRead::for_dataset(snapshot.dataset.try_map_native(NativeDataset::mssql)?)
 }
 
+pub(crate) fn mssql_local_resource_accepts_partition(
+    snapshot: &StateSnapshotDescription,
+    target: &culprit_protocol::CollectionTarget,
+    partition: &culprit_protocol::SourcePartition,
+) -> bool {
+    local_resource_read(snapshot).is_some_and(|read| read.accepts_partition(target, partition))
+}
+
 impl From<MysqlDataset> for NativeDataset {
     fn from(dataset: MysqlDataset) -> Self {
         Self::Mysql(dataset)

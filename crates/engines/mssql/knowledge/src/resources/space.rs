@@ -15,7 +15,7 @@ pub mod report;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum StoragePopulation {
     DatabaseTransactionLog,
     WritableOnlineDataFilegroups,
@@ -40,20 +40,20 @@ impl StoragePopulation {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub enum SpaceAllocationKind {
     UserObjects,
     InternalObjects,
     VersionStore,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct SpaceAllocation {
     pub kind: SpaceAllocationKind,
     pub bytes: Option<String>,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct OperationalSpace {
     pub kind: FileKind,
     pub population: StoragePopulation,

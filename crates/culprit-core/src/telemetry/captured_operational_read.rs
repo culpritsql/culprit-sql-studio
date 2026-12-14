@@ -41,7 +41,7 @@ impl CapturedPopulation<crate::Observation> for CollectionDescription {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let rows = observations.into_iter().map(|row| {
-            if !row.is_valid() {
+            if !row.is_valid_sample_for(&self.target.engine()) {
                 return Err(culprit_model::locate_error!(invalid()));
             }
             if matches!(row.body, crate::ObservationBody::DeclaredSample(_)) {

@@ -24,3 +24,34 @@ pub(crate) fn original_rows<'a, Row: SnapshotSample + 'a>(
             sample.source.as_str() == source && row.is_valid() && keys.insert(sample.key) && accepts(row)
         })
 }
+
+/// Refuse appending a second memory-clerk population when either a captured singleton or inline clerk samples exist.
+pub fn require_unpopulated_memory_clerks(
+    has_singleton: bool,
+    resource_counters: Option<&[culprit_model::native_counters::NativeCounterSet]>,
+) -> culprit_model::Result<()> {
+    let has_inline_clerks =
+        resource_counters.unwrap_or_default().iter().any(crate::resources::memory_clerks::memory_clerk_candidate);
+    if has_singleton || has_inline_clerks {
+        return Err(culprit_model::error_detail::DeliveryProblem::Conflict.error());
+    }
+    Ok(())
+}
+
+/// Whether a snapshot carries any original inputs or coverage outcomes for the instance-resources section.
+pub fn has_instance_resource_sources(
+    has_cpu_originals: bool,
+    has_instance_resources: bool,
+    sources: &[culprit_model::SourceOutcome],
+) -> bool {
+    has_cpu_originals
+        || has_instance_resources
+        || sources.iter().any(|source| {
+            source.source == crate::resources::instance::INSTANCE_RESOURCES_SOURCE
+                || source.source == crate::read_sources::resources::SCHEDULERS.id
+        })
+}
+
+pub fn change_capture_has_originals(cdc_count: usize, change_feed_count: usize) -> bool {
+    cdc_count > 0 || change_feed_count > 0
+}

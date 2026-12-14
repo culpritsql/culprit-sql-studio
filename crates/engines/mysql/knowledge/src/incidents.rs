@@ -217,6 +217,27 @@ impl<'a> MysqlPurgedGtids<'a> {
     pub fn investigation(&self) -> Message {
         message!("incident.mysql.purged_gtids.investigate")
     }
+
+    pub fn from_replication_sample(
+        source: &str,
+        point: &'a culprit_model::replication::NativeReplicationSample,
+    ) -> Option<Self> {
+        if source != crate::replication_trends::CHANNEL_SOURCE || !point.is_valid() {
+            return None;
+        }
+        Self::from_channel(&point.measurements)
+    }
+}
+
+pub fn channel_failure_from_sample(
+    source: &str,
+    point: &culprit_model::replication::NativeReplicationSample,
+) -> Option<MysqlChannelFailure> {
+    (source == crate::replication_trends::CHANNEL_SOURCE).then(|| channel_failure(&point.measurements)).flatten()
+}
+
+pub fn channel_running_from_sample(source: &str, point: &culprit_model::replication::NativeReplicationSample) -> bool {
+    source == crate::replication_trends::CHANNEL_SOURCE && channel_is_running(&point.measurements)
 }
 
 #[derive(Clone, Copy)]

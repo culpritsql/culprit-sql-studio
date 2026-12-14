@@ -4,6 +4,12 @@ use crate::operations::{self, INNODB_HISTORY_LENGTH, INNODB_PURGE_LIMIT, PURGE_L
 use culprit_model::native_counters::{NativeCounterSample, NativeCounterSet};
 use culprit_protocol::{CollectionTarget, DatasetFields, TelemetryCollection};
 
+pub fn claims_mysql_counter_set(set: &NativeCounterSet, source: &str) -> bool {
+    Kind::from_source(source).is_some()
+        || source == crate::thread_pool::MARIADB_THREAD_POOL_GROUPS
+        || set.counters.iter().any(|counter| Kind::from_source(&counter.native_object).is_some())
+}
+
 /// Preserve independent provider sources, but reject native readings relabeled as another source.
 pub fn counter_set_fits<D>(
     target: &CollectionTarget,

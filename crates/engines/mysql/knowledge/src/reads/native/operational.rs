@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 pub mod connections;
 mod innodb;
 mod ownership;
-pub use ownership::counter_set_fits;
+pub use ownership::{claims_mysql_counter_set, counter_set_fits};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

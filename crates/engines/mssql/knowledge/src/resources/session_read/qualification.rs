@@ -361,6 +361,36 @@ pub fn qualification_gaps(
     gaps
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn assess_captured_qualification<Session>(
+    dataset: Option<crate::dataset::MssqlDataset>,
+    description_matches: bool,
+    has_unconfirmed_work: bool,
+    work: Option<&super::MssqlSessionReadWork<accounting::MssqlQualificationReadWork<Session>>>,
+    summary_work: Option<super::NativeSessionReadSummary>,
+    source_database: Option<&culprit_model::DatabaseIdentity>,
+    snapshot_bounds: Option<(&str, &str)>,
+    request_budget: &CollectionBudget,
+    source_queries: u32,
+    covers_source: impl FnOnce(&accounting::MssqlQualificationReadWork<Session>) -> bool,
+) -> Vec<culprit_protocol::RecipeQualificationGap> {
+    let measured = if description_matches && !has_unconfirmed_work {
+        work.and_then(|w| w.interval.as_ref()?.context.target.database())
+            .zip(summary_work)
+            .zip(source_database)
+            .zip(snapshot_bounds)
+            .and_then(|(((measured_db, summary), target_db), (from, until))| {
+                measurement_interval(summary, measured_db, target_db, from, until)
+            })
+    } else {
+        None
+    };
+    let paid_window = work
+        .and_then(|w| w.qualification_work.as_ref())
+        .is_some_and(|paid| &paid.aggregate_budget == request_budget && covers_source(paid));
+    qualification_gaps(dataset, measured.as_deref(), paid_window, source_queries)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

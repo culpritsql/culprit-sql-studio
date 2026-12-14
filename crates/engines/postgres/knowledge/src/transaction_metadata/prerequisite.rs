@@ -5,7 +5,8 @@ use crate::{diagnostic_signal::PostgresDiagnosticSignal, source_question::Postgr
 use culprit_model::{ActivityKey, NativeIdentity, i18n::Message};
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream,
-    activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
+    activity::{ActivityFocusSource, ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    source_read::ObservationOrdinal,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -47,6 +48,37 @@ impl<N: RequestSession, L: ActivityLock> PostgresPrerequisite<RequestPoint<N, L>
 
     pub fn matches_signal(&self, signal: &PostgresDiagnosticSignal) -> bool {
         signal.metadata_participant() == Some(self.participant())
+    }
+
+    pub fn observation_ordinal(&self) -> ObservationOrdinal {
+        if self.continuation().is_some() { ObservationOrdinal::Continuation } else { ObservationOrdinal::Initial }
+    }
+
+    pub fn follows_initial(&self, initial: Option<(&Self, &super::TransactionMetadataAnswer)>) -> bool {
+        self.continuation()
+            .is_none_or(|continuation| initial.is_some_and(|(original, answer)| continuation.follows(original, answer)))
+    }
+
+    pub fn due_after(
+        &self,
+        initial: Option<(&Self, &super::TransactionMetadataAnswer)>,
+        cooldown_seconds: u32,
+    ) -> bool {
+        self.continuation().is_none_or(|continuation| {
+            initial.is_some_and(|(original, answer)| continuation.due(original, answer, cooldown_seconds))
+        })
+    }
+
+    pub fn matches_episode_basis(
+        &self,
+        basis: &DiagnosticEvidenceRef,
+        episode_first: &DiagnosticEvidenceRef,
+        matches_origin: impl FnOnce(&ActivityRequestFocus<RequestPoint<N, L>>) -> bool,
+    ) -> bool {
+        self.continuation().map_or_else(
+            || basis == episode_first,
+            |continuation| basis == &continuation.request.parent && matches_origin(&continuation.request),
+        )
     }
 
     pub fn question(&self) -> PostgresQuestion {

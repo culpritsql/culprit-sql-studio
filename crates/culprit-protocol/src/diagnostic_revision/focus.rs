@@ -26,6 +26,7 @@ impl<Focus> FocusPlan<Focus> {
 pub trait FocusIntent: serde::Serialize + super::DiagnosticReferences {
     type Episode;
     fn is_valid(&self) -> bool;
+    fn target(&self) -> &CollectionTarget;
     fn accepts_episode(&self, episode: &Self::Episode) -> bool;
     fn accepts_outcome(&self, episode: &Self::Episode, outcome: &super::DiagnosticInvestigationOutcome) -> bool;
     fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef>;
@@ -50,6 +51,29 @@ impl<'a, Episode: RevisionEpisode + Clone> FocusedCheckpoint<'a, Episode> {
     ) -> Result<Self> {
         DiagnosticCheckpoint::check_observation(Some(previous), logical_owner, input, analyzed_at)?;
         Ok(Self { previous, input, analyzed_at, intent })
+    }
+
+    pub fn admit_source(
+        previous: &'a DiagnosticCheckpoint<Episode>,
+        input: &'a DiagnosticCaptureRef,
+        source_target: &CollectionTarget,
+        source_scope_id: &str,
+        analyzed_at: &'a str,
+        intent: Option<&'a Episode::Intent>,
+        matches_result_source: impl FnOnce(&Episode::Intent) -> bool,
+    ) -> Result<Self> {
+        if input.source_scope_id != source_scope_id || intent.is_some_and(|intent| !matches_result_source(intent)) {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        let logical_owner = match (source_target, intent) {
+            (CollectionTarget::Database(_), None) => source_target,
+            (CollectionTarget::Database(_), Some(intent)) if intent.target().same_resource(source_target) => {
+                intent.target()
+            }
+            (CollectionTarget::Shared(_), Some(intent)) if intent.shared_owner().is_some() => intent.target(),
+            _ => return Err(culprit_model::locate_error!(invalid_page())),
+        };
+        Self::admit(previous, input, logical_owner, analyzed_at, intent)
     }
 
     pub fn apply<'r, Report>(

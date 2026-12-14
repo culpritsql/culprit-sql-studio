@@ -709,6 +709,8 @@ fn export_protocol_declarations() {
     reports::blocking::MetadataQueueReport::<(), ()>::export(&config).unwrap();
     reports::blocking::BlockingReport::<(), (), (), ()>::export(&config).unwrap();
     reports::blocking::MaintenanceBlockingReport::<(), (), (), (), ()>::export(&config).unwrap();
+    secondary_recovery::ReadableSecondaryRecoveryAnswer::export(&config).unwrap();
+    read_metrics::NativeReadSettlement::export(&config).unwrap();
 }
 
 #[test]

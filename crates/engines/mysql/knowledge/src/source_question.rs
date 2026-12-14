@@ -3,10 +3,10 @@ use crate::metadata_locks::queue::{MetadataQueueCandidate, valid_projection};
 use culprit_model::{ActivityKey, NativeIdentity, SourceState, i18n::Message};
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use culprit_protocol::blocking::queue::MetadataQueueEvidence;
-use culprit_protocol::source_read::{ReadAuthority, ReadPolicy, ReadSource};
+use culprit_protocol::source_read::{ReadAuthority, ReadPolicy, ReadSource, SnapshotReceipts};
 use culprit_protocol::{
-    DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext, NativeRecordIdentity,
-    TelemetryStream,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_BLOCKING_PARTICIPANTS, NativeReadContext,
+    NativeRecordIdentity, TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -85,11 +85,39 @@ impl<Resource> MetadataLockContextAnswer<MetadataQueueEvidence<Resource, Metadat
             })
             && valid_projection(&self.evidence, &self.result.source_scope_id, subject, &cohort)
     }
+
+    pub fn from_receipts(
+        read: SnapshotReceipts,
+        declared_rows: u32,
+        observations: Vec<DiagnosticEvidenceRef>,
+        evidence: MetadataQueueEvidence<Resource, MetadataQueueCandidate>,
+    ) -> culprit_model::Result<Self> {
+        if declared_rows > MAX_BLOCKING_PARTICIPANTS {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let answer = Self {
+            basis: read.basis,
+            basis_context: read.basis_context,
+            result: read.result,
+            result_context: read.result_context,
+            source_state: read.source_state,
+            observations,
+            evidence,
+        };
+        if !answer.is_valid() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        Ok(answer)
+    }
 }
 
 impl<Evidence> MetadataLockContextAnswer<Evidence> {
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(&self.basis).chain(&self.observations)
+    }
+
+    pub fn matches_sparse_ordinal(&self, reference: &DiagnosticEvidenceRef) -> bool {
+        self.observations.get(reference.row_ordinal as usize) == Some(reference)
     }
 }
 

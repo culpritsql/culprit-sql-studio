@@ -5,8 +5,10 @@ use culprit_model::{Counter, NativeIdentity};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod frame;
 mod history;
 mod readings;
+pub use frame::{ReplicationHistoryFrame, ReplicationMemberSource};
 pub use history::{REPLICATION_PRESSURE_CAPTURE_COUNT, replication_history};
 pub use readings::{
     ReplicationGaugeKey, ReplicationGaugeReading, ReplicationGaugeSample, ReplicationPressureConfirmation,

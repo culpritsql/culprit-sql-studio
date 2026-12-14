@@ -6,27 +6,7 @@ use culprit_yugabyte_portable as portable;
 
 pub(super) struct Yugabyte;
 
-pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
-    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
-        id: &portable::ID,
-        statements: culprit_check_kit::query_health::StatementPolicy {
-            family: culprit_yugabyte_knowledge::family::statement_family::POLICY,
-            ..culprit_check_kit::query_health::StatementPolicy::EMPTY
-        },
-        large_value_advice: None,
-        assess_statistics: |_| Default::default(),
-        foreign_key_words: culprit_check_kit::engine_policy::ForeignKeyWords::NONE,
-        new_index_cost: Some(culprit_yugabyte_knowledge::index_advice::NEW_INDEX_COST),
-        modify_existing_index: culprit_yugabyte_knowledge::index_advice::modify_existing_index,
-        plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
-        brief_rules: &portable::BRIEF_RULES,
-        non_config_settings: &[],
-        short_plan_rule_labels: culprit_yugabyte_knowledge::family::plan_labels::SHORT_PLAN_RULE_LABELS,
-        connection_detail_signals: &[
-            culprit_model::resources::signal_id::SESSION_LENGTH,
-            culprit_model::resources::signal_id::SESSIONS_ABANDONED,
-        ],
-    };
+pub(crate) use culprit_yugabyte_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Yugabyte {
     fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
@@ -40,7 +20,7 @@ impl NativeEngineSpec for Yugabyte {
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_yugabyte_knowledge::evidence_rules::POLICY
+        culprit_yugabyte_knowledge::analysis_policy::EVIDENCE_POLICY
     }
 
     fn verifies_index_catalog_sharding(&self) -> bool {

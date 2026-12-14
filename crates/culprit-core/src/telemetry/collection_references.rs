@@ -78,11 +78,18 @@ impl ObservationReferences {
         }
     }
 
-    fn grants_complete(&self, source: Option<&CollectionDescription>) -> bool {
-        let Some((snapshot, result)) = source.and_then(|source| source.focused_request_memory_result()) else {
+    fn grants_complete(&self, source: &CollectionDescription) -> bool {
+        let Some((snapshot, result)) = source.focused_request_memory_result() else {
             return true;
         };
         result.point().is_some_and(|point| self.memory.complete(&point, snapshot.records))
+    }
+
+    pub(crate) fn mssql_focused_complete(&self, source: &CollectionDescription) -> bool {
+        self.grants_complete(source)
+            && source
+                .focused_compilation_admission()
+                .is_none_or(|result| result.matches_participants(&self.compiler_admission))
     }
     fn diagnostics_complete(&self, source: Option<&CollectionDescription>) -> bool {
         let Some(source) = source else {
@@ -117,10 +124,11 @@ impl ObservationReferences {
     pub fn coverage(&self, source_rechecked: bool, source: Option<&CollectionDescription>) -> ReferenceCoverage {
         let verified = source_rechecked
             && self.diagnostics_complete(source)
-            && self.grants_complete(source)
-            && source
-                .and_then(|source| source.focused_compilation_admission())
-                .is_none_or(|result| result.matches_participants(&self.compiler_admission));
+            && source.is_none_or(|source| {
+                <dyn crate::NativeEngineSpec>::with_engine(&source.target.engine(), |spec| {
+                    spec.focused_references_complete(source, self)
+                })
+            });
         let observation = source.map(|source| &source.observation);
         let sources =
             observation.and_then(|observation| observation.snapshot()).map(|snapshot| snapshot.sources.as_slice());

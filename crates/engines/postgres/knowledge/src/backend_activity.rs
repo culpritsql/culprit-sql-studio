@@ -249,6 +249,19 @@ impl LiveSessions {
     pub fn active_waits(&self) -> Vec<ActiveWait> {
         active_waits(&self.sessions)
     }
+
+    pub fn wait_stats(&self) -> Vec<culprit_model::waits::NamedWait> {
+        self.active_waits()
+            .into_iter()
+            .map(|wait| culprit_model::waits::NamedWait {
+                mechanism: None,
+                category: wait.category,
+                wait_type: wait.wait_type,
+                wait_ms: None,
+                tasks: Some(wait.tasks),
+            })
+            .collect()
+    }
 }
 
 pub const BLOCKING_SOURCE: &str = "postgres-blocking";

@@ -18,7 +18,7 @@ use crate::facts::{
     recorded::{RecordedReads, recorded_reads},
 };
 use crate::telemetry::*;
-use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot, source_id};
+use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
 use culprit_model::error::Result;
 use culprit_mssql::memory_failures::MemoryFailureSnapshot;
 
@@ -74,9 +74,10 @@ pub(crate) fn memory_clerk_samples(
 /// A shared historical read cannot supplement a second memory-clerk population or
 /// turn a current database scan into evidence for that historical member.
 pub fn append_memory_clerks(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>) -> Result<()> {
-    if snapshot.singleton(memory_clerks::SELECT)?.is_some() || memory_clerk_samples(snapshot).next().is_some() {
-        return Err(culprit_model::error_detail::DeliveryProblem::Conflict.error());
-    }
+    culprit_mssql::facts::snapshot::require_unpopulated_memory_clerks(
+        snapshot.singleton(memory_clerks::SELECT)?.is_some(),
+        snapshot.pressure.as_ref().and_then(|pressure| pressure.native.resource_counters.as_deref()),
+    )?;
     set_memory_clerks(snapshot, Some(read))
 }
 
@@ -99,8 +100,10 @@ pub fn change_capture_originals(snapshot: &Snapshot, family: MssqlChangeCaptureF
 }
 
 pub fn set_change_capture(snapshot: &mut Snapshot, value: RecordedChangeCaptureHistories) -> Result<()> {
-    let non_empty = !value.originals(MssqlChangeCaptureFamily::Cdc).is_empty()
-        || !value.originals(MssqlChangeCaptureFamily::ChangeFeed).is_empty();
+    let non_empty = culprit_mssql::facts::snapshot::change_capture_has_originals(
+        value.originals(MssqlChangeCaptureFamily::Cdc).len(),
+        value.originals(MssqlChangeCaptureFamily::ChangeFeed).len(),
+    );
     snapshot.replace_singleton(change_capture::SELECT, non_empty.then(|| MssqlFact::ChangeCapture(Box::new(value))))
 }
 
@@ -123,12 +126,11 @@ pub const NUMA_NODES: RecordedReads = recorded_reads!(Mssql, MssqlFact::NumaNode
 
 /// Does a missing instance section leave any original inputs or coverage unexplained?
 pub fn has_instance_resource_inputs(snapshot: &Snapshot) -> bool {
-    mssql_facts(snapshot).any(|fact| matches!(fact, MssqlFact::ProcessCpuOriginal(_)))
-        || snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.instance_resources.is_some())
-        || snapshot
-            .sources
-            .iter()
-            .any(|source| matches!(source.source.as_str(), INSTANCE_RESOURCES_SOURCE | source_id::SCHEDULERS))
+    culprit_mssql::facts::snapshot::has_instance_resource_sources(
+        mssql_facts(snapshot).any(|fact| matches!(fact, MssqlFact::ProcessCpuOriginal(_))),
+        snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.instance_resources.is_some()),
+        &snapshot.sources,
+    )
 }
 
 pub const PROCESS_CPU_ORIGINALS: RecordedReads =

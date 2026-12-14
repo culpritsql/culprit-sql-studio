@@ -182,6 +182,37 @@ impl<Request: RequestObservation> TaskSpaceObservation<Request> {
         TaskRequestContext::from_checks(self.request.is_some(), &self.before_check, &self.after_check)
     }
 
+    /// Attribute positive retained pages only to an independently checked request with generation authority.
+    pub fn retaining_task_request<'a, Session, Lock>(
+        &'a self,
+        owner: &culprit_model::EngineId,
+    ) -> Option<(&'a culprit_model::ActivityKey, &'a NativeIdentity)>
+    where
+        Session: culprit_protocol::activity::NativeSessionDetails,
+        Request: std::borrow::Borrow<culprit_protocol::activity::RequestPoint<Session, Lock>>,
+        culprit_protocol::activity::RequestPoint<Session, Lock>: 'a,
+    {
+        use crate::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
+        let request = self.request.as_ref()?.borrow();
+        RetainedTaskAllocation {
+            user_allocated: self.user_allocated_pages.as_deref(),
+            user_released: self.user_deallocated_pages.as_deref(),
+            internal_allocated: self.internal_allocated_pages.as_deref(),
+            internal_released: self.internal_deallocated_pages.as_deref(),
+            checked_at_both_bounds: self.request_context() == TaskRequestContext::CheckedAtBounds,
+            statement: self.statement_identity.as_ref(),
+        }
+        .retaining_request(
+            owner,
+            TaskRequest {
+                key: &request.key,
+                statement: request.statement_identity.as_ref(),
+                session_generation_known: request
+                    .has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE),
+            },
+        )
+    }
+
     /// The counter and its optional request checks share the same acquisition interval.
     pub fn fits_context(&self, context: &culprit_protocol::NativeReadContext) -> bool {
         RequestCapture::new(context).is_some_and(|capture| self.matches_capture(&capture))

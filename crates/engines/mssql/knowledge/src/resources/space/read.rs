@@ -35,7 +35,7 @@ pub trait StorageSource {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
-#[engine_owners(api=culprit_model)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct StorageRead<Row> {
     pub target: CollectionTarget,
     pub context: ObservationReadContext,
@@ -177,7 +177,11 @@ impl<'a> StorageRow<'a> {
         match self {
             Self::DatabaseFile(file) => file.fits_target(target),
             Self::OperationalSpace(space) => {
-                space.database.as_deref().is_none_or(|name| target.database().is_some_and(|db| db.database == name))
+                target.engine() == crate::ID
+                    && space
+                        .database
+                        .as_deref()
+                        .is_none_or(|name| target.database().is_some_and(|db| db.database == name))
                     && (space.population != StoragePopulation::SharedTempdbTransactionLog
                         || space.has_shared_tempdb_log_owner(native))
             }

@@ -10,9 +10,9 @@ use crate::telemetry::{
     ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus,
     MetadataLockContextDescription, SourceObservation, SourceReadPrerequisite, SourceReadQuestion, TelemetryRecord,
 };
+use culprit_mysql_knowledge::source_question::MetadataLockSelection;
 use culprit_mysql_knowledge::source_question::MysqlMetadataLockFocus;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
-use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 use culprit_protocol::{ActivitySnapshotDescription, SourceReadHeader};
 
 impl CollectionDescription {
@@ -46,6 +46,13 @@ impl culprit_mysql_knowledge::source_question::MetadataLockSelection<crate::tele
 }
 
 impl SourceReadFocus {
+    pub(in crate::telemetry::source_read) fn matches_mysql_activity_scope(
+        &self,
+        scope: &crate::facts::EngineFact,
+    ) -> bool {
+        scope.metadata_lock_context().is_some_and(|result| self.metadata_lock_request() == Some(&result.request.focus))
+    }
+
     pub fn for_metadata_lock_request(request: ActivityRequestFocus) -> Result<Self> {
         let focus = Self {
             basis: Box::new(request.parent.clone()),
@@ -93,9 +100,7 @@ impl SourceReadResponse<'_> {
         // A sparse read still proves the header count and its visible ordinals.
         for row in self.rows.verified() {
             let row = row?;
-            if !matches!(row.record, TelemetryRecord::Activity(_))
-                || answer.observations.get(row.reference.row_ordinal as usize) != Some(row.reference)
-            {
+            if !matches!(row.record, TelemetryRecord::Activity(_)) || !answer.matches_sparse_ordinal(row.reference) {
                 return Ok(false);
             }
         }
@@ -103,10 +108,7 @@ impl SourceReadResponse<'_> {
     }
 
     pub(super) fn metadata_lock_answer(self) -> Result<MetadataLockContextAnswer> {
-        // The native cohort caps the population even when only some rows were retained.
-        if self.rows.declared() > MAX_BLOCKING_PARTICIPANTS {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
+        let declared = self.rows.declared();
         let source = self.rows.source();
         let Some((_, _, result)) = source.metadata_lock_context() else {
             return Err(culprit_model::locate_error!(invalid()));
@@ -125,19 +127,11 @@ impl SourceReadResponse<'_> {
         if !result.accepts_frame(&frame) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let read = self.receipts;
-        let answer = MetadataLockContextAnswer {
-            basis: read.basis,
-            basis_context: read.basis_context,
-            result: read.result,
-            result_context: read.result_context,
-            source_state: read.source_state,
+        MetadataLockContextAnswer::from_receipts(
+            self.receipts,
+            declared,
             observations,
-            evidence: crate::blocking::metadata_queue(&frame)?,
-        };
-        if !answer.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(answer)
+            crate::blocking::metadata_queue(&frame)?,
+        )
     }
 }

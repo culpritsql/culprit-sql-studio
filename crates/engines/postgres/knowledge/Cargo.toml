@@ -19,7 +19,7 @@ culprit-check-kit.workspace = true
 culprit-plans.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-protocol = { path = "../../../culprit-protocol" }
-culprit-postgres-portable = { path = "../portable", default-features = false, features = ["plan-codecs"] }
+culprit-postgres-portable = { path = "../portable", default-features = false, features = ["plan-codecs", "native-profile"] }
 serde.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true

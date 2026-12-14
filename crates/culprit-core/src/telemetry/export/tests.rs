@@ -220,3 +220,234 @@ fn reopened_mysql_operational_counters_must_still_belong_to_their_original_nativ
     assert!(export(FILES, SnapshotDataset::Operational).is_err());
     assert!(export(WAITS, SnapshotDataset::Cleanup).is_err());
 }
+
+#[test]
+fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_reads_and_pool_settings() {
+    use crate::telemetry::{CollectionRequest, CollectionSelection, RuntimeMeasurement, StateSnapshotDescription};
+    use culprit_model::{
+        FileKind, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
+        native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
+        resources::FileScope,
+        runtime_measurement::{MeasurementValue, NativeMeasurementKey, StatementReferences},
+    };
+    use culprit_mssql::{
+        resources::pool::settings::{MSSQL_POOL_SETTINGS_NAMESPACE, MSSQL_POOL_SETTINGS_SOURCE},
+        resources::space::{OperationalSpace, StoragePopulation},
+    };
+    use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
+    use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES};
+    use culprit_protocol::{
+        CollectionBudget, CollectionSubject, QueryHistoryDescription,
+        settings::{SettingDefaultSource, SettingNature, SettingObservation},
+    };
+
+    let mut bad_perf = NativeCounterSet {
+        identity: NativeIdentity::new("sys.dm_os_performance_counters")
+            .qualified("native_object", "sys.dm_os_performance_counters"),
+        scope: MeasurementScope::Server,
+        counters: vec![NativeCounterSample {
+            key: "unlisted".into(),
+            value: MeasurementValue::count(1),
+            unit: CounterUnit::Count,
+            nature: CounterNature::Gauge,
+            scope: MeasurementScope::Server,
+            reset: culprit_model::ResetMarker::Unknown,
+            native_object: "SQLServer:Memory Manager".into(),
+            native_name: "Unlisted Counter Not In Profile".into(),
+            native_instance: None,
+            native_type: Some("65792".into()),
+        }],
+        ratios: vec![],
+        ratio_gaps: vec![],
+        properties: Default::default(),
+    };
+    assert!(
+        crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, bad_perf.clone()).is_err(),
+        "instance sys.dm_os_performance_counters sample must not fall through as Portable"
+    );
+    bad_perf.counters[0].key = "Memory Grants Pending".into();
+    bad_perf.counters[0].native_name = "Memory Grants Pending".into();
+    let valid_perf = crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, bad_perf).unwrap();
+
+    let clerks_set = NativeCounterSet {
+        identity: NativeIdentity::new("MEMORYCLERK_SQLBUFFERPOOL")
+            .qualified("native_object", "sys.dm_os_memory_clerks"),
+        scope: MeasurementScope::Server,
+        counters: vec![NativeCounterSample::gauge(
+            "pages_kb",
+            1024,
+            CounterUnit::Kibibytes,
+            MeasurementScope::Server,
+            "sys.dm_os_memory_clerks",
+            "pages_kb",
+        )],
+        ratios: vec![],
+        ratio_gaps: vec![],
+        properties: Default::default(),
+    };
+    let valid_clerks = crate::Observation::from_counters(crate::source_id::MEMORY_CLERKS, clerks_set).unwrap();
+
+    let space_obs = crate::Observation::sample(
+        crate::source_id::LOG_CAPACITY,
+        "database",
+        crate::ObservationBody::OperationalSpace(OperationalSpace {
+            kind: FileKind::Log,
+            population: StoragePopulation::DatabaseTransactionLog,
+            observed_at: "2026-01-02T03:04:05Z".into(),
+            database: Some("shop".into()),
+            scope: FileScope::Database,
+            native_name: None,
+            total_bytes: Some("2048".into()),
+            used_bytes: Some("1024".into()),
+            limit_bytes: Some("4096".into()),
+            growth_enabled: Some(true),
+            reuse_wait: Some("NOTHING".into()),
+            parts: vec![],
+        }),
+    );
+    assert!(space_obs.is_valid_sample());
+    assert!(space_obs.is_valid_sample_for(&MSSQL));
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let pg_fixture: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
+    let mysql_fixture: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/mysql-demo.json")).unwrap();
+    for (engine, port, base_fixture) in [(POSTGRES, 5432, pg_fixture), (MYSQL, 3306, mysql_fixture)] {
+        let profile = crate::test_support::engine(&roster, &engine);
+        let spec = profile.spec();
+        let target: culprit_protocol::CollectionTarget =
+            DatabaseIdentity::server(engine.clone(), "shop", "fixture.invalid", port, None).into();
+
+        assert!(!valid_perf.is_valid_sample_for(&engine));
+        assert!(!valid_clerks.is_valid_sample_for(&engine));
+        assert!(!space_obs.is_valid_sample_for(&engine));
+
+        for row in [&valid_perf, &valid_clerks, &space_obs] {
+            let mut draft = base_fixture.clone();
+            draft.push_observation(row.clone());
+            assert!(roster.admit_value(&draft).is_err());
+
+            let op_source = CollectionDescription {
+                target: target.clone(),
+                partition: SourcePartition::Target,
+                source: "operational".into(),
+                continuity: SourceContinuity::Unverified,
+                observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                    dataset: SnapshotDataset::Operational,
+                    observed_from: "2026-01-02T03:04:00Z".into(),
+                    observed_until: "2026-01-02T03:04:10Z".into(),
+                    records: 1,
+                    sources: vec![StateSourceCoverage::collected(row.source.as_str().into(), 1)],
+                }),
+            };
+            assert!(TelemetryRecord::Operational(row.clone()).into_export(&op_source, spec).is_err());
+            assert!(TelemetryRecord::Operational(row.clone()).validate_retained_native_row(&op_source).is_err());
+        }
+
+        // Page-server reads must be rejected on non-MSSQL query history.
+        let mut history: QueryHistoryDescription = serde_json::from_value(serde_json::json!({
+            "interval": { "native_id": "period-1", "from": "2026-01-02T03:00:00Z", "until": "2026-01-02T04:00:00Z" },
+            "population_binding": { "kind": "unknown" },
+            "waits": null,
+            "dimensions": {},
+            "native_properties": {}
+        }))
+        .unwrap();
+        history.native_properties.insert("page_server_reads".into(), "native_hyperscale_statistics".into());
+        let history_source = CollectionDescription {
+            target: target.clone(),
+            partition: SourcePartition::Target,
+            source: "query-history".into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::QueryHistory(history),
+        };
+        let history_request = CollectionRequest {
+            subject: CollectionSubject::Database,
+            selection: CollectionSelection::QueryHistory {
+                from: "2026-01-02T03:00:00Z".into(),
+                until: "2026-01-02T04:00:00Z".into(),
+            },
+            budget: CollectionBudget::default(),
+        };
+        assert!(history_source.matches_request(&history_request).is_err());
+
+        let runtime = RuntimeMeasurement {
+            key: NativeMeasurementKey {
+                cohort: None,
+                native: NativeIdentity::new("q1"),
+                references: StatementReferences { query: None, plan: None },
+            },
+            executions: "1".into(),
+            metrics: vec![],
+            first_execution_at: None,
+            last_execution_at: None,
+            page_server_reads: Some(Box::new(PageServerReadStatistics {
+                availability: PageServerReadAvailability::Available,
+                average_pages: Some(10.0),
+                last_pages: Some("10".into()),
+                minimum_pages: Some("10".into()),
+                maximum_pages: Some("10".into()),
+                standard_deviation_pages: Some(0.0),
+            })),
+        };
+        assert!(TelemetryRecord::QueryRuntime(runtime.clone()).into_export(&history_source, spec).is_err());
+        assert!(TelemetryRecord::QueryRuntime(runtime).validate_retained_native_row(&history_source).is_err());
+
+        // MSSQL pool settings must be rejected on non-MSSQL targets and shared subjects.
+        let shared_pool_request = CollectionRequest {
+            subject: CollectionSubject::Shared {
+                resource: SharedResourceIdentity {
+                    engine: engine.clone(),
+                    kind: SharedResourceKind::Pool,
+                    namespace: NativeIdentity::new("ns"),
+                    native: NativeIdentity::new("pool"),
+                },
+            },
+            selection: CollectionSelection::source_snapshot(SnapshotDataset::Settings, MSSQL_POOL_SETTINGS_SOURCE),
+            budget: CollectionBudget::default(),
+        };
+        assert!(shared_pool_request.validate().is_err());
+
+        let db_pool_request = CollectionRequest {
+            subject: CollectionSubject::Database,
+            selection: CollectionSelection::source_snapshot(SnapshotDataset::Settings, MSSQL_POOL_SETTINGS_SOURCE),
+            budget: CollectionBudget::default(),
+        };
+        let settings_source = CollectionDescription {
+            target: target.clone(),
+            partition: SourcePartition::Target,
+            source: "settings".into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                dataset: SnapshotDataset::Settings,
+                observed_from: "2026-01-02T03:04:00Z".into(),
+                observed_until: "2026-01-02T03:04:10Z".into(),
+                records: 1,
+                sources: vec![StateSourceCoverage::collected(MSSQL_POOL_SETTINGS_SOURCE.into(), 1)],
+            }),
+        };
+        assert!(settings_source.matches_request(&db_pool_request).is_err());
+
+        let pool_setting = SettingObservation {
+            source: MSSQL_POOL_SETTINGS_SOURCE.into(),
+            namespace: MSSQL_POOL_SETTINGS_NAMESPACE.into(),
+            name: "max_cpu".into(),
+            scope: MeasurementScope::Pool,
+            nature: SettingNature::Configuration,
+            value: Some("100".into()),
+            value_in_use: None,
+            value_for_secondary: None,
+            unit: Some("percent".into()),
+            native_source: Some(MSSQL_POOL_SETTINGS_NAMESPACE.into()),
+            native_context: None,
+            pending_restart: None,
+            native_is_default: None,
+            default_value: None,
+            default_source: SettingDefaultSource::Unknown,
+        };
+        assert!(!settings_source.accepts_setting(&pool_setting));
+        assert!(TelemetryRecord::Setting(pool_setting.clone()).into_export(&settings_source, spec).is_err());
+        assert!(TelemetryRecord::Setting(pool_setting).validate_retained_native_row(&settings_source).is_err());
+    }
+}

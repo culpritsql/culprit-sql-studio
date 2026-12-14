@@ -7,7 +7,9 @@ use crate::telemetry::ProviderIncidentSource;
 pub use culprit_mysql_knowledge::replication_trends::MysqlReplicationGauge;
 use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 pub use culprit_postgres_knowledge::replication::PostgresReplicationGauge;
-use culprit_protocol::replication_pressure::{ReplicationGaugeSample, ReplicationHeader, ReplicationSource};
+use culprit_protocol::replication_pressure::{
+    ReplicationGaugeSample, ReplicationHeader, ReplicationMemberSource, ReplicationSource,
+};
 use culprit_protocol::{
     NativeReadContext, NativeRecordIdentity, TelemetryStream, replication_pressure::ReplicationMeasurement,
 };
@@ -131,6 +133,17 @@ impl ReplicationSource for CollectionDescription {
                 }),
             _ => vec![],
         }
+    }
+}
+
+impl ReplicationMemberSource for CollectionDescription {
+    type LocalCounters = Box<culprit_mysql_knowledge::member_history::ReplicationMemberReading>;
+
+    fn local_member_counters(
+        &self,
+        rows: &[culprit_protocol::DiagnosticOriginalRow<'_, TelemetryRecord>],
+    ) -> Option<Self::LocalCounters> {
+        member_reading_in_capture(self, rows).map(Box::new)
     }
 }
 

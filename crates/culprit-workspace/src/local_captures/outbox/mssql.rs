@@ -117,6 +117,7 @@ fn explain_page_server_reads(capture: CompletedQueryHistory) -> Result<LocalPage
     }
     .explain()?;
     Ok(LocalPageServerReads {
+        engine: source.target.engine(),
         report: Box::new(report),
         history_from,
         history_until,
@@ -148,9 +149,11 @@ fn explain_wait_counters(capture: CompletedSnapshot) -> Result<LocalWaitCounters
         })
         .collect::<Result<Vec<_>>>()?;
     let (rows, references) = rows.into_iter().unzip();
+    let engine = capture.source().target.engine();
     let read = Box::new(capture.source().wait_counter_snapshot(rows, capture.is_read_complete())?);
-    let report = Box::new(culprit_core::analysis::wait_counters::explain(&read, capture.source().target.engine())?);
+    let report = Box::new(culprit_core::analysis::wait_counters::explain(&read, engine.clone())?);
     Ok(LocalWaitCounters {
+        engine,
         read,
         report,
         references,

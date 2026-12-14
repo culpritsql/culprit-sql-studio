@@ -7,12 +7,14 @@ pub fn explain(
     answer: &ReadableSecondaryRecoveryAnswer,
     observation: Option<&crate::Observation>,
 ) -> Result<ReadableSecondaryRecoveryReport> {
-    if !answer.is_valid() {
+    if !crate::telemetry::source_read::recovery_answer_is_valid(answer) {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let mut report = secondary_recovery::baseline(answer.source_state);
     let Some(observation) = observation else { return Ok(report) };
-    if !observation.is_valid() || !answer.matches_observation(observation) {
+    if !observation.is_valid()
+        || !crate::telemetry::source_read::recovery_answer_matches_observation(answer, observation)
+    {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
     let fact = observation.body.engine_fact().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;

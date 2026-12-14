@@ -556,6 +556,10 @@ impl<'a> Sample<'a> {
             false => AvailabilityMovement::Running,
         })
     }
+
+    pub fn is_running_availability_movement(self, source: &str) -> bool {
+        matches!(self.availability_movement(source), Some(AvailabilityMovement::Running))
+    }
 }
 
 pub fn view_owner(source: &str) -> Option<culprit_model::EngineId> {

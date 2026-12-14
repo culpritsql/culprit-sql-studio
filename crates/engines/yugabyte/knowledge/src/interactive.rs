@@ -31,6 +31,35 @@ pub fn append_unplanned_note(existing: Option<&str>) -> String {
     format!("{} {unplanned}", existing.unwrap_or_default())
 }
 
+impl YsqlProgress {
+    pub fn into_query_progress<Plan, Work, Page>(
+        self,
+        bind_plan: impl FnOnce(YugabytePlan) -> culprit_model::Result<Plan>,
+    ) -> culprit_protocol::query_progress::QueryProgress<Plan, Work, Page> {
+        let mut progress = culprit_protocol::query_progress::QueryProgress::unobserved(
+            &self.session,
+            culprit_yugabyte_portable::ID,
+            self.taken_at,
+        );
+        progress.running = self.running;
+        progress.state = self.state;
+        progress.wait = self.wait;
+        progress.elapsed_ms = self.elapsed_ms;
+        progress.statement = self.statement;
+        progress.phase = self.phase;
+        progress.note = self.note;
+        if let Some(plan) = self.plan {
+            match bind_plan(plan) {
+                Ok(plan) => progress.plan = Some(plan),
+                Err(_) => {
+                    progress.note = Some(append_unplanned_note(progress.note.as_deref()));
+                }
+            }
+        }
+        progress
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProgressCommand {
     Index,

@@ -7,6 +7,7 @@ mod bindings;
 use culprit_protocol::CollectionStop;
 pub use culprit_sqlite_portable::ID;
 
+pub mod analysis_policy;
 pub mod catalog;
 pub mod catalog_section;
 pub mod checks;

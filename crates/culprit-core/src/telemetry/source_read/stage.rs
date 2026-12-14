@@ -6,7 +6,6 @@ use super::{
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
-use culprit_mysql_knowledge::source_question::MetadataLockSelection;
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticCaptureRef,
     source_read::{ReadAnswer, ReadFocus, SelectedRead},
@@ -55,7 +54,7 @@ impl SelectedRead for SourceReadFocus {
     }
 
     fn matches_activity_scope(&self, scope: &Self::Scope) -> bool {
-        scope.metadata_lock_context().is_some_and(|result| self.metadata_lock_request() == Some(&result.request.focus))
+        self.matches_mysql_activity_scope(scope)
     }
 }
 
@@ -71,9 +70,7 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
 
     fn observation_ordinal(&self) -> ObservationOrdinal {
         match &self.prerequisite {
-            SourceReadPrerequisite::Postgres(proof) if proof.continuation().is_some() => {
-                ObservationOrdinal::Continuation
-            }
+            SourceReadPrerequisite::Postgres(proof) => proof.observation_ordinal(),
             _ => ObservationOrdinal::Initial,
         }
     }
@@ -122,13 +119,11 @@ impl ReadFocus<SourceReadAnswer> for SourceReadFocus {
 impl SourceReadFocus {
     fn basis_matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
         match &self.prerequisite {
-            SourceReadPrerequisite::Postgres(proof) => proof.continuation().map_or_else(
-                || *self.basis == episode.first,
-                |continuation| {
-                    *self.basis == continuation.request.parent
-                        && episode.matches_recorded_request_origin(&continuation.request)
-                },
-            ),
+            SourceReadPrerequisite::Postgres(proof) => {
+                proof.matches_episode_basis(&self.basis, &episode.first, |request| {
+                    episode.matches_recorded_request_origin(request)
+                })
+            }
             SourceReadPrerequisite::Mssql(proof) => {
                 proof.matches_episode_basis(&self.basis, &episode.first)
                     && proof

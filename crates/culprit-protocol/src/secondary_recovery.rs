@@ -3,7 +3,7 @@
 use crate::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
 use crate::request_work::NativeRequestOrigin;
 use crate::source_read::{QuestionDefinition, ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
-use crate::{DiagnosticEvidenceRef, NativeReadContext};
+use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity, TelemetryStream};
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, NativeIdentity, ObservationBounds, Result,
     i18n::ReportText,
@@ -244,5 +244,60 @@ impl<'a, Focus> RecoveryWindow<'a, Focus> {
             self.request.statement,
             self.observed_at,
         ))
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct ReadableSecondaryRecoveryAnswer {
+    pub basis: DiagnosticEvidenceRef,
+    pub basis_context: NativeReadContext,
+    pub result: DiagnosticCaptureRef,
+    pub result_context: NativeReadContext,
+    pub source_state: culprit_model::coverage::SourceState,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub observation: Option<DiagnosticEvidenceRef>,
+}
+
+impl ReadableSecondaryRecoveryAnswer {
+    pub fn is_valid_for(&self, supports_engine: impl FnOnce(culprit_model::EngineId) -> bool) -> bool {
+        self.result.follows_local_read(
+            self.basis_context.target.engine(),
+            &self.basis,
+            &self.basis_context,
+            &self.result_context,
+        ) && self.basis.stream == TelemetryStream::ActivityObservations
+            && self.basis_context.database_writable == Some(false)
+            && self.result_context.database_writable == Some(false)
+            && supports_engine(self.result_context.target.engine())
+            && self.result.admits_operational_singleton(
+                crate::READABLE_SECONDARY_RECOVERY_SOURCE,
+                self.source_state,
+                self.observation.as_ref(),
+            )
+    }
+
+    pub fn matches_window<Row>(
+        &self,
+        window: &RecoveryWindow<'_, ActivityRequestFocus<Row>>,
+        supports_engine: impl FnOnce(culprit_model::EngineId) -> bool,
+    ) -> bool {
+        self.is_valid_for(supports_engine)
+            && window.context() == &self.result_context
+            && window.focus().parent == self.basis
+            && self.observation.as_ref().is_some_and(|r| {
+                window.key().is_ok_and(|key| {
+                    r.native_key
+                        == NativeRecordIdentity::Operational {
+                            source: crate::READABLE_SECONDARY_RECOVERY_SOURCE.into(),
+                            key,
+                        }
+                })
+            })
+    }
+
+    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
+        std::iter::once(&self.basis).chain(self.observation.iter())
     }
 }

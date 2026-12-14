@@ -49,11 +49,9 @@ impl ProviderIncident {
                     &bounds,
                 )?))
             }
-            (ProviderIncidentSource::Mysql(MysqlIncidentFamily::Channels), ReplicationFact::Native(point))
-                if row.source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE =>
-            {
+            (ProviderIncidentSource::Mysql(MysqlIncidentFamily::Channels), ReplicationFact::Native(point)) => {
                 Self::Mysql(MysqlDiagnosticIncident::ChannelStopped(
-                    culprit_mysql_knowledge::incidents::channel_failure(&point.measurements)?,
+                    culprit_mysql_knowledge::incidents::channel_failure_from_sample(&row.source, point)?,
                 ))
             }
             (ProviderIncidentSource::Mssql(MssqlIncidentFamily::AvailabilityGroups), ReplicationFact::Engine(_)) => {

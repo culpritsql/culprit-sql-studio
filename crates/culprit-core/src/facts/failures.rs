@@ -5,7 +5,7 @@ use crate::{
     telemetry::{CollectionDescription, SourceObservation},
 };
 use culprit_model::Result;
-use culprit_protocol::{CollectionTarget, source_observation::FailureAcquisition};
+use culprit_protocol::source_observation::FailureAcquisition;
 
 /// The same event binding selects an archive decoder and the owners that
 /// can supply a diagnostic history. Empty histories still require this proof.
@@ -37,12 +37,12 @@ pub struct NativeFailureRead<'a> {
 impl<'a> NativeFailureRead<'a> {
     pub fn bind(source: &'a CollectionDescription) -> Option<Self> {
         let acquisition = SourceObservation::failure_acquisition(source)?;
-        let family = FailureHistory::for_engine(acquisition.engine())?;
-        if let CollectionTarget::Database(database) = &source.target
-            && !culprit_mssql::native_failures::extended_events::owns_database_events(database, &source.source)
+        if !crate::engines::native_spec_for_id(acquisition.engine())
+            .permits_failure_history_target(&source.target, &source.source)
         {
             return None;
         }
+        let family = FailureHistory::for_engine(acquisition.engine())?;
         Some(Self { family, acquisition })
     }
 

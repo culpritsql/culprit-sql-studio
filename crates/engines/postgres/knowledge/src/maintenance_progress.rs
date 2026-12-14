@@ -7,6 +7,15 @@ use family_knowledge::maintenance_command::MaintenanceCommand;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub type MaintenanceProgressEntry = culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry<
+    MaintenanceCommand,
+    PostgresIndexBuildWait,
+>;
+pub type MaintenanceProgressReport = culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressReport<
+    MaintenanceCommand,
+    PostgresIndexBuildWait,
+>;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
@@ -343,7 +352,6 @@ fn explain_work(work: &PostgresMaintenanceWork) -> (ReportText, Vec<Metric>) {
 
 use crate::family::maintenance_progress::{ProgressPoint, ProgressWait, QualifiedProgress};
 use culprit_model::{ActivityKey, NativeIdentity, Result};
-use culprit_protocol::reports::maintenance_progress_report::MaintenanceProgressEntry;
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
 pub struct PostgresMaintenanceProgressObservation {
@@ -395,7 +403,7 @@ impl PostgresMaintenanceProgressObservation {
         self.point().index_reference()
     }
 
-    pub fn entry(&self) -> Result<MaintenanceProgressEntry<MaintenanceCommand, PostgresIndexBuildWait>> {
+    pub fn entry(&self) -> Result<MaintenanceProgressEntry> {
         let qualified = self.qualified()?;
         let wait = self.index_wait().map(|evidence| {
             let (explanation, investigation, verify) = explain_wait(evidence.phase);
@@ -741,4 +749,42 @@ pub fn decode_cluster_progress(
             }),
         },
     )
+}
+
+impl PostgresMaintenanceProgressObservation {
+    /// Native concurrent-index waiting phases establish the maintenance request as the waiter.
+    pub fn matches_waiter(
+        &self,
+        focus_engine: &culprit_model::EngineId,
+        focus_actor: &culprit_model::ActivityKey,
+        focus_statement: &culprit_model::NativeIdentity,
+        client_database_oid: Option<&str>,
+    ) -> bool {
+        *focus_engine == crate::ID
+            && self.actor == *focus_actor
+            && self.statement.as_ref() == Some(focus_statement)
+            && client_database_oid == Some(self.database_oid.as_str())
+            && self.postgres_index_wait().is_some()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn matches_focused_blocking_waiter(
+        &self,
+        snapshot_at: &str,
+        snapshot_until: &str,
+        binding: culprit_model::identity::FocusedRequestBinding,
+        membership: culprit_model::identity::FocusedRequestMembership,
+        request_end: culprit_model::identity::BlockingRequestState,
+        focus_engine: &culprit_model::EngineId,
+        focus_actor: &culprit_model::ActivityKey,
+        focus_statement: &culprit_model::NativeIdentity,
+        client_database_oid: Option<&str>,
+    ) -> bool {
+        binding == culprit_model::identity::FocusedRequestBinding::Matched
+            && membership == culprit_model::identity::FocusedRequestMembership::Observed
+            && request_end == culprit_model::identity::BlockingRequestState::SameStatement
+            && self.matches_waiter(focus_engine, focus_actor, focus_statement, client_database_oid)
+            && culprit_model::time::ObservationBounds::new(snapshot_at, snapshot_until)
+                .is_some_and(|bounds| bounds.contains(&self.observed_at))
+    }
 }

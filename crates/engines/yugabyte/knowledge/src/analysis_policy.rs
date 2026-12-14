@@ -1,0 +1,27 @@
+//! YugabyteDB plan, statement, and evidence analysis policies.
+
+use culprit_check_kit::engine_policy::{EngineAnalysisPolicy, ForeignKeyWords, PlanAnalysisPolicy};
+use culprit_check_kit::query_health::StatementPolicy;
+use culprit_yugabyte_portable as portable;
+
+pub use crate::evidence_rules::POLICY as EVIDENCE_POLICY;
+
+pub static PLAN_ANALYSIS_POLICY: PlanAnalysisPolicy = PlanAnalysisPolicy::DEFAULT;
+
+pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
+    id: &portable::ID,
+    statements: StatementPolicy { family: crate::family::statement_family::POLICY, ..StatementPolicy::EMPTY },
+    large_value_advice: None,
+    assess_statistics: |_| Default::default(),
+    foreign_key_words: ForeignKeyWords::NONE,
+    new_index_cost: Some(crate::index_advice::NEW_INDEX_COST),
+    modify_existing_index: crate::index_advice::modify_existing_index,
+    plan: &PLAN_ANALYSIS_POLICY,
+    brief_rules: &portable::BRIEF_RULES,
+    non_config_settings: &[],
+    short_plan_rule_labels: crate::family::plan_labels::SHORT_PLAN_RULE_LABELS,
+    connection_detail_signals: &[
+        culprit_model::resources::signal_id::SESSION_LENGTH,
+        culprit_model::resources::signal_id::SESSIONS_ABANDONED,
+    ],
+};

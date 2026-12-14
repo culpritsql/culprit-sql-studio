@@ -122,7 +122,11 @@ impl ReplicationReadContext {
                     && owner.as_ref().is_none_or(|engine| {
                         super::replication::view_owner(&source.source).is_none_or(|declared| declared == *engine)
                     })
-                    && culprit_mssql::replication::samples::topology_coverage_valid(source, topology.is_some())
+                    && <dyn crate::NativeEngineSpec>::replication_coverage_fits_topology(
+                        owner.as_ref(),
+                        source,
+                        topology.is_some(),
+                    )
             },
             |row| {
                 let topology_fits = row.topology_sample().is_none_or(|sample| {

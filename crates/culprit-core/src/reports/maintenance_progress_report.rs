@@ -1,9 +1,3 @@
-//! Bind the family’s maintenance commands and the native index-build wait to the shared report.
+//! Thin re-export of the family maintenance-progress report types from `culprit-postgres-knowledge`.
 
-use culprit_postgres_knowledge::{
-    family::maintenance_command::MaintenanceCommand, maintenance_progress::PostgresIndexBuildWait,
-};
-use culprit_protocol::reports::maintenance_progress_report as report;
-
-pub type MaintenanceProgressEntry = report::MaintenanceProgressEntry<MaintenanceCommand, PostgresIndexBuildWait>;
-pub type MaintenanceProgressReport = report::MaintenanceProgressReport<MaintenanceCommand, PostgresIndexBuildWait>;
+pub use culprit_postgres_knowledge::maintenance_progress::{MaintenanceProgressEntry, MaintenanceProgressReport};

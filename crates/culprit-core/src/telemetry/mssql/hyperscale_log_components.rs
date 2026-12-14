@@ -12,13 +12,21 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Preserve the original logical namespace and its independently declared execution context once.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MSSQL, validate = Self::validate_owner)]
 pub struct HyperscaleLogComponentRead {
     pub description: Box<CollectionDescription>,
     pub observations: Vec<crate::Observation>,
     pub read_complete: bool,
 }
 impl HyperscaleLogComponentRead {
+    fn validate_owner(
+        &self,
+        visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
+    ) -> culprit_model::OwnerWalkResult {
+        visitor.check_integrity(self.is_valid())
+    }
+
     pub fn from_source(
         source: &CollectionDescription,
         observations: Vec<crate::Observation>,

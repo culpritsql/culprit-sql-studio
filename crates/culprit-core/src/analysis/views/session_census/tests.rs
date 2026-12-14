@@ -29,7 +29,16 @@ fn idle_context_preserves_exact_totals_zero_unknowns_and_different_request_clock
     assert_eq!(value(&report.entries[0], "session_physical_reads"), None);
     assert_eq!(value(&report.entries[0], "current_elapsed_ms"), None);
     assert_ne!(value(&report.entries[0], "native_last_start"), value(&report.entries[0], "native_last_end"));
-    assert!(ActivityEvidence::select(&read.observations, &ActivityPolicy::default()).unwrap().conditions.is_empty());
+    assert!(
+        ActivityEvidence::select_for_engine(
+            &read.observations,
+            &ActivityPolicy::default(),
+            &culprit_portable_roster::engine_ids::MSSQL,
+        )
+        .unwrap()
+        .conditions
+        .is_empty()
+    );
     let restored = serde_json::from_slice(&serde_json::to_vec(&read).unwrap()).unwrap();
     assert_eq!(serde_json::to_value(explain(&restored).unwrap()).unwrap(), serde_json::to_value(report).unwrap());
 }

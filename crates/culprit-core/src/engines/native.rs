@@ -5,6 +5,13 @@ use culprit_model::reports::dashboard::TileStatus;
 use culprit_protocol::editor::EditorCatalogQueries;
 use culprit_protocol::scan_sources::{OptionalSources, ScanSources};
 
+pub(crate) type RedactedResourceCounters = (
+    Option<(&'static str, culprit_model::i18n::Message)>,
+    &'static str,
+    culprit_model::i18n::Message,
+    culprit_model::Result<Vec<culprit_model::native_counters::NativeCounterSet>>,
+);
+
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
     /// The catalog layout determines which observations can prove a partition expiry.
@@ -332,6 +339,454 @@ pub trait NativeEngineSpec: Send + Sync {
     /// The target catalog must support the source index's definition before drift can offer SQL.
     fn permits_drift_index(&self, _target: Option<&crate::TableStat>, _source: &crate::IndexStat) -> bool {
         true
+    }
+
+    fn accepts_operational_space_sample(&self) -> bool {
+        false
+    }
+
+    fn claims_counter_set(&self, _sample: &culprit_model::native_counters::NativeCounterSet, _source: &str) -> bool {
+        false
+    }
+
+    fn valid_portable_counter_set(
+        &self,
+        sample: &culprit_model::native_counters::NativeCounterSet,
+        observed: &culprit_protocol::ObservedSample<'_>,
+    ) -> bool {
+        observed.scope == sample.scope && sample.is_valid() && sample.key().is_ok_and(|key| key == observed.key)
+    }
+
+    fn unscoped_operational_sample_verdict(
+        &self,
+        _source: &crate::telemetry::CollectionDescription,
+        _row: &crate::Observation,
+    ) -> culprit_model::Result<Option<bool>> {
+        Ok(None)
+    }
+
+    fn accepts_query_history_properties(&self, history: &culprit_protocol::QueryHistoryDescription) -> bool {
+        !history.native_properties.contains_key("page_server_reads")
+    }
+
+    fn runtime_page_reads_match_history(
+        &self,
+        row: &crate::telemetry::RuntimeMeasurement,
+        history: Option<&culprit_protocol::QueryHistoryDescription>,
+    ) -> bool {
+        row.page_server_reads.is_none() && history.is_none_or(|history| self.accepts_query_history_properties(history))
+    }
+
+    fn claims_settings_source(&self, _source: &str) -> bool {
+        false
+    }
+
+    fn permits_settings_source(&self, _source: &str, _subject: &culprit_protocol::CollectionSubject) -> bool {
+        false
+    }
+
+    fn accepts_setting(
+        &self,
+        _source: &crate::telemetry::CollectionDescription,
+        row: &culprit_protocol::settings::SettingObservation,
+    ) -> bool {
+        row.is_valid()
+            && row.scope != culprit_model::MeasurementScope::Pool
+            && !<dyn NativeEngineSpec>::any_engine_claims_settings_source(&row.source)
+    }
+
+    fn wait_counter_fits_source(
+        &self,
+        _row: &culprit_protocol::wait_semantics::WaitCounterObservation,
+        _source: &crate::telemetry::CollectionDescription,
+    ) -> bool {
+        false
+    }
+
+    fn has_positive_worker_queue(&self, _row: &crate::Observation) -> bool {
+        false
+    }
+
+    fn prepare_operational_publication(
+        &self,
+        _row: &crate::Observation,
+        _document: &mut serde_json::Value,
+    ) -> culprit_model::Result<()> {
+        Ok(())
+    }
+
+    fn restore_published_observation(
+        &self,
+        _source: &crate::telemetry::CollectionDescription,
+        _kind: &str,
+        _details: &mut serde_json::Value,
+    ) -> culprit_model::Result<()> {
+        Ok(())
+    }
+
+    fn owns_database_replication(&self) -> bool {
+        false
+    }
+
+    fn settings_acquisition_uses_execution_partition(&self) -> bool {
+        false
+    }
+
+    fn reports_sql_agent_step(&self) -> bool {
+        false
+    }
+
+    fn withholds_replication_topology_source(&self, _source: &str) -> bool {
+        false
+    }
+
+    fn redact_workload_page_server_reads(&self, snapshot: &mut crate::SnapshotDraft) -> culprit_model::Result<()> {
+        let mut present = false;
+        if let Some(workload) = &mut snapshot.workload {
+            for plan in workload.queries.iter_mut().flat_map(|query| &mut query.plans) {
+                if plan.page_server_reads.take().is_some() {
+                    present = true;
+                }
+            }
+        }
+        if present { Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()) } else { Ok(()) }
+    }
+
+    fn redact_snapshot_resource_counters(
+        &self,
+        counters: Vec<culprit_model::native_counters::NativeCounterSet>,
+        _profile: &culprit_model::Profile,
+        lookup: &culprit_model::StampLookup<'_>,
+    ) -> RedactedResourceCounters {
+        let redacted = culprit_model::redact::redact_resource_counters(counters, "", |_| Ok(false), lookup);
+        (None, crate::source_id::RESOURCES, culprit_model::message!("collection.invalid_source"), redacted)
+    }
+
+    fn redact_snapshot_tuning(
+        &self,
+        tuning: &mut Option<culprit_mssql::workload_advice::TuningAdvice>,
+        _grammar: &culprit_model::GrammarProfile,
+    ) {
+        *tuning = None;
+    }
+
+    fn redact_snapshot_statement_grants(
+        &self,
+        grants: &mut Vec<crate::telemetry::StatementGrantSnapshot>,
+        _grammar: &culprit_model::GrammarProfile,
+        _lookup: &culprit_model::StampLookup<'_>,
+    ) {
+        grants.clear();
+    }
+
+    fn claims_generic_section(&self, _id: &str) -> bool {
+        false
+    }
+
+    fn permits_generic_section(&self, id: &str) -> bool {
+        self.claims_generic_section(id) || !<dyn NativeEngineSpec>::any_engine_claims_generic_section(id)
+    }
+
+    fn permits_failure_history_target(&self, _target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
+        false
+    }
+
+    fn requires_operational_scope(&self, _target: &culprit_protocol::CollectionTarget) -> bool {
+        false
+    }
+
+    fn claims_scoped_sample_history_source(&self, _source: &str) -> bool {
+        false
+    }
+
+    fn permits_unidentified_failure_member(
+        &self,
+        _target: &culprit_protocol::CollectionTarget,
+        _partition: &culprit_protocol::SourcePartition,
+        _source: &str,
+    ) -> bool {
+        false
+    }
+
+    fn local_resource_accepts_partition(
+        &self,
+        _snapshot: &crate::telemetry::StateSnapshotDescription,
+        _target: &culprit_protocol::CollectionTarget,
+        _partition: &culprit_protocol::SourcePartition,
+    ) -> bool {
+        false
+    }
+
+    fn focused_references_complete(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        _references: &crate::telemetry::ObservationReferences,
+    ) -> bool {
+        source.focused_request_memory_result().is_none() && source.focused_compilation_admission().is_none()
+    }
+
+    fn claims_replication_view(&self, _source: &str) -> bool {
+        false
+    }
+
+    fn requires_engine_replication_fact(&self, _source: &str) -> bool {
+        false
+    }
+
+    fn replication_topology_coverage_valid(
+        &self,
+        _source: &culprit_model::coverage::StateSourceCoverage,
+        has_topology: bool,
+    ) -> bool {
+        !has_topology
+    }
+
+    fn retained_plan_matches_request(
+        &self,
+        _provenance: &culprit_mssql::plan_cache::retained::RetainedPlanProvenance,
+        _request: &culprit_protocol::RetainedActualPlanRequest,
+    ) -> bool {
+        false
+    }
+
+    fn project_settings_format(
+        &self,
+        _format: crate::telemetry::NativeSettingsFormat,
+        _observation: &culprit_protocol::settings::SettingObservation,
+    ) -> Option<culprit_model::catalog::Setting> {
+        None
+    }
+
+    fn settings_format_product_version(
+        &self,
+        _format: crate::telemetry::NativeSettingsFormat,
+        _version: &str,
+    ) -> Option<(&'static str, String)> {
+        None
+    }
+
+    fn settings_format_product_label(
+        &self,
+        _format: crate::telemetry::NativeSettingsFormat,
+        product: &culprit_model::products::ProductDescriptor,
+        version: &str,
+    ) -> String {
+        format!("{} {version}", product.label)
+    }
+
+    fn qualifies_query_history_owner(
+        &self,
+        _name: &str,
+        _target: &culprit_protocol::CollectionTarget,
+        _partition: &culprit_protocol::SourcePartition,
+        _owner: Option<&culprit_protocol::NativeReadContext>,
+    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
+        Err(culprit_protocol::DiagnosticInputIneligibility::UnsupportedSource)
+    }
+
+    fn qualifies_query_history_namespace(
+        &self,
+        _name: &str,
+        _target: &culprit_protocol::CollectionTarget,
+        _partition: &culprit_protocol::SourcePartition,
+    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
+        Err(culprit_protocol::DiagnosticInputIneligibility::UnsupportedSource)
+    }
+
+    fn qualifies_operational_diagnostic_source(
+        &self,
+        _target: &culprit_protocol::CollectionTarget,
+        _partition: &culprit_protocol::SourcePartition,
+        _source: &str,
+    ) -> Option<std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility>> {
+        None
+    }
+
+    fn qualifies_database_failure_events(
+        &self,
+        _target: &culprit_protocol::CollectionTarget,
+        _partition: &culprit_protocol::SourcePartition,
+        _source: &str,
+    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
+        Err(culprit_protocol::DiagnosticInputIneligibility::SharedOwnershipUnavailable)
+    }
+}
+
+impl dyn NativeEngineSpec {
+    pub(crate) fn with_engine<R>(id: &culprit_model::EngineId, f: impl FnOnce(&dyn NativeEngineSpec) -> R) -> R {
+        use culprit_portable_roster::engine_ids::*;
+        let spec: &dyn NativeEngineSpec = if *id == MSSQL {
+            &super::mssql::Mssql
+        } else if *id == POSTGRES {
+            &super::postgres::Postgres
+        } else if *id == YUGABYTE {
+            &super::yugabyte::Yugabyte
+        } else if *id == MYSQL {
+            &super::mysql::Mysql
+        } else if *id == SQLITE {
+            &super::sqlite::Sqlite
+        } else if *id == CLICKHOUSE {
+            &super::clickhouse::ClickHouse
+        } else {
+            &UNREGISTERED_NATIVE_SPEC
+        };
+        f(spec)
+    }
+
+    pub(crate) fn any_engine_claims_scoped_sample_history_source(source: &str) -> bool {
+        let specs: [&dyn NativeEngineSpec; 6] = [
+            &super::mssql::Mssql,
+            &super::postgres::Postgres,
+            &super::yugabyte::Yugabyte,
+            &super::mysql::Mysql,
+            &super::sqlite::Sqlite,
+            &super::clickhouse::ClickHouse,
+        ];
+        specs.into_iter().any(|spec| spec.claims_scoped_sample_history_source(source))
+    }
+
+    pub(crate) fn claimed_replication_view_owner(source: &str) -> Option<culprit_model::EngineId> {
+        use culprit_portable_roster::engine_ids::*;
+        let mut claimed = None;
+        for (id, spec) in [
+            (MSSQL, &super::mssql::Mssql as &dyn NativeEngineSpec),
+            (POSTGRES, &super::postgres::Postgres),
+            (YUGABYTE, &super::yugabyte::Yugabyte),
+            (MYSQL, &super::mysql::Mysql),
+            (SQLITE, &super::sqlite::Sqlite),
+            (CLICKHOUSE, &super::clickhouse::ClickHouse),
+        ] {
+            if spec.claims_replication_view(source) {
+                if claimed.is_some() {
+                    return None;
+                }
+                claimed = Some(id);
+            }
+        }
+        claimed
+    }
+
+    pub(crate) fn any_engine_requires_replication_fact(source: &str) -> bool {
+        let specs: [&dyn NativeEngineSpec; 6] = [
+            &super::mssql::Mssql,
+            &super::postgres::Postgres,
+            &super::yugabyte::Yugabyte,
+            &super::mysql::Mysql,
+            &super::sqlite::Sqlite,
+            &super::clickhouse::ClickHouse,
+        ];
+        specs.into_iter().any(|spec| spec.requires_engine_replication_fact(source))
+    }
+
+    pub(crate) fn replication_coverage_fits_topology(
+        owner: Option<&culprit_model::EngineId>,
+        source: &culprit_model::coverage::StateSourceCoverage,
+        has_topology: bool,
+    ) -> bool {
+        match owner {
+            Some(engine) => {
+                Self::with_engine(engine, |spec| spec.replication_topology_coverage_valid(source, has_topology))
+            }
+            None => {
+                let specs: [&dyn NativeEngineSpec; 6] = [
+                    &super::mssql::Mssql,
+                    &super::postgres::Postgres,
+                    &super::yugabyte::Yugabyte,
+                    &super::mysql::Mysql,
+                    &super::sqlite::Sqlite,
+                    &super::clickhouse::ClickHouse,
+                ];
+                !has_topology && specs.into_iter().all(|spec| spec.replication_topology_coverage_valid(source, false))
+            }
+        }
+    }
+    pub(crate) fn any_engine_claims_generic_section(id: &str) -> bool {
+        let specs: [&dyn NativeEngineSpec; 6] = [
+            &super::mssql::Mssql,
+            &super::postgres::Postgres,
+            &super::yugabyte::Yugabyte,
+            &super::mysql::Mysql,
+            &super::sqlite::Sqlite,
+            &super::clickhouse::ClickHouse,
+        ];
+        specs.into_iter().any(|spec| spec.claims_generic_section(id))
+    }
+    pub(crate) fn claimed_counter_set_owner(
+        sample: &culprit_model::native_counters::NativeCounterSet,
+        source: &str,
+    ) -> Option<culprit_model::EngineId> {
+        use culprit_portable_roster::engine_ids::*;
+        let mut claimed = None;
+        for (id, spec) in [
+            (MSSQL, &super::mssql::Mssql as &dyn NativeEngineSpec),
+            (POSTGRES, &super::postgres::Postgres),
+            (YUGABYTE, &super::yugabyte::Yugabyte),
+            (MYSQL, &super::mysql::Mysql),
+            (SQLITE, &super::sqlite::Sqlite),
+            (CLICKHOUSE, &super::clickhouse::ClickHouse),
+        ] {
+            if spec.claims_counter_set(sample, source) {
+                if claimed.is_some() {
+                    return None;
+                }
+                claimed = Some(id);
+            }
+        }
+        claimed
+    }
+
+    pub(crate) fn portable_counter_set_is_valid(
+        sample: &culprit_model::native_counters::NativeCounterSet,
+        observed: &culprit_protocol::ObservedSample<'_>,
+    ) -> bool {
+        if observed.scope != sample.scope || !sample.is_valid() || !sample.key().is_ok_and(|key| key == observed.key) {
+            return false;
+        }
+        let specs: [&dyn NativeEngineSpec; 6] = [
+            &super::mssql::Mssql,
+            &super::postgres::Postgres,
+            &super::yugabyte::Yugabyte,
+            &super::mysql::Mysql,
+            &super::sqlite::Sqlite,
+            &super::clickhouse::ClickHouse,
+        ];
+        let mut matched = None;
+        for spec in specs {
+            if spec.claims_counter_set(sample, observed.source) {
+                if matched.is_some() {
+                    return false;
+                }
+                matched = Some(spec);
+            }
+        }
+        matched.is_none_or(|spec| spec.valid_portable_counter_set(sample, observed))
+    }
+
+    pub(crate) fn any_engine_claims_settings_source(source: &str) -> bool {
+        let specs: [&dyn NativeEngineSpec; 6] = [
+            &super::mssql::Mssql,
+            &super::postgres::Postgres,
+            &super::yugabyte::Yugabyte,
+            &super::mysql::Mysql,
+            &super::sqlite::Sqlite,
+            &super::clickhouse::ClickHouse,
+        ];
+        specs.into_iter().any(|spec| spec.claims_settings_source(source))
+    }
+
+    pub(crate) fn permits_any_settings_source(source: &str, subject: &culprit_protocol::CollectionSubject) -> bool {
+        if let culprit_protocol::CollectionSubject::Shared { resource } = subject {
+            return native_spec_for_id(&resource.engine).permits_settings_source(source, subject);
+        }
+        let specs: [&dyn NativeEngineSpec; 6] = [
+            &super::mssql::Mssql,
+            &super::postgres::Postgres,
+            &super::yugabyte::Yugabyte,
+            &super::mysql::Mysql,
+            &super::sqlite::Sqlite,
+            &super::clickhouse::ClickHouse,
+        ];
+        specs.into_iter().any(|spec| spec.permits_settings_source(source, subject))
     }
 }
 

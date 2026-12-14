@@ -33,6 +33,35 @@ impl HistoryMetadata {
             [(REPLICA_GROUP_DIMENSION.into(), self.replica_group_ids.clone())].into()
         }
     }
+
+    pub fn query_history_description(&self) -> culprit_protocol::QueryHistoryDescription {
+        use culprit_protocol::{
+            QueryHistoryDescription, QueryHistoryPopulationBinding, QueryHistoryPopulationBindingEntry,
+        };
+        let population_binding = match &self.population_catalog {
+            Some(catalog) if !catalog.partitioned => QueryHistoryPopulationBinding::Unpartitioned,
+            Some(catalog) => QueryHistoryPopulationBinding::Dimensions {
+                bindings: catalog
+                    .populations
+                    .iter()
+                    .map(|population| QueryHistoryPopulationBindingEntry {
+                        qualifiers: Self::population_qualifiers(&population.identity),
+                        population: population.identity.clone(),
+                    })
+                    .collect(),
+            },
+            None => QueryHistoryPopulationBinding::Unknown,
+        };
+        QueryHistoryDescription {
+            interval: self.interval.clone(),
+            acquisition_owner: Some(Box::new(self.owner.clone())),
+            population_catalog: self.population_catalog.clone(),
+            population_binding,
+            dimensions: self.dimensions(),
+            native_properties: self.settings.native_properties(),
+            waits: Some(waits::semantics(self.settings.wait_capture)),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -111,6 +140,20 @@ impl HistoryRecheck {
             catalog.populations.iter().map(|population| population.identity.id.clone()).collect();
         self.metadata.population_catalog = Some(catalog);
         Ok(Some(self.metadata))
+    }
+
+    pub fn complete_query_history(
+        self,
+        accepts_current: impl FnOnce(culprit_protocol::QueryHistoryDescription) -> bool,
+    ) -> Result<Option<culprit_protocol::QueryHistoryDescription>> {
+        let history = self.metadata.query_history_description();
+        if !history.is_valid() {
+            return Err(crate::row::invalid_data());
+        }
+        if !accepts_current(history) {
+            return Ok(None);
+        }
+        Ok(self.complete_membership()?.map(|metadata| metadata.query_history_description()))
     }
 }
 

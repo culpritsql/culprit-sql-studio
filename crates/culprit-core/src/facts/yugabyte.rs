@@ -124,23 +124,5 @@ pub fn bind_sessions(
     }
 }
 pub fn bind_progress(read: culprit_yugabyte_knowledge::interactive::YsqlProgress) -> crate::QueryProgress {
-    let mut progress =
-        crate::QueryProgress::unobserved(&read.session, culprit_portable_roster::engine_ids::YUGABYTE, read.taken_at);
-    progress.running = read.running;
-    progress.state = read.state;
-    progress.wait = read.wait;
-    progress.elapsed_ms = read.elapsed_ms;
-    progress.statement = read.statement;
-    progress.phase = read.phase;
-    progress.note = read.note;
-    if let Some(plan) = read.plan {
-        match bind_plan(plan) {
-            Ok(plan) => progress.plan = Some(plan),
-            Err(_) => {
-                progress.note =
-                    Some(culprit_yugabyte_knowledge::interactive::append_unplanned_note(progress.note.as_deref()));
-            }
-        }
-    }
-    progress
+    read.into_query_progress(bind_plan)
 }

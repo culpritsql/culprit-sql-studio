@@ -52,7 +52,12 @@ fn instance_member_conditions_require_the_same_exact_shared_native_frame_and_can
     let borrowed = borrowed(&rows, &refs);
     let frame = ActivityFrameEvidence::new(&source, &borrowed, true).unwrap();
     assert!(actor.conditions(&ActivityPolicy::default()).is_empty());
-    assert!(ActivityEvidence::select(&rows, &ActivityPolicy::default()).unwrap().conditions.is_empty());
+    assert!(
+        ActivityEvidence::select_for_engine(&rows, &ActivityPolicy::default(), &source.target.engine())
+            .unwrap()
+            .conditions
+            .is_empty()
+    );
     let selected = ActivityEvidence::select_frame(&frame, &ActivityPolicy::default()).unwrap();
     assert!(selected.conditions[&actor.key].contains(&ActivityCondition::LongRunning));
     let update = observe_diagnostic_activity(

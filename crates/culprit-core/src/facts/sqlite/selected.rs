@@ -6,10 +6,10 @@ use crate::{
         TelemetryRecord,
     },
 };
-use culprit_model::{MeasurementScope, error::Result, error_detail::CollectionStop};
+use culprit_model::{error::Result, error_detail::CollectionStop};
 use culprit_sqlite_knowledge::{
-    reads::{self, FileDataset, FileRecipe},
-    selected::{self, SelectedRow},
+    reads::{self, FileRecipe},
+    selected::{self, RetainedSqliteRecord, SelectedRow},
 };
 
 /// A file snapshot has one source. The selected native declaration supplies its name and dataset together.
@@ -85,31 +85,30 @@ pub(crate) fn check_description(source: &CollectionDescription) -> Result<()> {
 
 pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
     let dataset = selection(source)?.read.dataset;
-    let accepted = match record {
-        TelemetryRecord::Setting(row) => {
-            dataset == FileDataset::Settings && selected::project_retained_setting(row, true).is_ok()
-        }
-        TelemetryRecord::ObjectDefinition(row) => {
-            row.source == source.source
-                && matches!(&row.fact, ObjectDefinitionFact::NativeCatalog(catalog)
-                    if selected::accepts_catalog_kind(dataset, &catalog.object_type))
-        }
-        TelemetryRecord::Operational(row)
-            if row.source.as_str() == source.source && row.scope == MeasurementScope::Database =>
-        {
-            match &row.body {
-                ObservationBody::CatalogCounters(point) => selected::accepts_catalog_counters(
-                    dataset,
-                    &point.catalog.object_type,
-                    point.counters.counters.len(),
-                ),
-                ObservationBody::CounterSet(point) => selected::accepts_counter_set(dataset, point),
-                _ => false,
+    let input = match record {
+        TelemetryRecord::Setting(row) => RetainedSqliteRecord::Setting(row),
+        TelemetryRecord::ObjectDefinition(row) => RetainedSqliteRecord::ObjectDefinition {
+            source: &row.source,
+            object_type: match &row.fact {
+                ObjectDefinitionFact::NativeCatalog(catalog) => Some(&catalog.object_type),
+                _ => None,
+            },
+        },
+        TelemetryRecord::Operational(row) => match &row.body {
+            ObservationBody::CatalogCounters(point) => RetainedSqliteRecord::CatalogCounters {
+                source: row.source.as_str(),
+                scope: row.scope,
+                object_type: &point.catalog.object_type,
+                counter_count: point.counters.counters.len(),
+            },
+            ObservationBody::CounterSet(point) => {
+                RetainedSqliteRecord::CounterSet { source: row.source.as_str(), scope: row.scope, counters: point }
             }
-        }
-        _ => false,
+            _ => RetainedSqliteRecord::Other,
+        },
+        _ => RetainedSqliteRecord::Other,
     };
-    accepted.then_some(()).ok_or_else(invalid)
+    selected::validate_retained_record(dataset, &source.source, input)
 }
 
 /// Unwrap the admitted stream records. Native identity, values and wording all belong to SQLite Knowledge.
@@ -146,14 +145,15 @@ impl crate::retained_synthesis::collected_evidence::native_operations::Operation
     ) -> Result<()> {
         roster.require(&read.description.target.engine())?;
         check_description(&read.description)?;
-        if snapshot.identity.as_ref() != read.description.target.database() {
-            return Err(invalid());
-        }
-        let mut measurements = read.observations.iter().filter_map(wal_health);
-        let health = measurements.next();
-        if measurements.next().is_some() {
-            return Err(invalid());
-        }
+        let counter_sets = read.observations.iter().filter_map(|obs| match &obs.body {
+            ObservationBody::CounterSet(point) => Some(point.as_ref()),
+            _ => None,
+        });
+        let health = selected::extract_single_wal_health(
+            snapshot.identity.as_ref(),
+            read.description.target.database(),
+            counter_sets,
+        )?;
         let mut coverage = culprit_model::coverage::Coverage::default();
         if health.is_some() {
             coverage.completed(&reads::WAL_SOURCE, 1);

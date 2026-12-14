@@ -1,6 +1,7 @@
 //! Session metadata is context. Its lifetimes, client claims and connection tokens do not identify a request owner.
-use super::{Deserialize, Serialize, TS};
 use culprit_model::ActivityKey;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use culprit_mssql::activity::session_context::MssqlSessionContext;
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
@@ -30,9 +31,38 @@ impl culprit_postgres_knowledge::backend_activity::CapturedBackend for SessionNa
 impl SessionNativeContext {
     /// This client claim describes the reported application, independent of job execution authority.
     pub fn reported_agent_step(
+        engine: &culprit_model::EngineId,
         caller: &crate::DerivedCaller,
     ) -> Option<culprit_mssql::agent_jobs::ReportedMssqlAgentStep> {
+        if !crate::engines::native_spec_for_id(engine).reports_sql_agent_step() {
+            return None;
+        }
+        if caller
+            .session_context
+            .as_deref()
+            .and_then(|session| session.native.as_deref())
+            .is_some_and(|native| !native.fits_engine(engine))
+        {
+            return None;
+        }
         caller.client.as_ref().and_then(culprit_mssql::agent_jobs::ReportedMssqlAgentStep::from_client)
+    }
+
+    /// Resolve the single proven engine owner of a saved incident without defaulting unattributed rows to SQL Server.
+    pub fn incident_engine(incident: &crate::DerivedIncident) -> Option<culprit_model::EngineId> {
+        if let Ok(claims) = culprit_model::OwnerVisitor::collect(incident) {
+            if let [owner] = claims.owners() {
+                culprit_protocol::require_capture_owner(incident, owner).ok()?;
+                return Some(owner.clone());
+            }
+            if claims.owners().len() > 1 {
+                return None;
+            }
+        }
+        let prefix = incident.entry.followup_recipe.as_deref()?.split_once('.')?.0;
+        let profile = culprit_portable_roster::profile_for_tag(prefix)?;
+        culprit_protocol::require_capture_owner(incident, profile.id).ok()?;
+        Some(profile.id.clone())
     }
 
     pub fn client_database_oid(actor: &super::ActivityObservation) -> Option<&str> {

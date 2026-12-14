@@ -1,6 +1,6 @@
 //! Project settled SQL Server activity after validating the whole original census.
 
-use crate::{LiveState, WaitStat, telemetry::*};
+use crate::{LiveState, telemetry::*};
 use culprit_model::error::Result;
 use culprit_mssql::activity::live::{LiveReading, LiveSessionInput, project_validated};
 
@@ -23,51 +23,25 @@ pub fn bind_live(read: LiveReading) -> Result<LiveState> {
             culprit_mssql::ID,
         )?;
         project_validated(
-            activity_census.observations.iter().zip(statements).map(|(row, sql)| LiveSessionInput {
-                key: &row.key,
-                counters: row.counters(),
-                client: row.client.as_ref(),
-                wait: row.wait.as_ref(),
-                database: row.database.as_deref(),
-                state: &row.state,
-                command: row.command.as_deref(),
-                waiting_on_lock: row.waiting_on_lock,
-                elapsed_ms: row.elapsed_ms.as_deref(),
-                transaction_age_ms: row.transaction_age_ms.as_deref(),
-                statement_identity: row.statement_identity.as_ref(),
-                has_session_generation_authority: row
-                    .has_session_generation_authority_for_profile(crate::engines::native_policy::mssql()),
-                sql,
-                maintenance: (!row.idle
-                    && row.key.request.is_some()
-                    && row.statement_identity.is_some()
-                    && row.statement.is_available())
-                .then(|| row.statement_maintenance.and_then(culprit_model::StatementMaintenance::maintenance_kind))
-                .flatten(),
-                frame_session_authoritative: census.has_session_generation_authority(&row.key.session),
+            activity_census.observations.iter().zip(statements).map(|(row, sql)| {
+                LiveSessionInput::from_activity_point(
+                    row,
+                    sql,
+                    census.has_session_generation_authority(&row.key.session),
+                )
             }),
             read.action_context.as_ref(),
         )
     };
-    let waits = projected
-        .waits
-        .into_iter()
-        .map(|wait| WaitStat {
-            mechanism: wait.mechanism,
-            category: wait.category.into(),
-            wait_type: Some(wait.wait_type),
-            wait_ms: Some(wait.wait_ms),
-            tasks: Some(wait.tasks),
-        })
-        .collect();
+    let (sessions, session_actions, waits) = projected.into_live_parts();
     Ok(LiveState {
         session_census: None,
         activity_census: Some(Box::new(activity_census)),
         notes: read.notes,
         taken_at,
         waits,
-        sessions: projected.sessions,
-        session_actions: projected.session_actions,
+        sessions,
+        session_actions,
         session_actions_note: None,
         session_action_route: None,
         blocking: None,

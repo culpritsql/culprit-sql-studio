@@ -32,6 +32,34 @@ impl MssqlProgress {
     pub fn unobserved(session: &str, taken_at: String) -> Self {
         Self { session: session.into(), taken_at, ..Default::default() }
     }
+
+    pub fn into_query_progress<Plan, Work>(
+        self,
+        bind_plan: impl FnOnce(PlanWire<MssqlPlanFacts>) -> Result<Plan>,
+    ) -> Result<
+        culprit_protocol::query_progress::QueryProgress<
+            Plan,
+            Work,
+            culprit_mssql_portable::reports::page_reads::PageServerReadExplanation,
+        >,
+    > {
+        let mut progress =
+            culprit_protocol::query_progress::QueryProgress::unobserved(&self.session, crate::ID, self.taken_at);
+        progress.running = self.running;
+        progress.state = self.state;
+        progress.wait = self.wait;
+        progress.wait_ms = self.wait_ms;
+        progress.elapsed_ms = self.elapsed_ms;
+        progress.cpu_ms = self.cpu_ms;
+        progress.logical_reads = self.logical_reads;
+        progress.page_server_reads = self.page_server_reads;
+        progress.statement = self.statement;
+        progress.plan = self.plan.map(bind_plan).transpose()?;
+        progress.nodes = self.nodes;
+        progress.note = self.note;
+        progress.estimate = self.command_completion.map(CommandCompletion::estimate);
+        Ok(progress)
+    }
 }
 
 pub struct CommandCompletion {

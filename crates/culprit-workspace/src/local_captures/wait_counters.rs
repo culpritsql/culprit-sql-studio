@@ -7,6 +7,7 @@ use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::reports::wait_counter_report::WaitCounterReport;
 #[derive(Debug)]
 pub struct LocalWaitCounters {
+    pub(crate) engine: culprit_model::EngineId,
     pub(super) read: Box<WaitCounterSnapshot>,
     pub(super) report: Box<WaitCounterReport>,
     pub(super) references: Vec<DiagnosticEvidenceRef>,

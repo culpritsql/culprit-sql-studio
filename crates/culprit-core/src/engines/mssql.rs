@@ -2,48 +2,12 @@
 
 use super::{NativeEngineSpec, OperationalDashboard, key};
 use crate::retained_synthesis::collected_evidence::catalogs;
-use culprit_mssql_portable as portable;
 
 pub(crate) mod suspect_pages;
 
 pub(super) struct Mssql;
 
-static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
-    culprit_check_kit::engine_policy::PlanAnalysisPolicy {
-        insight_rules: culprit_mssql::plan_labels::PLAN_RULES,
-        advice_downgrade_rules: portable::plan::ADVICE_DOWNGRADE_RULES,
-        synthetic_column_prefixes: portable::plan::SYNTHETIC_COLUMN_PREFIXES,
-        statistics_maintenance: |statement| {
-            portable::mssql_statistics_target(statement).map(|target| {
-                culprit_check_kit::engine_policy::StatisticsMaintenance {
-                    operation: portable::plan::STATISTICS_MAINTENANCE_OPERATION,
-                    target,
-                }
-            })
-        },
-        checks_changed_columns: true,
-        ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
-    };
-
-pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
-    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
-        id: &portable::ID,
-        statements: culprit_mssql::error_capture::STATEMENT_POLICY,
-        large_value_advice: None,
-        assess_statistics: culprit_mssql::stale_statistics::assess,
-        foreign_key_words: culprit_check_kit::engine_policy::ForeignKeyWords::NONE,
-        new_index_cost: None,
-        modify_existing_index: culprit_mssql::index_widening::modify_existing_index,
-        plan: &PLAN_ANALYSIS_POLICY,
-        brief_rules: &portable::BRIEF_RULES,
-        non_config_settings: &[culprit_mssql::query_store::settings::SIZE_MB],
-        short_plan_rule_labels: culprit_mssql::plan_labels::SHORT_PLAN_RULE_LABELS,
-        connection_detail_signals: &[
-            culprit_model::resources::signal_id::SESSION_LENGTH,
-            culprit_model::resources::signal_id::POOLED_REUSE,
-            culprit_model::resources::signal_id::SESSIONS_ABANDONED,
-        ],
-    };
+pub(crate) use culprit_mssql::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Mssql {
     fn plan_recovery(
@@ -117,15 +81,7 @@ impl NativeEngineSpec for Mssql {
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_check_kit::evidence::requirements::EvidencePolicy {
-            settings_sources: &[
-                culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS.id,
-                culprit_mssql::read_sources::query_store::PLAN_CACHE_USE.id,
-                culprit_mssql::read_sources::resources::RESOURCE_USE.id,
-            ],
-            operational_sources: &[],
-            per_node_index_usage_source: None,
-        }
+        culprit_mssql::analysis_policy::EVIDENCE_POLICY
     }
     fn check_plan_warnings(
         &self,
@@ -306,5 +262,320 @@ impl NativeEngineSpec for Mssql {
 
     fn requires_local_catalog_owner_without_incarnation(&self) -> bool {
         true
+    }
+
+    fn accepts_operational_space_sample(&self) -> bool {
+        true
+    }
+
+    fn claims_counter_set(&self, sample: &culprit_model::native_counters::NativeCounterSet, source: &str) -> bool {
+        culprit_mssql::resources::counter_samples::claims_mssql_counter_set(sample, source)
+    }
+
+    fn valid_portable_counter_set(
+        &self,
+        sample: &culprit_model::native_counters::NativeCounterSet,
+        observed: &culprit_protocol::ObservedSample<'_>,
+    ) -> bool {
+        culprit_mssql::resources::counter_samples::CounterReadBinding::from_observation(sample, observed).is_some()
+    }
+
+    fn unscoped_operational_sample_verdict(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        row: &crate::Observation,
+    ) -> culprit_model::Result<Option<bool>> {
+        Ok(match &row.body {
+            crate::ObservationBody::CounterSet(sample) => {
+                Some(source.accepts_unscoped_counter_set(sample, &row.observed_sample())?)
+            }
+            crate::ObservationBody::OperationalSpace(point) => Some(point.fits_source(source)),
+            _ => None,
+        })
+    }
+
+    fn accepts_query_history_properties(&self, history: &culprit_protocol::QueryHistoryDescription) -> bool {
+        culprit_mssql::query_store::page_server_reads::declared_availability(Some(history)).is_ok()
+    }
+
+    fn runtime_page_reads_match_history(
+        &self,
+        row: &crate::telemetry::RuntimeMeasurement,
+        history: Option<&culprit_protocol::QueryHistoryDescription>,
+    ) -> bool {
+        culprit_mssql::query_store::page_server_reads::matches_declaration(row, history)
+    }
+
+    fn claims_settings_source(&self, source: &str) -> bool {
+        source == culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE
+    }
+
+    fn permits_settings_source(&self, source: &str, subject: &culprit_protocol::CollectionSubject) -> bool {
+        culprit_mssql::resources::pool::settings::permits_pool_source(source, subject)
+    }
+
+    fn accepts_setting(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        row: &culprit_protocol::settings::SettingObservation,
+    ) -> bool {
+        source.mssql_accepts_setting(row)
+    }
+
+    fn wait_counter_fits_source(
+        &self,
+        row: &culprit_protocol::wait_semantics::WaitCounterObservation,
+        source: &crate::telemetry::CollectionDescription,
+    ) -> bool {
+        crate::telemetry::mssql_wait_counter_fits_source(row, source)
+    }
+
+    fn has_positive_worker_queue(&self, row: &crate::Observation) -> bool {
+        row.mssql_has_positive_worker_queue()
+    }
+
+    fn prepare_operational_publication(
+        &self,
+        row: &crate::Observation,
+        document: &mut serde_json::Value,
+    ) -> culprit_model::Result<()> {
+        use culprit_model::error_detail::DeliveryProblem;
+        use culprit_model::locate_error;
+        use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
+        if let crate::ObservationBody::CounterSet(sample) = &row.body
+            && culprit_mssql::publication_references::uses_database_performance_identity(
+                sample.properties.get(PERFORMANCE_COUNTER_PROFILE_PROPERTY).map(String::as_str),
+            )
+        {
+            *document.pointer_mut("/record/data/body/data/identity").ok_or_else(|| {
+                locate_error!(DeliveryProblem::Integrity.error(), "evidence.operational_projection.counter_identity")
+            })? = culprit_mssql::publication_references::database_reference(
+                &sample.identity,
+                crate::telemetry::catalog::local_time,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn restore_published_observation(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        kind: &str,
+        details: &mut serde_json::Value,
+    ) -> culprit_model::Result<()> {
+        if culprit_mssql::publication_references::is_page_wait(kind) {
+            source.restore_page_target_reference(details)?;
+        }
+        if kind == "counter-set" {
+            source.restore_database_counter_reference(details)?;
+        }
+        Ok(())
+    }
+
+    fn settings_acquisition_uses_execution_partition(&self) -> bool {
+        true
+    }
+
+    fn reports_sql_agent_step(&self) -> bool {
+        true
+    }
+
+    fn withholds_replication_topology_source(&self, source: &str) -> bool {
+        culprit_mssql::replication::samples::is_topology_source(source)
+    }
+
+    fn redact_workload_page_server_reads(&self, snapshot: &mut crate::SnapshotDraft) -> culprit_model::Result<()> {
+        let mut malformed = false;
+        if let Some(workload) = &mut snapshot.workload {
+            for plan in workload.queries.iter_mut().flat_map(|query| &mut query.plans) {
+                let Some(summary) = &mut plan.page_server_reads else { continue };
+                if culprit_mssql::redact::redact_page_server_read_summary(summary).is_err() {
+                    plan.page_server_reads = None;
+                    malformed = true;
+                }
+            }
+        }
+        if malformed { Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()) } else { Ok(()) }
+    }
+
+    fn redact_snapshot_resource_counters(
+        &self,
+        counters: Vec<culprit_model::native_counters::NativeCounterSet>,
+        profile: &culprit_model::Profile,
+        lookup: &culprit_model::StampLookup<'_>,
+    ) -> super::native::RedactedResourceCounters {
+        let (withheld_clerks, redacted) =
+            culprit_mssql::redact::redact_mssql_resource_counters(counters, profile, lookup);
+        let clerk_gap = withheld_clerks.then(|| {
+            (crate::source_id::MEMORY_CLERKS, culprit_model::message!("collected.memory_clerks.sharing_withheld"))
+        });
+        (
+            clerk_gap,
+            crate::source_id::PERFORMANCE_COUNTERS,
+            culprit_model::message!("view.counter_ratios.invalid"),
+            redacted,
+        )
+    }
+
+    fn redact_snapshot_tuning(
+        &self,
+        tuning: &mut Option<culprit_mssql::workload_advice::TuningAdvice>,
+        grammar: &culprit_model::GrammarProfile,
+    ) {
+        if let Some(tuning) = tuning {
+            culprit_mssql::redact::redact_tuning_advice(
+                tuning,
+                grammar,
+                || culprit_model::t!("core.redact.failure_omitted"),
+                || culprit_model::t!("core.redact.recommendation_reason_omitted"),
+            );
+        }
+    }
+
+    fn redact_snapshot_statement_grants(
+        &self,
+        grants: &mut Vec<crate::telemetry::StatementGrantSnapshot>,
+        grammar: &culprit_model::GrammarProfile,
+        lookup: &culprit_model::StampLookup<'_>,
+    ) {
+        for read in grants {
+            culprit_mssql::redact::snapshot::redact_statement_grant_fields(
+                &mut read.description.target,
+                &mut read.description.partition,
+                &mut read.capture,
+                &mut read.observations,
+                grammar,
+                lookup,
+            );
+        }
+    }
+
+    fn claims_generic_section(&self, id: &str) -> bool {
+        id == culprit_mssql::suspect_pages::SOURCE
+    }
+
+    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, source: &str) -> bool {
+        match target {
+            culprit_protocol::CollectionTarget::Shared(_) => true,
+            culprit_protocol::CollectionTarget::Database(database) => {
+                culprit_mssql::native_failures::extended_events::owns_database_events(database, source)
+            }
+            culprit_protocol::CollectionTarget::ConfiguredConnection(_) => false,
+        }
+    }
+
+    fn requires_operational_scope(&self, target: &culprit_protocol::CollectionTarget) -> bool {
+        culprit_mssql::resources::pool::is_mssql_pool_shared_target(target)
+    }
+
+    fn claims_scoped_sample_history_source(&self, source: &str) -> bool {
+        source == culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE
+            || source == crate::telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE
+    }
+
+    fn permits_unidentified_failure_member(
+        &self,
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+        source: &str,
+    ) -> bool {
+        culprit_mssql::native_failures::extended_events::permits_unidentified_member(target, partition, source)
+    }
+
+    fn local_resource_accepts_partition(
+        &self,
+        snapshot: &crate::telemetry::StateSnapshotDescription,
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+    ) -> bool {
+        crate::telemetry::mssql_local_resource_accepts_partition(snapshot, target, partition)
+    }
+
+    fn focused_references_complete(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        references: &crate::telemetry::ObservationReferences,
+    ) -> bool {
+        references.mssql_focused_complete(source)
+    }
+
+    fn claims_replication_view(&self, source: &str) -> bool {
+        culprit_mssql::replication::samples::view_owner(source).is_some()
+    }
+
+    fn requires_engine_replication_fact(&self, source: &str) -> bool {
+        culprit_mssql::replication::samples::view_owner(source).is_some()
+    }
+
+    fn replication_topology_coverage_valid(
+        &self,
+        source: &culprit_model::coverage::StateSourceCoverage,
+        has_topology: bool,
+    ) -> bool {
+        culprit_mssql::replication::samples::topology_coverage_valid(source, has_topology)
+    }
+
+    fn retained_plan_matches_request(
+        &self,
+        provenance: &culprit_mssql::plan_cache::retained::RetainedPlanProvenance,
+        request: &culprit_protocol::RetainedActualPlanRequest,
+    ) -> bool {
+        provenance.matches_request(request)
+    }
+
+    fn project_settings_format(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        observation: &culprit_protocol::settings::SettingObservation,
+    ) -> Option<culprit_model::catalog::Setting> {
+        format.mssql_format().and_then(|_| culprit_mssql::catalog::settings::project_observation(observation))
+    }
+
+    fn settings_format_product_version(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        version: &str,
+    ) -> Option<(&'static str, String)> {
+        Some((culprit_mssql_portable::PRIMARY_PRODUCT.id, format.mssql_format()?.normalize_version(version)?))
+    }
+
+    fn settings_format_product_label(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        product: &culprit_model::products::ProductDescriptor,
+        version: &str,
+    ) -> String {
+        format
+            .mssql_format()
+            .and_then(|local| local.deployment()?.hosted_product())
+            .map_or_else(|| format!("{} {version}", product.label), str::to_owned)
+    }
+
+    fn qualifies_query_history_owner(
+        &self,
+        name: &str,
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+        owner: Option<&culprit_protocol::NativeReadContext>,
+    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
+        culprit_mssql::query_store::identity::qualify_query_history_owner(name, target, partition, owner)
+    }
+
+    fn qualifies_query_history_namespace(
+        &self,
+        name: &str,
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
+        culprit_mssql::query_store::identity::qualify_query_history_namespace(name, target, partition)
+    }
+
+    fn qualifies_database_failure_events(
+        &self,
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+        source: &str,
+    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
+        culprit_mssql::native_failures::extended_events::qualify_database_events(target, partition, source)
     }
 }

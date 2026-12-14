@@ -197,3 +197,105 @@ impl<Focus: ProgressCapture<Row>, Row> MaintenanceProgressSnapshot<Focus, Row> {
             && self.result.accepts_progress(&self.context, &self.coverage, &self.observations, read_complete)
     }
 }
+
+impl<Request, Row> MaintenanceProgressSnapshot<culprit_protocol::request_work::FocusedRequestResult<Request>, Row> {
+    pub fn visit_sensitive(
+        &self,
+        visit_request: impl Fn(&Request, &mut dyn FnMut(culprit_model::SensitiveKind, &str)),
+        visit_row: impl Fn(&Row, &mut dyn FnMut(culprit_model::SensitiveKind, &str)),
+        row_statement: impl Fn(&Row) -> Option<&NativeIdentity>,
+        visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str),
+    ) {
+        use culprit_model::SensitiveKind;
+        use culprit_model::redact::visit_native_identity;
+        use culprit_protocol::redact::{visit_partition, visit_read_context, visit_target};
+
+        visit(SensitiveKind::SourceName, &self.source);
+        visit_read_context(&self.context, visit);
+        if let Some(focus) = &self.result.focus {
+            visit_request(&focus.original, visit);
+            visit_target(&focus.target, visit);
+            visit_partition(&focus.partition, visit);
+            visit(SensitiveKind::Epoch, &focus.epoch);
+            visit_native_identity(&focus.statement_identity, visit);
+        }
+        for row in &self.observations {
+            visit_row(row, visit);
+            if let Some(statement) = row_statement(row) {
+                visit_native_identity(statement, visit);
+            }
+        }
+    }
+
+    pub fn redact_for_sharing(
+        &mut self,
+        source: &str,
+        lookup: &culprit_model::StampLookup<'_>,
+        labels: &mut impl culprit_protocol::redact::SourceLabelProjector<Row = Row>,
+        mut redact_request: impl FnMut(&mut Request, &NativeIdentity),
+        mut redact_row_statement: impl FnMut(&mut Row, &dyn Fn(&mut NativeIdentity)),
+    ) -> Result<()>
+    where
+        culprit_protocol::request_work::FocusedRequestResult<Request>: ProgressCapture<Row>,
+    {
+        use culprit_model::SensitiveKind;
+        use culprit_model::redact::redact_native_identity;
+        use culprit_protocol::redact::{redact_partition, redact_read_context, redact_target};
+
+        if source != self.source || !self.is_valid() {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        labels.try_read(|labels| {
+            self.source = labels.name(source);
+            self.coverage.source.clone_from(&self.source);
+            redact_read_context(&mut self.context, lookup);
+            if let Some(focus) = &mut self.result.focus {
+                redact_target(&mut focus.target, lookup);
+                redact_partition(&mut focus.partition, lookup);
+                focus.epoch = lookup.mask(SensitiveKind::Epoch, &focus.epoch);
+                redact_native_identity(&mut focus.statement_identity, lookup);
+                redact_request(&mut focus.original, &focus.statement_identity);
+            }
+            for row in &mut self.observations {
+                labels.observation(row);
+                redact_row_statement(row, &|id| redact_native_identity(id, lookup));
+            }
+            if !self.is_valid() {
+                return Err(CollectionStop::InvalidPage.error());
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Validate a maintenance-progress read against its focused request outcome and assemble the protocol read.
+pub fn prepare_progress_read<Row, Request, Entry>(
+    context: NativeReadContext,
+    coverage: &StateSourceCoverage,
+    result: &culprit_protocol::request_work::FocusedRequestResult<Request>,
+    rows: &[Row],
+    read_complete: bool,
+    invalid: impl Fn() -> culprit_model::Error,
+    mut entry: impl FnMut(&Row, &mut Vec<String>) -> Result<Entry>,
+) -> Result<(culprit_protocol::request_work::FocusedRequestRead<Entry>, Vec<String>)>
+where
+    culprit_protocol::request_work::FocusedRequestResult<Request>: ProgressCapture<Row>,
+{
+    if !result.accepts_progress(&context, coverage, rows, read_complete) {
+        return Err(culprit_model::locate_error!(invalid()));
+    }
+    let mut native_limits = Vec::new();
+    let observations = rows.iter().map(|row| entry(row, &mut native_limits)).collect::<Result<_>>()?;
+    Ok((
+        culprit_protocol::request_work::FocusedRequestRead {
+            context,
+            coverage: coverage.clone(),
+            outcome: culprit_protocol::request_work::FocusedRequestOutcome {
+                binding: result.binding,
+                membership: result.membership,
+            },
+            observations,
+        },
+        native_limits,
+    ))
+}

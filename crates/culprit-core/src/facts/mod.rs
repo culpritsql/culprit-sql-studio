@@ -727,6 +727,41 @@ impl EngineFact {
                 }
             }
         }
+        if let Some(read) = self.maintenance_progress() {
+            read.visit_sensitive(
+                crate::redact::visit::visit_activity_context,
+                crate::redact::visit::visit_observation,
+                |row| row.body.engine_fact().and_then(Self::maintenance_statement),
+                visit,
+            );
+        }
+    }
+
+    pub(crate) fn redact_maintenance_progress_for_sharing(
+        &mut self,
+        source: &str,
+        grammar: &culprit_model::dialect::grammar::GrammarProfile,
+        lookup: &culprit_model::StampLookup<'_>,
+        labels: &mut crate::redact::SourceLabels<'_, '_>,
+    ) -> culprit_model::error::Result<()> {
+        let Some(read) = self.maintenance_progress_mut() else {
+            return Ok(());
+        };
+        read.redact_for_sharing(
+            source,
+            lookup,
+            labels,
+            |request, statement_identity| {
+                request.redact_for_grammar(grammar);
+                crate::redact::redact_activity_context_for_sharing(request, lookup);
+                request.statement_identity = Some(statement_identity.clone());
+            },
+            |row, redact_id| {
+                if let Some(fact) = row.body.engine_fact_mut() {
+                    fact.redact_maintenance_statement(redact_id);
+                }
+            },
+        )
     }
 
     pub(crate) fn visit_replication_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {

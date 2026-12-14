@@ -9,10 +9,17 @@ use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum OriginalObservationVerdict {
     MysqlSourcePurgedGtids,
 }
 impl OriginalObservationVerdict {
+    fn admission_owner(&self) -> Option<culprit_model::EngineId> {
+        match self {
+            Self::MysqlSourcePurgedGtids => Some(crate::engines::admission_ids::MYSQL),
+        }
+    }
+
     pub(in crate::telemetry) fn from_record(
         signal: &DiagnosticSignal,
         source: &CollectionDescription,
@@ -70,5 +77,19 @@ impl ProviderIncident {
             }
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OriginalObservationVerdict;
+
+    #[test]
+    fn mysql_purged_gtid_verdict_claims_mysql_engine_owner() {
+        let mysql = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
+        let postgres =
+            culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+        assert_eq!(mysql.admit_value(&OriginalObservationVerdict::MysqlSourcePurgedGtids), Ok(()));
+        assert!(postgres.admit_value(&OriginalObservationVerdict::MysqlSourcePurgedGtids).is_err());
     }
 }

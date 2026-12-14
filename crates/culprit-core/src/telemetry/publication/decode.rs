@@ -87,12 +87,7 @@ fn restore_observation(source: &CollectionDescription, kind: &str, details: &mut
         }
         *scope = serde_json::to_value(original).map_err(|_| locate_error!(invalid()))?;
     }
-    if culprit_mssql::publication_references::is_page_wait(kind) {
-        source.restore_page_target_reference(details)?;
-    }
-    if kind == "counter-set" {
-        source.restore_database_counter_reference(details)?;
-    }
+    crate::engines::native_spec_for_id(&source.target.engine()).restore_published_observation(source, kind, details)?;
     Ok(())
 }
 

@@ -680,6 +680,194 @@ fn index_name_matches(name: &str, schema: &str, table: &str, index: &str) -> boo
     name == index || name == format!("{schema}.{table}.{index}")
 }
 
+/// Plan engine and identifier references on one workload query for evidence-grammar collection.
+pub struct FindingQueryEvidence<'a> {
+    pub id: &'a str,
+    pub current_plan: Option<(&'a culprit_model::EngineId, Option<&'a str>)>,
+    pub retained_plan: Option<(&'a culprit_model::EngineId, Option<&'a str>)>,
+}
+
+/// Collect every SQL grammar required to safely mask `finding` against its referenced plans and native facts.
+pub fn collect_finding_evidence_grammars<'a, F: culprit_model::EngineOwners<culprit_model::EngineId>>(
+    finding: &Finding<F>,
+    base_facts: &FindingFacts,
+    queries: impl IntoIterator<Item = FindingQueryEvidence<'a>>,
+    roster: &culprit_model::Roster,
+    grammars: &mut Vec<&'static GrammarProfile>,
+) -> culprit_model::Result<()> {
+    use std::collections::BTreeSet;
+
+    let mut add = |grammar: &'static GrammarProfile| {
+        if !grammars.iter().any(|existing| std::ptr::eq(*existing, grammar)) {
+            grammars.push(grammar);
+        }
+    };
+    let native_claims = culprit_model::OwnerVisitor::collect(&finding.facts)
+        .map_err(|_| culprit_model::EngineRefusal::InvalidSource)?;
+    let has_native_evidence = !native_claims.owners().is_empty();
+    for owner_id in native_claims.owners() {
+        add(roster.require(owner_id)?.grammar());
+    }
+
+    let primary_query = finding
+        .queries
+        .first()
+        .map(|query| query.id.as_str())
+        .filter(|id| finding.queries.iter().all(|query| query.id == *id));
+    let baseline = base_facts.plan_baseline.as_ref().map(|baseline| baseline.query.as_str());
+    let disjoint_baseline = baseline.is_some_and(|id| Some(id) != primary_query);
+    let referenced: BTreeSet<_> = finding.queries.iter().map(|query| query.id.as_str()).chain(baseline).collect();
+    let mut missing = referenced.clone();
+    let mut linked = Vec::new();
+    let unbound_node = finding.queries.iter().any(|query| query.plan_node.is_some());
+    let timing_comparison = matches!(
+        base_facts.runtime_variation,
+        Some(culprit_model::finding::FindingRuntimeVariation::PlanAverages { .. })
+    );
+    let mut plan_ids: BTreeSet<_> = base_facts
+        .plan_change
+        .iter()
+        .flat_map(|change| [change.from.as_str(), change.to.as_str()])
+        .chain(base_facts.recommended_plan.iter().map(|plan| plan.plan.as_str()))
+        .collect();
+    let unbound_text = plan_ids.is_empty();
+
+    for query in queries {
+        if !referenced.contains(query.id) {
+            continue;
+        }
+        linked.push(query.id);
+        if query.current_plan.is_some() {
+            missing.remove(query.id);
+        }
+        for (engine_id, plan_id) in query.current_plan.into_iter().chain(query.retained_plan) {
+            add(roster.require(engine_id)?.grammar());
+            if primary_query == Some(query.id)
+                && let Some(id) = plan_id
+            {
+                plan_ids.remove(id);
+            }
+        }
+    }
+    if has_native_evidence
+        || unbound_text
+        || unbound_node
+        || timing_comparison
+        || disjoint_baseline
+        || !culprit_model::workload::QueryPositions::new(linked).is_complete()
+        || !missing.is_empty()
+        || !plan_ids.is_empty()
+    {
+        for engine in roster.engines() {
+            add(engine.grammar());
+        }
+    }
+    Ok(())
+}
+
+/// Primary query and decoded plan-node relations for display-label corroboration.
+pub struct FindingQueryLabelInput<'a> {
+    pub object_name: Option<&'a str>,
+    pub plan_engine: Option<&'a culprit_model::EngineId>,
+    pub plan_nodes: Vec<&'a culprit_model::plan::PlanNode>,
+}
+
+pub type TableLookup<'a> = dyn Fn(&str, &str) -> Option<(&'a str, &'a str)> + 'a;
+
+/// Borrowed snapshot inputs used to corroborate object and file labels in a finding's prose.
+pub struct FindingProseInput<'a> {
+    pub database: &'a str,
+    pub engine: &'a culprit_model::EngineId,
+    pub redaction_stamps: Option<&'a culprit_model::RedactionStamps>,
+    pub deadlocks: Option<&'a culprit_model::deadlock::DeadlockReport>,
+    pub spaces: Vec<&'a culprit_model::resources::SpaceUsage>,
+    pub primary_query: Option<FindingQueryLabelInput<'a>>,
+    pub lookup_table: &'a TableLookup<'a>,
+}
+
+pub fn finding_prose_labels<F>(
+    finding: &Finding<F>,
+    base_facts: &FindingFacts,
+    input: FindingProseInput<'_>,
+    profile: &Profile,
+) -> culprit_model::sql::FindingProseLabels {
+    let mut labels = culprit_model::sql::FindingProseLabels::default();
+    bind_query_labels(finding, &input, profile, &mut labels);
+    if let Some(group) = base_facts.deadlock_group()
+        && input.deadlocks.is_some_and(|report| {
+            report.has_database_scope() && report.deadlocks.iter().any(|graph| group.contains(graph))
+        })
+    {
+        for name in &group.objects {
+            labels.include_deadlock_object(name, profile);
+        }
+    }
+    bind_file_labels(finding, &input, &mut labels);
+    labels
+}
+
+fn bind_query_labels<F>(
+    finding: &Finding<F>,
+    input: &FindingProseInput<'_>,
+    profile: &Profile,
+    labels: &mut culprit_model::sql::FindingProseLabels,
+) {
+    let Some(reference) = finding.queries.first() else { return };
+    if finding.queries.iter().any(|other| other.id != reference.id) {
+        return;
+    }
+    let Some(query) = &input.primary_query else { return };
+    if let Some(name) = query.object_name {
+        labels.include_query_object(name, profile.grammar());
+    }
+    if query.plan_engine != Some(input.engine) {
+        return;
+    }
+    let Some(step) = reference.plan_node else { return };
+    if finding.queries.iter().any(|other| other.plan_node != Some(step)) {
+        return;
+    }
+    let Some(relation) =
+        query.plan_nodes.iter().find(|node| node.id == step).and_then(|node| node.names.relation.as_ref())
+    else {
+        return;
+    };
+    let Some(schema) = relation.schema.as_ref() else { return };
+    let Some((row_schema, row_name)) = (input.lookup_table)(schema.as_str(), relation.relation.as_str()) else {
+        return;
+    };
+    let target = culprit_check_kit::statement_handle::TableTarget::new(input.database, row_schema, row_name, false);
+    if target.matches_relation(relation) {
+        labels.include_catalog_object(row_schema, row_name, None, profile.grammar());
+    }
+}
+
+fn bind_file_labels<F>(
+    finding: &Finding<F>,
+    input: &FindingProseInput<'_>,
+    labels: &mut culprit_model::sql::FindingProseLabels,
+) {
+    if finding.subject.kind != SubjectKind::Database {
+        return;
+    }
+    let subject = &finding.subject.name;
+    let stamps = input.redaction_stamps.map(culprit_model::RedactionStamps::lookup).unwrap_or_default();
+    let mut bind = |name: &str, token: Option<&culprit_model::RedactionToken>| {
+        let confirmed =
+            token.filter(|token| stamps.mask(culprit_model::SensitiveKind::FilePath, name) == token.as_str());
+        labels.include_file(name, confirmed);
+    };
+    for space in &input.spaces {
+        if subject != &space.name && space.name_token.as_ref().is_none_or(|token| subject != token.as_str()) {
+            continue;
+        }
+        bind(&space.name, space.name_token.as_ref());
+        for part in &space.parts {
+            bind(&part.name, part.name_token.as_ref());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

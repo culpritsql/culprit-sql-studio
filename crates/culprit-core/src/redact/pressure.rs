@@ -1,33 +1,21 @@
 //! Only an admitted native vocabulary can make a status word or explanation public.
-use culprit_model::redact::{PressureLabels, keep_declared};
-use culprit_model::resources::{Pressure, Replica, Signal};
+use culprit_model::redact::PressureLabels;
+#[cfg(test)]
+use culprit_model::resources::Replica;
+use culprit_model::resources::{Pressure, Signal};
 use culprit_model::{Profile, StampLookup};
 
 /// Apply the same label and explanation rules to live samples as to saved signals.
 pub fn redact_pressure_signal(signal: &mut Signal, profile: &Profile, lookup: &StampLookup<'_>) {
-    signal.redact_label(lookup, |key, scope| profile.scoped_signal_label(key, scope));
-    redact_health(signal, profile);
+    culprit_model::redact::redact_pressure_signal_with(signal, profile, lookup, |key| culprit_model::i18n::t(key, &[]));
 }
 
-fn redact_health(signal: &mut Signal, profile: &Profile) {
-    // Source arguments may contain arbitrary text. Only a declared engine explanation is
-    // suitable for publication, even when acquisition has not rendered a display string yet.
-    if signal.healthy_message.take().is_some() || signal.healthy.as_ref().is_some_and(|text| !text.is_empty()) {
-        let explanation = profile.signal_rule(&signal.key).and_then(|rule| rule.explain);
-        signal.healthy = Some(explanation.map_or_else(|| "…".into(), |key| culprit_model::i18n::t(key, &[])));
-    }
-}
-
+#[cfg(test)]
 fn replica_status(replica: &mut Replica, profile: &Profile) {
     let names = crate::engines::native_spec_for_id(profile.id).replica_statuses(replica.role);
-    keep_declared(&mut replica.state, names.states);
-    keep_declared(&mut replica.sync, names.sync_modes);
-    keep_declared(&mut replica.wal_status, names.wal_states);
-    if let Some(error) = &mut replica.error
-        && !error.is_empty()
-    {
-        *error = culprit_model::t!("core.redact.replication_omitted");
-    }
+    culprit_model::redact::redact_replica_status(replica, names, || {
+        culprit_model::t!("core.redact.replication_omitted")
+    });
 }
 
 pub(super) fn redact<'a, 's>(
@@ -36,18 +24,17 @@ pub(super) fn redact<'a, 's>(
     profile: &Profile,
     lookup: &'a StampLookup<'s>,
 ) -> PressureLabels<'a, 's> {
-    let labels = p.redact_labels(selected, lookup, |key, scope| profile.scoped_signal_label(key, scope));
-    if let Some(transaction) = &mut p.oldest_transaction {
-        let states = crate::engines::native_spec_for_id(profile.id).transaction_states();
-        keep_declared(&mut transaction.state, states);
-    }
-    for signal in &mut p.signals {
-        redact_health(signal, profile);
-    }
-    for replica in &mut p.replicas {
-        replica_status(replica, profile);
-    }
-    labels
+    let native = crate::engines::native_spec_for_id(profile.id);
+    culprit_model::redact::redact_pressure_base(
+        p,
+        selected,
+        profile,
+        lookup,
+        native.transaction_states(),
+        |role| native.replica_statuses(role),
+        |key| culprit_model::i18n::t(key, &[]),
+        || culprit_model::t!("core.redact.replication_omitted"),
+    )
 }
 
 #[cfg(test)]

@@ -5,6 +5,17 @@ use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// Settlement state of a source-session cost measurement, independent of interval availability.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum NativeReadSettlement {
+    Pending,
+    Quiescent,
+    Unconfirmed,
+}
+
 /// Client observations from the reader. A host can attach independent native session measurements.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct ClientReadMetrics {

@@ -5,7 +5,6 @@ use culprit_protocol::NativeReadContext;
 
 mod postgres;
 pub use postgres::bind_postgres_maintenance;
-pub(crate) use postgres::maintenance_matches_waiter;
 mod yugabyte;
 pub use yugabyte::bind_yugabyte_maintenance;
 

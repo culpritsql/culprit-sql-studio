@@ -8,32 +8,7 @@ mod connection_outcome_tests;
 
 pub(super) struct Mysql;
 
-static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
-    culprit_check_kit::engine_policy::PlanAnalysisPolicy {
-        insight_rules: culprit_mysql_knowledge::plan_labels::PLAN_RULES,
-        expands_possible_keys: true,
-        ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
-    };
-
-pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
-    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
-        id: &culprit_mysql_portable::ID,
-        statements: culprit_mysql_knowledge::failure_advice::STATEMENT_POLICY,
-        large_value_advice: None,
-        assess_statistics: |_| Default::default(),
-        foreign_key_words: culprit_check_kit::engine_policy::ForeignKeyWords::NONE,
-        new_index_cost: None,
-        modify_existing_index: culprit_mysql_knowledge::index_advice::modify_existing_index,
-        plan: &PLAN_ANALYSIS_POLICY,
-        brief_rules: &culprit_mysql_portable::BRIEF_RULES,
-        non_config_settings: &["performance_schema_digest_lost"],
-        short_plan_rule_labels: culprit_mysql_knowledge::plan_labels::SHORT_PLAN_RULE_LABELS,
-        connection_detail_signals: &[
-            culprit_model::resources::signal_id::SESSION_LENGTH,
-            culprit_model::resources::signal_id::THREAD_CACHE_MISSES,
-            culprit_model::resources::signal_id::SESSIONS_ABANDONED,
-        ],
-    };
+pub(crate) use culprit_mysql_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Mysql {
     fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
@@ -71,14 +46,7 @@ impl NativeEngineSpec for Mysql {
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_check_kit::evidence::requirements::EvidencePolicy {
-            settings_sources: &[
-                culprit_mysql_knowledge::reads::sources::SERVER_VARIABLES.name,
-                culprit_mysql_knowledge::reads::sources::GLOBAL_STATUS.name,
-            ],
-            operational_sources: &[culprit_mysql_knowledge::reads::sources::REDO_PRESSURE.name],
-            per_node_index_usage_source: None,
-        }
+        culprit_mysql_knowledge::analysis_policy::EVIDENCE_POLICY
     }
 
     fn replication_channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
@@ -165,5 +133,72 @@ impl NativeEngineSpec for Mysql {
         counters: &culprit_model::native_counters::NativeCounterSet,
     ) -> Option<culprit_model::resources::ConnectionOutcomeProfile> {
         culprit_mysql_knowledge::operations::connection_outcome_profile(source, counters)
+    }
+
+    fn claims_counter_set(&self, sample: &culprit_model::native_counters::NativeCounterSet, source: &str) -> bool {
+        culprit_mysql_knowledge::reads::native::operational::claims_mysql_counter_set(sample, source)
+    }
+
+    fn unscoped_operational_sample_verdict(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        row: &crate::Observation,
+    ) -> culprit_model::Result<Option<bool>> {
+        if let Some(accepted) = source.mysql_sample_verdict(row) {
+            return Ok(Some(accepted));
+        }
+        Ok(match &row.body {
+            crate::ObservationBody::CounterSet(sample) => {
+                Some(culprit_mysql_knowledge::reads::native::operational::counter_set_fits(
+                    &source.target,
+                    source.observation.collection(),
+                    row.source.as_str(),
+                    sample,
+                ))
+            }
+            crate::ObservationBody::OperationalSpace(_) => Some(false),
+            _ => None,
+        })
+    }
+
+    fn owns_database_replication(&self) -> bool {
+        true
+    }
+
+    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
+        matches!(target, culprit_protocol::CollectionTarget::Shared(_))
+    }
+
+    fn claims_replication_view(&self, source: &str) -> bool {
+        culprit_mysql_knowledge::replication::view_owner(source).is_some()
+    }
+
+    fn project_settings_format(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        observation: &culprit_protocol::settings::SettingObservation,
+    ) -> Option<culprit_model::catalog::Setting> {
+        culprit_mysql_knowledge::settings::project(format.mysql_flavor()?, observation)
+    }
+
+    fn settings_format_product_version(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        version: &str,
+    ) -> Option<(&'static str, String)> {
+        culprit_mysql_knowledge::settings::product_version(format.mysql_flavor()?, version)
+    }
+
+    fn settings_format_product_label(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        product: &culprit_model::products::ProductDescriptor,
+        version: &str,
+    ) -> String {
+        if format.mysql_flavor().is_some() {
+            culprit_mysql_portable::version::product_label(product, version)
+        } else {
+            format!("{} {version}", product.label)
+        }
     }
 }

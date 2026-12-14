@@ -50,9 +50,7 @@ impl CaptureEnvelope for ClickhouseFact {
     }
 
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool {
-        snapshot.dataset == SnapshotDataset::Operational
-            && snapshot.is_valid()
-            && self.investigation().is_some_and(ClickHouseInvestigation::is_valid)
+        self.validates_operational_scope(snapshot.dataset == SnapshotDataset::Operational, snapshot.is_valid())
     }
 
     fn scope_partition_is_consistent(
@@ -60,10 +58,12 @@ impl CaptureEnvelope for ClickhouseFact {
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
     ) -> bool {
-        snapshot.dataset == SnapshotDataset::Operational
-            && self
-                .investigation()
-                .is_some_and(|focus| focus.matches_capture(&source.source, &source.target, &source.partition))
+        self.matches_operational_partition(
+            snapshot.dataset == SnapshotDataset::Operational,
+            &source.source,
+            &source.target,
+            &source.partition,
+        )
     }
 
     fn matches_selection_scope(
@@ -72,11 +72,14 @@ impl CaptureEnvelope for ClickhouseFact {
         snapshot: &StateSnapshotDescription,
         requested: &Self,
     ) -> bool {
-        self.investigation().is_some_and(|focus| {
-            snapshot.dataset == SnapshotDataset::Operational
-                && requested.investigation() == Some(focus)
-                && focus.matches_capture(&source.source, &source.target, &source.partition)
-        }) && source.observation.covers_request()
+        self.matches_operational_selection(
+            snapshot.dataset == SnapshotDataset::Operational,
+            &source.source,
+            &source.target,
+            &source.partition,
+            source.observation.covers_request(),
+            requested,
+        )
     }
 
     fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind> {
@@ -84,9 +87,7 @@ impl CaptureEnvelope for ClickhouseFact {
     }
 
     fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: SnapshotDataset) -> bool {
-        dataset == SnapshotDataset::Operational
-            && matches!(subject, CollectionSubject::Database)
-            && self.investigation().is_some_and(ClickHouseInvestigation::is_valid)
+        self.is_valid_operational_selection(dataset == SnapshotDataset::Operational, subject)
     }
 
     fn is_recorded_execution_selection(&self, dataset: SnapshotDataset) -> bool {
@@ -94,8 +95,7 @@ impl CaptureEnvelope for ClickhouseFact {
     }
 
     fn matches_recorded_execution_scope(&self, dataset: SnapshotDataset, scope: &DiagnosticScope) -> bool {
-        dataset == SnapshotDataset::Operational
-            && self.investigation().is_some_and(|focus| focus.matches_target(&scope.target))
+        self.matches_operational_target(dataset == SnapshotDataset::Operational, &scope.target)
             && RecordedExecutionFocus::selector_for_scope(scope)
                 == Some(RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution))
     }

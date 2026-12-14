@@ -16,6 +16,7 @@ pub mod sql_lint;
 pub mod statements;
 pub mod wait_policy;
 
+pub mod analysis_policy;
 pub mod autovacuum;
 pub mod backend_activity;
 pub mod checkpoint_pressure;

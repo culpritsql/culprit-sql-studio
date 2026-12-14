@@ -20,15 +20,14 @@ impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
         })
     }
     fn owns_database_replication(engine: &EngineId) -> bool {
-        culprit_mysql_knowledge::replication::owns_database_replication(engine)
-            || culprit_postgres_knowledge::replication::owns_database_replication(engine)
+        crate::engines::native_spec_for_id(engine).owns_database_replication()
     }
     fn settings_partition<'a>(
         execution: &'a NativeReadContext,
         settings: &NativeSettingsContext,
     ) -> Option<&'a SourcePartition> {
         let engine = execution.target.engine();
-        let local = culprit_mssql::read_sources::settings_acquisition_uses_execution_partition(&engine);
+        let local = crate::engines::native_spec_for_id(&engine).settings_acquisition_uses_execution_partition();
         settings.is_valid_for(engine).then_some(if local { &execution.partition } else { &SourcePartition::Target })
     }
 }
