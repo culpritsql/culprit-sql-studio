@@ -76,6 +76,32 @@ fn compared(row: &crate::Observation, previous: &CompilationBaseline) -> Compila
 }
 
 #[test]
+fn absent_capture_context_does_not_authorize_another_engines_compilation_report_or_comparison() {
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+
+    let previous = baseline(&observation("2"));
+    let row = current("3");
+    let source = source(SourceState::Collected);
+    let input = CompilationEvidence {
+        engine: crate::analysis::test_access(&MSSQL),
+        context: None,
+        observations: &[&row],
+        source: Some(&source),
+        definitions: None,
+    };
+    let report = crate::analysis::compilation::explain(input).unwrap();
+    assert_eq!(report.entries.len(), 1);
+    let comparison = super::compare(input, &previous).unwrap();
+    assert!(comparison.entries.is_empty());
+    assert!(comparison.issues.contains(&Issue::NativeContextUnavailable));
+    let foreign = CompilationEvidence { engine: crate::analysis::test_access(&POSTGRES), ..input };
+    assert_eq!(
+        (crate::analysis::compilation::explain(foreign).is_err(), super::compare(foreign, &previous).is_err()),
+        (true, true)
+    );
+}
+
+#[test]
 fn exact_counter_changes_above_double_precision_are_not_lifetime_count_or_memory_totals() {
     let previous = baseline(&observation("9007199254740993"));
     let row = current("9007199254740994");
