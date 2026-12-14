@@ -67,6 +67,8 @@ pub fn native_wait_class(native: Option<&str>) -> Option<ActivityWaitClass> {
 
 pub const POSTGRES_TRANSACTION_METADATA_SOURCE: &str = "postgres-transaction-metadata";
 pub const MAX_TRANSACTION_METADATA_BACKENDS: usize = 32;
+/// One initial wait and one independently qualified continuation per episode.
+pub const MAX_TRANSACTION_METADATA_OBSERVATIONS: usize = 2;
 
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
