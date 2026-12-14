@@ -7,7 +7,15 @@ use crate::{
 use culprit_model::{Result, SharedResourceKind};
 
 impl<Dataset, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<Dataset>>
-    SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
+    SourceObservation<
+        Dataset,
+        Settings,
+        Profile,
+        crate::request_work::FocusedRequestResult<Activity>,
+        Blocking,
+        Scope,
+        Fact,
+    >
 {
     /// A guarded read needs the actual executor's role. An activity scope keeps its
     /// original census clock, while a snapshot follow-up retains the execution header.

@@ -8,8 +8,16 @@ use crate::{
 use culprit_model::{Result, time::ObservationBounds};
 use std::borrow::Cow;
 
-impl<D, Settings, Profile, Request, Blocking, Scope, Fact: SnapshotProof<DatasetFields<D>>>
-    SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
+impl<D, Settings, Profile, Activity, Blocking, Scope, Fact: SnapshotProof<DatasetFields<D>>>
+    SourceObservation<
+        DatasetFields<D>,
+        Settings,
+        Profile,
+        crate::request_work::FocusedRequestResult<Activity>,
+        Blocking,
+        Scope,
+        Fact,
+    >
 {
     pub fn accepts_statement_counter(
         source: &impl CollectionSource<Observation = Self>,
