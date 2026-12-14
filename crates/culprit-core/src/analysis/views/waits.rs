@@ -125,7 +125,8 @@ mod tests {
             "mssql" => include_str!("../../../../../fixtures/mssql-demo.json"),
             "postgres" => include_str!("../../../../../fixtures/postgres-demo.json"),
             "mysql" => include_str!("../../../../../fixtures/mysql-demo.json"),
-            "sqlite" | "clickhouse" => panic!("no sampled waits fixture for {engine:?}"),
+            "sqlite" => include_str!("../../../../../fixtures/sqlite-demo.json"),
+            "clickhouse" => include_str!("../../../../../fixtures/clickhouse-demo.json"),
             "yugabyte" => include_str!("../../../../../fixtures/yugabyte-demo.json"),
             _ => unreachable!("fixture requires a built-in engine"),
         };

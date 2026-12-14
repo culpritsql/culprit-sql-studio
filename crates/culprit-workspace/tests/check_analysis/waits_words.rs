@@ -378,8 +378,7 @@ fn yugabyte_and_sqlite_say_what_they_keep() {
     let mut s = snapshot("yugabyte-demo.json");
     s.waits = vec![wait("RPC", 100.0)];
     let mut out = vec![said(&observations(&s).unwrap())];
-    let mut s = snapshot("postgres-demo.json");
-    s.server.engine = culprit_portable_roster::engine_ids::SQLITE;
+    let mut s = snapshot("sqlite-demo.json");
     s.waits = vec![wait("Other", 100.0)];
     out.push(said(&observations(&s).unwrap()));
     same(
