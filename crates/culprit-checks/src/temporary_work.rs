@@ -34,6 +34,14 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 
 pub struct TemporaryWorkDiagnosis;
 
+pub struct TemporaryWork<'s> {
+    query: &'s QueryStat,
+    comparison: Option<WorkComparison<'s>>,
+    evidence: TemporaryWorkEvidence<'s>,
+    totals: Option<&'s Workload>,
+    stopped: bool,
+}
+
 impl Diagnosis for TemporaryWorkDiagnosis {
     type Case<'s> = TemporaryWork<'s>;
 

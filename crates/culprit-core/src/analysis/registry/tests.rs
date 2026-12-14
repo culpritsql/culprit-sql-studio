@@ -138,9 +138,9 @@ fn native_declarations_select_only_their_own_roster_and_publish_their_capability
     let engines = crate::CheckEngines::Admitted(&roster);
     let registrations = crate::analysis::all();
     for (owner, declaration) in [
-        (MSSQL, culprit_mssql::heap_table::HeapTableDiagnosis::declaration()),
-        (MYSQL, culprit_mysql_knowledge::checks::RowLockWaitsDiagnosis::declaration()),
-        (POSTGRES, culprit_postgres_knowledge::dead_rows::DeadRowsDiagnosis::declaration()),
+        (MSSQL, &*culprit_mssql::heap_table::DECLARATION),
+        (MYSQL, &*culprit_mysql_knowledge::checks::ROW_LOCK_WAITS),
+        (POSTGRES, &*culprit_postgres_knowledge::dead_rows::DECLARATION),
     ] {
         let registration =
             registrations.iter().find(|candidate| candidate.info_in(engines).id == declaration.id).unwrap();

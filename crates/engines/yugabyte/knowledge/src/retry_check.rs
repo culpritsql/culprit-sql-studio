@@ -1,4 +1,6 @@
 //! Qualify exact retry counters against the captured statement and local member.
+use std::sync::LazyLock;
+
 use crate::retries::{
     StatementRetryCounts, exact_calls, frequent, retry_recommendation, retry_summary, retry_title, retry_verdict,
 };
@@ -25,22 +27,20 @@ pub struct RetryReading {
     pub counts: StatementRetryCounts,
 }
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let id = CheckId::parse("internal-retries").expect("declared check ID");
+    let mut declaration = CheckDecl::new(id, Category::Queries);
+    declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
+    declaration
+});
+
 pub struct InternalRetriesDiagnosis {
     evidence: Contributed<Vec<RetryReading>>,
-    declaration: CheckDecl,
 }
 
 impl InternalRetriesDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("internal-retries").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Queries);
-        declaration.applicability = Applicability::Engines(APPLICABLE_ENGINES);
-        declaration
-    }
-
     pub fn bind(evidence: Contributed<Vec<RetryReading>>) -> Self {
-        let declaration = Self::declaration();
-        Self { evidence, declaration }
+        Self { evidence }
     }
 }
 
@@ -48,7 +48,7 @@ impl Diagnosis for InternalRetriesDiagnosis {
     type Case<'s> = RetriedStatement<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

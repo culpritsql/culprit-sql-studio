@@ -13,7 +13,7 @@ use culprit_mssql::pressure_checks::storage_capacity::StorageCapacityDiagnosis;
 use culprit_mssql::resources::space::allocations::AllocationEvidence;
 
 pub fn storage_capacity_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    StorageCapacityDiagnosis::declaration().info(
+    culprit_mssql::pressure_checks::storage_capacity::DECLARATION.info(
         engines.roster().engines(),
         t!("check.storage_capacity.info.title"),
         t!("check.storage_capacity.info.description"),

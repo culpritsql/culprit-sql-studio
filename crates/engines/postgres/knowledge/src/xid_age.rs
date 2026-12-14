@@ -1,5 +1,7 @@
 //! PostgreSQL's transaction age, freeze threshold, and the qualified holder of the data horizon.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict,
     Wording, Words, evidence::Requirement, maintenance::cleanup_holders_phrase,
@@ -9,24 +11,23 @@ use culprit_model::finding::{Category, Confidence, Subject, SubjectKind};
 use culprit_model::resources::OpenTransaction;
 use culprit_model::{Capability, CheckId, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let id = CheckId::parse("xid-age").expect("declared check ID");
+    let mut declaration = CheckDecl::new(id, Category::Maintenance);
+    declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
+    declaration.capabilities = &[Capability::TableStats];
+    declaration.requires =
+        &[Requirement::Observed(|scan| scan.base().fields().tables.iter().any(|table| table.xid_age.is_some()))];
+    declaration
+});
+
 pub struct XidAgeDiagnosis {
     holders: Contributed<Vec<OpenTransaction>>,
-    declaration: CheckDecl,
 }
 
 impl XidAgeDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("xid-age").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Maintenance);
-        declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
-        declaration.capabilities = &[Capability::TableStats];
-        declaration.requires =
-            &[Requirement::Observed(|scan| scan.base().fields().tables.iter().any(|table| table.xid_age.is_some()))];
-        declaration
-    }
-
     pub fn bind(holders: Contributed<Vec<OpenTransaction>>) -> Self {
-        Self { holders, declaration: Self::declaration() }
+        Self { holders }
     }
 }
 
@@ -34,7 +35,7 @@ impl Diagnosis for XidAgeDiagnosis {
     type Case<'s> = XidAge<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

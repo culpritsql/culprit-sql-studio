@@ -6,10 +6,9 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_model::finding::CheckInfo;
 use culprit_model::t;
-use culprit_yugabyte_knowledge::retry_check::InternalRetriesDiagnosis;
 
 pub fn internal_retries_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    InternalRetriesDiagnosis::declaration().info(
+    culprit_yugabyte_knowledge::retry_check::DECLARATION.info(
         engines.roster().engines(),
         t!("check.internal_retries.info.title"),
         t!("check.internal_retries.info.description"),
@@ -27,7 +26,7 @@ fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>>
 
 #[cfg(test)]
 mod tests {
-    use super::{Finding, InternalRetriesDiagnosis, run};
+    use super::{Finding, run};
     use culprit_model::identity::NativeQueryIdentity;
     use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
 
@@ -67,7 +66,7 @@ mod tests {
                 &[],
             )
             .unwrap();
-            let owner = InternalRetriesDiagnosis::declaration();
+            let owner = &culprit_yugabyte_knowledge::retry_check::DECLARATION;
             let retained = retained.into_iter().filter(|finding| finding.check == owner.id).collect::<Vec<_>>();
             assert_eq!(serde_json::to_value(live).unwrap(), serde_json::to_value(retained).unwrap());
             snapshot.workload.as_mut().unwrap().queries[0].native_identity = None;

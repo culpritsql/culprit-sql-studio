@@ -1,5 +1,7 @@
 //! Qualify observed JIT work and the settings advice those readings permit.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, Requirement, complete_workload, query_stopped},
@@ -12,34 +14,25 @@ use culprit_model::finding::{
 use culprit_model::workload::{Cadence, QueryStat, Workload};
 use culprit_model::{CheckId, Fix, Result, SettingChange, Severity, Unit, format, key, t};
 
-pub struct JitOverheadDiagnosis {
-    declaration: CheckDecl,
-}
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = CheckDecl::new(CheckId::parse("jit-overhead").expect("declared check ID"), Category::Queries);
+    declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+    declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        scan.base().fields().workload.as_ref().is_some_and(|workload| {
+            workload.queries.iter().any(|query| query.costs.as_ref().is_some_and(|costs| costs.jit_ms.is_some()))
+        })
+    })];
+    declaration
+});
 
-impl JitOverheadDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("jit-overhead").expect("declared check ID"), Category::Queries);
-        declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-        declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            scan.base().fields().workload.as_ref().is_some_and(|workload| {
-                workload.queries.iter().any(|query| query.costs.as_ref().is_some_and(|costs| costs.jit_ms.is_some()))
-            })
-        })];
-        declaration
-    }
-
-    pub fn bind() -> Self {
-        Self { declaration: Self::declaration() }
-    }
-}
+pub struct JitOverheadDiagnosis;
 
 impl Diagnosis for JitOverheadDiagnosis {
     type Case<'s> = JitOverhead<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

@@ -1,5 +1,7 @@
 //! Decide storage capacity from exact native measurements or independently supported chart data.
 
+use std::sync::LazyLock;
+
 use super::allocation::{Allocation, AllocationReading, CAPACITY_SOURCES};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
@@ -14,36 +16,35 @@ use culprit_model::{i18n::MessageValue, message};
 pub const CAPACITY_WARNING_PERCENT: u32 = 90;
 pub const CAPACITY_ATTENTION_PERCENT: u32 = 95;
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("storage-capacity").expect("declared check ID"), Category::Configuration);
+    declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        let sources = &scan.base().fields().sources;
+        CAPACITY_SOURCES.iter().all(|name| {
+            culprit_model::coverage::source_outcome(sources, name)
+                .is_some_and(|source| matches!(source.state, SourceState::Collected | SourceState::Empty))
+        })
+    })];
+    declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
+    declaration
+});
+
 pub struct StorageCapacityDiagnosis {
-    declaration: CheckDecl,
     readings: Contributed<Vec<AllocationReading>>,
 }
 
 impl StorageCapacityDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("storage-capacity").expect("declared check ID"), Category::Configuration);
-        declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            let sources = &scan.base().fields().sources;
-            CAPACITY_SOURCES.iter().all(|name| {
-                culprit_model::coverage::source_outcome(sources, name)
-                    .is_some_and(|source| matches!(source.state, SourceState::Collected | SourceState::Empty))
-            })
-        })];
-        declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
-        declaration
-    }
-
     pub fn bind(readings: Contributed<Vec<AllocationReading>>) -> Self {
-        Self { declaration: Self::declaration(), readings }
+        Self { readings }
     }
 }
 
 impl Diagnosis for StorageCapacityDiagnosis {
     type Case<'s> = FullSpace;
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
