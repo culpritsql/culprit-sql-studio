@@ -1,6 +1,6 @@
 //! Worker answers require a native process scope and a single authenticated worker-queue point.
 use culprit_protocol::source_read::SnapshotReceipts;
-pub mod incident;
+mod incident;
 
 use super::{SharedResourceReadScope, WORKER_QUEUE_SOURCE};
 use crate::request_work::workers::{
@@ -92,8 +92,11 @@ impl WorkerStarvationAnswer {
             || point.context != self.result_context
             || point.worker_scope != self.worker_scope
             || point.observed_at != self.observed_at
-            || WorkerStarvationEvidence::from_point(point)? != self.evidence
         {
+            return Err(locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let evidence = WorkerStarvationEvidence::from_point(point)?;
+        if evidence != self.evidence {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
         Ok(report::render(
@@ -101,7 +104,7 @@ impl WorkerStarvationAnswer {
             self.worker_scope.clone(),
             self.observed_at.clone(),
             self.source_state,
-            self.evidence.clone(),
+            evidence,
         ))
     }
 

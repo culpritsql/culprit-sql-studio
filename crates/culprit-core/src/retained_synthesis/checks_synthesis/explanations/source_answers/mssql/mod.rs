@@ -1,15 +1,15 @@
-mod execution_profiles;
 mod output_grant;
 mod query_compilation;
 mod relational_inputs;
-mod workers;
 
 use super::super::mssql::task_space_report;
 use super::{AnswerCapture, Explanation, MssqlAnswer, Result, Roster, invalid};
+use crate::facts::{EngineFact, MssqlFact};
 use crate::retained_synthesis::checks_synthesis::explanations::mssql::participants::bind_request;
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use culprit_model::locate_error;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
+use culprit_protocol::DiagnosticEvidenceRef;
 
 fn temporary(
     result: &AnswerCapture<'_>,
@@ -34,6 +34,14 @@ fn temporary(
     Ok(())
 }
 
+fn reopened_point<'a>(result: &AnswerCapture<'a>, reference: &DiagnosticEvidenceRef) -> Result<Option<&'a MssqlFact>> {
+    let Some(row) = result.record(reference)? else { return Ok(None) };
+    let Some(EngineFact::Mssql(fact)) = row.operational().and_then(|row| row.body.engine_fact()) else {
+        return Err(locate_error!(invalid()));
+    };
+    Ok(Some(fact))
+}
+
 impl MssqlAnswer {
     pub(super) fn append_retained(
         &self,
@@ -45,9 +53,23 @@ impl MssqlAnswer {
         match self {
             MssqlAnswer::TemporaryResources(answer) => temporary(result, answer, roster, followup),
             MssqlAnswer::QueryCompilation(answer) => query_compilation::append(result, answer, roster, followup),
-            MssqlAnswer::WorkerStarvation(answer) => workers::append(result, answer, followup),
+            MssqlAnswer::WorkerStarvation(answer) => match reopened_point(result, &answer.point)? {
+                Some(MssqlFact::MssqlWorkerStarvation(point)) => {
+                    followup.merge_followup(answer.retained_explanation(point)?);
+                    Ok(())
+                }
+                None => Ok(()),
+                _ => Err(locate_error!(invalid())),
+            },
             MssqlAnswer::RelationalInputs(answer) => relational_inputs::append(result, answer, roster, followup),
-            MssqlAnswer::CurrentExecutionProfile(answer) => execution_profiles::append(result, answer, followup),
+            MssqlAnswer::CurrentExecutionProfile(answer) => match reopened_point(result, &answer.observation)? {
+                Some(MssqlFact::MssqlCurrentExecutionProfile(point)) => {
+                    followup.merge_followup(answer.retained_explanation(point)?);
+                    Ok(())
+                }
+                None => Ok(()),
+                _ => Err(locate_error!(invalid())),
+            },
             MssqlAnswer::OutputGrantRetention(answer) => output_grant::append(focus, result, answer, roster, followup),
         }
     }
