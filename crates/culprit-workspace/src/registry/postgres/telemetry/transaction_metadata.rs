@@ -38,10 +38,7 @@ fn open(
     request.budget = bounded_budget(&request.budget);
     let reader = driver.read_focused(selected(&request)?, request.budget.clone(), profile.clone(), Ok(None));
     let frozen = FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_transaction), &request)?;
-    Ok(match profile {
-        Some(guard) => Box::new(culprit_core::read_adapter::GuardedTelemetrySource::new(frozen, guard)),
-        None => Box::new(frozen),
-    })
+    Ok(culprit_core::read_adapter::bind_profiled_source(frozen, profile))
 }
 fn question(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceReadExecutionScope)> {
     let CollectionSelection::SourceRead { focus, execution } = &request.selection else {

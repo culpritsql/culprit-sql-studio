@@ -2,20 +2,23 @@
 
 use crate::telemetry::*;
 use culprit_model::error::Result;
-use culprit_model::error_detail::CollectionStop;
-use culprit_protocol::{NativeReadContext, SourceShutdown, TelemetryStream};
+use culprit_protocol::{SourceShutdown, TelemetryStream};
 use culprit_read::NativeProfileGuard;
 
-pub struct GuardedTelemetrySource<S> {
+/// Use the same guard as the held native reader. Ordinary reads have no profile.
+pub fn bind_profiled_source<S: TelemetrySource + 'static>(
     inner: S,
-    guard: NativeProfileGuard,
-    initial: Option<NativeReadContext>,
+    guard: Option<NativeProfileGuard>,
+) -> Box<dyn TelemetrySource> {
+    match guard {
+        Some(guard) => Box::new(GuardedTelemetrySource { inner, guard }),
+        None => Box::new(inner),
+    }
 }
 
-impl<S: TelemetrySource> GuardedTelemetrySource<S> {
-    pub fn new(inner: S, guard: NativeProfileGuard) -> Self {
-        Self { inner, guard, initial: None }
-    }
+struct GuardedTelemetrySource<S> {
+    inner: S,
+    guard: NativeProfileGuard,
 }
 
 #[async_trait::async_trait]
@@ -25,7 +28,6 @@ impl<S: TelemetrySource> TelemetrySource for GuardedTelemetrySource<S> {
         let description = self.inner.describe().await?;
         let context = description.investigation_read_context()?;
         self.guard.bind_native(&context, self.guard.observed_generation())?;
-        self.initial = Some(context);
         Ok(description)
     }
 
@@ -38,11 +40,12 @@ impl<S: TelemetrySource> TelemetrySource for GuardedTelemetrySource<S> {
     }
 
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        self.guard.check_connection(self.guard.observed_generation())?;
+        self.guard.checked_binding()?;
         self.inner.read_page(stream, cursor).await
     }
 
     async fn finish(&mut self) -> Result<SourceCompletion> {
+        let initial = self.guard.checked_binding()?;
         let completion = self.inner.finish().await?;
         if completion != SourceCompletion::Changed {
             let final_context = match &completion {
@@ -55,7 +58,7 @@ impl<S: TelemetrySource> TelemetrySource for GuardedTelemetrySource<S> {
                         ),
                     ..
                 } => execution.as_ref(),
-                _ => self.initial.as_ref().ok_or_else(changed)?,
+                _ => initial,
             };
             self.guard.verify_final(final_context, self.guard.observed_generation())?;
         }
@@ -65,7 +68,4 @@ impl<S: TelemetrySource> TelemetrySource for GuardedTelemetrySource<S> {
     async fn close(&mut self) -> SourceShutdown {
         self.inner.close().await
     }
-}
-fn changed() -> culprit_model::error::Error {
-    CollectionStop::SourceChanged.error()
 }

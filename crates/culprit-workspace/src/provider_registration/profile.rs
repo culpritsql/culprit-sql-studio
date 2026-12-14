@@ -130,7 +130,7 @@ mod tests {
             let admission = baseline_profile_expectation(&request, &context, move || flag.load(Ordering::Acquire));
             let guard = admission.open_guard(&request).unwrap();
             guard.check_connection(Some(1)).unwrap();
-            let mut source = culprit_core::read_adapter::GuardedTelemetrySource::new(fixture.reader(), guard);
+            let mut source = culprit_core::read_adapter::bind_profiled_source(fixture.reader(), Some(guard));
             source.describe().await.unwrap();
             source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap();
             active.store(!retired, Ordering::Release);

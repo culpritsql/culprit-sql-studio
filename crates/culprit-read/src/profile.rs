@@ -88,6 +88,12 @@ impl NativeProfileGuard {
         Ok(())
     }
 
+    /// Population and completion calls require a live, bound reader. Discovery alone cannot admit data.
+    pub fn checked_binding(&self) -> Result<&NativeReadContext> {
+        self.check_connection(self.observed_generation())?;
+        self.state.binding.get().ok_or_else(|| self.refuse())
+    }
+
     /// The source's existing final witness remains mandatory; matching old profile names is insufficient.
     pub fn verify_final(&self, context: &NativeReadContext, connection_generation: Option<u64>) -> Result<()> {
         self.check_connection(connection_generation)?;
@@ -176,15 +182,27 @@ mod tests {
     }
 
     #[test]
+    fn discovery_without_a_binding_cannot_start_population_or_complete_the_read() {
+        let guard = NativeProfileGuard::new(Arc::new(ToggleApproval(Arc::new(AtomicBool::new(true)))));
+        guard.check_connection(Some(7)).unwrap();
+        let reader = guard.clone();
+        let error = reader.checked_binding().unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        assert!(guard.bind_native(&context(), Some(7)).is_err());
+    }
+
+    #[test]
     fn losing_the_held_session_fences_discovery_and_final_observation() {
         let guard = NativeProfileGuard::new(Arc::new(ToggleApproval(Arc::new(AtomicBool::new(true)))));
         let reader: &dyn culprit_protocol::text_query::ReadBinding = &guard;
         reader.check_connection(Some(7)).unwrap();
         reader.bind_native(&context(), Some(7)).unwrap();
+        assert_eq!(guard.checked_binding().unwrap(), &context());
         reader.verify_final(&context(), Some(7)).unwrap();
         let error = reader.check_connection(None).unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert!(reader.verify_final(&context(), Some(7)).is_err());
+        assert!(guard.checked_binding().is_err());
     }
 
     #[test]

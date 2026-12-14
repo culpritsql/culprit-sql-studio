@@ -43,10 +43,7 @@ fn open(
     };
     let reader = driver.read_progress(mode, origin, request.budget.clone(), profile.clone())?;
     let frozen = FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_focused_frame), &request)?;
-    Ok(match profile {
-        Some(guard) => Box::new(culprit_core::read_adapter::GuardedTelemetrySource::new(frozen, guard)),
-        None => Box::new(frozen),
-    })
+    Ok(culprit_core::read_adapter::bind_profiled_source(frozen, profile))
 }
 
 #[cfg(test)]
