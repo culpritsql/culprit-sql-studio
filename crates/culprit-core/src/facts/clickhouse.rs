@@ -30,7 +30,7 @@ pub(super) trait CaptureEnvelope {
         &self,
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
-        request: &CollectionRequest,
+        requested: &Self,
     ) -> bool;
     fn selection_recipe_kind(&self, dataset: SnapshotDataset) -> Option<FocusedRecipeKind>;
     fn is_valid_snapshot_selection(&self, subject: &CollectionSubject, dataset: SnapshotDataset) -> bool;
@@ -81,16 +81,8 @@ impl CaptureEnvelope for ClickhouseFact {
         &self,
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
-        request: &CollectionRequest,
+        requested: &Self,
     ) -> bool {
-        let CollectionSelection::Snapshot {
-            dataset: SnapshotDataset::Operational,
-            input: Some(SnapshotInput::Target(target)),
-        } = &request.selection
-        else {
-            return false;
-        };
-        let EngineFact::Clickhouse(requested) = target.as_ref() else { return false };
         self.investigation().is_some_and(|focus| {
             snapshot.dataset == SnapshotDataset::Operational
                 && requested.investigation() == Some(focus)

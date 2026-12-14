@@ -36,12 +36,7 @@ pub(super) trait MysqlRecords: Sized {
         source: &CollectionDescription,
         snapshot: &StateSnapshotDescription,
     ) -> bool;
-    fn matches_selection_scope(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        request: &CollectionRequest,
-    ) -> bool;
+    fn matches_selection_scope(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool;
     fn accepts_scoped_operational_row(
         &self,
         source: &CollectionDescription,
@@ -120,22 +115,12 @@ impl MysqlRecords for MysqlFact {
         }
     }
 
-    fn matches_selection_scope(
-        &self,
-        source: &CollectionDescription,
-        snapshot: &StateSnapshotDescription,
-        request: &CollectionRequest,
-    ) -> bool {
-        let CollectionSelection::Snapshot { dataset, input: None } = &request.selection else {
-            return false;
-        };
+    fn matches_selection_scope(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool {
         match self {
             Self::MysqlEventsScope { metadata } => {
-                *dataset == SnapshotDataset::Jobs && event_metadata_matches_source(metadata, source, snapshot)
+                snapshot.dataset == SnapshotDataset::Jobs && event_metadata_matches_source(metadata, source, snapshot)
             }
-            Self::GroupReplicationScope { .. } | Self::GaleraScope { .. } => {
-                source.observation.covers_request() && snapshot.dataset == *dataset
-            }
+            Self::GroupReplicationScope { .. } | Self::GaleraScope { .. } => source.observation.covers_request(),
             _ => false,
         }
     }

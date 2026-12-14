@@ -1,11 +1,8 @@
 //! Bind a collector control record to its authenticated native or configured source.
 use super::{CollectionDescription, SourceObservation};
-use culprit_model::{Result, time::SourceContinuity};
-use culprit_protocol::connection_control::{
-    COLLECTOR_CONNECTION_SOURCE, CollectorConnectionDescription, CollectorConnectionNativeLink,
-    CollectorConnectionObservation,
-};
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_model::Result;
+use culprit_protocol::CollectionTarget;
+use culprit_protocol::connection_control::{CollectorConnectionNativeLink, CollectorConnectionObservation};
 
 impl CollectionDescription {
     pub fn native_connection_link(&self) -> Result<Option<CollectorConnectionNativeLink>> {
@@ -22,18 +19,8 @@ impl CollectionDescription {
         }))
     }
 
-    pub(super) fn connection_attempt_header(&self) -> Option<&CollectorConnectionDescription> {
-        let SourceObservation::CollectorConnection(header) = &self.observation else { return None };
-        (header.is_valid()
-            && self.source == COLLECTOR_CONNECTION_SOURCE
-            && matches!(&self.target, CollectionTarget::ConfiguredConnection(target) if target.is_valid())
-            && self.partition == SourcePartition::Target
-            && self.continuity == SourceContinuity::Unverified)
-            .then_some(header)
-    }
-
     pub fn accepts_connection_attempt(&self, row: &CollectorConnectionObservation) -> bool {
-        self.connection_attempt_header().is_some_and(|header| row.matches_attempt(header))
+        SourceObservation::connection_attempt_header(self).is_some_and(|header| row.matches_attempt(header))
     }
 }
 
