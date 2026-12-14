@@ -444,6 +444,7 @@ fn is_iso_date(value: &str) -> bool {
 /// Normalized table storage and update statistics.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
+#[ts(rename = "PortableTableStorage")]
 pub struct TableStorage {
     /// Updates that stayed on the same page and wrote no index entries (n_tup_hot_upd).
     pub hot_updates: Option<f64>,
