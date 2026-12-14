@@ -928,6 +928,39 @@ async fn revision_capture() -> EvidenceCapture {
 }
 
 #[tokio::test]
+async fn exported_and_sparse_revision_rows_must_keep_the_original_controller_clock() {
+    use crate::retained_synthesis::incident_history::bind_original;
+    let capture = revision_capture().await;
+    let original = capture.verified_original().unwrap();
+    let row = original.records()[0].row();
+    let export =
+        |record| <TelemetryRecord as culprit_protocol::CaptureExport>::export(original.source(), &row.capture, record);
+    let bind =
+        |point: &ExportedRecord| bind_original(original.source(), original.original(), &[(point, 0)], false).map(drop);
+    assert_eq!(export(row.record.clone()).unwrap(), *row);
+    row.record.validate_retained_native_row(original.source()).unwrap();
+    bind(row).unwrap();
+
+    let mut changed = row.clone();
+    let TelemetryRecord::Operational(point) = &mut changed.record else { panic!("expected revision") };
+    let crate::ObservationBody::DiagnosticRevision(revision) = &mut point.body else { panic!("expected revision") };
+    // Analysis time is external to the revision ID. A valid row still needs its owning capture.
+    revision.analyzed_at = culprit_model::UtcInstant::parse("2020-01-01T12:00:01.000000001Z").unwrap();
+    assert!(revision.is_valid());
+    let mut admitted = Vec::new();
+    if export(changed.record.clone()).is_ok() {
+        admitted.push("export");
+    }
+    if changed.record.validate_retained_native_row(original.source()).is_ok() {
+        admitted.push("native replay");
+    }
+    if bind(&changed).is_ok() {
+        admitted.push("sparse history");
+    }
+    assert!(admitted.is_empty(), "changed analysis time accepted by {admitted:?}");
+}
+
+#[tokio::test]
 async fn reopened_incidents_require_the_original_history_links_and_source_metadata() {
     use crate::retained_synthesis::incident_history::{explain_revisions, retained};
     use culprit_evidence::reader_contract::archive::ArchiveDomain;
