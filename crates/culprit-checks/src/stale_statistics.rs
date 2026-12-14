@@ -80,8 +80,8 @@ pub struct StaleStatsDiagnosis<'a> {
 
 impl<'a> StaleStatsDiagnosis<'a> {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("stale-stats").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Maintenance);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("stale-stats").expect("declared check ID"), Category::Maintenance);
         declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().stale_stats);
         declaration.capabilities = &[Capability::Statistics];
         // No complete native statistics source is present in the portable scan.

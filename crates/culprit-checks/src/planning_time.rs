@@ -26,8 +26,8 @@ pub struct PlanningTimeDiagnosis {
 
 impl PlanningTimeDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("planning-time").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Queries);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("planning-time").expect("declared check ID"), Category::Queries);
         declaration.applicability =
             Applicability::Where(|engine| engine.spec().check_support().large_rows_or_log_or_planning);
         declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

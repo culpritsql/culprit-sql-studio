@@ -35,8 +35,8 @@ pub struct LockTimeDiagnosis<'a> {
 
 impl<'a> LockTimeDiagnosis<'a> {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("lock-time").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Queries);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("lock-time").expect("declared check ID"), Category::Queries);
         declaration.refine_role = Some(FindingRole::LockTime);
         declaration.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.measured_wait_ms(WaitClass::Lock).is_some())

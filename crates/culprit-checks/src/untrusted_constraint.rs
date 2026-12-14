@@ -35,8 +35,8 @@ pub struct UntrustedConstraintDiagnosis {
 
 impl UntrustedConstraintDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("untrusted-constraint").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Maintenance);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("untrusted-constraint").expect("declared check ID"), Category::Maintenance);
         declaration.applicability = Applicability::Where(applies);
         declaration.requires = &[Requirement::Source("constraints")];
         declaration

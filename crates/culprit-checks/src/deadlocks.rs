@@ -156,8 +156,8 @@ pub struct DeadlocksDiagnosis(CheckDecl);
 
 impl DeadlocksDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("deadlocks").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Queries);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("deadlocks").expect("declared check ID"), Category::Queries);
         declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().deadlocks);
         declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
         declaration.requires = &[Requirement::Observed(complete_graph_history)];

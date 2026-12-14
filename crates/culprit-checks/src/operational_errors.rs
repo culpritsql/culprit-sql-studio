@@ -23,8 +23,8 @@ pub struct OperationalErrorsDiagnosis {
 
 impl OperationalErrorsDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("operational-errors").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Maintenance);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("operational-errors").expect("declared check ID"), Category::Maintenance);
         declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
         declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
         // Receipt coverage remains an upper evidence gate until it is in the portable scan.
