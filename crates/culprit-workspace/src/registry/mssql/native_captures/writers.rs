@@ -101,10 +101,18 @@ async fn accept_native_writers(fixture: &mut PageFixture<'_>) -> Result<()> {
         report_phase(started, "focused-page-returned", attempt, &outcomes);
         let page_capture = page_capture?;
         require_readable_capture(&page_capture)?;
-        let Some(page) = page(&page_capture)? else { continue };
+        if page(&page_capture)?.is_none() {
+            continue;
+        }
         let reference = page_capture.reference(0)?;
         let plan = original.with_activity_frame(|frame| {
-            plan_page_wait_writer_focus(page_capture.source()?, page, &reference, &waiter, frame)
+            plan_page_wait_writer_focus(
+                page_capture.source()?,
+                &page_capture.records[0].record,
+                &reference,
+                &waiter,
+                frame,
+            )
         })?;
         let DiagnosticFocusPlan::Ready(planned) = plan else {
             *outcomes.entry("original-page-cannot-authorize-writer-question".into()).or_default() += 1;

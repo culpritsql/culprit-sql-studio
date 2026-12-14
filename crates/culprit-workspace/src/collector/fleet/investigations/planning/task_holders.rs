@@ -20,9 +20,6 @@ impl EvidencePlanner<'_> {
         else {
             return Ok(None);
         };
-        let Some(point) = row.record.operational().and_then(|row| row.body.page_wait()) else {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        };
         if resolve_optional_evidence(outbox, &target.connection, parent, self.recovery, self.cancellation)
             .await?
             .is_none()
@@ -34,7 +31,7 @@ impl EvidencePlanner<'_> {
         if original.parent != parent.capture_ref() {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
-        let plan = plan_page_task_holder_focus(&page_source, point, page, &original.activity_frame()?)?;
+        let plan = plan_page_task_holder_focus(&page_source, &row.record, page, &original.activity_frame()?)?;
         let Some(focus) = writers::ready(plan) else { return Ok(None) };
         if !episode.matches_focus(&focus) {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));

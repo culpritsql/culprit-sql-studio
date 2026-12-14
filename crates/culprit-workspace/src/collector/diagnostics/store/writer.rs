@@ -557,11 +557,8 @@ fn validate_new_episode(
     }
     if matches!(episode.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. })) {
         let frame = original.ok_or_else(|| locate_error!(integrity()))?;
-        let Some(page) = row.row.record.operational().and_then(|row| row.body.page_wait()) else {
-            return Err(locate_error!(integrity()));
-        };
         let DiagnosticFocusPlan::Ready(focus) =
-            plan_page_task_holder_focus(&input.source, page, &row.reference, frame)?
+            plan_page_task_holder_focus(&input.source, &row.row.record, &row.reference, frame)?
         else {
             return Err(locate_error!(integrity()));
         };

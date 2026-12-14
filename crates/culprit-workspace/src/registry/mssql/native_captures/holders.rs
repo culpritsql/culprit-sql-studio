@@ -351,7 +351,12 @@ fn original_focus(
         *outcomes.entry("native-holder-address-unavailable".into()).or_default() += 1;
     }
     original.with_activity_frame(|frame| {
-        match plan_page_task_holder_focus(pages.source()?, page, &pages.reference(ordinal)?, frame)? {
+        match plan_page_task_holder_focus(
+            pages.source()?,
+            &pages.records[ordinal].record,
+            &pages.reference(ordinal)?,
+            frame,
+        )? {
             DiagnosticFocusPlan::Ready(focus) => match *focus {
                 DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) => Ok(Some(*focus)),
                 _ => Err(invalid("native page planner selected a different question")),

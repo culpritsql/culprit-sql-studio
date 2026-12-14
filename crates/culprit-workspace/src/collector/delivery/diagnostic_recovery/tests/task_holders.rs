@@ -141,18 +141,8 @@ impl ManualArchive {
             })
             .collect::<Vec<_>>();
         let frame = ActivityFrameEvidence::new(&fixture.activity_source, &activity, true).unwrap();
-        let TelemetryRecord::Operational(culprit_core::Observation {
-            body:
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                    culprit_core::facts::MssqlFact::PageWait(point),
-                )),
-            ..
-        }) = &exported.record
-        else {
-            panic!()
-        };
         let DiagnosticFocusPlan::Ready(question) =
-            plan_page_task_holder_focus(&fixture.page_source, point, &reference, &frame).unwrap()
+            plan_page_task_holder_focus(&fixture.page_source, &exported.record, &reference, &frame).unwrap()
         else {
             panic!()
         };

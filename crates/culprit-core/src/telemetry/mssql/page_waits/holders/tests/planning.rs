@@ -79,6 +79,14 @@ impl Scenario {
         value
     }
 
+    fn page_record(&self) -> TelemetryRecord {
+        TelemetryRecord::Operational(crate::Observation::engine_sample(
+            self.page.source.clone(),
+            self.page.key().unwrap(),
+            crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(self.page.clone()))),
+        ))
+    }
+
     fn rebind_page(&mut self) {
         self.rebind_page_as("original-task-page");
     }
@@ -110,13 +118,7 @@ impl Scenario {
                 sequence: "2".into(),
             }),
         };
-        let row = TelemetryRecord::Operational(crate::Observation::sample(
-            self.page.source.clone(),
-            self.page.key().unwrap(),
-            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
-                Box::new(self.page.clone()),
-            ))),
-        ));
+        let row = self.page_record();
         let exported = ExportedRecord::new_in(
             &self.page_source,
             &capture,
@@ -141,7 +143,7 @@ impl Scenario {
         ActivityFrameEvidence::new(&self.source, &rows, complete).unwrap()
     }
     fn plan(&self, complete: bool) -> Result<DiagnosticFocusPlan> {
-        plan_page_task_holder_focus(&self.page_source, &self.page, &self.page_ref, &self.frame(complete))
+        plan_page_task_holder_focus(&self.page_source, &self.page_record(), &self.page_ref, &self.frame(complete))
     }
 }
 
