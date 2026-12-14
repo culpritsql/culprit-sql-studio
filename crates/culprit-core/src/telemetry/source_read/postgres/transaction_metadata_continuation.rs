@@ -90,13 +90,10 @@ impl SourceReadFocus {
         if answer.observation.is_none() {
             return Ok(None);
         }
-        let TelemetryRecord::Activity(actor) = &row.record else {
-            return Ok(None);
-        };
         if reference != &episode.latest {
             return Ok(None);
         }
-        let Some(request) = episode.original_request_focus(source, actor, reference)? else {
+        let Some(request) = episode.request_from_activity_export(source, reference, row)? else {
             return Ok(None);
         };
         if !episode.matches_recorded_request_origin(&request) {
