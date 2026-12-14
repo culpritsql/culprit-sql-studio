@@ -18,6 +18,19 @@ pub(crate) fn server_setting<'a>(settings: &'a [Setting], name: &str) -> Option<
     (candidates.next().is_none() && setting.scope.eq_ignore_ascii_case("server")).then_some(setting)
 }
 
+pub(crate) const IO_TIMING: &str = "track_io_timing";
+
+pub(crate) fn io_timing_disabled(settings: &[Setting]) -> bool {
+    server_setting(settings, IO_TIMING).is_some_and(Setting::is_off)
+}
+
+pub(crate) fn timing_change(
+    server: &culprit_model::ServerInfo,
+    profile: &culprit_model::Profile,
+) -> culprit_model::SettingChange {
+    culprit_check_kit::settings::setting_change(server, IO_TIMING, &profile.setting_on(), profile)
+}
+
 fn image_compression(settings: &[Setting]) -> Option<ImageCompression> {
     let setting = server_setting(settings, WAL_COMPRESSION)?;
     if setting.is_off() {

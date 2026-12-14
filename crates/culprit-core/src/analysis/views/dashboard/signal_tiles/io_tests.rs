@@ -2,8 +2,17 @@ use super::{FileIo, FileKind, IoAccounting, Report, Severity, coherent_latency, 
 use culprit_model::reports::dashboard::TileStatus;
 use culprit_model::resources::{FileIoContext, FileScope, FileWriteOperation};
 
-fn storage(report: &Report, profile: &culprit_model::Profile) -> culprit_model::reports::dashboard::Tile {
-    super::storage(&report.snapshot, &super::super::finding_evidence(report), profile)
+fn storage(report: &Report) -> culprit_model::reports::dashboard::Tile {
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let source = crate::ResolvedReport::resolve(report, &roster).unwrap();
+    let readings = super::super::readings(source.snapshot());
+    readings.storage(
+        &super::super::finding_evidence(report),
+        culprit_model::resources::StorageIdentities::new(
+            &report.snapshot.server.database,
+            report.snapshot.redaction_stamps.as_ref(),
+        ),
+    )
 }
 
 fn file(name: &str, kind: FileKind) -> FileIo {
@@ -87,9 +96,7 @@ fn matching_file_names_and_tokens_cannot_carry_severity_across_reset_epochs() {
     let later_id = identities.key(&later.reference()).unwrap();
     assert_ne!(first_id, later_id);
 
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let profile = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec();
-    let tile = storage(&report, profile);
+    let tile = storage(&report);
     assert_eq!(tile.items.len(), 2);
     let status = |key: String| tile.items.iter().find(|item| item.id == key).unwrap().status;
     assert_eq!(status(first_id), Some(severity_status(Severity::High)));
@@ -102,9 +109,7 @@ fn detached_storage_rows_show_timings_without_matching_findings_by_label() {
     let bound = bound_file();
     let report = storage_report(vec![detached.clone(), detached.clone(), bound.clone()], &[&detached, &bound]);
 
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
-    let profile = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec();
-    let tile = storage(&report, profile);
+    let tile = storage(&report);
     let [first, second, bound] = tile.items.as_slice() else { panic!("expected three measured files") };
     assert_ne!(first.id, second.id);
     assert_eq!(first.value, bound.value);
@@ -118,12 +123,7 @@ fn coherent_physical_read_and_log_populations_keep_their_native_operation_labels
     let data = file("data", FileKind::Data);
     let mut log = file("log", FileKind::Log);
     log.write_operation = Some(FileWriteOperation::Flush);
-    let tile = storage(&report(vec![data, log]), {
-        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        owner.spec()
-    });
+    let tile = storage(&report(vec![data, log]));
     assert_eq!(tile.status, TileStatus::Info);
     assert_eq!(tile.metrics.len(), 2);
     assert_eq!(tile.metrics[0].value, Some(1.0));
@@ -145,12 +145,7 @@ fn unlike_replica_accounting_reset_scope_and_file_kind_do_not_form_one_dashboard
             _ => unreachable!(),
         }
         assert!(coherent_latency(&[first.clone(), second.clone()], false).is_none(), "{changed}");
-        let tile = storage(&report(vec![first.clone(), second]), {
-            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
-            owner.spec()
-        });
+        let tile = storage(&report(vec![first.clone(), second]));
         assert!(tile.metrics.is_empty(), "{changed}");
         assert_eq!(tile.items.len(), 2, "native observations remain visible: {changed}");
         assert_ne!(tile.items[0].id, tile.items[1].id);
@@ -163,12 +158,7 @@ fn one_log_flush_does_not_relabel_other_log_writes_as_flushes() {
     let first = file("log-a", FileKind::Log);
     let mut second = file("log-b", FileKind::Log);
     second.write_operation = Some(FileWriteOperation::Flush);
-    let tile = storage(&report(vec![first, second]), {
-        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        owner.spec()
-    });
+    let tile = storage(&report(vec![first, second]));
     assert!(tile.metrics.is_empty());
     assert_eq!(tile.items.len(), 2);
     assert!(tile.items.iter().any(|item| item.value.as_deref().is_some_and(|value| value.contains("per flush"))));
@@ -189,12 +179,7 @@ fn non_storage_timings_are_visible_with_native_accounting_and_without_disk_speed
     ] {
         let mut row = file("native", kind);
         row.context = FileIoContext { read, write, replica_id: Some("native-replica".into()) };
-        let tile = storage(&report(vec![row]), {
-            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
-            owner.spec()
-        });
+        let tile = storage(&report(vec![row]));
         assert_eq!(tile.takeaway, t!("view.dashboard.storage.native"));
         assert!(tile.metrics.is_empty());
         assert_eq!(tile.items.len(), 1);
@@ -217,12 +202,7 @@ fn coherent_quiet_log_files_use_native_total_time_and_zero_operation_rows_do_not
     idle.name = "idle-log".into();
     idle.writes = 0.0;
     idle.write_ms = None;
-    let tile = storage(&report(vec![first, second, idle]), {
-        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        owner.spec()
-    });
+    let tile = storage(&report(vec![first, second, idle]));
     assert_eq!(tile.metrics.len(), 1);
     assert_eq!(tile.metrics[0].value, Some(3.5));
     assert_eq!(tile.metrics[0].label, t!("view.dashboard.storage.metric.log_write"));
@@ -233,23 +213,13 @@ fn coherent_quiet_log_files_use_native_total_time_and_zero_operation_rows_do_not
 fn governance_and_file_gauges_keep_the_dashboard_summary_concise_and_native_accounting_unchanged() {
     use culprit_model::resources::{FileSize, FileSizeLimit};
     let native = file("native-data", FileKind::Data);
-    let before = storage(&report(vec![native.clone()]), {
-        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        owner.spec()
-    });
+    let before = storage(&report(vec![native.clone()]));
     let mut with_context = native;
     with_context.queued_read_ms = Some(culprit_model::Counter::new(9007199254740993));
     with_context.queued_write_ms = Some(culprit_model::Counter::new(0));
     with_context.logical_size = Some(FileSize::Bytes { bytes: culprit_model::Counter::new(0) });
     with_context.maximum_size = Some(FileSizeLimit::Unlimited);
-    let after = storage(&report(vec![with_context.clone()]), {
-        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        owner.spec()
-    });
+    let after = storage(&report(vec![with_context.clone()]));
     assert_eq!(after.metrics[0].value, before.metrics[0].value);
     assert_eq!(after.items[0].id, before.items[0].id);
     assert_eq!(after.items[0].value, before.items[0].value);
@@ -262,12 +232,7 @@ fn governance_and_file_gauges_keep_the_dashboard_summary_concise_and_native_acco
     assert!(details.iter().any(|detail| detail.contains("storage, database and platform limits")));
     with_context.context.read = IoAccounting::PageServerResponse;
     with_context.context.write = IoAccounting::Simulated;
-    let remote = storage(&report(vec![with_context]), {
-        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        owner.spec()
-    });
+    let remote = storage(&report(vec![with_context]));
     assert!(remote.metrics.is_empty());
     assert_eq!(remote.items[0].status, Some(TileStatus::Info));
     assert_eq!(remote.takeaway, t!("view.dashboard.storage.native"));

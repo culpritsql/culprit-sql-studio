@@ -736,6 +736,8 @@ fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintena
     // The raw native row, rather than independently edited display text, decides the case.
     set_observed_postgres_setting(&mut snapshot, "autovacuum", "on");
     assert!(found(&check_config(&snapshot), "config:autovacuum").is_none());
+    set_observed_postgres_setting(&mut snapshot, "autovacuum", "future_mode");
+    assert!(found(&check_config(&snapshot), "config:autovacuum").is_none());
     set_observed_postgres_setting(&mut snapshot, "autovacuum", "off");
     let PostgresSettingsAcquisition::Completed { context } =
         &crate::facts::postgres::settings_read(&snapshot).unwrap().acquisition

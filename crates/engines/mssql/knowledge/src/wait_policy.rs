@@ -1,14 +1,14 @@
 //! Native wait evidence and the caveats attached to a wait report.
 use crate::query_store::{QueryStoreReadMode, RecordedMode, WaitCapture, settings};
 use culprit_check_kit::recorded_waits::IntervalHistoryPolicy;
-use culprit_check_kit::wait_policy::{MissingWaitEvidence, WaitPolicy, WaitReportInput};
+use culprit_check_kit::wait_policy::{DashboardWaitPolicy, WaitPolicy, WaitReportInput};
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::t;
 
 pub use crate::activity::waits::RULES;
 
 pub static WAITS: WaitPolicy = WaitPolicy {
-    missing: MissingWaitEvidence::WaitCounters,
+    dashboard: DashboardWaitPolicy::WaitCounters { database_only: database_only_counters },
     history: IntervalHistoryPolicy {
         is_interval_history: |kind| matches!(kind, Some(culprit_model::WorkloadKind::IntervalHistory)),
         chatty_locks_key: Some(culprit_model::catalog_key!("check.chatty_query.locks.query_store")),
@@ -23,11 +23,15 @@ pub static WAITS: WaitPolicy = WaitPolicy {
     report_notes,
 };
 
+fn database_only_counters(server: &culprit_model::ServerInfo) -> bool {
+    server.platform().is_some_and(|p| p.is_azure_sql_database())
+}
+
 fn report_notes(input: WaitReportInput<'_>) -> Vec<String> {
     if input.scope != culprit_model::waits::WaitScope::SinceStartup {
         return Vec::new();
     }
-    let totals = if input.server.platform().is_some_and(|p| p.is_azure_sql_database()) {
+    let totals = if database_only_counters(input.server) {
         t!("view.waits.query_store.database_totals")
     } else {
         t!("view.waits.query_store.totals")
