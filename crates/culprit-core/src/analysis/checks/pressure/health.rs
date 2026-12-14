@@ -72,6 +72,62 @@ mod tests {
     use culprit_model::{Severity, SignalScope, format, t};
 
     #[test]
+    fn foreign_health_keys_cannot_replace_the_recorded_label_or_supplier_context() {
+        use culprit_model::resources::signal_id;
+        let roster = culprit_portable_roster::builtin_roster();
+        for owner in roster.engines() {
+            let key = if owner.id() == culprit_portable_roster::engine_ids::MSSQL {
+                signal_id::CACHE_HIT
+            } else {
+                signal_id::SIGNAL_WAIT
+            };
+            let mut s = crate::analysis::waits::snapshot_with(owner.id());
+            let mut signal = Signal::new(key, "Recorded reading", 17.0, SignalUnit::Percent, SignalScope::Cumulative)
+                .with_context("Recorded context".into());
+            signal.measurement_scope = Some(culprit_model::MeasurementScope::Database);
+            s.pressure.get_or_insert_with(Pressure::default).signals = vec![signal];
+            grade_on_evidence(&mut s);
+            let reading = &s.pressure.as_ref().unwrap().signals[0];
+            assert_eq!(reading.label, "Recorded reading", "{}", owner.id());
+            assert_eq!(reading.healthy.as_deref(), Some("Recorded context"), "{}", owner.id());
+            assert_eq!(reading.status, SignalStatus::Info);
+            assert_eq!(reading.value, 17.0);
+        }
+    }
+
+    #[test]
+    fn foreign_queue_names_authorize_neither_an_alarm_nor_an_empty_queue() {
+        use culprit_model::resources::signal_id;
+        let roster = culprit_portable_roster::builtin_roster();
+        for owner in roster.engines() {
+            if owner.id() == culprit_portable_roster::engine_ids::MSSQL {
+                continue;
+            }
+            let mut s = crate::analysis::waits::snapshot_with(owner.id());
+            let pressure = s.pressure.get_or_insert_with(Pressure::default);
+            pressure.signals =
+                [signal_id::THREADPOOL_WAITING, signal_id::MEMORY_GRANTS_PENDING, signal_id::COMPILATION_WAITING]
+                    .into_iter()
+                    .flat_map(|key| {
+                        [0.0, 3.0].map(|value| Signal::new(key, key, value, SignalUnit::Count, SignalScope::Now))
+                    })
+                    .collect();
+            let assert_context_only = |snapshot: &Snapshot| {
+                let readings = &snapshot.pressure.as_ref().unwrap().signals;
+                assert_eq!(readings.len(), 6);
+                for reading in readings {
+                    assert_eq!(reading.status, SignalStatus::Info, "{} {} {}", owner.id(), reading.key, reading.value);
+                    assert!(reading.healthy.is_none(), "{} {}", owner.id(), reading.key);
+                }
+            };
+            grade_on_evidence(&mut s);
+            assert_context_only(&s);
+            grade_findings(&mut s, &[]);
+            assert_context_only(&s);
+        }
+    }
+
+    #[test]
     fn cumulative_counters_cannot_borrow_an_unrelated_age_or_a_current_queue_verdict() {
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
         let signal = |key, scope| Signal {
