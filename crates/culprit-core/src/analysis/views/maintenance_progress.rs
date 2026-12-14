@@ -47,11 +47,11 @@ fn explain_read(
     let mut native_limits = Vec::new();
     let observations =
         rows.iter().map(|row| row.maintenance_progress_entry(&mut native_limits)).collect::<Result<_>>()?;
-    Ok(culprit_checks::views::maintenance_progress::report(
+    culprit_checks::views::maintenance_progress::report(
         FocusedRequestRead { context, coverage: coverage.clone(), outcome: result.outcome(), observations },
         read_complete,
         native_limits,
-    ))
+    )
 }
 
 fn invalid() -> Error {

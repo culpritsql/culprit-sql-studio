@@ -30,7 +30,7 @@ pub struct CurrentRequestWorkReport {
     pub source: String,
     pub context: NativeReadContext,
     pub source_state: SourceState,
-    pub source_reason: Option<String>,
+    pub source_reason: Option<ReportText>,
     pub read_complete: bool,
     pub native_rows: u32,
     pub observed_rows: u32,

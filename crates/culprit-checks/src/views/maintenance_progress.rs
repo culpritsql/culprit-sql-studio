@@ -13,7 +13,8 @@ pub fn report<Command, Wait>(
     read: FocusedRequestRead<MaintenanceProgressEntry<Command, Wait>>,
     read_complete: bool,
     native_limits: Vec<String>,
-) -> MaintenanceProgressReport<Command, Wait> {
+) -> culprit_model::Result<MaintenanceProgressReport<Command, Wait>> {
+    let source = read.reported_source(read_complete)?;
     let mut limitations = vec![
         t!("view.maintenance_progress.limit.point"),
         t!("view.maintenance_progress.limit.cause"),
@@ -24,18 +25,18 @@ pub fn report<Command, Wait>(
     if !read.context.has_qualified_local_owner() {
         limitations.push(t!("view.maintenance_progress.limit.current_scope"));
     }
-    if !read_complete || read.observations.len() != read.coverage.records as usize {
+    if !read_complete {
         limitations.push(t!("view.maintenance_progress.limit.read"));
     }
     if !read.coverage.complete_scope {
         limitations.push(t!("view.maintenance_progress.limit.sampled"));
     }
     limitations.extend(native_limits);
-    MaintenanceProgressReport {
+    Ok(MaintenanceProgressReport {
         source: read.coverage.source,
         context: read.context,
-        source_state: read.coverage.state,
-        source_reason: None,
+        source_state: source.state,
+        source_reason: source.report_reason(),
         read_complete,
         native_rows: read.coverage.records,
         observed_rows: read.observations.len() as u32,
@@ -45,7 +46,7 @@ pub fn report<Command, Wait>(
         summary: summary(read.outcome.into()),
         limitations,
         entries: read.observations,
-    }
+    })
 }
 
 fn summary(status: Status) -> String {
