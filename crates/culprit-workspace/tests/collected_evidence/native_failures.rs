@@ -1,7 +1,7 @@
 use super::fixture::Fixture;
 use crate::capture_fixtures::native_failures::native_failure_evidence_cases;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
-use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::analytical::{evidence::EvidenceFamily, test_support::retained::OriginalRefusal};
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{error_detail::DeliveryProblem, identity::SharedResourceKind};
 use culprit_protocol::{CollectionTarget, TelemetryStream};
@@ -157,8 +157,13 @@ async fn wrong_dataset_or_resource_kind_cannot_acquire_native_error_semantics() 
     for (mut source, records) in native_failure_evidence_cases() {
         let CollectionTarget::Shared(resource) = &mut source.target else { panic!() };
         resource.kind = SharedResourceKind::Pool;
-        let fixture = Fixture::new(source.clone(), records.clone()).await;
-        let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
+        let capture = Fixture::read_after_refusal(
+            source.clone(),
+            records.clone(),
+            EvidenceFamily::OperationalSamples,
+            OriginalRefusal::UnscopedSample,
+        )
+        .await;
         assert_eq!(
             collected_resources::native_failures(&capture).unwrap_err().detail,
             Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))
@@ -170,8 +175,13 @@ async fn wrong_dataset_or_resource_kind_cannot_acquire_native_error_semantics() 
             panic!()
         };
         native.dataset = SnapshotDataset::Operational;
-        let fixture = Fixture::new(source, records).await;
-        let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
+        let capture = Fixture::read_after_refusal(
+            source,
+            records,
+            EvidenceFamily::OperationalSamples,
+            OriginalRefusal::UnscopedSample,
+        )
+        .await;
         assert_eq!(
             collected_resources::native_failures(&capture).unwrap_err().detail,
             Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema))

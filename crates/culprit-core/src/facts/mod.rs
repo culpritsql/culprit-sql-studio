@@ -567,10 +567,9 @@ impl EngineFact {
         match self {
             Self::Mssql(fact) => fact.fits_unscoped_operational_source(source),
             Self::Postgres(fact) => fact.fits_unscoped_operational_source(source),
-            Self::Mysql(fact) => fact.permits_unscoped_sample(),
             Self::Yugabyte(fact) => fact.fits_unscoped_operational_source(source),
             Self::Clickhouse(fact) => fact.fits_unscoped_operational_source(source),
-            Self::Sqlite(_) => false,
+            Self::Mysql(_) | Self::Sqlite(_) => false,
         }
     }
 
