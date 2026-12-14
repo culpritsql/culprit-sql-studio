@@ -11,7 +11,7 @@ use culprit_check_kit::{
     workload_finding::number as numeric,
 };
 use culprit_model::{
-    CheckId, Fix, Profile, Result, ServerInfo, SettingChange, Severity, SnapshotBase, Unit, WorkloadKind, catalog_key,
+    Fix, Profile, Result, ServerInfo, SettingChange, Severity, SnapshotBase, Unit, WorkloadKind, catalog_key,
     finding::{Category, Confidence, FindingCause},
     format,
     resources::signal_id,
@@ -505,12 +505,12 @@ pub struct MysqlConfigCase<'s> {
 pub struct ConfigDiagnosis;
 
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("config").expect("registered check id"), Category::Configuration);
     static ENGINES: &[culprit_model::EngineId] = &[crate::ID];
-    declaration.applicability = Applicability::Engines(ENGINES);
-    declaration.requires = &[Requirement::Source(crate::reads::sources::SETTINGS.name)];
-    declaration
+    CheckDecl {
+        applicability: Applicability::Engines(ENGINES),
+        requires: &[Requirement::Source(crate::reads::sources::SETTINGS.name)],
+        ..culprit_check_kit::settings::configuration()
+    }
 });
 
 impl Diagnosis for ConfigDiagnosis {

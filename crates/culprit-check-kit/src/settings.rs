@@ -1,13 +1,22 @@
-use crate::{Decision, Evidence, ScoreBasis, Tense, Words, severity_score};
+use crate::{Applicability, CheckDecl, Decision, Evidence, ScoreBasis, Tense, Words, severity_score};
 use culprit_model::{
-    AdviceSql, Fix, Profile, ResetMarker, ServerInfo, SettingChange, SettingValue, Severity, SourceOutcome,
+    AdviceSql, CheckId, Fix, Profile, ResetMarker, ServerInfo, SettingChange, SettingValue, Severity, SourceOutcome,
     SourceState, WorkloadKind,
     counter_rates::{AdmittedCounterRate, counter_span_seconds},
     coverage::source_outcome,
-    finding::{Subject, SubjectKind},
+    finding::{Category, Subject, SubjectKind},
     format, i18n, t,
     workload::{PER_DAY_MIN_HOURS, RATE_MIN_HOURS, Workload},
 };
+
+/// All configuration checks share a catalog slot. Each native evaluator
+/// further restricts it to the owner and the settings source it actually reads.
+pub fn configuration() -> CheckDecl {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("config").expect("registered check id"), Category::Configuration);
+    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().config);
+    declaration
+}
 
 pub fn setting_change(server: &ServerInfo, name: &str, value: &SettingValue<'_>, profile: &Profile) -> SettingChange {
     // A managed service changes server settings in its own control, not with SQL (`Platform::settings_control`).

@@ -1,33 +1,29 @@
 //! Shared findings for families of separately recorded statements.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
-    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
-    ScoreBasis, Verdict, Wording, Words,
+    CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict,
+    Wording, Words,
     evidence::severity_for_workload_time,
     workload_family::{FamilyPolicy, SampleSplit},
 };
 use culprit_model::finding::{
-    Actionability, ApplicationAdvice, Category, Confidence, ElapsedTimeExplanation, QueryRef, StatementQuote, Subject,
-    SubjectKind, VerificationBasis, WorkloadDependency,
+    Actionability, ApplicationAdvice, Category, Confidence, QueryRef, StatementQuote, Subject, SubjectKind,
+    VerificationBasis, WorkloadDependency,
 };
 use culprit_model::workload::{QueryFamily, Workload};
-use culprit_model::{CheckId, FindingFacts, Fix, MetricKey, QueryFamilyGrouping, Result, Severity, Unit, format, t};
+use culprit_model::{FindingFacts, Fix, MetricKey, QueryFamilyGrouping, Result, Severity, Unit, format, t};
 
-pub fn declaration(id: CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Queries);
-    declaration.applicability = Applicability::Where(|engine| engine.spec().query_family_grouping().is_some());
-    declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-    declaration
-}
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(culprit_check_kit::workload_family::declaration);
 
 pub struct QueryFamilyDiagnosis {
-    declaration: CheckDecl,
     policy: FamilyPolicy,
 }
 
 impl QueryFamilyDiagnosis {
-    pub fn new(id: CheckId, policy: FamilyPolicy) -> Self {
-        Self { declaration: declaration(id), policy }
+    pub fn new(policy: FamilyPolicy) -> Self {
+        Self { policy }
     }
 }
 
@@ -35,7 +31,7 @@ impl Diagnosis for QueryFamilyDiagnosis {
     type Case<'s> = Copies<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

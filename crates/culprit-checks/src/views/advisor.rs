@@ -124,7 +124,6 @@ pub fn catalog_incomplete(connection: String, engine: EngineId, taken_at: String
 
 /// Original measurements used to build the advisor's candidate list.
 pub struct CandidateSources<'a, Covered> {
-    pub optimizer: Vec<IndexCandidate>,
     pub scans: Vec<ScanGroup<'a>>,
     pub constraints: &'a [ConstraintIssue],
     pub catalog_for_key: Covered,
@@ -148,7 +147,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
     pub fn compose(
         self,
         sources: CandidateSources<'a, impl Fn(&ForeignKey) -> bool>,
-        links: &CatalogLinks<'_>,
+        optimizer: impl FnOnce(&CatalogLinks<'_>) -> Vec<IndexCandidate>,
     ) -> IndexAdvice
     where
         P: RefinePlan,
@@ -156,8 +155,9 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         let statements = RecordedStatements::new(self.workload, self.sources);
         let observed = &self.tables;
         let profile = self.catalog.profile;
-        let mut candidates = sources.optimizer;
-        self.merge_plan_scans(&mut candidates, sources.scans, links);
+        let links = crate::indexes::catalog::finding_links(self.findings);
+        let mut candidates = optimizer(&links);
+        self.merge_plan_scans(&mut candidates, sources.scans, &links);
         let hints = application_plans(statements.queries(), sources.plans).collect::<Vec<_>>();
         let built = group_engine_built(
             self.server.wire(),
@@ -186,7 +186,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             sources.catalog_for_key,
             sources.plans,
             sources.constraints,
-            links,
+            &links,
         );
         let skipped = admission::prune_and_rank(
             profile,
@@ -203,7 +203,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             &since,
             &candidates,
             |schema, table| observed.unique(schema, table).and_then(|row| row.kind.as_deref()),
-            links,
+            &links,
         );
         cleanups.retain(|row| !observed.ambiguous(&row.schema, &row.table));
         let tables =

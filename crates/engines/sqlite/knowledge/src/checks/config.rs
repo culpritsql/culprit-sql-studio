@@ -6,7 +6,7 @@ use culprit_check_kit::{
     Wording, Words, evidence::Requirement,
 };
 use culprit_model::{
-    Capability, CheckId, Fix, MetricKey, Severity, Unit,
+    Capability, Fix, MetricKey, Severity, Unit,
     catalog::Setting,
     finding::{Actionability, Category, Confidence, SubjectKind},
     format, t,
@@ -14,12 +14,10 @@ use culprit_model::{
 
 use super::{ConfigCase, ConfigInput, decide_config, subject};
 
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("config").expect("registered check id"), Category::Configuration);
-    declaration.applicability = Applicability::Engines(super::APPLICABLE_ENGINES);
-    declaration.requires = &[Requirement::Source(crate::reads::SETTINGS)];
-    declaration
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
+    applicability: Applicability::Engines(super::APPLICABLE_ENGINES),
+    requires: &[Requirement::Source(crate::reads::SETTINGS)],
+    ..culprit_check_kit::settings::configuration()
 });
 
 pub struct ConfigDiagnosis;
