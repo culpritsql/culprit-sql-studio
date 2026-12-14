@@ -68,8 +68,7 @@ impl NativeEngineSpec for Sqlite {
     }
 
     fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        matches!(scope, "file" | "database")
-            && culprit_sqlite_knowledge::file::FilePragma::ALL.iter().any(|pragma| pragma.name() == name)
+        culprit_sqlite_knowledge::file::recognizes_public_setting(scope, name)
     }
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {

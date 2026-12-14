@@ -31,6 +31,11 @@ pub enum FilePragma {
     FreelistCount,
     Encoding,
 }
+
+pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {
+    matches!(scope, "file" | "database") && FilePragma::from_name(name).is_some()
+}
+
 impl FilePragma {
     pub const ALL: [Self; 6] =
         [Self::JournalMode, Self::AutoVacuum, Self::PageSize, Self::PageCount, Self::FreelistCount, Self::Encoding];

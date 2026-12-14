@@ -76,8 +76,7 @@ impl NativeEngineSpec for Yugabyte {
     }
 
     fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        matches!(scope, "node" | "YSQL node" | "session")
-            && culprit_yugabyte_knowledge::settings::READ.names().any(|key| key == name)
+        culprit_yugabyte_knowledge::settings::recognizes_public_setting(scope, name)
     }
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {

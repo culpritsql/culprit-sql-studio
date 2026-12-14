@@ -77,7 +77,7 @@ pub async fn settings(
     }
     match query_one(client, crate::probe::DATABASE_FROZEN_XID_AGE_SQL).await {
         Ok(Some(row)) => collected.values.push(Setting {
-            name: "datfrozenxid_age".into(),
+            name: crate::settings::DATABASE_FROZEN_XID_AGE.into(),
             value: row.string("age"),
             default_value: None,
             scope: "database".into(),

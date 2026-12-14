@@ -32,6 +32,10 @@ const NAMES: &[&str] = &[
 ];
 pub const READ: SettingsRead = SettingsRead::new(&[NAMES]);
 
+pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {
+    matches!(scope, "node" | "YSQL node" | "session") && READ.names().any(|key| key == name)
+}
+
 /// Project the acquired pg_settings population for one named node. A session override is outside that scope.
 pub fn project_node(
     rows: Vec<crate::family::settings::SettingRow>,
