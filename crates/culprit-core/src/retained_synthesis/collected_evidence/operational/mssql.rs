@@ -1,4 +1,4 @@
-use super::{Pressure, Result, StorageRead, TelemetryRecord, invalid, source_id};
+use super::{Pressure, Result, StorageRead, TelemetryRecord, invalid};
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
@@ -10,6 +10,7 @@ use culprit_mssql::backup_history::SOURCE as MSSQL_BACKUP_HISTORY_SOURCE;
 use culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
 use culprit_mssql::dataset::{DatabaseAnalysis, DatasetRules};
 use culprit_mssql::operations::reads::cleanup::RetainedCleanup;
+use culprit_mssql::plan_cache::summary::PlanCacheSummary;
 
 fn populate_backup_history(
     original: &NativeProjection<'_>,
@@ -46,18 +47,10 @@ fn populate_plan_cache(
 ) -> Result<()> {
     let points = CapturedRows::<crate::Observation>::verified_points(original)?;
     let header = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-    let samples = points.iter().map(|&(position, row)| {
-        let crate::ObservationBody::CounterSample(sample) = &row.body else { return None };
-        (row.source == source_id::PLAN_CACHE_USE
-            && row.key == sample.key
-            && row.scope == sample.scope
-            && row.identity.is_none()
-            && row.window.is_none()
-            && row.coverage.is_none())
-        .then_some((position, sample))
-    });
+    let samples =
+        points.iter().map(|&(position, row)| PlanCacheSummary::recorded_counter(row).map(|sample| (position, sample)));
     let complete = original.is_read_complete();
-    let summary = culprit_mssql::plan_cache::summary::PlanCacheSummary::retained(&header.sources, samples, complete)?;
+    let summary = PlanCacheSummary::retained(&header.sources, samples, complete)?;
     snapshot.plan_cache = summary.map(|point| {
         for position in point.advice_positions {
             measured.record(FindingCause::PlanCache, position);

@@ -1,5 +1,6 @@
 //! Database-local plan cache gauges and the ad hoc subset used for advice.
 use super::PlanCacheUse;
+use crate::resources::sample::{ResourcePoint, ResourceSample};
 use culprit_model::{
     MeasurementScope, Result, SourceState, StateSourceCoverage,
     error_detail::DeliveryProblem,
@@ -95,6 +96,23 @@ impl PlanCacheSummary {
             && bounded(self.adhoc_lookup_one_bytes, self.prepared_lookup_one_bytes, self.total_bytes)
     }
 
+    pub fn recorded_counter(row: &impl ResourceSample) -> Option<&NativeCounterSample> {
+        let ResourcePoint::Gauge(sample) = row.resource_point()? else { return None };
+        let observed = row.sample_identity();
+        (observed.source.as_str() == crate::read_sources::query_store::PLAN_CACHE_USE.id
+            && observed.key == sample.key
+            && observed.is_plain_at(sample.scope))
+        .then_some(sample)
+    }
+
+    pub fn accepts_row(row: &impl ResourceSample) -> bool {
+        Self::recorded_counter(row).and_then(Self::counter_value).is_some()
+    }
+
+    fn counter_value(sample: &NativeCounterSample) -> Option<u64> {
+        ADVICE.iter().chain(&PREPARED).find_map(|gauge| gauge.value(sample))
+    }
+
     /// The SQL aggregate is atomic, including the two prepared gauges. A retained read
     /// gap can withhold the result but cannot change the measured population.
     pub fn retained<'a>(
@@ -115,7 +133,7 @@ impl PlanCacheSummary {
             if position >= source.records as usize || values.values().any(|&(_, stored)| stored == position) {
                 return Err(invalid());
             }
-            let value = ADVICE.iter().chain(&PREPARED).find_map(|gauge| gauge.value(sample)).ok_or_else(invalid)?;
+            let value = Self::counter_value(sample).ok_or_else(invalid)?;
             if values.insert(sample.key.as_str(), (value, position)).is_some() {
                 return Err(invalid());
             }

@@ -1,4 +1,4 @@
-use super::{CollectionDescription, HyperscaleLogComponentRead, SnapshotDataset, component_fits_source};
+use super::{CollectionDescription, HyperscaleLogComponentRead, SnapshotDataset};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CapturedOperationalRead, ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord,
@@ -99,7 +99,7 @@ fn source_namespace_and_original_receipt_cannot_be_repaired_or_reassigned() {
     let mut foreign = source.clone();
     let CollectionTarget::Database(database) = &mut foreign.target else { panic!() };
     database.incarnation = Some("foreign".into());
-    assert!(!component_fits_source(&point(), &foreign));
+    assert!(exported.record.validate_retained_native_row(&foreign).is_err());
 }
 #[test]
 fn body_completion_native_partial_and_duplicate_component_identity_are_independent() {
