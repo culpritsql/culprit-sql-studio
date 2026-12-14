@@ -28,6 +28,8 @@ mod tests;
 pub struct IncidentExplanations<'a> {
     pub(super) originals: IncidentReferences<'a>,
     jobs: job_history::JobHistory<'a>,
+    #[cfg(test)]
+    explanation_started: std::sync::OnceLock<()>,
 }
 
 struct SelectedReport<'a, 'r> {
@@ -38,7 +40,12 @@ struct SelectedReport<'a, 'r> {
 
 impl<'a> IncidentExplanations<'a> {
     pub fn new(originals: &'a [&'a dyn OriginalProjection<NativeProjection>]) -> Self {
-        Self { originals: IncidentReferences::new(originals), jobs: job_history::JobHistory::new(originals) }
+        Self {
+            originals: IncidentReferences::new(originals),
+            jobs: job_history::JobHistory::new(originals),
+            #[cfg(test)]
+            explanation_started: std::sync::OnceLock::new(),
+        }
     }
 
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
@@ -93,6 +100,8 @@ impl<'a> IncidentExplanations<'a> {
         report: Option<SelectedReport<'a, '_>>,
         roster: &Roster,
     ) -> Result<Explanation> {
+        #[cfg(test)]
+        self.explanation_started.get_or_init(|| ());
         let mut explanation = match report {
             Some(selected) => from_report(selected, episode, &self.jobs, roster)?,
             None => Explanation::default(),

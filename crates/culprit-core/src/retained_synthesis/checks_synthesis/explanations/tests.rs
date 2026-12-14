@@ -60,7 +60,7 @@ fn assert_substitution_refused(
             refusal.detail,
             Some(culprit_model::error::ErrorDetail::Delivery(culprit_model::error_detail::DeliveryProblem::Integrity,))
         );
-        assert!(explanations.jobs.get().is_none());
+        assert!(explanations.explanation_started.get().is_none());
     }
 }
 
@@ -123,7 +123,7 @@ async fn a_matching_manifest_cannot_upgrade_a_partial_activity_frame_to_complete
     let inputs: [&dyn OriginalProjection<NativeProjection>; 2] = [&first, &partial];
     let explanations = IncidentExplanations::new(&inputs);
     assert!(explanations.for_episode_in(&episode, &roster).is_err());
-    assert!(explanations.jobs.get().is_none());
+    assert!(explanations.explanation_started.get().is_none());
 }
 
 #[tokio::test]
@@ -163,12 +163,12 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
     let only_valid: [&dyn OriginalProjection<NativeProjection>; 1] = [&first];
     let admitted = IncidentExplanations::new(&only_valid);
     admitted.for_episode_in(&episode, &full).unwrap();
-    assert!(admitted.jobs.get().is_some());
+    assert!(admitted.explanation_started.get().is_some());
     let excluded = IncidentExplanations::new(&only_valid);
     let refusal = excluded.for_episode_in(&episode, &excluding).err().expect("excluded original");
     let expected = excluding.require(&first.source().target.engine()).unwrap_err();
     assert_eq!(serde_json::to_value(refusal).unwrap(), serde_json::to_value(expected).unwrap());
-    assert!(excluded.jobs.get().is_none());
+    assert!(excluded.explanation_started.get().is_none());
 
     for order in [[&first, &later], [&later, &first]] {
         let originals: [&dyn OriginalProjection<NativeProjection>; 2] =
@@ -178,7 +178,7 @@ async fn malformed_later_original_precedes_membership_and_any_explanation_builde
             let error = explanations.for_episode_in(&episode, roster).err().expect("invalid typed session owner");
             let expected = culprit_model::error::Error::from(culprit_model::EngineRefusal::InvalidSource);
             assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
-            assert!(explanations.jobs.get().is_none());
+            assert!(explanations.explanation_started.get().is_none());
         }
     }
 }
