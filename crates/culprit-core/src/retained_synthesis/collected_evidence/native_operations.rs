@@ -66,6 +66,7 @@ pub(crate) enum ReadProjection {
     Operational(&'static dyn OperationalProjection),
     Selected {
         source: &'static str,
+        check_sample: fn(&CollectionDescription, &crate::Observation) -> Result<()>,
         kind: LocalCaptureAnalysisKind,
         publish: fn(&CollectionDescription) -> Result<SelectedContext<'_>>,
         project: fn(&CapturedOperationalRead) -> Result<LocalSnapshotReport>,
@@ -142,6 +143,15 @@ impl<'a> DeclaredCapture<'a> {
     pub fn check_record(&self, record: &TelemetryRecord) -> Result<()> {
         (self.registration.check_record)(self.source, record)
     }
+}
+
+/// A retained population lends an observation directly, without copying its payload into a record.
+pub(crate) fn check_declared_sample(source: &CollectionDescription, row: &crate::Observation) -> Result<()> {
+    let meaning = DeclaredCapture::from_description(source)?.map(|read| read.registration.meaning);
+    let Some(ReadProjection::Selected { check_sample, .. }) = meaning else {
+        return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
+    };
+    check_sample(source, row)
 }
 
 pub(crate) fn check_declared_row(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {

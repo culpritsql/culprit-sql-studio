@@ -45,7 +45,7 @@ impl CapturedPopulation<crate::Observation> for CollectionDescription {
                 return Err(culprit_model::locate_error!(invalid()));
             }
             if matches!(row.body, crate::ObservationBody::DeclaredSample(_)) {
-                row.require_declared_sample(self)?;
+                crate::retained_synthesis::collected_evidence::native_operations::check_declared_sample(self, row)?;
             } else {
                 super::export::validate_operational(row, self)?;
             }
