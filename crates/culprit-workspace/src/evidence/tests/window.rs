@@ -579,10 +579,7 @@ async fn open_clickhouse_window(
     rows: Vec<TelemetryRecord>,
     roster: Roster,
 ) -> Result<WarehouseWindowReport> {
-    read_clickhouse_window(Fixture::capture(source, rows).await, roster).await
-}
-
-async fn read_clickhouse_window(mut fixture: Fixture, roster: Roster) -> Result<WarehouseWindowReport> {
+    let mut fixture = Fixture::capture(source, rows).await;
     let budget = EvidenceReadBudget::default();
     let cancel = CancellationToken::new();
     let resources = fixture.service.resources(&PublishedResourceRequest::default(), budget, &cancel).await.unwrap();
@@ -618,21 +615,34 @@ async fn clickhouse_window_opens_a_successful_execution_from_an_archived_family(
     assert_eq!(sample.profile.get("SelectedMarks"), Some(&2));
 }
 
+fn backlog_gauge(scope: MeasurementScope) -> ObservationBody {
+    ObservationBody::CounterSample(NativeCounterSample::gauge(
+        "backlog",
+        3,
+        CounterUnit::Count,
+        scope,
+        "jobs",
+        "pending",
+    ))
+}
+
+#[test]
+fn a_database_gauge_cannot_be_sealed_with_a_server_envelope() {
+    let (source, mut rows) = crate::capture_fixtures::clickhouse::clickhouse_failure_with_family();
+    let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
+    assert_eq!(row.scope, MeasurementScope::Server);
+    row.body = backlog_gauge(MeasurementScope::Database);
+    let error = rows[0].validate_retained_native_row(&source).unwrap_err();
+    assert_eq!(error.diagnostic().and_then(|d| d.locator()), Some("telemetry.export.normalized_record_valid"));
+}
+
 #[tokio::test]
 async fn clickhouse_window_requires_the_declared_observation_from_every_original_row() {
     let (source, mut rows) = crate::capture_fixtures::clickhouse::clickhouse_failure_with_family();
     let TelemetryRecord::Operational(row) = &mut rows[0] else { unreachable!() };
-    row.body = ObservationBody::CounterSample(NativeCounterSample::gauge(
-        "backlog",
-        3,
-        CounterUnit::Count,
-        MeasurementScope::Database,
-        "jobs",
-        "pending",
-    ));
-    use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
-    let fixture = Fixture::capture_after_refusal(source, rows, OriginalRefusal::NormalizedRecord).await;
-    let error = read_clickhouse_window(fixture, culprit_portable_roster::builtin_roster()).await.unwrap_err();
+    row.body = backlog_gauge(row.scope);
+    assert!(row.is_valid(), "the envelope alone must allow this unrelated observation");
+    let error = open_clickhouse_window(source, rows, culprit_portable_roster::builtin_roster()).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 }
 
