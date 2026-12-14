@@ -157,6 +157,7 @@ impl PlanCodec for FixtureCodec {
 }
 
 static CODECS: [CodecRegistration<FixtureSeventhPlanFacts>; 1] = [CodecRegistration {
+    requires_statement_binding: false,
     tag: FORMAT,
     label: catalog_key!("engine.plans.format.culprit"),
     priority: 1,
