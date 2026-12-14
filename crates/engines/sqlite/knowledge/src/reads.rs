@@ -239,6 +239,28 @@ impl<Native> FileRecipe<Native> {
         Self::ALL.into_iter().find(|recipe| recipe.read.dataset == dataset)
     }
 
+    /// A selected capture must identify the original file incarnation. A scan alone need not.
+    pub fn require_file(&self, database: &DatabaseIdentity, source: &str) -> Result<()> {
+        if FileScope::matches_file(database) && database.incarnation.is_some() && self.read.source == source {
+            Ok(())
+        } else {
+            Err(invalid())
+        }
+    }
+
+    pub fn validate_scope(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+        coverage: &[&str],
+    ) -> Result<()> {
+        if *partition != SourcePartition::Target || coverage != [self.read.source] {
+            return Err(invalid());
+        }
+        self.require_file(target.database().ok_or_else(invalid)?, source)
+    }
+
     pub fn purpose(&self) -> culprit_protocol::RecipePurpose {
         use culprit_protocol::RecipePurpose;
         if self.read.dataset.is_baseline() { RecipePurpose::Baseline } else { RecipePurpose::Investigation }
@@ -287,27 +309,6 @@ pub fn claims(key: &MeaningKey) -> Result<bool> {
 
 fn reserves_selected_source(source: &str) -> bool {
     FileRecipe::<()>::ALL.iter().any(|recipe| recipe.read.source == source)
-}
-
-pub fn validate_selected_scope(
-    dataset: FileDataset,
-    target: &CollectionTarget,
-    partition: &SourcePartition,
-    source: &str,
-    coverage: &[&str],
-) -> Result<()> {
-    let read = selected_read(dataset).ok_or_else(invalid)?;
-    let database = target.database().ok_or_else(invalid)?;
-    if FileScope::matches_file(database)
-        && database.incarnation.is_some()
-        && *partition == SourcePartition::Target
-        && source == read.source
-        && coverage == [read.source]
-    {
-        Ok(())
-    } else {
-        Err(invalid())
-    }
 }
 
 pub const CATALOG_SOURCE: Source = Source {
