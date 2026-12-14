@@ -1,6 +1,6 @@
 //! Bind admitted statement and plan context to the lock-wait diagnosis.
 
-use super::{Category, CheckInfo, Finding, log_lock_waits, query_handle_of, t};
+use super::{Category, CheckInfo, Finding, log_lock_waits, t};
 #[cfg(test)]
 use crate::QueryStat;
 use crate::analysis::evidence::Requirement as Evidence;
@@ -35,7 +35,6 @@ pub(crate) fn bind<'s>(source: crate::ResolvedSnapshot<'s>, scan: &Scan<'_>) -> 
         crate::analysis::portable::scan_origin(source, scan.base()),
         source.plans(),
         log_lock_waits,
-        query_handle_of,
     )
 }
 
