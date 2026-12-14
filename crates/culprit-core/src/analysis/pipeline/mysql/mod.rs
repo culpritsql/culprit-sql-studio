@@ -23,4 +23,4 @@ pub(super) fn explained_session_memory(snapshot: &mut Snapshot) -> Option<Memory
     admit_explanation(snapshot, source_id, culprit_model::message!("view.session_memory.invalid_capture"), result)
 }
 
-mod operational_sections;
+pub(super) mod operational_sections;

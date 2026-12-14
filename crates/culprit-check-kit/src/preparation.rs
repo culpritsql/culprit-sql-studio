@@ -1,24 +1,45 @@
-//! Ordered contributions to an admitted report. A stage can add evidence or a coverage note.
+//! The owner chooses each position. The host binds the concrete interpreter at assembly.
+//! A conflicting position cannot silently change report ordering in optimized builds.
+use culprit_model::EngineRefusal;
 
-pub struct PreparationStep<Run> {
-    order: u8,
-    run: Run,
-}
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PreparationSlot(u8);
 
-impl<Run> PreparationStep<Run> {
-    pub const fn new(order: u8, run: Run) -> Self {
-        Self { order, run }
+impl PreparationSlot {
+    pub const fn new(position: u8) -> Self {
+        Self(position)
+    }
+
+    pub const fn bind<Run>(self, run: Run) -> PreparationStep<Run> {
+        PreparationStep { slot: self, run }
     }
 }
 
-pub fn prepare<Context>(context: &mut Context, steps: impl IntoIterator<Item = PreparationStep<fn(&mut Context)>>) {
-    let mut steps: Vec<_> = steps.into_iter().collect();
-    steps.sort_by_key(|step| step.order);
-    debug_assert!(
-        steps.windows(2).all(|pair| pair[0].order < pair[1].order),
-        "two contributors share a report preparation position",
-    );
+#[derive(Clone, Copy)]
+pub struct PreparationStep<Run> {
+    slot: PreparationSlot,
+    run: Run,
+}
+
+pub fn ordered<Run>(steps: impl IntoIterator<Item = PreparationStep<Run>>) -> Result<Vec<Run>, EngineRefusal> {
+    let mut positions = std::collections::BTreeMap::new();
     for step in steps {
-        (step.run)(context);
+        if positions.insert(step.slot, step.run).is_some() {
+            return Err(EngineRefusal::InvalidSource);
+        }
+    }
+    Ok(positions.into_values().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn report_slots_keep_explicit_order_and_reject_collisions_across_contributors() {
+        let first = PreparationSlot::new(0);
+        let last = PreparationSlot::new(7);
+        let another = PreparationSlot::new(0);
+        assert_eq!(ordered([last.bind(2), first.bind(1)]).unwrap(), [1, 2]);
+        assert!(matches!(ordered([first.bind(1), another.bind(2)]), Err(EngineRefusal::InvalidSource)));
     }
 }
