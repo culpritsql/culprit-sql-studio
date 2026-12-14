@@ -881,6 +881,12 @@ impl OriginalProjection<NativeProjection> for BorrowedProjection<'_> {
     fn gaps(&self) -> &[EvidenceGap] {
         &self.gaps
     }
+
+    // A transport can return its own position order while its convenient receipt
+    // accessor still uses the original order. Only the supplied record is authoritative.
+    fn reference(&self, position: usize) -> Result<culprit_protocol::DiagnosticEvidenceRef> {
+        self.proof.reference(position)
+    }
 }
 
 async fn revision_capture() -> EvidenceCapture {
@@ -1123,6 +1129,28 @@ async fn detached_journal_positions_match_archive_receipts_even_across_gaps_and_
     let mut foreign = original.original().clone();
     foreign.source_scope_id = digest(b"foreign scope");
     assert!(rejected(&foreign, &[], false));
+}
+
+#[tokio::test]
+async fn commit_inputs_use_the_native_row_ordinal_even_when_delivery_reorders_the_frame() {
+    use crate::retained_synthesis::checks_synthesis::explanations::commit_pipeline;
+
+    let (source, rows) = captures::blocking_context();
+    let at = source.observation.activity().unwrap().observed_from.clone();
+    let capture =
+        ReadOnlyFixture::capture_selected(source, rows, 478, &at, &[EvidenceFamily::ActivityObservations]).await;
+    let original = capture.verified_original().unwrap();
+    let mut reordered = BorrowedProjection::from_proof(&original);
+    reordered.rows.as_mut().unwrap().reverse();
+    let inputs = commit_pipeline::inputs(&[&reordered], original.original()).unwrap();
+    assert_eq!(inputs.len(), 1);
+    let input = &inputs[0];
+    assert_eq!(input.rows.len(), 2);
+    for (row, ordinal) in input.rows.iter().zip([1, 0]) {
+        assert_eq!(row.reference.row_ordinal, ordinal);
+        assert_eq!(row.reference, original.reference(ordinal as usize).unwrap());
+        row.reference.validate_canonical_record(input.source, row.record).unwrap();
+    }
 }
 
 #[tokio::test]
