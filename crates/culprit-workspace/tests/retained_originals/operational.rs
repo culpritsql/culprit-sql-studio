@@ -205,6 +205,98 @@ async fn request_and_task_replay_match_across_the_original_and_operational_views
     }
 }
 
+fn empty_request_memory() -> CollectionDescription {
+    crate::capture_fixtures::request_memory::request_memory_evidence_cases()
+        .into_iter()
+        .find(|(source, rows)| {
+            rows.is_empty() && source.observation.snapshot().unwrap().sources[0].state == SourceState::Empty
+        })
+        .unwrap()
+        .0
+}
+
+fn reassign_database(source: &mut CollectionDescription, foreign: EngineId) {
+    let CollectionTarget::Database(target) = &mut source.target else { panic!("database read") };
+    target.engine = foreign.clone();
+    if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition {
+        member.engine = foreign;
+    }
+}
+
+async fn reopen_empty_header(archive: ReadOnlyFixture) -> (EvidenceReader, culprit_core::evidence::CommittedRange) {
+    use culprit_core::evidence::ObjectRecoveryReader;
+    use culprit_evidence::analytical::indexes::ProjectionIndexes;
+    use culprit_evidence::delivery::recovery::reopen;
+    use std::sync::Arc;
+    let recovery = ObjectRecoveryReader::open(archive.transport(), archive.contract.clone()).await.unwrap();
+    let range = reopen(&recovery, &archive.manifest.range_id).await.unwrap();
+    let indexes = Arc::new(ProjectionIndexes::new(archive.transport()));
+    (EvidenceReader::new(archive.store, indexes), range)
+}
+
+#[tokio::test]
+async fn empty_operational_headers_keep_their_declared_owner_for_every_installed_engine() {
+    use culprit_model::{DatabaseIdentity, SourceContinuity};
+    let (from, until) = ("2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z");
+    for (index, owner) in culprit_portable_roster::builtin_roster().engines().enumerate() {
+        let target = if owner.spec().connection.connect.file.is_some() {
+            DatabaseIdentity::file(owner.id(), "original", "/original/fixture.db".into())
+        } else {
+            DatabaseIdentity::server(owner.id(), "original", "original.invalid", 1000, None)
+        };
+        let source = CollectionDescription {
+            target: CollectionTarget::Database(target),
+            partition: SourcePartition::Target,
+            source: "measured".into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                dataset: SnapshotDataset::Operational,
+                observed_from: from.into(),
+                observed_until: until.into(),
+                records: 0,
+                sources: vec![StateSourceCoverage::collected("measured".into(), 0)],
+            }),
+        };
+        let archive = ReadOnlyFixture::capture_at(source.clone(), vec![], 450 + index as u64, from, until).await;
+        let (reader, range) = reopen_empty_header(archive).await;
+        let metadata = reader.read_metadata(&range, EvidenceReadBudget::default()).await.unwrap();
+        assert_eq!(metadata.source(), &source);
+        let empty = reader
+            .read_capture(&range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
+            .await
+            .unwrap();
+        assert!(empty.is_read_complete());
+        assert!(empty.records().is_empty());
+        assert_eq!(empty.source(), &source);
+    }
+}
+
+#[tokio::test]
+async fn a_mismatched_empty_header_is_refused_before_any_warehouse_row_is_requested() {
+    let mut source = empty_request_memory();
+    reassign_database(&mut source, culprit_portable_roster::engine_ids::POSTGRES);
+    let archive = ReadOnlyFixture::capture_for_foreign_owner_refusal_at(
+        source,
+        vec![],
+        469,
+        "2020-01-01T12:00:00Z",
+        "2020-01-01T12:00:01Z",
+    )
+    .await;
+    let (reader, range) = reopen_empty_header(archive).await;
+    for refusal in [
+        reader.read_metadata(&range, EvidenceReadBudget::default()).await.err(),
+        reader.read_records(&range, &[], EvidenceReadBudget::default(), None).await.err(),
+        reader
+            .read_capture(&range, &[EvidenceFamily::OperationalSamples], EvidenceReadBudget::default(), None)
+            .await
+            .err(),
+    ] {
+        let error = refusal.expect("a foreign header is invalid before selecting rows");
+        assert_eq!(error.diagnostic().and_then(|d| d.locator()), Some("telemetry.export.owner_matches_capture"));
+    }
+}
+
 #[tokio::test]
 async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_source() {
     use culprit_core::local_capture_analysis::MssqlCaptureAnalysis;
@@ -214,12 +306,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
 
     let full = culprit_portable_roster::builtin_roster();
     let excluding = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
-    let (source, rows) = crate::capture_fixtures::request_memory::request_memory_evidence_cases()
-        .into_iter()
-        .find(|(source, rows)| {
-            rows.is_empty() && source.observation.snapshot().unwrap().sources[0].state == SourceState::Empty
-        })
-        .unwrap();
+    let source = empty_request_memory();
     let archive = |source, rows| {
         ReadOnlyFixture::capture_selected(
             source,
@@ -229,7 +316,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
             &[EvidenceFamily::OperationalSamples],
         )
     };
-    let empty = archive(source.clone(), rows).await;
+    let empty = archive(source.clone(), vec![]).await;
     let result = request_memory_in(&empty, &full).unwrap();
     assert!(result.report.entries.is_empty());
     assert_eq!(result.context.source, source);
@@ -258,11 +345,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
     )
     .unwrap_err();
     assert_owner_refusal(refused, &excluding, culprit_portable_roster::engine_ids::MSSQL);
-    let CollectionTarget::Database(target) = &mut local.description.target else { panic!("database read") };
-    target.engine = culprit_portable_roster::engine_ids::POSTGRES;
-    if let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut local.description.partition {
-        member.engine = culprit_portable_roster::engine_ids::POSTGRES;
-    }
+    reassign_database(&mut local.description, culprit_portable_roster::engine_ids::POSTGRES);
     let foreign = ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(
         local.description,
         vec![],
