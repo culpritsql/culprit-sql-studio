@@ -1,5 +1,7 @@
 //! PostgreSQL owns a settings cohort's version, point validity and advice.
-use culprit_protocol::settings::{SettingNature, SettingObservation};
+use culprit_protocol::settings::{
+    RecordedConfiguration, RecordedConfigurationCoverage, SettingNature, SettingObservation,
+};
 use std::collections::BTreeSet;
 
 use culprit_model::{DatabaseIdentity, MeasurementScope, SharedResourceKind, catalog::Setting};
@@ -137,18 +139,6 @@ pub enum PostgresSettingsAdviceLimit {
 pub struct PostgresConfigurationAdvice {
     pub settings: Vec<Setting>,
     pub limitations: Vec<PostgresSettingsAdviceLimit>,
-}
-
-pub struct RecordedConfiguration {
-    pub settings: Vec<Setting>,
-    pub coverage: RecordedConfigurationCoverage,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum RecordedConfigurationCoverage {
-    Complete,
-    RecoveryLimited,
-    Partial,
 }
 
 impl PostgresConfigurationAdvice {

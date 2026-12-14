@@ -319,16 +319,6 @@ pub trait NativeEngineSpec: Send + Sync {
         false
     }
 
-    /// Normalizes and validates a raw version string for a native telemetry Settings format owned by this engine.
-    /// Fails closed (`None`) on unsupported or unrecognized major versions.
-    fn normalize_native_settings_version(
-        &self,
-        _format: crate::telemetry::NativeSettingsFormat,
-        _raw_version: &str,
-    ) -> Option<String> {
-        None
-    }
-
     /// Attach prior-scan baselines to engine-specific operational observations when comparing two snapshots.
     fn compare_engine_observations(&self, _previous: &crate::SnapshotDraft, _current: &mut crate::SnapshotDraft) {}
 
@@ -352,23 +342,6 @@ pub trait NativeEngineSpec: Send + Sync {
     /// The target catalog must support the source index's definition before drift can offer SQL.
     fn permits_drift_index(&self, _target: Option<&crate::TableStat>, _source: &crate::IndexStat) -> bool {
         true
-    }
-}
-
-pub(crate) fn retained_settings_product_id(format: crate::telemetry::NativeSettingsFormat) -> &'static str {
-    use crate::telemetry::NativeSettingsFormat;
-
-    match format {
-        NativeSettingsFormat::PostgresSettings => super::postgres::PRIMARY_PRODUCT.id,
-        NativeSettingsFormat::MysqlGlobalVariables => {
-            culprit_mysql_knowledge::settings::product_id(culprit_mysql_knowledge::reads::Flavor::Mysql)
-        }
-        NativeSettingsFormat::MariaDbGlobalVariables => {
-            culprit_mysql_knowledge::settings::product_id(culprit_mysql_knowledge::reads::Flavor::Mariadb)
-        }
-        NativeSettingsFormat::MssqlSettings | NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
-            super::mssql::PRIMARY_PRODUCT.id
-        }
     }
 }
 
