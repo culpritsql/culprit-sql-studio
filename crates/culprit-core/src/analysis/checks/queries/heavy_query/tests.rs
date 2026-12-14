@@ -5,6 +5,7 @@ use super::{
 };
 use crate::SnapshotDraft as Snapshot;
 use culprit_check_kit::Scan;
+use culprit_check_kit::evidence::requirements::workload_absence_problem;
 use culprit_checks::heavy_query as portable;
 use culprit_checks::heavy_query::{
     Context, DominantWait, Expect, HeavyCase, IdleKind, Lead, QueryProof, Remedy, RunsLever, TitleForm, Verify, WaitOn,
@@ -56,7 +57,7 @@ fn with_context<T>(
     let source = ResolvedSnapshot::resolve(&draft, &roster).unwrap();
     let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
     let diagnosis = bind(source, catalog).unwrap();
-    let cx = diagnosis.context(base.fields(), access.profile(), snapshot.workload_absence_problem().is_none());
+    let cx = diagnosis.context(base.fields(), access.profile(), workload_absence_problem(snapshot).is_none());
     let q = &base.fields().workload.as_ref().unwrap().queries[position];
     test(&cx, &diagnosis, &scan, q, cx.read(position, q))
 }
@@ -86,7 +87,7 @@ fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {
     let source = ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
     let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
     let diagnosis = bind(source, catalog).unwrap();
-    let cx = diagnosis.context(pair.base().fields(), access.profile(), snapshot.workload_absence_problem().is_none());
+    let cx = diagnosis.context(pair.base().fields(), access.profile(), workload_absence_problem(snapshot).is_none());
     portable::verify_line(&cx, expect, culprit_model::sql::is_session_statement(&q.text))
 }
 

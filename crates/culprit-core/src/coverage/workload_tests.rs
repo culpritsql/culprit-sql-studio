@@ -1,5 +1,6 @@
 use super::source_id;
 use crate::SnapshotDraft as Snapshot;
+use culprit_check_kit::evidence::requirements::workload_absence_problem;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
     WorkloadKind,
@@ -51,19 +52,19 @@ fn workload_semantics_choose_the_coverage_source_without_reading_the_display_nam
 fn recorded_failure_and_incomplete_membership_withhold_absence_without_inventing_a_missing_source_failure() {
     let mut snapshot = snapshot();
     snapshot.sources.clear();
-    assert!(snapshot.workload_absence_problem().is_none(), "a missing outcome keeps its existing policy");
+    assert!(workload_absence_problem(&snapshot).is_none(), "a missing outcome keeps its existing policy");
     observed(&mut snapshot);
-    assert!(snapshot.workload_absence_problem().is_some(), "explicit observed membership is not complete history");
+    assert!(workload_absence_problem(&snapshot).is_some(), "explicit observed membership is not complete history");
     snapshot.sources.push(SourceOutcome {
         source: culprit_model::SourceId::parse(source_id::QUERY_STORE).expect("a valid source identifier"),
         state: SourceState::Unavailable,
         reason: Some(culprit_model::LocalizedText::raw("original native permission refusal")),
     });
-    assert_eq!(snapshot.workload_absence_problem().as_deref(), Some("original native permission refusal"));
+    assert_eq!(workload_absence_problem(&snapshot).as_deref(), Some("original native permission refusal"));
     snapshot.sources.clear();
     snapshot.workload.as_mut().unwrap().population_catalog.as_mut().unwrap().membership =
         RuntimePopulationMembership::NativeCatalog;
-    assert!(snapshot.workload_absence_problem().is_none());
+    assert!(workload_absence_problem(&snapshot).is_none());
 }
 
 #[test]
@@ -79,5 +80,5 @@ fn independent_cache_workload_does_not_borrow_an_unrelated_observed_catalog_gap(
         state: SourceState::Partial,
         reason: Some(culprit_model::LocalizedText::raw("different source membership is incomplete")),
     }];
-    assert!(snapshot.workload_absence_problem().is_none());
+    assert!(workload_absence_problem(&snapshot).is_none());
 }
