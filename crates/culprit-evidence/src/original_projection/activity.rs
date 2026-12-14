@@ -1,9 +1,19 @@
-//! A window counts sessions, while its time maxima range over all measured requests.
+//! Authentication and window projection of original activity observations.
+use super::{
+    ExportProjection, OriginalProjection, VerifiedOriginal, invalid,
+    references::{ReferencedRows, validate_capture, verified_range},
+};
+use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceFamily};
+use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
-    ActivityWaitOwner, DiagnosticCaptureRef, WindowActivityPoint, WindowNativeClock,
-    activity::{ActivityFrameEntry, ActivityIndex, ActivityLock, ActivityPoint, ActivitySession},
+    ActivityWaitOwner, DiagnosticCaptureRef, TelemetryStream, WindowActivityPoint, WindowNativeClock,
+    activity::{
+        ActivityFocusSource, ActivityFrameEntry, ActivityFrameRow, ActivityIndex, ActivityLock, ActivityPoint,
+        ActivitySession,
+    },
 };
 
+/// Session counts are distinct, while time maxima range over every measured request.
 pub fn window<S: ActivitySession, L: ActivityLock, B>(
     rows: &ActivityIndex<'_, ActivityPoint<S, L>>,
     original: DiagnosticCaptureRef,
@@ -35,5 +45,67 @@ pub fn window<S: ActivitySession, L: ActivityLock, B>(
             .filter_map(|row| row.transaction_age_ms.as_deref().and_then(elapsed))
             .max(),
         blocking,
+    }
+}
+
+impl<D: EvidenceDomain> EvidenceCapture<D>
+where
+    D::Source: ActivityFocusSource,
+{
+    /// Distinguish an unsupported selection from a malformed activity population.
+    pub fn activity_original(&self) -> Result<VerifiedOriginal<'_, D>> {
+        if !self.families().contains(&EvidenceFamily::ActivityObservations)
+            || self.source().activity_snapshot().is_none()
+        {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
+        }
+        validate_capture(self)?;
+        self.verified_original()
+    }
+}
+
+/// A report and its incident roles use one population in the ordinal order of
+/// the original read, even if a warehouse delivered the rows out of order.
+pub struct RecordedActivity<'a, Source, Point> {
+    source: &'a Source,
+    points: ReferencedRows<'a, Point>,
+}
+
+impl<'a, Source: ActivityFocusSource, Point> RecordedActivity<'a, Source, Point> {
+    pub fn bind<D>(
+        original: &'a dyn OriginalProjection<ExportProjection<D::Row>>,
+        observe: impl Fn(&'a D::Row) -> Option<&'a Point>,
+    ) -> Result<Self>
+    where
+        D: EvidenceDomain<Source = Source>,
+        D::Row: 'a,
+    {
+        let source = original.source();
+        let snapshot = source.activity_snapshot().ok_or_else(|| locate_error!(invalid()))?;
+        verified_range::<D>(original)?;
+        let points =
+            ReferencedRows::bind(original, TelemetryStream::ActivityObservations, snapshot.observations, |row| {
+                observe(&row.record).ok_or_else(|| locate_error!(invalid()))
+            })?;
+        if points.entries().len() != original.records().len() {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(Self { source, points })
+    }
+
+    pub fn source(&self) -> &'a Source {
+        self.source
+    }
+
+    pub fn is_read_complete(&self) -> bool {
+        self.points.is_read_complete()
+    }
+
+    pub fn rows(&self) -> Vec<ActivityFrameRow<'_, Point>> {
+        self.points
+            .entries()
+            .iter()
+            .map(|&(observation, ref reference)| ActivityFrameRow { observation, reference: Some(reference) })
+            .collect()
     }
 }

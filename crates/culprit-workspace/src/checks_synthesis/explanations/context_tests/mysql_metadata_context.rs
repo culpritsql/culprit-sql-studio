@@ -106,6 +106,24 @@ async fn canonical_both_flavor_tickets_publish_affected_and_candidate_native_cal
         assert!(incident.culprit_queries.is_empty());
         assert_eq!(incident.attribution_status, DerivedAttributionStatus::CandidatesOnly);
         assert_eq!(incident.candidate_queries.len(), 2);
+        let case = &answer.evidence.candidates[0];
+        let expected = answer
+            .observations
+            .iter()
+            .filter(|reference| {
+                matches!(&reference.native_key, culprit_protocol::NativeRecordIdentity::Activity(actor)
+                if case.pending_exclusive.iter().chain(&case.granted_holders).any(|entry| &entry.actor == actor))
+            })
+            .collect::<Vec<_>>();
+        let observed = incident.candidate_queries.iter().map(|query| {
+            let [reference] = query.evidence.as_slice() else { panic!() };
+            assert_eq!(query.caller.as_ref().map(|caller| &caller.evidence), Some(reference));
+            assert!(matches!((&query.identity, &reference.native_key),
+                (Some(DerivedQueryIdentity::Activity { actor, .. }), culprit_protocol::NativeRecordIdentity::Activity(owner))
+                if actor == owner));
+            reference
+        }).collect::<Vec<_>>();
+        assert_eq!(observed, expected);
         assert!(incident.candidate_queries.iter().all(|query| query.causal_role.is_none() && query.caller.is_some()));
         assert!(incident.affected_queries.iter().any(
             |query| matches!(&query.identity,Some(DerivedQueryIdentity::Activity {actor,..}) if actor.session.id=="701")

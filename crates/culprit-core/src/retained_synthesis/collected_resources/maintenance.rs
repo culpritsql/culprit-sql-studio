@@ -7,11 +7,12 @@ pub fn maintenance(
     capture: &EvidenceCapture,
     roster: &culprit_model::Roster,
 ) -> Result<CollectedResourceAnalysis<MaintenanceReport>> {
-    let activity = super::activity::CapturedActivity::new(capture)?;
+    let original = capture.activity_original()?;
+    let activity = super::activity::recorded(&original)?;
     let owner = roster.require(&capture.source().target.engine())?;
     let report = culprit_core::analysis::maintenance::explain_in(
         capture.source(),
-        &activity.rows()?,
+        &activity.rows(),
         capture.is_read_complete(),
         owner,
     )?;

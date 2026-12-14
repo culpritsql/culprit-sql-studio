@@ -11,10 +11,8 @@ pub fn blocking_in(
     if capture.source().activity_blocking_result().is_none() {
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
-    let activity = super::activity::CapturedActivity::new(capture)?;
-    let rows = activity.rows()?;
-    let source = capture.source();
-    let complete = capture.is_read_complete();
-    let report = culprit_core::analysis::focused_blocking::explain_in_roster(source, &rows, complete, roster)?;
+    let original = capture.activity_original()?;
+    let activity = super::activity::recorded(&original)?;
+    let (report, _) = super::activity::blocking(&activity, roster)?;
     Ok(capture.with_report(Box::new(report)))
 }

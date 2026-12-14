@@ -1,6 +1,7 @@
 //! Concrete retained-evidence interpretation for the native composition roots.
 use culprit_model::{Error, error_detail::DeliveryProblem};
 
+mod activity;
 pub mod checks_synthesis;
 pub mod collected_evidence;
 pub mod collected_resources;
