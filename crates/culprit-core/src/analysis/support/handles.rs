@@ -87,13 +87,3 @@ pub fn query_handle(q: &QueryStat) -> String {
 pub fn query_handle_of<P, C, V, W>(q: &culprit_model::workload::QueryStat<P, C, V, W>) -> Handle {
     culprit_check_kit::statement_handle::query_handle_of_with(q, culprit_mssql::statistics_maintenance_table)
 }
-
-/// `query_handle` for bare statement text.
-pub fn statement_handle(text: &str) -> String {
-    statement_handle_of(text).words()
-}
-
-/// What [`statement_handle`] names a statement by.
-pub fn statement_handle_of(text: &str) -> Handle {
-    culprit_check_kit::statement_handle::statement_handle_of_with(text, culprit_mssql::statistics_maintenance_table)
-}

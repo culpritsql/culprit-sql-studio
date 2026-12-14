@@ -211,11 +211,10 @@ impl NativeEngineSpec for Mssql {
         &self,
         snapshot: &'s crate::SnapshotDraft,
         access: culprit_model::engine_access::EngineAccess,
-        plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        Ok(Some(Box::new(crate::analysis::checks::mssql::config::MssqlConfigDiagnosis::from_snapshot(
-            snapshot, access, plans,
-        )?)))
+        access.require_owner(&snapshot.server.engine)?;
+        access.require_owner(culprit_mssql::ID)?;
+        Ok(Some(Box::new(culprit_mssql::config_check::MssqlConfigDiagnosis)))
     }
 
     fn worker_queue(

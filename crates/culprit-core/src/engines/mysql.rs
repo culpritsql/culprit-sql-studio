@@ -126,7 +126,6 @@ impl NativeEngineSpec for Mysql {
         &self,
         snapshot: &'s crate::SnapshotDraft,
         access: culprit_model::engine_access::EngineAccess,
-        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
         access.require_owner(&snapshot.server.engine)?;
         access.require_owner(culprit_mysql_knowledge::ID)?;

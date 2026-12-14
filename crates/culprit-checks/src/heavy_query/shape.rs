@@ -1,8 +1,5 @@
-use culprit_model::{
-    GrammarProfile, PlanQueryWork, Profile,
-    sql::{lexer::lex_with_spans, main_statement, statement_body},
-    t,
-};
+use culprit_check_kit::query_health::locking_syntax;
+use culprit_model::{GrammarProfile, PlanQueryWork, Profile, sql::main_statement, t};
 use culprit_plans::insights::PlanInput;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,44 +53,6 @@ fn classify(text: &str, grammar: &GrammarProfile, work: &PlanQueryWork, locks_ro
         || lower.contains(" group by ")
         || lower.contains("select distinct ");
     if aggregate { StatementKind::Aggregate } else { StatementKind::Read }
-}
-
-/// Versioning advice needs a positive reading of a statement without a locking hint.
-pub(crate) fn locking_syntax(text: &str, grammar: &GrammarProfile, work: &PlanQueryWork) -> Option<bool> {
-    let text = statement_body(text);
-    if let Some(hint) = work.locking_table_hint {
-        return hint(text);
-    }
-    let clauses = work.locking_read_clauses;
-    if clauses.is_empty() {
-        return Some(false);
-    }
-    let mut agreed = None;
-    for &mode in grammar.modes {
-        // Keep literal and quoted tokens as complete spans so they cannot join separate keywords.
-        let mut words = Vec::new();
-        lex_with_spans(text, grammar, mode, &mut Vec::new(), &mut |_| {}, &mut |_| {}, &mut |range| {
-            words.push(&text[range]);
-        })
-        .ok()?;
-        if words.last() == Some(&";") {
-            words.pop();
-        }
-        if words.contains(&";") {
-            return None;
-        }
-        let locking = clauses.iter().any(|clause| {
-            !clause.is_empty()
-                && words
-                    .windows(clause.len())
-                    .any(|window| window.iter().zip(*clause).all(|(word, keyword)| word.eq_ignore_ascii_case(keyword)))
-        });
-        if agreed.is_some_and(|earlier| earlier != locking) {
-            return None;
-        }
-        agreed = Some(locking);
-    }
-    agreed
 }
 
 /// Whether squeezed text calls `function` (written with its opening parenthesis), as a whole name.

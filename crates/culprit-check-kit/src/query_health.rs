@@ -1,9 +1,11 @@
 //! Portable ranking and native evidence inputs for statement failures and lock waits.
 
 use culprit_model::{
-    Fix, Profile, ResolvedServer, ServerInfo, Severity,
+    Fix, GrammarProfile, PlanQueryWork, Profile, ResolvedServer, ServerInfo, Severity,
     catalog::Setting,
     i18n::Message,
+    plan::PortablePlan,
+    sql::{lexer::lex_with_spans, statement_body},
     waits::{RecordedWait, WaitClass},
     workload::{QueryStat, Workload},
 };
@@ -11,7 +13,55 @@ use culprit_model::{
 use crate::{
     evidence::LockAdvice,
     lock_advice::{self, CaptureWords, LockHolder},
+    statement_handle::{Handle, statement_handle_of},
 };
+
+/// Both the statement and the database setting require a read eligible for row versioning.
+/// Only the admitted owner can interpret locking clauses and the observed plan.
+pub fn row_versioning_candidate(text: &str, plan: Option<&PortablePlan>, profile: &Profile) -> bool {
+    let work = profile.plan.query_work;
+    matches!(statement_handle_of(text), Handle::Read(_))
+        && !plan.is_some_and(|plan| &plan.engine != profile.id || work.locks_rows(plan))
+        && locking_syntax(text, profile.grammar(), work) == Some(false)
+}
+
+/// Versioning advice needs a positive reading of a statement without a locking hint.
+pub fn locking_syntax(text: &str, grammar: &GrammarProfile, work: &PlanQueryWork) -> Option<bool> {
+    let text = statement_body(text);
+    if let Some(hint) = work.locking_table_hint {
+        return hint(text);
+    }
+    let clauses = work.locking_read_clauses;
+    if clauses.is_empty() {
+        return Some(false);
+    }
+    let mut agreed = None;
+    for &mode in grammar.modes {
+        // Keep literal and quoted tokens as complete spans so they cannot join separate keywords.
+        let mut words = Vec::new();
+        lex_with_spans(text, grammar, mode, &mut Vec::new(), &mut |_| {}, &mut |_| {}, &mut |range| {
+            words.push(&text[range]);
+        })
+        .ok()?;
+        if words.last() == Some(&";") {
+            words.pop();
+        }
+        if words.contains(&";") {
+            return None;
+        }
+        let locking = clauses.iter().any(|clause| {
+            !clause.is_empty()
+                && words
+                    .windows(clause.len())
+                    .any(|window| window.iter().zip(*clause).all(|(word, keyword)| word.eq_ignore_ascii_case(keyword)))
+        });
+        if agreed.is_some_and(|earlier| earlier != locking) {
+            return None;
+        }
+        agreed = Some(locking);
+    }
+    agreed
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model)]
