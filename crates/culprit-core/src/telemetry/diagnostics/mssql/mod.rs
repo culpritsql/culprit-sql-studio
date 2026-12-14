@@ -75,7 +75,7 @@ impl ActivityFrameEvidence<'_> {
     ) -> Result<()> {
         let source = self.source();
         if !matches!(source.observation, SourceObservation::Activity { header: None, scope: None, .. })
-            || self.context() != *context
+            || self.context() != context
             || self.page_wait_task_requests()?.as_slice() != requests
             || !self.row(&focus.original.key).is_some_and(|row| {
                 row.reference.is_some_and(|reference| intent.focus.matches_parent(source, row.observation, reference))

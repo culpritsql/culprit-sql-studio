@@ -3,7 +3,6 @@
 use super::invalid_source;
 use crate::telemetry::*;
 use culprit_model::error::Result;
-use culprit_protocol::source_read::ReadQuestion;
 use culprit_protocol::{SourceShutdown, TelemetryStream};
 use culprit_read::{NativePagedCapture, PagedProgress, SnapshotPages};
 
@@ -128,61 +127,12 @@ where
             return Ok(SourceCompletion::Changed);
         }
         let declared = declaration(&description)?;
-        if recheck.settings_context.is_some()
-            && !matches!(
-                &description.observation,
-                SourceObservation::PagedSnapshot {
-                    snapshot,
-                    header: Some(PagedCaptureHeader::Acquisition { .. }),
-                    scope: None,
-                } if snapshot.dataset == SnapshotDataset::Settings
-            )
-        {
-            return Err(invalid_source());
-        }
+        let header = description
+            .observation
+            .recheck_header(recheck.execution, recheck.settings_context.map(Into::into))
+            .map_err(|_| invalid_source())?;
         let snapshot = pages.completion(declared, recheck.observed_until, recheck.scopes)?;
-        let completion = match (&description.observation, recheck.execution) {
-            (SourceObservation::PagedSnapshot { header: None, scope: None, .. }, None) => {
-                SourceCompletion::plain_snapshot(snapshot)
-            }
-            (SourceObservation::PagedSnapshot { header: None, scope: None, .. }, Some(execution)) => {
-                SourceCompletion::local_resource(snapshot, execution)
-            }
-            (
-                SourceObservation::PagedSnapshot {
-                    header: Some(PagedCaptureHeader::Acquisition { execution: initial, .. }),
-                    scope: None,
-                    ..
-                },
-                Some(execution),
-            ) => {
-                if !execution.completes_read(initial) {
-                    return Ok(SourceCompletion::Changed);
-                }
-                SourceCompletion::snapshot_acquisition(snapshot, execution, recheck.settings_context.map(Into::into))
-            }
-            (
-                SourceObservation::PagedSnapshot {
-                    header: Some(PagedCaptureHeader::SourceRead(initial)),
-                    scope: Some(_),
-                    ..
-                },
-                Some(execution),
-            ) => {
-                let question = description.observation.source_read_question().ok_or_else(invalid_source)?;
-                if !question.accepts_dataset(declared.dataset) {
-                    return Err(invalid_source());
-                }
-                if !SourceReadExecutionScope::from_context(question, &initial.execution)?.matches_context(&execution) {
-                    return Ok(SourceCompletion::Changed);
-                }
-                SourceCompletion::source_read(snapshot, execution)
-            }
-            _ => return Err(invalid_source()),
-        };
-        // Validate both the original declaration and final authority before returning successful closure.
-        description.completed(completion.clone())?.ok_or_else(invalid_source)?;
-        Ok(completion)
+        description.finish_page(snapshot, header)
     }
     async fn close(&mut self) -> SourceShutdown {
         self.progress.close();
@@ -192,17 +142,6 @@ where
 }
 
 fn declaration(description: &CollectionDescription) -> Result<&PagedSnapshotDescription> {
-    match &description.observation {
-        SourceObservation::PagedSnapshot {
-            snapshot,
-            header: None | Some(PagedCaptureHeader::Acquisition { .. }),
-            scope: None,
-        } => Ok(snapshot),
-        SourceObservation::PagedSnapshot { snapshot, header: Some(PagedCaptureHeader::SourceRead(_)), .. }
-            if description.observation.source_read_question().is_some_and(|q| q.accepts_dataset(snapshot.dataset)) =>
-        {
-            Ok(snapshot)
-        }
-        _ => Err(invalid_source()),
-    }
+    // Before streaming begins, describe checks the scope and question against the request.
+    description.observation.paged_snapshot().ok_or_else(invalid_source)
 }

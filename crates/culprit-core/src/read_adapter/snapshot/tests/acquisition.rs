@@ -111,12 +111,18 @@ impl NativePagedCapture for Acquired {
 }
 #[tokio::test]
 async fn same_snapshot_pager_requires_typed_final_owner_and_keeps_data_namespace_separate() {
-    for case in ["complete", "missing", "changed", "missing-format", "changed-format"] {
+    for case in ["complete", "missing", "changed", "restart", "wrong-end", "missing-format", "changed-format"] {
         let initial = execution();
         let mut final_owner = initial.clone();
         final_owner.observed_until = UNTIL.into();
-        if case == "changed" {
-            final_owner.database_writable = Some(false);
+        match case {
+            "changed" => final_owner.database_writable = Some(false),
+            "restart" => {
+                let SourcePartition::InstanceLocal { epoch, .. } = &mut final_owner.partition else { panic!() };
+                *epoch = Some("new-native-process".into());
+            }
+            "wrong-end" => final_owner.observed_until = FROM.into(),
+            _ => {}
         }
         let reader = Acquired {
             inner: Reader::new([batch(&[1], true)]),
@@ -148,10 +154,11 @@ async fn same_snapshot_pager_requires_typed_final_owner_and_keeps_data_namespace
                 assert!(completed.observation.snapshot_acquisition_context().is_some());
                 assert_eq!(completed.partition, SourcePartition::Target);
             }
-            "missing" | "missing-format" | "changed-format" => assert!(completion.is_err()),
-            "changed" => assert_eq!(completion.unwrap(), SourceCompletion::Changed),
+            "missing" | "wrong-end" | "missing-format" | "changed-format" => assert!(completion.is_err(), "{case}"),
+            "changed" | "restart" => assert_eq!(completion.unwrap(), SourceCompletion::Changed, "{case}"),
             _ => unreachable!(),
         }
+        assert!(source.finish().await.is_err(), "a finished native read cannot be checked again");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }

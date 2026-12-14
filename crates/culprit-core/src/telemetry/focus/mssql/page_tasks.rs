@@ -76,16 +76,16 @@ impl DiagnosticEpisode {
             return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
         };
         let context = frame.context();
-        if !focus.is_page_wait_tasks_focus(&context) {
+        if !focus.is_page_wait_tasks_focus(context) {
             return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
         }
-        if !self.matches_page_wait_tasks_focus(&focus, &context) {
+        if !self.matches_page_wait_tasks_focus(&focus, context) {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let original_requests = frame.page_wait_task_requests()?;
         Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks {
             focus: Box::new(focus),
-            original_context: Box::new(context),
+            original_context: Box::new(context.clone()),
             original_requests,
         }))))
     }
