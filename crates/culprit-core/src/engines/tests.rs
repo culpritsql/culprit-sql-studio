@@ -371,6 +371,11 @@ fn partition_tail_semantics_are_explicit_for_every_engine_and_shared_with_fronte
             }
             _ => unreachable!("fixture owner outside the built-in roster"),
         };
+        assert_eq!(
+            super::native_spec(fixture_owner).partition_policy().is_some(),
+            expected == PartitionTail::FromCatalog,
+            "{engine:?}"
+        );
         assert_eq!(fixture_owner.spec().partition_tail(), expected);
         assert_eq!(fixture_owner.facts().partition_tail, expected);
     }

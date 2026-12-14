@@ -26,6 +26,12 @@ pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnaly
     };
 
 impl NativeEngineSpec for Yugabyte {
+    fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
+        Some(culprit_check_kit::partition_tail::PartitionPolicy::SequenceCapacity(
+            culprit_yugabyte_knowledge::family::partition_bound::BOUNDS,
+        ))
+    }
+
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_yugabyte_knowledge::sql_lint::CONTRIBUTION
     }

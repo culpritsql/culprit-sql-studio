@@ -3,6 +3,7 @@
 use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::Observation;
+use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::sequence_capacity::{CapacityEvidence, SequenceCapacityDiagnosis};
 use culprit_model::finding::{Category, CheckInfo};
@@ -28,10 +29,9 @@ check!(
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> SequenceCapacityDiagnosis {
     let snapshot = source.wire();
     let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
-    let partitions = if access.profile().supports_vacuum_and_not_valid_constraints() {
-        Vec::new()
-    } else {
-        crate::analysis::partition_tail::expiring_partitions(snapshot, access)
+    let partitions = match crate::analysis::partition_tail::policy(source.engine()) {
+        Some(PartitionPolicy::SequenceCapacity(bounds)) => bounds.expiring(base),
+        _ => Vec::new(),
     };
     let evidence = CapacityEvidence {
         sequences: snapshot.sequences().cloned().collect(),

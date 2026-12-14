@@ -389,7 +389,7 @@ fn scoped_snapshot_redaction_refuses_excluded_plans() {
         let resolved = crate::ResolvedSnapshot::resolve(&snapshot, &roster).err().unwrap().into();
         let opened = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).err().unwrap();
         let redacted =
-            redact_snapshot_with(&snapshot, engine.spec(), |plan| redact_plan_in_roster(plan, &roster)).unwrap_err();
+            redact_snapshot_with(&snapshot, engine, |plan| redact_plan_in_roster(plan, &roster)).unwrap_err();
         for error in [resolved, opened, redacted] {
             assert_eq!(serde_json::to_value(&error).unwrap(), expected);
             let bytes = serde_json::to_string(&error).unwrap();
