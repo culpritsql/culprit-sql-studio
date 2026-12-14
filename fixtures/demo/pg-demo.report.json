@@ -10196,40 +10196,50 @@
     ],
     "index_usage": [
       {
-        "key": "public.products.products_pkey",
+        "index": "products_pkey",
         "ops": [
           "Index Scan"
         ],
-        "query_id": "4911431806993420100"
+        "query_id": "4911431806993420100",
+        "schema": "public",
+        "table": "products"
       },
       {
-        "key": "public.events.events_customer_idx",
+        "index": "events_customer_idx",
         "ops": [
           "Index Scan"
         ],
-        "query_id": "2885972271926804069"
+        "query_id": "2885972271926804069",
+        "schema": "public",
+        "table": "events"
       },
       {
-        "key": "public.customers.customers_pkey",
+        "index": "customers_pkey",
         "ops": [
           "Index Scan"
         ],
-        "query_id": "3432126458605143571"
+        "query_id": "3432126458605143571",
+        "schema": "public",
+        "table": "customers"
       },
       {
-        "key": "public.orders.orders_pkey",
+        "index": "orders_pkey",
         "ops": [
           "Index Only Scan",
           "Index Scan"
         ],
-        "query_id": "-967240904657798800"
+        "query_id": "-967240904657798800",
+        "schema": "public",
+        "table": "orders"
       },
       {
-        "key": "public.products.products_pkey",
+        "index": "products_pkey",
         "ops": [
           "Index Scan"
         ],
-        "query_id": "8465053948014496855"
+        "query_id": "8465053948014496855",
+        "schema": "public",
+        "table": "products"
       }
     ],
     "no_workload": null,

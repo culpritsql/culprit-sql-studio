@@ -5094,32 +5094,40 @@
     ],
     "index_usage": [
       {
-        "key": "shop.orders.ix_orders_status_created",
+        "index": "ix_orders_status_created",
         "ops": [
           "Index range scan"
         ],
-        "query_id": "decf59629e790076"
+        "query_id": "decf59629e790076",
+        "schema": "shop",
+        "table": "orders"
       },
       {
-        "key": "shop.orders.fk_orders_customer",
+        "index": "fk_orders_customer",
         "ops": [
           "Index lookup"
         ],
-        "query_id": "46db559fdff712fd"
+        "query_id": "46db559fdff712fd",
+        "schema": "shop",
+        "table": "orders"
       },
       {
-        "key": "shop.order_items.fk_items_order",
+        "index": "fk_items_order",
         "ops": [
           "Index lookup"
         ],
-        "query_id": "d1f45c9664edccf9"
+        "query_id": "d1f45c9664edccf9",
+        "schema": "shop",
+        "table": "order_items"
       },
       {
-        "key": "shop.products.primary",
+        "index": "PRIMARY",
         "ops": [
           "Unique index lookup"
         ],
-        "query_id": "d1f45c9664edccf9"
+        "query_id": "d1f45c9664edccf9",
+        "schema": "shop",
+        "table": "products"
       }
     ],
     "no_workload": null,
