@@ -7,14 +7,16 @@ use crate::retained_synthesis::operational_reports::SingleSource;
 use crate::retained_synthesis::remap_integrity;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
-use crate::telemetry::{ActivityObservation, SourceObservation, TaskSpaceObservation};
+use crate::telemetry::{ActivityObservation, TaskSpaceObservation};
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::locate_error;
 use culprit_mssql::dataset::{DatasetRules, IncidentFamily};
 use culprit_mssql::request_work::memory::receipts::RecordedGrant;
+use culprit_mssql::request_work::page_waits::focus::PageFollowup;
 use culprit_mssql::request_work::participant::RequestParticipant;
 use culprit_mssql::request_work::{compiler::report as compiler, memory, page_waits::report::incident};
 use culprit_mssql_portable::reports::task_space::TaskSpaceReport;
+use culprit_protocol::NativeReadContext;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
 pub(super) mod agent_steps;
@@ -85,51 +87,42 @@ fn page(original: &dyn OriginalProjection<NativeProjection>, position: usize) ->
     incident::waiter(&rows, &outcome, &point.key)
 }
 
+/// A focused answer can only be the single authenticated row in the selected original.
+fn page_followup(
+    original: &dyn OriginalProjection<NativeProjection>,
+    position: usize,
+) -> Result<(NativeReadContext, PageFollowup<'_, ActivityObservation>, culprit_model::SourceOutcome)> {
+    let source = original.source();
+    let coverage = SingleSource::coverage(source)?;
+    let (outcome, observations) =
+        CapturedRows::<crate::Observation>::verified_observations(original, &coverage.source)?;
+    let (0, &[point]) = (position, observations.as_slice()) else { return Err(locate_error!(invalid())) };
+    let (context, result) =
+        source.page_followup(Some(point)).map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    Ok((context, result, outcome))
+}
+
 pub fn writers(
     original: &dyn OriginalProjection<NativeProjection>,
     position: usize,
     owner: ResolvedEngine,
 ) -> Result<Explanation> {
-    let SourceObservation::Snapshot {
-        header: None,
-        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWritersScope { focus, .. })),
-        ..
-    } = &original.source().observation
+    let (context, PageFollowup::Writers { focus, observation: Some(point) }, outcome) =
+        page_followup(original, position)?
     else {
         return Err(locate_error!(invalid()));
     };
-    let point = operational_point(original, position)?;
-    let (outcome, _) = CapturedRows::<crate::Observation>::verified_observations(original, &point.source)?;
-    let context = original.source().snapshot_read_context()?;
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
-        observation,
-    ))) = &point.body
-    else {
-        return Err(locate_error!(invalid()));
-    };
-    let explanation = incident::writers(focus, &context, observation, &outcome, owner)?;
+    let explanation = incident::writers(focus, &context, point, &outcome, owner)?;
     bind_participants(explanation, original, position)
 }
 
 pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
-    let SourceObservation::Snapshot {
-        header: None,
-        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHoldersScope { focus, .. })),
-        ..
-    } = &original.source().observation
+    let (context, PageFollowup::Holders { focus, observation: Some(point) }, outcome) =
+        page_followup(original, position)?
     else {
         return Err(locate_error!(invalid()));
     };
-    let point = operational_point(original, position)?;
-    let (outcome, _) = CapturedRows::<crate::Observation>::verified_observations(original, &point.source)?;
-    let context = original.source().snapshot_read_context()?;
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
-        observation,
-    ))) = &point.body
-    else {
-        return Err(locate_error!(invalid()));
-    };
-    let explanation = incident::holders(focus, &context, observation, &outcome)?;
+    let explanation = incident::holders(focus, &context, point, &outcome)?;
     bind_participants(explanation, original, position)
 }
 
