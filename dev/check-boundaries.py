@@ -1851,6 +1851,43 @@ def projects_recovery_point(root, syntax, engine, projection, mapper, frame, dat
             and binds_recovery_snapshot(root, syntax, dataset))
 
 
+def projects_current_work(root, syntax, projection, mapper, frame, dataset):
+    """Trace the selected focus and its original profile through the shared request-frame constructor."""
+    if dataset != "CurrentRequestWork":
+        return False
+    typed = re.search(rf"\bfn {mapper}\(\s*(\w+):\s*{frame},\s*(\w+):\s*&CollectionRequest", projection)
+    if not typed:
+        return False
+    bound = re.fullmatch(
+        rf"\s*let (\w+)\s*=\s*(\w+)\({typed[1]},\s*(\w+)\({typed[2]}\)\?\)\?;"
+        r"\s*Ok\(crate::read_adapter::current_work_frame\(\1\)\)\s*",
+        rust_function_body(projection, mapper),
+    )
+    if not bound:
+        return False
+    if not re.search(rf"\.database_request_focus\(SnapshotDataset::{dataset}\)", rust_function_body(projection, bound[3])):
+        return False
+    if not re.search(r"CurrentRequestWorkSnapshot::from_read\(\s*CurrentRequestWorkProfile::\w+,\s*read,"
+                     r"\s*Some\(Box::new\(focus\.clone\(\)\)\)", rust_function_body(projection, bound[2])):
+        return False
+
+    core = syntax(root / "crates/culprit-core/src/read_adapter/request_work.rs")
+    original = rust_function_body(core, "current_work_frame")
+    envelope = rust_function_body(core, "request_read")
+    capture = syntax(root / "crates/culprit-protocol/src/source_observation/capture.rs")
+    header = rust_function_body(capture, "from_request_read")
+    return (re.fullmatch(r"\s*request_read\(\s*snapshot\.source,\s*Some\(snapshot\.profile\),"
+                         r"\s*snapshot\.context,\s*snapshot\.coverage,\s*snapshot\.result,"
+                         r"\s*snapshot\.observations,?\s*\)\s*", original)
+            and re.search(r"let header = FocusedSnapshotHeader\s*\{\s*profile,\s*result: Box::new\(result\)", envelope)
+            and re.search(r"observation: SourceObservation::from_request_read\(\s*header,\s*context\.observed_from,"
+                          r"\s*context\.observed_until,\s*coverage,?\s*\)", envelope)
+            and re.search(r"FrozenObservation\s*\{\s*description,\s*records\s*\}\s*$", envelope)
+            and re.search(rf"let dataset = if header\.profile\.is_some\(\)\s*\{{\s*DatasetFields::{dataset}\s*\}}", header)
+            and re.search(r"let snapshot = StateSnapshotDescription\s*\{\s*dataset,", header)
+            and re.search(r"Self::focused_request\(snapshot,\s*header\)\s*$", header))
+
+
 def installed_frozen_datasets(root, engine, rust):
     """Credit a registered snapshot only when Workspace binds the frame acquired by its native reader."""
     provider = root / "crates/engines" / engine / "provider/src"
@@ -1905,6 +1942,7 @@ def installed_frozen_datasets(root, engine, rust):
                 continue
             emission = rf"\bStateSnapshotDescription\s*\{{\s*dataset:\s*SnapshotDataset::{dataset}\b"
             if (re.search(emission, rust_function_body(projection, mapper))
+                    or projects_current_work(root, syntax, projection, mapper, frame, dataset)
                     or projects_recovery_point(root, syntax, engine, projection, mapper, frame, dataset)):
                 found.add(dataset)
                 break
