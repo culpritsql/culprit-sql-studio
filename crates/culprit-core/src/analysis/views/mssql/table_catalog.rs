@@ -50,6 +50,10 @@ pub(super) fn captured<'a>(
     original(&read.description, read.observations.iter(), source, read.read_complete)
 }
 
+pub(crate) fn recorded(input: crate::evidence::OperationalRows<'_>) -> Result<CatalogOriginal<'_>> {
+    original(input.source, input.observations.iter().copied(), CatalogSource::Recorded, input.read_complete)
+}
+
 pub(crate) fn original<'a>(
     description: &CollectionDescription,
     observations: impl ExactSizeIterator<Item = &'a Observation>,

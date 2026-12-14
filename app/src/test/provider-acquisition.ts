@@ -1,4 +1,4 @@
-import type { ProviderAcquisitionReport } from "../gen/ProviderAcquisitionReport";
+import type { ProviderAcquisitionReport } from "../lib/acquisition";
 import type { ReadWorkSummary } from "../gen/ReadWorkSummary";
 import { t } from "../lib/i18n";
 import { partial } from "./fixtures";

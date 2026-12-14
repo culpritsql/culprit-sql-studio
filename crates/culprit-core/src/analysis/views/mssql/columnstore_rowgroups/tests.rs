@@ -1,4 +1,4 @@
-use super::{CollectionDescription, ColumnstoreRowgroupEvidence, ColumnstoreRowgroupReport, Result, explain};
+use super::{CollectionDescription, ColumnstoreRowgroupReport, OperationalRows, Result, explain};
 use crate::telemetry::{NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::{SourceState, t};
 use culprit_model::{
@@ -93,7 +93,7 @@ fn report(
     rows: &[&crate::Observation],
     complete: bool,
 ) -> Result<ColumnstoreRowgroupReport> {
-    explain(ColumnstoreRowgroupEvidence { source, observations: rows, read_complete: complete })
+    explain(OperationalRows { source, observations: rows, read_complete: complete })
 }
 #[test]
 fn original_catalog_rows_keep_exact_native_state_quantities_and_configuration_only_guidance() {

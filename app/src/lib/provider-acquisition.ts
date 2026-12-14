@@ -1,7 +1,5 @@
 import { sectionBody } from "./report-sections";
-import type { ObservedProbeAttempt } from "../gen/ObservedProbeAttempt";
-import type { ObservedScanAttempt } from "../gen/ObservedScanAttempt";
-import type { ProviderAcquisitionReport } from "../gen/ProviderAcquisitionReport";
+import type { ObservedProbeAttempt, ObservedScanAttempt, ProviderAcquisitionReport } from "./acquisition";
 import { desktopRejection } from "./api";
 
 /** The desktop can add a sentence to a failed reply, beside the original attempt shape. */

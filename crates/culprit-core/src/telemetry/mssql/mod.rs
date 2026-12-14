@@ -47,7 +47,6 @@ pub use compilation::{
 pub use compiler_admission::{CompilerAdmissionSnapshot, CompilerWaiterObservation};
 pub use configured_log_rates::configured_log_rate_read;
 pub use current_execution_profile::{MssqlCurrentExecutionProfilePoint, execution_profile_fits_source};
-pub(crate) use database_properties::database_properties_point_fits_source;
 pub use database_properties::database_properties_read;
 pub use full_text_populations::full_text_point_fits_source;
 pub use full_text_populations::{
@@ -55,7 +54,6 @@ pub use full_text_populations::{
 };
 pub use hyperscale_log_components::HyperscaleLogComponentRead;
 pub(crate) use hyperscale_log_components::{component_fits_source, component_read};
-pub(crate) use instance_resources::instance_resource_point_fits_source;
 pub use instance_resources::instance_resource_read;
 pub use page_waits::{
     MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskHolderFocus, PageTaskHolderObservation, PageWaitObservation,

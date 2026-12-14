@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ProviderAcquisitionReport } from "../gen/ProviderAcquisitionReport";
+import type { ProviderAcquisitionReport } from "../lib/acquisition";
 import type { RecoveryLabel } from "../gen/RecoveryLabel";
 import type { RecoveryTransport } from "../gen/RecoveryTransport";
 import type { ScanRecoveryRoute } from "../gen/ScanRecoveryRoute";

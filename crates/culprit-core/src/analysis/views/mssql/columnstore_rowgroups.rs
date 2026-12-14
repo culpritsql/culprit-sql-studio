@@ -10,11 +10,8 @@ use culprit_model::{Result, locate_error};
 use culprit_mssql::columnstore_rowgroups::ColumnstoreRowgroupReport;
 use culprit_mssql::facts::selected::SelectedRead;
 
-pub struct ColumnstoreRowgroupEvidence<'a> {
-    pub source: &'a CollectionDescription,
-    pub observations: &'a [&'a Observation],
-    pub read_complete: bool,
-}
+use crate::evidence::OperationalRows;
+
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<ColumnstoreRowgroupReport> {
     if !read.is_valid() {
         return Err(locate_error!(invalid()));
@@ -22,7 +19,7 @@ pub fn explain_captured(read: &CapturedOperationalRead) -> Result<ColumnstoreRow
     explain_rows(&read.description, read.observations.iter(), read.read_complete)
 }
 
-pub fn explain(evidence: ColumnstoreRowgroupEvidence<'_>) -> Result<ColumnstoreRowgroupReport> {
+pub fn explain(evidence: OperationalRows<'_>) -> Result<ColumnstoreRowgroupReport> {
     explain_rows(evidence.source, evidence.observations.iter().copied(), evidence.read_complete)
 }
 

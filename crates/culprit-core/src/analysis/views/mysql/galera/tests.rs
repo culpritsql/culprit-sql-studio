@@ -1,4 +1,4 @@
-use super::{GaleraEvidence, explain};
+use super::{OperationalRows, explain};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
@@ -87,7 +87,7 @@ fn report(source: &CollectionDescription, rows: &[TelemetryRecord], complete: bo
             row
         })
         .collect::<Vec<_>>();
-    explain(GaleraEvidence { source, observations: &rows, read_complete: complete })
+    explain(OperationalRows { source, observations: &rows, read_complete: complete })
 }
 #[test]
 fn current_queues_and_wide_independent_totals_remain_visible_without_rate_or_cause() {

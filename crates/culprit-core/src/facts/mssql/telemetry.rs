@@ -250,14 +250,11 @@ impl MssqlCaptureFact for MssqlFact {
             | Self::MssqlColumnstoreRowgroup(_)
             | Self::MssqlFullTextPopulation(_)
             | Self::MssqlBackupHistory(_) => source.selected_mssql_read().is_ok_and(|read| read.contains(self)),
-            Self::ConfiguredLogRateLimits(point) => {
-                source.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational)
-                    && source.snapshot_read_context().is_ok_and(|context| point.matches_context(&context))
-            }
+            Self::ConfiguredLogRateLimits(point) => source.accepts_current_point(point.as_ref()),
             Self::HyperscaleLogComponent(point) => crate::telemetry::component_fits_source(point, source),
-            Self::DatabaseProperties(point) => database_properties_point_fits_source(point, source),
+            Self::DatabaseProperties(point) => source.accepts_current_point(point.as_ref()),
             Self::MssqlDatabaseFile(point) => database_file_fits_source(point, source),
-            Self::MssqlInstanceResources(point) => instance_resource_point_fits_source(point, source),
+            Self::MssqlInstanceResources(point) => source.accepts_current_point(point.as_ref()),
             Self::PageWait(page) => crate::telemetry::page_wait_fits_source(page, source),
             Self::ExecutionGrant(point) => crate::telemetry::request_grant_fits_source(point, source),
             _ => true,

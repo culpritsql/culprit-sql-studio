@@ -1,4 +1,4 @@
-use super::{BackupHistoryEvidence, BackupHistoryReport, CollectionDescription, Result, explain};
+use super::{BackupHistoryReport, CollectionDescription, OperationalRows, Result, explain};
 use crate::telemetry::{NativeDataset, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::{DatabaseIdentity, ErrorCode, SourceState, t};
 use culprit_model::{coverage::StateSourceCoverage, identity::NativeIdentity, time::SourceContinuity};
@@ -85,7 +85,7 @@ fn report(
     rows: &[crate::Observation],
     read_complete: bool,
 ) -> Result<BackupHistoryReport> {
-    explain(BackupHistoryEvidence { source, observations: &rows.iter().collect::<Vec<_>>(), read_complete })
+    explain(OperationalRows { source, observations: &rows.iter().collect::<Vec<_>>(), read_complete })
 }
 #[test]
 fn retained_native_record_preserves_exact_fields_and_informational_advice_without_restore_or_io_cause_claim() {

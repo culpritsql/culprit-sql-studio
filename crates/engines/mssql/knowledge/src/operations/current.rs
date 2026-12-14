@@ -12,6 +12,8 @@ use crate::{
 use culprit_model::{ErrorCode, StateSourceCoverage, native_counters::NativeCounterSet, resources::FileIoCounters};
 use culprit_protocol::NativeReadContext;
 
+pub mod points;
+
 pub enum OperationalPopulation {
     Storage(Box<OperationalRows>),
     Files(Vec<FileIoCounters>),

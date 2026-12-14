@@ -1,4 +1,4 @@
-import type { ProviderAcquisitionReport } from "../gen/ProviderAcquisitionReport";
+import type { ProviderAcquisitionReport } from "./acquisition";
 import type { Report } from "../gen/Report";
 import type { ScanRecoveryRoute } from "../gen/ScanRecoveryRoute";
 import type { NativeIdentity } from "../gen/NativeIdentity";

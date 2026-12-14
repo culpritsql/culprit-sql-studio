@@ -1,4 +1,5 @@
-use super::{DeliveryProblem, SourceOverheadEvidence, explain, t};
+use super::explain;
+use crate::SourceOverheadEvidence;
 use crate::telemetry::ReadWorkMetrics;
 use culprit_model::ErrorDetail;
 use culprit_model::format;
@@ -7,6 +8,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest},
 };
+use culprit_model::{error_detail::DeliveryProblem, t};
 use culprit_protocol::CollectionStatus;
 use culprit_protocol::{MAX_READ_TEMPLATES, ReadQueryMetrics};
 

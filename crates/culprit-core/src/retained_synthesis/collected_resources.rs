@@ -17,18 +17,16 @@ mod state;
 use super::activity;
 use state::CapturedState;
 mod blocking;
+pub use crate::local_capture_analysis::mssql::{
+    backup_history, cdc, change_feed, columnstore_rowgroups, full_text_populations, index_configuration, indexed_views,
+    table_full_text, table_memory, table_temporal,
+};
+pub use crate::local_capture_analysis::mysql::{galera, group_replication};
 pub use blocking::blocking_in;
-pub use mssql::backup_history::backup_history;
 pub use mssql::cache_entry_memory::cache_entry_memory;
 pub use mssql::cached_plans::{cached_plans_in, explain_cached_plan_original_in};
-pub use mssql::catalog::{index_configuration, indexed_views, table_full_text, table_temporal};
-pub use mssql::change_feed::change_feed;
-pub use mssql::columnstore_rowgroups::columnstore_rowgroups;
-pub use mssql::full_text_populations::full_text_populations;
-pub use mssql::table_memory::table_memory;
 pub mod cleanup;
 pub use cleanup::cleanup;
-pub use mssql::cdc::cdc;
 pub use mssql::compilation::compilation_in;
 pub use mssql::completed_spills::completed_spills;
 pub use mssql::instance_resources::{instance_resources, process_cpu_interval};
@@ -141,10 +139,6 @@ mod session_census;
 mod storage;
 pub use session_census::session_census;
 pub use storage::storage;
-
-pub use mysql::group_replication::group_replication;
-
-pub use mysql::galera::galera;
 
 pub use mssql::pool_settings::pool_settings;
 

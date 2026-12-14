@@ -120,8 +120,63 @@ pub fn invalidate_inflated_lock_waits<P, C, V, W: RecordedWait, Wait>(
     notes.push(CollectorNote::recorded("workload", (timing.note)(withdrawn)));
 }
 
+/// Findings before refinement, with one assessment for every applicable check in registration order.
+pub struct Detection<Output> {
+    pub findings: Vec<Output>,
+    pub locked: Vec<LockedCheck>,
+    pub assessments: Vec<CheckAssessment>,
+}
+
+pub fn missing_capabilities(info: &CheckInfo, server: &ServerInfo) -> Vec<Capability> {
+    info.requires.iter().copied().filter(|capability| !server.has(*capability)).collect()
+}
+
+/// Apply the same eligibility, evidence and output checks to registered diagnoses and host extensions.
+/// Partial evidence can establish a positive result, but cannot certify absence.
+pub fn detect<Slot, Output: culprit_model::EngineOwners<culprit_model::EngineId>>(
+    checks: &[Slot],
+    server: &ServerInfo,
+    roster: &culprit_model::Roster,
+    describe: impl Fn(&Slot) -> CheckInfo,
+    evidence: impl Fn(&Slot) -> CheckEvidence,
+    run: impl Fn(&Slot) -> culprit_model::Result<Vec<Output>>,
+) -> culprit_model::Result<Detection<Output>> {
+    roster.require(&server.engine)?;
+    let mut findings = Vec::new();
+    let mut locked = Vec::new();
+    let mut assessments = Vec::with_capacity(checks.len());
+    for check in checks {
+        let info = describe(check);
+        if !info.engines.contains(&server.engine) {
+            continue;
+        }
+        let missing = missing_capabilities(&info, server);
+        if !missing.is_empty() {
+            let (assessment, lock) = missing_capabilities_assessment(info, missing, server);
+            assessments.push(assessment);
+            locked.push(lock);
+            continue;
+        }
+        let mut assessment = CheckAssessment {
+            check: info.id.into_string(),
+            title: info.title,
+            status: CheckStatus::Assessed,
+            reason: None,
+            assessed_queries: Vec::new(),
+        };
+        let eligible = apply_check_evidence(&mut assessment, evidence(check));
+        assessments.push(assessment);
+        if eligible {
+            let emitted = run(check)?;
+            roster.admit_value(&emitted)?;
+            findings.extend(emitted);
+        }
+    }
+    Ok(Detection { findings, locked, assessments })
+}
+
 /// Build the unavailable assessment and locked-check entry when a check's required capabilities were not collected.
-pub fn missing_capabilities_assessment(
+fn missing_capabilities_assessment(
     info: CheckInfo,
     missing: Vec<Capability>,
     server: &ServerInfo,
@@ -149,7 +204,7 @@ pub fn missing_capabilities_assessment(
 }
 
 /// Apply one check's evidence assessment and return whether the check should execute.
-pub fn apply_check_evidence(assessment: &mut CheckAssessment, evidence: CheckEvidence) -> bool {
+fn apply_check_evidence(assessment: &mut CheckAssessment, evidence: CheckEvidence) -> bool {
     match evidence {
         CheckEvidence::Available => {}
         CheckEvidence::Unavailable(reason) => {

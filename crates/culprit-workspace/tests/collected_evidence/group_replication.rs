@@ -21,13 +21,11 @@ async fn group_replication_native_member_roles_queues_and_unknown_totals_replay_
                 row
             })
             .collect::<Vec<_>>();
-        let expected = culprit_core::analysis::group_replication::explain(
-            culprit_core::analysis::group_replication::GroupReplicationEvidence {
-                source: &source,
-                observations: &rows,
-                read_complete: true,
-            },
-        )
+        let expected = culprit_core::analysis::group_replication::explain(culprit_core::evidence::OperationalRows {
+            source: &source,
+            observations: &rows,
+            read_complete: true,
+        })
         .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.context.source, source);

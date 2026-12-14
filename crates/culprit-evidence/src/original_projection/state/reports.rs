@@ -1,0 +1,90 @@
+//! A registered report selects the same native population for local and archive replay.
+//! Receipts stay with the reader. The interpreter borrows just the original evidence.
+use super::{CapturedRows, SnapshotEnvelope, SnapshotRow, invalid};
+use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain};
+use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
+use culprit_protocol::{
+    ExportedRecord,
+    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
+    collected_analysis::CollectedResourceAnalysis,
+};
+
+pub struct SnapshotEvidence<'a, Source, Row> {
+    pub source: &'a Source,
+    pub observations: &'a [&'a Row],
+    pub read_complete: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum SnapshotSources {
+    Sole,
+    All,
+}
+
+impl SnapshotSources {
+    fn check(self, count: usize) -> Result<()> {
+        if count == 0 || matches!(self, Self::Sole) && count != 1 {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(())
+    }
+
+    /// The local reader has already validated this read, its dataset and its owner.
+    pub fn interpret_local<S, T, Report>(
+        self,
+        read: &CapturedSnapshotRead<S, T>,
+        interpret: fn(SnapshotEvidence<'_, S, T>) -> Result<Report>,
+    ) -> Result<Report>
+    where
+        S: SnapshotEnvelope + CapturedPopulation<T>,
+    {
+        let header = read.description.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+        self.check(header.sources.len())?;
+        let rows = read.observations.iter().collect::<Vec<_>>();
+        interpret(SnapshotEvidence {
+            source: &read.description,
+            observations: &rows,
+            read_complete: read.read_complete,
+        })
+    }
+}
+
+impl<D: EvidenceDomain> EvidenceCapture<D>
+where
+    D::Source: SnapshotEnvelope,
+{
+    /// Check the selected stream, declared source count, and every native row before
+    /// interpretation. Partial populations keep their original coverage and read gaps.
+    pub fn snapshot_report<T, Report>(
+        &self,
+        datasets: &[<D::Source as SnapshotEnvelope>::Dataset],
+        sources: SnapshotSources,
+        interpret: fn(SnapshotEvidence<'_, D::Source, T>) -> Result<Report>,
+    ) -> Result<CollectedResourceAnalysis<D::Source, ExportedRecord<D::Row>, Box<Report>>>
+    where
+        D::Source: CapturedPopulation<T, Record = D::Row>,
+        <D::Source as SnapshotEnvelope>::Dataset: Copy,
+        T: SnapshotRow<D::Row>,
+    {
+        let source = self.source();
+        let dataset = source
+            .snapshot()
+            .map(|header| header.dataset)
+            .filter(|dataset| datasets.contains(dataset))
+            .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        let mut selected = CapturedRows::<T>::sources(self, dataset)?;
+        culprit_protocol::require_capture_owner(source, &source.target().engine())
+            .map_err(|_| locate_error!(invalid()))?;
+        sources.check(selected.len())?;
+        let rows = match selected.as_mut_slice() {
+            [single] => std::mem::take(&mut single.rows),
+            _ => selected.into_iter().flat_map(CapturedRows::into_rows).collect(),
+        };
+        source
+            .validate_population(rows.iter().copied(), self.is_read_complete())
+            .map_err(|_| locate_error!(invalid()))?;
+        let report =
+            interpret(SnapshotEvidence { source, observations: &rows, read_complete: self.is_read_complete() })?;
+        Ok(self.with_report(Box::new(report)))
+    }
+}

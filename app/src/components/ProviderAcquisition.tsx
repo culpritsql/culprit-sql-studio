@@ -1,4 +1,4 @@
-import type { ProviderAcquisitionReport } from "../gen/ProviderAcquisitionReport";
+import type { ProviderAcquisitionReport } from "../lib/acquisition";
 import type { ReadWorkExplanation } from "../gen/ReadWorkExplanation";
 import type { ReadQueryMetrics } from "../gen/ReadQueryMetrics";
 import { digits } from "../lib/format";

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Report } from "../gen/Report";
+import type { ProviderAcquisitionReport } from "./acquisition";
 import type { NativeIdentity } from "../gen/NativeIdentity";
 import type { Api } from "./api";
 import { ReportRequests, type ReportState } from "./report-requests";
@@ -348,7 +349,7 @@ test("Language ownership retires pending cache and native results before backend
 
 test("acquisition callbacks follow the same request generation as scan failures and cached reports",async()=>{
  const first=deferred<Report>(),second=deferred<Report>();
- let firstObserve:((value:import("../gen/ProviderAcquisitionReport").ProviderAcquisitionReport)=>void)|undefined;
+ let firstObserve:((value:ProviderAcquisitionReport)=>void)|undefined;
  let secondObserve:typeof firstObserve;let calls=0;
  const h=harness(async()=>({latestReport:async()=>null,scan:async(_name,_minutes,_population,observe)=>{if(calls++===0){firstObserve=observe;return first.promise;}secondObserve=observe;return second.promise;}}));
  h.seed(report("retained-original"));const one=h.requests.scan({name:"a",windowMinutes:60,population:null});await tick();const two=h.requests.scan({name:"a",windowMinutes:60,population:null});await tick();
