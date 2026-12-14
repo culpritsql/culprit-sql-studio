@@ -69,6 +69,20 @@ fn evidence(frame: &Frame, id: &str) -> DiagnosticOriginalEvidence {
 }
 
 #[test]
+fn a_two_capture_interval_refuses_an_unrelated_baseline() {
+    let frame = |second, count, id| evidence(&errors(PostgresReplicationError::Apply, second, count, "primary"), id);
+    let unrelated = frame(0, 2, "unrelated");
+    let before = frame(2, 4, "before");
+    let after = frame(4, 5, "after");
+    let intervals =
+        after.postgres_error_frame().unwrap().changes_since(before.postgres_error_frame().unwrap()).unwrap();
+    let [change] = intervals.as_slice() else { panic!("expected a single counter movement") };
+    let interval = culprit_core::telemetry::CounterIncidentInterval::Postgres(change);
+    assert!(interval.authenticates(&before, &after).unwrap());
+    assert!(!interval.authenticates_with_baseline(Some(&unrelated), &before, &after).unwrap());
+}
+
+#[test]
 fn error_increases_require_the_same_native_owner_generation_role_and_reset() {
     for error in [
         PostgresReplicationError::Apply,
