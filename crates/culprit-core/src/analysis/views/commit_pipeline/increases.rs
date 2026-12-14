@@ -28,8 +28,8 @@ pub(super) fn record<'a>(
             }
         }
         SnapshotDataset::Operational if capture.has_file_census(&header.sources) => {
-            let observations = points.iter().map(|(_, point)| (*point).clone()).collect();
-            let storage = StorageRead::from_source(source, observations, original.is_read_complete())?;
+            let observations = points.iter().map(|(_, point)| *point);
+            let storage = StorageRead::from_borrowed(source, observations, original.is_read_complete())?;
             if let Some(census) = storage.file_census() {
                 capture.file_census(&census);
             }

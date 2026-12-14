@@ -35,7 +35,7 @@ pub(super) fn redact(
         redact_read_context(context, lookup);
     }
     read.context = observation.into();
-    let owner = crate::engines::native_spec_for_id(sources.owner());
+    let owner = sources.native();
     for row in &mut read.observations {
         row.source = sources.name(&row.source);
         match &mut row.fact {

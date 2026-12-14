@@ -65,12 +65,14 @@ const SCAN_NAMES: &[&str] = &[
 ];
 const ADVICE_NAMES: &[&str] =
     &[WAL_COMPRESSION, culprit_postgres_portable::CONSTRAINT_EXCLUSION, "max_slot_wal_keep_size"];
+pub(crate) const DATABASE_FROZEN_XID_AGE: &str = "datfrozenxid_age";
+const APPLICATION_NAME: &str = "application_name";
 const COLLECTION_NAMES: &[&str] = &[
     "max_parallel_workers_per_gather",
     "statement_timeout",
     "lock_timeout",
     "default_transaction_read_only",
-    "application_name",
+    APPLICATION_NAME,
     "track_activities",
     "stats_fetch_consistency",
 ];
@@ -78,6 +80,16 @@ const COLLECTION_NAMES: &[&str] = &[
 pub const SCAN: SettingsRead = SettingsRead::new(&[SCAN_NAMES]);
 pub const ADVICE: SettingsRead = SettingsRead::new(&[ADVICE_NAMES]);
 pub const SELECTED: SettingsRead = SettingsRead::new(&[SCAN_NAMES, ADVICE_NAMES, COLLECTION_NAMES]);
+
+/// A selected session setting can carry a client-supplied application name.
+pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {
+    match scope {
+        "server" if name == culprit_model::catalog::REPLICA_SETTING => true,
+        "server" | "session" => name != APPLICATION_NAME && SELECTED.names().any(|key| key == name),
+        "database" => name == DATABASE_FROZEN_XID_AGE,
+        _ => false,
+    }
+}
 
 const PRIMARY_MAINTENANCE_SETTINGS: &[&str] = &[
     "autovacuum",

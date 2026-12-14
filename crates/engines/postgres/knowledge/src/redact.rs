@@ -1,6 +1,7 @@
 //! PostgreSQL and TimescaleDB keyless redaction and sensitive-identity traversal for engine-owned telemetry facts.
 
-use culprit_model::redact::{redact_resource_identity, visit_if_path, visit_resource_identity};
+use culprit_model::redact::{ReplicaStatuses, redact_resource_identity, visit_if_path, visit_resource_identity};
+use culprit_model::resources::ReplicaRole;
 use culprit_model::{NativeIdentity, Result, SensitiveKind, StampLookup, error_detail::CollectionStop, message};
 use culprit_protocol::redact::{FactShareDisposition, redact_read_context, visit_read_context};
 
@@ -10,6 +11,31 @@ use crate::timescale::jobs::evidence::{
     SchedulerRow, TIMESCALE_JOBS_SOURCE, TimescaleContinuousAggregate, TimescaleJobLastRun, TimescaleJobPoint,
     TimescaleJobProcedure, TimescaleJobRun, TimescaleJobState, TimescaleJobsSnapshot, TimescaleReportedJobState,
 };
+
+pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
+    match role {
+        ReplicaRole::Slot => ReplicaStatuses {
+            states: &[],
+            sync_modes: &["logical", "physical"],
+            wal_states: &["reserved", "extended", "unreserved", "lost"],
+        },
+        ReplicaRole::Replica | ReplicaRole::ThisServer => ReplicaStatuses {
+            states: &[
+                "startup",
+                "catchup",
+                "streaming",
+                "backup",
+                "stopping",
+                "starting",
+                "waiting",
+                "restarting",
+                "stopped",
+            ],
+            sync_modes: &["async", "potential", "sync", "quorum"],
+            wal_states: &[],
+        },
+    }
+}
 
 pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
     match source {

@@ -1,16 +1,9 @@
 use super::OperationalDashboard;
 use culprit_model::Engine;
+use culprit_model::redact::ReplicaStatuses;
 use culprit_model::reports::dashboard::TileStatus;
 use culprit_protocol::editor::EditorCatalogQueries;
 use culprit_protocol::scan_sources::{OptionalSources, ScanSources};
-
-/// Only native statuses explicitly declared for a replica role can be shared.
-#[derive(Clone, Copy, Default)]
-pub struct ReplicaStatuses {
-    pub states: &'static [&'static str],
-    pub sync_modes: &'static [&'static str],
-    pub wal_states: &'static [&'static str],
-}
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
@@ -48,6 +41,11 @@ pub trait NativeEngineSpec: Send + Sync {
 
     fn replica_statuses(&self, _role: culprit_model::resources::ReplicaRole) -> ReplicaStatuses {
         ReplicaStatuses::default()
+    }
+
+    /// Only the owner of the recorded code can rebuild its public name from the catalog.
+    fn public_statement_error(&self, _profile: &culprit_model::Profile, _error: &str) -> Option<String> {
+        None
     }
 
     /// Native read identifiers outside the portable coverage catalog.

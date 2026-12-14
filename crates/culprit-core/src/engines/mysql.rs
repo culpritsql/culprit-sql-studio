@@ -54,16 +54,16 @@ impl NativeEngineSpec for Mysql {
         culprit_mysql_knowledge::redact::public_evidence_issues(source)
     }
 
+    fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String> {
+        culprit_mysql_knowledge::failure_advice::shared_error_label(profile, error)
+    }
+
     fn declares_native_source(&self, source: &str) -> bool {
         source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
     }
 
-    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> super::ReplicaStatuses {
-        if role == culprit_model::resources::ReplicaRole::ThisServer {
-            super::ReplicaStatuses { states: &["No", "Connecting"], ..Default::default() }
-        } else {
-            super::ReplicaStatuses::default()
-        }
+    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
+        culprit_mysql_knowledge::redact::replica_statuses(role)
     }
 
     fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {

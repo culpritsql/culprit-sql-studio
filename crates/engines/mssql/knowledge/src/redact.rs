@@ -3,8 +3,11 @@
 pub mod snapshot;
 
 use crate::request_work::page_waits::{MappedPageIdentity, PageScopeAdmission};
-use culprit_model::redact::{redact_native_identity, redact_native_qualifiers, redact_resource_identity};
+use culprit_model::redact::{
+    ReplicaStatuses, redact_native_identity, redact_native_qualifiers, redact_resource_identity,
+};
 use culprit_model::redact::{visit_native_identity, visit_native_qualifiers, visit_resource_identity};
+use culprit_model::resources::ReplicaRole;
 use culprit_model::{NativeIdentity, Result, SensitiveKind, StampLookup};
 use culprit_protocol::redact::{redact_read_context, visit_read_context};
 use culprit_protocol::{CollectionStop, ObservationReadContext};
@@ -16,6 +19,27 @@ use crate::request_work::page_waits::{MappedPageTarget, PageTargetIdentityBasis,
 use crate::resources::instance::InstanceResourceRead;
 use crate::resources::log_rates::ConfiguredLogRateRead;
 use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
+
+pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
+    if role != ReplicaRole::Replica {
+        return ReplicaStatuses::default();
+    }
+    ReplicaStatuses {
+        states: &[
+            "NOT SYNCHRONIZING",
+            "SYNCHRONIZING",
+            "SYNCHRONIZED",
+            "REVERTING",
+            "INITIALIZING",
+            "PENDING",
+            "SEEDING",
+            "CATCH_UP",
+            "SUSPENDED",
+        ],
+        sync_modes: &["SYNCHRONOUS_COMMIT", "ASYNCHRONOUS_COMMIT", "CONFIGURATION_ONLY"],
+        wal_states: &[],
+    }
+}
 
 /// An unavailable source retains only its own fixed, argument-free reason after publication.
 pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {

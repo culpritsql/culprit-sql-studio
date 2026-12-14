@@ -93,25 +93,8 @@ impl NativeEngineSpec for Mssql {
             || culprit_mssql::replication::samples::is_topology_source(source)
     }
 
-    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> super::ReplicaStatuses {
-        if role != culprit_model::resources::ReplicaRole::Replica {
-            return super::ReplicaStatuses::default();
-        }
-        super::ReplicaStatuses {
-            states: &[
-                "NOT SYNCHRONIZING",
-                "SYNCHRONIZING",
-                "SYNCHRONIZED",
-                "REVERTING",
-                "INITIALIZING",
-                "PENDING",
-                "SEEDING",
-                "CATCH_UP",
-                "SUSPENDED",
-            ],
-            sync_modes: &["SYNCHRONOUS_COMMIT", "ASYNCHRONOUS_COMMIT", "CONFIGURATION_ONLY"],
-            wal_states: &[],
-        }
+    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
+        culprit_mssql::redact::replica_statuses(role)
     }
 
     fn refresh_resource_signals(

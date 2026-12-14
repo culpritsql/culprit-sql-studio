@@ -85,7 +85,7 @@ pub struct XidAge<'s> {
 }
 
 fn decide<'a>(base: &'a SnapshotBase, holders: &[OpenTransaction]) -> Vec<XidAge<'a>> {
-    let db_age = base.setting("datfrozenxid_age").and_then(|s| s.value.parse::<f64>().ok());
+    let db_age = base.setting(crate::settings::DATABASE_FROZEN_XID_AGE).and_then(|s| s.value.parse::<f64>().ok());
     let oldest = base
         .fields()
         .tables

@@ -4,7 +4,7 @@ use crate::ChangeEvent;
 use culprit_checks::history::{HISTORY_SECONDS, ages, replica};
 use culprit_model::period::epoch;
 use culprit_model::{
-    CounterStartOverride,
+    ResolvedServer,
     error::Result,
     identity::{BaselinePurpose, BaselineReference, ScanReference},
 };
@@ -18,7 +18,7 @@ pub fn date_new_indexes(
     current: &[ChangeEvent],
     engine: ResolvedEngine,
 ) -> Result<Vec<BaselineReference>> {
-    culprit_model::ResolvedServer::open(&snapshot.server, engine)?;
+    let server = ResolvedServer::open(&snapshot.server, engine)?;
     let Some(now) = epoch(&snapshot.taken_at) else { return Ok(Vec::new()) };
     let EventHistory { events, mut inputs } = history.events(snapshot, now - HISTORY_SECONDS, now)?;
     let known: Vec<_> = events.iter().chain(current).map(index_event).collect();
@@ -34,9 +34,11 @@ pub fn date_new_indexes(
         inputs.push(ScanReference::from(&first));
     }
 
-    let observed_since = uses_observed_counters(snapshot, engine).then(|| {
-        counters_since(history, snapshot, now, &mut inputs, engine).unwrap_or_else(|| snapshot.taken_at.clone())
+    let prior = history.scans().iter().rev().filter(|scan| scan.at < now).map(|scan| {
+        let earlier = history.snapshot(&scan.id).filter(|s| s.same_database(snapshot))?;
+        Some((ScanReference::from(&earlier), earlier.server))
     });
+    let observed_since = ages::observed_counter_start(server, &snapshot.taken_at, prior, &mut inputs);
     for index in &mut snapshot.indexes {
         let index = &mut index.base;
         let dates = ages::index_dates(
@@ -66,39 +68,6 @@ fn unique_references(inputs: Vec<ScanReference>) -> Vec<BaselineReference> {
         }
     }
     references
-}
-
-/// When the source cannot date enabling or resetting its counters, only observed continuity counts.
-fn uses_observed_counters(s: &Snapshot, engine: ResolvedEngine) -> bool {
-    let Ok(server) = culprit_model::ResolvedServer::open(&s.server, engine) else { return false };
-    server.server_policy().is_ok_and(|policy| {
-        matches!(engine.spec().counter_start_override(policy), Some(CounterStartOverride::ObservedOnly(_)))
-    })
-}
-
-const USAGE_SCANS: usize = 10;
-
-/// An observation that counted otherwise or stopped counting ends the continuous run.
-fn counters_since(
-    history: &impl ScanHistory,
-    current: &Snapshot,
-    now: f64,
-    inputs: &mut Vec<ScanReference>,
-    engine: ResolvedEngine,
-) -> Option<String> {
-    let mut since = None;
-    for scan in history.scans().iter().rev().filter(|scan| scan.at < now).take(USAGE_SCANS) {
-        let Some(s) = history.snapshot(&scan.id) else { continue };
-        if !s.same_database(current) || epoch(&s.taken_at).is_none_or(|t| t >= now) {
-            break;
-        }
-        inputs.push(ScanReference::from(&s));
-        if !uses_observed_counters(&s, engine) {
-            break;
-        }
-        since = Some(s.taken_at);
-    }
-    since
 }
 
 /// Replica reads cannot establish index usage across the database. Some replica owners also
