@@ -121,6 +121,18 @@ impl<S: RecipeSelection> RecipeDescriptor<S, S::Scope, S::Work> {
             }
     }
 
+    /// Match the exact admitted proof as well as the descriptor that supplied it.
+    pub fn admits_measured(&self, receipt: &RecipeCostReceipt<S, S::Scope, S::Work>) -> bool {
+        let RecipeAdmission::Measured(selected) = &self.admission else { return false };
+        receipt.matches_recipe(self)
+            && receipt.key().is_ok_and(|key| selected.key().is_ok_and(|selected| key == selected))
+    }
+
+    pub fn admits_builtin(&self, policy: &BuiltinRecipeSafety<S>) -> bool {
+        matches!(&self.admission, RecipeAdmission::BuiltinSafety(selected) if policy == selected.as_ref())
+            && policy.matches_recipe(self)
+    }
+
     pub fn accepts(&self, request: &S::Request) -> bool {
         self.is_valid()
             && self
