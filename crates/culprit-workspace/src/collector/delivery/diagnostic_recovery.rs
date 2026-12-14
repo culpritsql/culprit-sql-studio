@@ -364,15 +364,14 @@ async fn authenticate_report_participants(
         .iter()
         .map(|(reference, row)| DiagnosticOriginalRow { reference, record: &row.record })
         .collect::<Vec<_>>();
-    let primary = report.verify_focused_rows(episode, &manifest.source, &originals)?;
-    if let Some(required) = report.required_activity_evidence(&manifest.source, primary)? {
+    if let Some(required) = report.verify_focused_rows(episode, &manifest.source, &originals)? {
         let parent =
-            load_diagnostic_input(store, &range_id_for(&manifest.contract, &required.activity.capture)?).await?;
-        verify_reference(parent.range().manifest(), required.activity)?;
+            load_diagnostic_input(store, &range_id_for(&manifest.contract, &required.activity().capture)?).await?;
+        verify_reference(parent.range().manifest(), required.activity())?;
         let rows = input_rows(&parent)?;
         let activity = activity_rows(&rows)?;
         let frame = ActivityFrameEvidence::new(&parent.range().manifest().source, &activity, true)?;
-        let related = match required.related {
+        let related = match required.related_page() {
             Some(reference) => Some(load_diagnostic_evidence(store, reference).await?),
             None => None,
         };

@@ -133,6 +133,10 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
         self.point().is_some()
     }
 
+    pub(crate) fn accepts_waiter(&self, waiter: &super::CompilerWaiterObservation<RequestPoint<N, L>>) -> bool {
+        self.point().is_some_and(|point| point.accepts(&CompilerInput::Waiter(waiter)))
+    }
+
     pub fn accepts_observation(&self, row: &impl CompilerEvidence<Request = RequestPoint<N, L>>) -> bool {
         self.point().zip(row.compiler_input()).is_some_and(|(point, input)| point.accepts(&input))
     }

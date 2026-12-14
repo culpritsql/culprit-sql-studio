@@ -15,7 +15,10 @@ use culprit_model::{
     identity::{FocusedRequestBinding, NativeIdentity},
     time::ObservationBounds,
 };
+use culprit_mssql::diagnostic_report::ReportObservation;
+use culprit_protocol::diagnostic_revision::RevisionEpisode;
 use culprit_protocol::replication_pressure::replication_scope_complete;
+
 pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
 pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
@@ -334,6 +337,13 @@ pub enum DiagnosticReport {
     #[serde(untagged)]
     Native(NativeDiagnosticReport),
 }
+enum ReportRows<'a> {
+    Original,
+    Blocking,
+    CurrentRequestWork,
+    Native(ReportObservation<'a, crate::telemetry::ActivityObservation>),
+}
+
 impl DiagnosticReport {
     pub fn original_verdict(&self) -> Option<OriginalObservationVerdict> {
         if let Self::OriginalObservation { verdict, .. } = self { *verdict } else { None }
@@ -344,33 +354,31 @@ impl DiagnosticReport {
         source: &CollectionDescription,
         row: &ExportedRecord,
     ) -> bool {
-        self.matches_record(episode, source, &row.record)
+        self.report_rows(episode, source, &row.record).is_some()
     }
 
-    fn matches_record(
-        &self,
+    fn report_rows<'a>(
+        &'a self,
         episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
-        record: &TelemetryRecord,
-    ) -> bool {
+        source: &'a CollectionDescription,
+        record: &'a TelemetryRecord,
+    ) -> Option<ReportRows<'a>> {
         match (self, &source.observation, record) {
-            (Self::OriginalObservation { observation, verdict, .. }, _, record) => {
-                observation == &episode.latest
-                    && episode.original_observation_matches(source, record)
-                    && verdict.is_none_or(|reason| {
-                        OriginalObservationVerdict::from_record(&episode.signal, source, record) == Some(reason)
-                    })
-            }
+            (Self::OriginalObservation { observation, verdict, .. }, _, record) => (observation == &episode.latest
+                && episode.original_observation_matches(source, record)
+                && verdict.is_none_or(|reason| {
+                    OriginalObservationVerdict::from_record(&episode.signal, source, record) == Some(reason)
+                }))
+            .then_some(ReportRows::Original),
             (
                 Self::Blocking { .. },
                 SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. },
                 TelemetryRecord::Activity(point),
-            ) => {
-                episode.matches_blocking_focus(&result.focus)
-                    && result.binding == FocusedRequestBinding::Matched
-                    && point.key == result.focus.original.key
-                    && result.accepts_row(point)
-            }
+            ) => (episode.matches_blocking_focus(&result.focus)
+                && result.binding == FocusedRequestBinding::Matched
+                && point.key == result.focus.original.key
+                && result.accepts_row(point))
+            .then_some(ReportRows::Blocking),
             (
                 Self::CurrentRequestWork { .. },
                 SourceObservation::Snapshot {
@@ -381,92 +389,48 @@ impl DiagnosticReport {
                 },
                 TelemetryRecord::Operational(crate::Observation { body: crate::ObservationBody::Engine(fact), .. }),
             ) if fact.is_current_request_work() => {
-                result.focus.as_deref().is_some_and(|focus| episode.matches_current_request_work_focus(focus))
+                (result.focus.as_deref().is_some_and(|focus| episode.matches_current_request_work_focus(focus))
                     && result.binding == FocusedRequestBinding::Matched
                     && fact.fits_current_request_work_source(source)
                     && (episode.analysis != DiagnosticAnalysisStatus::Analyzed
                         || snapshot
                             .coverage_state()
-                            .is_ok_and(|state| state == culprit_model::coverage::SourceState::Collected))
+                            .is_ok_and(|state| state == culprit_model::coverage::SourceState::Collected)))
+                .then_some(ReportRows::CurrentRequestWork)
             }
-            (_, _, TelemetryRecord::Operational(point)) => self.matches_focused_observation(episode, source, point),
-            _ => false,
-        }
-    }
-
-    fn matches_focused_observation(
-        &self,
-        episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
-        row: &crate::Observation,
-    ) -> bool {
-        match self {
-            Self::Native(NativeDiagnosticReport::PageWaitWriters { .. })
-            | Self::Native(NativeDiagnosticReport::PageTaskHolders { .. }) => {
-                self.matches_page_result(episode, source, row)
-            }
-            Self::Native(NativeDiagnosticReport::CompilationAdmission { .. }) => {
-                source.focused_compilation_admission().is_some_and(|result| {
-                    row.body.compiler_waiter().is_some()
-                        && episode.matches_compilation_admission_focus(&result.focus)
-                        && result.focus.matches_capture_scope(source)
-                        && result.accepts_observation(row)
-                })
-            }
-            Self::Native(NativeDiagnosticReport::PageWait { .. }) => source.focused_page_wait().is_some_and(|result| {
-                let Some(page) = row.body.page_wait() else { return false };
-                episode.matches_page_wait_focus(&result.focus)
-                    && result.focus.matches_capture_scope(source)
-                    && result.accepts_observation(page)
-            }),
-            Self::Native(NativeDiagnosticReport::RequestMemory { .. }) => {
-                source.focused_request_memory_result().is_some_and(|(_, result)| {
-                    let Some(grant) = row.body.execution_grant() else { return false };
-                    episode.matches_request_memory_focus(&result.focus)
-                        && result.focus.matches_capture_scope(source)
-                        && result.is_subject(grant)
-                })
-            }
-            _ => false,
-        }
-    }
-
-    fn matches_page_result(
-        &self,
-        episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
-        row: &crate::Observation,
-    ) -> bool {
-        use culprit_mssql::page_wait_blocking::agrees_with_originals;
-
-        match self {
-            Self::Native(NativeDiagnosticReport::PageWaitWriters { page, candidates, .. }) => {
-                let (Some(focus), Some(point)) = (source.page_wait_writer_focus(), row.body.page_wait_writers()) else {
-                    return false;
+            (
+                Self::Native(report),
+                SourceObservation::Snapshot {
+                    header: None,
+                    snapshot,
+                    scope: Some(crate::facts::EngineFact::Mssql(scope)),
+                },
+                TelemetryRecord::Operational(point),
+            ) => {
+                let DiagnosticSignal::Mssql(signal) = &episode.signal else { return None };
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(observation)) = &point.body else {
+                    return None;
                 };
-                episode.matches_page_wait_writer_focus(focus)
-                    && agrees_with_originals(
-                        page.as_ref(),
-                        candidates,
-                        &focus.page,
-                        focus.candidates.iter().map(|candidate| &candidate.parent),
+                if !snapshot.accepts(point.stream(), &point.source)
+                    || !point.is_valid()
+                    || !source.observation.covers_request()
+                    || !scope.scope_activity_focus()?.matches_capture_scope(source)
+                    || !episode.is_valid()
+                {
+                    return None;
+                }
+                scope
+                    .report_observation(
+                        observation,
+                        report,
+                        signal,
+                        episode.native_report(),
+                        &episode.history(),
+                        &source.snapshot_read_context().ok()?,
                     )
-                    && source.snapshot_read_context().is_ok_and(|context| focus.accepts_observation(&context, point))
+                    .map(ReportRows::Native)
             }
-            Self::Native(NativeDiagnosticReport::PageTaskHolders { page, parent, .. }) => {
-                let (Some(focus), Some(point)) = (source.page_task_holder_focus(), row.body.page_task_holders()) else {
-                    return false;
-                };
-                episode.matches_page_task_holder_focus(focus)
-                    && agrees_with_originals(
-                        page.as_ref(),
-                        std::slice::from_ref(parent.as_ref()),
-                        &focus.page,
-                        std::iter::once(&focus.participant.parent),
-                    )
-                    && source.snapshot_read_context().is_ok_and(|context| focus.accepts_observation(&context, point))
-            }
-            _ => false,
+            _ => None,
         }
     }
 
