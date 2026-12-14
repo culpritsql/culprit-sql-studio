@@ -1,24 +1,13 @@
-//! Register the shared constraint-validation rule with the observed planner setting.
+//! Register the shared constraint-validation rule against the admitted scan.
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use culprit_check_kit::Contributed;
 use culprit_checks::untrusted_constraint::UntrustedConstraintDiagnosis;
-use culprit_model::SnapshotBase;
 
 check!(UntrustedConstraintCheck: culprit_checks::untrusted_constraint::DECLARATION, kit = run);
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> UntrustedConstraintDiagnosis {
-    let exclusion_on =
-        base.setting("constraint_exclusion").is_some_and(|setting| crate::analysis::config::is_on(&setting.value));
-    UntrustedConstraintDiagnosis::bind(Contributed::new(
-        crate::analysis::portable::scan_origin(source, base),
-        exclusion_on,
-    ))
-}
-
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&bind(context.source, context.base()))
+    context.evaluate(&UntrustedConstraintDiagnosis)
 }
 
 #[cfg(test)]

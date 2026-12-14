@@ -462,6 +462,7 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
 
 #[cfg(feature = "native-profile")]
 static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit_model::profile::ConstraintGuidance {
+    server_planner_setting: None,
     title: catalog_key!("check.untrusted_constraint.title.untrusted"),
     title_many: catalog_key!("check.untrusted_constraint.title.untrusted_many"),
     summary: |_| catalog_key!("check.untrusted_constraint.summary.nocheck"),

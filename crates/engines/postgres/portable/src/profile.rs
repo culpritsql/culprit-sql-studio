@@ -512,12 +512,16 @@ pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
 
 #[cfg(feature = "native-profile")]
 static CONSTRAINT_GUIDANCE: culprit_model::profile::ConstraintGuidance = culprit_model::profile::ConstraintGuidance {
+    server_planner_setting: Some(crate::CONSTRAINT_EXCLUSION),
     title: catalog_key!("check.untrusted_constraint.title.not_valid"),
     title_many: catalog_key!("check.untrusted_constraint.title.not_valid_many"),
     summary: |context| {
         if context.inheritance_child {
             catalog_key!("check.untrusted_constraint.summary.planner_child")
-        } else if context.exclusion_on {
+        } else if context
+            .planner_value
+            .is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+        {
             catalog_key!("check.untrusted_constraint.summary.planner_on")
         } else {
             catalog_key!("check.untrusted_constraint.summary.data_only")

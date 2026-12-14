@@ -5,10 +5,10 @@ use std::sync::LazyLock;
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
-    Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue,
-    Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue, Scan,
+    Verdict, Wording, Words, evidence::requirements::Requirement,
 };
-use culprit_model::catalog::{ConstraintIssue, ConstraintKind};
+use culprit_model::catalog::{ConstraintIssue, ConstraintKind, Setting};
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::i18n;
 use culprit_model::profile::{ConstraintContext, ConstraintGuidance};
@@ -44,15 +44,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
-pub struct UntrustedConstraintDiagnosis {
-    exclusion_on: Contributed<bool>,
-}
-
-impl UntrustedConstraintDiagnosis {
-    pub fn bind(exclusion_on: Contributed<bool>) -> Self {
-        Self { exclusion_on }
-    }
-}
+pub struct UntrustedConstraintDiagnosis;
 
 impl Diagnosis for UntrustedConstraintDiagnosis {
     type Case<'s> = UntrustedTable<'s>;
@@ -63,8 +55,7 @@ impl Diagnosis for UntrustedConstraintDiagnosis {
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let fields = scan.base().fields();
-        let exclusion_on = *scan.contribution(&self.exclusion_on)?;
-        Ok(tables_with_untrusted_constraints(&fields.constraints, scan.engine(), exclusion_on)
+        Ok(tables_with_untrusted_constraints(&fields.constraints, scan.engine(), &fields.settings)
             .into_iter()
             .map(decision)
             .collect())
@@ -87,18 +78,22 @@ pub struct UntrustedTable<'s> {
     table: String,
     list: Vec<&'s ConstraintIssue>,
     disabled: usize,
-    context: ConstraintContext,
+    context: ConstraintContext<'s>,
     guidance: &'static ConstraintGuidance,
 }
 
-fn tables_with_untrusted_constraints(
-    constraints: &[ConstraintIssue],
+fn tables_with_untrusted_constraints<'s>(
+    constraints: &'s [ConstraintIssue],
     engine_handle: Engine,
-    exclusion_on: bool,
-) -> Vec<UntrustedTable<'_>> {
+    settings: &'s [Setting],
+) -> Vec<UntrustedTable<'s>> {
     let Some(guidance) = guidance(engine_handle) else {
         return Vec::new();
     };
+    let planner_value = guidance
+        .server_planner_setting
+        .and_then(|name| Setting::unique_server(settings, name))
+        .map(|setting| setting.value.as_str());
     let mut by_table: BTreeMap<(String, String), Vec<&ConstraintIssue>> = BTreeMap::new();
     for c in constraints {
         by_table.entry((c.schema.clone(), c.table.clone())).or_default().push(c);
@@ -107,7 +102,7 @@ fn tables_with_untrusted_constraints(
         .into_iter()
         .map(|((schema, table), list)| {
             let context =
-                ConstraintContext { inheritance_child: list.iter().any(|c| c.inheritance_child), exclusion_on };
+                ConstraintContext { inheritance_child: list.iter().any(|c| c.inheritance_child), planner_value };
             let disabled = list.iter().filter(|c| c.disabled).count();
             UntrustedTable { schema, table, list, disabled, context, guidance }
         })
