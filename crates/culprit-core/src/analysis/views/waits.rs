@@ -463,6 +463,55 @@ mod tests {
         assert!(report.notes.iter().any(|note| note.contains("different populations")));
     }
 
+    fn reader_waits(text: &str) -> Snapshot {
+        let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+        snapshot.waits = vec![wait("Lock", "Lock", 300.0)];
+        let mut query = snapshot.queries()[0].clone();
+        query.plan = None;
+        query.text = text.into();
+        query.object_name = None;
+        query.resolved_write_target = None;
+        query.waits = snapshot.waits.clone();
+        snapshot.workload.as_mut().unwrap().queries = vec![query];
+        snapshot
+    }
+
+    #[test]
+    fn wait_attribution_keeps_the_observed_statement_when_display_ids_repeat() {
+        let mut snapshot = reader_waits("SELECT id FROM dbo.Orders");
+        let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+        let mut excluded = queries[0].clone();
+        excluded.text = "EXPLAIN SELECT id FROM dbo.Other".into();
+        excluded.query_hash = Some("other".into());
+        queries.insert(0, excluded);
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let report = source.waits().unwrap();
+        let category = &report.categories[0];
+        assert_eq!(category.queries.len(), 1);
+        assert_eq!(category.queries[0].text, "SELECT id FROM dbo.Orders");
+        assert!(category.detail.as_deref().unwrap().contains("Orders"));
+        let (display, shared) = source.shared_waits().unwrap();
+        let shared = shared.unwrap();
+        assert_eq!(shared.categories[0].queries[0].text, display.queries()[1].text);
+        assert!(!shared.categories[0].queries[0].text.contains("EXPLAIN"));
+    }
+
+    #[test]
+    fn wait_labels_require_the_admitted_maintenance_policy() {
+        let snapshot = reader_waits("UPDATE STATISTICS dbo.[Orders]");
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let reports_refresh = |source: crate::ResolvedSnapshot<'_>| {
+            let report = source.waits().unwrap();
+            report.categories[0].detail.as_deref().unwrap().contains("statistics refresh")
+        };
+        let portable = culprit_check_kit::engine_policy::AnalysisPolicies::default();
+        assert!(reports_refresh(source));
+        assert!(!reports_refresh(source.with_policies(&portable)));
+    }
+
     #[test]
     fn categories_carry_queries_and_plain_detail() {
         let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);

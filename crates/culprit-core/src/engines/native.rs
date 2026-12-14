@@ -172,7 +172,6 @@ pub trait NativeEngineSpec: Send + Sync {
         &self,
         _snapshot: &'s crate::SnapshotDraft,
         _access: culprit_model::engine_access::EngineAccess,
-        _plans: culprit_model::engine_access::CheckPlans<'_>,
     ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
         Ok(None)
     }

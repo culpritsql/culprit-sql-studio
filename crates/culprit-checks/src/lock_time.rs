@@ -1,7 +1,5 @@
 //! Assess admitted statement lock measurements without assigning a blocker or elapsed share.
 
-use crate::refine::{RefinePlan, admitted_query_plan};
-
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
     engine_policy::AnalysisPolicies,
@@ -10,16 +8,16 @@ use culprit_check_kit::{
         severity_for_share,
     },
     lock_advice::{CaptureWords, LockHolder},
-    query_health::{LockQuestion, since_start_severity, totals_basis},
-    statement_handle::{Handle, capitalize, statement_handle_of},
+    query_health::{LockQuestion, row_versioning_candidate, since_start_severity, totals_basis},
+    statement_handle::capitalize,
     workload_finding::number,
 };
 use culprit_model::{
-    CheckId, CheckPlans, Engine, Fix, ResolvedServer, Result, SectionProvenance, Severity, Unit, UtcInstant,
+    CheckId, Fix, ResolvedServer, Result, SectionProvenance, Severity, Unit, UtcInstant,
     finding::{Category, Confidence, FindingFacts, FindingLockWait, FindingRole, QueryRef, Subject, SubjectKind},
     format, key, t,
     waits::WaitClass,
-    workload::{QueryStat, Workload},
+    workload::Workload,
 };
 
 const LOCK_HIGH_MS_PER_DAY: f64 = 30.0 * 60_000.0;
@@ -28,32 +26,10 @@ const MIN_RECORDED_LOCK_MS: f64 = 10_000.0;
 const MATERIAL_LOCK_RUNTIME_RATIO: f64 = 0.25;
 const MAX_LOCK_FINDINGS: usize = 5;
 
-/// A versioning candidate is a read without an explicit request to retain locks.
-/// Aggregate waits alone identify neither the blocker nor a cause.
-pub fn row_versioning_candidate<P: RefinePlan, C, V, W>(
-    query: &QueryStat<P, C, V, W>,
-    owner: Engine,
-    plans: CheckPlans<'_>,
-) -> bool {
-    if !matches!(statement_handle_of(&query.text), Handle::Read(_)) {
-        return false;
-    }
-    let profile = owner.spec();
-    let work = profile.plan.query_work;
-    if query.plan.is_some() {
-        let Some(plan) = admitted_query_plan(query, Some(plans)) else { return false };
-        if &plan.engine != profile.id || work.locks_rows(plan) {
-            return false;
-        }
-    }
-    crate::heavy_query::locking_syntax(&query.text, profile.grammar(), work) == Some(false)
-}
-
 pub struct LockTimeDiagnosis<'a> {
     declaration: CheckDecl,
     policies: &'a AnalysisPolicies,
     origin: SectionProvenance,
-    plans: CheckPlans<'a>,
     log_waits: CaptureWords,
 }
 
@@ -62,7 +38,6 @@ impl<'a> LockTimeDiagnosis<'a> {
         id: CheckId,
         policies: &'a AnalysisPolicies,
         origin: SectionProvenance,
-        plans: CheckPlans<'a>,
         log_waits: CaptureWords,
     ) -> Self {
         let mut declaration = CheckDecl::new(id, Category::Queries);
@@ -70,7 +45,7 @@ impl<'a> LockTimeDiagnosis<'a> {
         declaration.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.measured_wait_ms(WaitClass::Lock).is_some())
         })];
-        Self { declaration, policies, origin, plans, log_waits }
+        Self { declaration, policies, origin, log_waits }
     }
 }
 
@@ -142,7 +117,8 @@ impl Diagnosis for LockTimeDiagnosis<'_> {
                     .max(culprit_check_kit::severity_score(severity)),
                 no_rate: daily_ms.is_none(),
                 complete: query.measured_wait_ms(WaitClass::Lock).is_some(),
-                versioning_candidate: versioning_disabled && row_versioning_candidate(query, scan.engine(), self.plans),
+                versioning_candidate: versioning_disabled
+                    && row_versioning_candidate(&query.text, query.plan.as_ref(), scan.engine().spec()),
             });
         }
         cases.sort_by(|a, b| b.ranking_score.total_cmp(&a.ranking_score));

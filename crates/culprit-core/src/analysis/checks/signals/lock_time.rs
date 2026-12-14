@@ -33,7 +33,6 @@ pub(crate) fn bind<'s>(source: crate::ResolvedSnapshot<'s>, scan: &Scan<'_>) -> 
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
         source.policies(),
         crate::analysis::portable::scan_origin(source, scan.base()),
-        source.plans(),
         log_lock_waits,
     )
 }

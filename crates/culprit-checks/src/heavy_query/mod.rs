@@ -40,7 +40,6 @@ mod writes;
 pub use fix::{KindAdvice, Remedy, RunsLever, ScanStep, measure_fix, operator_fix, session_fix, write_cost};
 pub use idle::{DominantWait, ExaminedWait, Idle, IdleKind, WaitOn, WaitWords, dominant_wait, idle_time};
 pub use rewrite::{Narrowing, RewriteCatalog, or_across_tables};
-pub(crate) use shape::locking_syntax;
 pub use shape::{StatementKind, rows_labels, squeeze, statement_kind};
 pub use shared::{average_metrics, describe_node, reads_table};
 pub use writes::WriteFacts;
