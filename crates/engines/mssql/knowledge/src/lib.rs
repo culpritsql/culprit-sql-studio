@@ -52,6 +52,7 @@ pub mod read_sources;
 pub mod redact;
 pub mod replica;
 pub mod replication;
+pub mod report_sections;
 pub mod request_work;
 pub mod resources;
 pub mod row;

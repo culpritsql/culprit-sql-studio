@@ -2,7 +2,7 @@ import type { ConfiguredLogRateReport } from "../views/mssql/reports";
 import type { Report } from "../gen/Report";
 import { t } from "../lib/i18n";
 import { partial } from "./fixtures";
-import { healthReportFixture, sharedSection } from "./health-report";
+import { healthReportFixture, nativeSection } from "./health-report";
 
 /** Presentation data is already interpreted and formatted by the Rust report contract. */
 export function configuredLogRateReport(): ConfiguredLogRateReport {
@@ -23,6 +23,6 @@ export function configuredLogRateReport(): ConfiguredLogRateReport {
 export function configuredLogRateHealthReport(view: ConfiguredLogRateReport | null = configuredLogRateReport()): Report {
   return healthReportFixture({
     snapshot: { id: "configured-limit-presentation", server: { engine: "mssql" }, sources: view ? [] : [{ source: "configured-log-rates", state: "unavailable", reason: { text: t("view.configured_log_rates.unavailable") } }], resources: [], pressure: null },
-    sections: view ? [sharedSection({ kind: "configured_log_rates", body: view })] : [],
+    sections: view ? [nativeSection({ kind: "configured_log_rates", body: view })] : [],
   });
 }

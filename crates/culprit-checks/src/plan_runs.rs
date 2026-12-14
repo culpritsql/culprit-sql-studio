@@ -4,18 +4,8 @@ use culprit_model::ReadUnit;
 use culprit_model::engine_access::PlanView;
 use culprit_model::plan::{NativePlanFacts, PlanWire};
 use culprit_model::plan::{PlanRunContext, PlanRunTimes};
-use culprit_model::workload::{PlanVariant, QueryStat, VariantIdentity};
+use culprit_model::workload::{PlanVariant, QueryStat};
 use culprit_model::{ResolvedEngine, Roster};
-
-/// Measured runs of one plan variant, extracted independently of the host's native plan-variant container.
-#[derive(Clone, Copy, Debug)]
-pub struct PlanVariantRunStats {
-    pub executions: f64,
-    pub total_time_ms: f64,
-    pub mean_time_ms: f64,
-    pub max_time_ms: Option<f64>,
-    pub logical_reads: Option<f64>,
-}
 
 /// A run projection from the exact row and attached plan in a checked snapshot.
 pub struct WorkloadPlan<'a, F: NativePlanFacts, C, V, W> {
@@ -24,28 +14,26 @@ pub struct WorkloadPlan<'a, F: NativePlanFacts, C, V, W> {
     row: &'a QueryStat<PlanWire<F>, C, V, W>,
 }
 
-impl<'a, F: NativePlanFacts, C, V, W> WorkloadPlan<'a, F, C, V, W> {
-    pub fn open_with(
+impl<'a, F: NativePlanFacts, C, R, W> WorkloadPlan<'a, F, C, PlanVariant<R>, W> {
+    pub fn open(
         view: PlanView<'a, F>,
-        queries: &'a [QueryStat<PlanWire<F>, C, V, W>],
+        queries: &'a [QueryStat<PlanWire<F>, C, PlanVariant<R>, W>],
         engine: ResolvedEngine,
         roster: &Roster,
-        row: &'a QueryStat<PlanWire<F>, C, V, W>,
-        variant_stats: impl FnOnce(&V) -> PlanVariantRunStats,
-    ) -> Option<Self>
-    where
-        V: VariantIdentity,
-    {
+        row: &'a QueryStat<PlanWire<F>, C, PlanVariant<R>, W>,
+    ) -> Option<Self> {
         if !queries.iter().any(|candidate| std::ptr::eq(candidate, row))
             || !std::ptr::eq(row.plan.as_ref()?, view.wire())
         {
             return None;
         }
         let plan = PlanView::resolve(view.wire(), roster).ok()?;
-        let context = query_run_context_for(row, engine.plan_policy().read_unit(), variant_stats);
+        let context = query_run_context(row, engine.plan_policy().read_unit());
         Some(Self { plan, context, row })
     }
+}
 
+impl<'a, F: NativePlanFacts, C, V, W> WorkloadPlan<'a, F, C, V, W> {
     pub fn view(&self) -> PlanView<'a, F> {
         self.plan
     }
@@ -63,12 +51,13 @@ impl<'a, F: NativePlanFacts, C, V, W> WorkloadPlan<'a, F, C, V, W> {
     }
 }
 
-pub fn query_run_context_for<P, C, V: VariantIdentity, W>(
-    query: &QueryStat<P, C, V, W>,
+/// The remote-page payload varies by engine. Timing and local reads always
+/// come from the same captured plan variant.
+pub fn query_run_context<P, C, R, W>(
+    query: &QueryStat<P, C, PlanVariant<R>, W>,
     read_unit: ReadUnit,
-    variant_stats: impl FnOnce(&V) -> PlanVariantRunStats,
 ) -> PlanRunContext {
-    let variant = query.captured_plan_variant().map(variant_stats);
+    let variant = query.captured_plan_variant();
     let multiple = query.workload_plans().len() > 1;
     let ambiguous = variant.is_none() && multiple;
     let reads_per_execution = match variant {
@@ -102,17 +91,15 @@ pub fn query_run_context_for<P, C, V: VariantIdentity, W>(
     }
 }
 
-pub fn portable_query_run_context(query: &QueryStat, read_unit: ReadUnit) -> PlanRunContext {
-    query_run_context_for(query, read_unit, |plan: &PlanVariant| PlanVariantRunStats {
-        executions: plan.executions,
-        total_time_ms: plan.total_time_ms,
-        mean_time_ms: plan.mean_time_ms,
-        max_time_ms: plan.max_time_ms,
-        logical_reads: plan.logical_reads,
-    })
+pub fn runs_cheaply_in<F: NativePlanFacts, P, C, R, W>(
+    input: crate::plan_presentation::PlanInput<'_, F>,
+    query: &QueryStat<P, C, PlanVariant<R>, W>,
+    unit: ReadUnit,
+) -> bool {
+    runs_cheaply_with_context(input, &query_run_context(query, unit))
 }
 
-pub fn runs_cheaply_with_context<F: NativePlanFacts>(
+fn runs_cheaply_with_context<F: NativePlanFacts>(
     input: crate::plan_presentation::PlanInput<'_, F>,
     context: &PlanRunContext,
 ) -> bool {

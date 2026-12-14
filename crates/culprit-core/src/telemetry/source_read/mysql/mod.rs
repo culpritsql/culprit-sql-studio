@@ -5,35 +5,12 @@ use super::{
 use crate::telemetry::DiagnosticEpisode;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 
-pub(super) trait MysqlQuestionReceipts {
-    fn answer(self, response: SourceReadResponse<'_>) -> Result<MysqlAnswer>;
-    fn nominate_followup(
-        self,
-        episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
-        reference: &DiagnosticEvidenceRef,
-        row: &ExportedRecord,
-    ) -> Result<Option<SourceReadFocus>>;
-}
-
-impl MysqlQuestionReceipts for MysqlQuestion {
-    fn answer(self, response: SourceReadResponse<'_>) -> Result<MysqlAnswer> {
-        match self {
-            Self::MetadataLockContext => {
-                response.metadata_lock_answer().map(|answer| MysqlAnswer::MetadataLockContext(Box::new(answer)))
+impl SourceReadResponse<'_> {
+    pub(super) fn mysql_answer(self, question: MysqlQuestion) -> Result<MysqlAnswer> {
+        match question {
+            MysqlQuestion::MetadataLockContext => {
+                self.metadata_lock_answer().map(|answer| MysqlAnswer::MetadataLockContext(Box::new(answer)))
             }
-        }
-    }
-
-    fn nominate_followup(
-        self,
-        episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
-        reference: &DiagnosticEvidenceRef,
-        row: &ExportedRecord,
-    ) -> Result<Option<SourceReadFocus>> {
-        match self {
-            Self::MetadataLockContext => SourceReadFocus::from_metadata_lock_activity(episode, source, reference, row),
         }
     }
 }

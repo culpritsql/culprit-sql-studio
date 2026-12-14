@@ -9,7 +9,10 @@ use culprit_model::{
 };
 use culprit_model::{i18n::ReportText, message};
 
+mod detail;
 pub mod failures;
+
+pub use detail::{DetailSection, DetailSources};
 
 pub const JOBS_SECTION_ID: &str = "jobs";
 

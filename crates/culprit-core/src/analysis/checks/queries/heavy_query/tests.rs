@@ -626,7 +626,7 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
     let unit = roster.require(&snapshot.server.engine).unwrap().plan_policy().read_unit();
     let runs_cheaply = |plan: &culprit_portable_roster::BuiltinPlan| {
         let view = crate::engines::PlanView::resolve(plan, &roster).unwrap();
-        crate::analysis::plan_runs::runs_cheaply_in(
+        culprit_checks::plan_runs::runs_cheaply_in(
             crate::analysis::plan_presentation::PlanInput::from_view(view),
             &q,
             unit,

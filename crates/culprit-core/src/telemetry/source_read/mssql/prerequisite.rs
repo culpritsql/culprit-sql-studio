@@ -8,7 +8,7 @@ use crate::telemetry::{
 use culprit_model::error::Result;
 use culprit_mssql::source_read::prerequisite::selection::ReadTrigger;
 use culprit_mssql_portable::capture::MssqlQuestion;
-use culprit_protocol::{ActivityCondition, DiagnosticEvidenceRef, NativeReadContext};
+use culprit_protocol::{ActivityCondition, NativeReadContext};
 
 impl CollectionDescription {
     pub(in crate::telemetry::source_read) fn mssql_prerequisite_context(
@@ -43,26 +43,7 @@ impl DiagnosticEpisode {
         })
     }
 
-    pub(in crate::telemetry::source_read) fn nominate_mssql_followup(
-        &self,
-        question: MssqlQuestion,
-        source: &CollectionDescription,
-        reference: &DiagnosticEvidenceRef,
-        row: &ExportedRecord,
-    ) -> Result<Option<SourceReadFocus>> {
-        match question {
-            MssqlQuestion::OutputGrantRetention => SourceReadFocus::from_output_activity(self, source, reference, row),
-            MssqlQuestion::RelationalInputContext | MssqlQuestion::CurrentExecutionProfile => {
-                SourceReadFocus::from_current_work(question, self, source, reference, row)
-            }
-            MssqlQuestion::CompilationHistory
-            | MssqlQuestion::HyperscaleLogComponents
-            | MssqlQuestion::TemporarySpaceContributors
-            | MssqlQuestion::WorkerStarvation => Ok(None),
-        }
-    }
-
-    pub(super) fn mssql_read_trigger(&self) -> Option<ReadTrigger<'_>> {
+    pub(in crate::telemetry::source_read) fn mssql_read_trigger(&self) -> Option<ReadTrigger<'_>> {
         match (&self.signal, &self.report) {
             (DiagnosticSignal::Mssql(wait), None) => ReadTrigger::from_wait(wait, None),
             (

@@ -319,23 +319,23 @@ fn the_observed_capture_cannot_move_a_request_to_a_different_row_in_an_admission
 fn full_event_original_is_authenticated_even_when_its_compact_native_relation_is_structurally_valid() {
     let mut harness = Harness::new();
     let before = harness.episode();
-    for changed in ["original", "other capture"] {
-        let mut event = harness.admitted();
-        if changed == "original" {
-            event.intent.focus.activity_participant_mut().unwrap().original.elapsed_ms = Some("90001".into());
-        } else {
-            // The compact history cannot name every intermediate observation. Authenticate the
-            // supplied receipt against the stored capture even if the request itself matches.
-            let receipt = &mut event.intent.focus.activity_participant_mut().unwrap().parent;
-            receipt.capture.observation_id = digest(b"other capture");
-            receipt.batch_id = culprit_protocol::batch_id(&receipt.capture.observation_id, receipt.stream).unwrap();
-            assert!(receipt.is_valid());
-        }
+    let revision = |event: DiagnosticInvestigationEvent| {
         assert!(event.matches_episode(&before));
-        let revision =
-            DiagnosticRevision::with_investigation(&before, before.clone(), event, ANALYZED_AT).unwrap().unwrap();
-        harness.reject(revision);
-    }
+        DiagnosticRevision::with_investigation(&before, before.clone(), event, ANALYZED_AT).unwrap().unwrap()
+    };
+
+    let mut altered = harness.admitted();
+    altered.intent.focus.activity_participant_mut().unwrap().original.elapsed_ms = Some("90001".into());
+    harness.reject(revision(altered));
+
+    // The compact history cannot name every intermediate observation. A structurally plausible
+    // reference to an absent capture is unavailable, distinct from a corrupted original.
+    let mut absent = harness.admitted();
+    let receipt = &mut absent.intent.focus.activity_participant_mut().unwrap().parent;
+    receipt.capture.observation_id = digest(b"other capture");
+    receipt.batch_id = culprit_protocol::batch_id(&receipt.capture.observation_id, receipt.stream).unwrap();
+    assert!(receipt.is_valid());
+    harness.reject_with_problem(revision(absent), OutboxProblem::MissingCapture);
 }
 
 #[test]

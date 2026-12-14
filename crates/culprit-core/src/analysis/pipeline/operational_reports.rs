@@ -60,13 +60,6 @@ impl ReportPreparation<'_> {
         );
     }
 
-    fn counter_ratios(&mut self) {
-        self.project(
-            |snapshot, _access| super::counter_ratios::explain(snapshot),
-            |reports, origin| reports.map(|value| SharedDetail::CounterRatios(value).bind(origin)),
-        );
-    }
-
     fn wait_counters(&mut self) {
         self.project(
             |snapshot, _access| super::wait_counters::explain(snapshot),
@@ -95,13 +88,6 @@ impl ReportPreparation<'_> {
         );
     }
 
-    fn configured_log_rates(&mut self) {
-        self.project(
-            |snapshot, _access| super::configured_log_rates::explain(snapshot),
-            |reports, origin| reports.map(|value| SharedDetail::ConfiguredLogRates(value).bind(origin)),
-        );
-    }
-
     fn statement_work(&mut self) {
         self.project(super::statement_work::explain, |reports, origin| {
             reports.map(|value| SharedDetail::StatementWork(value).bind(origin))
@@ -109,17 +95,15 @@ impl ReportPreparation<'_> {
     }
 }
 
-fn common_steps<'a>() -> [PreparationStep<fn(&mut ReportPreparation<'a>)>; 10] {
+fn common_steps<'a>() -> [PreparationStep<fn(&mut ReportPreparation<'a>)>; 8] {
     [
         PreparationStep::new(2, ReportPreparation::native_failures),
         PreparationStep::new(9, ReportPreparation::source_acquisitions),
         PreparationStep::new(10, ReportPreparation::provider_acquisition),
-        PreparationStep::new(12, ReportPreparation::counter_ratios),
         PreparationStep::new(13, ReportPreparation::wait_counters),
         PreparationStep::new(14, ReportPreparation::maintenance_progress),
         PreparationStep::new(15, ReportPreparation::replication),
         PreparationStep::new(16, ReportPreparation::connection_outcomes),
-        PreparationStep::new(17, ReportPreparation::configured_log_rates),
         PreparationStep::new(35, ReportPreparation::statement_work),
     ]
 }

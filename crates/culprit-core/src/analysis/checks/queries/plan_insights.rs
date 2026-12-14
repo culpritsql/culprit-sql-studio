@@ -1,13 +1,15 @@
 //! Bind admitted plan insights and catalog qualification to the portable grouped-finding check.
 
+use crate::Finding;
+#[cfg(test)]
+use crate::SnapshotDraft as Snapshot;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::check_query_plan;
-use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_check_kit::{Contributed, Contributions, Scan};
+use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::plan_insights::{PlanInsightReading, PlanInsightsDiagnosis};
 use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{Capability, CheckId, SnapshotBase, engine_access::EngineAccess, t};
+use culprit_model::{Capability, CheckId, FindingId, SnapshotBase, t};
 
 const ID: &str = "plan-insights";
 
@@ -30,14 +32,13 @@ check!(
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> PlanInsightsDiagnosis {
     let positions = scan.application_queries().map(|(position, _)| position);
-    bind_for(source, scan.base(), positions, Some(source.access()))
+    bind_for(source, scan.base(), positions)
 }
 
 fn bind_for(
     source: crate::ResolvedSnapshot<'_>,
     base: &SnapshotBase,
     positions: impl IntoIterator<Item = usize>,
-    context: Option<EngineAccess>,
 ) -> PlanInsightsDiagnosis {
     let snapshot = source.wire();
     let plans = source.plans();
@@ -59,7 +60,7 @@ fn bind_for(
                     snapshot,
                     q,
                     input.admitted_view(),
-                    context,
+                    Some(source.access()),
                     source.policies(),
                 )
             },
@@ -76,23 +77,19 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::e
     crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan))
 }
 
-/// Rebuild a group from selected statements while retaining the whole workload denominator.
-pub(crate) fn plan_insights_for_positions(
-    snapshot: &Snapshot,
-    positions: impl IntoIterator<Item = usize>,
-    engine: Option<EngineAccess>,
-    plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-) -> Vec<Finding> {
-    let rebuild = || -> culprit_model::error::Result<Vec<Finding>> {
-        let Some(plans) = plans else { return Ok(Vec::new()) };
-        let source = crate::ResolvedSnapshot::resolve(snapshot, plans.roster())?;
-        let inputs = crate::analysis::portable::ScanInputs::new(source)?;
-        let contributions = Contributions::default();
-        let scan = inputs.scan(&contributions)?;
-        let diagnosis = bind_for(source, scan.base(), positions, engine);
-        crate::analysis::checks::findings_from_diagnosis(source, &scan, &diagnosis)
-    };
-    rebuild().unwrap_or_default()
+/// Re-evaluate the retained statements under the original policy, with the
+/// original workload denominator and the scan's admitted contributions.
+pub(crate) fn rebuild_plan_insight(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &Scan<'_>,
+    positions: &[usize],
+    id: &FindingId,
+) -> Option<Finding> {
+    let diagnosis = bind_for(source, scan.base(), positions.iter().copied());
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &diagnosis)
+        .ok()?
+        .into_iter()
+        .find(|group| &group.id == id)
 }
 
 #[cfg(test)]

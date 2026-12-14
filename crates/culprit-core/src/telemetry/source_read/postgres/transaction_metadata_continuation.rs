@@ -4,12 +4,10 @@ use super::{
     PostgresPrerequisite, Result, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
     TransactionMetadataContinuation,
 };
-use crate::telemetry::source_read::invalid;
 use crate::telemetry::{SourceReadAnswer, SourceReadStageState, SourceReadStages, TelemetryRecord};
 use culprit_model::{ActivityKey, NativeIdentity};
 use culprit_postgres_knowledge::transaction_metadata::{TransactionMetadataAnswer, TransactionMetadataWait};
 use culprit_postgres_portable::capture::PostgresQuestion;
-use culprit_protocol::DiagnosticLifecycle;
 
 impl DiagnosticEpisode {
     pub(in crate::telemetry::source_read) fn matches_postgres_prerequisite(
@@ -69,28 +67,10 @@ impl SourceReadFocus {
         reference: &DiagnosticEvidenceRef,
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
-        if !episode.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        if episode.lifecycle != DiagnosticLifecycle::Active
-            || episode
-                .source_reads
-                .iter()
-                .filter(|stage| {
-                    stage.focus.question == SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)
-                })
-                .count()
-                != 1
-        {
-            return Ok(None);
-        }
         let Some((original, answer)) = initial_answer(&episode.source_reads) else {
             return Ok(None);
         };
         if answer.observation.is_none() {
-            return Ok(None);
-        }
-        if reference != &episode.latest {
             return Ok(None);
         }
         let Some(request) = episode.request_from_activity_export(source, reference, row)? else {
@@ -110,9 +90,6 @@ impl SourceReadFocus {
                 PostgresPrerequisite::ObservedTransactionMetadataContinuation { continuation: Box::new(continuation) },
             ),
         };
-        if !focus.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
         Ok(Some(focus))
     }
 }

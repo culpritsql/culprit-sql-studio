@@ -2,7 +2,7 @@
 use super::{
     CollectionDescription, Deserialize, DiagnosticEvidenceRef, ExportedRecord, MssqlAnswer, MysqlAnswer,
     PostgresAnswer, ReadableSecondaryRecoveryAnswer, Result, Serialize, SourceReadExecutionScope, SourceReadFocus,
-    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, TS, invalid, mysql::MysqlQuestionReceipts,
+    SourceReadPrerequisite, SourceReadQuestion, SourceReadStageState, TS, invalid,
 };
 use crate::telemetry::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent};
 use culprit_model::i18n::Message;
@@ -235,7 +235,7 @@ impl SourceReadFocus {
             SourceReadQuestion::Mssql(question) => {
                 SourceReadAnswer::Mssql(MssqlAnswer::from_originals(question, originals)?)
             }
-            SourceReadQuestion::Mysql(question) => SourceReadAnswer::Mysql(question.answer(originals.response)?),
+            SourceReadQuestion::Mysql(question) => SourceReadAnswer::Mysql(originals.response.mysql_answer(question)?),
             SourceReadQuestion::Postgres(question) => {
                 SourceReadAnswer::Postgres(PostgresAnswer::from_originals(question, originals)?)
             }

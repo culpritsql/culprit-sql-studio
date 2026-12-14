@@ -1,9 +1,7 @@
 //! A statement's observations admitted for comparison with the displayed plan.
 
 use crate::engines::PlanView;
-use crate::{PlanVariant, QueryStat, ResolvedSnapshot};
-use culprit_checks::plan_runs::PlanVariantRunStats;
-use culprit_model::ReadUnit;
+use crate::{QueryStat, ResolvedSnapshot};
 use culprit_model::plan::PlanRunContext;
 
 type NativeWorkloadPlan<'a> = culprit_checks::plan_runs::WorkloadPlan<
@@ -14,30 +12,12 @@ type NativeWorkloadPlan<'a> = culprit_checks::plan_runs::WorkloadPlan<
     crate::WaitStat,
 >;
 
-fn variant_stats(plan: &PlanVariant) -> PlanVariantRunStats {
-    PlanVariantRunStats {
-        executions: plan.executions,
-        total_time_ms: plan.total_time_ms,
-        mean_time_ms: plan.mean_time_ms,
-        max_time_ms: plan.max_time_ms,
-        logical_reads: plan.logical_reads,
-    }
-}
-
 /// A run projection from the exact row and attached plan in a checked snapshot.
 pub struct WorkloadPlan<'a>(NativeWorkloadPlan<'a>);
 
 impl<'a> WorkloadPlan<'a> {
     pub fn open(view: PlanView<'a>, snapshot: ResolvedSnapshot<'a>, row: &'a QueryStat) -> Option<Self> {
-        NativeWorkloadPlan::open_with(
-            view,
-            snapshot.wire().queries(),
-            snapshot.engine(),
-            snapshot.roster(),
-            row,
-            variant_stats,
-        )
-        .map(Self)
+        NativeWorkloadPlan::open(view, snapshot.wire().queries(), snapshot.engine(), snapshot.roster(), row).map(Self)
     }
 
     pub(crate) fn inner(&self) -> &NativeWorkloadPlan<'a> {
@@ -59,17 +39,4 @@ impl<'a> WorkloadPlan<'a> {
     pub fn matches(&self, view: PlanView<'_>) -> bool {
         self.0.matches(view)
     }
-}
-
-pub fn query_run_context(query: &QueryStat, read_unit: ReadUnit) -> PlanRunContext {
-    culprit_checks::plan_runs::query_run_context_for(query, read_unit, variant_stats)
-}
-
-pub fn runs_cheaply_in(
-    input: crate::analysis::plan_presentation::PlanInput<'_>,
-    query: &QueryStat,
-    unit: ReadUnit,
-) -> bool {
-    let context = query_run_context(query, unit);
-    culprit_checks::plan_runs::runs_cheaply_with_context(input, &context)
 }

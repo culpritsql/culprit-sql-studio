@@ -75,7 +75,7 @@ impl Readings<'_> {
         let profile = engine.profile();
         let plan = check_query_plan(query, Some(self.plans));
         let cheap_plan = plan.is_some_and(|input| {
-            crate::analysis::plan_runs::runs_cheaply_in(input, query, profile.statement_metrics().reads)
+            culprit_checks::plan_runs::runs_cheaply_in(input, query, profile.statement_metrics().reads)
         });
         let mut proof = QueryProof {
             position,

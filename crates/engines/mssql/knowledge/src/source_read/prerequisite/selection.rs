@@ -10,6 +10,7 @@ use culprit_model::{ActivityKey, NativeActivityIdentity, NativeIdentity, NativeQ
 use culprit_protocol::{
     DiagnosticEvidenceRef,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession},
+    source_read::FollowupOrigin,
 };
 
 #[derive(Clone, Copy)]
@@ -45,6 +46,17 @@ impl<'a> ReadTrigger<'a> {
     }
 
     /// The output and current-work questions require a separately authenticated activity or work row.
+    pub fn followup(self, question: MssqlQuestion) -> Option<FollowupOrigin<'a>> {
+        match (self, question) {
+            (Self::ClientOutput { .. }, MssqlQuestion::OutputGrantRetention) => Some(FollowupOrigin::First),
+            (
+                Self::CurrentWork(observation),
+                MssqlQuestion::RelationalInputContext | MssqlQuestion::CurrentExecutionProfile,
+            ) => Some(FollowupOrigin::Report(observation)),
+            _ => None,
+        }
+    }
+
     /// Clone the admitted report or identities only when their question was actually selected.
     pub fn nominate<Row>(self, question: MssqlQuestion) -> Option<MssqlPrerequisite<Row>> {
         Some(match (self, question) {

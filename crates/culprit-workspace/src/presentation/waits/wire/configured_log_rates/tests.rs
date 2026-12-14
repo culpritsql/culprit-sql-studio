@@ -52,8 +52,8 @@ fn compact_native_summary_reanalyzes_raw_configuration_and_excludes_private_name
     let mut report = report();
     report.edit_fixture(
         |s| match s {
-            culprit_core::ReportSection::Shared {
-                detail: culprit_core::SharedDetail::ConfiguredLogRates(value),
+            culprit_core::ReportSection::Native {
+                detail: culprit_core::NativeDetail::ConfiguredLogRates(value),
                 ..
             } => Some(value),
             _ => None,

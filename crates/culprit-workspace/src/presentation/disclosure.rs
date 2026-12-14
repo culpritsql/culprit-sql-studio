@@ -494,13 +494,11 @@ fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &I
                 SharedDetail::SourceAcquisitions(_)
                 | SharedDetail::ProviderAcquisition(_)
                 | SharedDetail::WaitCounters(_)
-                | SharedDetail::CounterRatios(_)
                 | SharedDetail::StatementWork(_)
                 | SharedDetail::NativeFailures(_)
                 | SharedDetail::MaintenanceProgress(_)
                 | SharedDetail::Replication(_)
                 | SharedDetail::ConnectionOutcomes(_)
-                | SharedDetail::ConfiguredLogRates(_)
                 | SharedDetail::Cleanup(_)
                 | SharedDetail::JobHistory(_) => return false,
             },
@@ -510,6 +508,8 @@ fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &I
                 NativeDetail::QueryCompilation(value) => project_query_compilation(header, value, policy, masker),
                 NativeDetail::PageServerReads(value) => project_page_server_reads(header, value, policy, masker),
                 NativeDetail::IndexConfiguration(_)
+                | NativeDetail::CounterRatios(_)
+                | NativeDetail::ConfiguredLogRates(_)
                 | NativeDetail::IndexedViews(_)
                 | NativeDetail::NumaNodes(_)
                 | NativeDetail::RuntimeFragments(_)

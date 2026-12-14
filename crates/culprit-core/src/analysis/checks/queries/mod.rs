@@ -10,7 +10,6 @@ pub(crate) use culprit_check_kit::lock_advice::LockHolder;
 #[cfg(test)]
 use culprit_model::Metric;
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
-pub(crate) use culprit_model::plan::PlanWarning;
 pub(crate) use culprit_model::{Capability, t};
 
 pub(crate) mod chatty_query;
@@ -35,7 +34,7 @@ pub(crate) use heavy_query::heavy_query;
 pub(crate) use heavy_query::slow_log_only;
 pub(crate) use heavy_query::{HeavyQueryCheck, idle_kind_in, late_filter_rewrite_in, title_with_cost};
 pub(crate) use parameter_sensitive::ParameterSensitiveCheck;
-pub(crate) use plan_insights::{PlanInsightsCheck, plan_insights_for_positions};
+pub(crate) use plan_insights::{PlanInsightsCheck, rebuild_plan_insight};
 pub(crate) use plan_warnings::PlanWarningsCheck;
 pub(crate) use regression::RegressionCheck;
 pub(crate) use temp_spill::TempSpillCheck;

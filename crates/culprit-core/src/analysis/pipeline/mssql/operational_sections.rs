@@ -65,6 +65,20 @@ impl culprit_mssql::operational_sections::OperationalSections for ReportPreparat
         });
     }
 
+    fn counter_ratios(&mut self) {
+        self.project(
+            |snapshot, _access| super::super::counter_ratios::explain(snapshot),
+            |reports, origin| reports.map(|value| NativeDetail::CounterRatios(value).bind(origin)),
+        );
+    }
+
+    fn configured_log_rates(&mut self) {
+        self.project(
+            |snapshot, _access| super::super::configured_log_rates::explain(snapshot),
+            |reports, origin| reports.map(|value| NativeDetail::ConfiguredLogRates(value).bind(origin)),
+        );
+    }
+
     fn hyperscale_log_components(&mut self) {
         self.project(
             |snapshot, _access| super::hyperscale_log_components::explain(snapshot),
