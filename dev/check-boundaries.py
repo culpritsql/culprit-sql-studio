@@ -114,7 +114,8 @@ DATABASE_DRIVERS = {"tiberius", "tokio-postgres", "postgres-protocol", "postgres
 NATIVE_IO = {"tokio", "tokio-util", "reqwest", "hyper", "object_store", "azure_core", "aws-config",
              "aws-sdk-s3", "ssh2", "openssh", "libssh2-sys"}
 PROCESS_HELPER_CRATES = {"duct", "xshell", "async-process", "cmd_lib"}
-PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
+DRIVER_STREAM = "culprit-driver-stream"
+PORTABLE_FORBIDDEN = ({DRIVER_STREAM} | FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES |
                       DATABASE_DRIVERS | NATIVE_IO | PROCESS_HELPER_CRATES |
                       {"culprit-core", "culprit-auth", "culprit-http", "culprit-process", "process-wrap", "culprit-read", "culprit-admission", "culprit-evidence", "culprit-synthesis", "culprit-warehouse", "culprit-workspace", "culprit-checks"})
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "ExportFile", "ExportFormat",
@@ -127,6 +128,7 @@ FOUNDATION_LAYERS = {
     "culprit-process": {"culprit-model", "culprit-protocol", "culprit-auth"},
     "culprit-protocol": {"culprit-model"},
     "culprit-read": {"culprit-model", "culprit-protocol"},
+    DRIVER_STREAM: {"culprit-model", "culprit-protocol", "culprit-read"},
     "culprit-pgwire": {"culprit-model", "culprit-protocol", "culprit-read"},
     "culprit-admission": {"culprit-model", "culprit-protocol"},
     "culprit-check-kit": {"culprit-model", "culprit-plans", "culprit-protocol"},
@@ -137,7 +139,7 @@ KNOWLEDGE_IO = DATABASE_DRIVERS | NATIVE_IO | LOCAL_DATABASE_FILES | {"dirs", "s
 ALL_FEATURES = object()
 
 FINAL_SERVICES = COLLECTION_HOSTS | {"culprit-evidence", "culprit-checks", "culprit-synthesis", "culprit-warehouse"}
-FINAL_LOWER = {"culprit-http", "culprit-process", "culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
+FINAL_LOWER = {DRIVER_STREAM, "culprit-http", "culprit-process", "culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
 ENGINE_NEUTRAL_ROOTS = FINAL_SERVICES | FINAL_LOWER | {"culprit-querylog"}
 # Model and Plans have dedicated source rules. Their dependency graphs must
 # also stay independent of any installed engine, including optional codecs.
@@ -173,10 +175,15 @@ ISOLATED_PROVIDERS["culprit-postgres-provider"] = {
     "culprit-check-kit", "culprit-model", "culprit-protocol", "culprit-read",
 }
 PGWIRE_HOST = "culprit-pgwire-host"
+STREAM_CONSUMERS = {"culprit-mssql-provider", "culprit-mysql-provider", PGWIRE_HOST}
+# PostgreSQL and YugabyteDB reach the channel through their host. Only the
+# host owns row delivery on their behalf.
+for provider in (STREAM_CONSUMERS - {PGWIRE_HOST}) | PGWIRE_CONSUMERS:
+    ISOLATED_PROVIDERS[provider].add(DRIVER_STREAM)
 PGWIRE_HOST_TEST_OWNERS = {"culprit-postgres-portable", "culprit-yugabyte-portable", "culprit-postgres-family-portable"}
 ISOLATED_SOURCE_DEPENDENCIES = {
     **ISOLATED_PROVIDERS,
-    PGWIRE_HOST: {"culprit-pgwire", "culprit-read", "culprit-model", "culprit-protocol"},
+    PGWIRE_HOST: {DRIVER_STREAM, "culprit-pgwire", "culprit-read", "culprit-model", "culprit-protocol"},
 }
 FINAL_SELECTIONS = ((None, None), ("", None), (ALL_FEATURES, None), (ALL_FEATURES, "all"))
 WAREHOUSE_TARGETS = ("aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu")
@@ -245,7 +252,7 @@ def verify_read_features(package, features=None, *, target=None, graph=None):
 
 def default_rules():
     lower_than_synthesis = {"culprit-workspace", "culprit-warehouse", "culprit-synthesis"}
-    archive_host_forbidden = COLLECTION_HOSTS | {"culprit-workspace", "culprit-querylog", "keyring", "dirs", "toml"}
+    archive_host_forbidden = COLLECTION_HOSTS | {DRIVER_STREAM, "culprit-workspace", "culprit-querylog", "keyring", "dirs", "toml"}
     rules = {
         "culprit-mcp": FLEET | NOTIFICATIONS | {"culprit-warehouse"},
         "culprit-app": COLLECTION_HOSTS | NOTIFICATIONS,
@@ -267,7 +274,7 @@ def default_rules():
     rules.update({package: SOURCES | PGWIRE_SHARED | CLOUD | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis for package in STORES | RECOVERY})
     rules.update({package: FLEET | CLOUD | SOURCES | PGWIRE_SHARED | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis for package in AUTHENTICATION})
     rules.update({package: FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
-                  for package in ["culprit-read"]})
+                  for package in ("culprit-read", DRIVER_STREAM)})
     rules["culprit-core"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
     rules["culprit-checks"] = (
         FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
@@ -404,7 +411,8 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
     allowed_consumers = {package: consumers for _, package, _, consumers in knowledge_rules}
     # Native paging and connection lifecycle belong to live readers. Cancellation
     # alone must never make evidence, notifications or storage import those readers.
-    allowed_consumers["culprit-read"] = SOURCES | {"culprit-core", "culprit-workspace", "culprit-pgwire", PGWIRE_HOST}
+    allowed_consumers["culprit-read"] = SOURCES | {"culprit-core", "culprit-workspace", "culprit-pgwire", PGWIRE_HOST, DRIVER_STREAM}
+    allowed_consumers[DRIVER_STREAM] = STREAM_CONSUMERS
     allowed_consumers["culprit-workspace"] = NATIVE_APPLICATIONS
     for application in NATIVE_APPLICATIONS:
         allowed_consumers[application] = {"culprit-cli"} if application == "culprit-mcp" else set()
@@ -423,7 +431,7 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
 
 PROCESS_FORBIDDEN_PACKAGES = {
     "culprit-warehouse", "culprit-auth", "culprit-http", "culprit-evidence",
-    "culprit-synthesis", "culprit-read", "culprit-checks",
+    "culprit-synthesis", "culprit-read", DRIVER_STREAM, "culprit-checks",
 } | AUTHENTICATION | COLLECTION_HOSTS
 
 
@@ -4004,7 +4012,7 @@ def verify_generic_package_names(root, rust, package, role):
 
 
 
-LOWER_TRANSPORT = {"culprit-protocol", "culprit-read", "culprit-admission", "culprit-pgwire"}
+LOWER_TRANSPORT = {DRIVER_STREAM, "culprit-protocol", "culprit-read", "culprit-admission", "culprit-pgwire"}
 
 
 def verify_lower_transport_manifests(root=ROOT):

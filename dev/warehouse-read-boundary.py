@@ -14,9 +14,9 @@ import tomllib
 import unittest
 
 # These services operate on the caller's runtime and do not open sockets or spawn processes.
-RUNTIME_CONSUMERS = ("culprit-admission", "culprit-core", "culprit-evidence", "culprit-notify", "culprit-read",
+RUNTIME_CONSUMERS = ("culprit-admission", "culprit-core", "culprit-driver-stream", "culprit-evidence", "culprit-notify", "culprit-read",
                      "culprit-synthesis", "culprit-warehouse")
-FORBIDDEN = frozenset({"culprit-collector", "culprit-collector-host", "culprit-mssql-provider", "culprit-postgres-provider", "culprit-yugabyte-provider", "culprit-mysql-provider", "culprit-sqlite-provider", "culprit-clickhouse-provider", "culprit-pgwire", "culprit-auth-aws", "culprit-auth-azure", "rusqlite", "tempfile"})
+FORBIDDEN = frozenset({"culprit-driver-stream", "culprit-collector", "culprit-collector-host", "culprit-mssql-provider", "culprit-postgres-provider", "culprit-yugabyte-provider", "culprit-mysql-provider", "culprit-sqlite-provider", "culprit-clickhouse-provider", "culprit-pgwire", "culprit-auth-aws", "culprit-auth-azure", "rusqlite", "tempfile"})
 ADAPTERS = ("culprit-store-adx", "culprit-store-clickhouse", "culprit-blob-azure", "culprit-blob-s3")
 WRITER_FEATURES = (
     (("store-adx", "recovery-azure"), "culprit-store-adx", "culprit-blob-azure"),
@@ -204,7 +204,7 @@ class BoundaryControls(unittest.TestCase):
                     if inherited:
                         altered.workspace["tokio"]["features"].append(feature)
                     else:
-                        altered.packages["culprit-read"].setdefault("features", {})["example"] = [f"tokio/{feature}"]
+                        altered.packages["culprit-driver-stream"].setdefault("features", {})["example"] = [f"tokio/{feature}"]
                     with self.assertRaisesRegex(RuntimeError, f"tokio/{feature}"):
                         altered.assert_runtime_features()
 

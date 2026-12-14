@@ -1152,6 +1152,23 @@ class FinalArchitectureTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, rf"{consumer} directly depends on culprit-read"):
                     BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
 
+    def test_only_streaming_drivers_and_the_wire_host_can_own_row_delivery(self):
+        stream = "culprit-driver-stream"
+        owners = {"culprit-mssql-provider", "culprit-mysql-provider", "culprit-pgwire-host"}
+        workspace = self.fixture()
+        workspace.packages[stream] = {"dependencies": {"culprit-read": "1", "culprit-model": "1"}}
+        for owner in owners:
+            workspace.packages[owner] = {"dependencies": {stream: "1"}}
+        BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
+        for consumer in (BOUNDARIES.SOURCES - owners) | {"culprit-core", "culprit-workspace", "culprit-read", "culprit-pgwire"}:
+            with self.subTest(consumer=consumer):
+                workspace.packages[consumer] = {"target": {
+                    "cfg(unix)": {"build-dependencies": {"rows": {"package": stream, "optional": True}}}
+                }}
+                with self.assertRaisesRegex(RuntimeError, f"{consumer} directly depends on {stream}"):
+                    BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
+                del workspace.packages[consumer]
+
     def test_live_provider_execution_stops_at_native_applications(self):
         workspace = self.fixture()
         workspace.packages.update({
