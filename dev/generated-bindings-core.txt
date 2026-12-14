@@ -79,7 +79,6 @@ QueryRef.ts
 QueryStat.ts
 QueryVariantFamily.ts QueryWaitCoverage.ts
 ReadableSecondaryRecoveryAnswer.ts
-RecipeCostScope.ts
 RecipeQualificationState.ts
 RecipeQualificationSummary.ts RecipeSelector.ts RecommendedIndex.ts
 RecordedExecutionFocus.ts RecordedExecutionLookup.ts
