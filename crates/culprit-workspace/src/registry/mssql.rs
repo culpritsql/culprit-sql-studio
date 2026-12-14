@@ -720,8 +720,8 @@ mod tests {
         assert_eq!(event.id, "code:dbo.orderaudit:2020-02-02T15:00:00Z");
         assert_eq!(event.source, culprit_model::events::EventSource::Database);
         assert_eq!(event.action, Some(culprit_model::events::EventAction::Changed));
-        assert_eq!(event.table.as_deref(), Some("sales.Orders"));
-        assert_eq!(event.object.as_deref(), Some("dbo.OrderAudit"));
+        assert_eq!(event.table, Some(culprit_model::events::EventTable::new("sales", "Orders")));
+        assert_eq!(event.object.as_deref(), Some("OrderAudit"));
         assert_eq!(event.title.text(), "Trigger OrderAudit on sales.Orders was altered");
     }
 
