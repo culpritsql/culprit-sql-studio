@@ -22,13 +22,28 @@ pub fn verify_session_memory(
     Ok(())
 }
 
+fn in_database_window(bounds: &ObservationBounds, point: &StatementRuntimeDistribution) -> bool {
+    point.scope == MeasurementScope::Database && bounds.contains(&point.observed_at)
+}
+
+/// Only a database read can publish a runtime distribution, on the same clock used during replay.
+pub fn accepts_runtime_distribution<D>(
+    target: &culprit_protocol::CollectionTarget,
+    snapshot: &culprit_protocol::StateSnapshotDescription<D>,
+    point: &StatementRuntimeDistribution,
+) -> bool {
+    target.database().is_some()
+        && target.engine() == crate::ID
+        && snapshot.observation_bounds().is_some_and(|bounds| in_database_window(&bounds, point))
+}
+
 /// Verify that a retained MySQL runtime-distribution point is database-scoped and observed inside
 /// the capture's bounds.
 pub fn verify_runtime_distribution_bounds(
     bounds: &ObservationBounds,
     point: &StatementRuntimeDistribution,
 ) -> Result<()> {
-    if point.scope != MeasurementScope::Database || !bounds.contains(&point.observed_at) {
+    if !in_database_window(bounds, point) {
         return Err(locate_error!(integrity()));
     }
     Ok(())

@@ -1,7 +1,6 @@
 //! Tracked session allocations are neither execution grants nor process resident memory. A current event is
 //! independently observed session context; it does not identify the statement that made an allocation.
 use crate::reads::{Flavor, NativeEvidenceRow, row_enabled, row_integer, row_text};
-use crate::{capture_dataset::MysqlCaptureDataset, resource_discovery::InstanceRead};
 use culprit_check_kit::sections::memory_source_limitation;
 use culprit_model::coverage::consistent_source;
 use culprit_model::i18n::ReportText;
@@ -17,7 +16,7 @@ use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, DatasetFields, StateSnapshotDescription};
+use culprit_protocol::{CollectionStop, CollectionTarget, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -354,25 +353,19 @@ pub(crate) fn valid_instance(instance: &SharedResourceIdentity) -> bool {
 }
 
 impl SessionMemorySnapshot {
-    /// Only a plain allocation snapshot can supply an unscoped allocation sample.
-    pub fn row_verdict<D: From<MysqlCaptureDataset> + PartialEq>(
+    /// Match the allocation to its exact instance, source and observation window.
+    pub fn accepts_allocation<D>(
         target: &CollectionTarget,
-        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
-        row: Option<&SessionMemoryObservation>,
-    ) -> Option<bool> {
-        if snapshot.dataset != InstanceRead::SessionMemory.dataset() {
-            return None;
-        }
-        let (CollectionTarget::Shared(instance), [coverage], Some(row)) = (target, snapshot.sources.as_slice(), row)
-        else {
-            return Some(false);
+        snapshot: &StateSnapshotDescription<D>,
+        row: &SessionMemoryObservation,
+    ) -> bool {
+        let (CollectionTarget::Shared(instance), [coverage]) = (target, snapshot.sources.as_slice()) else {
+            return false;
         };
-        Some(
-            valid_instance(instance)
-                && coverage.source == row.source
-                && coverage.admits_row()
-                && snapshot.observation_bounds().is_some_and(|bounds| row.belongs_to(instance, &bounds)),
-        )
+        valid_instance(instance)
+            && coverage.source == row.source
+            && coverage.admits_row()
+            && snapshot.observation_bounds().is_some_and(|bounds| row.belongs_to(instance, &bounds))
     }
 
     pub fn is_valid(&self) -> bool {
