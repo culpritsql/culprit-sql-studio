@@ -119,6 +119,48 @@ async fn local_cleanup_distinguishes_logged_generator_from_zero_log_snapshot_and
 }
 
 #[tokio::test]
+async fn unavailable_cleanup_sources_still_need_their_native_owner_and_declared_family() {
+    let family = culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples;
+    let mut accepted = Vec::new();
+    for case in [CleanupCase::UnavailableNativeSources, CleanupCase::QualifiedEmptyRetention] {
+        let (mut original, _) = cleanup_evidence(case);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut original.observation else { unreachable!() };
+        snapshot.records = 0;
+        for coverage in &mut snapshot.sources {
+            *coverage = StateSourceCoverage::unavailable(
+                coverage.source.clone(),
+                culprit_model::error::ErrorCode::PermissionDenied,
+                None,
+            );
+        }
+        let count = snapshot.sources.len();
+        let valid = Fixture::new(original.clone(), Vec::new()).await;
+        let analysis = collected_resources::cleanup(&valid.read_families(&[family]).await).unwrap();
+        assert_eq!(analysis.report.sources.len(), count);
+        assert!(analysis.report.sources.iter().all(|read| read.state == SourceState::Unavailable));
+        assert!(analysis.report.entries.is_empty());
+
+        let mut foreign = original.clone();
+        let CollectionTarget::Database(database) = &mut foreign.target else { unreachable!() };
+        database.engine = culprit_portable_roster::engine_ids::MYSQL;
+        let capture = Fixture::new(foreign, Vec::new()).await.read_families(&[family]).await;
+        if collected_resources::cleanup(&capture).is_ok() {
+            accepted.push((case, "other engine"));
+        }
+
+        if case == CleanupCase::QualifiedEmptyRetention {
+            let SourceObservation::Snapshot { snapshot, .. } = &mut original.observation else { unreachable!() };
+            snapshot.sources[0].source = "pg_stat_statements".into();
+            let capture = Fixture::new(original, Vec::new()).await.read_families(&[family]).await;
+            if collected_resources::cleanup(&capture).is_ok() {
+                accepted.push((case, "unrelated source"));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "unqualified cleanup receipts: {accepted:?}");
+}
+
+#[tokio::test]
 async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrelated_fact_families() {
     let (original, records) = cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let family = culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples;
