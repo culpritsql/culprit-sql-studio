@@ -2274,7 +2274,10 @@ impl culprit_core::ProviderReads for CanarySweepProvider {
             &recent_at,
             "Deploy by canary_secret_login_9214",
         )
-        .table("canary_secret_database_8471.shop.orders")
+        .table(culprit_model::events::EventTable::new(
+            "canary_secret_database_8471.shop",
+            "canary_secret_database_8471.orders",
+        ))
         .object("canary_secret_app_5109")
         .detail("CANARY_ENGINE_ERR_EVENT_DETAIL_3319");
         ev.by = Some("canary_secret_login_9214".into());

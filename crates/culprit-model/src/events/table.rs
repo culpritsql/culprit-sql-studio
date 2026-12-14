@@ -11,6 +11,12 @@ pub struct EventTable {
     pub name: String,
 }
 
+impl std::fmt::Display for EventTable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.qualified())
+    }
+}
+
 impl EventTable {
     pub fn new(schema: impl Into<String>, name: impl Into<String>) -> Self {
         Self { schema: schema.into(), name: name.into() }
@@ -27,10 +33,7 @@ impl EventTable {
     /// The timeline uses two-part labels and one additional component for an index or constraint.
     /// Quote only when the component would otherwise be confused with the separator or a quote.
     pub fn qualified(&self) -> String {
-        if self.schema.is_empty() {
-            return component(&self.name).into_owned();
-        }
-        format!("{}.{}", component(&self.schema), component(&self.name))
+        qualified_subject(&self.schema, &self.name)
     }
 
     pub fn object_subject(&self, object: &str) -> String {
@@ -49,10 +52,18 @@ impl EventTable {
     }
 
     /// A query may use an unqualified reference. A supplied schema must agree with the catalog.
-    pub(super) fn referenced_by(&self, query: &Self) -> bool {
+    pub fn referenced_by(&self, query: &Self) -> bool {
         (query.schema.is_empty() || self.schema.eq_ignore_ascii_case(&query.schema))
             && self.name.eq_ignore_ascii_case(&query.name)
     }
+}
+
+/// A catalog object's timeline subject, preserving delimiters inside either part.
+pub fn qualified_subject(schema: &str, name: &str) -> String {
+    if schema.is_empty() {
+        return component(name).into_owned();
+    }
+    format!("{}.{}", component(schema), component(name))
 }
 
 fn component(value: &str) -> Cow<'_, str> {

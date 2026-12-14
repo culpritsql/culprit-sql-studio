@@ -2181,7 +2181,7 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
         "CANARY_EVENT_TITLE secret_db.shop.orders",
     )
     .action(EventAction::Created)
-    .table("canary_db.shop.orders")
+    .table(culprit_model::events::EventTable::new("canary_db.shop", "canary_db.orders"))
     .object("canary_db.shop.ix_orders_secret")
     .detail("CANARY_EVENT_DETAIL");
     event.by = Some("canary_admin_login".into());

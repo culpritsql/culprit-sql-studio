@@ -3,7 +3,7 @@
 mod record;
 mod table;
 pub use record::{ChangeEvent, in_range, reconcile_records};
-pub use table::EventTable;
+pub use table::{EventTable, qualified_subject};
 
 use std::collections::BTreeSet;
 
