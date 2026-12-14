@@ -18,6 +18,8 @@ const index = partial<IndexStat>({
   },
 });
 
+const member = { kind: "index", schema: index.schema, table: index.table, index: index.name } as const;
+
 function reportFor(engine: Engine, product?: string): Report {
   return partial<Report>({
     sections: [],
@@ -79,8 +81,8 @@ test("column statistics follow shared constraints and distinguish a missing read
 test("native finding evidence keeps index scope and requires the recorded comparison before showing a delta", () => {
   const report = reportFor("mssql");
   const finding = partial<Finding>({
-    check: "plugin.escalation-pressure", facts: { refine_role: "lock-escalations" },
-    subject: { name: "sales.orders" }, metrics: [],
+    check: "plugin.escalation-pressure", facts: { refine_role: "lock-escalations", catalog_refs: [member] },
+    subject: { kind: "table", name: "renamed table" }, metrics: [],
   });
   const render = () => renderToStaticMarkup(<SignalEvidence report={report} finding={finding} />);
   expect(render()).toContain('aria-label="Lock escalations on orders"');
@@ -93,17 +95,20 @@ test("native finding evidence keeps index scope and requires the recorded compar
   finding.metrics[0]!.value = 2;
   expect(render()).toContain("2 since the previous scan");
 
+  finding.subject.name = "sales.orders";
+  finding.facts!.catalog_refs = [member, { ...member, schema: "other", index: "other_index" }];
+  expect(render()).toBe("");
   finding.check = "lock-escalations";
   delete finding.facts;
   expect(render()).toBe("");
 
-  finding.subject.name = "sales.orders.orders_by_id";
+  finding.subject = { kind: "index", name: "renamed index" };
   for (const [check, cause] of [
     ["hot-rows", "row-lock-contention"],
     ["last-page-insert", "index-page-latch-contention"],
   ] as const) {
     finding.check = "plugin.index-contention";
-    finding.facts = partial<NonNullable<Finding["facts"]>>({ cause });
+    finding.facts = partial<NonNullable<Finding["facts"]>>({ cause, catalog_refs: [member] });
     expect(render()).toContain('aria-label="Waits on orders_by_id"');
     expect(render()).toContain("id only grows, so inserts land on the last page.");
     finding.check = check;
@@ -111,7 +116,11 @@ test("native finding evidence keeps index scope and requires the recorded compar
     expect(render()).toBe("");
   }
   finding.facts = partial<NonNullable<Finding["facts"]>>({ cause: "row-lock-contention" });
-  finding.subject.name = "sales.orders.missing";
+  finding.subject.name = "sales.orders.orders_by_id";
+  expect(render()).toBe("");
+  finding.facts.catalog_refs = [{ ...member, index: "missing" }];
+  expect(render()).toBe("");
+  finding.facts.catalog_refs = [member, { ...member, index: "another" }];
   expect(render()).toBe("");
 });
 
@@ -138,14 +147,16 @@ test("native lock and latch warnings use the matching finding cause and table", 
   ] as const) {
     const warning = new RegExp(`class="fact warn"[^>]*><div class="l">${label}</div>`);
     const finding = partial<Finding>({
-      check: "plugin.contention", facts: { cause }, severity: "high", actionability: "needs-attention",
-      subject: { name: "sales.orders.orders_by_id" },
+      check: "plugin.contention", facts: { cause, catalog_refs: [member] }, severity: "high", actionability: "needs-attention",
+      subject: { kind: "index", name: "sales.orders.orders_by_id" },
     });
     report.findings = [finding];
     expect(render()).toMatch(warning);
-    finding.subject.name = "other.orders.other_index";
-    expect(render()).not.toMatch(warning);
+    finding.subject.name = "renamed";
+    expect(render()).toMatch(warning);
     finding.subject.name = "sales.orders.orders_by_id";
+    finding.facts!.catalog_refs = [{ ...member, schema: "other", index: "other_index" }];
+    expect(render()).not.toMatch(warning);
     finding.check = check;
     delete finding.facts;
     expect(render()).not.toMatch(warning);

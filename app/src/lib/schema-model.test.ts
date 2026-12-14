@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
+import type { Finding } from "../gen/Finding";
 import type { Report } from "../gen/Report";
 import type { Snapshot } from "../gen/Snapshot";
 import type { TableDdl } from "../gen/TableDdl";
 import type { TableStat } from "../gen/TableStat";
-import { nextColumnSort, referenceOf, relations, tableDdl, tableKey, tableLabel } from "./schema-model";
+import { nextColumnSort, referenceOf, relations, tableDdl, tableFindings, tableKey, tableLabel } from "./schema-model";
 import nativeSnapshot from "../../../fixtures/yugabyte-demo.json";
 import { t } from "./i18n";
+import { tableSignalWarning } from "./health";
 import { fromRust, partial } from "../test/fixtures";
 
 const check = (condition: boolean, message: string) => { if (!condition) throw new Error(message); };
@@ -98,4 +100,39 @@ test("foreign keys and their column links stay on the exact catalog endpoint", (
   expect(links.incoming).toEqual([incoming]);
   expect(referenceOf(links.outgoing, "Buyer")).toBe(key);
   expect(referenceOf(links.outgoing, "buyer")).toBeNull();
+});
+
+test("schema findings and warnings require one exact catalog owner independently of display text", () => {
+  const selected = partial<TableStat>({ schema: "sales.eu", name: "orders" });
+  const owner = { schema: selected.schema, table: selected.name };
+  const sibling = { schema: "sales", table: "eu.orders" };
+  const facts = partial<NonNullable<Finding["facts"]>>({});
+  const finding = partial<Finding>({
+    subject: { kind: "index", name: "sales.eu.orders.by_id" },
+    actionability: "needs-attention",
+    severity: "high",
+    facts,
+  });
+  const report = partial<Report>({ findings: [finding] });
+  const expectLinked = (linked: boolean) => {
+    expect(tableFindings(report, selected)).toEqual(linked ? [finding] : []);
+    expect(tableSignalWarning(report, selected, () => true)).toBe(linked);
+  };
+  expectLinked(false);
+  facts.catalog_refs = [{ kind: "table", ...sibling }];
+  expectLinked(false);
+  facts.catalog_refs = [{ kind: "table", ...owner, table: "Orders" }];
+  expectLinked(false);
+  facts.catalog_refs = [{ kind: "index", ...owner, index: "by_id" }, { kind: "table", ...sibling }];
+  expectLinked(false);
+  facts.catalog_refs.reverse();
+  expectLinked(false);
+  finding.subject.name = "renamed display";
+  facts.catalog_refs = [{ kind: "index", ...owner, index: "by_id" }, { kind: "column", ...owner, column: "id" }];
+  expectLinked(true);
+  finding.subject.kind = "table";
+  expectLinked(true);
+  finding.subject.kind = "query";
+  expectLinked(false);
+  expect(report.findings).toEqual([finding]);
 });
