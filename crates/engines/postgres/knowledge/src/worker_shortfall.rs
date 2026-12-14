@@ -15,7 +15,8 @@ pub struct ParallelWorkerShortfallDiagnosis {
 }
 
 impl ParallelWorkerShortfallDiagnosis {
-    pub fn bind(id: CheckId) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("parallel-worker-shortfall").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
         declaration.requires = &[Requirement::Observed(|scan| {
@@ -32,7 +33,11 @@ impl ParallelWorkerShortfallDiagnosis {
                     })
             })
         })];
-        Self { declaration }
+        declaration
+    }
+
+    pub fn bind() -> Self {
+        Self { declaration: Self::declaration() }
     }
 }
 

@@ -44,7 +44,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let resolved = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
-        let contributions = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
+        let contributions = inputs.contributions(culprit_check_kit::Contributions::default()).unwrap();
         let scan = culprit_checks::open_scan(&roster, inputs.base(), &contributions).unwrap();
         let mut findings = run(&crate::analysis::checks::context::CheckContext::new(resolved, &scan).unwrap()).unwrap();
         findings.iter_mut().find(|f| f.id == "plan-regression:8").unwrap().facts.plan_timeline.take().unwrap()
@@ -123,7 +123,7 @@ mod tests {
         for _ in 0..2 {
             let resolved = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
             let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
-            let slots = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
+            let slots = inputs.contributions(culprit_check_kit::Contributions::default()).unwrap();
             let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
             let findings = run(&crate::analysis::checks::context::CheckContext::new(resolved, &scan).unwrap()).unwrap();
             let regression = findings.iter().find(|f| f.id == "plan-regression:8").unwrap();
@@ -242,7 +242,7 @@ mod tests {
 
         let resolved = crate::ResolvedSnapshot::open(&live.snapshot, &roster, engine).unwrap();
         let inputs = ScanInputs::new(resolved).unwrap();
-        let slots = inputs.contributions(&supplied).unwrap();
+        let slots = inputs.contributions(supplied).unwrap();
         let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
         let regression = PlanRegression::bind(inputs.base());
         assert_eq!(super::plan_regression_info(engines).id, culprit_check_kit::Diagnosis::declaration(&regression).id);

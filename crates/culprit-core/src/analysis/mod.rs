@@ -213,6 +213,53 @@ mod tests {
     }
 
     #[test]
+    fn preparing_a_scan_reuses_the_original_native_history_and_preserves_every_wire_field() {
+        let roster = culprit_portable_roster::builtin_roster();
+        for (engine, fixture) in engine_fixtures() {
+            let snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
+            let original = culprit_model::Digest::json(&snapshot).unwrap();
+            let history = snapshot.observations.as_ptr();
+            let context = super::PrepareContext {
+                engine: EngineAccess::admitted(roster.require(&engine).unwrap()),
+                roster: &roster,
+                policies: crate::engines::builtin_analysis_policies(),
+            };
+            let (after, ()) = super::portable::with_prepared_scan(snapshot, context, |inputs| {
+                let draft = inputs.source.wire();
+                if !draft.observations.is_empty() {
+                    assert!(std::ptr::eq(history, draft.observations.as_ptr()), "{engine:?}");
+                }
+                assert_eq!(draft.server.engine, inputs.base().fields().server.engine);
+                assert_eq!(draft.id, inputs.base().fields().id);
+                culprit_check_kit::statement_handle::verify_plan_rows(inputs.base(), draft.queries())?;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(original, culprit_model::Digest::json(&after).unwrap(), "{engine:?}");
+        }
+    }
+
+    #[test]
+    fn invalid_native_companions_are_refused_before_any_prepared_scan_callback() {
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+        snapshot.observations.push(snapshot.observations[0].clone());
+        let roster = culprit_portable_roster::builtin_roster();
+        let context = super::PrepareContext {
+            engine: EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap()),
+            roster: &roster,
+            policies: crate::engines::builtin_analysis_policies(),
+        };
+        assert!(snapshot.checked_base().is_err());
+        assert!(
+            super::portable::with_prepared_scan::<()>(snapshot, context, |_| {
+                panic!("duplicate index evidence cannot reach a diagnosis")
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
     fn shared_replay_matches_independent_check_results_in_registration_order_on_every_engine() {
         for (engine, fixture) in engine_fixtures() {
             let snapshot: Snapshot = serde_json::from_str(fixture).unwrap();

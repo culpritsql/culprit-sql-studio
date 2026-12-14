@@ -56,7 +56,7 @@ fn check_config(snapshot: &Snapshot) -> Vec<crate::Finding> {
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let source = crate::ResolvedSnapshot::open(snapshot, &roster, owner).unwrap();
     let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
-    let contributions = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
+    let contributions = inputs.contributions(culprit_check_kit::Contributions::default()).unwrap();
     super::run(&super::CheckContext::new(source, &inputs.scan(&contributions).unwrap()).unwrap()).unwrap()
 }
 
@@ -250,7 +250,7 @@ fn rcsi_uses_the_admitted_read_not_a_same_scan_copy_with_different_lock_hints() 
     let summary = |snapshot: &Snapshot| {
         let admitted = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(admitted).unwrap();
-        let contributions = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
+        let contributions = inputs.contributions(culprit_check_kit::Contributions::default()).unwrap();
         let scan = inputs.scan(&contributions).unwrap();
         let findings = diagnosis.run(&scan).unwrap();
         findings.iter().find(|finding| finding.id == "config:read-committed-snapshot").unwrap().summary.clone()

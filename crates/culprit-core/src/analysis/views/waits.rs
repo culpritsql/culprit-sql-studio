@@ -394,7 +394,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
-        let contributions = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
+        let contributions = inputs.contributions(culprit_check_kit::Contributions::default()).unwrap();
         let scan = inputs.scan(&contributions).unwrap();
         let basis = culprit_checks::views::waits::basis_from_scan(&scan).unwrap();
         let report = source.waits().unwrap();

@@ -6,21 +6,16 @@ use crate::analysis::evidence::Requirement as Evidence;
 use crate::source_id;
 use culprit_check_kit::evidence::requirements::Observation;
 use culprit_model::SnapshotBase;
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, t};
+use culprit_model::finding::CheckInfo;
+use culprit_model::t;
 use culprit_mssql::pressure_checks::sync_stats_refresh::SyncStatsRefreshDiagnosis;
 
-const ID: &str = "sync-stats-refresh";
-
 pub fn sync_stats_refresh_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    engines.restrict(CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.sync_stats_refresh.info.title"),
-        category: Category::Configuration,
-        engines: vec![culprit_portable_roster::engine_ids::MSSQL],
-        requires: vec![],
-        description: t!("check.sync_stats_refresh.info.description"),
-    })
+    SyncStatsRefreshDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.sync_stats_refresh.info.title"),
+        t!("check.sync_stats_refresh.info.description"),
+    )
 }
 
 check!(
@@ -33,10 +28,7 @@ check!(
 );
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> SyncStatsRefreshDiagnosis {
-    SyncStatsRefreshDiagnosis::bind(
-        CheckId::parse(ID).expect("declared check ID"),
-        crate::analysis::portable::scan_origin(source, base),
-    )
+    SyncStatsRefreshDiagnosis::bind(crate::analysis::portable::scan_origin(source, base))
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

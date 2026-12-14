@@ -21,7 +21,10 @@
 
 use std::sync::Arc;
 
-use super::{RegisteredCheck, portable::ScanInputs};
+use super::{
+    RegisteredCheck,
+    portable::{ScanInputs, with_prepared_scan},
+};
 use crate::{Check, Finding, Report, SnapshotDraft as Snapshot};
 use culprit_check_kit::{Contributions, engine_policy::AnalysisPolicies};
 use culprit_checks::pipeline::{
@@ -331,6 +334,46 @@ impl Pipeline {
         )
     }
 
+    fn detect(
+        &self,
+        inputs: &ScanInputs<'_>,
+        supplied: &Contributions,
+        jobs_report: Option<crate::JobsReport>,
+        sections: &mut crate::SectionSet,
+    ) -> culprit_model::Result<(Detection<Finding>, Vec<culprit_model::refinement::RefinementDecision>)> {
+        let source = inputs.source;
+        let snapshot = source.wire();
+        let roster = source.roster();
+        let engines = crate::CheckEngines::Admitted(roster);
+        let mut contributions = inputs.contributions(supplied.clone())?;
+        crate::analysis::jobs::bind_contribution(source, jobs_report.as_ref(), &mut contributions)?;
+        let scan = inputs.scan(&contributions)?;
+        if scan.dashboard_signals().is_some() {
+            return Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error());
+        }
+        if let Some(history) = jobs_report {
+            sections.insert(crate::SharedDetail::JobHistory(Box::new(history)).bind(snapshot.section_origin()?)?)?;
+        }
+        if let Some(jobs) = scan.jobs() {
+            sections.insert(crate::ReportSection::Jobs(Box::new(jobs.clone())))?;
+        }
+        for section in scan.sections() {
+            sections.contribute(section.clone())?;
+        }
+        let checks = super::checks::context::CheckContext::new(source, &scan)?;
+        let mut detection = detect(
+            &self.checks,
+            &snapshot.server,
+            roster,
+            |check| engines.restrict(check.info_in(engines)),
+            |check| check.evidence_in(snapshot, source.access()),
+            |check| check.run_prepared(&checks),
+        )?;
+        let refinement =
+            crate::analysis::refine::with_context(&checks, |cx| refine_all(cx, &mut detection.findings, roster))?;
+        Ok((detection, refinement))
+    }
+
     fn run_in(
         &self,
         mut snapshot: Snapshot,
@@ -373,7 +416,6 @@ impl Pipeline {
         let provenance = Some(provenance);
         let mut sections = operational_reports::explain(&mut snapshot, engine)?;
         let jobs_report = jobs::explain(&mut snapshot, engine, roster)?;
-        let source = context.resolve(&snapshot)?;
         // A prepare step may correct evidence, but it cannot transfer supplied evidence to a different acquisition.
         if supplied != &Contributions::default()
             && (snapshot.id != evidence.input.id
@@ -383,34 +425,9 @@ impl Pipeline {
         {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
-        let inputs = ScanInputs::new(source)?;
-        let mut contributions = inputs.contributions(supplied)?;
-        crate::analysis::jobs::bind_contribution(source, jobs_report.as_ref(), &mut contributions)?;
-        let scan = inputs.scan(&contributions)?;
-        if scan.dashboard_signals().is_some() {
-            return Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error());
-        }
-        if let Some(history) = jobs_report {
-            sections.insert(crate::SharedDetail::JobHistory(Box::new(history)).bind(snapshot.section_origin()?)?)?;
-        }
-        if let Some(jobs) = scan.jobs() {
-            sections.insert(crate::ReportSection::Jobs(Box::new(jobs.clone())))?;
-        }
-        for section in scan.sections() {
-            sections.contribute(section.clone())?;
-        }
-        let checks = super::checks::context::CheckContext::new(source, &scan)?;
-        let Detection { mut findings, locked, mut assessments } = detect(
-            &self.checks,
-            &snapshot.server,
-            roster,
-            |check| engines.restrict(check.info_in(engines)),
-            |check| check.evidence_in(&snapshot, engine),
-            |check| check.run_prepared(&checks),
-        )?;
-        let mut refinement =
-            crate::analysis::refine::with_context(&checks, |cx| refine_all(cx, &mut findings, roster))?;
-        drop(checks);
+        let (mut snapshot, (detection, mut refinement)) =
+            with_prepared_scan(snapshot, context, |inputs| self.detect(inputs, supplied, jobs_report, &mut sections))?;
+        let Detection { mut findings, locked, mut assessments } = detection;
         for rule in &self.refine_extensions {
             let decisions = rule.refine_traced_in(&snapshot, &mut findings, engine, engines);
             roster.admit_value(&(&findings, &decisions))?;
