@@ -151,7 +151,8 @@ impl<'a> SingleSource<'a> {
     ) -> Result<Self> {
         let description = original.source();
         let coverage = Self::coverage(description)?;
-        let (outcome, rows) = CapturedRows::<crate::Observation>::verified_observations(original, &coverage.source)?;
+        let (outcome, rows) = CapturedRows::<crate::Observation>::verified_observations(original, &coverage.source)
+            .map_err(|cause| super::remap_integrity(&cause, |error| locate_error!(error)))?;
         admit_originals_in(&[original], roster)?;
         let access = admitted(description, owner, roster)?;
         Ok(Self { description, rows, outcome, access })

@@ -74,10 +74,25 @@ impl<'a, T> CapturedRows<'a, T> {
             .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())
     }
 
-    pub fn sources<D>(
+    /// Reject requests for the wrong scope, family or dataset before inspecting
+    /// the row proofs of what may be a perfectly valid but unrelated capture.
+    pub fn database_original<D>(
         capture: &'a EvidenceCapture<D>,
         dataset: <D::Source as SnapshotEnvelope>::Dataset,
-    ) -> Result<Vec<Self>>
+    ) -> Result<super::VerifiedOriginal<'a, D>>
+    where
+        D: EvidenceDomain<Source: SnapshotEnvelope>,
+        T: SnapshotRow<D::Row>,
+    {
+        Self::declared_snapshot(capture, dataset)?;
+        capture.source().target().database().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        capture.verified_original()
+    }
+
+    fn declared_snapshot<D>(
+        capture: &'a EvidenceCapture<D>,
+        dataset: <D::Source as SnapshotEnvelope>::Dataset,
+    ) -> Result<&'a StateSnapshotDescription<<D::Source as SnapshotEnvelope>::Dataset>>
     where
         D: EvidenceDomain<Source: SnapshotEnvelope>,
         T: SnapshotRow<D::Row>,
@@ -90,6 +105,19 @@ impl<'a, T> CapturedRows<'a, T> {
         {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         }
+        Ok(native)
+    }
+
+    pub fn sources<D>(
+        capture: &'a EvidenceCapture<D>,
+        dataset: <D::Source as SnapshotEnvelope>::Dataset,
+    ) -> Result<Vec<Self>>
+    where
+        D: EvidenceDomain<Source: SnapshotEnvelope>,
+        T: SnapshotRow<D::Row>,
+    {
+        let source = capture.source();
+        let native = Self::declared_snapshot(capture, dataset)?;
         let records = capture.records().iter().map(|record| T::read(source, &record.row().record));
         Self::group(source.target(), native, records, capture.is_read_complete())
     }
