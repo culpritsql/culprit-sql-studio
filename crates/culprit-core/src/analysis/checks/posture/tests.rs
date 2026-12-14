@@ -135,7 +135,7 @@ fn measured_zero_and_missing_posture_remain_distinct_in_the_registered_pipeline(
 #[test]
 fn posture_input_from_one_acquisition_cannot_answer_another() {
     use culprit_check_kit::{Check as _, Contributions, Scan};
-    use culprit_checks::posture::{Measurements, PostureInput, public_endpoint};
+    use culprit_checks::posture::{PostureInput, public_endpoint};
 
     let original = demo_mssql_snapshot();
     let another = original.clone();
@@ -146,11 +146,9 @@ fn posture_input_from_one_acquisition_cannot_answer_another() {
     let slots = Contributions::default();
     let same = Scan::open(original.base(), owner, &slots).unwrap();
     let different = Scan::open(another.base(), owner, &slots).unwrap();
-    let input = PostureInput::bind(
-        original.base(),
-        Some(Measurements { public_network_access: Some(true), ..Default::default() }),
-    );
-    let bound = public_endpoint::bind(input, culprit_model::CheckId::parse("public-endpoint").unwrap());
+    let observed = culprit_model::PostureSnapshot { public_network_access: Some(true), ..Default::default() };
+    let input = PostureInput::bind(original.base(), Some(&observed));
+    let bound = public_endpoint::bind(input);
     assert_eq!(bound.run(&same).unwrap().len(), 1);
     assert!(bound.run(&different).is_err());
 }

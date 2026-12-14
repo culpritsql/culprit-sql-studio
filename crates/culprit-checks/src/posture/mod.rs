@@ -5,22 +5,10 @@ use culprit_check_kit::{
 };
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, FindingFacts, Subject, SubjectKind};
 use culprit_model::{
-    CheckId, Engine, EngineRefusal, Fix, MetricKey, Result, ServerInfo, Severity, SnapshotBase, Unit, format, t,
+    CheckId, Engine, EngineRefusal, Fix, MetricKey, PostureSnapshot, Result, ServerInfo, Severity, SnapshotBase, Unit,
+    format, t,
 };
-
-/// Only separately observed posture fields are carried into decisions.
-#[derive(Clone, Default)]
-pub struct Measurements {
-    pub public_network_access: Option<bool>,
-    pub tls_enforced: Option<bool>,
-    pub unencrypted_sessions: Option<u64>,
-    pub min_tls_version: Option<String>,
-    pub password_auth_enabled: Option<bool>,
-    pub auditing_enabled: Option<bool>,
-    pub backup_retention_days: Option<u32>,
-    pub last_full_backup_days: Option<f64>,
-    pub last_integrity_check_days: Option<f64>,
-}
+use std::sync::LazyLock;
 
 fn server_posture(engine: Engine) -> bool {
     engine.spec().check_support().server_posture
@@ -58,22 +46,22 @@ fn db_decision<T>(
 }
 
 /// A posture observation belongs to the scan from which the host projected it.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct PostureInput<'a> {
     base: &'a SnapshotBase,
-    measurements: Option<Measurements>,
+    measurements: Option<&'a PostureSnapshot>,
 }
 
 impl<'a> PostureInput<'a> {
-    pub fn bind(base: &'a SnapshotBase, measurements: Option<Measurements>) -> Self {
+    pub fn bind(base: &'a SnapshotBase, measurements: Option<&'a PostureSnapshot>) -> Self {
         Self { base, measurements }
     }
 
-    fn checked<'s>(&'s self, scan: &Scan<'_>) -> Result<Option<&'s Measurements>> {
+    fn checked(self, scan: &Scan<'_>) -> Result<Option<&'a PostureSnapshot>> {
         if !std::ptr::eq(self.base, scan.base()) {
             return Err(EngineRefusal::InvalidSource.into());
         }
-        Ok(self.measurements.as_ref())
+        Ok(self.measurements)
     }
 }
 
@@ -87,30 +75,23 @@ fn number(key: &'static str, value: f64, unit: Unit) -> Result<MetricEvidence> {
 }
 
 macro_rules! posture_rule {
-    ($supported:ident, $decide:ident) => {
-        posture_rule!($supported, $decide, |_| None);
+    ($decide:ident) => {
+        posture_rule!($decide, |_| None);
     };
-    ($supported:ident, $decide:ident, $cause:expr) => {
-        pub fn declaration(id: CheckId) -> CheckDecl {
-            let mut declaration = CheckDecl::new(id, Category::Posture);
-            declaration.applicability = Applicability::Where($supported);
-            declaration
-        }
-
+    ($decide:ident, $cause:expr) => {
         pub struct PostureDiagnosis<'a> {
             input: PostureInput<'a>,
-            declaration: CheckDecl,
         }
 
-        pub fn bind(input: PostureInput<'_>, id: CheckId) -> PostureDiagnosis<'_> {
-            PostureDiagnosis { input, declaration: declaration(id) }
+        pub fn bind(input: PostureInput<'_>) -> PostureDiagnosis<'_> {
+            PostureDiagnosis { input }
         }
 
         impl Diagnosis for PostureDiagnosis<'_> {
             type Case<'s> = Case;
 
             fn declaration(&self) -> &CheckDecl {
-                &self.declaration
+                &DECLARATION
             }
 
             fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

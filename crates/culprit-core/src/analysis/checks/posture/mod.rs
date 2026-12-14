@@ -1,25 +1,4 @@
-//! Project qualified posture observations into the portable diagnoses.
-
-use crate::SnapshotDraft as Snapshot;
-use culprit_checks::posture::{Measurements, PostureInput};
-use culprit_model::SnapshotBase;
-
-pub(super) fn project<'a>(snapshot: &Snapshot, base: &'a SnapshotBase) -> PostureInput<'a> {
-    PostureInput::bind(
-        base,
-        snapshot.posture().map(|posture| Measurements {
-            public_network_access: posture.public_network_access,
-            tls_enforced: posture.tls_enforced,
-            unencrypted_sessions: posture.unencrypted_sessions,
-            min_tls_version: posture.min_tls_version.clone(),
-            password_auth_enabled: posture.password_auth_enabled,
-            auditing_enabled: posture.auditing_enabled,
-            backup_retention_days: posture.backup_retention_days,
-            last_full_backup_days: posture.last_full_backup_days,
-            last_integrity_check_days: posture.last_integrity_check_days,
-        }),
-    )
-}
+//! Register portable posture checks against the shared admitted observation.
 
 mod audit_disabled;
 mod backup_retention_short;

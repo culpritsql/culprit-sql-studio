@@ -2,7 +2,12 @@
 
 use super::*;
 
-posture_rule!(network_posture, decide, |case: &Case| case.stale_full.map(|_| FindingCause::FullBackupAge));
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
+    applicability: Applicability::Where(network_posture),
+    ..CheckDecl::new(CheckId::parse("backup-retention-short").expect("declared check ID"), Category::Posture)
+});
+
+posture_rule!(decide, |case: &Case| case.stale_full.map(|_| FindingCause::FullBackupAge));
 
 const MIN_PROD_RETENTION_DAYS: u32 = 7;
 const MAX_FULL_BACKUP_AGE_DAYS: f64 = 7.0;
@@ -19,7 +24,7 @@ pub struct Case {
     stale_full: Option<f64>,
 }
 
-fn decide(scan: &Scan<'_>, evidence: &Measurements) -> Option<Case> {
+fn decide(scan: &Scan<'_>, evidence: &PostureSnapshot) -> Option<Case> {
     if !scan.engine().abilities().sessions {
         return None;
     }
