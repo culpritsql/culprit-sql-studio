@@ -1,5 +1,6 @@
 //! YugabyteDB native facts (`YugabyteFact`).
 
+use crate::facts::singleton::{is_maintenance, snapshot_field};
 use culprit_yugabyte_knowledge::evidence::YsqlTerminationObservation;
 
 use culprit_model::identity::NativeIdentity;
@@ -85,93 +86,42 @@ impl YugabyteEnvelope for YugabyteFact<MaintenanceProgressSnapshot> {
     }
 }
 
-pub fn activity_history(snapshot: &Snapshot) -> Option<&ActivityHistory> {
-    snapshot.activity_history()
-}
-
 impl Snapshot {
     pub(crate) fn activity_history(&self) -> Option<&ActivityHistory> {
-        self.observations.iter().find_map(|obs| match &obs.body {
-            ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::ActivityHistory(v))) => Some(v.as_ref()),
-            _ => None,
-        })
+        activity_history(self)
     }
 }
 
-pub fn activity_history_mut(snapshot: &mut Snapshot) -> Option<&mut ActivityHistory> {
-    snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::ActivityHistory(v))) => Some(v.as_mut()),
-        _ => None,
-    })
-}
-
-pub fn set_activity_history(snapshot: &mut Snapshot, value: Option<ActivityHistory>) {
-    snapshot.replace_singleton(
-        |fact| matches!(fact, EngineFact::Yugabyte(YugabyteFact::ActivityHistory(_))),
-        value.map(|v| YugabyteFact::ActivityHistory(Box::new(v))),
-    );
-}
-
-pub fn termination_history(snapshot: &Snapshot) -> Option<&TerminationHistory> {
-    snapshot.termination_history()
-}
+snapshot_field!(Yugabyte, YugabyteFact::ActivityHistory(ActivityHistory) => activity_history,
+    edit activity_history_mut,
+    set set_activity_history(ActivityHistory)
+);
 
 impl Snapshot {
     pub(crate) fn termination_history(&self) -> Option<&TerminationHistory> {
-        self.observations.iter().find_map(|obs| match &obs.body {
-            ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::TerminationHistory(v))) => Some(v.as_ref()),
-            _ => None,
-        })
+        termination_history(self)
     }
 }
 
-pub fn termination_history_mut(snapshot: &mut Snapshot) -> Option<&mut TerminationHistory> {
-    snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::TerminationHistory(v))) => Some(v.as_mut()),
-        _ => None,
-    })
-}
-
-pub fn set_termination_history(snapshot: &mut Snapshot, value: Option<TerminationHistory>) {
-    snapshot.replace_singleton(
-        |fact| matches!(fact, EngineFact::Yugabyte(YugabyteFact::TerminationHistory(_))),
-        value.map(|v| YugabyteFact::TerminationHistory(Box::new(v))),
-    );
-}
-
-pub fn node_resources(snapshot: &Snapshot) -> Option<&NodeResources> {
-    snapshot.node_resources()
-}
+snapshot_field!(Yugabyte, YugabyteFact::TerminationHistory(TerminationHistory) => termination_history,
+    edit termination_history_mut,
+    set set_termination_history(TerminationHistory)
+);
 
 impl Snapshot {
     pub(crate) fn node_resources(&self) -> Option<&NodeResources> {
-        self.observations.iter().find_map(|obs| match &obs.body {
-            ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::NodeResources(v))) => Some(v.as_ref()),
-            _ => None,
-        })
+        node_resources(self)
     }
 }
 
-pub fn node_resources_mut(snapshot: &mut Snapshot) -> Option<&mut NodeResources> {
-    snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::NodeResources(v))) => Some(v.as_mut()),
-        _ => None,
-    })
-}
+snapshot_field!(Yugabyte, YugabyteFact::NodeResources(NodeResources) => node_resources,
+    edit node_resources_mut,
+    set set_node_resources(NodeResources)
+);
 
-pub fn set_node_resources(snapshot: &mut Snapshot, value: Option<NodeResources>) {
-    snapshot.replace_singleton(
-        |fact| matches!(fact, EngineFact::Yugabyte(YugabyteFact::NodeResources(_))),
-        value.map(|v| YugabyteFact::NodeResources(Box::new(v))),
-    );
-}
-
-pub fn maintenance_progress_read(snapshot: &Snapshot) -> Option<&MaintenanceProgressSnapshot> {
-    snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Yugabyte(YugabyteFact::MaintenanceProgressRead(v))) => Some(v.as_ref()),
-        _ => None,
-    })
-}
+snapshot_field!(Yugabyte, YugabyteFact::MaintenanceProgressRead(MaintenanceProgressSnapshot) => maintenance_progress_read,
+    via is_maintenance
+);
 
 /// Attach a plan finalized by its native owner to the host report.
 pub fn bind_plan(

@@ -166,9 +166,12 @@ fn report() -> Box<Report> {
         observations,
     };
     assert!(native.is_valid());
-    report.snapshot.set_jobs_fact(Some(culprit_core::facts::EngineFact::Postgres(
-        culprit_core::facts::PostgresFact::TimescaleJobs { snapshot: Box::new(native), read_complete: true },
-    )));
+    report
+        .snapshot
+        .set_jobs_fact(Some(culprit_core::facts::EngineFact::Postgres(
+            culprit_core::facts::PostgresFact::TimescaleJobs { snapshot: Box::new(native), read_complete: true },
+        )))
+        .unwrap();
     report
         .snapshot
         .sources
@@ -327,7 +330,7 @@ fn unknown_outer_identity_retains_independent_native_points_with_the_shared_name
 #[test]
 fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect_missing_raw_points() {
     let mut report = report();
-    report.snapshot.set_jobs_fact(None);
+    report.snapshot.set_jobs_fact(None).unwrap();
     report
         .snapshot
         .sources
@@ -465,9 +468,13 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
         observations: rows,
     };
     assert!(read.is_valid_read(true));
-    report.snapshot.set_jobs_fact(Some(culprit_core::facts::EngineFact::Mssql(
-        culprit_core::facts::MssqlFact::AgentJobs { snapshot: Box::new(read), read_complete: true },
-    )));
+    report
+        .snapshot
+        .set_jobs_fact(Some(culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AgentJobs {
+            snapshot: Box::new(read),
+            read_complete: true,
+        })))
+        .unwrap();
     report.edit_fixture(
         |s| match s {
             culprit_core::ReportSection::Shared { detail: culprit_core::SharedDetail::JobHistory(value), .. } => {

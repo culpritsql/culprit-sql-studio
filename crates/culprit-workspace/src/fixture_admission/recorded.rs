@@ -173,7 +173,7 @@ pub fn saved_waits_with_unavailable_jobs() -> culprit_core::Report {
         .collect();
     let read = culprit_core::facts::EngineFact::jobs_from_source(&source, observations, true).unwrap();
     assert!(read.is_valid_jobs_read());
-    snapshot.set_jobs_fact(Some(read));
+    snapshot.set_jobs_fact(Some(read)).unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();

@@ -1,5 +1,6 @@
 //! MySQL and MariaDB native facts (`MysqlFact`).
 
+use crate::facts::singleton::snapshot_field;
 use crate::telemetry::NativeDataset;
 use culprit_mysql_knowledge::{
     capture_dataset::MysqlCaptureDataset as MysqlDataset,
@@ -161,26 +162,10 @@ impl MysqlRecords for MysqlFact {
     }
 }
 
-pub fn cluster_health(snapshot: &Snapshot) -> Option<&ClusterHealth> {
-    snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ClusterHealth(c))) => Some(c),
-        _ => None,
-    })
-}
-
-pub fn cluster_health_mut(snapshot: &mut Snapshot) -> Option<&mut ClusterHealth> {
-    snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ClusterHealth(c))) => Some(c),
-        _ => None,
-    })
-}
-
-pub fn set_cluster_health(snapshot: &mut Snapshot, value: Option<ClusterHealth>) {
-    snapshot.replace_singleton(
-        |fact| matches!(fact, EngineFact::Mysql(MysqlFact::ClusterHealth(_))),
-        value.map(MysqlFact::ClusterHealth),
-    );
-}
+snapshot_field!(Mysql, MysqlFact::ClusterHealth(ClusterHealth) => cluster_health,
+    edit cluster_health_mut,
+    set set_cluster_health(ClusterHealth)
+);
 
 pub const GROUP_REPLICATION: RecordedReads =
     recorded_reads!(Mysql, MysqlFact::GroupReplication, MYSQL_GROUP_REPLICATION_SOURCE, Server);
@@ -188,41 +173,22 @@ pub const GROUP_REPLICATION: RecordedReads =
 pub const GALERA: RecordedReads = recorded_reads!(Mysql, MysqlFact::Galera, source_id::CLUSTER_HEALTH, Server);
 
 pub fn scheduled_events(snapshot: &Snapshot) -> Option<(&MysqlEventsSnapshot, bool)> {
-    snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete })) => {
+    match snapshot.jobs_fact().ok()?? {
+        EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete }) => {
             Some((snapshot.as_ref(), *read_complete))
         }
         _ => None,
-    })
+    }
 }
 
-pub fn error_log(snapshot: &Snapshot) -> Option<&MysqlErrorLogSnapshot> {
-    snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ErrorLog(v))) => Some(v.as_ref()),
-        _ => None,
-    })
-}
+snapshot_field!(Mysql, MysqlFact::ErrorLog(MysqlErrorLogSnapshot) => error_log,
+    via EngineFact::is_native_failures_fact,
+    set set_error_log(MysqlErrorLogSnapshot)
+);
 
-pub fn set_error_log(snapshot: &mut Snapshot, value: Option<MysqlErrorLogSnapshot>) {
-    snapshot.replace_singleton(
-        |fact| matches!(fact, EngineFact::Mysql(MysqlFact::ErrorLog(_))),
-        value.map(|v| MysqlFact::ErrorLog(Box::new(v))),
-    );
-}
-
-pub fn session_memory(snapshot: &Snapshot) -> Option<&SessionMemorySnapshot> {
-    snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::SessionMemorySnapshot(v))) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-pub fn set_session_memory(snapshot: &mut Snapshot, value: Option<SessionMemorySnapshot>) {
-    snapshot.replace_singleton(
-        |fact| matches!(fact, EngineFact::Mysql(MysqlFact::SessionMemorySnapshot(_))),
-        value.map(|v| MysqlFact::SessionMemorySnapshot(Box::new(v))),
-    );
-}
+snapshot_field!(Mysql, MysqlFact::SessionMemorySnapshot(SessionMemorySnapshot) => session_memory,
+    set set_session_memory(SessionMemorySnapshot)
+);
 
 pub fn metadata_lock_context_observation(
     snapshot: ActivitySnapshotDescription,

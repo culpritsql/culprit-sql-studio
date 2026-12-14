@@ -439,7 +439,7 @@ async fn saved_waits_publishes_measured_waits_with_unavailable_jobs() {
     assert!(jobs["header"]["observed_rows"].is_null());
     assert_eq!(jobs["rows"], json!([]));
 
-    report.snapshot.set_jobs_fact(None);
+    report.snapshot.set_jobs_fact(None).unwrap();
     culprit_workspace::reports::save_for_connection(&server.ws, "saved-waits", &report).unwrap();
     let source_only = server.handle("contract", "waits", args).await;
     assert_ne!(source_only.is_error, Some(true), "{}", body(&source_only));

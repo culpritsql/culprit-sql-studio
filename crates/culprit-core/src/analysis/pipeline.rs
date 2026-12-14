@@ -468,7 +468,7 @@ impl Pipeline {
 }
 
 fn explained_native_failures(snapshot: &mut Snapshot) -> Option<crate::RetainedFailureReport> {
-    let captured = snapshot.native_failures_fact()?;
+    let captured = snapshot.native_failures_fact().ok()??;
     let source_id = crate::analysis::views::native_failures::primary_source(captured)?.to_string();
     let source = snapshot.sources.iter().find(|source| *source.source == *source_id);
     let result = crate::analysis::native_failures::explain(captured, source);

@@ -25,11 +25,11 @@ fn a_late_native_job_record_keeps_its_original_time_and_completion_in_retained_s
     current.identity = source.target.database().cloned();
     current.server.engine = source.target.engine();
     current.server.database = source.target.database().unwrap().database.clone();
-    current.set_jobs_fact(Some(read));
+    current.set_jobs_fact(Some(read)).unwrap();
     assert_eq!(culprit_core::analysis::jobs::execution_events_snapshot(&current).unwrap(), vec![expected.clone()]);
     current.taken_at = (ended + chrono::Duration::hours(2)).to_rfc3339();
     let mut previous = current.clone();
-    previous.set_jobs_fact(None);
+    previous.set_jobs_fact(None).unwrap();
     previous.taken_at = (ended + chrono::Duration::hours(1)).to_rfc3339();
 
     let old_mark = ChangeEvent::new(EventKind::Mark, EventSource::Mark, "older-mark", &expected.at, "Earlier mark");
@@ -62,7 +62,7 @@ fn history_checks_the_native_run_receipt_in_the_report_and_cached_sidecar() {
     let mut scan = demo();
     scan.server.database.clone_from(&database.database);
     scan.bind_identity(database);
-    scan.set_jobs_fact(Some(read));
+    scan.set_jobs_fact(Some(read)).unwrap();
     scan.id = "20261115T120100.000Z".into();
     scan.taken_at = "2026-11-15T12:01:00Z".into();
     let job = culprit_core::analysis::jobs::execution_events_snapshot(&scan).unwrap().remove(0);

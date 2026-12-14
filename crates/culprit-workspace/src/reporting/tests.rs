@@ -720,7 +720,7 @@ fn timescale_replay_event() -> (Snapshot, culprit_core::ChangeEvent) {
     snapshot.server.database.clone_from(&database.database);
     snapshot.bind_identity(database);
     snapshot.taken_at.clone_from(&read.jobs_context().unwrap().observed_from);
-    snapshot.set_jobs_fact(Some(read));
+    snapshot.set_jobs_fact(Some(read)).unwrap();
     let mut event = culprit_core::analysis::jobs::execution_events_snapshot(&snapshot).unwrap().remove(0);
     event.clear_rendered_text();
     (snapshot, event)
