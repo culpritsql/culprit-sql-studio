@@ -1,75 +1,70 @@
 use crate::telemetry::{ReadWorkMetrics, ReadWorkSummary};
 use culprit_model::{
     error_detail::CollectionStop,
-    plan::{DefinitionPayload, PayloadUnavailable},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
 };
-use culprit_protocol::{MAX_READ_TEMPLATES, ReadQueryMetrics, ReadStopCount};
-use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
-use std::time::Duration;
+use culprit_protocol::{ReadQueryMetrics, ReadStopCount};
 
-fn recorded(outcomes: &[ReadTaskOutcome]) -> ReadWorkMetrics {
-    let recorder = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster()
-            .require(&culprit_portable_roster::engine_ids::MSSQL)
-            .unwrap()
-            .grammar(),
-    );
-    for outcome in outcomes {
-        let id = recorder.begin("SELECT N'private-stop-cause-canary'");
-        recorder.finish(id.as_deref(), Duration::from_millis(1), &ReadProgress::default(), outcome);
+fn single_stop(reason: CollectionStop) -> ReadWorkMetrics {
+    let grammar = culprit_portable_roster::builtin_roster()
+        .require(&culprit_portable_roster::engine_ids::MSSQL)
+        .unwrap()
+        .grammar();
+    ReadWorkMetrics {
+        connection_work: None,
+        active_tasks: 0,
+        untracked_tasks: 0,
+        templates: vec![ReadQueryMetrics {
+            template_id: digest(b"SELECT @p"),
+            statement: DefinitionPayload::sql_with_grammar("SELECT N'private-stop-cause-canary'", grammar),
+            completed_tasks: 1,
+            failures: 1,
+            timeouts: u32::from(reason == CollectionStop::TimedOut),
+            cancellations: u32::from(reason == CollectionStop::Cancelled),
+            unconfirmed_cancellations: 0,
+            stop_causes: vec![ReadStopCount { reason, tasks: 1 }],
+            rows_decoded: "0".into(),
+            charged_value_bytes: "0".into(),
+            client_elapsed_ms: 1.0,
+        }],
+        native_session_work: None,
     }
-    recorder.snapshot().unwrap().into()
 }
 
 fn aggregate() -> ReadWorkMetrics {
-    recorded(&[
-        ReadTaskOutcome { unconfirmed: true, ..ReadTaskOutcome::stopped(CollectionStop::ByteLimit) },
-        ReadTaskOutcome::stopped(CollectionStop::ByteLimit),
-        ReadTaskOutcome::stopped(CollectionStop::RowLimit),
-        ReadTaskOutcome::stopped(CollectionStop::TimedOut),
-        ReadTaskOutcome::stopped(CollectionStop::Cancelled),
-        ReadTaskOutcome { failed: true, unconfirmed: true, ..Default::default() },
-        ReadTaskOutcome { failed: true, timed_out: true, ..Default::default() },
-        ReadTaskOutcome::default(),
-    ])
-}
-
-#[test]
-fn original_stop_requests_aggregate_separately_from_final_settlement_and_native_timeout_errors() {
-    let metrics = aggregate();
-    assert!(metrics.is_valid());
-    let metric = &metrics.templates[0];
-    assert_eq!((metric.completed_tasks, metric.failures), (8, 7));
-    assert_eq!((metric.timeouts, metric.cancellations, metric.unconfirmed_cancellations), (2, 1, 2));
-    assert_eq!(
-        metric.stop_causes,
-        [
-            ReadStopCount { reason: CollectionStop::ByteLimit, tasks: 2 },
-            ReadStopCount { reason: CollectionStop::RowLimit, tasks: 1 },
-            ReadStopCount { reason: CollectionStop::TimedOut, tasks: 1 },
-            ReadStopCount { reason: CollectionStop::Cancelled, tasks: 1 },
-        ]
-    );
-    assert!(metrics.has_unconfirmed_work());
-}
-
-#[test]
-fn normal_completion_and_unknown_original_causes_never_invent_stop_requests() {
-    for outcome in [
-        ReadTaskOutcome::default(),
-        ReadTaskOutcome { failed: true, ..Default::default() },
-        ReadTaskOutcome { failed: true, timed_out: true, ..Default::default() },
-        ReadTaskOutcome { unconfirmed: true, ..ReadTaskOutcome::stopped(CollectionStop::CancellationUnconfirmed) },
-    ] {
-        let metrics = recorded(&[outcome]);
-        assert!(metrics.is_valid());
-        assert!(metrics.templates[0].stop_causes.is_empty());
+    let grammar = culprit_portable_roster::builtin_roster()
+        .require(&culprit_portable_roster::engine_ids::MSSQL)
+        .unwrap()
+        .grammar();
+    ReadWorkMetrics {
+        connection_work: None,
+        active_tasks: 0,
+        untracked_tasks: 0,
+        templates: vec![ReadQueryMetrics {
+            template_id: digest(b"SELECT @p"),
+            statement: DefinitionPayload::sql_with_grammar("SELECT N'private-stop-cause-canary'", grammar),
+            completed_tasks: 8,
+            failures: 7,
+            timeouts: 2,
+            cancellations: 1,
+            unconfirmed_cancellations: 2,
+            stop_causes: vec![
+                ReadStopCount { reason: CollectionStop::ByteLimit, tasks: 2 },
+                ReadStopCount { reason: CollectionStop::RowLimit, tasks: 1 },
+                ReadStopCount { reason: CollectionStop::TimedOut, tasks: 1 },
+                ReadStopCount { reason: CollectionStop::Cancelled, tasks: 1 },
+            ],
+            rows_decoded: "0".into(),
+            charged_value_bytes: "0".into(),
+            client_elapsed_ms: 8.0,
+        }],
+        native_session_work: None,
     }
 }
 
 #[test]
 fn a_known_stop_request_does_not_establish_quiescence_or_clear_unconfirmed_work() {
-    let mut metrics = recorded(&[ReadTaskOutcome::stopped(CollectionStop::ByteLimit)]);
+    let mut metrics = single_stop(CollectionStop::ByteLimit);
     assert!(!metrics.has_unconfirmed_work());
     metrics.active_tasks = 1;
     assert!(metrics.has_unconfirmed_work());
@@ -147,25 +142,4 @@ fn curated_work_summary_shares_counter_validation_but_refuses_any_available_sql_
     let mut malformed = summary;
     malformed.templates[0].rows_decoded = "18446744073709551616".into();
     assert!(!malformed.is_valid());
-}
-
-#[test]
-fn accounting_keeps_a_fixed_template_budget_and_never_persists_private_literals() {
-    let metrics = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster()
-            .require(&culprit_portable_roster::engine_ids::MSSQL)
-            .unwrap()
-            .grammar(),
-    );
-    let progress = ReadProgress::default();
-    for number in 0..100 {
-        let id = metrics.begin(&format!("SELECT N'private-metric-canary-{number}'"));
-        metrics.finish(id.as_deref(), Duration::from_millis(2), &progress, &ReadTaskOutcome::default());
-    }
-    let snapshot = ReadWorkMetrics::from(metrics.snapshot().unwrap());
-    assert!(snapshot.is_valid());
-    assert_eq!(snapshot.active_tasks, 0);
-    assert_eq!(snapshot.templates.len(), MAX_READ_TEMPLATES);
-    assert!(snapshot.untracked_tasks > 0);
-    assert!(!serde_json::to_string(&snapshot).unwrap().contains("private-metric-canary"));
 }

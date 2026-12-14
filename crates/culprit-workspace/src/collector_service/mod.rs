@@ -20,7 +20,6 @@ pub use runtime::CollectorRuntime;
 mod startup_tests;
 #[cfg(all(test, feature = "store-adx", feature = "recovery-azure", feature = "auth-azure"))]
 mod tests;
-use crate::Workspace;
 use crate::collector::delivery::journal::DeliveryHealthReader;
 use crate::collector::delivery::journal::DeliveryJournal;
 use crate::collector::delivery::object_store::ObjectRecoveryStore;
@@ -40,6 +39,7 @@ use crate::collector::outbox::Outbox;
 use crate::collector::service::CollectorService;
 use crate::collector::service::ServiceReporter;
 use crate::collector::service::run_delivery;
+use crate::{SourceProfileAdmission, Workspace};
 use config::*;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::write_store::StoreWriteDestination;

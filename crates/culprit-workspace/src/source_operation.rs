@@ -1,10 +1,10 @@
 //! Route-scoped native ownership, shared by scans and the capture controller.
 use crate::{
+    Provider, ProviderCall, ProviderOperationObservation,
     connection::{CachedRouteRetirement, Connections, SavedRoute},
     store::Paths,
 };
 use culprit_admission::{SourceAdmission, SourceAdmissionScope, SourceGate, SourcePermit};
-use culprit_core::{ProviderCall, ProviderOperationObservation};
 use culprit_model::{Roster, error::Result, error_detail::CollectionStop};
 use culprit_protocol::provider_observation::ProviderReadDisposition;
 use culprit_protocol::{
@@ -194,9 +194,9 @@ pub(crate) fn scan_recovery_route(route: &SavedRoute) -> ScanRecoveryRoute {
 }
 
 enum ProviderRef {
-    Owned(Box<dyn culprit_core::Provider>),
+    Owned(Box<dyn Provider>),
     #[cfg(feature = "collector")]
-    Shared(std::sync::Arc<dyn culprit_core::Provider>),
+    Shared(std::sync::Arc<dyn Provider>),
 }
 
 #[must_use]
@@ -205,7 +205,7 @@ pub(crate) struct ObservedProvider<'a> {
     operation: SourceOperation<'a>,
 }
 impl ObservedProvider<'_> {
-    pub fn provider(&self) -> &dyn culprit_core::Provider {
+    pub fn provider(&self) -> &dyn Provider {
         match &self.provider {
             ProviderRef::Owned(provider) => provider.as_ref(),
             #[cfg(feature = "collector")]
@@ -363,7 +363,7 @@ thread_local! {
     static BEFORE_SOURCE_GATE: std::cell::Cell<Option<std::sync::Arc<tokio::sync::Notify>>> = const { std::cell::Cell::new(None) };
 }
 impl<'a> SourceOperation<'a> {
-    async fn opened_provider(self, result: Result<Box<dyn culprit_core::Provider>>) -> Result<ObservedProvider<'a>> {
+    async fn opened_provider(self, result: Result<Box<dyn Provider>>) -> Result<ObservedProvider<'a>> {
         match result {
             Ok(provider) => Ok(ObservedProvider { provider: ProviderRef::Owned(provider), operation: self }),
             Err(error) => self.finish(Err(error), SourceShutdown::Quiescent).await,

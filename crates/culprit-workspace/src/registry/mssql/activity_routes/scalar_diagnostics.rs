@@ -11,8 +11,11 @@ use culprit_mssql_provider::{
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 use culprit_read::ReadBatch;
 use {
-    crate::capture_fixtures::scalar_plan_diagnostics::{MAX_DIAGNOSTIC_BYTES, describe},
-    culprit_core::{TelemetryProvider, telemetry::*},
+    crate::{
+        TelemetryProvider, TelemetryRequest,
+        capture_fixtures::scalar_plan_diagnostics::{MAX_DIAGNOSTIC_BYTES, describe},
+    },
+    culprit_core::telemetry::*,
 };
 
 fn tvp_row(xml: &str, query_hash: &str) -> NativeRow {
@@ -68,8 +71,7 @@ async fn bind_retained_row(row: NativeRow) -> (CollectionDescription, MssqlRetai
         budget: CollectionBudget::default(),
     };
     let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
-    let mut source =
-        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let mut source = MssqlBinding(provider).telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ObjectDefinitions, None).await.unwrap()

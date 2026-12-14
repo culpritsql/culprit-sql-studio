@@ -12,7 +12,7 @@ use std::sync::{
 };
 #[test]
 fn ordinary_readers_refuse_a_profile_even_while_its_approval_is_active() {
-    use culprit_core::TelemetryRequest;
+    use crate::TelemetryRequest;
     let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
     let request = fixture.request();
     let context = fixture.source.activity_read_context().unwrap();
@@ -86,7 +86,7 @@ async fn a_revoked_profile_refuses_native_completion_and_keeps_the_original_shut
         let admission = baseline_profile_expectation(&request, &context, move || flag.load(Ordering::Acquire));
         let guard = admission.open_guard(&request).unwrap();
         guard.check_connection(Some(1)).unwrap();
-        let mut source = culprit_core::read_adapter::bind_profiled_source(fixture.reader(), Some(guard));
+        let mut source = culprit_read::bind_profiled_source(fixture.reader(), Some(guard));
         source.describe().await.unwrap();
         source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap();
         active.store(!retired, Ordering::Release);
@@ -114,7 +114,7 @@ async fn revoking_the_original_approval_during_a_page_withholds_its_rows_and_set
         let mut source: Box<TelemetrySource> = if native {
             let guard = admission.open_guard(&request).unwrap();
             guard.check_connection(Some(1)).unwrap();
-            culprit_core::read_adapter::bind_profiled_source(fixture.reader(), Some(guard))
+            culprit_read::bind_profiled_source(fixture.reader(), Some(guard))
         } else {
             admission.watch_source(fixture.telemetry_source())
         };

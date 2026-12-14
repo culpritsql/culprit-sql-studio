@@ -1,25 +1,21 @@
 //! Scope ordinary catalog values to their native database, attaching acquisition evidence only when observed.
 
 use crate::{
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::catalog::settings::{LocalSettingsFormat, SETTINGS_CAPTURE_SOURCE, SettingsFrame, bounded_budget};
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
-pub fn bind_settings_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = SettingsFrame, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
+pub fn prepare_settings_capture(request: &CollectionRequest) -> Result<FrozenBinding<SettingsFrame>> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Settings) {
         return Err(culprit_mssql::row::invalid_data());
     }
     let request = CollectionRequest { budget: bounded_budget(&request.budget), ..request.clone() };
-    FrozenSource::bind_with_envelope(reader, |frame, _| bind_frame(frame), &request, super::STATE_RECORD_ENVELOPE)
+    Ok(FrozenBinding::with_envelope_bytes(request, super::STATE_RECORD_ENVELOPE_BYTES, |frame, _| bind_frame(frame)))
 }
 
 fn bind_frame(frame: SettingsFrame) -> Result<FrozenObservation> {

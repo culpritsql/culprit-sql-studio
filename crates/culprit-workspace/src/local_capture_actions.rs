@@ -84,8 +84,8 @@ impl LocalCaptureScan<'_> {
         options: &SnapshotOptions,
         query_log: Option<&Path>,
         captured: crate::LocalCaptureById,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<crate::ProviderCall<Box<Report>>> {
         observation.require_kind(culprit_protocol::provider_observation::ProviderReadKind::Scan)?;
         self.workspace.connections().require_current_route(&self.route)?;
         let evidence = self.attachment.authenticate(captured, self.workspace.roster(), &self.route)?;

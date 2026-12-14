@@ -1,13 +1,12 @@
 //! Scope native optimizer advice to the same database and retain association and visibility gaps.
 
 use crate::telemetry::NativeDataset;
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::{EngineFact, MssqlFact};
 use crate::{
     Observation, ObservationBody,
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -53,10 +52,7 @@ fn bind_frame(frame: MissingIndexFrame) -> Result<FrozenObservation> {
         },
     })
 }
-pub fn bind_missing_index_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = MissingIndexFrame, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
+pub fn prepare_missing_index_capture(request: &CollectionRequest) -> Result<FrozenBinding<MissingIndexFrame>> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection
@@ -66,5 +62,7 @@ pub fn bind_missing_index_capture(
     {
         return Err(culprit_mssql::row::invalid_data());
     }
-    FrozenSource::bind_with_envelope(reader, |frame, _| bind_frame(frame), request, super::STATE_RECORD_ENVELOPE)
+    Ok(FrozenBinding::with_envelope_bytes(request.clone(), super::STATE_RECORD_ENVELOPE_BYTES, |frame, _| {
+        bind_frame(frame)
+    }))
 }

@@ -2,19 +2,9 @@
 //! The held reader always owns shutdown, including when its approval has been withdrawn.
 use super::{NativeProfileApproval, NativeProfileGuard, changed};
 use culprit_model::Result;
-use culprit_protocol::{
-    CaptureSource, CollectionReadFields, NativeReadContext, SourceDomain, SourceShutdown, TelemetryStream,
-};
+pub use culprit_protocol::ProfileDomain;
+use culprit_protocol::{CaptureSource, CollectionReadFields, SourceShutdown, TelemetryStream};
 use std::sync::Arc;
-
-/// Only the installed observation and final evidence know which native context was acquired.
-pub trait ProfileDomain: SourceDomain {
-    fn original_execution(description: &Self::Description) -> Result<NativeReadContext>;
-    fn verified_execution<'a>(
-        completion: &'a Self::Completion,
-        original: &'a NativeReadContext,
-    ) -> Option<&'a NativeReadContext>;
-}
 
 enum Authority {
     Registration(Arc<dyn NativeProfileApproval>),

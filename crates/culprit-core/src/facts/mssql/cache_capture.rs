@@ -1,21 +1,18 @@
 //! Bind a connected native cache read to its admitted dataset or exact retained-plan question.
 
 use crate::telemetry::NativeDataset;
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlQuestion;
 
 use crate::{
     Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
-    read_adapter::{PageBinding, SnapshotRecord, SnapshotSource},
+    read_adapter::{PageBinding, SnapshotRecord},
     telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::plan_capture::cache::{CacheFocus, CacheHeader, CacheRead, CacheRow};
 use culprit_protocol::SourcePartition;
-use culprit_read::NativePagedCapture;
-use std::convert::Infallible;
 pub const fn cache_dataset(read: CacheRead) -> SnapshotDataset {
     match read.native_dataset() {
         Some(native) => SnapshotDataset::Native(NativeDataset::Mssql(native)),
@@ -46,17 +43,8 @@ impl CacheBinding {
         let selection = CacheFocus { statement: context.as_ref().clone(), owner: owner.clone() };
         Ok((Self { read, focus_key: Some(focus.key()?) }, Some(selection)))
     }
-    pub fn bind<R>(self, native: R, request: &CollectionRequest) -> Result<SnapshotSource<R, Self>>
-    where
-        R: NativePagedCapture<Header = CacheHeader, Row = CacheRow, Settings = Infallible, Work = SourceReadMetrics>,
-    {
-        SnapshotSource::new(native, self, request)
-    }
 }
-impl<R> PageBinding<BuiltinCaptureFiles, R> for CacheBinding
-where
-    R: NativePagedCapture<Header = CacheHeader, Row = CacheRow, Settings = Infallible, Work = SourceReadMetrics>,
-{
+impl PageBinding<BuiltinCaptureFiles, CacheHeader, CacheRow> for CacheBinding {
     fn supports_source_read(&self, question: SourceReadQuestion) -> bool {
         self.read == CacheRead::RetainedPlans && self.focus_key.is_some() && question == QUESTION
     }

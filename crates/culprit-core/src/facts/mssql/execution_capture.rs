@@ -1,11 +1,10 @@
 //! Reattach the exact admitted activity and source-read receipt to the native execution profile.
 
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::MssqlFact;
 use crate::{
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -40,9 +39,7 @@ fn bind_execution_read(point: Box<NativeExecutionPoint>, request: &CollectionReq
     Ok(FrozenObservation { description, records: vec![TelemetryRecord::Operational(record)] })
 }
 
-pub fn bind_execution_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = Box<NativeExecutionPoint>, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
-    FrozenSource::bind(reader, bind_execution_read, request)
+pub fn prepare_execution_capture(request: &CollectionRequest) -> Result<FrozenBinding<Box<NativeExecutionPoint>>> {
+    request.validate()?;
+    Ok(FrozenBinding::new(request.clone(), bind_execution_read))
 }

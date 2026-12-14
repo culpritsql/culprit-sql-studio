@@ -9,10 +9,12 @@ mod driver_profile;
 pub use driver_profile::DriverProfile;
 mod fence;
 mod frozen;
-pub use frozen::{FrozenDomain, FrozenObservation, FrozenSource, ObservationReader};
+pub use frozen::{BindFrozenFrame, FrozenBinding, FrozenDomain, FrozenObservation, FrozenSource, ObservationReader};
 mod history_capture;
+#[cfg(test)]
+mod lifecycle_tests;
 mod observation;
-pub use history_capture::NativeHistoryCapture;
+pub use history_capture::{HistoryBinding, HistorySource, NativeHistoryCapture};
 mod paged_capture;
 pub use paged_capture::NativePagedCapture;
 mod profile;

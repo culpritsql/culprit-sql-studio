@@ -1,5 +1,4 @@
 use super::*;
-use culprit_core::ProviderReads;
 use culprit_model::{
     AuthKind, ServerInfo,
     error::Result,
@@ -45,7 +44,7 @@ struct LiveReplay {
 }
 
 #[async_trait]
-impl culprit_core::ProviderReads for LiveReplay {
+impl ProviderReads for LiveReplay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.inner.engine()
     }
@@ -2011,7 +2010,7 @@ fn deadlock_advice_sql(body: &Value) -> &str {
 }
 
 #[async_trait]
-impl culprit_core::ProviderReads for CanarySweepProvider {
+impl ProviderReads for CanarySweepProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.inner.engine()
     }
@@ -3029,7 +3028,7 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
         report_path: PathBuf,
     }
     #[async_trait]
-    impl culprit_core::ProviderReads for CorruptDuringLive {
+    impl ProviderReads for CorruptDuringLive {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }
@@ -3105,7 +3104,7 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
         period_calls: Arc<AtomicUsize>,
     }
     #[async_trait]
-    impl culprit_core::ProviderReads for CountingChangesProvider {
+    impl ProviderReads for CountingChangesProvider {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }
@@ -3176,7 +3175,7 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
         progress_calls: Arc<AtomicUsize>,
     }
     #[async_trait]
-    impl culprit_core::ProviderReads for CountingProgressProvider {
+    impl ProviderReads for CountingProgressProvider {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }

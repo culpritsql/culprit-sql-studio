@@ -35,7 +35,7 @@ use super::MssqlBinding;
 #[cfg(feature = "mssql-native-tests")]
 use crate::collector::capture::SourceFactory;
 #[cfg(feature = "mssql-native-tests")]
-use culprit_core::TelemetryProvider;
+use crate::{TelemetryProvider, TelemetryRequest};
 #[cfg(feature = "mssql-native-tests")]
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
@@ -52,7 +52,7 @@ impl SourceFactory<BuiltinCaptureFiles> for OwnedSqlSource {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
+        self.0.telemetry_source(TelemetryRequest::Ordinary(request))
     }
 }
 

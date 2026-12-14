@@ -9,7 +9,7 @@ use crate::collector::{
     synthesis::{SynthesisInput, SynthesisRequest},
 };
 use crate::registry::postgres::PostgresBinding;
-use culprit_core::TelemetryProvider;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::blocking::{OutputBlockingDependency, OutputBlockingEvidence};
 use culprit_model::{blocking::OutputBlockingStatus, limits::OperationGuard};
 use culprit_model::{
@@ -37,7 +37,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
+        self.0.telemetry_source(TelemetryRequest::Ordinary(request))
     }
 }
 #[tokio::test]

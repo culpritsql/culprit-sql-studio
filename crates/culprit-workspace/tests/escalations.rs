@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, Provider, Report, SnapshotDraft as Snapshot};
+use culprit_core::{LiveState, Report, SnapshotDraft as Snapshot};
 use culprit_model::reports::digest::Digest;
 use culprit_model::{
     AuthKind, ServerInfo, Severity,
@@ -18,7 +18,7 @@ use culprit_model::{
 };
 use culprit_mssql::catalog::index_operations::contention::IndexContention;
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_workspace::{NewConnection, Workspace};
+use culprit_workspace::{NewConnection, Provider, ProviderReads, Workspace};
 
 const ID: &str = "lock-escalations:shop.orders";
 
@@ -61,7 +61,7 @@ fn demo(escalations: u32) -> Snapshot {
 struct Replay(Arc<AtomicU32>);
 
 #[async_trait]
-impl culprit_core::ProviderReads for Replay {
+impl ProviderReads for Replay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }

@@ -1224,7 +1224,7 @@ fn saved_dashboard(
 }
 
 /// "The server reads this text as: select, insert.": the statement types the server's own parser reported.
-fn reads_as(types: &[culprit_core::ServerStatement]) -> String {
+fn reads_as(types: &[crate::ServerStatement]) -> String {
     let labels: Vec<&str> = types.iter().map(|s| s.label.as_str()).collect();
     t!("engine.execution.reads_as", types = labels.join(", ").to_lowercase())
 }
@@ -1360,7 +1360,7 @@ mod tests {
 
     use super::*;
 
-    use culprit_core::ServerStatement;
+    use crate::ServerStatement;
     use culprit_model::{AuthKind, EngineId, Environment};
 
     fn info(engine: EngineId, environment: Environment) -> ConnectionInfo {

@@ -133,7 +133,7 @@ fn actual_plural_and_single_saved_scan_futures_keep_original_vectors_and_reports
             name,
             options,
             input,
-            culprit_core::ProviderOperationObservation::unobserved()
+            crate::ProviderOperationObservation::unobserved()
         )) <= 4096
     );
     type Plural = (
@@ -150,7 +150,7 @@ fn actual_plural_and_single_saved_scan_futures_keep_original_vectors_and_reports
                 options,
                 inputs,
                 budget,
-                culprit_core::ProviderOperationObservation::unobserved()
+                crate::ProviderOperationObservation::unobserved()
             ))
             <= 4096
     );

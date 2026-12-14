@@ -107,10 +107,14 @@ fn scripted(request: &CollectionRequest, startup: bool) -> Scripted {
         closes: Arc::default(),
     }
 }
-fn frozen(io: Scripted, request: &CollectionRequest) -> FrozenSource {
+fn frozen(io: Scripted, request: &CollectionRequest) -> FrozenSource<BuiltinCaptureFiles> {
     with_profile(io, request, None)
 }
-fn with_profile(io: Scripted, request: &CollectionRequest, profile: Option<ReadProfile>) -> FrozenSource {
+fn with_profile(
+    io: Scripted,
+    request: &CollectionRequest,
+    profile: Option<ReadProfile>,
+) -> FrozenSource<BuiltinCaptureFiles> {
     let (guard, required_major) = ReadProfile::into_reader(profile);
     let reader =
         FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), guard, required_major);

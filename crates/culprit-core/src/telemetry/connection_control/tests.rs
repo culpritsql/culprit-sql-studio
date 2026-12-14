@@ -12,11 +12,26 @@ use culprit_protocol::connection_control::{
 };
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
-    CollectionStatus, OutboxCaptureState, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse,
-    ReadConnectionWork, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt,
+    CollectionStatus, OutboxCaptureState, ReadConnectionAttempt, ReadConnectionOutcome, ReadConnectionPhase,
+    ReadConnectionStage, ReadConnectionUse, ReadConnectionWork, SourceWorkState,
+    collector_fleet::DiagnosticAttemptReceipt,
 };
 use culprit_protocol::{CollectionSubject, NativeReadContext, TelemetrySemantics, TelemetryStream};
-use culprit_read::ReadConnectionRecorder;
+
+fn completed_phase(
+    stage: ReadConnectionStage,
+    template_id: Option<String>,
+    outcome: ReadConnectionOutcome,
+) -> ReadConnectionPhase {
+    ReadConnectionPhase {
+        stage,
+        template_id,
+        outcome,
+        client_started_at: "2026-11-23T01:00:00Z".into(),
+        client_finished_at: Some("2026-11-23T01:00:01Z".into()),
+        client_elapsed_ms: Some(1.0),
+    }
+}
 
 fn observation(connections: Option<ReadConnectionWork>) -> CollectorConnectionObservation {
     CollectorConnectionObservation {
@@ -45,15 +60,27 @@ fn observation(connections: Option<ReadConnectionWork>) -> CollectorConnectionOb
     }
 }
 fn connected() -> ReadConnectionWork {
-    let recorder = ReadConnectionRecorder::default();
-    let attempt = recorder.begin();
-    attempt.connection_use(ReadConnectionUse::AuthenticatedReuse);
-    attempt.acquired(17);
-    attempt.phase(ReadConnectionStage::Acquire, None).finish(ReadConnectionOutcome::Completed);
-    attempt
-        .phase(ReadConnectionStage::FirstQuery, Some(digest(b"existing source SQL")))
-        .finish(ReadConnectionOutcome::Completed);
-    recorder.snapshot().unwrap()
+    ReadConnectionWork {
+        attempted: 1,
+        omitted_attempts: 0,
+        omitted_phases: 0,
+        active_phases: 0,
+        unconfirmed_phases: 0,
+        attempts: vec![ReadConnectionAttempt {
+            ordinal: 1,
+            connection_use: ReadConnectionUse::AuthenticatedReuse,
+            reader_generation: Some("17".into()),
+            phases: vec![
+                completed_phase(ReadConnectionStage::Acquire, None, ReadConnectionOutcome::Completed),
+                completed_phase(
+                    ReadConnectionStage::FirstQuery,
+                    Some(digest(b"existing source SQL")),
+                    ReadConnectionOutcome::Completed,
+                ),
+            ],
+            omitted_phases: 0,
+        }],
+    }
 }
 fn source(row: &CollectorConnectionObservation) -> CollectionDescription {
     CollectionDescription {
@@ -108,17 +135,30 @@ fn auth_and_query_failures_preserve_typed_stage_codes_and_never_become_empty_suc
         (ReadConnectionStage::Acquire, ErrorCode::AuthFailed, 18456),
         (ReadConnectionStage::FirstQuery, ErrorCode::PermissionDenied, 229),
     ] {
-        let recorder = ReadConnectionRecorder::default();
-        let attempt = recorder.begin();
-        attempt.connection_use(ReadConnectionUse::FreshConnection);
+        let mut phases = Vec::new();
         if stage == ReadConnectionStage::FirstQuery {
-            attempt.acquired(1);
-            attempt.phase(ReadConnectionStage::Acquire, None).finish(ReadConnectionOutcome::Completed);
+            phases.push(completed_phase(ReadConnectionStage::Acquire, None, ReadConnectionOutcome::Completed));
         }
-        attempt
-            .phase(stage, (stage == ReadConnectionStage::FirstQuery).then(|| digest(b"private-query-canary")))
-            .finish(ReadConnectionOutcome::Failed { code, native_code: Some(native) });
-        let mut row = observation(recorder.snapshot());
+        phases.push(completed_phase(
+            stage,
+            (stage == ReadConnectionStage::FirstQuery).then(|| digest(b"private-query-canary")),
+            ReadConnectionOutcome::Failed { code, native_code: Some(native) },
+        ));
+        let work = ReadConnectionWork {
+            attempted: 1,
+            omitted_attempts: 0,
+            omitted_phases: 0,
+            active_phases: 0,
+            unconfirmed_phases: 0,
+            attempts: vec![ReadConnectionAttempt {
+                ordinal: 1,
+                connection_use: ReadConnectionUse::FreshConnection,
+                reader_generation: (stage == ReadConnectionStage::FirstQuery).then(|| "1".into()),
+                phases,
+                omitted_phases: 0,
+            }],
+        };
+        let mut row = observation(Some(work));
         row.collector_outcome = CollectorCaptureOutcome::Failed { code };
         assert_eq!(row.connection_outcome(), CollectorConnectionOutcome::Failure);
         let phase = row.connections.as_ref().unwrap().attempts[0].phases.last().unwrap();
@@ -197,12 +237,21 @@ fn client_clock_regression_keeps_original_monotonic_duration_and_changes_the_sna
 
 #[test]
 fn acquired_control_connection_does_not_invent_first_query_measurement_or_hide_incomplete_source_status() {
-    let recorder = ReadConnectionRecorder::default();
-    let attempt = recorder.begin();
-    attempt.connection_use(ReadConnectionUse::FreshConnection);
-    attempt.acquired(1);
-    attempt.phase(ReadConnectionStage::Acquire, None).finish(ReadConnectionOutcome::Completed);
-    let mut row = observation(recorder.snapshot());
+    let work = ReadConnectionWork {
+        attempted: 1,
+        omitted_attempts: 0,
+        omitted_phases: 0,
+        active_phases: 0,
+        unconfirmed_phases: 0,
+        attempts: vec![ReadConnectionAttempt {
+            ordinal: 1,
+            connection_use: ReadConnectionUse::FreshConnection,
+            reader_generation: Some("1".into()),
+            phases: vec![completed_phase(ReadConnectionStage::Acquire, None, ReadConnectionOutcome::Completed)],
+            omitted_phases: 0,
+        }],
+    };
+    let mut row = observation(Some(work));
     assert_eq!(row.connection_outcome(), CollectorConnectionOutcome::Unknown);
     row.original_status = Some(CollectionStatus::Complete);
     row.original_state = OutboxCaptureState::Ready;

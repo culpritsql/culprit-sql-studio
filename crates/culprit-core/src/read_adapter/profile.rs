@@ -1,8 +1,7 @@
 //! Resolve the installed observation's original and final execution contexts.
 use crate::telemetry::{BuiltinCaptureFiles, CollectionDescription, SourceCompletion, SourceObservation};
 use culprit_model::Result;
-use culprit_protocol::NativeReadContext;
-use culprit_read::ProfileDomain;
+use culprit_protocol::{NativeReadContext, ProfileDomain};
 
 impl ProfileDomain for BuiltinCaptureFiles {
     fn original_execution(description: &CollectionDescription) -> Result<NativeReadContext> {

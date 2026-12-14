@@ -23,10 +23,8 @@ pub(crate) async fn strict_refusal(
     let mut request = request.clone();
     request.budget.max_queries = limit;
     let provider = crate::registry::registration(culprit_portable_roster::engine_ids::MYSQL)?.open(spec)?;
-    let mut source = provider
-        .as_telemetry()
-        .ok_or_else(invalid)?
-        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))?;
+    let mut source =
+        provider.as_telemetry().ok_or_else(invalid)?.telemetry_source(crate::TelemetryRequest::Ordinary(&request))?;
     let result = source.describe().await;
     let queries = source.query_count();
     let settled = source.close().await;

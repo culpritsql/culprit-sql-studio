@@ -15,13 +15,8 @@ use culprit_sqlite_knowledge::{
 /// A file snapshot has one source. The selected native declaration supplies its name and dataset together.
 pub struct SelectedPageBinding;
 
-impl<R> crate::read_adapter::PageBinding<BuiltinCaptureFiles, R> for SelectedPageBinding
-where
-    R: culprit_read::NativePagedCapture<
-            Header = selected::SelectedHeader,
-            Row = SelectedRow,
-            Settings = std::convert::Infallible,
-        >,
+impl crate::read_adapter::PageBinding<BuiltinCaptureFiles, selected::SelectedHeader, SelectedRow>
+    for SelectedPageBinding
 {
     fn description(&self, header: &selected::SelectedHeader) -> Result<CollectionDescription> {
         let recipe = FileRecipe::from_native(header.read.dataset).ok_or_else(invalid)?;

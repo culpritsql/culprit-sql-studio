@@ -1,11 +1,10 @@
 use crate::{
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::operations::table_memory::TableMemoryCoverage;
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql::{
     operations::table_memory::{TableMemoryFrame, TableMemoryOrigin},
     row::invalid_data,
@@ -42,10 +41,8 @@ fn bind_frame(frame: TableMemoryFrame, request: &CollectionRequest) -> Result<Fr
     super::selected_snapshot::bounded_observation(observation, &request.budget)
 }
 
-pub fn bind_table_memory_capture(
-    native: Box<dyn culprit_read::NativeFrozenCapture<Frame = TableMemoryFrame, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
+pub fn prepare_table_memory_capture(request: &CollectionRequest) -> Result<FrozenBinding<TableMemoryFrame>> {
+    request.validate()?;
     table_memory_target(request)?;
-    FrozenSource::bind(native, bind_frame, request)
+    Ok(FrozenBinding::new(request.clone(), bind_frame))
 }

@@ -1,6 +1,6 @@
 //! Desktop polling uses the same live projection as the CLI, without reading another window's report.
 use async_trait::async_trait;
-use culprit_core::{LiveState, Provider, Report, SnapshotDraft as Snapshot};
+use culprit_core::{LiveState, Report, SnapshotDraft as Snapshot};
 use culprit_model::reports::dashboard::{Dashboard, TileKey, TileStatus};
 use culprit_model::{
     AuthKind, EngineId, ServerInfo,
@@ -10,7 +10,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
-use culprit_workspace::{NewConnection, Workspace};
+use culprit_workspace::{NewConnection, Provider, ProviderReads, Workspace};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -27,7 +27,7 @@ struct Reader {
 }
 
 #[async_trait]
-impl culprit_core::ProviderReads for Reader {
+impl ProviderReads for Reader {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }

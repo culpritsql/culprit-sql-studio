@@ -158,14 +158,14 @@ async fn holder_request() -> CollectionRequest {
 async fn holder_recipe_is_selector_required_investigation_only_and_lazy() {
     let mut request = holder_request().await;
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    let source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let source = MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
         MssqlDataset::PageTaskHolders,
     )));
     assert!(request.validate().is_err());
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
 }
 
 #[tokio::test]

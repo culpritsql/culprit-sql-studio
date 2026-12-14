@@ -22,7 +22,8 @@ mod task_space;
 mod worker_starvation;
 
 use super::MssqlBinding;
-use culprit_core::{Observation, ObservationBody, TelemetryProvider, telemetry::*};
+use crate::{SourceProfileAdmission, TelemetryProvider, TelemetryRequest};
+use culprit_core::{Observation, ObservationBody, telemetry::*};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{
     self, ReadTrace, ScriptError, StreamScript, database_context, instance_epoch, instance_metadata, instance_pressure,
@@ -39,7 +40,7 @@ fn source(
     generation: Option<u64>,
 ) -> (Box<TelemetrySource>, Arc<ReadTrace>) {
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, generation, data).unwrap();
-    (MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(request)).unwrap(), trace)
+    (MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(request)).unwrap(), trace)
 }
 
 fn trace_sql(trace: &ReadTrace) -> Vec<String> {
@@ -48,7 +49,7 @@ fn trace_sql(trace: &ReadTrace) -> Vec<String> {
 
 fn stream_source(script: StreamScript, request: &CollectionRequest) -> (Box<TelemetrySource>, Arc<ReadTrace>) {
     let (driver, trace) = script.provider("fixture.invalid", 1433).unwrap();
-    (MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(request)).unwrap(), trace)
+    (MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(request)).unwrap(), trace)
 }
 
 fn safety_source(
@@ -58,10 +59,7 @@ fn safety_source(
     generation: Option<u64>,
 ) -> (Box<TelemetrySource>, Arc<ReadTrace>) {
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, generation, data).unwrap();
-    (
-        MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Profiled { request, profile }).unwrap(),
-        trace,
-    )
+    (MssqlBinding(driver).telemetry_source(TelemetryRequest::Profiled { request, profile }).unwrap(), trace)
 }
 
 async fn drain_stream(source: &mut TelemetrySource, stream: TelemetryStream) -> Vec<TelemetryRecord> {

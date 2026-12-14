@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, Provider, Report};
+use culprit_core::{LiveState, Report};
 use culprit_mcp::{CulpritMcp, Options};
 use culprit_model::{
     AuthKind, ServerInfo,
@@ -14,7 +14,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_workspace::{AgentAccess, AuditOutcome, NewConnection, Workspace, reports};
+use culprit_workspace::{AgentAccess, AuditOutcome, NewConnection, Provider, ProviderReads, Workspace, reports};
 use serde_json::{Value, json};
 
 fn report() -> Report {
@@ -68,7 +68,7 @@ async fn progress_tool_refuses_a_foreign_native_plan_child_under_both_rosters() 
 mod native_failures;
 
 #[async_trait]
-impl culprit_core::ProviderReads for Replay {
+impl ProviderReads for Replay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }

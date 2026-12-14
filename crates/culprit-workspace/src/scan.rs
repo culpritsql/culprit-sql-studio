@@ -7,8 +7,9 @@ use std::{
     time::Instant,
 };
 
+use crate::{Provider, analysis, history, query_log, reports};
 use culprit_core::{
-    Check, PopulationAcquisition, PopulationSnapshots, Provider, Report, SnapshotDraft as Snapshot, SnapshotOptIn,
+    Check, PopulationAcquisition, PopulationSnapshots, Report, SnapshotDraft as Snapshot, SnapshotOptIn,
 };
 use culprit_model::{
     CollectorNote,
@@ -19,7 +20,6 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{analysis, history, query_log, reports};
 use culprit_checks::views::history_diff::HISTORY_DAYS;
 use culprit_core::analysis::history::{Preparation, PreparedHistory};
 
@@ -828,14 +828,14 @@ mod tests {
         let workspace =
             crate::Workspace::open_in(root.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let options = SnapshotOptions::default();
-        let scan = workspace.scan("unused", &options, culprit_core::ProviderOperationObservation::unobserved());
+        let scan = workspace.scan("unused", &options, crate::ProviderOperationObservation::unobserved());
         let with_log = workspace.scan(
             "unused",
             crate::ScanRequest { options: &options, query_log: Some(root.path()) },
-            culprit_core::ProviderOperationObservation::unobserved(),
+            crate::ProviderOperationObservation::unobserved(),
         );
         let populations =
-            workspace.scan_populations("unused", &options, culprit_core::ProviderOperationObservation::unobserved());
+            workspace.scan_populations("unused", &options, crate::ProviderOperationObservation::unobserved());
         let verify = workspace.verify("unused", Default::default());
         let verify_at =
             workspace.verify("unused", crate::VerifyOptions { report_id: Some("report"), ..Default::default() });

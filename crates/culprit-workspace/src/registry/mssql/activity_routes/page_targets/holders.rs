@@ -11,8 +11,9 @@ use crate::capture_fixtures::{
     page_holder::{NativeHolderEvidence, identity_receipt::*, validate_actual_points},
 };
 use crate::registry::mssql::MssqlBinding;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::{
-    Observation, ObservationBody, TelemetryProvider,
+    Observation, ObservationBody,
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
@@ -128,8 +129,7 @@ async fn capture_holder(
         budget: CollectionBudget::default(),
     };
     let (provider, _) = scripted::provider("fixture.invalid", 1433, Some(7), replies).unwrap();
-    let mut source =
-        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let mut source = MssqlBinding(provider).telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let context = description.snapshot_read_context().unwrap();
     let CollectionRead::Page { records, next_cursor } =

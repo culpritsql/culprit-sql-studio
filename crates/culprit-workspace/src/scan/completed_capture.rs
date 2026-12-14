@@ -206,8 +206,8 @@ impl Workspace {
         name: &str,
         options: &SnapshotOptions,
         input: CompletedCaptureScanInput<'_>,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<crate::ProviderCall<Box<Report>>> {
         self.scan_populations_with_completed_capture(name, options, input, observation)
             .await
             .map(crate::provider_reads::requested_call)
@@ -219,8 +219,8 @@ impl Workspace {
         name: &str,
         options: &SnapshotOptions,
         input: CompletedCaptureScanInput<'_>,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<PopulationReports>> {
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<crate::ProviderCall<PopulationReports>> {
         let budget = input.budget;
         self.scan_populations_with_completed_captures(name, options, vec![input], budget, observation).await
     }
@@ -232,8 +232,8 @@ impl Workspace {
         options: &SnapshotOptions,
         inputs: Vec<CompletedCaptureScanInput<'_>>,
         budget: CompletedCaptureBudget,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<crate::ProviderCall<Box<Report>>> {
         self.scan_populations_with_completed_captures(name, options, inputs, budget, observation)
             .await
             .map(crate::provider_reads::requested_call)
@@ -249,8 +249,8 @@ impl Workspace {
         options: &SnapshotOptions,
         inputs: Vec<CompletedCaptureScanInput<'_>>,
         budget: CompletedCaptureBudget,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<PopulationReports>> {
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<crate::ProviderCall<PopulationReports>> {
         observation.require_kind(culprit_protocol::provider_observation::ProviderReadKind::Scan)?;
         let started = Instant::now();
         validate_selection(&inputs)?;

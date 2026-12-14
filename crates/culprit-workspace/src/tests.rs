@@ -240,7 +240,7 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
 struct Sessions(EngineId, Arc<std::sync::Mutex<Vec<(culprit_protocol::SessionActionTarget, SessionAction)>>>);
 
 #[async_trait::async_trait]
-impl culprit_core::ProviderReads for Sessions {
+impl crate::ProviderReads for Sessions {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.0)).unwrap()
     }
@@ -599,8 +599,8 @@ pub(crate) async fn observe_provider<T>(
     workspace: &crate::Workspace,
     kind: ProviderReadKind,
     start: impl std::ops::AsyncFnOnce(
-        culprit_core::ProviderOperationObservation,
-    ) -> culprit_model::error::Result<culprit_core::ProviderCall<T>>,
+        crate::ProviderOperationObservation,
+    ) -> culprit_model::error::Result<crate::ProviderCall<T>>,
 ) -> culprit_model::error::Result<T> {
     let owner = workspace.begin_provider_read(kind)?;
     let result = start(owner.operation()?).await;

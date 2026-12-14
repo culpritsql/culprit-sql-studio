@@ -10,7 +10,7 @@ use culprit_core::evidence::CommittedRange;
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::RangeManifest;
 use culprit_core::evidence::RecoveryPage;
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::read_adapter::FrozenObservation;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::mutations::{CommitReceipt, Fence, StagedBatch};
 use culprit_evidence::delivery::originals::OriginalHistoryLookup;
@@ -24,6 +24,7 @@ use culprit_protocol::{
     CapturedRange, CollectionStatus, CollectionSubject, DiagnosticCaptureRef, MAX_CURSOR_BYTES, OutboxLimits,
     SourceShutdown, collector_fleet::ActivityPolicy,
 };
+use culprit_read::{FrozenSource, ObservationReader};
 use std::{collections::VecDeque, sync::Mutex};
 
 struct NativeFrame {

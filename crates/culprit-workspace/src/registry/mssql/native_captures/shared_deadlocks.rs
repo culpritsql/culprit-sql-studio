@@ -1,7 +1,8 @@
 //! Exercise the installed shared history reader while its original, nonce-owned XE emitter changes.
 
 use super::MssqlBinding;
-use culprit_core::{TelemetryProvider, telemetry::*};
+use crate::{TelemetryProvider, TelemetryRequest};
+use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::{CaptureIdentity, time::SourceContinuity};
 use culprit_mssql_provider::{
@@ -47,7 +48,7 @@ async fn capture(fixture: &SystemHealthFixture, case: Case) -> Result<Capture> {
         },
         budget: shared_budget(&CollectionBudget::default()),
     };
-    let mut source = MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&requested))?;
+    let mut source = MssqlBinding(provider).telemetry_source(TelemetryRequest::Ordinary(&requested))?;
     let constructor_queries = source.query_count();
     let mut emitter_control = None;
     let observed = AssertUnwindSafe(async {

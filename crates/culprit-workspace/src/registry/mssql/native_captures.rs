@@ -6,7 +6,8 @@ use crate::collector::{
     capture::{CaptureAdmission, SourceFactory},
     outbox::{CompletedCaptureBudget, CompletedCaptureLookup, CompletedSnapshot},
 };
-use culprit_core::{TelemetryProvider, telemetry::*};
+use crate::{TelemetryProvider, TelemetryRequest};
+use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
 use culprit_mssql_provider::{MssqlProvider, native_test_support::shutdown_state};
@@ -181,7 +182,7 @@ impl SourceFactory<BuiltinCaptureFiles> for InstalledSource<'_> {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        let source = self.provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))?;
+        let source = self.provider.telemetry_source(TelemetryRequest::Ordinary(request))?;
         assert_eq!(source.query_count(), 0, "native work starts only after the collector owns the source");
         Ok(match &self.diagnostic {
             Some(capture) => source_diagnostics::source(source, capture.clone()),

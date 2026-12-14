@@ -25,7 +25,7 @@ use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::FleetSourceAdmission;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::telemetry::*;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::ComponentVersion;
@@ -49,6 +49,7 @@ use culprit_protocol::{
     SourcePartition, SourceShutdown, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
+use culprit_read::{FrozenSource, ObservationReader};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},

@@ -10,7 +10,7 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 struct NoEditorCatalog;
 
 #[async_trait]
-impl culprit_core::ProviderReads for NoEditorCatalog {
+impl ProviderReads for NoEditorCatalog {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::POSTGRES)).unwrap()
     }

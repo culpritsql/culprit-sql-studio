@@ -170,7 +170,7 @@ async fn changed_request_or_a_missing_subject_has_no_detail_read_and_scalar_long
     request.original.wait = None;
     request.original.elapsed_ms = Some("999999999".into());
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&scalar)).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&scalar)).is_err());
 }
 
 #[tokio::test]

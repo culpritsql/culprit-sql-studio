@@ -291,7 +291,7 @@ async fn bound_blocking_refuses_unknown_role_prelogin_origin_and_foreign_target_
         wrong.database_writable = role;
         let request = blocking_request(wrong, CollectionBudget::default());
         let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-        assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
+        assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
         assert!(trace.calls().is_empty());
     }
     let mut prelogin = original.clone();
@@ -305,7 +305,7 @@ async fn bound_blocking_refuses_unknown_role_prelogin_origin_and_foreign_target_
     }));
     let request = blocking_request(prelogin, CollectionBudget::default());
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
     assert!(trace.calls().is_empty());
 
     let mut wrong_target = original;

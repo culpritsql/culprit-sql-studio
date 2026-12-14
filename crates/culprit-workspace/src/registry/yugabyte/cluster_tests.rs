@@ -431,7 +431,8 @@ fn fixture_owner() -> ResolvedEngine {
 #[tokio::test]
 #[ignore = "requires the seeded disposable three-node cluster and CULPRIT_YSQL_CLUSTER_TEST=1"]
 async fn live_cluster_telemetry_keeps_node_captures_in_distinct_namespaces() {
-    use culprit_core::{TelemetryProvider, telemetry::*};
+    use crate::{TelemetryProvider, TelemetryRequest};
+    use culprit_core::telemetry::*;
     use culprit_protocol::SourceShutdown;
     let _fixture = CLUSTER.lock().await;
     let mut sources = Vec::new();
@@ -444,7 +445,7 @@ async fn live_cluster_telemetry_keeps_node_captures_in_distinct_namespaces() {
                 selection: CollectionSelection::plain_snapshot(dataset),
                 budget: Default::default(),
             };
-            let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+            let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
             assert_eq!(source.query_count(), 0);
             let initial = source.describe().await.unwrap();
             let mut cursor = None;

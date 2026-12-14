@@ -5,8 +5,8 @@ use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIn
 use super::*;
 use capture_budgets::catalog as bounded_budget;
 use culprit_core::{
-    facts::mssql::{CatalogBinding, bind_catalog_capture, catalog_dataset},
-    read_adapter::SnapshotSource,
+    facts::mssql::{CatalogBinding, catalog_dataset, prepare_catalog_capture},
+    telemetry::BuiltinCaptureFiles,
 };
 use culprit_model::{
     CaptureIdentity,
@@ -15,12 +15,12 @@ use culprit_model::{
 };
 use culprit_mssql_provider::{CatalogCapture, CatalogRead, sources};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
-use culprit_read::ReadBatch;
+use culprit_read::{ReadBatch, SnapshotSource};
 use scripted::{StreamReply, StreamScript, catalog as native};
 mod native_owner;
 mod records;
 
-type Source = SnapshotSource<CatalogCapture, CatalogBinding>;
+type Source = SnapshotSource<BuiltinCaptureFiles, CatalogCapture, CatalogBinding>;
 type Batch = StreamReply<ReadBatch<NativeRow>>;
 
 fn batch(row: NativeRow, complete: bool) -> Batch {
@@ -40,7 +40,8 @@ fn bind(read: CatalogRead, request: &CollectionRequest, script: StreamScript) ->
     let mut request = request.clone();
     request.budget = bounded_budget(&request.budget);
     let (capture, trace) = script.catalog(read, &request.budget).unwrap();
-    (bind_catalog_capture(capture, &request, read).unwrap(), trace)
+    let binding = prepare_catalog_capture(&request, read).unwrap();
+    (SnapshotSource::new(capture, binding, &request).unwrap(), trace)
 }
 
 fn azure_catalog_source(

@@ -20,6 +20,7 @@ mod work;
 pub use journal::FleetJournal;
 pub use scheduler::{MIN_RESOURCE_GAP_SECONDS, minimum_collection_slot};
 
+use crate::SourceProfileAdmission;
 use crate::collector::capture::CollectionAdmissionWindow;
 use crate::collector::outbox::Outbox;
 use async_trait::async_trait;

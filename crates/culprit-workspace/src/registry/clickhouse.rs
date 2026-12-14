@@ -3,11 +3,10 @@ mod capture;
 pub(super) mod recipes;
 use std::sync::Arc;
 
+use crate::{Provider, ProviderReadContext, ProviderReads, TelemetryProvider};
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
 use culprit_clickhouse_provider::{ClickHouseProvider, EstimatedPlan, component_version};
-use culprit_core::{
-    LiveState, Provider, ProviderReadContext, ProviderReads, QueryStat, SnapshotAcquisition, TelemetryProvider,
-};
+use culprit_core::{LiveState, QueryStat, SnapshotAcquisition};
 use culprit_model::{
     ComponentVersion, EngineId, EngineRefusal, NativeIdentity, Period, ResolveResult,
     plan::{ParsedPlan, PlanAdmission, PortablePlan},

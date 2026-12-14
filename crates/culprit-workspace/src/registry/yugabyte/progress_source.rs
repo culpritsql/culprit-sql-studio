@@ -1,12 +1,10 @@
 use super::focus_fixture::{self as test_support, Reader as NativeReader};
-use culprit_core::{
-    read_adapter::{FrozenSource, bind_yugabyte_progress},
-    telemetry::*,
-};
+use culprit_core::{read_adapter::bind_yugabyte_progress, telemetry::*};
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
+use culprit_read::FrozenSource;
 use culprit_yugabyte_provider::{ProgressReader, progress_budget as bounded_budget};
-fn frozen(io: NativeReader) -> FrozenSource {
+fn frozen(io: NativeReader) -> FrozenSource<BuiltinCaptureFiles> {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::focused_request_snapshot(

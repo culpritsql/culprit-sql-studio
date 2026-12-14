@@ -365,10 +365,7 @@ async fn unknown_role_member_or_foreign_execution_scope_is_refused_before_reader
             }
         }
         let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-        assert!(
-            MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&req)).is_err(),
-            "{defect}"
-        );
+        assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&req)).is_err(), "{defect}");
         assert!(trace.calls().is_empty());
         assert_eq!(trace.close_count(), 0);
     }

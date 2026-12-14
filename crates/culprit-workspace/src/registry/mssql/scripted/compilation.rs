@@ -76,7 +76,7 @@ pub(super) fn original_focus() -> ActivityRequestFocus {
 fn bind(script: Script, request: &CollectionRequest) -> (Box<TelemetrySource>, Arc<ReadTrace>) {
     let (binding, focus) = LogicalBinding::admit(request, QueryCompilation).unwrap();
     let (native, trace) = script.capture(&request.budget, focus);
-    (Box::new(binding.bind(native, request).unwrap()), trace)
+    (Box::new(culprit_read::SnapshotSource::new(native, binding, request).unwrap()), trace)
 }
 
 fn request() -> CollectionRequest {
@@ -353,7 +353,7 @@ async fn compilation_capture_preserves_stage_timings_and_distinguishes_incarnati
         ..Default::default()
     };
     let (driver, _) = script.provider("fixture.invalid", 1433).unwrap();
-    let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let mut source = MssqlBinding(driver).telemetry_source(crate::TelemetryRequest::Ordinary(&request)).unwrap();
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

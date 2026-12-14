@@ -229,17 +229,15 @@ pub(crate) use jobs::{
 };
 pub(crate) use maintenance_progress::maintenance_matches_waiter;
 pub use maintenance_progress::{MaintenanceProgressSnapshot, bind_postgres_maintenance, bind_yugabyte_maintenance};
-pub use monitoring::SourceProfileAdmission;
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
     FocusedSnapshotHeader, PagedCaptureHeader, SnapshotCaptureHeader, SnapshotInput, SnapshotSelectionFocus,
     SourceObservation, SourceObservationEnvelope, TelemetryCollection,
 };
 pub use outbox::{OutboxEntry, OutboxStatus};
-pub(crate) use read_metrics::NativeSessionSummary;
 pub use read_metrics::{
-    MssqlQualificationReadWork, MssqlSessionReadWork, NativeSessionReadWork, ReadPhaseAccounting, ReadWorkMetrics,
-    ReadWorkSummary,
+    MssqlQualificationReadWork, MssqlSessionReadWork, NativeSessionReadWork, NativeSessionSummary, ReadPhaseAccounting,
+    ReadWorkMetrics, ReadWorkSummary,
 };
 pub use recipes::{
     BuiltinRecipeSafety, FocusedRecipeKind, RecipeAdmission, RecipeCostReceipt, RecipeDescriptor,

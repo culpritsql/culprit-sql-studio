@@ -11,7 +11,7 @@ use crate::collector::{
     synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
 use crate::registry::postgres::PostgresBinding;
-use culprit_core::TelemetryProvider;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::evidence::NativeProjection;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
@@ -47,7 +47,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
+        self.0.telemetry_source(TelemetryRequest::Ordinary(request))
     }
 }
 

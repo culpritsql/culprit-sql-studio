@@ -112,7 +112,7 @@ async fn every_static_declaration_selects_one_real_native_constructor_without_op
             GUARDED_RECIPES.contains(&descriptor.id.as_str())
         );
         assert_eq!(declarations.iter().filter(|candidate| candidate.accepts(&request)).count(), 1);
-        let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+        let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
         assert_eq!(source.query_count(), 0, "{}", descriptor.id);
         assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -287,11 +287,7 @@ fn shared_native_sources_never_fall_through_to_database_or_other_resource_routes
             assert_eq!(owners, ["mysql.operational"]);
             continue;
         }
-        assert!(
-            provider().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&wrong)).is_err(),
-            "{}",
-            registration.id
-        );
+        assert!(provider().telemetry_source(TelemetryRequest::Ordinary(&wrong)).is_err(), "{}", registration.id);
     }
     let registration = declarations.iter().find(|recipe| recipe.id == "mysql.native-failures").unwrap();
     for shared in [
@@ -300,7 +296,7 @@ fn shared_native_sources_never_fall_through_to_database_or_other_resource_routes
     ] {
         let mut wrong = request(registration);
         wrong.subject = CollectionSubject::Shared { resource: shared };
-        assert!(provider().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&wrong)).is_err());
+        assert!(provider().telemetry_source(TelemetryRequest::Ordinary(&wrong)).is_err());
     }
 }
 
@@ -326,7 +322,7 @@ fn unsupported_native_selections_are_explicit_and_never_construct_a_fallback() {
         let request = CollectionRequest { subject: CollectionSubject::Database, selection, budget: Default::default() };
         request.validate().unwrap();
         assert!(declarations().iter().all(|recipe| !recipe.accepts(&request)));
-        let error = provider().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).err().unwrap();
+        let error = provider().telemetry_source(TelemetryRequest::Ordinary(&request)).err().unwrap();
         assert_eq!(error.code, ErrorCode::Unsupported);
     }
 }
@@ -340,7 +336,7 @@ fn current_request_work_is_never_admitted_as_an_unfocused_periodic_snapshot() {
     };
     assert!(request.validate().is_err());
     assert!(declarations().iter().all(|recipe| !recipe.accepts(&request)));
-    assert!(provider().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
+    assert!(provider().telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
 }
 
 #[test]
@@ -394,7 +390,7 @@ fn current_request_work_requires_its_database_subject_and_exact_source_statement
     ] {
         assert!(wrong.validate().is_err());
         assert!(
-            provider().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&wrong)).is_err(),
+            provider().telemetry_source(TelemetryRequest::Ordinary(&wrong)).is_err(),
             "invalid selection cannot construct a native reader"
         );
     }
@@ -418,7 +414,7 @@ fn galera_is_an_explicit_shared_investigation_with_one_original_point_and_no_cos
             ))),
             budget: recipe.budget.clone(),
         };
-        assert!(provider().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
+        assert!(provider().telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
     }
 }
 

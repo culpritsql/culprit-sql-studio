@@ -91,13 +91,13 @@ mod incident_read;
 pub mod local_capture_analysis;
 pub mod observation;
 pub mod operations;
-pub mod provider;
 mod provider_observation;
 mod published_resources;
 mod recipe_qualification;
 pub mod reports;
 pub use reports::sections::{NativeDetail, ReportSection, SectionSet, SharedDetail};
 pub mod runtime_population;
+mod snapshot_opt_in;
 mod source_acquisition;
 pub mod verification;
 pub mod waits;
@@ -123,14 +123,7 @@ pub use crate::finding_facts::FindingFacts;
 pub use crate::incident_read::{IncidentAnalysisContext, IncidentEvidenceRelationship, IncidentReadReport};
 pub use crate::local_capture_analysis::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, LocalSnapshotReport};
 pub use crate::observation::{Observation, ObservationBody};
-pub use crate::provider::{
-    Provider, ProviderReads, ServerStatement, SnapshotOptIn, TelemetryProvider, TelemetryRequest,
-};
-pub use crate::provider_observation::{
-    ProviderAcquisitionSummary, ProviderAttempt, ProviderCall, ProviderFactoryObservation,
-    ProviderOperationObservation, ProviderReadContext, ProviderReadObservation, ProviderReaderObservation,
-    ProviderReaderObserver, ProviderReaderSummary,
-};
+pub use crate::provider_observation::{ProviderAcquisitionSummary, ProviderReaderSummary};
 pub use crate::published_resources::{PublishedDatabaseResource, PublishedResources};
 pub use crate::recipe_qualification::{
     RecipeQualificationAssessment, RecipeQualificationState, RecipeQualificationSummary,
@@ -139,6 +132,7 @@ pub use crate::reports::blocking_report::{BlockingReport, MetadataQueueReport, O
 pub use crate::reports::cached_plan_report::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanReport, CollectedCachedPlanAnalysis,
 };
+pub use crate::snapshot_opt_in::SnapshotOptIn;
 pub type IndexConfigurationReport =
     culprit_mssql::catalog::indexes::configuration_report::IndexConfigurationReport<crate::telemetry::NativeDataset>;
 pub use crate::reports::jobs_report::{

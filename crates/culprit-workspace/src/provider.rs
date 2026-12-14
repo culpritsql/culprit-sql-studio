@@ -1,19 +1,28 @@
-mod snapshot_opt_in;
-use culprit_protocol::RecordedStatement;
-pub use snapshot_opt_in::SnapshotOptIn;
-
 use async_trait::async_trait;
-
-use crate::actual::QueryProgress;
-use crate::model::{LiveState, SnapshotAcquisition};
-use crate::runtime_population::PopulationAcquisition;
-use culprit_model::error::{Error, ErrorCode, Result};
-use culprit_model::{ServerInfo, SessionAction, interactive::ResultSet, message};
+use culprit_core::{
+    ChangeEvent, LiveState, LockWait, PopulationAcquisition, QueryProgress, QueryStat, SnapshotAcquisition, WaitSample,
+    telemetry::{
+        CollectionRequest, CollectionResource, RecipeSelector, ResourceDiscoveryRequest, RetainedActualPlan,
+        TelemetrySource,
+    },
+};
+use culprit_model::{
+    Ability, ComponentVersion, Engine, ServerInfo, SessionAction,
+    changes::{Period, PeriodData},
+    deadlock::DeadlockReport,
+    engine_access::EngineAccess,
+    error::{Error, ErrorCode, Result},
+    identity::{DatabaseIdentity, NativeIdentity},
+    interactive::{ExplainMode, ResultSet},
+    message,
+    snapshot_options::SnapshotOptions,
+};
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
+use culprit_protocol::{
+    RecordedStatement, RetainedActualPlanRequest, SessionActionOutcome, SessionActionTarget, SourceShutdown,
+};
 
-use culprit_model::interactive::ExplainMode;
-use culprit_model::snapshot_options::SnapshotOptions;
+pub type SourceProfileAdmission = culprit_read::SourceProfileAdmission<RecipeSelector>;
 
 /// One statement reported by the database server's own parser without running it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +38,7 @@ impl ServerStatement {
         Self { label: label.into(), reads_only }
     }
 
-    pub fn for_engine(engine: culprit_model::Engine, label: impl Into<String>) -> Self {
+    pub fn for_engine(engine: Engine, label: impl Into<String>) -> Self {
         let label = label.into();
         let reads_only = engine.spec().is_server_read_statement(&label);
         Self { label, reads_only }
@@ -40,13 +49,13 @@ impl ServerStatement {
 /// its approval, native identity and budget checks through the last dispatch and close.
 #[derive(Clone, Copy)]
 pub enum TelemetryRequest<'a> {
-    Ordinary(&'a crate::telemetry::CollectionRequest),
-    Profiled { request: &'a crate::telemetry::CollectionRequest, profile: &'a crate::telemetry::SourceProfileAdmission },
+    Ordinary(&'a CollectionRequest),
+    Profiled { request: &'a CollectionRequest, profile: &'a SourceProfileAdmission },
 }
 
 impl<'a> TelemetryRequest<'a> {
     /// Providers without a native profile reader must refuse a profiled request.
-    pub fn require_ordinary(self) -> Result<&'a crate::telemetry::CollectionRequest> {
+    pub fn require_ordinary(self) -> Result<&'a CollectionRequest> {
         match self {
             Self::Ordinary(request) => Ok(request),
             Self::Profiled { .. } => {
@@ -64,7 +73,7 @@ pub trait TelemetryProvider: Send + Sync {
     /// Construction must not start database work. Async source methods own their native work until `close` settles it.
     /// The request selects a logical collection, independently of this provider's engine and any export destination.
     /// Unsupported collections must return an explicit error; they must not manufacture successful empty streams.
-    fn telemetry_source(&self, _request: TelemetryRequest<'_>) -> Result<Box<crate::telemetry::TelemetrySource>> {
+    fn telemetry_source(&self, _request: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
     }
 
@@ -79,10 +88,7 @@ pub trait TelemetryProvider: Send + Sync {
 
     /// Resolve native shared-resource identities and supported collection routes using bounded metadata reads.
     /// Permission failures and unsupported kinds are explicit; connection aliases never establish native identity.
-    async fn telemetry_resources(
-        &self,
-        _request: &crate::telemetry::ResourceDiscoveryRequest,
-    ) -> Result<Vec<crate::telemetry::CollectionResource>> {
+    async fn telemetry_resources(&self, _request: &ResourceDiscoveryRequest) -> Result<Vec<CollectionResource>> {
         Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
     }
 }
@@ -92,18 +98,18 @@ pub trait TelemetryProvider: Send + Sync {
 /// and report uncertain shutdown before a subsequent observation.
 #[async_trait]
 pub trait ProviderReads: Send + Sync {
-    fn engine(&self) -> culprit_model::Engine;
+    fn engine(&self) -> Engine;
 
     /// Native work across this provider's sessions must be settled before another observation starts.
     /// Implementations that retain workers override this state; an uncertain cancellation must never be hidden in
     /// a successful snapshot or collector note. A closed socket alone does not prove native shutdown.
-    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
-        culprit_protocol::SourceShutdown::Quiescent
+    fn source_shutdown(&self) -> SourceShutdown {
+        SourceShutdown::Quiescent
     }
 
     /// The collector that actually supplied this snapshot. Runtime wrappers need not claim a builtin's version.
-    fn collector_version(&self) -> culprit_model::ComponentVersion {
-        culprit_model::ComponentVersion::unknown("external provider")
+    fn collector_version(&self) -> ComponentVersion {
+        ComponentVersion::unknown("external provider")
     }
 
     /// Connect, identify the server and report which capabilities this login can use. Cheap; used by `conn test` and `doctor`.
@@ -124,34 +130,29 @@ pub trait ProviderReads: Send + Sync {
     /// Read the requested object, index and lock mode only while a session is blocked.
     /// An empty list means the provider observed no waiting locks. Without that observation,
     /// report the operation as unsupported so callers can distinguish missing evidence.
-    async fn lock_waits(&self) -> Result<Vec<crate::blocking::LockWait>> {
+    async fn lock_waits(&self) -> Result<Vec<LockWait>> {
         Err(Error::new(ErrorCode::Unsupported, message!("provider.lock_waits.unsupported")))
     }
 
     /// Recent deadlocks from wherever the engine keeps them, newest first, already classified.
-    async fn deadlocks_in(
-        &self,
-        _since_hours: f64,
-        engine: culprit_model::engine_access::EngineAccess,
-    ) -> Result<culprit_model::deadlock::DeadlockReport> {
-        Err(engine.refused(culprit_model::Ability::Deadlocks))
+    async fn deadlocks_in(&self, _since_hours: f64, engine: EngineAccess) -> Result<DeadlockReport> {
+        Err(engine.refused(Ability::Deadlocks))
     }
 
     /// What the server waits on right now: two readings `seconds` apart (or sessions sampled every second). Reads
     /// statistics views only; safe on production.
-    async fn wait_sample(&self, _seconds: u32) -> Result<crate::waits::WaitSample> {
-        Err(culprit_model::engine_access::EngineAccess::admitted(self.engine())
-            .refused(culprit_model::Ability::WaitSample))
+    async fn wait_sample(&self, _seconds: u32) -> Result<WaitSample> {
+        Err(EngineAccess::admitted(self.engine()).refused(Ability::WaitSample))
     }
 
     /// Every query's runs and time in two periods, from a source that keeps history by interval (Query Store).
     /// `None` when the engine only keeps running totals; callers then compare Culprit's own scans.
     async fn period_stats(
         &self,
-        _baseline: &culprit_model::changes::Period,
-        _recent: &culprit_model::changes::Period,
-        population: Option<&culprit_model::identity::NativeIdentity>,
-    ) -> Result<Option<culprit_model::changes::PeriodData>> {
+        _baseline: &Period,
+        _recent: &Period,
+        population: Option<&NativeIdentity>,
+    ) -> Result<Option<PeriodData>> {
         if population.is_some() {
             return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("model.workload.population_unavailable")));
         }
@@ -159,11 +160,7 @@ pub trait ProviderReads: Send + Sync {
     }
 
     /// A plan linked to an exact execution sample in the report. A missing sample permits the normal plan lookup.
-    async fn sampled_execution_plan(
-        &self,
-        _target: &culprit_model::identity::DatabaseIdentity,
-        _query: &crate::QueryStat,
-    ) -> Result<Option<Plan>> {
+    async fn sampled_execution_plan(&self, _target: &DatabaseIdentity, _query: &QueryStat) -> Result<Option<Plan>> {
         Ok(None)
     }
 
@@ -174,12 +171,8 @@ pub trait ProviderReads: Send + Sync {
 
     /// Read an independently retained actual plan without executing the query. Native provenance qualifies the
     /// read and statement relation; it does not assign the retained execution to a workload population.
-    async fn last_actual_plan(
-        &self,
-        _request: &culprit_protocol::RetainedActualPlanRequest,
-    ) -> Result<crate::telemetry::RetainedActualPlan> {
-        Err(culprit_model::engine_access::EngineAccess::admitted(self.engine())
-            .refused(culprit_model::Ability::LastActualPlan))
+    async fn last_actual_plan(&self, _request: &RetainedActualPlanRequest) -> Result<RetainedActualPlan> {
+        Err(EngineAccess::admitted(self.engine()).refused(Ability::LastActualPlan))
     }
 
     /// How far along another session's running statement is. `with_plan` asks for the plan as well; engines whose
@@ -195,11 +188,7 @@ pub trait ProviderReads: Send + Sync {
     /// Changes the database timestamps itself since `since` (UTC, ISO 8601): tables, procedures and views created or
     /// altered, settings changed at runtime, the configuration reloaded. Catalog views only; safe on production. Changes
     /// the engine doesn't date are found by comparing Culprit's scans instead.
-    async fn recorded_changes_in(
-        &self,
-        _since: &str,
-        engine: culprit_model::engine_access::EngineAccess,
-    ) -> Result<Vec<crate::events::ChangeEvent>> {
+    async fn recorded_changes_in(&self, _since: &str, engine: EngineAccess) -> Result<Vec<ChangeEvent>> {
         Err(Error::new(
             ErrorCode::Unsupported,
             message!("provider.recorded_changes.unsupported", engine = engine.profile().label()),
@@ -209,8 +198,8 @@ pub trait ProviderReads: Send + Sync {
 
 /// One database engine. Implementations open their own connections from the configuration they were built with.
 /// Interactive futures must release their sessions when dropped. Native work must observe an
-/// [`crate::limits::OperationGuard`] handle; result collectors use [`crate::limits::ResultBudget`] and drain
-/// completion/errors even after display retention stops.
+/// [`culprit_core::limits::OperationGuard`] handle; result collectors use [`culprit_core::limits::ResultBudget`] and
+/// drain completion/errors even after display retention stops.
 #[async_trait]
 pub trait Provider: ProviderReads {
     /// Background telemetry reader for this provider when implemented; `None` for interactive-only embedders.
@@ -226,7 +215,7 @@ pub trait Provider: ProviderReads {
 
     /// An embedded provider can select its own catalog dialect while retaining the bounded read lifecycle.
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        crate::native_spec(self.engine()).editor_catalog_queries()
+        culprit_core::native_spec(self.engine()).editor_catalog_queries()
     }
 
     /// The plan of `sql`. A plan carries its facts (`Plan::facts`, each step's `PlanNode::facts`): the inputs every
@@ -257,7 +246,7 @@ pub trait Provider: ProviderReads {
     async fn live(&self) -> Result<LiveState>;
 
     /// The live reply and, when established by that read, the database identity of its native session.
-    async fn live_with_database(&self) -> Result<(LiveState, Option<culprit_model::identity::DatabaseIdentity>)> {
+    async fn live_with_database(&self) -> Result<(LiveState, Option<DatabaseIdentity>)> {
         Ok((self.live().await?, None))
     }
 
@@ -265,7 +254,6 @@ pub trait Provider: ProviderReads {
     /// classified as a single read before acquiring a session or sending a request. SQL Server wraps the read in a
     /// transaction it rolls back. PostgreSQL, YugabyteDB and MySQL use read-only transactions. ClickHouse sets
     /// `readonly=1`. SQLite opens the file read-only and enables `query_only`.
-    /// See [`crate::sql::reads_only`] for the limits of classification around user-defined functions.
     /// The caller owns environment and confirmation rules.
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet>;
 
@@ -279,7 +267,7 @@ pub trait Provider: ProviderReads {
     /// Run a statement that changes data (or that Culprit can't prove only reads) in a read-write session and commit it.
     /// Callers have already asked for confirmation where the environment requires it.
     async fn execute(&self, _sql: &str, _limit: usize) -> Result<ResultSet> {
-        Err(culprit_model::engine_access::EngineAccess::admitted(self.engine()).refused(culprit_model::Ability::Writes))
+        Err(EngineAccess::admitted(self.engine()).refused(Ability::Writes))
     }
 
     /// The statements the server itself would run for `sql`, classified without running anything; `None` when the

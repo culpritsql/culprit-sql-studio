@@ -1,8 +1,9 @@
 //! Verify SQL Server table decoding and `TelemetryRecord` wire round-trip through the installed `MssqlBinding`.
 
 use crate::registry::mssql::MssqlBinding;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::{
-    ObservationBody, TelemetryProvider,
+    ObservationBody,
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
@@ -48,8 +49,7 @@ async fn bind_table_row(row: NativeRow) -> (TelemetryRecord, MssqlTableSnapshot)
         budget: CollectionBudget::default(),
     };
     let (provider, trace) = script.provider("fixture.invalid", 1433).unwrap();
-    let mut source =
-        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let mut source = MssqlBinding(provider).telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let initial = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

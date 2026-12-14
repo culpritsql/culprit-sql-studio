@@ -1,7 +1,8 @@
 //! A real refused loopback acquisition keeps its admission charge and uses the ordinary control/archive owners.
 
 use super::MssqlBinding;
-use culprit_core::{ProviderReads, TelemetryProvider, telemetry::*};
+use crate::{ProviderReads, TelemetryProvider};
+use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::row::invalid_data;

@@ -3,7 +3,7 @@
 use super::*;
 #[cfg(test)]
 use culprit_core::read_adapter::FrozenObservation;
-use culprit_core::read_adapter::{FrozenSource, bind_postgres_blocking};
+use culprit_core::read_adapter::bind_postgres_blocking;
 use culprit_model::error::Result;
 #[cfg(test)]
 use culprit_pgwire_host::NativeRead;
@@ -12,6 +12,7 @@ use culprit_postgres_provider::capture::BlockingRequest;
 use culprit_postgres_provider::capture::FocusedReader;
 #[cfg(test)]
 use culprit_postgres_provider::native_test_support::inspection::blocking as native_capture;
+use culprit_read::FrozenSource;
 
 pub(in crate::registry::postgres) use culprit_postgres_provider::capture::blocking_budget as bounded_budget;
 pub(in crate::registry::postgres) fn source(

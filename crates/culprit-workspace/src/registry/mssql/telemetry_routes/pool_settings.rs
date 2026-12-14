@@ -278,7 +278,7 @@ async fn denied_layout_budget_eight_final_changes_clock_subjects_and_cancellatio
     let CollectionSubject::Shared { resource } = &mut wrong.subject else { panic!() };
     resource.kind = SharedResourceKind::Instance;
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&wrong)).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&wrong)).is_err());
 
     for unpooled in [false, true] {
         let mut rows = replies();

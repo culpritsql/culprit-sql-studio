@@ -2,13 +2,12 @@
 
 use crate::telemetry::CapturedActivity;
 use crate::{
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::activity::blocking::{BlockingLookup, BlockingRead, SOURCE};
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::ActivityWaitOwner;
 
 pub fn blocking_lookup(focus: &ActivityRequestFocus) -> Result<BlockingLookup> {
@@ -53,9 +52,7 @@ pub fn blocking_request(request: &CollectionRequest) -> Result<BlockingLookup> {
     };
     blocking_lookup(focus)
 }
-pub fn bind_blocking_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = BlockingRead, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
-    FrozenSource::bind(reader, bind_blocking, request)
+pub fn prepare_blocking_capture(request: &CollectionRequest) -> Result<FrozenBinding<BlockingRead>> {
+    request.validate()?;
+    Ok(FrozenBinding::new(request.clone(), bind_blocking))
 }

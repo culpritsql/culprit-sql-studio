@@ -7,8 +7,8 @@ use culprit_postgres_knowledge::retention::{
 use super::*;
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect_once;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_admission::SourceGate;
-use culprit_core::TelemetryProvider;
 use culprit_model::{
     error::{ErrorCode, Result},
     error_detail::CollectionStop,
@@ -53,7 +53,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
+        self.0.telemetry_source(TelemetryRequest::Ordinary(request))
     }
 }
 
@@ -453,7 +453,7 @@ async fn native_streamed_statements_definitions_and_health_pass_through_common_c
         budget: CollectionBudget::default(),
     };
     assert!(
-        provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&unsupported)).is_err(),
+        provider.telemetry_source(TelemetryRequest::Ordinary(&unsupported)).is_err(),
         "cumulative counters cannot impersonate native intervals"
     );
 }
@@ -686,4 +686,4 @@ async fn native_temporary_work_matches_scan_and_capture_without_executing_applic
     assert!(captured.identity.qualifiers.contains_key("stats_since"));
 }
 
-use culprit_core::ProviderReads as _;
+use crate::ProviderReads as _;

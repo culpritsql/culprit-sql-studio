@@ -1,5 +1,5 @@
 use super::harness::{binding, compose_populations, denied, extend, route_probe};
-use culprit_core::ProviderReads;
+use crate::ProviderReads;
 use culprit_model::{identity::DatabaseIdentity, snapshot_options::SnapshotOptions};
 use culprit_mssql::{
     query_store::identity::query_identity,

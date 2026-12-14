@@ -6,7 +6,7 @@ use culprit_mssql::request_work::page_waits::PageWaitResolution;
 use super::{Captured, OwnedCaptures, require_readable_capture};
 use crate::capture_fixtures::page_holder::{NativeHolderEvidence, identity_receipt, validate_actual_points};
 use culprit_core::{
-    facts::mssql::{bind_page_population_capture, page_population_request},
+    facts::mssql::{page_population_request, prepare_page_population_capture},
     telemetry::*,
 };
 use culprit_model::error::{Error, Result};
@@ -38,7 +38,7 @@ async fn capture_at_gate_release(
         budget: CollectionBudget::default(),
     })?;
     let (native, gate) = fixture.gated_page_population(page_population_request(&request)?, &request.budget)?;
-    let source = bind_page_population_capture(native, &request)?;
+    let source = culprit_read::FrozenSource::from_binding(native, prepare_page_population_capture(&request)?)?;
     let cancellation = CancellationToken::new();
     let capture = captures.capture_prepared(request, Box::new(source), &cancellation);
     let release = gate.release(&cancellation, fixture.release_holder_gate());

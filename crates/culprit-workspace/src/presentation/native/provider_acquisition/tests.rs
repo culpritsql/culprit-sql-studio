@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::ProviderReadObservation;
+use crate::ProviderReadObservation;
 use culprit_model::t;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::provider_observation::ProviderReadDisposition;

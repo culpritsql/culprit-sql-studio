@@ -6,25 +6,22 @@ use std::sync::Arc;
 
 use super::ClickHouseBinding;
 use super::recipes::telemetry_recipes;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_clickhouse_provider::{
     ActivityFocus, Capture, CaptureReader, CaptureSelection, CapturedFact, ClickHouseInvestigation, OperationalCapture,
 };
 use culprit_core::{
-    Observation, TelemetryProvider,
+    Observation,
     facts::clickhouse::{bind_activity, check_operational_capture, investigation_focus, operational_observation},
-    read_adapter::{FrozenObservation, FrozenSource, ObservationReader},
+    read_adapter::FrozenObservation,
     telemetry::*,
 };
 use culprit_model::{Error, ErrorCode, ResolvedEngine, Result, Roster, message};
-use culprit_read::ReadApproval;
+use culprit_read::{FrozenSource, ObservationReader, ReadApproval};
 
 #[async_trait::async_trait]
 impl TelemetryProvider for ClickHouseBinding {
-    fn telemetry_source(
-        &self,
-        input: culprit_core::TelemetryRequest<'_>,
-    ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
-        use culprit_core::TelemetryRequest;
+    fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
         match input {
             TelemetryRequest::Ordinary(request) => self.capture(request, None),
             TelemetryRequest::Profiled { profile, .. } if profile.qualification().is_some() => {

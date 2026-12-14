@@ -3,7 +3,7 @@
 use super::*;
 use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
 use crate::registry::postgres::{fixtures as test_support, recipes::declarations};
-use culprit_core::TelemetryProvider;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::{
     error::{Error, ErrorCode, Result},
     error_detail::CollectionStop,
@@ -468,9 +468,8 @@ async fn an_actual_retired_profile_refuses_before_authentication_or_the_owned_se
         ..Default::default()
     })
     .unwrap();
-    let mut source = provider
-        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &admission })
-        .unwrap();
+    let mut source =
+        provider.telemetry_source(TelemetryRequest::Profiled { request: &request, profile: &admission }).unwrap();
     active.store(false, Ordering::Release);
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 0);
@@ -531,4 +530,4 @@ async fn a_tighter_row_cap_cannot_turn_a_native_prefix_into_a_completed_settings
 mod statement_counters;
 mod stream;
 
-use culprit_core::ProviderReads as _;
+use crate::ProviderReads as _;

@@ -6,7 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, Provider};
+use culprit_core::LiveState;
 use culprit_model::{
     AuthKind, Environment, ServerInfo,
     error::{Error, ErrorCode, Result},
@@ -15,7 +15,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::{
-    EventsRequest, NewConnection, Workspace,
+    EventsRequest, NewConnection, Provider, ProviderReads, ServerStatement, Workspace,
     secrets::{Memory, SecretStore},
     store::Store,
 };
@@ -131,7 +131,7 @@ struct ParserProvider {
 }
 
 #[async_trait]
-impl culprit_core::ProviderReads for ParserProvider {
+impl ProviderReads for ParserProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
@@ -180,12 +180,12 @@ impl Provider for ParserProvider {
         self.calls.lock().unwrap().push((format!("explain: {sql}"), 0));
         Err(Error::invalid("a refused measurement must never reach this method"))
     }
-    async fn statement_types(&self, _: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {
+    async fn statement_types(&self, _: &str) -> Result<Option<Vec<ServerStatement>>> {
         Ok(Some(
             self.types
                 .iter()
                 .map(|label| {
-                    culprit_core::ServerStatement::for_engine(
+                    ServerStatement::for_engine(
                         crate::fixture_admission::fixture_engine(engine_ids::MSSQL),
                         label.clone(),
                     )

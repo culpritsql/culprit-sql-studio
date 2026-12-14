@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::collector::capture::SourceFactory;
-use culprit_core::TelemetryProvider;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::{error::Result, plan::digest};
 use culprit_protocol::CollectionBudget;
 use std::sync::{
@@ -25,7 +25,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        self.provider.telemetry_source(culprit_core::TelemetryRequest::Profiled { request, profile: &self.admission })
+        self.provider.telemetry_source(TelemetryRequest::Profiled { request, profile: &self.admission })
     }
 }
 pub(super) fn admission(request: &CollectionRequest, active: Arc<AtomicBool>) -> SourceProfileAdmission {

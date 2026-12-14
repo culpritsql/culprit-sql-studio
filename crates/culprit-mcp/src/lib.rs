@@ -394,7 +394,7 @@ impl CulpritMcp {
         tool: &str,
         call: tools::ToolCall,
         operation: culprit_model::error::Result<Option<OperationHandle>>,
-        provider_observation: Option<culprit_core::ProviderOperationObservation>,
+        provider_observation: Option<culprit_workspace::ProviderOperationObservation>,
         warehouse_cancellation: Option<CancellationToken>,
     ) -> Result<tools::ToolOutput, tools::ToolFailure> {
         let operation = operation?;
@@ -460,7 +460,7 @@ impl CompletedTool {
 }
 
 fn complete_tool(
-    observation: Option<culprit_core::ProviderReadObservation>,
+    observation: Option<culprit_workspace::ProviderReadObservation>,
     result: culprit_model::error::Result<tools::ToolOutput, AgentReadFailure>,
 ) -> CompletedTool {
     let result = match result {

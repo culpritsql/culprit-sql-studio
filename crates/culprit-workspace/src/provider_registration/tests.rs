@@ -145,7 +145,7 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
     struct WrongOwner(culprit_model::Engine);
 
     #[async_trait::async_trait]
-    impl culprit_core::ProviderReads for WrongOwner {
+    impl crate::ProviderReads for WrongOwner {
         fn engine(&self) -> culprit_model::Engine {
             self.0
         }

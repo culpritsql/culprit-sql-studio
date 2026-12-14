@@ -1,7 +1,7 @@
 //! One selected readonly request uses the existing held connection, recovery decoder and native bounds.
 
 use super::*;
-use culprit_core::read_adapter::{FrozenSource, bind_postgres_recovery};
+use culprit_core::read_adapter::bind_postgres_recovery;
 use culprit_model::error::Result;
 #[cfg(test)]
 use culprit_pgwire_host::read::QueryRead;
@@ -9,6 +9,7 @@ use culprit_pgwire_host::read::QueryRead;
 use culprit_postgres_provider::capture::FocusedReader;
 use culprit_postgres_provider::capture::RecoveryRequest;
 pub(in crate::registry::postgres) use culprit_postgres_provider::capture::readable_secondary_recovery_budget as bounded_budget;
+use culprit_read::FrozenSource;
 pub(in crate::registry::postgres) fn source(
     driver: &PostgresProvider,
     request: &CollectionRequest,

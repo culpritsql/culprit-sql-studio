@@ -1,7 +1,7 @@
 //! The MCP scan publishes only the saved route granted at dispatch or its own committed query-log successor.
 
 use super::*;
-use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_core::{LiveState, SnapshotDraft as Snapshot};
 use culprit_model::{
     AuthKind, ServerInfo,
     interactive::{ExplainMode, ResultSet},
@@ -11,7 +11,9 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
+use culprit_workspace::{
+    NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, Workspace,
+};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::{
@@ -50,7 +52,7 @@ struct PausedScan {
 }
 
 #[async_trait::async_trait]
-impl culprit_core::ProviderReads for PausedScan {
+impl ProviderReads for PausedScan {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::SQLITE)).unwrap()
     }

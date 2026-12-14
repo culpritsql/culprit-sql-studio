@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::TelemetryProvider;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::connection::ConnectionSpec;
@@ -24,7 +24,7 @@ fn task_space_is_explicitly_unsupported_without_connecting_or_starting_a_runtime
         budget: CollectionBudget::default(),
     };
     assert_eq!(
-        provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).err().unwrap().code,
+        provider.telemetry_source(TelemetryRequest::Ordinary(&request)).err().unwrap().code,
         culprit_model::error::ErrorCode::Unsupported
     );
 }

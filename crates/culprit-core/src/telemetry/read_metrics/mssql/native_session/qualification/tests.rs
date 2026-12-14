@@ -3,23 +3,33 @@ use crate::telemetry::NativeSessionReadWork;
 use crate::telemetry::ReadWorkMetrics;
 use culprit_model::plan::{DefinitionPayload, digest};
 use culprit_mssql::resources::session_read::NativeSessionReadSummary;
-use culprit_protocol::{CollectionBudget, SourcePartition};
-use culprit_read::ReadMetricsRecorder;
-use culprit_read::{ReadProgress, ReadTaskOutcome};
-use std::time::Duration;
+use culprit_protocol::{CollectionBudget, ReadQueryMetrics, SourcePartition};
 
 fn metrics(queries: u32) -> ReadWorkMetrics {
-    let recorder = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster()
+    let templates = if queries == 0 {
+        vec![]
+    } else {
+        let grammar = culprit_portable_roster::builtin_roster()
             .require(&culprit_portable_roster::engine_ids::MSSQL)
             .unwrap()
-            .grammar(),
-    );
-    for _ in 0..queries {
-        let id = recorder.begin("SELECT /* culprit */ N'private-paid-phase-canary'");
-        recorder.finish(id.as_deref(), Duration::ZERO, &ReadProgress::default(), &ReadTaskOutcome::default());
-    }
-    recorder.snapshot().unwrap().into()
+            .grammar();
+        let statement =
+            DefinitionPayload::sql_with_grammar("SELECT /* culprit */ N'private-paid-phase-canary'", grammar);
+        vec![ReadQueryMetrics {
+            template_id: digest(b"SELECT /* culprit */ @p"),
+            statement,
+            completed_tasks: queries,
+            failures: 0,
+            timeouts: 0,
+            cancellations: 0,
+            unconfirmed_cancellations: 0,
+            stop_causes: vec![],
+            rows_decoded: "0".into(),
+            charged_value_bytes: "0".into(),
+            client_elapsed_ms: 0.0,
+        }]
+    };
+    ReadWorkMetrics { connection_work: None, active_tasks: 0, untracked_tasks: 0, templates, native_session_work: None }
 }
 fn native() -> NativeSessionReadWork {
     super::super::tests::work()

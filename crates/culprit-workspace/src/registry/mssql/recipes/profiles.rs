@@ -1,8 +1,9 @@
 //! Profile-backed SQL Server readers installed by Workspace.
 use super::super::MssqlBinding;
+use crate::SourceProfileAdmission;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{
-    CollectionRequest, RecipeSelector, SnapshotDataset, SourceProfileAdmission, TelemetryCollection, TelemetrySource,
+    CollectionRequest, RecipeSelector, SnapshotDataset, TelemetryCollection, TelemetrySource,
 };
 use culprit_model::{Error, ErrorCode, Result, t};
 use culprit_mssql_portable::capture::MssqlDataset;

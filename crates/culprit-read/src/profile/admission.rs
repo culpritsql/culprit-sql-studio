@@ -1,32 +1,15 @@
 //! An admitted profile has one approval lifetime. Each opened reader binds its own native connection.
 use super::{NativeProfileApproval, NativeProfileGuard, changed};
 use culprit_model::{Result, error_detail::CollectionStop, identity::SharedResourceKind, valid_digest};
+pub use culprit_protocol::ProfileSelection;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, RecipePurpose, SourcePartition,
-    recipes::{
-        BuiltinRecipeSafety, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor, RecipeDiagnostic, RecipeSelection,
-    },
-    source_read::SharedReadAuthority,
+    recipes::{BuiltinRecipeSafety, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor},
 };
-use serde::Serialize;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-
-/// The host supplies the installed native selection. Authority, budget and lifetime stay with the reader.
-pub trait ProfileSelection:
-    RecipeSelection<Scope = RecipeCostScope<Self::Diagnostic, Self::Shared>, Work: Send + Sync + 'static>
-    + Send
-    + Sync
-    + 'static
-{
-    type Diagnostic: RecipeDiagnostic<Selector = Self> + Send + Sync + 'static;
-    type Shared: SharedReadAuthority + Serialize + Clone + Send + Sync + 'static;
-
-    fn validated_budget(request: &Self::Request) -> Option<&CollectionBudget>;
-    fn accepts_native_selection(request: &Self::Request, purpose: RecipePurpose, scope: Option<&Self::Scope>) -> bool;
-}
 
 /// A structural request for one approved source profile, independent of any episode or affected request.
 /// It is deliberately not serializable or constructible by deserializing configuration. The selected provider

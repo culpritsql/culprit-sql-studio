@@ -1,12 +1,8 @@
 //! Only a fully drained source can verify. Dropping an in-flight transition retires the reader until native close.
 use crate::{FrozenStream, RecordEnvelope};
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result, t};
+use culprit_model::Result;
+pub use culprit_protocol::invalid_source;
 use culprit_protocol::{CollectionBudget, CollectionReadFields, CollectionStop, SourceShutdown, TelemetryStream};
-
-pub fn invalid_source() -> Error {
-    Error::new(ErrorCode::QueryFailed, t!("collection.invalid_source"))
-        .with_detail(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
-}
 
 pub(crate) fn validate_description<D: culprit_protocol::SourceDomain>(
     request: &D::Request,

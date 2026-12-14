@@ -1,7 +1,8 @@
 use super::super::MssqlBinding;
 use super::harness::{binding, compose, denied, route_probe, scan_options};
+use crate::{ProviderReads, TelemetryProvider, TelemetryRequest};
 use culprit_core::{
-    ObservationBody, ProviderReads, SnapshotDraft as Snapshot, TelemetryProvider,
+    ObservationBody, SnapshotDraft as Snapshot,
     check::CheckEngines,
     facts::{EngineFact, MssqlFact},
     telemetry::{
@@ -294,7 +295,7 @@ async fn owned_storage_acquisition_and_operational_source_compose_valid_storage_
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget: CollectionBudget::default(),
     };
-    let mut source = driver.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let mut source = driver.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let mut cursor = None;
     let mut observations = Vec::new();

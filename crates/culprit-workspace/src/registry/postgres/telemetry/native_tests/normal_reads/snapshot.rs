@@ -1,7 +1,7 @@
 //! One owned child database isolates the native snapshot's one-plan positive from other tests' workload ranks.
 use super::{case, specification};
+use crate::ProviderReads as _;
 use crate::registry::postgres::PostgresBinding as PostgresProvider;
-use culprit_core::ProviderReads as _;
 use culprit_model::{error::Result, snapshot_options::SnapshotOptions};
 use culprit_portable_roster::engine_ids;
 use culprit_postgres_provider::native_test_support::{actor::Actor, inspection::quote_ident};

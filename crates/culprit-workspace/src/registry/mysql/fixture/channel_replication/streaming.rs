@@ -46,7 +46,7 @@ async fn an_abandoned_real_show_page_settles_its_native_owner_without_a_second_s
     budget.statement_timeout_ms = 750;
     let request = capture::request(budget);
     let mut source = required(
-        provider.as_telemetry().unwrap().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)),
+        provider.as_telemetry().unwrap().telemetry_source(crate::TelemetryRequest::Ordinary(&request)),
         "lazy replication source",
     );
     assert_eq!(source.query_count(), 0);

@@ -1,8 +1,9 @@
 //! Readable-secondary recovery source tests through the installed `MssqlBinding`.
 
 use super::super::super::MssqlBinding;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::{
-    ObservationBody, TelemetryProvider,
+    ObservationBody,
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
@@ -318,7 +319,7 @@ async fn read_recovery(
     defect: Option<&str>,
 ) -> culprit_model::error::Result<MssqlReadableSecondaryRecoveryPoint> {
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), recovery_replies(defect)).unwrap();
-    let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(request)).unwrap();
+    let mut source = MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(request)).unwrap();
     let described = source.describe().await;
     let point = match described {
         Ok(description) => {
@@ -368,14 +369,15 @@ async fn bound_recovery_point_exposes_native_blocking_readers_and_rejects_defect
 
 #[tokio::test]
 async fn a_recovery_reader_cannot_relabel_the_selected_statement_with_another_valid_receipt() {
-    use culprit_core::facts::mssql::{bind_recovery_capture, recovery_request as native_request};
+    use culprit_core::facts::mssql::{prepare_recovery_capture, recovery_request as native_request};
     let selected = recovery_request("AABB").await;
     let other = recovery_request("CCDD").await;
     let (origin, scope) = native_request(&selected).unwrap();
     native_request(&other).unwrap();
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), recovery_replies(None)).unwrap();
     let reader = driver.open_recovery(origin, scope, &selected.budget, None).unwrap();
-    let mut source = bind_recovery_capture(reader, &other).unwrap();
+    let mut source =
+        culprit_read::FrozenSource::from_binding(reader, prepare_recovery_capture(&other).unwrap()).unwrap();
     let described = source.describe().await;
     assert_eq!(source.query_count(), 14);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

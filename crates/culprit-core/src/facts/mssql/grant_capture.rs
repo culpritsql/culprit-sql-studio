@@ -1,11 +1,10 @@
 //! Qualify the retained parent before a grant lookup, and bind its exact native participant closure on return.
 
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::bind_execution_grant;
 use crate::{
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::{NativeDataset, SnapshotInput, *},
 };
 use culprit_model::error::Result;
@@ -89,9 +88,7 @@ fn bind_grant_read(read: GrantRead, request: &CollectionRequest) -> Result<Froze
     Ok(FrozenObservation { description, records })
 }
 
-pub fn bind_grant_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = GrantRead, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
-    FrozenSource::bind(reader, bind_grant_read, request)
+pub fn prepare_grant_capture(request: &CollectionRequest) -> Result<FrozenBinding<GrantRead>> {
+    request.validate()?;
+    Ok(FrozenBinding::new(request.clone(), bind_grant_read))
 }

@@ -1,6 +1,7 @@
 //! Bind settled Yugabyte operations and owner-native plans at provider registration.
+use crate::{Provider, ProviderReads, TelemetryProvider, TelemetryRequest};
 use culprit_core::{
-    LiveState, Provider, ProviderReads, SnapshotAcquisition,
+    LiveState, SnapshotAcquisition,
     facts::yugabyte::{bind_plan, bind_progress, bind_sessions},
 };
 use culprit_model::{
@@ -44,7 +45,7 @@ impl ProviderReads for YugabyteBinding {
 
 #[async_trait::async_trait]
 impl Provider for YugabyteBinding {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
         Some(self)
     }
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
@@ -80,11 +81,8 @@ impl Provider for YugabyteBinding {
 mod recipes;
 pub(super) use recipes::declarations;
 #[async_trait::async_trait]
-impl culprit_core::TelemetryProvider for YugabyteBinding {
-    fn telemetry_source(
-        &self,
-        input: culprit_core::TelemetryRequest<'_>,
-    ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
+impl TelemetryProvider for YugabyteBinding {
+    fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
         let request = input.require_ordinary()?;
         recipes::open(&self.0, request)
     }

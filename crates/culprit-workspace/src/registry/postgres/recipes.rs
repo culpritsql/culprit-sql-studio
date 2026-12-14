@@ -5,6 +5,7 @@ use super::telemetry::{
     ReadProfile, activity, blocking, bound_source, invalid, job_source, progress, readable_secondary_recovery,
     transaction_metadata,
 };
+use crate::SourceProfileAdmission;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, ErrorCode, Result};

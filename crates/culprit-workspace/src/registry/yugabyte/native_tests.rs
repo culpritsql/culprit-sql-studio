@@ -1,7 +1,7 @@
 use super::{YugabyteBinding, YugabyteProvider};
-use culprit_core::TelemetryProvider;
+use crate::{ProviderReads, TelemetryProvider, TelemetryRequest};
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::{ProviderReads, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::error::ErrorCode;
 use culprit_model::{
     CaptureIdentity,
@@ -39,7 +39,7 @@ fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources()
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: Default::default(),
     };
-    let source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
     for dataset in [
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MissingIndexes)),
@@ -51,7 +51,7 @@ fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources()
             ..request.clone()
         };
         assert_eq!(
-            provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&unsupported)).err().unwrap().code,
+            provider.telemetry_source(TelemetryRequest::Ordinary(&unsupported)).err().unwrap().code,
             ErrorCode::Unsupported
         );
     }
@@ -93,7 +93,7 @@ async fn node_snapshots_preserve_native_scope_and_export_no_postgres_heap_counte
             selection: CollectionSelection::plain_snapshot(dataset),
             budget: CollectionBudget { page_rows: 2, ..Default::default() },
         };
-        let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+        let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
         let initial = source.describe().await.unwrap();
         let mut cursor = None;
         let mut rows = vec![];
@@ -163,7 +163,7 @@ async fn capture_source(
         budget: Default::default(),
     };
     let collection = request.collection();
-    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let initial = source.describe().await.unwrap();
     let mut all = vec![];
     for stream in collection.source_streams() {
@@ -248,7 +248,7 @@ async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_
         budget: Default::default(),
     };
     // Describe freezes metadata only. Always release fixture transactions before inspecting its result.
-    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let result = source.describe().await;
     owner.batch_execute(&tagged("ROLLBACK")).await.unwrap();
     wait.await.unwrap().unwrap();
@@ -325,7 +325,7 @@ async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_n
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
         budget: Default::default(),
     };
-    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     source.describe().await.unwrap();
     let error = source.read_page(SnapshotDataset::RetainedPlans.stream(), None).await.err().unwrap();
     assert_eq!(error.code, ErrorCode::PermissionDenied);

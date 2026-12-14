@@ -7,12 +7,12 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, TelemetryStream,
 };
 
-use culprit_core::read_adapter::{PageBinding, SnapshotRecheck, SnapshotRecord, SnapshotSource};
+use culprit_core::read_adapter::{PageBinding, SnapshotRecheck, SnapshotRecord};
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_protocol::ArchiveOutbox;
 use culprit_protocol::SnapshotScope;
-use culprit_read::{NativePagedCapture, ReadBatch};
+use culprit_read::{NativePagedCapture, ReadBatch, SnapshotSource};
 use culprit_workspace::collector::capture::{CaptureAdmission, CaptureReservation, SourceFactory, collect};
 use culprit_workspace::collector::outbox::{CapturePublication, Outbox};
 use std::{
@@ -80,7 +80,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ScriptFacto
 }
 struct ScriptBinding;
 
-impl PageBinding<BuiltinCaptureFiles, Reader> for ScriptBinding {
+impl PageBinding<BuiltinCaptureFiles, CollectionDescription, TelemetryRecord> for ScriptBinding {
     fn description(&self, header: &CollectionDescription) -> Result<CollectionDescription> {
         Ok(header.clone())
     }

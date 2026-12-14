@@ -317,7 +317,7 @@ fn three_hour_managed_instance_window_is_rejected_by_installed_route() {
         until: "2020-01-01T09:00:00Z".into(),
     };
     let (driver, _) = StreamScript::default().provider("fixture.invalid", 1433).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
 }
 
 #[tokio::test]

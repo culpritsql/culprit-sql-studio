@@ -1,24 +1,49 @@
 use crate::telemetry::ReadWorkMetrics;
 use culprit_model::plan::digest;
 use culprit_protocol::{
-    MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES, ReadConnectionOutcome, ReadConnectionStage,
-    ReadConnectionUse, ReadConnectionWork,
+    ReadConnectionAttempt, ReadConnectionOutcome, ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse,
+    ReadConnectionWork,
 };
-use culprit_read::{ReadConnectionRecorder, ReadMetricsRecorder};
+
 fn completed() -> ReadConnectionWork {
-    let recorder = ReadConnectionRecorder::default();
-    let attempt = recorder.begin();
-    let acquire = attempt.phase(ReadConnectionStage::Acquire, None);
-    attempt.connection_use(ReadConnectionUse::AuthenticatedReuse);
-    attempt.acquired(1);
-    acquire.finish(ReadConnectionOutcome::Completed);
-    attempt.phase(ReadConnectionStage::FirstQuery, Some(digest(b"private original SQL"))).finish(
-        ReadConnectionOutcome::Failed { code: culprit_model::error::ErrorCode::PermissionDenied, native_code: None },
-    );
-    let work = recorder.snapshot().unwrap();
+    let work = ReadConnectionWork {
+        attempted: 1,
+        omitted_attempts: 0,
+        omitted_phases: 0,
+        active_phases: 0,
+        unconfirmed_phases: 0,
+        attempts: vec![ReadConnectionAttempt {
+            ordinal: 1,
+            connection_use: ReadConnectionUse::AuthenticatedReuse,
+            reader_generation: Some("1".into()),
+            phases: vec![
+                ReadConnectionPhase {
+                    stage: ReadConnectionStage::Acquire,
+                    template_id: None,
+                    outcome: ReadConnectionOutcome::Completed,
+                    client_started_at: "2026-11-23T01:00:00Z".into(),
+                    client_finished_at: Some("2026-11-23T01:00:01Z".into()),
+                    client_elapsed_ms: Some(1.0),
+                },
+                ReadConnectionPhase {
+                    stage: ReadConnectionStage::FirstQuery,
+                    template_id: Some(digest(b"private original SQL")),
+                    outcome: ReadConnectionOutcome::Failed {
+                        code: culprit_model::error::ErrorCode::PermissionDenied,
+                        native_code: None,
+                    },
+                    client_started_at: "2026-11-23T01:00:01Z".into(),
+                    client_finished_at: Some("2026-11-23T01:00:02Z".into()),
+                    client_elapsed_ms: Some(1.0),
+                },
+            ],
+            omitted_phases: 0,
+        }],
+    };
     assert!(work.is_valid());
     work
 }
+
 #[test]
 fn reused_session_and_failed_first_query_remain_separate_from_a_fresh_login_or_database_identity() {
     let work = completed();
@@ -42,55 +67,7 @@ fn reused_session_and_failed_first_query_remain_separate_from_a_fresh_login_or_d
     assert_eq!(replay.attempts[0].phases[0].client_started_at, work.attempts[0].phases[0].client_started_at);
     assert_eq!(replay.attempts[0].phases[0].client_finished_at, work.attempts[0].phases[0].client_finished_at);
 }
-#[test]
-fn a_dropped_original_phase_remains_unconfirmed_and_never_becomes_completed_on_snapshot() {
-    let recorder = ReadConnectionRecorder::default();
-    let attempt = recorder.begin();
-    let phase = attempt.phase(ReadConnectionStage::Acquire, None);
-    assert!(recorder.snapshot().unwrap().has_unconfirmed_work());
-    drop(phase);
-    let work = recorder.snapshot().unwrap();
-    assert!(work.is_valid());
-    assert!(work.has_unconfirmed_work());
-    assert_eq!(work.unconfirmed_phases, 1);
-    assert_eq!(work.attempts[0].phases[0].outcome, ReadConnectionOutcome::Unconfirmed);
-    assert_eq!(recorder.snapshot().unwrap(), work);
-}
-#[test]
-fn bounded_retention_preserves_omission_counts_and_unconfirmed_unretained_work() {
-    let recorder = ReadConnectionRecorder::default();
-    for _ in 0..MAX_READ_CONNECTION_ATTEMPTS + 2 {
-        let attempt = recorder.begin();
-        attempt.phase(ReadConnectionStage::Acquire, None).finish(ReadConnectionOutcome::Failed {
-            code: culprit_model::error::ErrorCode::ConnectionFailed,
-            native_code: None,
-        });
-    }
-    let attempt = recorder.begin();
-    drop(attempt.phase(ReadConnectionStage::Acquire, None));
-    let work = recorder.snapshot().unwrap();
-    assert!(work.is_valid());
-    assert_eq!(work.attempted, 7);
-    assert_eq!(work.omitted_attempts, 3);
-    assert_eq!(work.attempts.len(), 4);
-    assert_eq!(work.omitted_phases, 3);
-    assert_eq!(work.unconfirmed_phases, 1);
-    assert!(!work.has_complete_observation_roster());
-    let recorder = ReadConnectionRecorder::default();
-    let attempt = recorder.begin();
-    attempt.phase(ReadConnectionStage::Acquire, None).finish(ReadConnectionOutcome::Failed {
-        code: culprit_model::error::ErrorCode::ConnectionFailed,
-        native_code: None,
-    });
-    for _ in 0..MAX_READ_CONNECTION_PHASES + 1 {
-        attempt.phase(ReadConnectionStage::RouteSelection, None).finish(ReadConnectionOutcome::Completed);
-    }
-    let work = recorder.snapshot().unwrap();
-    assert!(work.is_valid());
-    assert_eq!(work.attempts[0].phases.len(), 12);
-    assert_eq!(work.omitted_phases, 2);
-    assert_eq!(work.attempts[0].omitted_phases, 2);
-}
+
 #[test]
 fn malformed_counts_clocks_generation_and_reuse_cannot_claim_a_valid_original() {
     type Alter = fn(&mut ReadConnectionWork);
@@ -108,48 +85,26 @@ fn malformed_counts_clocks_generation_and_reuse_cannot_claim_a_valid_original() 
         assert!(!work.is_valid(), "{name}");
     }
 }
+
 #[test]
 fn explicit_nullable_acquisition_field_and_curated_summary_preserve_codes_without_native_authority() {
-    let recorder = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster()
-            .require(&culprit_portable_roster::engine_ids::MSSQL)
-            .unwrap()
-            .grammar(),
-    );
-    let mut metrics = ReadWorkMetrics::from(recorder.snapshot().unwrap());
+    let empty = ReadWorkMetrics {
+        connection_work: None,
+        active_tasks: 0,
+        untracked_tasks: 0,
+        templates: vec![],
+        native_session_work: None,
+    };
+    let mut metrics = empty.clone();
     metrics.connection_work = Some(Box::new(completed()));
     assert!(metrics.is_valid());
     let public = serde_json::to_value(metrics.summary(None).unwrap()).unwrap();
     assert_eq!(public["connection_work"], serde_json::to_value(metrics.connection_work).unwrap());
-    let mut raw = serde_json::to_value(ReadWorkMetrics::from(recorder.snapshot().unwrap())).unwrap();
+    let mut raw = serde_json::to_value(empty).unwrap();
     raw.as_object_mut().unwrap().remove("connection_work");
     assert!(serde_json::from_value::<ReadWorkMetrics>(raw).is_err());
 }
 
-#[test]
-fn ledger_progression_completes_pending_phases_and_preserves_original_completed_fields() {
-    let recorder = ReadConnectionRecorder::default();
-    let attempt = recorder.begin();
-    let acquire = attempt.phase(ReadConnectionStage::Acquire, None);
-    let pending = recorder.snapshot().unwrap();
-    attempt.connection_use(ReadConnectionUse::FreshConnection);
-    attempt.acquired(7);
-    acquire.finish(ReadConnectionOutcome::Completed);
-    let acquired = recorder.snapshot().unwrap();
-    assert!(acquired.follows(&pending));
-    assert!(acquired.follows(&acquired));
-    let query = attempt.phase(ReadConnectionStage::FirstQuery, Some(digest(b"original")));
-    let running = recorder.snapshot().unwrap();
-    assert!(running.follows(&acquired));
-    query.finish(ReadConnectionOutcome::Failed {
-        code: culprit_model::error::ErrorCode::PermissionDenied,
-        native_code: Some(229),
-    });
-    let completed = recorder.snapshot().unwrap();
-    assert!(completed.follows(&running));
-    assert!(!running.follows(&completed));
-    assert!(!pending.follows(&completed));
-}
 #[test]
 fn valid_but_changed_or_disappeared_completed_entries_are_not_recorder_progress() {
     type Alter = fn(&mut ReadConnectionWork);

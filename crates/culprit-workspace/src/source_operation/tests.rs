@@ -1,8 +1,8 @@
 use super::*;
-use crate::{NewConnection, Workspace};
+use crate::{NewConnection, Provider, ProviderReads, ServerStatement, TelemetryProvider, Workspace};
 use async_trait::async_trait;
 use culprit_core::{
-    LiveState, Provider, SnapshotDraft as Snapshot,
+    LiveState, SnapshotDraft as Snapshot,
     telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset},
 };
 use culprit_model::{
@@ -54,7 +54,7 @@ struct State {
 }
 struct FixtureProvider(Arc<State>);
 #[async_trait]
-impl culprit_core::TelemetryProvider for FixtureProvider {
+impl TelemetryProvider for FixtureProvider {
     async fn telemetry_intervals(
         &self,
         _: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
@@ -93,7 +93,7 @@ impl culprit_core::TelemetryProvider for FixtureProvider {
     }
 }
 #[async_trait]
-impl culprit_core::ProviderReads for FixtureProvider {
+impl ProviderReads for FixtureProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster()
             .require(&(self.0.engine.clone().unwrap_or(engine_ids::POSTGRES)))
@@ -153,7 +153,7 @@ impl culprit_core::ProviderReads for FixtureProvider {
 
 #[async_trait]
 impl Provider for FixtureProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
         Some(self)
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
@@ -173,7 +173,7 @@ impl Provider for FixtureProvider {
         }
         Err(unused())
     }
-    async fn statement_types(&self, _: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {
+    async fn statement_types(&self, _: &str) -> Result<Option<Vec<ServerStatement>>> {
         if self.0.pause_classification.load(Ordering::Acquire) {
             self.0.classification_entered.notify_one();
             self.0.classification_release.notified().await;
@@ -1084,7 +1084,7 @@ async fn an_untyped_observation_timeout_cannot_clear_native_ownership() {
 
 #[tokio::test]
 async fn admission_preserves_the_original_route_of_each_probe_kind() {
-    use culprit_core::ProviderReadObservation;
+    use crate::ProviderReadObservation;
     use culprit_protocol::{ConnectionTestKind, SourceAdmissionRoute};
     for variant in 0..4 {
         let home = tempfile::tempdir().unwrap();
@@ -1129,7 +1129,7 @@ async fn admission_preserves_the_original_route_of_each_probe_kind() {
 }
 #[tokio::test]
 async fn canceled_normal_probe_owner_cannot_claim_quiet_from_a_finished_reader_snapshot() {
-    use culprit_core::ProviderReadObservation;
+    use crate::ProviderReadObservation;
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
@@ -1158,7 +1158,7 @@ async fn canceled_normal_probe_owner_cannot_claim_quiet_from_a_finished_reader_s
 }
 #[tokio::test]
 async fn normal_probe_retains_original_failure_when_the_real_owner_refuses_shutdown() {
-    use culprit_core::ProviderReadObservation;
+    use crate::ProviderReadObservation;
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
@@ -1186,7 +1186,7 @@ async fn normal_probe_retains_original_failure_when_the_real_owner_refuses_shutd
 }
 #[tokio::test]
 async fn successful_native_probe_value_is_retained_when_durable_finalization_fails() {
-    use culprit_core::ProviderReadObservation;
+    use crate::ProviderReadObservation;
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);

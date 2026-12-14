@@ -1,7 +1,18 @@
 //! The capture session contract shared by native readers and the collection controller.
-use crate::{CollectionBudget, CollectionReadFields, SourceShutdown, TelemetryStream};
+use crate::{
+    CollectionBudget, CollectionReadFields, CollectionStop, NativeReadContext, PagedSnapshotDescription, RecipePurpose,
+    RetainedRecord, SnapshotRecord, SnapshotStreams, SourceShutdown, StateSnapshotDescription, TelemetryStream,
+    recipes::{RecipeCostScope, RecipeDiagnostic, RecipeSelection},
+    source_read::SharedReadAuthority,
+};
 use async_trait::async_trait;
-use culprit_model::Result;
+use culprit_model::{Error, ErrorCode, ErrorDetail, Result, t};
+use serde::Serialize;
+
+pub fn invalid_source() -> Error {
+    Error::new(ErrorCode::QueryFailed, t!("collection.invalid_source"))
+        .with_detail(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
+}
 
 /// Types and request policies needed to read a source before any storage or publication decision.
 pub trait SourceDomain: Sized + 'static {
@@ -39,4 +50,103 @@ pub trait CaptureSource<D: SourceDomain>: Send {
         None
     }
     fn query_count(&self) -> u32;
+}
+
+/// An acquired history can need a typed completion even after the native reader verified the frame.
+pub trait FrozenDomain: SourceDomain<Description: Clone + Sync, Row: RetainedRecord> {
+    fn frozen_completion(description: Self::Description, unchanged: bool) -> Self::Completion;
+}
+
+pub struct FrozenObservation<D: SourceDomain> {
+    pub description: D::Description,
+    pub records: Vec<D::Row>,
+}
+
+impl<D: SourceDomain> FrozenObservation<D> {
+    pub fn for_request(self, request: &D::Request) -> Result<Self> {
+        D::describe(request, &self.description)
+            .map_err(|mismatch| CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch))?;
+        Ok(self)
+    }
+}
+
+pub type BindFrozenFrame<D, F> = fn(F, &<D as SourceDomain>::Request) -> Result<FrozenObservation<D>>;
+
+pub struct FrozenBinding<D: SourceDomain, F> {
+    pub request: D::Request,
+    pub envelope_bytes: Option<usize>,
+    pub bind: BindFrozenFrame<D, F>,
+}
+
+impl<D: SourceDomain, F> FrozenBinding<D, F> {
+    pub fn new(request: D::Request, bind: BindFrozenFrame<D, F>) -> Self {
+        Self { request, envelope_bytes: None, bind }
+    }
+
+    pub fn with_envelope_bytes(request: D::Request, envelope_bytes: usize, bind: BindFrozenFrame<D, F>) -> Self {
+        Self { request, envelope_bytes: Some(envelope_bytes), bind }
+    }
+}
+
+/// Request selection and typed proof supplied by the installed capture domain.
+pub trait SnapshotDomain: SourceDomain<Description: Clone + Sync, Row: RetainedRecord> {
+    type Dataset: SnapshotStreams + Copy + Sync;
+    type Question;
+    type Settings;
+    fn snapshot_question(request: &Self::Request) -> Result<Option<Self::Question>>;
+    fn declaration(description: &Self::Description) -> Option<&PagedSnapshotDescription<Self::Dataset>>;
+    fn snapshot_source(record: &Self::Row) -> Option<&str>;
+    fn changed() -> Self::Completion;
+    fn finish_page(
+        description: Self::Description,
+        snapshot: StateSnapshotDescription<Self::Dataset>,
+        execution: Option<Box<NativeReadContext>>,
+        settings: Option<Self::Settings>,
+    ) -> Result<Self::Completion>;
+}
+
+/// Bind the native header and its rows to the installed record types. Only the pager advances the reader.
+pub trait PageBinding<D: SnapshotDomain, Header, Row>: Send {
+    fn supports_source_read(&self, _question: D::Question) -> bool {
+        false
+    }
+    fn description(&self, header: &Header) -> Result<D::Description>;
+    fn record(&self, row: Row, header: &Header, description: &D::Description) -> Result<SnapshotRecord<D::Row>>;
+}
+
+pub trait HistoryBinding<D: SourceDomain, Header, Row, Completion>: Send {
+    fn source_streams(&self) -> &'static [TelemetryStream];
+    fn describe(&self, header: Header) -> Result<D::Description>;
+    fn read_page(
+        &self,
+        page: CollectionReadFields<Row, String>,
+        description: &D::Description,
+    ) -> Result<CollectionReadFields<D::Row, String>>;
+    fn map_page_error(&self, error: Error) -> Result<CollectionReadFields<D::Row, String>> {
+        Err(error)
+    }
+    fn finish(&self, completion: Completion, description: &D::Description) -> Result<D::Completion>;
+}
+
+/// Only the installed observation and final evidence know which native context was acquired.
+pub trait ProfileDomain: SourceDomain {
+    fn original_execution(description: &Self::Description) -> Result<NativeReadContext>;
+    fn verified_execution<'a>(
+        completion: &'a Self::Completion,
+        original: &'a NativeReadContext,
+    ) -> Option<&'a NativeReadContext>;
+}
+
+/// The host supplies the installed native selection. Authority, budget and lifetime stay with the reader.
+pub trait ProfileSelection:
+    RecipeSelection<Scope = RecipeCostScope<Self::Diagnostic, Self::Shared>, Work: Send + Sync + 'static>
+    + Send
+    + Sync
+    + 'static
+{
+    type Diagnostic: RecipeDiagnostic<Selector = Self> + Send + Sync + 'static;
+    type Shared: SharedReadAuthority + Serialize + Clone + Send + Sync + 'static;
+
+    fn validated_budget(request: &Self::Request) -> Option<&CollectionBudget>;
+    fn accepts_native_selection(request: &Self::Request, purpose: RecipePurpose, scope: Option<&Self::Scope>) -> bool;
 }

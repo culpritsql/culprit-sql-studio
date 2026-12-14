@@ -2,7 +2,8 @@
 
 use super::MssqlBinding;
 use crate::collector::capture::{CaptureAdmission, SourceFactory};
-use culprit_core::{TelemetryProvider, telemetry::*};
+use crate::{TelemetryProvider, TelemetryRequest};
+use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql_provider::native_test_support::SourceEndpoint;
@@ -17,7 +18,7 @@ impl FixtureSource {
     }
 
     pub(crate) fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
+        self.0.telemetry_source(TelemetryRequest::Ordinary(request))
     }
 }
 

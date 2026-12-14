@@ -3,26 +3,21 @@
 use crate::telemetry::NativeDataset;
 use crate::{
     Observation,
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::resources::counter_capture::{CounterFrame, CounterRead, CounterRows};
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
-pub fn bind_counter_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = CounterFrame, Work = SourceReadMetrics>>,
-    point: CounterRead,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
+pub fn prepare_counter_capture(point: CounterRead, request: &CollectionRequest) -> Result<FrozenBinding<CounterFrame>> {
     request.validate()?;
     if request.selection
         != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(point.dataset())))
     {
         return Err(culprit_mssql::row::invalid_data());
     }
-    FrozenSource::bind_with_envelope(reader, bind_frame, request, super::STATE_RECORD_ENVELOPE)
+    Ok(FrozenBinding::with_envelope_bytes(request.clone(), super::STATE_RECORD_ENVELOPE_BYTES, bind_frame))
 }
 fn bind_frame(frame: CounterFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
     let TelemetryCollection::Snapshot(dataset @ SnapshotDataset::Native(NativeDataset::Mssql(mssql_dataset))) =

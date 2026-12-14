@@ -1,5 +1,5 @@
 //! Attach the original host observation to a file worker that owns its connection through close.
-use culprit_core::ProviderReadContext;
+use crate::ProviderReadContext;
 use culprit_protocol::provider_observation::ProviderReadGap;
 use culprit_sqlite_provider::{FileReadObservation, FileReadObserver};
 use std::sync::Arc;

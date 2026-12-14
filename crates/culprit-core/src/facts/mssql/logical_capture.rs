@@ -4,18 +4,15 @@ use super::{EngineFact, MssqlFact, bind_query_compilation};
 use crate::telemetry::NativeDataset;
 use crate::{
     Observation,
-    read_adapter::{PageBinding, SnapshotRecord, SnapshotSource},
+    read_adapter::{PageBinding, SnapshotRecord},
     telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql::{
     row::invalid_data,
     source_read::logical::{LogicalFocus, LogicalHeader, LogicalRead, LogicalRow},
 };
-use culprit_read::NativePagedCapture;
-use std::convert::Infallible;
 
 pub struct LogicalBinding {
     read: LogicalRead,
@@ -40,22 +37,8 @@ impl LogicalBinding {
         };
         Ok((Self { read, focus_key: Some(focus.key()?) }, Some(LogicalFocus { owner: owner.clone(), query_id })))
     }
-    pub fn bind<R>(self, native: R, request: &CollectionRequest) -> Result<SnapshotSource<R, Self>>
-    where
-        R: NativePagedCapture<
-                Header = LogicalHeader,
-                Row = LogicalRow,
-                Settings = Infallible,
-                Work = SourceReadMetrics,
-            >,
-    {
-        SnapshotSource::new(native, self, request)
-    }
 }
-impl<R> PageBinding<BuiltinCaptureFiles, R> for LogicalBinding
-where
-    R: NativePagedCapture<Header = LogicalHeader, Row = LogicalRow, Settings = Infallible, Work = SourceReadMetrics>,
-{
+impl PageBinding<BuiltinCaptureFiles, LogicalHeader, LogicalRow> for LogicalBinding {
     fn supports_source_read(&self, question: SourceReadQuestion) -> bool {
         self.focus_key.is_some() && question == SourceReadQuestion::Mssql(self.read.question())
     }

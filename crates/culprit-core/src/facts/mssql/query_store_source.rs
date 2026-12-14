@@ -1,4 +1,4 @@
-//! Seal each native Query Store page and completion against the original collection description.
+//! Bind native Query Store pages and completion headers against the original collection description.
 
 use super::{
     query_store_definitions::bind_query_store_page,
@@ -7,70 +7,35 @@ use super::{
 use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_mssql::query_store::history::{HistoryMetadata, HistoryRecheck, HistoryRow};
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
-use culprit_protocol::{SourceShutdown, TelemetryStream};
-use culprit_read::{NativeHistoryCapture, PagedProgress, invalid_source};
+use culprit_protocol::{CollectionReadFields, HistoryBinding, TelemetryStream};
 
-pub struct QueryStoreSource<R: NativeHistoryCapture> {
-    native: R,
-    progress: PagedProgress,
-    description: Option<CollectionDescription>,
-}
+pub struct QueryStoreHistoryBinding;
 
-impl<R: NativeHistoryCapture> QueryStoreSource<R> {
-    pub fn new(native: R) -> Self {
-        Self {
-            native,
-            progress: PagedProgress::new(TelemetryCollection::QueryHistory.source_streams()),
-            description: None,
+impl HistoryBinding<BuiltinCaptureFiles, HistoryMetadata, HistoryRow, HistoryRecheck> for QueryStoreHistoryBinding {
+    fn source_streams(&self) -> &'static [TelemetryStream] {
+        TelemetryCollection::QueryHistory.source_streams()
+    }
+
+    fn describe(&self, header: HistoryMetadata) -> Result<CollectionDescription> {
+        Ok(bind_query_store_source(&header))
+    }
+
+    fn read_page(
+        &self,
+        page: CollectionReadFields<HistoryRow, String>,
+        description: &CollectionDescription,
+    ) -> Result<CollectionRead> {
+        bind_query_store_page(page, description)
+    }
+
+    fn map_page_error(&self, error: culprit_model::Error) -> Result<CollectionRead> {
+        match error.detail {
+            Some(culprit_model::ErrorDetail::CollectionStopped(reason)) => Ok(CollectionRead::Stopped(reason)),
+            _ => Err(error),
         }
     }
-}
 
-#[async_trait::async_trait]
-impl<R> CaptureSource<BuiltinCaptureFiles> for QueryStoreSource<R>
-where
-    R: NativeHistoryCapture<
-            Header = HistoryMetadata,
-            Row = HistoryRow,
-            Completion = HistoryRecheck,
-            Work = SourceReadMetrics,
-        >,
-{
-    async fn describe(&mut self) -> Result<CollectionDescription> {
-        let pending = self.progress.describing()?;
-        let description = bind_query_store_source(&self.native.observe().await?);
-        self.description = Some(description.clone());
-        pending.accept();
-        Ok(description)
-    }
-    fn query_count(&self) -> u32 {
-        self.native.query_count()
-    }
-    fn read_metrics(&self) -> Option<ReadWorkMetrics> {
-        self.native.read_metrics().map(Into::into)
-    }
-    async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
-        let pending = self.progress.reading(stream, cursor)?;
-        let source = self.description.as_ref().ok_or_else(invalid_source)?;
-        let result = self.native.read_page(stream, cursor).await.and_then(|page| bind_query_store_page(page, source));
-        let result = match result {
-            Err(error) => match error.detail {
-                Some(culprit_model::ErrorDetail::CollectionStopped(reason)) => Ok(CollectionRead::Stopped(reason)),
-                _ => Err(error),
-            },
-            page => page,
-        };
-        pending.deliver(result)
-    }
-    async fn finish(&mut self) -> Result<SourceCompletion> {
-        self.progress.verifying()?;
-        let source = self.description.as_ref().ok_or_else(invalid_source)?;
-        let completion = bind_query_store_completion(source, self.native.recheck().await?)?;
-        Ok(completion)
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        self.progress.close();
-        self.native.close().await
+    fn finish(&self, completion: HistoryRecheck, description: &CollectionDescription) -> Result<SourceCompletion> {
+        bind_query_store_completion(description, completion)
     }
 }

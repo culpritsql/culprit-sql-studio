@@ -1,7 +1,7 @@
 mod health;
 use async_trait::async_trait;
 use culprit_core::{
-    LiveState, Provider,
+    LiveState,
     telemetry::{
         BuiltinCaptureFiles, CaptureSource, CollectionDescription, CollectionRead, CollectionRequest,
         RuntimeMeasurement, TelemetryRecord, TelemetrySource,
@@ -31,6 +31,7 @@ use culprit_protocol::SourceWorkState;
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, PlanDefinition, QueryDefinition};
 use culprit_protocol::{CollectionBudget, CollectionStatus, TelemetryStream};
 use culprit_workspace::{NewConnection, Workspace};
+use culprit_workspace::{Provider, ProviderReads, TelemetryProvider, TelemetryRequest};
 use serde_json::Value;
 use std::{
     path::PathBuf,
@@ -535,7 +536,7 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
 }
 struct TestProvider(Arc<State>);
 #[async_trait]
-impl culprit_core::TelemetryProvider for TestProvider {
+impl TelemetryProvider for TestProvider {
     async fn telemetry_resources(
         &self,
         _: &culprit_core::telemetry::ResourceDiscoveryRequest,
@@ -581,7 +582,7 @@ impl culprit_core::TelemetryProvider for TestProvider {
             vec![resource]
         })
     }
-    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
+    fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         input.require_ordinary()?;
         if matches!(
             self.0.scenario,
@@ -596,7 +597,7 @@ impl culprit_core::TelemetryProvider for TestProvider {
     }
 }
 #[async_trait]
-impl culprit_core::ProviderReads for TestProvider {
+impl ProviderReads for TestProvider {
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
         if matches!(self.0.scenario, Scenario::ResourceDiscoveryUnconfirmed) {
             culprit_protocol::SourceShutdown::Unconfirmed
@@ -617,7 +618,7 @@ impl culprit_core::ProviderReads for TestProvider {
 
 #[async_trait]
 impl Provider for TestProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
         Some(self)
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

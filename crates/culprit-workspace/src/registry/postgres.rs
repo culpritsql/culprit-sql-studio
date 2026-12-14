@@ -5,7 +5,8 @@ impl PostgresBinding {
         PostgresProvider::new(spec).map(Self)
     }
 }
-use culprit_core::{LiveState, Provider, ProviderReads, SnapshotAcquisition, facts::postgres::bind_plan};
+use crate::{Provider, ProviderReads, TelemetryProvider, TelemetryRequest};
+use culprit_core::{LiveState, SnapshotAcquisition, facts::postgres::bind_plan};
 use culprit_model::{
     ServerInfo, SessionAction,
     error::Result,
@@ -92,7 +93,7 @@ impl ProviderReads for PostgresBinding {
 
 #[async_trait::async_trait]
 impl Provider for PostgresBinding {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
         Some(self)
     }
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
@@ -125,12 +126,8 @@ impl Provider for PostgresBinding {
     }
 }
 #[async_trait::async_trait]
-impl culprit_core::TelemetryProvider for PostgresBinding {
-    fn telemetry_source(
-        &self,
-        input: culprit_core::TelemetryRequest<'_>,
-    ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
-        use culprit_core::TelemetryRequest;
+impl TelemetryProvider for PostgresBinding {
+    fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
         match input {
             TelemetryRequest::Ordinary(request) => recipes::open(&self.0, request),
             TelemetryRequest::Profiled { request, profile } if profile.qualification().is_some() => {

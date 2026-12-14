@@ -1,45 +1,32 @@
 //! Bind the qualified SQL Server catalog read to the installed snapshot format.
 
 use crate::telemetry::NativeDataset;
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::MssqlFact;
 use crate::{
     Observation, ObservationBody,
     facts::EngineFact,
-    read_adapter::{PageBinding, SnapshotRecord, SnapshotSource},
+    read_adapter::{PageBinding, SnapshotRecord},
     telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, time::SourceContinuity};
 use culprit_mssql::catalog::capture::{CatalogHeader, CatalogRead, CatalogRow};
-use culprit_read::NativePagedCapture;
-use std::convert::Infallible;
 pub const fn catalog_dataset(read: CatalogRead) -> SnapshotDataset {
     read.dataset(NativeDataset::Mssql(MssqlDataset::IndexOperations))
 }
 
 pub struct CatalogBinding;
-pub fn bind_catalog_capture<R>(
-    reader: R,
-    request: &CollectionRequest,
-    read: CatalogRead,
-) -> Result<SnapshotSource<R, CatalogBinding>>
-where
-    R: NativePagedCapture<Header = CatalogHeader, Row = CatalogRow, Settings = Infallible, Work = SourceReadMetrics>,
-{
+pub fn prepare_catalog_capture(request: &CollectionRequest, read: CatalogRead) -> Result<CatalogBinding> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection != CollectionSelection::plain_snapshot(catalog_dataset(read)) {
         return Err(CollectionStop::InvalidPage.error());
     }
-    SnapshotSource::new(reader, CatalogBinding, request)
+    Ok(CatalogBinding)
 }
-impl<R> PageBinding<BuiltinCaptureFiles, R> for CatalogBinding
-where
-    R: NativePagedCapture<Header = CatalogHeader, Row = CatalogRow, Settings = Infallible, Work = SourceReadMetrics>,
-{
+impl PageBinding<BuiltinCaptureFiles, CatalogHeader, CatalogRow> for CatalogBinding {
     fn description(&self, header: &CatalogHeader) -> Result<CollectionDescription> {
         Ok(CollectionDescription {
             target: header.target.clone(),

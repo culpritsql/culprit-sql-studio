@@ -3,11 +3,9 @@ use super::{
     CollectionRequest, CollectionSelection, DiagnosticSourceKind, RecipeCostScope, RecipeSelector, SnapshotInput,
     SourceReadQuestion,
 };
-use culprit_protocol::{CollectionBudget, RecipePurpose};
+use culprit_protocol::{CollectionBudget, ProfileSelection, RecipePurpose};
 
-pub type SourceProfileAdmission = culprit_read::SourceProfileAdmission<RecipeSelector>;
-
-impl culprit_read::ProfileSelection for RecipeSelector {
+impl ProfileSelection for RecipeSelector {
     type Diagnostic = DiagnosticSourceKind;
     type Shared = <SourceReadQuestion as culprit_protocol::source_read::ReadQuestion>::SharedAuthority;
 

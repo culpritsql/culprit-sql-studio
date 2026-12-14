@@ -2,35 +2,9 @@
 use crate::{NativePagedCapture, PagedProgress, SnapshotPages, capture::validate_description, invalid_source};
 use culprit_model::Result;
 use culprit_protocol::{
-    CaptureSource, CollectionReadFields, NativeReadContext, PagedSnapshotDescription, RetainedRecord, SnapshotRecord,
-    SnapshotStreams, SourceDomain, SourceShutdown, StateSnapshotDescription, TelemetryStream,
+    CaptureSource, CollectionReadFields, RetainedRecord, SnapshotStreams, SourceShutdown, TelemetryStream,
 };
-
-/// Request selection and typed proof supplied by the installed capture domain.
-pub trait SnapshotDomain: SourceDomain<Description: Clone + Sync, Row: RetainedRecord> {
-    type Dataset: SnapshotStreams + Copy + Sync;
-    type Question;
-    type Settings;
-    fn snapshot_question(request: &Self::Request) -> Result<Option<Self::Question>>;
-    fn declaration(description: &Self::Description) -> Option<&PagedSnapshotDescription<Self::Dataset>>;
-    fn snapshot_source(record: &Self::Row) -> Option<&str>;
-    fn changed() -> Self::Completion;
-    fn finish_page(
-        description: Self::Description,
-        snapshot: StateSnapshotDescription<Self::Dataset>,
-        execution: Option<Box<NativeReadContext>>,
-        settings: Option<Self::Settings>,
-    ) -> Result<Self::Completion>;
-}
-
-/// Bind the native header and its rows to the installed record types. Only the pager advances the reader.
-pub trait PageBinding<D: SnapshotDomain, R: NativePagedCapture>: Send {
-    fn supports_source_read(&self, _question: D::Question) -> bool {
-        false
-    }
-    fn description(&self, header: &R::Header) -> Result<D::Description>;
-    fn record(&self, row: R::Row, header: &R::Header, description: &D::Description) -> Result<SnapshotRecord<D::Row>>;
-}
+pub use culprit_protocol::{PageBinding, SnapshotDomain};
 
 struct ActiveSnapshot<D: SnapshotDomain, H> {
     header: H,
@@ -45,7 +19,7 @@ pub struct SnapshotSource<D: SnapshotDomain, R: NativePagedCapture, B> {
     active: Option<ActiveSnapshot<D, R::Header>>,
     progress: PagedProgress,
 }
-impl<D: SnapshotDomain, R: NativePagedCapture, B: PageBinding<D, R>> SnapshotSource<D, R, B> {
+impl<D: SnapshotDomain, R: NativePagedCapture, B: PageBinding<D, R::Header, R::Row>> SnapshotSource<D, R, B> {
     pub fn new(reader: R, binding: B, request: &D::Request) -> Result<Self> {
         D::validate_request(request)?;
         if let Some(question) = D::snapshot_question(request)?
@@ -70,7 +44,7 @@ impl<D: SnapshotDomain, R: NativePagedCapture, B: PageBinding<D, R>> SnapshotSou
 impl<D: SnapshotDomain, R, B> CaptureSource<D> for SnapshotSource<D, R, B>
 where
     R: NativePagedCapture,
-    B: PageBinding<D, R>,
+    B: PageBinding<D, R::Header, R::Row>,
     R::Work: Into<D::ReadMetrics>,
     R::Settings: Into<D::Settings>,
 {

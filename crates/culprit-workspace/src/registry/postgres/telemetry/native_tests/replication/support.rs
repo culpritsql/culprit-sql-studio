@@ -1,8 +1,8 @@
 use super::super::super::*;
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect_once;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_admission::SourceGate;
-use culprit_core::TelemetryProvider;
 use culprit_model::coverage::SourceState;
 use culprit_model::{
     error::{ErrorCode, Result},
@@ -528,7 +528,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory<'_>
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        let source = self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))?;
+        let source = self.0.telemetry_source(TelemetryRequest::Ordinary(request))?;
         assert_eq!(source.query_count(), 0, "source construction must remain lazy");
         Ok(source)
     }
@@ -551,7 +551,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ObservedFac
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        let inner = self.provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))?;
+        let inner = self.provider.telemetry_source(TelemetryRequest::Ordinary(request))?;
         assert_eq!(inner.query_count(), 0);
         Ok(Box::new(ObservedSource {
             inner,
@@ -621,4 +621,4 @@ pub(super) fn rows(records: &[ExportedRecord]) -> Vec<ReplicationObservation> {
         .collect()
 }
 
-use culprit_core::ProviderReads as _;
+use crate::ProviderReads as _;

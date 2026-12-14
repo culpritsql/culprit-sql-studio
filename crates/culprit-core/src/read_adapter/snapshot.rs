@@ -2,13 +2,8 @@
 use super::invalid_source;
 use crate::telemetry::*;
 use culprit_model::Result;
-use culprit_protocol::NativeReadContext;
-use culprit_read::SnapshotDomain;
+use culprit_protocol::{NativeReadContext, SnapshotDomain};
 
-#[cfg(test)]
-mod tests;
-
-pub type SnapshotSource<R, B> = culprit_read::SnapshotSource<BuiltinCaptureFiles, R, B>;
 pub type SnapshotRecord = culprit_protocol::SnapshotRecord<TelemetryRecord>;
 pub type SnapshotRecheck = culprit_protocol::SnapshotRecheck<NativeSettingsContext>;
 

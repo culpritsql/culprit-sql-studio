@@ -323,6 +323,6 @@ async fn bound_focused_memory_filters_subject_peers_unverified_absent_masked_and
     unknown_role.database_writable = None;
     let unknown_request = make_request(unknown_role, CollectionBudget::default());
     let (driver, trace) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&unknown_request)).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&unknown_request)).is_err());
     assert!(trace.calls().is_empty());
 }

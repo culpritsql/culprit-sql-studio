@@ -161,7 +161,7 @@ async fn request() -> CollectionRequest {
     request.validate().unwrap();
     request
 }
-fn frozen(io: Scripted, request: &CollectionRequest) -> FrozenSource {
+fn frozen(io: Scripted, request: &CollectionRequest) -> FrozenSource<BuiltinCaptureFiles> {
     let reader = FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), None, Ok(None));
     FrozenSource::bind(Box::new(reader), bind_postgres_transaction, request).unwrap()
 }

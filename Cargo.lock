@@ -1277,7 +1277,6 @@ dependencies = [
  "culprit-postgres-knowledge",
  "culprit-postgres-portable",
  "culprit-protocol",
- "culprit-read",
  "culprit-sqlite-knowledge",
  "culprit-sqlite-portable",
  "culprit-yugabyte-knowledge",

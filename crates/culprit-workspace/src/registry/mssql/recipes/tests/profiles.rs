@@ -1,4 +1,5 @@
 use super::*;
+use crate::SourceProfileAdmission;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;
@@ -85,9 +86,7 @@ async fn scripted_readers_require_their_registered_policy_and_original_approval(
         policy.templates_sha256 = digest(b"other SQL templates");
         let changed = safety_admission(&request, &changed_recipe, active.clone());
         assert!(
-            binding
-                .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &changed })
-                .is_err(),
+            binding.telemetry_source(TelemetryRequest::Profiled { request: &request, profile: &changed }).is_err(),
             "{id}"
         );
 
@@ -95,10 +94,7 @@ async fn scripted_readers_require_their_registered_policy_and_original_approval(
         changed_budget.budget.max_queries -= 1;
         assert!(
             binding
-                .telemetry_source(culprit_core::TelemetryRequest::Profiled {
-                    request: &changed_budget,
-                    profile: &profile
-                })
+                .telemetry_source(TelemetryRequest::Profiled { request: &changed_budget, profile: &profile })
                 .is_err(),
             "{id}"
         );
@@ -112,9 +108,8 @@ async fn scripted_readers_require_their_registered_policy_and_original_approval(
             approval.verify_final(&context, Some(1)).unwrap();
             assert!(approval.verify_final(&context, Some(2)).is_err(), "{id}");
         }
-        let mut source = binding
-            .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &profile })
-            .unwrap();
+        let mut source =
+            binding.telemetry_source(TelemetryRequest::Profiled { request: &request, profile: &profile }).unwrap();
         assert_eq!(source.query_count(), 0, "{id}");
         active.store(false, Ordering::Release);
         let error = source.describe().await.unwrap_err();
@@ -122,9 +117,7 @@ async fn scripted_readers_require_their_registered_policy_and_original_approval(
         assert_eq!(source.query_count(), 0, "{id}");
         assert_eq!(source.close().await, SourceShutdown::Quiescent, "{id}");
         assert!(
-            binding
-                .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request, profile: &profile })
-                .is_err(),
+            binding.telemetry_source(TelemetryRequest::Profiled { request: &request, profile: &profile }).is_err(),
             "{id}"
         );
     }

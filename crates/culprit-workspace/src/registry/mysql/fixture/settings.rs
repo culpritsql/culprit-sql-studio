@@ -4,8 +4,9 @@ use super::operational::OwnedServer;
 use crate::collector::analytical::test_support::native_capture::OwnedCaptures;
 use crate::collector::capture::{self, SourceFactory};
 use crate::registry::mysql::{recipe_catalog, verify_builtin_safety};
+use crate::{Provider, SourceProfileAdmission, TelemetryRequest};
 use culprit_admission::SourceGate;
-use culprit_core::{Provider, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_mysql_provider::{declared_reads, native_test_support::require_owned_settings};
@@ -34,7 +35,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
         self.provider
             .as_telemetry()
             .expect("installed MySQL reader")
-            .telemetry_source(culprit_core::TelemetryRequest::Profiled { request, profile: &self.admission })
+            .telemetry_source(TelemetryRequest::Profiled { request, profile: &self.admission })
     }
 }
 fn request() -> CollectionRequest {
@@ -156,7 +157,7 @@ async fn owned_settings_caller_seventeen_and_retired_profile_cannot_seal_or_repl
     let mut source = provider
         .as_telemetry()
         .expect("installed MySQL reader")
-        .telemetry_source(culprit_core::TelemetryRequest::Profiled {
+        .telemetry_source(TelemetryRequest::Profiled {
             request: &request,
             profile: &admission(&request, active.clone()),
         })

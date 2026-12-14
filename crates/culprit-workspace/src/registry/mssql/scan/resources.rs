@@ -1,8 +1,9 @@
 //! Composed Azure SQL resource-sample, pool-measurement and pool-settings binding tests through `MssqlBinding`.
 use super::super::MssqlBinding;
 use super::harness::{binding, compose, denied, extend, route_probe, scan_options};
+use crate::{ProviderReads, TelemetryProvider, TelemetryRequest};
 use culprit_core::{
-    ProviderReads, ResourceSample, TelemetryProvider,
+    ResourceSample,
     telemetry::{
         CollectionRead, CollectionRequest, CollectionSelection, NativeResourceReplicaRole, ResourceSampleRecord,
         SourceCompletion, TelemetryRecord,
@@ -206,8 +207,7 @@ async fn pool_resource_history_and_settings_bind_shared_measurements_and_setting
         ],
     )
     .unwrap();
-    let mut source =
-        MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&history_request)).unwrap();
+    let mut source = MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&history_request)).unwrap();
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ResourceSamples, None).await.unwrap()
@@ -297,8 +297,7 @@ async fn pool_resource_history_and_settings_bind_shared_measurements_and_setting
         selection: culprit_core::facts::mssql::resource_pool_settings_selection(),
         budget: pool_settings_budget(&CollectionBudget::default()),
     };
-    let mut source =
-        MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&settings_request)).unwrap();
+    let mut source = MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&settings_request)).unwrap();
     let _description = source.describe().await.unwrap();
     let mut records = Vec::new();
     let mut cursor = None;

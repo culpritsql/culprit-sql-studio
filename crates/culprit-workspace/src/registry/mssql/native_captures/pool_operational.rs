@@ -2,8 +2,9 @@
 
 use super::scripted;
 use crate::collector::outbox::{CompletedCaptureBudget, Outbox};
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::analysis::memory_clerks::captured_coverage;
-use culprit_core::{TelemetryProvider, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_mssql_provider::native_test_support::pool_operational_fixture;
@@ -20,8 +21,7 @@ async fn capture_source(total: u32, shutdown: SourceShutdown) -> (tempfile::Temp
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
         budget,
     };
-    let source =
-        super::MssqlBinding(native).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let source = super::MssqlBinding(native).telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let (directory, outbox, manifest, _) = scripted::capture(SAVED_ID, request, source).await;
     (directory, outbox, manifest)
 }

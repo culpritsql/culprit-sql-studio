@@ -64,8 +64,8 @@ impl LocalSavedReport<'_> {
     pub async fn scan(
         &mut self,
         options: &culprit_model::snapshot_options::SnapshotOptions,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<crate::ProviderCall<Box<Report>>> {
         let (call, successor) =
             self.workspace.scan_observation_and_route(&self.route, options, None, None, observation).await?;
         self.route = successor;

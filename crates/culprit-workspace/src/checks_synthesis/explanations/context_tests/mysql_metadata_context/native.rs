@@ -8,7 +8,7 @@ use crate::collector::{
     outbox::CompletedCaptureBudget,
     synthesis::{SynthesisInput, SynthesisRequest},
 };
-use culprit_core::Provider;
+use crate::{Provider, TelemetryRequest};
 use culprit_core::telemetry::MetadataLockContextReceipt;
 use culprit_model::limits::OperationGuard;
 use culprit_model::{
@@ -38,7 +38,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        self.0.as_telemetry().ok_or_else(invalid)?.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
+        self.0.as_telemetry().ok_or_else(invalid)?.telemetry_source(TelemetryRequest::Ordinary(request))
     }
 }
 #[tokio::test]

@@ -194,7 +194,7 @@ impl ReadSteps {
 }
 
 #[async_trait]
-impl culprit_core::ProviderReads for PausedRead {
+impl ProviderReads for PausedRead {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
@@ -214,7 +214,7 @@ impl Provider for PausedRead {
     async fn live(&self) -> Result<LiveState> {
         self.replay.live().await
     }
-    async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {
+    async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_workspace::ServerStatement>>> {
         self.steps.classifications.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.replay.statement_types(sql).await
     }

@@ -1,12 +1,11 @@
 //! Attach native backup history to its registered SQL Server snapshot and validate the resulting header.
 
 use crate::telemetry::NativeDataset;
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::MssqlFact;
 use crate::{
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -24,10 +23,7 @@ pub fn bind_backup_history(frame: BackupHistoryFrame) -> Result<FrozenObservatio
     )
 }
 
-pub fn bind_backup_history_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = BackupHistoryFrame, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
+pub fn prepare_backup_history_capture(request: &CollectionRequest) -> Result<FrozenBinding<BackupHistoryFrame>> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection
@@ -37,5 +33,5 @@ pub fn bind_backup_history_capture(
     {
         return Err(culprit_mssql::row::invalid_data());
     }
-    FrozenSource::bind(reader, |frame, _| bind_backup_history(frame), request)
+    Ok(FrozenBinding::new(request.clone(), |frame, _| bind_backup_history(frame)))
 }

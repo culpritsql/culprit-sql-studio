@@ -1,8 +1,7 @@
 //! A selected provider owns both native construction and its static declarations. Listing never runs its factory.
-use crate::ProviderFactory;
-use culprit_core::{
-    Provider, ProviderOperationObservation,
-    telemetry::{CollectionDescription, ExportedRecord, RecipeAdmission, RecipeCostReceipt, RecipeDescriptor},
+use crate::{Provider, ProviderFactory, ProviderOperationObservation, ProviderReadContext};
+use culprit_core::telemetry::{
+    CollectionDescription, ExportedRecord, RecipeAdmission, RecipeCostReceipt, RecipeDescriptor,
 };
 use culprit_model::{
     ComponentVersion, EngineId,
@@ -15,7 +14,8 @@ use std::sync::Arc;
 mod profile;
 #[cfg(feature = "collector")]
 use {
-    culprit_core::telemetry::{CollectionRequest, RecipeSelector, SourceProfileAdmission, TelemetrySource},
+    crate::{SourceProfileAdmission, TelemetryRequest},
+    culprit_core::telemetry::{CollectionRequest, RecipeSelector, TelemetrySource},
     culprit_protocol::{DiagnosticEvidenceRef, RecipePurpose},
 };
 
@@ -177,8 +177,7 @@ impl ProviderRegistration {
         profile: &SourceProfileAdmission,
     ) -> Result<Box<TelemetrySource>> {
         self.validate_profile(request, profile)?;
-        let source =
-            provider.telemetry()?.telemetry_source(culprit_core::TelemetryRequest::Profiled { request, profile })?;
+        let source = provider.telemetry()?.telemetry_source(TelemetryRequest::Profiled { request, profile })?;
         Ok(profile.watch_source(source))
     }
 
@@ -338,22 +337,21 @@ impl ProviderRegistration {
 
     pub(crate) fn open(&self, spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
         let owner = crate::registry::engine(spec)?;
-        self.open_for_owner(spec, culprit_core::ProviderReadContext::unobserved(), owner)
+        self.open_for_owner(spec, ProviderReadContext::unobserved(), owner)
     }
 
     pub(crate) fn open_unobserved_in(
         &self,
         connection: culprit_core::ResolvedConnection<'_>,
     ) -> Result<Box<dyn Provider>> {
-        let context =
-            culprit_core::ProviderReadContext::unobserved().with_admitted_template_grammar(connection.engine());
+        let context = ProviderReadContext::unobserved().with_admitted_template_grammar(connection.engine());
         self.open_for_owner(connection.wire(), context, &connection.engine().id())
     }
 
     fn open_for_owner(
         &self,
         spec: &ConnectionSpec,
-        context: culprit_core::ProviderReadContext,
+        context: ProviderReadContext,
         owner: &culprit_model::EngineId,
     ) -> Result<Box<dyn Provider>> {
         if self.engine != *owner {
@@ -379,7 +377,7 @@ impl ProviderRegistration {
         &self,
         spec: &ConnectionSpec,
         observation: &ProviderOperationObservation,
-        context: culprit_core::ProviderReadContext,
+        context: ProviderReadContext,
     ) -> Result<Box<dyn Provider>> {
         let span = observation.factory();
         let result = (|| {

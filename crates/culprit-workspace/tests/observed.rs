@@ -15,8 +15,8 @@ pub(crate) async fn run<T>(
     workspace: &culprit_workspace::Workspace,
     kind: culprit_protocol::provider_observation::ProviderReadKind,
     start: impl std::ops::AsyncFnOnce(
-        culprit_core::ProviderOperationObservation,
-    ) -> culprit_model::error::Result<culprit_core::ProviderCall<T>>,
+        culprit_workspace::ProviderOperationObservation,
+    ) -> culprit_model::error::Result<culprit_workspace::ProviderCall<T>>,
 ) -> culprit_model::error::Result<T> {
     let owner = workspace.begin_provider_read(kind)?;
     let result = start(owner.operation()?).await;

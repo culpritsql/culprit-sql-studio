@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use culprit_core::{ConnectionSecurity, LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_core::{ConnectionSecurity, LiveState, SnapshotDraft as Snapshot};
 use culprit_model::Secret;
 use culprit_model::{
     AuthKind, EngineId, Environment, ServerInfo,
@@ -11,7 +11,7 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_workspace::{
-    ConnectionSettings, NewConnection, Workspace,
+    ConnectionSettings, NewConnection, Provider, ProviderReads, Workspace,
     secrets::{Memory, SecretStore},
     store::Store,
 };
@@ -46,7 +46,7 @@ impl Drop for Probe {
 }
 
 #[async_trait]
-impl culprit_core::ProviderReads for Probe {
+impl ProviderReads for Probe {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }

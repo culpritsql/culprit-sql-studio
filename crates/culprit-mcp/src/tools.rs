@@ -753,7 +753,7 @@ fn native_definitions() -> Vec<Tool> {
 
 pub(crate) enum ToolOutput {
     Value(Value),
-    ProviderScan(culprit_core::ProviderCall<Value>),
+    ProviderScan(culprit_workspace::ProviderCall<Value>),
     HiddenScan(Error),
 }
 type ToolTask<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ToolResult<ToolOutput>> + Send + 'a>>;
@@ -777,7 +777,7 @@ impl CulpritMcp {
         tool: &'a str,
         call: ToolCall,
         operation: Option<culprit_model::limits::OperationHandle>,
-        provider_observation: Option<culprit_core::ProviderOperationObservation>,
+        provider_observation: Option<culprit_workspace::ProviderOperationObservation>,
         warehouse_cancellation: Option<tokio_util::sync::CancellationToken>,
     ) -> ToolTask<'a> {
         let ToolCall { input, connections } = call;

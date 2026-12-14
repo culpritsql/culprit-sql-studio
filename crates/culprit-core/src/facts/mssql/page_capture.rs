@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     facts::EngineFact,
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::{
         ActivityObservation, CollectionRequest, CollectionSelection, NativeDataset, PageWaitObservation,
         PageWaitSnapshot, SnapshotDataset, SnapshotInput, TelemetryRecord,
@@ -20,7 +20,6 @@ use culprit_mssql::{
         holders::{HolderLookup, HolderRead, NativeHolderObservation},
         writers::{NativeWriterObservation, WriterLookup, WriterRead},
     },
-    resources::session_read::qualification::SourceReadMetrics,
     row::invalid_data,
 };
 use culprit_protocol::{CollectionStop, NativeReadContext};
@@ -62,11 +61,9 @@ pub fn page_population_request(request: &CollectionRequest) -> Result<PagePopula
     selected_page(request).ok_or_else(invalid_data)?.population(&request.subject)
 }
 
-pub fn bind_page_population_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = PagePopulationRead, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
-    FrozenSource::bind(reader, bind_page_population, request)
+pub fn prepare_page_population_capture(request: &CollectionRequest) -> Result<FrozenBinding<PagePopulationRead>> {
+    request.validate()?;
+    Ok(FrozenBinding::new(request.clone(), bind_page_population))
 }
 
 fn bind_page_population(read: PagePopulationRead, request: &CollectionRequest) -> Result<FrozenObservation> {
@@ -122,11 +119,9 @@ fn bind_holder_read(read: HolderRead, request: &CollectionRequest) -> Result<Fro
     bind_followup(read.context, coverage, point, request)
 }
 
-pub fn bind_holder_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = HolderRead, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
-    FrozenSource::bind(reader, bind_holder_read, request)
+pub fn prepare_holder_capture(request: &CollectionRequest) -> Result<FrozenBinding<HolderRead>> {
+    request.validate()?;
+    Ok(FrozenBinding::new(request.clone(), bind_holder_read))
 }
 
 pub fn writer_request(request: &CollectionRequest) -> Result<WriterLookup> {
@@ -150,9 +145,7 @@ fn bind_writer_read(read: WriterRead, request: &CollectionRequest) -> Result<Fro
     bind_followup(read.context, coverage, point, request)
 }
 
-pub fn bind_writer_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = WriterRead, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
-    FrozenSource::bind(reader, bind_writer_read, request)
+pub fn prepare_writer_capture(request: &CollectionRequest) -> Result<FrozenBinding<WriterRead>> {
+    request.validate()?;
+    Ok(FrozenBinding::new(request.clone(), bind_writer_read))
 }

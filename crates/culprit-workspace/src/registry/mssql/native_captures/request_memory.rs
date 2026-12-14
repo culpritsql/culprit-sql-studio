@@ -22,9 +22,7 @@ async fn production_memory_source_accepts_the_native_boxed_owner_and_finishes_it
             ..Default::default()
         },
     };
-    let mut source = MssqlBinding(fixture.provider())
-        .telemetry_source(culprit_core::TelemetryRequest::Ordinary(&requested))
-        .unwrap();
+    let mut source = MssqlBinding(fixture.provider()).telemetry_source(TelemetryRequest::Ordinary(&requested)).unwrap();
     let before = source.query_count();
     let captured: Result<_> = async {
         let description = source.describe().await?;

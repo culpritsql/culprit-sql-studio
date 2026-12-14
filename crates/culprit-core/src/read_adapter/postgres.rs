@@ -8,20 +8,10 @@ use culprit_postgres_knowledge::{
     paged_capture::{PageHeader, PageRow},
     settings::cohort::PostgresSettingsContext,
 };
-use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_read::NativePagedCapture;
 
 pub struct PostgresPageBinding;
 
-impl<
-    R: NativePagedCapture<
-            Header = PageHeader,
-            Row = PageRow,
-            Settings = PostgresSettingsContext,
-            Work = ClientReadMetrics,
-        >,
-> PageBinding<BuiltinCaptureFiles, R> for PostgresPageBinding
-{
+impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for PostgresPageBinding {
     fn description(&self, header: &PageHeader) -> Result<CollectionDescription> {
         let snapshot = header.snapshot();
         let observation = match header.acquisition() {

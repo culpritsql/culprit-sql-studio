@@ -25,7 +25,7 @@ use crate::collector::{
     capture::SourceFactory,
 };
 use crate::registry::postgres::PostgresBinding;
-use culprit_core::TelemetryProvider;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::{coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, error::Result, t};
 use culprit_postgres_portable::capture::PostgresQuestion;
@@ -50,7 +50,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        self.0.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
+        self.0.telemetry_source(TelemetryRequest::Ordinary(request))
     }
 }
 
@@ -415,7 +415,7 @@ async fn read_transaction_metadata_source(
         },
         budget: CollectionBudget::default(),
     };
-    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor: None } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

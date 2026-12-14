@@ -4,7 +4,8 @@ use culprit_mssql::activity::session_context::MssqlIdleSessionConnection;
 
 use super::{Captured, OwnedCaptures, shutdown_state};
 use crate::registry::mssql::MssqlBinding;
-use culprit_core::{TelemetryProvider, telemetry::*};
+use crate::{TelemetryProvider, TelemetryRequest};
+use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop};
 use culprit_mssql::row::invalid_data;
@@ -134,8 +135,7 @@ async fn refuse_stricter_caller(
     let budget = CollectionBudget { max_queries: STRICT_QUERY_LIMIT, ..Default::default() };
     let request =
         CollectionRequest { subject: subject.clone(), selection: CollectionSelection::plain_activity(), budget };
-    let mut source =
-        MssqlBinding(fixture.provider()).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))?;
+    let mut source = MssqlBinding(fixture.provider()).telemetry_source(TelemetryRequest::Ordinary(&request))?;
     let outcome = AssertUnwindSafe(until_cancelled(cancellation, Box::pin(source.describe()))).catch_unwind().await;
     let queries = source.query_count();
     let completion = source.finish().await;

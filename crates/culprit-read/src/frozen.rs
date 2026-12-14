@@ -1,27 +1,10 @@
 //! A bounded frame is read once, drained stream by stream, and verified on the same held session.
 use crate::{FrozenStream, NativeFrozenCapture, PagedProgress, RecordEnvelope, invalid_source};
 use culprit_model::Result;
+pub use culprit_protocol::{BindFrozenFrame, FrozenBinding, FrozenDomain, FrozenObservation};
 use culprit_protocol::{
-    CaptureSource, CollectionReadFields, CollectionStop, RetainedRecord, SourceDomain, SourceShutdown, TelemetryStream,
+    CaptureSource, CollectionReadFields, RetainedRecord, SourceDomain, SourceShutdown, TelemetryStream,
 };
-
-/// An acquired history can need a typed completion even after the native reader verified the frame.
-pub trait FrozenDomain: SourceDomain<Description: Clone + Sync, Row: RetainedRecord> {
-    fn frozen_completion(description: Self::Description, unchanged: bool) -> Self::Completion;
-}
-
-pub struct FrozenObservation<D: SourceDomain> {
-    pub description: D::Description,
-    pub records: Vec<D::Row>,
-}
-
-impl<D: SourceDomain> FrozenObservation<D> {
-    pub fn for_request(self, request: &D::Request) -> Result<Self> {
-        D::describe(request, &self.description)
-            .map_err(|mismatch| CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch))?;
-        Ok(self)
-    }
-}
 
 #[async_trait::async_trait]
 pub trait ObservationReader<D: SourceDomain>: Send {
@@ -35,11 +18,9 @@ pub trait ObservationReader<D: SourceDomain>: Send {
     async fn close(&mut self) -> SourceShutdown;
 }
 
-type BindFrame<D, F> = fn(F, &<D as SourceDomain>::Request) -> Result<FrozenObservation<D>>;
-
 struct MappedReader<D: SourceDomain, F, W> {
     native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
-    frame: BindFrame<D, F>,
+    frame: BindFrozenFrame<D, F>,
 }
 
 #[async_trait::async_trait]
@@ -83,7 +64,7 @@ impl<D: FrozenDomain> FrozenSource<D> {
 
     pub fn bind<F: Send + 'static, W: Send + Into<D::ReadMetrics> + 'static>(
         native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
-        frame: BindFrame<D, F>,
+        frame: BindFrozenFrame<D, F>,
         request: &D::Request,
     ) -> Result<Self> {
         Self::new(MappedReader { native, frame }, request)
@@ -91,11 +72,19 @@ impl<D: FrozenDomain> FrozenSource<D> {
 
     pub fn bind_with_envelope<F: Send + 'static, W: Send + Into<D::ReadMetrics> + 'static>(
         native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
-        frame: BindFrame<D, F>,
+        frame: BindFrozenFrame<D, F>,
         request: &D::Request,
         envelope: RecordEnvelope,
     ) -> Result<Self> {
         Self::with_envelope(MappedReader { native, frame }, request, envelope)
+    }
+
+    pub fn from_binding<F: Send + 'static, W: Send + Into<D::ReadMetrics> + 'static>(
+        native: Box<dyn NativeFrozenCapture<Frame = F, Work = W>>,
+        binding: FrozenBinding<D, F>,
+    ) -> Result<Self> {
+        let envelope = binding.envelope_bytes.map(RecordEnvelope::new).unwrap_or_default();
+        Self::bind_with_envelope(native, binding.bind, &binding.request, envelope)
     }
 
     fn with_envelope(

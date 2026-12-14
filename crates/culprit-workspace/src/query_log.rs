@@ -10,7 +10,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use culprit_core::{Provider, SnapshotDraft as Snapshot};
+use crate::Provider;
+use culprit_core::SnapshotDraft as Snapshot;
 use culprit_model::ResolvedEngine;
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::{

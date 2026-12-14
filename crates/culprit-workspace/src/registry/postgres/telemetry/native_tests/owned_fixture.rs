@@ -183,4 +183,4 @@ pub(super) fn assert_settled(metrics: &ReadWorkMetrics, queries: u32) {
     );
 }
 
-use culprit_core::ProviderReads as _;
+use crate::ProviderReads as _;

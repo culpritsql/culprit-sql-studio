@@ -76,8 +76,12 @@ pub mod presentation;
 mod private_fs;
 mod program;
 mod progress_presentation;
+pub mod provider;
+mod provider_observation;
 mod provider_registration;
 mod query_log;
+#[cfg(test)]
+mod read_adapter_tests;
 pub mod reading;
 #[allow(dead_code, reason = "Stage 4 integration connects the qualified snapshot and collector inputs")]
 mod redaction_ingress;
@@ -104,7 +108,8 @@ pub mod window;
 use culprit_model::reports::advice::IndexAdvice;
 use std::sync::Arc;
 
-use culprit_core::{Check, Provider, Report};
+pub use culprit_core::SnapshotOptIn;
+use culprit_core::{Check, Report};
 use culprit_model::reports::drift::Drift;
 use culprit_model::{
     EngineId, ServerInfo,
@@ -113,6 +118,14 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_protocol::connection::ConnectionSpec;
+pub use provider::{
+    Provider, ProviderReads, ServerStatement, SourceProfileAdmission, TelemetryProvider, TelemetryRequest,
+};
+pub use provider_observation::{
+    ProviderAcquisitionSummary, ProviderAttempt, ProviderCall, ProviderFactoryObservation,
+    ProviderOperationObservation, ProviderReadContext, ProviderReadObservation, ProviderReaderObservation,
+    ProviderReaderObserver, ProviderReaderSummary,
+};
 
 pub use agent::{AgentAccess, ApprovalOutcome, ApprovalRequest, AuditEntry, AuditOutcome};
 /// The extensions a SQLite database file usually has (the app's file picker filters on them).
@@ -151,8 +164,7 @@ pub use types::{
 };
 
 /// Builds a provider for a connection; lets an embedding app supply its own engine implementation.
-pub type ProviderFactory =
-    Arc<dyn Fn(&ConnectionSpec, culprit_core::ProviderReadContext) -> Result<Box<dyn Provider>> + Send + Sync>;
+pub type ProviderFactory = Arc<dyn Fn(&ConnectionSpec, ProviderReadContext) -> Result<Box<dyn Provider>> + Send + Sync>;
 
 #[cfg(test)]
 thread_local! {
@@ -588,16 +600,16 @@ impl Workspace {
         Ok(Some((engine, findings)))
     }
 
-    pub fn begin_provider_read(&self, kind: ProviderReadKind) -> Result<culprit_core::ProviderReadObservation> {
-        culprit_core::ProviderReadObservation::begin(culprit_admission::observation_identity()?.observation_id, kind)
+    pub fn begin_provider_read(&self, kind: ProviderReadKind) -> Result<ProviderReadObservation> {
+        ProviderReadObservation::begin(culprit_admission::observation_identity()?.observation_id, kind)
     }
     /// Read the requested workload population. The caller supplies the observation for its own operation.
     pub async fn scan<'a>(
         &self,
         name: &str,
         request: impl Into<ScanRequest<'a>>,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+        observation: ProviderOperationObservation,
+    ) -> Result<ProviderCall<Box<Report>>> {
         let ScanRequest { options, query_log } = request.into();
         Box::pin(self.scan_observation(name, options, query_log, None, observation))
             .await
@@ -608,8 +620,8 @@ impl Workspace {
         &self,
         name: &str,
         options: &SnapshotOptions,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<PopulationReports>> {
+        observation: ProviderOperationObservation,
+    ) -> Result<ProviderCall<PopulationReports>> {
         Box::pin(self.scan_observation(name, options, None, None, observation)).await
     }
     async fn scan_observation(
@@ -618,8 +630,8 @@ impl Workspace {
         options: &SnapshotOptions,
         query_log: Option<&std::path::Path>,
         captured: Option<scan::CapturedScanEvidence>,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<PopulationReports>> {
+        observation: ProviderOperationObservation,
+    ) -> Result<ProviderCall<PopulationReports>> {
         observation.require_kind(ProviderReadKind::Scan)?;
         let route = self.connections().saved_route(name)?;
         Box::pin(self.scan_observation_on(&route, options, query_log, captured, observation)).await
@@ -630,8 +642,8 @@ impl Workspace {
         &self,
         route: &connection::SavedRoute,
         options: &SnapshotOptions,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+        observation: ProviderOperationObservation,
+    ) -> Result<ProviderCall<Box<Report>>> {
         let call = Box::pin(self.scan_observation_on(route, options, None, None, observation)).await?;
         Ok(provider_reads::requested_call(call))
     }
@@ -642,8 +654,8 @@ impl Workspace {
         options: &SnapshotOptions,
         query_log: Option<&std::path::Path>,
         captured: Option<scan::CapturedScanEvidence>,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<PopulationReports>> {
+        observation: ProviderOperationObservation,
+    ) -> Result<ProviderCall<PopulationReports>> {
         Box::pin(self.scan_observation_and_route(route, options, query_log, captured, observation)).await?.0
     }
 
@@ -653,8 +665,8 @@ impl Workspace {
         options: &SnapshotOptions,
         query_log: Option<&std::path::Path>,
         captured: Option<scan::CapturedScanEvidence>,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<(Result<culprit_core::ProviderCall<PopulationReports>>, connection::SavedRoute)> {
+        observation: ProviderOperationObservation,
+    ) -> Result<(Result<ProviderCall<PopulationReports>>, connection::SavedRoute)> {
         observation.require_kind(ProviderReadKind::Scan)?;
         let connections = self.connections();
         connections.require_current_route(route)?;
@@ -712,11 +724,11 @@ impl Workspace {
             let mut collected = match result {
                 Ok(collected) => collected,
                 Err(error) => {
-                    return Ok(culprit_core::ProviderCall::completed(Err(error), finalization, acquisition));
+                    return Ok(ProviderCall::completed(Err(error), finalization, acquisition));
                 }
             };
             if let Err(error) = &finalization {
-                return Ok(culprit_core::ProviderCall::unmaterialized_after_finalization(error.clone(), acquisition));
+                return Ok(ProviderCall::unmaterialized_after_finalization(error.clone(), acquisition));
             }
             if let Some(summary) = &acquisition {
                 collected.attach_provider_acquisition(summary.clone())?;
@@ -734,7 +746,7 @@ impl Workspace {
                         .await;
                 if let Err(error) = collected.attach_cloud_posture(posture) {
                     connections.require_current_route(route)?;
-                    return Ok(culprit_core::ProviderCall::completed(Err(error), finalization, acquisition));
+                    return Ok(ProviderCall::completed(Err(error), finalization, acquisition));
                 }
             }
             connections.require_current_route(route)?;
@@ -742,7 +754,7 @@ impl Workspace {
                 .finish(connections.durable_routes(), route.clone(), self.paths.config.clone(), self.secrets.clone())
                 .await;
             connections.require_current_route(route)?;
-            Ok(culprit_core::ProviderCall::completed(completed, finalization, acquisition))
+            Ok(ProviderCall::completed(completed, finalization, acquisition))
         }
         .await;
         Ok((outcome, route.clone()))
@@ -794,7 +806,7 @@ pub(crate) fn capture_fixture_roster() -> std::sync::Arc<culprit_model::Roster> 
 #[cfg(test)]
 mod tests;
 
-fn ensure_source_quiet(provider: &dyn culprit_core::ProviderReads) -> culprit_model::error::Result<()> {
+fn ensure_source_quiet(provider: &dyn ProviderReads) -> culprit_model::error::Result<()> {
     if provider.source_shutdown() == culprit_protocol::SourceShutdown::Unconfirmed {
         return Err(culprit_model::error_detail::CollectionStop::CancellationUnconfirmed.error());
     }

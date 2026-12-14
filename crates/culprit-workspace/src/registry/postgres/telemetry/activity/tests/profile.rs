@@ -1,6 +1,6 @@
 use super::*;
 use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
-use culprit_core::TelemetryProvider;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::{
     error::{Error, ErrorCode, Result},
     error_detail::CollectionStop,
@@ -190,9 +190,8 @@ async fn a_retired_actual_builtin_source_never_authenticates_or_runs_owned_set()
         ..Default::default()
     })
     .unwrap();
-    let mut source = provider
-        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request(), profile: &admission })
-        .unwrap();
+    let mut source =
+        provider.telemetry_source(TelemetryRequest::Profiled { request: &request(), profile: &admission }).unwrap();
     active.store(false, Ordering::Release);
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 0);
@@ -229,9 +228,8 @@ async fn native_route_retirement_cannot_authenticate_or_send_the_pending_setup_b
         ..Default::default()
     })
     .unwrap();
-    let mut source = provider
-        .telemetry_source(culprit_core::TelemetryRequest::Profiled { request: &request(), profile: &admission })
-        .unwrap();
+    let mut source =
+        provider.telemetry_source(TelemetryRequest::Profiled { request: &request(), profile: &admission }).unwrap();
     assert_eq!(CollectionStop::from_error(&source.describe().await.unwrap_err()), CollectionStop::SourceChanged);
     assert_eq!(calls.load(Ordering::Acquire), 1);
     assert_eq!(source.query_count(), 0);

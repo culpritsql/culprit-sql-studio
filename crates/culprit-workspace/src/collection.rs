@@ -1,6 +1,7 @@
 //! Workspace authentication composes with the source-independent capture controller.
+use crate::{SourceProfileAdmission, TelemetryRequest};
 use culprit_core::telemetry::BuiltinCaptureFiles;
-use culprit_core::telemetry::{RecipeExecutionAdmission, SourceProfileAdmission};
+use culprit_core::telemetry::RecipeExecutionAdmission;
 use culprit_protocol::connection_control::CollectorCaptureOutcome;
 mod overhead;
 mod qualification;
@@ -119,11 +120,9 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
             let bound = connections.bound_profile_in(&route.name, request, profile, self.workspace.roster())?;
             registration.profile_source(provider.as_ref(), request, &bound)
         } else if let Some(profile) = builtin {
-            provider
-                .telemetry()?
-                .telemetry_source(culprit_core::TelemetryRequest::Profiled { request, profile: &profile })
+            provider.telemetry()?.telemetry_source(TelemetryRequest::Profiled { request, profile: &profile })
         } else {
-            provider.telemetry()?.telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
+            provider.telemetry()?.telemetry_source(TelemetryRequest::Ordinary(request))
         }
     }
 }

@@ -14,7 +14,7 @@ use crate::telemetry::{
     DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticSignal, FocusedRecipeKind,
     PagedSnapshotDescription, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
     RecipeSelector, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion, SourceObservation,
-    SourceProfileAdmission, StateSnapshotDescription, TelemetryCollection,
+    StateSnapshotDescription, TelemetryCollection,
 };
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeIdentity, SourceContinuity, StateSourceCoverage};
@@ -889,6 +889,7 @@ fn restored_admitted_debt_does_not_grant_a_replacement_source_read() {
 
 #[test]
 fn baseline_source_cost_is_independent_of_an_episode_but_cannot_authorize_an_investigation() {
+    use culprit_protocol::ProfileSelection;
     let original = original();
     let (mut recipe, component) = recipe(&original);
     recipe.purpose = RecipePurpose::Baseline;
@@ -896,13 +897,6 @@ fn baseline_source_cost_is_independent_of_an_episode_but_cannot_authorize_an_inv
     receipt.purpose = RecipePurpose::Baseline;
     assert!(recipe.is_valid());
     let RecipeAdmission::Measured(receipt) = &recipe.admission else { panic!() };
-    let profile = SourceProfileAdmission::new(
-        digest(b"baseline-native-route"),
-        receipt.as_ref().clone(),
-        receipt.tested_budget.clone(),
-        || true,
-    )
-    .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
@@ -910,7 +904,7 @@ fn baseline_source_cost_is_independent_of_an_episode_but_cannot_authorize_an_inv
         ))),
         budget: receipt.tested_budget.clone(),
     };
-    assert!(profile.matches_request(&request));
+    assert!(RecipeSelector::accepts_native_selection(&request, RecipePurpose::Baseline, Some(&receipt.scope)));
     let selected = CollectionRequest {
         subject: request.subject.clone(),
         selection: CollectionSelection::SourceRead {
@@ -921,10 +915,9 @@ fn baseline_source_cost_is_independent_of_an_episode_but_cannot_authorize_an_inv
     };
     selected.validate().unwrap();
     assert!(
-        !profile.matches_request(&selected),
+        !RecipeSelector::accepts_native_selection(&selected, RecipePurpose::Baseline, Some(&receipt.scope)),
         "a baseline receipt cannot admit a focused investigation even on its exact native owner"
     );
-    assert!(profile.matches_native_context(&original.source.activity_read_context().unwrap()));
     assert!(
         DiagnosticInvestigationIntent::new_source_read(
             &original.episode,
@@ -939,49 +932,6 @@ fn baseline_source_cost_is_independent_of_an_episode_but_cannot_authorize_an_inv
     let mut changed_purpose = recipe.clone();
     changed_purpose.purpose = RecipePurpose::Investigation;
     assert!(!changed_purpose.is_valid());
-}
-
-#[test]
-fn baseline_profile_refuses_unknown_role_foreign_native_owner_changed_epoch_and_wider_caller_budget() {
-    let original = original();
-    let (recipe, _) = recipe(&original);
-    let RecipeAdmission::Measured(mut receipt) = recipe.admission else { panic!() };
-    receipt.purpose = RecipePurpose::Baseline;
-    let profile = SourceProfileAdmission::new(
-        digest(b"baseline-native-route"),
-        receipt.as_ref().clone(),
-        receipt.tested_budget.clone(),
-        || true,
-    )
-    .unwrap();
-    let context = original.source.activity_read_context().unwrap();
-    for field in ["unknown-role", "changed-role", "epoch", "database", "member", "clock"] {
-        let mut changed = context.clone();
-        match field {
-            "unknown-role" => changed.database_writable = None,
-            "changed-role" => changed.database_writable = Some(false),
-            "database" => {
-                let CollectionTarget::Database(database) = &mut changed.target else { panic!() };
-                database.incarnation = Some("another-original-database".into());
-            }
-            "epoch" => {
-                let SourcePartition::InstanceLocal { epoch, .. } = &mut changed.partition else { panic!() };
-                *epoch = Some("another-native-process".into());
-            }
-            "clock" => changed.observed_until = "1900-01-01T00:00:00Z".into(),
-            _ => {
-                let SourcePartition::InstanceLocal { member, .. } = &mut changed.partition else { panic!() };
-                *member = None;
-            }
-        }
-        assert!(!profile.matches_native_context(&changed), "{field}");
-    }
-    let mut wider = receipt.tested_budget.clone();
-    wider.max_queries += 1;
-    assert!(
-        SourceProfileAdmission::new(digest(b"baseline-native-route"), receipt.as_ref().clone(), wider, || true)
-            .is_err()
-    );
     let mut value = serde_json::to_value(receipt).unwrap();
     value.as_object_mut().unwrap().remove("purpose");
     assert!(serde_json::from_value::<RecipeCostReceipt>(value).is_err());

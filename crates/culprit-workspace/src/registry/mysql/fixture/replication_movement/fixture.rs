@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::Provider;
+use crate::Provider;
 use culprit_protocol::connection::ConnectionSpec;
 use support::{Conn, Queryable};
 

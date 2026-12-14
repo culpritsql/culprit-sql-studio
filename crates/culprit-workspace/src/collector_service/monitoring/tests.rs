@@ -3,9 +3,12 @@ use crate::collector::analytical::test_support::QualificationFixture;
 use crate::collector::analytical::test_support::QualificationFixtureCase;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::outbox::{NativeQualificationSource, Outbox};
-use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration};
+use crate::{
+    NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, TelemetryProvider,
+    TelemetryRequest,
+};
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::{LiveState, Provider, RecipeQualificationState};
+use culprit_core::{LiveState, RecipeQualificationState};
 use culprit_model::{
     AuthKind, ServerInfo,
     interactive::{ExplainMode, ResultSet},
@@ -60,15 +63,15 @@ struct NativeProvider {
     fixture: QualificationFixture,
     native: Arc<NativeState>,
 }
-impl culprit_core::TelemetryProvider for NativeProvider {
-    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
+impl TelemetryProvider for NativeProvider {
+    fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         let open = |request: &CollectionRequest| {
             assert!(self.fixture.source.matches_request(request).is_ok());
             self.fixture.telemetry_source()
         };
         match input {
-            culprit_core::TelemetryRequest::Ordinary(request) => Ok(open(request)),
-            culprit_core::TelemetryRequest::Profiled { request, profile } => Ok(Box::new(ProfileRead {
+            TelemetryRequest::Ordinary(request) => Ok(open(request)),
+            TelemetryRequest::Profiled { request, profile } => Ok(Box::new(ProfileRead {
                 source: open(request),
                 profile: profile.clone(),
                 native: self.native.clone(),
@@ -77,7 +80,7 @@ impl culprit_core::TelemetryProvider for NativeProvider {
     }
 }
 #[async_trait::async_trait]
-impl culprit_core::ProviderReads for NativeProvider {
+impl ProviderReads for NativeProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
@@ -91,7 +94,7 @@ impl culprit_core::ProviderReads for NativeProvider {
 
 #[async_trait::async_trait]
 impl Provider for NativeProvider {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
         Some(self)
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

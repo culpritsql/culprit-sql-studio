@@ -399,8 +399,35 @@ fn native_provisional_shutdown_and_poison_states_withhold_all_numeric_deltas() {
 
 #[test]
 fn failed_route_acquisition_requires_original_client_bounds_and_cannot_borrow_native_identity() {
+    use culprit_protocol::{
+        ReadConnectionAttempt, ReadConnectionOutcome, ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse,
+        ReadConnectionWork,
+    };
     let metrics = crate::telemetry::ReadWorkMetrics {
-        connection_work: None,
+        connection_work: Some(Box::new(ReadConnectionWork {
+            attempted: 1,
+            omitted_attempts: 0,
+            omitted_phases: 0,
+            active_phases: 0,
+            unconfirmed_phases: 0,
+            attempts: vec![ReadConnectionAttempt {
+                ordinal: 1,
+                connection_use: ReadConnectionUse::Unknown,
+                reader_generation: None,
+                phases: vec![ReadConnectionPhase {
+                    stage: ReadConnectionStage::Acquire,
+                    template_id: None,
+                    outcome: ReadConnectionOutcome::Failed {
+                        code: culprit_model::error::ErrorCode::AuthFailed,
+                        native_code: Some(18456),
+                    },
+                    client_started_at: "2020-01-01T00:00:00Z".into(),
+                    client_finished_at: Some("2020-01-01T00:00:01Z".into()),
+                    client_elapsed_ms: Some(1.0),
+                }],
+                omitted_phases: 0,
+            }],
+        })),
         active_tasks: 0,
         untracked_tasks: 0,
         templates: vec![],
@@ -410,16 +437,8 @@ fn failed_route_acquisition_requires_original_client_bounds_and_cannot_borrow_na
     input.source = None;
     input.engine = None;
     input.read_metrics = Some(metrics);
-    let recorder = culprit_read::ReadConnectionRecorder::default();
-    let attempt = recorder.begin();
-    let phase = attempt.phase(culprit_protocol::ReadConnectionStage::Acquire, None);
-    phase.finish(culprit_protocol::ReadConnectionOutcome::Failed {
-        code: culprit_model::error::ErrorCode::AuthFailed,
-        native_code: Some(18456),
-    });
     input.started_at = "2000-01-01T00:00:00Z".into();
     input.finished_at = Some("2100-01-01T00:00:00Z".into());
-    input.read_metrics.as_mut().unwrap().connection_work = recorder.snapshot().map(Box::new);
     let report = explain(&input).unwrap();
     let view = report.connection_work.unwrap();
     assert!(view.observations.iter().any(|line| line.contains("18456")));
@@ -433,11 +452,10 @@ fn failed_route_acquisition_requires_original_client_bounds_and_cannot_borrow_na
 
 #[test]
 fn pending_original_acquisition_is_explicitly_unconfirmed_and_never_a_login_success() {
-    use culprit_protocol::{ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse};
-    use culprit_read::ReadConnectionRecorder;
-    let recorder = ReadConnectionRecorder::default();
-    let attempt = recorder.begin();
-    let phase = attempt.phase(ReadConnectionStage::Acquire, None);
+    use culprit_protocol::{
+        ReadConnectionAttempt, ReadConnectionOutcome, ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse,
+        ReadConnectionWork,
+    };
     let mut input = evidence();
     input.source = None;
     input.engine = None;
@@ -445,7 +463,27 @@ fn pending_original_acquisition_is_explicitly_unconfirmed_and_never_a_login_succ
     input.finished_at = Some("2100-01-01T00:00:00Z".into());
     input.status = CollectionStatus::Incomplete(CollectionStop::Cancelled);
     let metrics = input.read_metrics.as_mut().unwrap();
-    metrics.connection_work = recorder.snapshot().map(Box::new);
+    metrics.connection_work = Some(Box::new(ReadConnectionWork {
+        attempted: 1,
+        omitted_attempts: 0,
+        omitted_phases: 0,
+        active_phases: 1,
+        unconfirmed_phases: 0,
+        attempts: vec![ReadConnectionAttempt {
+            ordinal: 1,
+            connection_use: ReadConnectionUse::Unknown,
+            reader_generation: None,
+            phases: vec![ReadConnectionPhase {
+                stage: ReadConnectionStage::Acquire,
+                template_id: None,
+                outcome: ReadConnectionOutcome::Pending,
+                client_started_at: "2020-01-01T00:00:00Z".into(),
+                client_finished_at: None,
+                client_elapsed_ms: None,
+            }],
+            omitted_phases: 0,
+        }],
+    }));
     let report = explain(&input).unwrap();
     let connection = report.connection_work.unwrap();
     assert!(connection.limitations.contains(&t!("view.source_overhead.connection.limit.unconfirmed")));
@@ -458,23 +496,37 @@ fn pending_original_acquisition_is_explicitly_unconfirmed_and_never_a_login_succ
     assert_eq!(original.active_phases, 1);
     assert_eq!(original.attempts[0].connection_use, ReadConnectionUse::Unknown);
     assert_eq!(original.attempts[0].phases[0].outcome, ReadConnectionOutcome::Pending);
-    drop(phase);
-    assert_eq!(original.active_phases, 1, "the sealed point is immutable after original owner settlement");
 }
 #[test]
 fn reversed_client_clock_keeps_monotonic_duration_without_manufacturing_native_bounds() {
-    use culprit_protocol::{ReadConnectionOutcome, ReadConnectionStage};
-    use culprit_read::ReadConnectionRecorder;
-    let recorder = ReadConnectionRecorder::default();
-    let attempt = recorder.begin();
-    attempt
-        .phase(ReadConnectionStage::Acquire, None)
-        .finish(ReadConnectionOutcome::Failed { code: culprit_model::error::ErrorCode::Timeout, native_code: None });
-    let mut work = recorder.snapshot().unwrap();
-    let phase = &mut work.attempts[0].phases[0];
-    phase.client_started_at = "2020-01-01T12:00:01Z".into();
-    phase.client_finished_at = Some("2020-01-01T12:00:00Z".into());
-    phase.client_elapsed_ms = Some(5.0);
+    use culprit_protocol::{
+        ReadConnectionAttempt, ReadConnectionOutcome, ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse,
+        ReadConnectionWork,
+    };
+    let work = ReadConnectionWork {
+        attempted: 1,
+        omitted_attempts: 0,
+        omitted_phases: 0,
+        active_phases: 0,
+        unconfirmed_phases: 0,
+        attempts: vec![ReadConnectionAttempt {
+            ordinal: 1,
+            connection_use: ReadConnectionUse::Unknown,
+            reader_generation: None,
+            phases: vec![ReadConnectionPhase {
+                stage: ReadConnectionStage::Acquire,
+                template_id: None,
+                outcome: ReadConnectionOutcome::Failed {
+                    code: culprit_model::error::ErrorCode::Timeout,
+                    native_code: None,
+                },
+                client_started_at: "2020-01-01T12:00:01Z".into(),
+                client_finished_at: Some("2020-01-01T12:00:00Z".into()),
+                client_elapsed_ms: Some(5.0),
+            }],
+            omitted_phases: 0,
+        }],
+    };
     assert!(work.is_valid());
     let mut input = evidence();
     input.started_at = "2020-01-01T12:00:00Z".into();

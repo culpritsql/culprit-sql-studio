@@ -5,7 +5,7 @@ use culprit_protocol::provider_observation::ProviderReadKind;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_core::{LiveState, SnapshotDraft as Snapshot};
 use culprit_model::resources::SpaceUsage;
 use culprit_model::{
     AuthKind, FileKind, ServerInfo,
@@ -17,14 +17,14 @@ use culprit_model::{
 };
 use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};
 use culprit_workspace::{
-    AgentAccess, NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace,
+    AgentAccess, NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, Workspace,
     secrets::{Memory, SecretStore},
 };
 
 struct ReplayProvider(Snapshot);
 
 #[async_trait]
-impl culprit_core::ProviderReads for ReplayProvider {
+impl ProviderReads for ReplayProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&self.0.server.engine).unwrap()
     }

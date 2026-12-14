@@ -32,7 +32,7 @@ async fn capture_source(fixture: CompilationCostFixture, budget: CollectionBudge
     let (binding, focus) = LogicalBinding::admit(&request, LogicalRead::QueryCompilation).unwrap();
     assert!(focus.is_none());
     let reader = compilation_cost_fixture(fixture, &request.budget);
-    let source = binding.bind(reader, &request).unwrap();
+    let source = culprit_read::SnapshotSource::new(reader, binding, &request).unwrap();
     let (_directory, _outbox, manifest, _path) =
         scripted::capture("mssql-cost-script", request, Box::new(source)).await;
     manifest

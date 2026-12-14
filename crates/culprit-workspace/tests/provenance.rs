@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 use async_trait::async_trait;
 use culprit_core::analysis::history::{Preparation, counters};
 use culprit_core::{
-    LiveState, Provider, SnapshotDraft as Snapshot, analysis::history::eviction_comparison, signals::size_baseline,
+    LiveState, SnapshotDraft as Snapshot, analysis::history::eviction_comparison, signals::size_baseline,
 };
 use culprit_model::resources::{OperationalCounter, OperationalCounterKind};
 use culprit_model::{
@@ -19,7 +19,7 @@ use culprit_model::{
 };
 use culprit_mssql::catalog::index_operations::contention::IndexContention;
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_workspace::{NewConnection, Workspace, reading, reports};
+use culprit_workspace::{NewConnection, Provider, ProviderReads, Workspace, reading, reports};
 
 fn snapshot() -> Snapshot {
     serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap()
@@ -163,7 +163,7 @@ fn legacy_report_and_bare_snapshot_have_explicit_origins_without_invented_collec
 
 struct ReplicaReplay;
 #[async_trait]
-impl culprit_core::ProviderReads for ReplicaReplay {
+impl ProviderReads for ReplicaReplay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }

@@ -92,7 +92,7 @@ fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
 }
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot, telemetry::*};
+use culprit_core::{LiveState, SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{
     ServerInfo,
     error::{Error, Result},
@@ -101,6 +101,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
+use culprit_workspace::{Provider, ProviderReads};
 
 #[derive(Clone)]
 struct PlanReader {
@@ -110,7 +111,7 @@ struct PlanReader {
 }
 
 #[async_trait]
-impl culprit_core::ProviderReads for PlanReader {
+impl ProviderReads for PlanReader {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }

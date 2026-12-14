@@ -1,5 +1,4 @@
 use super::*;
-use culprit_core::ProviderReadContext;
 use culprit_model::error::{Error, ErrorCode, ErrorDetail};
 use culprit_model::{
     ServerInfo,
@@ -11,6 +10,7 @@ use culprit_model::{
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
 use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
+use culprit_workspace::ProviderReadContext;
 /// Controlled native-owner result; no real connection, SQL or native cost authority is asserted.
 struct ObservedReplay {
     inner: Replay,
@@ -19,7 +19,7 @@ struct ObservedReplay {
     fail_finalization: Arc<std::sync::Mutex<Option<PathBuf>>>,
 }
 #[async_trait]
-impl culprit_core::ProviderReads for ObservedReplay {
+impl ProviderReads for ObservedReplay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }

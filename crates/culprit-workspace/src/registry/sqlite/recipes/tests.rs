@@ -1,6 +1,6 @@
 use super::super::tests::open;
 use super::*;
-use culprit_core::TelemetryProvider;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::error::ErrorCode;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
@@ -43,7 +43,7 @@ fn the_file_catalog_drives_every_constructor_without_opening_or_creating_a_file(
         assert!(recipe.accepts(&request));
         assert_eq!(select(&request).unwrap().id, recipe.id);
         assert_eq!(catalog.iter().filter(|entry| entry.selector.matches(&request)).count(), 1);
-        let source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+        let source = provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
         assert_eq!(source.query_count(), 0);
         assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
         assert!(!path.exists());
@@ -75,7 +75,7 @@ fn unsupported_native_scope_and_sources_never_borrow_a_file_recipe() {
         assert_eq!(select(&request).err().expect("unregistered request").code, ErrorCode::Unsupported);
         assert!(declarations().iter().all(|recipe| !recipe.accepts(&request)));
         assert_eq!(
-            provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).err().unwrap().code,
+            provider.telemetry_source(TelemetryRequest::Ordinary(&request)).err().unwrap().code,
             ErrorCode::Unsupported
         );
         assert!(!path.exists());

@@ -1,6 +1,6 @@
 use super::*;
 use crate::registry::postgres::fixtures::{self as fixture, AT, BACKEND, REQUEST, Reader as NativeReader};
-use culprit_core::TelemetryProvider;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_model::{
     coverage::StateSourceCoverage,
     error::{Error, ErrorCode, Result},
@@ -147,7 +147,7 @@ fn scripted() -> NativeReader {
         ..Default::default()
     }
 }
-fn source(io: NativeReader, request: &CollectionRequest) -> FrozenSource {
+fn source(io: NativeReader, request: &CollectionRequest) -> FrozenSource<BuiltinCaptureFiles> {
     let reader = FocusedReader::from_fixture(io, selected(request).unwrap(), request.budget.clone(), None, Ok(None));
     FrozenSource::bind(Box::new(reader), bind_postgres_blocking, request).unwrap()
 }
@@ -417,7 +417,7 @@ fn lazy_recipe_and_every_caller_dimension_remain_stricter_without_a_runtime_or_c
     })
     .unwrap();
     let request = request(focus());
-    assert_eq!(provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap().query_count(), 0);
+    assert_eq!(provider.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap().query_count(), 0);
     let descriptor = crate::registry::postgres::recipes::declarations()
         .into_iter()
         .find(|recipe| recipe.id == "postgres.blocking")

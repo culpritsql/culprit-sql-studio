@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_core::{LiveState, SnapshotDraft as Snapshot};
 use culprit_model::{
     AuthKind, ServerInfo,
     error::{Error, Result},
@@ -14,7 +14,7 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_workspace::{NewConnection, Workspace};
+use culprit_workspace::{NewConnection, Provider, ProviderReads, Workspace};
 
 const MB: f64 = 1024.0 * 1024.0;
 
@@ -34,7 +34,7 @@ fn demo(megabytes: u64) -> Snapshot {
 struct Replay(Arc<AtomicU64>);
 
 #[async_trait]
-impl culprit_core::ProviderReads for Replay {
+impl ProviderReads for Replay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }

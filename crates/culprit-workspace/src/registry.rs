@@ -15,8 +15,7 @@ mod sqlite;
 #[cfg(feature = "yugabyte")]
 mod yugabyte;
 
-use crate::ProviderRegistration;
-use culprit_core::Provider;
+use crate::{Provider, ProviderRegistration};
 use culprit_model::{
     EngineId,
     coverage::Source,
@@ -135,7 +134,7 @@ impl DriverSelectionError {
 ))]
 fn driver_owner(
     spec: &ConnectionSpec,
-    context: &culprit_core::ProviderReadContext,
+    context: &crate::ProviderReadContext,
     expected: EngineId,
 ) -> Result<culprit_model::ResolvedEngine> {
     if let Some(owner) = context.admitted_engine() {
@@ -295,8 +294,8 @@ mod tests {
     fn driver_requires_the_admitted_profile_and_wire_owner_to_agree() {
         let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines() {
-            let context = culprit_core::ProviderReadContext::unobserved().with_admitted_template_grammar(owner);
-            let standalone = culprit_core::ProviderReadContext::unobserved();
+            let context = crate::ProviderReadContext::unobserved().with_admitted_template_grammar(owner);
+            let standalone = crate::ProviderReadContext::unobserved();
             let wire = ConnectionSpec { engine: Some(owner.id()), ..Default::default() };
             assert_eq!(driver_owner(&wire, &context, owner.id()).unwrap().id(), owner.id());
             assert!(driver_owner(&ConnectionSpec::default(), &context, owner.id()).is_err());
@@ -511,6 +510,7 @@ mod builtin_safety_tests {
     use culprit_protocol::RecipePurpose;
 
     use super::*;
+    use crate::SourceProfileAdmission;
     use culprit_core::telemetry::*;
     #[test]
     fn selected_registration_not_a_deserialized_policy_admits_only_declared_builtin_pg_readers() {
@@ -622,6 +622,7 @@ mod mysql_safety_tests {
     use culprit_protocol::{CollectionSubject, connection::ConnectionSpec};
 
     use super::*;
+    use crate::SourceProfileAdmission;
     use culprit_core::telemetry::*;
     #[test]
     fn trusted_mysql_registration_admits_baseline_safety_without_factory_work_or_measured_cost() {

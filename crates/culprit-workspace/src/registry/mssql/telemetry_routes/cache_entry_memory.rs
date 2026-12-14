@@ -216,8 +216,7 @@ fn request(focus: CacheEntryMemoryFocus) -> CollectionRequest {
 async fn explicit_valid_construction_is_lazy_and_absent_selectors_never_open_or_read() {
     let mut requested = request(focus().await);
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    let mut source =
-        MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&requested)).unwrap();
+    let mut source = MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&requested)).unwrap();
     assert_eq!(source.query_count(), 0);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let CollectionSelection::Snapshot { input: Some(SnapshotInput::Target(target)), .. } = &mut requested.selection
@@ -227,12 +226,12 @@ async fn explicit_valid_construction_is_lazy_and_absent_selectors_never_open_or_
     let EngineFact::Mssql(MssqlFact::CacheEntryMemorySelection(focus)) = target.as_mut() else { panic!() };
     focus.statements.clear();
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&requested)).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&requested)).is_err());
     requested.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
         MssqlDataset::CacheEntryMemory,
     )));
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&requested)).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&requested)).is_err());
 }
 
 #[tokio::test]

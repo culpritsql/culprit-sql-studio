@@ -1,6 +1,6 @@
 //! Observe, settle and present a single provider operation. Historical telemetry stays separate.
-use crate::ProbeRequest;
-use culprit_core::{ObservedProbeAttempt, ProviderAttempt};
+use crate::{ProbeRequest, ProviderAttempt, ProviderCall, ProviderReadObservation};
+use culprit_core::ObservedProbeAttempt;
 use culprit_model::Roster;
 use culprit_model::{
     ServerInfo,
@@ -32,10 +32,7 @@ pub struct ProjectedRead<T> {
 }
 
 impl<T> ProjectedRead<T> {
-    pub fn finish(
-        observation: culprit_core::ProviderReadObservation,
-        call: culprit_model::error::Result<culprit_core::ProviderCall<T>>,
-    ) -> Self {
+    pub fn finish(observation: ProviderReadObservation, call: culprit_model::error::Result<ProviderCall<T>>) -> Self {
         let attempt = observation.finish_call(call);
         Self {
             acquisition: attempt.acquisition().map(culprit_core::analysis::provider_acquisition::explain),
@@ -47,7 +44,7 @@ impl<T> ProjectedRead<T> {
 
 /// The caller can schedule or cancel the native future. Workspace keeps the receipt until it settles.
 pub type ProbeTask<'a> =
-    Pin<Box<dyn Future<Output = culprit_model::error::Result<culprit_core::ProviderCall<ServerInfo>>> + Send + 'a>>;
+    Pin<Box<dyn Future<Output = culprit_model::error::Result<ProviderCall<ServerInfo>>> + Send + 'a>>;
 
 #[test]
 fn shared_scan_boundary_rejects_bad_windows_before_provider_work() {
@@ -63,9 +60,9 @@ fn shared_scan_boundary_rejects_bad_windows_before_provider_work() {
 
 /// Keep the native receipt and finalization while withholding a server that does not own this route.
 pub(crate) fn bind_probe_owner(
-    call: culprit_core::ProviderCall<ServerInfo>,
+    call: ProviderCall<ServerInfo>,
     expected: Option<culprit_model::EngineId>,
-) -> culprit_core::ProviderCall<ServerInfo> {
+) -> ProviderCall<ServerInfo> {
     let (original, finalization, acquisition) = call.into_parts();
     let result = original.expect("a probe always records its native result");
     let result = result.and_then(|server| {
@@ -75,7 +72,7 @@ pub(crate) fn bind_probe_owner(
             Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")))
         }
     });
-    culprit_core::ProviderCall::completed(result, finalization, acquisition)
+    ProviderCall::completed(result, finalization, acquisition)
 }
 
 fn project_probe_attempt(attempt: ProviderAttempt<ServerInfo>) -> culprit_model::error::Result<ObservedProbeAttempt> {
@@ -142,9 +139,7 @@ pub fn present_probe_attempt(
     }
 }
 
-pub(crate) fn requested_call(
-    call: culprit_core::ProviderCall<crate::PopulationReports>,
-) -> culprit_core::ProviderCall<Box<culprit_core::Report>> {
+pub(crate) fn requested_call(call: ProviderCall<crate::PopulationReports>) -> ProviderCall<Box<culprit_core::Report>> {
     call.map(|reports| reports.requested)
 }
 
@@ -184,7 +179,7 @@ impl crate::Workspace {
         schedule: impl FnOnce(ProbeTask<'a>) -> F,
     ) -> culprit_model::error::Result<ObservedProbeAttempt>
     where
-        F: Future<Output = culprit_model::error::Result<culprit_core::ProviderCall<ServerInfo>>>,
+        F: Future<Output = culprit_model::error::Result<ProviderCall<ServerInfo>>>,
     {
         let observation = self.begin_provider_read(ProviderReadKind::Probe)?;
         let operation = observation.operation()?;
@@ -207,10 +202,10 @@ impl crate::Workspace {
     /// The caller can select a captured or already-bound scan while Workspace owns its observation.
     pub async fn scan_attempt<T, F>(
         &self,
-        start: impl FnOnce(culprit_core::ProviderOperationObservation) -> F,
+        start: impl FnOnce(crate::ProviderOperationObservation) -> F,
     ) -> culprit_model::error::Result<ProjectedRead<T>>
     where
-        F: Future<Output = culprit_model::error::Result<culprit_core::ProviderCall<T>>>,
+        F: Future<Output = culprit_model::error::Result<ProviderCall<T>>>,
     {
         let observation = self.begin_provider_read(ProviderReadKind::Scan)?;
         let result = start(observation.operation()?).await;

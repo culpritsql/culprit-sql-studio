@@ -40,7 +40,7 @@ fn readable_names(text: &str) -> String {
 pub(crate) async fn describe_switches(
     blocking: &crate::BlockingPool,
     changes: &mut Changes,
-    provider: &dyn culprit_core::ProviderReads,
+    provider: &dyn crate::ProviderReads,
     limit: usize,
     engine: ResolvedEngine,
     roster: &std::sync::Arc<Roster>,

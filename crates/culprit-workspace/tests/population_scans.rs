@@ -3,7 +3,7 @@ use culprit_protocol::provider_observation::ProviderReadKind;
 #[cfg(feature = "collector")]
 mod completed_runtime;
 use async_trait::async_trait;
-use culprit_core::{Check, Finding, LiveState, PopulationSnapshots, Provider, SnapshotDraft as Snapshot};
+use culprit_core::{Check, Finding, LiveState, PopulationSnapshots, SnapshotDraft as Snapshot};
 use culprit_model::reports::verification::VerifyStatus;
 use culprit_model::{
     ServerInfo,
@@ -19,6 +19,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
+use culprit_workspace::{Provider, ProviderReads};
 use culprit_workspace::{ProviderRegistration, Workspace};
 use std::sync::{
     Arc, Mutex,
@@ -46,7 +47,7 @@ impl Drop for NativeProvider {
     }
 }
 #[async_trait]
-impl culprit_core::ProviderReads for NativeProvider {
+impl ProviderReads for NativeProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.0.owner
     }

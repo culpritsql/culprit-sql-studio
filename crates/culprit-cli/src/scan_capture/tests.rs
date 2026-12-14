@@ -8,7 +8,7 @@ mod numa_nodes;
 mod tempdb_metadata_memory;
 use super::*;
 use clap::Parser;
-use culprit_core::{LiveState, Provider, SnapshotDraft as Snapshot};
+use culprit_core::{LiveState, SnapshotDraft as Snapshot};
 use culprit_model::{
     AuthKind, ServerInfo, error_detail::CollectionStop, interactive::ExplainMode, snapshot_options::SnapshotOptions,
 };
@@ -17,7 +17,10 @@ use culprit_protocol::SourceShutdown;
 use culprit_workspace::collector::analytical::test_support::LocalCaptureFixture;
 use culprit_workspace::fixture_admission::cases::MemoryClerkCase;
 use culprit_workspace::fixture_admission::recorded::memory_clerk_evidence;
-use culprit_workspace::{LocalCaptureIdTask, LocalCapturedAnalysis, NewConnection, ProviderRegistration};
+use culprit_workspace::{
+    LocalCaptureIdTask, LocalCapturedAnalysis, NewConnection, Provider, ProviderCall, ProviderOperationObservation,
+    ProviderReads, ProviderRegistration,
+};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -81,7 +84,7 @@ impl Drop for PendingSnapshot {
 
 struct ScanProvider(Arc<AtomicUsize>, Option<Arc<PendingScan>>, Option<&'static str>);
 #[async_trait::async_trait]
-impl culprit_core::ProviderReads for ScanProvider {
+impl ProviderReads for ScanProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
@@ -497,7 +500,7 @@ async fn observed_captured_scan(
 }
 async fn observe<T>(
     workspace: &Workspace,
-    start: impl std::ops::AsyncFnOnce(culprit_core::ProviderOperationObservation) -> Result<culprit_core::ProviderCall<T>>,
+    start: impl std::ops::AsyncFnOnce(ProviderOperationObservation) -> Result<ProviderCall<T>>,
 ) -> Result<T> {
     let owner = workspace.begin_provider_read(ProviderReadKind::Scan)?;
     let result = start(owner.operation()?).await;

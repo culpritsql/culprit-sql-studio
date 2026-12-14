@@ -194,7 +194,7 @@ mod tests {
     struct ComparisonProvider(Arc<ComparisonCalls>);
 
     #[async_trait::async_trait]
-    impl culprit_core::ProviderReads for ComparisonProvider {
+    impl culprit_workspace::ProviderReads for ComparisonProvider {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::POSTGRES)).unwrap()
         }
@@ -226,7 +226,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl culprit_core::Provider for ComparisonProvider {
+    impl culprit_workspace::Provider for ComparisonProvider {
         async fn live(&self) -> Result<culprit_core::LiveState> {
             panic!("comparison must not open live view")
         }
@@ -246,7 +246,7 @@ mod tests {
                 culprit_workspace::ProviderRegistration::new(
                     culprit_portable_roster::engine_ids::POSTGRES,
                     Arc::new(move |_, _| {
-                        Ok(Box::new(ComparisonProvider(calls.clone())) as Box<dyn culprit_core::Provider>)
+                        Ok(Box::new(ComparisonProvider(calls.clone())) as Box<dyn culprit_workspace::Provider>)
                     }),
                     culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                     Vec::new(),

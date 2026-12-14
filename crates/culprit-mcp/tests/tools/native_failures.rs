@@ -52,7 +52,7 @@ impl NativeFailure {
 }
 
 #[async_trait]
-impl culprit_core::ProviderReads for NativeFailure {
+impl ProviderReads for NativeFailure {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.native.engine()
     }
@@ -112,7 +112,7 @@ impl Provider for NativeFailure {
         }
         Err(self.native.explain(FAILED_SQL, ExplainMode::Estimated).await.unwrap_err())
     }
-    async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {
+    async fn statement_types(&self, sql: &str) -> Result<Option<Vec<culprit_workspace::ServerStatement>>> {
         self.native.statement_types(sql).await
     }
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {

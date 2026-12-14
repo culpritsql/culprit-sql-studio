@@ -1,5 +1,5 @@
 //! A local provider reply used by the desktop and MCP progress entry tests.
-use culprit_core::{LiveState, Provider, QueryProgress};
+use culprit_core::{LiveState, QueryProgress};
 use culprit_model::{
     AuthKind, ServerInfo,
     error::Result,
@@ -10,7 +10,9 @@ use culprit_model::{
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_workspace::plan_io;
-use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
+use culprit_workspace::{
+    NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, Workspace,
+};
 use std::sync::Arc;
 
 pub const CONNECTION: &str = "progress-source";
@@ -55,7 +57,7 @@ pub fn configure(workspace: Workspace, foreign_child: bool) -> Workspace {
 struct ProgressReply(QueryProgress);
 
 #[async_trait::async_trait]
-impl culprit_core::ProviderReads for ProgressReply {
+impl ProviderReads for ProgressReply {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap()
     }

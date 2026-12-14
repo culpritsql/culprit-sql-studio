@@ -1,13 +1,12 @@
 //! Keep the admitted readable-secondary question and original activity receipt at the host.
 
 use crate::{
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::replication::recovery::{RecoveryRead, recovery_origin};
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::LocalResourceReadScope;
 use culprit_protocol::request_work::NativeRequestOrigin;
 
@@ -36,9 +35,7 @@ fn bind_recovery_read(read: RecoveryRead, request: &CollectionRequest) -> Result
     Ok(FrozenObservation { description, records: vec![record] })
 }
 
-pub fn bind_recovery_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = RecoveryRead, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
-    FrozenSource::bind(reader, bind_recovery_read, request)
+pub fn prepare_recovery_capture(request: &CollectionRequest) -> Result<FrozenBinding<RecoveryRead>> {
+    request.validate()?;
+    Ok(FrozenBinding::new(request.clone(), bind_recovery_read))
 }

@@ -1,13 +1,12 @@
 //! Bind the settled SQL Server census at the native host.
 
 use crate::{
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::activity::MssqlActivityPoint;
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::activity::ActivityFrame;
 
 pub fn bind_census(frame: ActivityFrame<MssqlActivityPoint>) -> Result<FrozenObservation> {
@@ -27,24 +26,18 @@ pub fn require_census_selection(request: &CollectionRequest) -> Result<()> {
     Ok(())
 }
 
-pub fn bind_census_capture(
-    reader: Box<
-        dyn culprit_read::NativeFrozenCapture<Frame = ActivityFrame<MssqlActivityPoint>, Work = SourceReadMetrics>,
-    >,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
+pub fn prepare_census_capture(request: &CollectionRequest) -> Result<FrozenBinding<ActivityFrame<MssqlActivityPoint>>> {
     require_census_selection(request)?;
-    FrozenSource::bind(reader, |frame, _| bind_census(frame), request)
+    Ok(FrozenBinding::new(request.clone(), |frame, _| bind_census(frame)))
 }
 
-pub fn activity_read_approval(
-    request: &CollectionRequest,
-    admission: &SourceProfileAdmission,
+pub fn activity_read_approval<G>(
+    guard: G,
+    builtin_policy: Option<&BuiltinRecipeSafety>,
     verify_builtin: impl FnOnce(&BuiltinRecipeSafety) -> Result<bool>,
-) -> Result<culprit_mssql::activity::profile::ActivityReadApproval<culprit_read::NativeProfileGuard>> {
+) -> Result<culprit_mssql::activity::profile::ActivityReadApproval<G>> {
     use culprit_mssql::activity::profile::ActivityReadApproval;
-    let guard = admission.open_guard(request)?;
-    if let Some(policy) = admission.builtin_policy() {
+    if let Some(policy) = builtin_policy {
         if !verify_builtin(policy)? {
             return Err(CollectionStop::SourceChanged.error());
         }

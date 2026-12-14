@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 #[cfg(test)]
 use culprit_workspace::LocalCaptureByIdRequest;
 
-type ScanTask<'a> = Pin<Box<dyn Future<Output = Result<culprit_core::ProviderCall<Box<Report>>>> + 'a>>;
+type ScanTask<'a> = Pin<Box<dyn Future<Output = Result<culprit_workspace::ProviderCall<Box<Report>>>> + 'a>>;
 
 #[derive(Args, Default)]
 #[command(group(clap::ArgGroup::new("captured_original").multiple(false)))]
@@ -74,15 +74,15 @@ impl CapturedScanArgs {
 pub(crate) fn scan<'a>(
     workspace: &'a Workspace,
     args: &'a crate::ScanArgs,
-    observation: culprit_core::ProviderOperationObservation,
+    observation: culprit_workspace::ProviderOperationObservation,
 ) -> ScanTask<'a> {
     Box::pin(scan_body(workspace, args, observation))
 }
 async fn scan_body(
     workspace: &Workspace,
     args: &crate::ScanArgs,
-    observation: culprit_core::ProviderOperationObservation,
-) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+    observation: culprit_workspace::ProviderOperationObservation,
+) -> Result<culprit_workspace::ProviderCall<Box<Report>>> {
     let options = args.try_snapshot_options()?;
     match (&args.captured.evidence_outbox, args.captured.original()?) {
         (None, None) => {
@@ -113,7 +113,7 @@ fn captured_scan<'a>(
     reader: &'a dyn LocalCaptureIdReader,
     original: CapturedOriginal<'a>,
     cancellation: &'a CancellationToken,
-    observation: culprit_core::ProviderOperationObservation,
+    observation: culprit_workspace::ProviderOperationObservation,
 ) -> ScanTask<'a> {
     Box::pin(captured_scan_body(workspace, args, reader, original, cancellation, observation))
 }
@@ -123,8 +123,8 @@ async fn captured_scan_body(
     reader: &dyn LocalCaptureIdReader,
     original: CapturedOriginal<'_>,
     cancellation: &CancellationToken,
-    observation: culprit_core::ProviderOperationObservation,
-) -> Result<culprit_core::ProviderCall<Box<Report>>> {
+    observation: culprit_workspace::ProviderOperationObservation,
+) -> Result<culprit_workspace::ProviderCall<Box<Report>>> {
     let route = workspace.capture_local_scan(&args.connection, original.attachment)?;
     let captured = read(&route, reader, original.observation_id, cancellation).await?;
     let options = args.try_snapshot_options()?;
@@ -133,7 +133,9 @@ async fn captured_scan_body(
 }
 
 /// The selected public scan may return a large Report; only this adapter transports it into CLI ownership.
-fn boxed_report<'a>(work: impl Future<Output = Result<culprit_core::ProviderCall<Box<Report>>>> + 'a) -> ScanTask<'a> {
+fn boxed_report<'a>(
+    work: impl Future<Output = Result<culprit_workspace::ProviderCall<Box<Report>>>> + 'a,
+) -> ScanTask<'a> {
     Box::pin(work)
 }
 

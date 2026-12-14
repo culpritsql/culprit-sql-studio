@@ -1,9 +1,9 @@
 use super::*;
 use crate::collector::{capture::CollectionAdmissionWindow, fleet::FleetSourceAdmission};
-use crate::{NewConnection, ProviderRegistration};
+use crate::{NewConnection, Provider, ProviderReads, ProviderRegistration, TelemetryProvider, TelemetryRequest};
 use culprit_auth::{AuthenticationInput, DatabaseAuthentication, DatabaseCredential};
+use culprit_core::LiveState;
 use culprit_core::telemetry::NativeDataset;
-use culprit_core::{LiveState, Provider};
 use culprit_model::Secret;
 use culprit_model::{
     AuthKind, EngineId, Environment, ServerInfo,
@@ -156,15 +156,15 @@ impl UnusedSecrets {
     }
 }
 struct ProviderProbe(Arc<Boundaries>);
-impl culprit_core::TelemetryProvider for ProviderProbe {
-    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
+impl TelemetryProvider for ProviderProbe {
+    fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         input.require_ordinary()?;
         self.0.sources.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(SourceProbe(self.0.clone())))
     }
 }
 #[async_trait::async_trait]
-impl culprit_core::ProviderReads for ProviderProbe {
+impl ProviderReads for ProviderProbe {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -178,7 +178,7 @@ impl culprit_core::ProviderReads for ProviderProbe {
 
 #[async_trait::async_trait]
 impl Provider for ProviderProbe {
-    fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
+    fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
         Some(self)
     }
     async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {

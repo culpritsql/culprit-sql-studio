@@ -3,11 +3,12 @@
 use culprit_mssql_portable::plan::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
 
 use super::*;
-use crate::{ConnectionSettings, NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
-use async_trait::async_trait;
-use culprit_core::{
-    LiveState, Provider, ProviderAcquisitionReport, ProviderReadContext, SnapshotDraft as Snapshot, telemetry::*,
+use crate::{
+    ConnectionSettings, NewConnection, Provider, ProviderConstructionPolicy, ProviderReadContext, ProviderReads,
+    ProviderRegistration, Workspace,
 };
+use async_trait::async_trait;
+use culprit_core::{LiveState, ProviderAcquisitionReport, SnapshotDraft as Snapshot, telemetry::*};
 use culprit_model::{
     AuthKind, EngineId,
     error::{Error, ErrorCode, Result},
@@ -60,7 +61,7 @@ fn failure() -> Error {
         .with_detail(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::ByteLimit))
 }
 #[async_trait]
-impl culprit_core::ProviderReads for FixtureProvider {
+impl ProviderReads for FixtureProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }

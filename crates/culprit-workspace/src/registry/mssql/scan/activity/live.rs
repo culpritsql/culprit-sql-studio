@@ -1,6 +1,6 @@
 //! Installed SQL Server Live binding and session-action qualification tests through `MssqlBinding`.
 use super::super::super::MssqlBinding;
-use culprit_core::Provider;
+use crate::Provider;
 use culprit_model::{Environment, SessionAction, error::ErrorCode};
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::scripted::{

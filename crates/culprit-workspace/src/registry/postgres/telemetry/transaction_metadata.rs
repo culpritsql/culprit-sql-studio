@@ -3,12 +3,13 @@
 use super::*;
 #[cfg(test)]
 use culprit_core::read_adapter::FrozenObservation;
-use culprit_core::read_adapter::{FrozenSource, bind_postgres_transaction};
+use culprit_core::read_adapter::bind_postgres_transaction;
 use culprit_model::{ActivityKey, error::Result, identity::NativeIdentity};
 use culprit_postgres_portable::capture::PostgresQuestion;
 #[cfg(test)]
 use culprit_postgres_provider::capture::FocusedReader;
 use culprit_postgres_provider::capture::TransactionRequest;
+use culprit_read::{FrozenSource, bind_profiled_source};
 
 pub(in crate::registry::postgres) use culprit_postgres_provider::capture::transaction_metadata_budget as bounded_budget;
 pub(in crate::registry::postgres) fn source(
@@ -38,7 +39,7 @@ fn open(
     request.budget = bounded_budget(&request.budget);
     let reader = driver.read_focused(selected(&request)?, request.budget.clone(), profile.clone(), Ok(None));
     let frozen = FrozenSource::bind(Box::new(reader), bind_postgres_transaction, &request)?;
-    Ok(culprit_core::read_adapter::bind_profiled_source(frozen, profile))
+    Ok(bind_profiled_source(frozen, profile))
 }
 fn question(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceReadExecutionScope)> {
     let CollectionSelection::SourceRead { focus, execution } = &request.selection else {

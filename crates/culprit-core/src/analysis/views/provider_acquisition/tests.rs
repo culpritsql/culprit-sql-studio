@@ -1,57 +1,76 @@
 use super::{explain, explain_snapshot};
 use crate::{
-    ProviderAcquisitionReport, ProviderAcquisitionSummary, ProviderReadObservation, RecordedProviderAcquisition,
+    ProviderAcquisitionReport, ProviderAcquisitionSummary, ProviderReaderSummary, RecordedProviderAcquisition,
+    telemetry::ReadWorkSummary,
 };
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_model::t;
+use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::SourceAdmissionRoute;
-use culprit_protocol::SourceShutdown;
-use culprit_protocol::provider_observation::ProviderReadDisposition;
-use culprit_protocol::provider_observation::ProviderReadKind;
-use culprit_read::{ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
+use culprit_protocol::provider_observation::{
+    ProviderReadCoverage, ProviderReadDisposition, ProviderReadGap, ProviderReadKind, ProviderReaderDisposition,
+    ProviderSetupAccounting,
+};
+
+fn empty_work() -> Box<ReadWorkSummary> {
+    Box::new(ReadWorkSummary {
+        connection_work: None,
+        active_tasks: 0,
+        untracked_tasks: 0,
+        templates: vec![],
+        native_session_work: None,
+    })
+}
+
 fn summary(separate: bool, complete: bool) -> ProviderAcquisitionSummary {
-    let owner =
-        ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Scan).unwrap();
-    let operation = owner.operation().unwrap();
-    operation.bind_route(SourceAdmissionRoute::SavedConnection { name: "pg-demo".into() });
-    operation.bind_engine(culprit_portable_roster::engine_ids::POSTGRES);
-    let context = operation.context();
-    if complete {
-        context.complete_reader_coverage();
-    }
-    let reader = context.reader(culprit_portable_roster::engine_ids::POSTGRES);
-    let metrics = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster()
-            .require(&culprit_portable_roster::engine_ids::POSTGRES)
-            .unwrap()
-            .grammar(),
-    );
-    let id = metrics.begin("SELECT 'private-source-canary'");
-    metrics.finish(
-        id.as_deref(),
-        std::time::Duration::from_millis(2),
-        &ReadProgress::default(),
-        &ReadTaskOutcome::default(),
-    );
-    reader.checkpoint(3, metrics.snapshot().map(Into::into));
-    if separate {
-        reader.setup_checkpoint(
-            1,
-            ReadMetricsRecorder::with_grammar(
-                culprit_portable_roster::builtin_roster()
-                    .require(&culprit_portable_roster::engine_ids::POSTGRES)
-                    .unwrap()
-                    .grammar(),
-            )
-            .snapshot()
-            .map(Into::into),
-        );
+    let mut work = empty_work();
+    work.templates.push(ReadQueryMetrics {
+        template_id: digest(b"SELECT $1"),
+        statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
+        completed_tasks: 1,
+        failures: 0,
+        timeouts: 0,
+        cancellations: 0,
+        unconfirmed_cancellations: 0,
+        stop_causes: vec![],
+        rows_decoded: "0".into(),
+        charged_value_bytes: "0".into(),
+        client_elapsed_ms: 2.0,
+    });
+    let (setup_accounting, setup_queries, setup_work) = if separate {
+        (ProviderSetupAccounting::Separate, Some(1), Some(empty_work()))
     } else {
-        reader.setup_included();
+        (ProviderSetupAccounting::IncludedInReaderWork, None, None)
+    };
+    ProviderAcquisitionSummary {
+        observation_id: "0123456789abcdef0123456789abcdef".into(),
+        kind: ProviderReadKind::Scan,
+        route: Some(SourceAdmissionRoute::SavedConnection { name: "pg-demo".into() }),
+        engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
+        client_started_at: "2026-11-21T00:00:00Z".into(),
+        client_finished_at: "2026-11-21T00:00:01Z".into(),
+        client_elapsed_ms: 2.0,
+        native_disposition: ProviderReadDisposition::Quiescent,
+        coverage: if complete {
+            ProviderReadCoverage::Complete
+        } else {
+            ProviderReadCoverage::Partial { gaps: vec![ProviderReadGap::PartialReaderCoverage] }
+        },
+        factory: None,
+        original_failure: None,
+        finalization_failure: None,
+        readers: vec![ProviderReaderSummary {
+            reader_id: 1,
+            engine: culprit_portable_roster::engine_ids::POSTGRES,
+            setup_accounting,
+            queries: Some(3),
+            setup_queries,
+            work: Some(work),
+            setup_work,
+            disposition: ProviderReaderDisposition::Quiescent,
+        }],
+        omitted_readers: 0,
     }
-    reader.finish(SourceShutdown::Quiescent);
-    operation
-        .source_finished(&Ok::<(), culprit_model::error::Error>(()), ProviderReadDisposition::Quiescent, Ok(()))
-        .unwrap()
 }
 #[test]
 fn total_counts_setup_once_and_withholds_the_total_for_partial_reader_coverage() {

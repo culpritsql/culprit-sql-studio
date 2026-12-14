@@ -2,7 +2,7 @@ use super::*;
 use crate::capture_fixtures::activity::activity_evidence_cases;
 use crate::capture_fixtures::activity::activity_observation;
 use culprit_admission::SourceGate;
-use culprit_core::read_adapter::{FrozenObservation, FrozenSource, ObservationReader};
+use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::*;
 use culprit_model::{
@@ -20,6 +20,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourcePartition, SourceShutdown,
 };
+use culprit_read::{FrozenSource, ObservationReader};
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},

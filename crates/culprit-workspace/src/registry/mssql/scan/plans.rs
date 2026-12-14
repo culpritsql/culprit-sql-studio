@@ -6,8 +6,8 @@ use culprit_mssql::plan_cache::definitions::{MssqlCachedDefinition, MssqlRetaine
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::super::MssqlBinding;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::{
-    TelemetryProvider,
     analysis::plan_presentation::{PlanInput, insights_in},
     engines::PlanView,
     telemetry::*,
@@ -111,7 +111,7 @@ pub(in crate::registry::mssql) async fn bind_cached_record(
         ))),
         budget: capture_budgets::retained_definitions(&CollectionBudget::default()),
     };
-    let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))?;
+    let mut source = MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&request))?;
     let outcome = async {
         let initial = source.describe().await?;
         let CollectionRead::Page { records, next_cursor } =
@@ -167,7 +167,7 @@ pub(super) async fn bind_retained_row(
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
         budget: capture_budgets::retained_definitions(&budget),
     };
-    let mut source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request))?;
+    let mut source = MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&request))?;
     let outcome = async {
         let initial = source.describe().await?;
         let CollectionRead::Page { records, next_cursor } =

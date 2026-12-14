@@ -8,32 +8,60 @@ use culprit_mssql::resources::session_read::{
 use culprit_protocol::SourceWorkState;
 use culprit_protocol::{CollectionBudget, CollectionStop};
 use culprit_protocol::{MAX_READ_CONNECTION_ATTEMPTS, MAX_READ_CONNECTION_PHASES};
-use culprit_protocol::{ReadConnectionAttempt, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse};
-use culprit_read::{ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress, ReadTaskOutcome};
+use culprit_protocol::{
+    ReadConnectionAttempt, ReadConnectionOutcome, ReadConnectionPhase, ReadConnectionStage, ReadConnectionUse,
+    ReadConnectionWork, ReadQueryMetrics,
+};
 
 fn failure() -> ReadConnectionOutcome {
     ReadConnectionOutcome::Failed { code: culprit_model::error::ErrorCode::ConnectionFailed, native_code: None }
 }
-fn failed_roster(count: usize) -> ReadWorkMetrics {
-    let recorder = ReadConnectionRecorder::default();
-    for _ in 0..count {
-        let attempt = recorder.begin();
-        attempt.connection_use(ReadConnectionUse::FreshConnection);
-        let acquire = attempt.phase(ReadConnectionStage::Acquire, None);
-        attempt.phase(ReadConnectionStage::RouteSelection, None).finish(ReadConnectionOutcome::Completed);
-        attempt.phase(ReadConnectionStage::Transport, None).finish(failure());
-        acquire.finish(failure());
+fn phase_entry(stage: ReadConnectionStage, outcome: ReadConnectionOutcome) -> ReadConnectionPhase {
+    ReadConnectionPhase {
+        stage,
+        template_id: None,
+        outcome,
+        client_started_at: "2026-11-23T01:00:00Z".into(),
+        client_finished_at: Some("2026-11-23T01:00:01Z".into()),
+        client_elapsed_ms: Some(1.0),
     }
-    let mut metrics: ReadWorkMetrics = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster()
-            .require(&culprit_portable_roster::engine_ids::MSSQL)
-            .unwrap()
-            .grammar(),
-    )
-    .snapshot()
-    .unwrap()
-    .into();
-    metrics.connection_work = recorder.snapshot().map(Box::new);
+}
+fn empty_read_metrics() -> ReadWorkMetrics {
+    ReadWorkMetrics {
+        connection_work: None,
+        active_tasks: 0,
+        untracked_tasks: 0,
+        templates: vec![],
+        native_session_work: None,
+    }
+}
+fn failed_roster(count: usize) -> ReadWorkMetrics {
+    let retained = count.min(MAX_READ_CONNECTION_ATTEMPTS);
+    let omitted = count - retained;
+    let attempts = (0..retained)
+        .map(|index| ReadConnectionAttempt {
+            ordinal: (index + 1) as u32,
+            connection_use: ReadConnectionUse::FreshConnection,
+            reader_generation: None,
+            phases: vec![
+                phase_entry(ReadConnectionStage::Acquire, failure()),
+                phase_entry(ReadConnectionStage::RouteSelection, ReadConnectionOutcome::Completed),
+                phase_entry(ReadConnectionStage::Transport, failure()),
+            ],
+            omitted_phases: 0,
+        })
+        .collect();
+    let mut metrics = empty_read_metrics();
+    if count > 0 {
+        metrics.connection_work = Some(Box::new(ReadConnectionWork {
+            attempted: count as u32,
+            omitted_attempts: omitted as u32,
+            omitted_phases: (omitted * 3) as u32,
+            active_phases: 0,
+            unconfirmed_phases: 0,
+            attempts,
+        }));
+    }
     metrics
 }
 fn unavailable_native() -> NativeSessionReadWork {
@@ -149,23 +177,42 @@ fn omitted_active_unconfirmed_and_absent_connection_observations_are_not_complet
     let omitted = failed_roster(MAX_READ_CONNECTION_ATTEMPTS + 1);
     assert!(omitted.is_valid());
     assert!(!omitted.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
-    let recorder = ReadConnectionRecorder::default();
-    let attempt = recorder.begin();
-    attempt.connection_use(ReadConnectionUse::FreshConnection);
-    let phase = attempt.phase(ReadConnectionStage::Acquire, None);
-    let mut metrics = failed_roster(1);
-    metrics.connection_work = recorder.snapshot().map(Box::new);
-    assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
-    drop(phase);
-    metrics.connection_work = recorder.snapshot().map(Box::new);
-    assert!(metrics.is_valid());
-    assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
-    for _ in 0..MAX_READ_CONNECTION_PHASES + 1 {
-        attempt.phase(ReadConnectionStage::RouteSelection, None).finish(ReadConnectionOutcome::Completed);
+
+    let mut pending = failed_roster(1);
+    {
+        let work = pending.connection_work.as_mut().unwrap();
+        work.active_phases = 1;
+        work.attempts[0].phases.truncate(1);
+        work.attempts[0].phases[0].outcome = ReadConnectionOutcome::Pending;
+        work.attempts[0].phases[0].client_finished_at = None;
+        work.attempts[0].phases[0].client_elapsed_ms = None;
     }
-    metrics.connection_work = recorder.snapshot().map(Box::new);
-    assert!(metrics.connection_work.as_ref().unwrap().omitted_phases > 0);
-    assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
+    assert!(pending.is_valid());
+    assert!(!pending.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
+
+    let mut unconfirmed = failed_roster(1);
+    {
+        let work = unconfirmed.connection_work.as_mut().unwrap();
+        work.unconfirmed_phases = 1;
+        work.attempts[0].phases.truncate(1);
+        work.attempts[0].phases[0].outcome = ReadConnectionOutcome::Unconfirmed;
+    }
+    assert!(unconfirmed.is_valid());
+    assert!(!unconfirmed.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
+
+    let mut omitted_phases = failed_roster(1);
+    {
+        let work = omitted_phases.connection_work.as_mut().unwrap();
+        work.omitted_phases = 2;
+        work.attempts[0].omitted_phases = 2;
+        while work.attempts[0].phases.len() < MAX_READ_CONNECTION_PHASES {
+            work.attempts[0]
+                .phases
+                .push(phase_entry(ReadConnectionStage::RouteSelection, ReadConnectionOutcome::Completed));
+        }
+    }
+    assert!(omitted_phases.is_valid());
+    assert!(!omitted_phases.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
 }
 
 #[test]
@@ -176,20 +223,24 @@ fn any_dispatched_active_or_untracked_read_work_withholds_the_proof() {
     let mut untracked = failed_roster(1);
     untracked.untracked_tasks = 1;
     assert!(!untracked.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
-    let recorder = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster()
-            .require(&culprit_portable_roster::engine_ids::MSSQL)
-            .unwrap()
-            .grammar(),
-    );
-    let template = recorder.begin("SELECT /* culprit */ 1");
-    recorder.finish(
-        template.as_deref(),
-        std::time::Duration::ZERO,
-        &ReadProgress::default(),
-        &ReadTaskOutcome::default(),
-    );
-    let mut dispatched = ReadWorkMetrics::from(recorder.snapshot().unwrap());
+    let grammar = culprit_portable_roster::builtin_roster()
+        .require(&culprit_portable_roster::engine_ids::MSSQL)
+        .unwrap()
+        .grammar();
+    let mut dispatched = empty_read_metrics();
+    dispatched.templates.push(ReadQueryMetrics {
+        template_id: digest(b"SELECT /* culprit */ @p"),
+        statement: culprit_model::plan::DefinitionPayload::sql_with_grammar("SELECT /* culprit */ 1", grammar),
+        completed_tasks: 1,
+        failures: 0,
+        timeouts: 0,
+        cancellations: 0,
+        unconfirmed_cancellations: 0,
+        stop_causes: vec![],
+        rows_decoded: "0".into(),
+        charged_value_bytes: "0".into(),
+        client_elapsed_ms: 0.0,
+    });
     dispatched.connection_work = failed_roster(1).connection_work;
     assert!(dispatched.is_valid());
     assert!(!dispatched.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
@@ -265,15 +316,7 @@ fn unavailable_native_work_must_not_hide_intervals_qualification_or_another_unkn
     assert!(metrics.is_valid());
     assert!(!metrics.proves_pre_dispatch_connection_failure(SourceWorkState::Quiescent));
 
-    let empty: ReadWorkMetrics = ReadMetricsRecorder::with_grammar(
-        culprit_portable_roster::builtin_roster()
-            .require(&culprit_portable_roster::engine_ids::MSSQL)
-            .unwrap()
-            .grammar(),
-    )
-    .snapshot()
-    .unwrap()
-    .into();
+    let empty = empty_read_metrics();
     let phase =
         || ReadPhaseAccounting { queries: 0, metrics: Box::new(empty.clone()), session_setup: Box::new(empty.clone()) };
     let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(

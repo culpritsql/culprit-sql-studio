@@ -223,7 +223,7 @@ async fn a_matching_manifest_digest_without_the_saved_binding_cannot_authorize_a
 #[tokio::test]
 async fn source_overhead_checked_invariant_refuses_complete_without_engine_mismatched_engine_unsealed_and_foreign_or_stale_route()
  {
-    use culprit_core::ProviderOperationObservation;
+    use crate::ProviderOperationObservation;
     use culprit_model::{AuthKind, snapshot_options::SnapshotOptions};
     use culprit_portable_roster::engine_ids;
 

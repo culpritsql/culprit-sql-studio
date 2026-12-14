@@ -1,9 +1,10 @@
 //! Bind the admitted activity request to the original native reader.
 
 use super::*;
-use culprit_core::read_adapter::{FrozenSource, bind_postgres_activity};
+use culprit_core::read_adapter::bind_postgres_activity;
 use culprit_model::error::{Error, ErrorCode, Result};
 pub(in crate::registry::postgres) use culprit_postgres_provider::capture::activity_budget as bounded_budget;
+use culprit_read::FrozenSource;
 #[cfg(test)]
 mod tests;
 

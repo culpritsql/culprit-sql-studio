@@ -25,8 +25,6 @@ use culprit_mysql_knowledge::{
 };
 use culprit_protocol::SnapshotRecord;
 use culprit_protocol::SourcePartition;
-use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_read::NativePagedCapture;
 
 pub fn prepare_mysql_capture(
     request: &CollectionRequest,
@@ -83,31 +81,28 @@ pub fn mysql_profile_selectors(declarations: &[ReadDeclaration]) -> Vec<crate::t
         .collect()
 }
 
-pub fn prepare_mysql_profile(
+pub fn admit_mysql_profile_declaration<G>(
     request: &CollectionRequest,
-    admission: &crate::telemetry::SourceProfileAdmission,
+    policy: &crate::telemetry::BuiltinRecipeSafety,
+    selector: &crate::telemetry::RecipeSelector,
     declarations: &[ReadDeclaration],
-    verify: impl FnOnce(&crate::telemetry::BuiltinRecipeSafety) -> Result<bool>,
-) -> Result<(CaptureSelection, culprit_read::NativeProfileGuard, crate::telemetry::BuiltinRecipeSafety)> {
-    let policy = admission.builtin_policy().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-    if !verify(policy)? {
-        return Err(CollectionStop::SourceChanged.error());
-    }
+    open_guard: impl FnOnce() -> Result<G>,
+) -> Result<(CaptureSelection, G)> {
     let declaration = declarations
         .iter()
         .find(|declaration| {
             declaration.id == policy.recipe_id
                 && declaration.kind.profile(declaration.id)
-                && mysql_read_selector(declaration.kind) == admission.selector()
+                && &mysql_read_selector(declaration.kind) == selector
         })
         .ok_or_else(|| CollectionStop::InvalidPage.error())?;
     if declaration.kind.clamp(&request.budget) != request.budget {
         return Err(CollectionStop::InvalidPage.error());
     }
     // The guard checks the complete request, including the registered selector, before native work.
-    let guard = admission.open_guard(request)?;
+    let guard = open_guard()?;
     let selection = declaration.kind.capture_selection(request)?;
-    Ok((selection, guard, policy.clone()))
+    Ok((selection, guard))
 }
 
 pub fn mysql_instance_discovery_budget(
@@ -138,15 +133,7 @@ pub fn bind_mysql_instance(
 
 pub struct MysqlPageBinding;
 
-impl<R> super::PageBinding<BuiltinCaptureFiles, R> for MysqlPageBinding
-where
-    R: NativePagedCapture<
-            Header = MysqlPagedHeader,
-            Row = SnapshotRecord<MysqlSnapshotRow>,
-            Settings = MysqlSettingsFrame,
-            Work = ClientReadMetrics,
-        >,
-{
+impl super::PageBinding<BuiltinCaptureFiles, MysqlPagedHeader, SnapshotRecord<MysqlSnapshotRow>> for MysqlPageBinding {
     fn description(&self, header: &MysqlPagedHeader) -> Result<CollectionDescription> {
         let snapshot = crate::telemetry::PagedSnapshotDescription {
             dataset: header.kind().dataset(),
@@ -177,7 +164,7 @@ where
         description: &CollectionDescription,
     ) -> Result<super::SnapshotRecord> {
         if !header.accepts(&row.source, &row.record) {
-            return Err(culprit_read::invalid_source());
+            return Err(super::invalid_source());
         }
         row.bind(|source, record| bind_mysql_snapshot_row(record, source, description))
     }

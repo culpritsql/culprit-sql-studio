@@ -6,8 +6,9 @@ use culprit_mssql_portable::plan::MssqlExtendedEventKind;
 
 use super::{InstalledSource, MssqlBinding};
 use crate::collector::capture;
+use crate::{ProviderReads, TelemetryProvider};
 use culprit_admission::SourceGate;
-use culprit_core::{ProviderReads, TelemetryProvider, telemetry::*};
+use culprit_core::telemetry::*;
 use culprit_model::identity::{SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{coverage::SourceState, snapshot_options::SnapshotOptions};
 use culprit_mssql::read_sources::native_failures::NATIVE_FAILURES;

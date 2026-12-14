@@ -1,7 +1,4 @@
-use culprit_core::{
-    read_adapter::{FrozenSource, bind_postgres_jobs},
-    telemetry::*,
-};
+use culprit_core::{read_adapter::bind_postgres_jobs, telemetry::*};
 use culprit_model::error_detail::CollectionStop;
 use culprit_postgres_provider::capture::JobReader;
 use culprit_postgres_provider::{
@@ -9,6 +6,7 @@ use culprit_postgres_provider::{
     native_test_support::{inspection::collect_jobs as collect_from, job_rows as test_support},
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
+use culprit_read::FrozenSource;
 fn frozen(io: culprit_postgres_provider::native_test_support::scripted::Reader) -> Box<TelemetrySource> {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,

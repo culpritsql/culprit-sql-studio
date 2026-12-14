@@ -2,7 +2,7 @@ use culprit_portable_roster::engine_ids;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, Provider, ProviderReads, QueryProgress, SnapshotDraft as Snapshot};
+use culprit_core::{LiveState, QueryProgress, SnapshotDraft as Snapshot};
 use culprit_model::changes::{ChangeRequest, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use culprit_model::{
     Roster, ServerInfo,
@@ -13,7 +13,10 @@ use culprit_model::{
     workload::TimelineSource,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
+use culprit_workspace::{
+    NewConnection, Provider, ProviderConstructionPolicy, ProviderOperationObservation, ProviderReads,
+    ProviderRegistration, Workspace,
+};
 
 #[derive(Clone)]
 struct PlanSource {
@@ -22,7 +25,7 @@ struct PlanSource {
 }
 
 #[async_trait]
-impl culprit_core::ProviderReads for PlanSource {
+impl ProviderReads for PlanSource {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.first.engine)).unwrap()
     }
@@ -207,7 +210,7 @@ async fn postgres_workload_plans_survive_live_analysis_and_saved_snapshot_and_re
         "postgres://reader@sample.invalid/postgres",
     );
     let report = full
-        .scan("sample", &SnapshotOptions::default(), culprit_core::ProviderOperationObservation::unobserved())
+        .scan("sample", &SnapshotOptions::default(), ProviderOperationObservation::unobserved())
         .await
         .unwrap()
         .into_result()

@@ -9,7 +9,7 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use culprit_core::{LiveState, Provider, SessionActionRequest};
+use culprit_core::{LiveState, SessionActionRequest};
 use culprit_model::{
     AuthKind, Environment, ServerInfo, SessionAction,
     error::{Error, ErrorCode, ErrorDetail, Result},
@@ -19,7 +19,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget, SourceShutdown, connection::ConnectionSpec};
-use culprit_workspace::{NewConnection, ProviderRegistration, Workspace};
+use culprit_workspace::{NewConnection, Provider, ProviderReads, ProviderRegistration, Workspace};
 
 struct State {
     current: Mutex<SessionActionTarget>,
@@ -58,7 +58,7 @@ impl Default for State {
 
 struct NativeAction(Arc<State>);
 #[async_trait]
-impl culprit_core::ProviderReads for NativeAction {
+impl ProviderReads for NativeAction {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }

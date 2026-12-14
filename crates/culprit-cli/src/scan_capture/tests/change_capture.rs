@@ -148,7 +148,7 @@ fn captured_scan_concrete_controllers_and_completed_outputs_are_bounded_before_n
             |(workspace, args, observation): (
                 &'static Workspace,
                 &'static crate::ScanArgs,
-                culprit_core::ProviderOperationObservation,
+                culprit_workspace::ProviderOperationObservation,
             )| scan_body(workspace, args, observation),
         ),
         storage(
@@ -158,7 +158,7 @@ fn captured_scan_concrete_controllers_and_completed_outputs_are_bounded_before_n
                 &'static dyn LocalCaptureIdReader,
                 CapturedOriginal<'static>,
                 &'static CancellationToken,
-                culprit_core::ProviderOperationObservation,
+                culprit_workspace::ProviderOperationObservation,
             )| captured_scan_body(workspace, args, reader, original, cancel, observation),
         ),
         storage(|(cancel, work): (&'static CancellationToken, ScanTask<'static>)| {

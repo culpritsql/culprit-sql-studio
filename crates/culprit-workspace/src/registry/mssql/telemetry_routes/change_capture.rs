@@ -516,5 +516,5 @@ async fn change_feed_reuses_original_lifecycle_permissions_partial_tails_and_set
     let mut too_small = selected;
     too_small.budget.max_queries = 1;
     let (driver, _) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&too_small)).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&too_small)).is_err());
 }

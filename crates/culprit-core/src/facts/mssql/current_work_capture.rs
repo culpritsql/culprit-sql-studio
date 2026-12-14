@@ -1,13 +1,12 @@
 //! Attach the admitted activity receipt to the native SQL Server current-work point.
 
 use crate::{
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::request_work::original::{NativeCurrentWorkRead, current_work_origin};
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::request_work::NativeRequestOrigin;
 
 fn invalid() -> culprit_model::error::Error {
@@ -41,9 +40,7 @@ fn bind_current_work_read(read: NativeCurrentWorkRead, request: &CollectionReque
     Ok(crate::read_adapter::current_work_frame(captured))
 }
 
-pub fn bind_current_work_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = NativeCurrentWorkRead, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
-    FrozenSource::bind(reader, bind_current_work_read, request)
+pub fn prepare_current_work_capture(request: &CollectionRequest) -> Result<FrozenBinding<NativeCurrentWorkRead>> {
+    request.validate()?;
+    Ok(FrozenBinding::new(request.clone(), bind_current_work_read))
 }

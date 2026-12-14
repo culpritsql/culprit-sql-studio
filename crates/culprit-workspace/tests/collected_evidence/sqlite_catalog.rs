@@ -58,8 +58,11 @@ async fn selected_file_catalog_reopens_with_only_observed_structure() {
             selection: CollectionSelection::plain_snapshot(kind),
             budget: CollectionBudget::default(),
         };
-        let mut source =
-            provider.telemetry().unwrap().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+        let mut source = provider
+            .telemetry()
+            .unwrap()
+            .telemetry_source(culprit_workspace::TelemetryRequest::Ordinary(&request))
+            .unwrap();
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor: None } = source.read_page(kind.stream(), None).await.unwrap()
         else {
@@ -171,8 +174,11 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
             selection: CollectionSelection::plain_snapshot(kind),
             budget: CollectionBudget::default(),
         };
-        let mut source =
-            provider.telemetry().unwrap().telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+        let mut source = provider
+            .telemetry()
+            .unwrap()
+            .telemetry_source(culprit_workspace::TelemetryRequest::Ordinary(&request))
+            .unwrap();
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor: None } = source.read_page(kind.stream(), None).await.unwrap()
         else {

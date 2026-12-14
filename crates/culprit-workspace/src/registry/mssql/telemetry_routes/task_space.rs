@@ -462,7 +462,7 @@ async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task
         Box::new(focus),
     );
     let (driver, _) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&focused)).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&focused)).is_err());
 
     let mut shared = request();
     shared.subject = CollectionSubject::Shared {
@@ -474,7 +474,7 @@ async fn wrong_or_focused_selections_and_expanded_subjects_do_not_enter_the_task
         },
     };
     let (driver, _) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&shared)).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&shared)).is_err());
 
     let selector = RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(
         NativeDataset::Mssql(MssqlDataset::TaskSpace),

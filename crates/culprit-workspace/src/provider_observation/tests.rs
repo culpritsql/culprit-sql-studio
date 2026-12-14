@@ -1,5 +1,5 @@
 use super::{ProviderAcquisitionSummary, ProviderCall, ProviderReadObservation};
-use crate::telemetry::ReadWorkMetrics;
+use culprit_core::telemetry::ReadWorkMetrics;
 use culprit_model::{Error, Result};
 use culprit_model::{
     ErrorCode,

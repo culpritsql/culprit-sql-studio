@@ -2,7 +2,8 @@ use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
 };
-use culprit_core::{Provider, telemetry::*};
+use crate::{Provider, TelemetryRequest};
+use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mysql_provider::native_test_support as support;
@@ -82,7 +83,7 @@ impl SourceFactory<BuiltinCaptureFiles> for OperationalSource {
         self.0
             .as_telemetry()
             .ok_or_else(|| CollectionStop::InvalidPage.error())?
-            .telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
+            .telemetry_source(TelemetryRequest::Ordinary(request))
     }
 }
 

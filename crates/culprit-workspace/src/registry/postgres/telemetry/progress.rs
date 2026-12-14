@@ -3,7 +3,8 @@
 use culprit_model::error::Result;
 
 use super::*;
-use culprit_core::read_adapter::{FrozenSource, bind_postgres_focused_frame, postgres_progress_focus};
+use culprit_core::read_adapter::{bind_postgres_focused_frame, postgres_progress_focus};
+use culprit_read::{FrozenSource, bind_profiled_source};
 
 pub(crate) fn source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
     open(driver, request, None)
@@ -41,7 +42,7 @@ fn open(
     };
     let reader = driver.read_progress(mode, origin, request.budget.clone(), profile.clone())?;
     let frozen = FrozenSource::bind(Box::new(reader), bind_postgres_focused_frame, &request)?;
-    Ok(culprit_core::read_adapter::bind_profiled_source(frozen, profile))
+    Ok(bind_profiled_source(frozen, profile))
 }
 
 #[cfg(test)]

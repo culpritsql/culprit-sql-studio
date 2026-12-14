@@ -121,7 +121,7 @@ async fn writer_request() -> CollectionRequest {
 async fn writer_source_is_lazy() {
     let request = writer_request().await;
     let (driver, _) = scripted::provider("fixture.invalid", 1433, None, vec![]).unwrap();
-    let source = MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let source = MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
 }
 

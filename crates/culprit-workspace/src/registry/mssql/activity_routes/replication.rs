@@ -4,8 +4,8 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::registry::mssql::MssqlBinding;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::{
-    TelemetryProvider,
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
@@ -320,7 +320,7 @@ fn open_traced(
     req: &CollectionRequest,
 ) -> (Box<TelemetrySource>, std::sync::Arc<scripted::ReadTrace>) {
     let (provider, trace) = scripted::provider("fixture.invalid", 1433, Some(7), replies).unwrap();
-    (MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(req)).unwrap(), trace)
+    (MssqlBinding(provider).telemetry_source(TelemetryRequest::Ordinary(req)).unwrap(), trace)
 }
 
 fn open(replies: Vec<Reply>, req: &CollectionRequest) -> Box<TelemetrySource> {

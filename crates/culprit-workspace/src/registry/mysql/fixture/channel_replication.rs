@@ -4,7 +4,8 @@
 //! MySQL monitoring privilege: https://dev.mysql.com/doc/refman/8.4/en/privileges-provided.html
 //! MariaDB monitoring privilege: https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/show/show-replica-status
 
-use culprit_core::{Provider, telemetry::*};
+use crate::Provider;
+use culprit_core::telemetry::*;
 use culprit_model::{
     MeasurementScope,
     error::{ErrorCode, Result},

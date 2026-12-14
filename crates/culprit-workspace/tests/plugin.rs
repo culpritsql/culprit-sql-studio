@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use culprit_core::{Check, Finding, LiveState, Provider, ProviderReads, SnapshotDraft as Snapshot};
+use culprit_core::{Check, Finding, LiveState, SnapshotDraft as Snapshot};
 use culprit_model::{
     AuthKind, Capability, EngineId, Environment, ServerInfo,
     error::{Error, ErrorCode, Result},
@@ -19,7 +19,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_workspace::saved::SaveQuery;
-use culprit_workspace::{NewConnection, Workspace};
+use culprit_workspace::{NewConnection, Provider, ProviderReads, Workspace};
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json")
@@ -209,7 +209,7 @@ impl Check for Marker {
 pub(super) struct Replay;
 
 #[async_trait]
-impl culprit_core::ProviderReads for Replay {
+impl ProviderReads for Replay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -278,7 +278,7 @@ impl Provider for Replay {
 struct Explains;
 
 #[async_trait]
-impl culprit_core::ProviderReads for Explains {
+impl ProviderReads for Explains {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -345,7 +345,7 @@ const SPILLED_SORT: &str = r#"[{"Plan": {
 
 #[cfg(feature = "postgres")]
 #[async_trait]
-impl culprit_core::ProviderReads for NativeText {
+impl ProviderReads for NativeText {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -434,7 +434,7 @@ struct SharedResourceReplay {
 }
 
 #[async_trait]
-impl culprit_core::ProviderReads for SharedResourceReplay {
+impl ProviderReads for SharedResourceReplay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
@@ -997,7 +997,7 @@ struct RecordedRequestProvider {
     query_log: bool,
 }
 #[async_trait]
-impl culprit_core::ProviderReads for RecordedRequestProvider {
+impl ProviderReads for RecordedRequestProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
@@ -1159,7 +1159,7 @@ pub(super) fn assert_private_posture_diagnostic_absent(snapshot: &culprit_core::
 struct DbPostureReplay;
 
 #[async_trait]
-impl culprit_core::ProviderReads for DbPostureReplay {
+impl ProviderReads for DbPostureReplay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }

@@ -1,5 +1,5 @@
 use super::support::*;
-use culprit_core::TelemetryProvider;
+use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::CollectionStop;
@@ -52,7 +52,7 @@ async fn native_query_and_byte_failures_close_before_returning_without_a_success
         }
         selected.validate().unwrap();
         let provider = crate::registry::postgres::PostgresBinding::new(&fixture.admin).unwrap();
-        let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&selected)).unwrap();
+        let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&selected)).unwrap();
         assert_eq!(source.query_count(), 0);
         let result = tokio::time::timeout(CASE_TIMEOUT, source.describe()).await;
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -78,7 +78,7 @@ async fn frozen_paging_finish_and_retirement_never_repeat_the_native_job_acquisi
     let provider = crate::registry::postgres::PostgresBinding::new(&fixture.admin).unwrap();
     let mut selected = request();
     selected.budget.page_rows = 1;
-    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&selected)).unwrap();
+    let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&selected)).unwrap();
     let description = source.describe().await.unwrap();
     let queries = source.query_count();
     assert_eq!(queries, 8);
@@ -117,7 +117,7 @@ async fn retirement_between_frozen_pages_closes_the_owner_without_a_final_native
     let provider = crate::registry::postgres::PostgresBinding::new(&fixture.admin).unwrap();
     let mut selected = request();
     selected.budget.page_rows = 1;
-    let mut source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&selected)).unwrap();
+    let mut source = provider.telemetry_source(TelemetryRequest::Ordinary(&selected)).unwrap();
     source.describe().await.unwrap();
     let queries = source.query_count();
     assert!(matches!(
@@ -132,4 +132,4 @@ async fn retirement_between_frozen_pages_closes_the_owner_without_a_final_native
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 }
 
-use culprit_core::ProviderReads as _;
+use crate::ProviderReads as _;

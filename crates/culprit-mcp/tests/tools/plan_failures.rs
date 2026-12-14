@@ -831,7 +831,7 @@ async fn malformed_saved_plan_keeps_its_value_out_of_the_stats_response_and_audi
 struct DeadlockDocument;
 
 #[async_trait]
-impl culprit_core::ProviderReads for DeadlockDocument {
+impl ProviderReads for DeadlockDocument {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }

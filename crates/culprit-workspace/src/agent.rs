@@ -748,8 +748,8 @@ impl AgentRead<'_> {
     pub async fn scan(
         &self,
         options: &culprit_model::snapshot_options::SnapshotOptions,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<(Result<culprit_core::ProviderCall<Box<Report>>>, AgentRead<'_>)> {
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<(Result<crate::ProviderCall<Box<Report>>>, AgentRead<'_>)> {
         self.require_visible_grant()?;
         let (call, route) =
             self.workspace.scan_observation_and_route(self.admission.route(), options, None, None, observation).await?;

@@ -8,17 +8,11 @@ use super::{PageBinding, SnapshotRecord};
 use crate::{Observation, ObservationBody, telemetry::*};
 use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
 use culprit_protocol::SourcePartition;
-use culprit_protocol::read_metrics::ClientReadMetrics;
-use culprit_read::NativePagedCapture;
 use culprit_yugabyte_knowledge::paged_capture::{PageHeader, PageRow};
-use std::convert::Infallible;
 
 pub struct YugabytePageBinding;
 
-impl<R> PageBinding<BuiltinCaptureFiles, R> for YugabytePageBinding
-where
-    R: NativePagedCapture<Header = PageHeader, Row = PageRow, Settings = Infallible, Work = ClientReadMetrics>,
-{
+impl PageBinding<BuiltinCaptureFiles, PageHeader, PageRow> for YugabytePageBinding {
     fn description(&self, header: &PageHeader) -> Result<CollectionDescription> {
         Ok(CollectionDescription {
             partition: header.partition().clone(),
@@ -94,14 +88,8 @@ pub fn bind_yugabyte_progress(
 
 use culprit_yugabyte_knowledge::operational::{OperationalHeader, OperationalRead, OperationalRow};
 pub struct YugabyteOperationalBinding;
-impl<R> PageBinding<BuiltinCaptureFiles, R> for YugabyteOperationalBinding
-where
-    R: NativePagedCapture<
-            Header = OperationalHeader,
-            Row = culprit_protocol::SnapshotRecord<OperationalRow>,
-            Settings = Infallible,
-            Work = ClientReadMetrics,
-        >,
+impl PageBinding<BuiltinCaptureFiles, OperationalHeader, culprit_protocol::SnapshotRecord<OperationalRow>>
+    for YugabyteOperationalBinding
 {
     fn description(&self, header: &OperationalHeader) -> Result<CollectionDescription> {
         Ok(CollectionDescription {

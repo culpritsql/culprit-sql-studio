@@ -1586,13 +1586,13 @@ async fn saved_tools_refuse_a_same_engine_replacement_after_the_grant() {
 
 #[tokio::test]
 async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() {
-    use culprit_core::{LiveState, Provider, WaitSample};
+    use culprit_core::{LiveState, WaitSample};
     use culprit_model::{
         ServerInfo,
         interactive::{ExplainMode, ResultSet},
     };
     use culprit_portable_roster::BuiltinPlan as Plan;
-    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, store::Store};
+    use culprit_workspace::{Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, store::Store};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1604,7 +1604,7 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
     }
 
     #[async_trait::async_trait]
-    impl culprit_core::ProviderReads for WaitReader {
+    impl ProviderReads for WaitReader {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
         }
@@ -1732,14 +1732,14 @@ async fn revoked_snapshot_grants_hide_early_query_and_progress_policy_refusals()
 
 #[tokio::test]
 async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage() {
-    use culprit_core::{LiveState, Provider, QueryProgress};
+    use culprit_core::{LiveState, QueryProgress};
     use culprit_model::{
         ServerInfo,
         interactive::{ExplainMode, ResultSet},
     };
     use culprit_portable_roster::BuiltinPlan as Plan;
     use culprit_protocol::SourceShutdown;
-    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
+    use culprit_workspace::{Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1760,7 +1760,7 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
     }
 
     #[async_trait::async_trait]
-    impl culprit_core::ProviderReads for StoreDamage {
+    impl ProviderReads for StoreDamage {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
         }

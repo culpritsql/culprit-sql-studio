@@ -6,7 +6,7 @@ use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
 use capture_budgets::hyperscale_log_components as bounded_budget;
-use culprit_core::{facts::mssql::LogicalBinding, read_adapter::SnapshotSource};
+use culprit_core::{facts::mssql::LogicalBinding, telemetry::BuiltinCaptureFiles};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest, time::SourceContinuity,
 };
@@ -15,12 +15,12 @@ use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitClass, CollectionBudget, CollectionSubject,
     DiagnosticEvidenceRef, NativeSourceReadScope, SourcePartition, SourceShutdown,
 };
-use culprit_read::ReadBatch;
+use culprit_read::{ReadBatch, SnapshotSource};
 use scripted::{StreamScript, cache as cache_rows};
 
 const STANDALONE_QUERY_COUNT: u32 = 8;
 
-type Source = SnapshotSource<LogicalCapture, LogicalBinding>;
+type Source = SnapshotSource<BuiltinCaptureFiles, LogicalCapture, LogicalBinding>;
 
 fn layout_row() -> NativeRow {
     NativeRow::of(&[
@@ -51,7 +51,7 @@ fn native_row() -> NativeRow {
 fn bind(request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
     let (binding, focus) = LogicalBinding::admit(request, HyperscaleLogComponents).unwrap();
     let (native, trace) = script.hyperscale(&request.budget, focus).unwrap();
-    (binding.bind(native, request).unwrap(), trace)
+    (SnapshotSource::new(native, binding, request).unwrap(), trace)
 }
 
 fn standalone_source(final_layout: NativeRow) -> (Source, Arc<ReadTrace>) {

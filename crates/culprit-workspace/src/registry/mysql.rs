@@ -5,10 +5,10 @@ pub(crate) mod fixture;
 
 use std::sync::Arc;
 
-use culprit_core::{
-    ChangeEvent, LiveState, LockWait, Provider, ProviderReadContext, ProviderReads, QueryProgress, SnapshotAcquisition,
-    TelemetryProvider, WaitSample, WaitStat,
+use crate::{
+    Provider, ProviderReadContext, ProviderReads, SourceProfileAdmission, TelemetryProvider, TelemetryRequest,
 };
+use culprit_core::{ChangeEvent, LiveState, LockWait, QueryProgress, SnapshotAcquisition, WaitSample, WaitStat};
 use culprit_model::{ComponentVersion, NativeIdentity};
 use culprit_model::{
     ResolvedEngine, ServerInfo, SessionAction,
@@ -161,14 +161,22 @@ impl MysqlBinding {
     fn builtin_source(
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
+        profile: &SourceProfileAdmission,
     ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
-        let (selection, guard, policy) = culprit_core::read_adapter::prepare_mysql_profile(
+        let policy = profile
+            .builtin_policy()
+            .ok_or_else(|| culprit_model::error_detail::CollectionStop::SourceChanged.error())?;
+        if !verify_builtin_safety(policy)? {
+            return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
+        }
+        let (selection, guard) = culprit_core::read_adapter::admit_mysql_profile_declaration(
             request,
-            profile,
+            policy,
+            &profile.selector(),
             &declared_reads(),
-            verify_builtin_safety,
+            || profile.open_guard(request),
         )?;
+        let policy = policy.clone();
         let native = culprit_mysql_provider::MysqlNativeProfile::builtin(guard, move || verify_builtin_safety(&policy));
         bind_native_source(self.0.open_profiled_capture(selection, &request.budget, native)?, request)
     }
@@ -176,11 +184,7 @@ impl MysqlBinding {
 
 #[async_trait::async_trait]
 impl TelemetryProvider for MysqlBinding {
-    fn telemetry_source(
-        &self,
-        input: culprit_core::TelemetryRequest<'_>,
-    ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
-        use culprit_core::TelemetryRequest;
+    fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
         match input {
             TelemetryRequest::Ordinary(request) => self.ordinary_source(request),
             TelemetryRequest::Profiled { profile, .. } if profile.qualification().is_some() => {
@@ -210,7 +214,8 @@ fn bind_native_source(
     source: MysqlNativeSource,
     request: &culprit_core::telemetry::CollectionRequest,
 ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
-    use culprit_core::read_adapter::{FrozenSource, MysqlPageBinding, SnapshotSource, bind_mysql_frozen};
+    use culprit_core::read_adapter::{MysqlPageBinding, bind_mysql_frozen};
+    use culprit_read::{FrozenSource, SnapshotSource};
     match source {
         MysqlNativeSource::Frozen(reader) => Ok(Box::new(FrozenSource::bind(reader, bind_mysql_frozen, request)?)),
         MysqlNativeSource::Paged(reader) => Ok(Box::new(SnapshotSource::new(reader, MysqlPageBinding, request)?)),
@@ -260,7 +265,7 @@ fn bind_live(owner: ResolvedEngine, reply: LiveReply) -> LiveState {
 #[cfg(test)]
 mod tests {
     use super::{LiveLockWait, LiveReply, ReadObservation, ReaderObserver, SourceShutdown, bind_live};
-    use culprit_core::ProviderReadObservation;
+    use crate::ProviderReadObservation;
     use culprit_core::telemetry::NativeDataset;
     use culprit_protocol::provider_observation::{
         ProviderReadCoverage, ProviderReadDisposition, ProviderSetupAccounting,

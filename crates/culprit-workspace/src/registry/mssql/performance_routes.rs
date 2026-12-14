@@ -1,7 +1,8 @@
 //! Composed SQL Server performance-counter routes through the installed `MssqlBinding`.
 
 use super::MssqlBinding;
-use culprit_core::{Observation, ObservationBody, TelemetryProvider, telemetry::*};
+use crate::{TelemetryProvider, TelemetryRequest};
+use culprit_core::{Observation, ObservationBody, telemetry::*};
 use culprit_model::{
     CaptureIdentity,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -88,8 +89,7 @@ async fn capture_instance_counters(rows: Vec<NativeRow>) -> (CollectionDescripti
         budget: CollectionBudget::default(),
     };
     let (provider, trace) = scripted::provider("fixture.invalid", 1433, Some(1), replies).unwrap();
-    let mut source =
-        MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
+    let mut source = MssqlBinding(provider).telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()

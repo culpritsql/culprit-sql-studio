@@ -1,22 +1,17 @@
 //! Bind boxed database points without losing the source's native identity or its unavailable read.
 
 use crate::telemetry::NativeDataset;
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::{
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
 use culprit_mssql::local_point::{LocalPoint, LocalPointFrame, LocalPointSample};
 
-pub fn bind_local_point(
-    native: Box<dyn culprit_read::NativeFrozenCapture<Frame = LocalPointFrame, Work = SourceReadMetrics>>,
-    point: LocalPoint,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
+pub fn prepare_local_point(point: LocalPoint, request: &CollectionRequest) -> Result<FrozenBinding<LocalPointFrame>> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection
@@ -25,7 +20,7 @@ pub fn bind_local_point(
         return Err(culprit_mssql::row::invalid_data());
     }
     let request = CollectionRequest { budget: point.budget(&request.budget), ..request.clone() };
-    FrozenSource::bind_with_envelope(native, bind_frame, &request, super::STATE_RECORD_ENVELOPE)
+    Ok(FrozenBinding::with_envelope_bytes(request, super::STATE_RECORD_ENVELOPE_BYTES, bind_frame))
 }
 
 fn bind_frame(frame: LocalPointFrame, request: &CollectionRequest) -> Result<FrozenObservation> {

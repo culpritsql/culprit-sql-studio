@@ -2,7 +2,6 @@
 use super::MssqlFact;
 use crate::{Observation, telemetry::MssqlAgentJobsSnapshot};
 use culprit_mssql::agent_jobs::{AgentRow, capture::AgentInventory};
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
 pub fn bind_agent_inventory(read: AgentInventory) -> MssqlAgentJobsSnapshot {
     MssqlAgentJobsSnapshot {
@@ -34,13 +33,11 @@ pub fn require_agent_selection(request: &crate::telemetry::CollectionRequest) ->
     Ok(())
 }
 
-pub fn bind_agent_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = AgentInventory, Work = SourceReadMetrics>>,
+pub fn prepare_agent_capture(
     request: &crate::telemetry::CollectionRequest,
-) -> culprit_model::error::Result<crate::read_adapter::FrozenSource> {
-    use crate::read_adapter::FrozenSource;
+) -> culprit_model::error::Result<crate::read_adapter::FrozenBinding<AgentInventory>> {
     require_agent_selection(request)?;
-    FrozenSource::bind(reader, bind_agent_read, request)
+    Ok(crate::read_adapter::FrozenBinding::new(request.clone(), bind_agent_read))
 }
 
 fn bind_agent_read(

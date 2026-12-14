@@ -4,7 +4,8 @@ mod observation;
 pub(super) mod recipes;
 #[cfg(test)]
 mod tests;
-use culprit_core::{LiveState, Provider, ProviderReadContext, ProviderReads, SnapshotAcquisition, TelemetryProvider};
+use crate::{Provider, ProviderReadContext, ProviderReads, TelemetryProvider};
+use culprit_core::{LiveState, SnapshotAcquisition};
 use culprit_model::ComponentVersion;
 use culprit_model::{
     Ability, ResolvedEngine, ServerInfo,

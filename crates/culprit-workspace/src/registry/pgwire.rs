@@ -1,5 +1,5 @@
 //! Observe native PostgreSQL-wire session work for either installed engine.
-use culprit_core::ProviderReadContext;
+use crate::ProviderReadContext;
 use culprit_model::ResolvedEngine;
 use culprit_pgwire_host::connect::WireObserver;
 use culprit_protocol::provider_observation::ProviderReadGap;
@@ -34,7 +34,7 @@ impl WireObserver for Observation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::ProviderReadObservation;
+    use crate::ProviderReadObservation;
     use culprit_portable_roster::engine_ids;
     use culprit_protocol::SourceShutdown;
     use culprit_protocol::provider_observation::ProviderReadKind;

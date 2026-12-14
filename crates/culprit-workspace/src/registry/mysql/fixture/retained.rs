@@ -2,7 +2,8 @@
 
 use crate::collector::capture::SourceFactory;
 use crate::registry::mysql::fixture::channel_replication::required;
-use culprit_core::{Provider, telemetry::*};
+use crate::{Provider, TelemetryRequest};
+use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::plan::digest;
 use culprit_protocol::{CollectionBudget, CollectionStatus};
@@ -20,7 +21,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
-        self.0.as_telemetry().unwrap().telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))
+        self.0.as_telemetry().unwrap().telemetry_source(TelemetryRequest::Ordinary(request))
     }
 }
 

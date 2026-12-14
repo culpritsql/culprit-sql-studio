@@ -335,7 +335,7 @@ async fn cancellation_missing_authority_wrong_selection_final_changes_and_query_
         },
     };
     let (driver, _) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
-    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&shared)).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&shared)).is_err());
 
     for (field, value) in [
         ("database_guid", Val::Text("replacement".into())),

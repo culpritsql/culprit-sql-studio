@@ -1,8 +1,8 @@
 //! Connection metadata, provider resolution and authentication. Dependencies are explicit; scan analysis and
 //! query execution do not belong to this service.
 
-use culprit_core::ConnectionSecurity;
-use culprit_core::{ConnectionSecurityInfo, Provider, ResolvedConnection};
+use crate::Provider;
+use culprit_core::{ConnectionSecurity, ConnectionSecurityInfo, ResolvedConnection};
 use culprit_model::cloud::aws;
 use culprit_model::{
     AuthKind, EngineId, Environment, ResolvedEngine, Roster, ServerInfo,
@@ -235,7 +235,7 @@ impl Connections<'_> {
         &self,
         name: &str,
         request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
+        profile: &crate::SourceProfileAdmission,
         roster: &Roster,
     ) -> Result<ProviderRegistration> {
         let stored = self.store.get(name)?;
@@ -247,7 +247,7 @@ impl Connections<'_> {
         &self,
         name: &str,
         request: &culprit_core::telemetry::CollectionRequest,
-        profile: &culprit_core::telemetry::SourceProfileAdmission,
+        profile: &crate::SourceProfileAdmission,
         stored: &StoredConnection,
         roster: &Roster,
     ) -> Result<ProviderRegistration> {
@@ -270,8 +270,8 @@ impl Connections<'_> {
         &self,
         name: &str,
         request: &culprit_core::telemetry::CollectionRequest,
-        requested: &culprit_core::telemetry::SourceProfileAdmission,
-    ) -> Result<culprit_core::telemetry::SourceProfileAdmission> {
+        requested: &crate::SourceProfileAdmission,
+    ) -> Result<crate::SourceProfileAdmission> {
         self.bound_profile_in(name, request, requested, &culprit_portable_roster::builtin_roster())
     }
 
@@ -280,9 +280,9 @@ impl Connections<'_> {
         &self,
         name: &str,
         request: &culprit_core::telemetry::CollectionRequest,
-        requested: &culprit_core::telemetry::SourceProfileAdmission,
+        requested: &crate::SourceProfileAdmission,
         roster: &Roster,
-    ) -> Result<culprit_core::telemetry::SourceProfileAdmission> {
+    ) -> Result<crate::SourceProfileAdmission> {
         let stored = self.store.get(name)?;
         self.profile_registration_at_in(name, request, requested, &stored, roster)?;
         let Some(receipt) = requested.qualification() else {
@@ -298,7 +298,7 @@ impl Connections<'_> {
             .qualification_bindings
             .profile_binding(name, &route, receipt)?
             .ok_or_else(|| culprit_model::error_detail::CollectionStop::SourceChanged.error())?;
-        culprit_core::telemetry::SourceProfileAdmission::new(
+        crate::SourceProfileAdmission::new(
             requested.route_revision().into(),
             receipt.clone(),
             request.budget.clone(),
@@ -349,8 +349,8 @@ impl Connections<'_> {
     pub(crate) async fn probe_with_metadata(
         &self,
         name: &str,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<(ConnectionInfo, culprit_core::ProviderCall<ServerInfo>)> {
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<(ConnectionInfo, crate::ProviderCall<ServerInfo>)> {
         observation.require_kind(culprit_protocol::provider_observation::ProviderReadKind::Probe)?;
         let route = self.saved_route(name)?;
         let (info, _) = self.connection_at_route_in(&route, self.roster)?;
@@ -1192,7 +1192,7 @@ impl Connections<'_> {
         &self,
         route: &SavedRoute,
         engine: culprit_model::ResolvedEngine,
-        observation: &culprit_core::ProviderOperationObservation,
+        observation: &crate::ProviderOperationObservation,
     ) -> Result<Box<dyn Provider>> {
         if route.stored.engine != engine.id() {
             return Err((route.changed)(&route.name));
@@ -1332,8 +1332,8 @@ impl Connections<'_> {
     pub async fn probe(
         &self,
         request: ProbeRequest<'_>,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<crate::ProviderCall<ServerInfo>> {
         let (name, probe) = match request {
             ProbeRequest::Draft(draft) => return self.probe_draft(draft, observation).await,
             ProbeRequest::Saved(name) => (name, SavedProbe::Current),
@@ -1349,8 +1349,8 @@ impl Connections<'_> {
         &self,
         mut route: SavedRoute,
         probe: SavedProbe<'_>,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<crate::ProviderCall<ServerInfo>> {
         use culprit_protocol::ConnectionTestKind;
         route.changed = store::connection_not_found;
         let (test, ssh) = match &probe {
@@ -1383,8 +1383,8 @@ impl Connections<'_> {
     async fn probe_draft(
         &self,
         draft: &NewConnection,
-        observation: culprit_core::ProviderOperationObservation,
-    ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<crate::ProviderCall<ServerInfo>> {
         let invocation_id = observation
             .observation_id()
             .ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())?;
@@ -1398,9 +1398,9 @@ impl Connections<'_> {
     async fn probe_with_scope(
         &self,
         route: crate::source_operation::OperationRoute<'_>,
-        observation: culprit_core::ProviderOperationObservation,
+        observation: crate::ProviderOperationObservation,
         preparation: impl std::future::Future<Output = Result<ProbePreparation>>,
-    ) -> Result<culprit_core::ProviderCall<ServerInfo>> {
+    ) -> Result<crate::ProviderCall<ServerInfo>> {
         observation.require_kind(culprit_protocol::provider_observation::ProviderReadKind::Probe)?;
         let mut operation = self.begin_source_operation(&route, None, observation).await?;
         let prepared = preparation.await.and_then(|prepared| {
@@ -2149,7 +2149,7 @@ mod tests {
             uncertain: Arc<AtomicBool>,
         }
         #[async_trait::async_trait]
-        impl culprit_core::ProviderReads for CountingProvider {
+        impl crate::ProviderReads for CountingProvider {
             fn engine(&self) -> culprit_model::ResolvedEngine {
                 culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
             }

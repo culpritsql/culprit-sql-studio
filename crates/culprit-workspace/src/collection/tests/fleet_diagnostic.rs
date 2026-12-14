@@ -3,9 +3,12 @@ use crate::collector::{
     health::CollectorHealth,
     outbox::Outbox,
 };
-use crate::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
+use crate::{
+    NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, TelemetryProvider,
+    TelemetryRequest, Workspace,
+};
 use async_trait::async_trait;
-use culprit_core::{LiveState, Provider, TelemetryProvider, telemetry::*};
+use culprit_core::{LiveState, telemetry::*};
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{
     AuthKind, ServerInfo,
@@ -25,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 struct CursorProvider;
 
 impl TelemetryProvider for CursorProvider {
-    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
+    fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         input.require_ordinary()?;
         let (description, records) = crate::capture_fixtures::statement_work::statement_work_evidence_cases().remove(0);
         Ok(Box::new(InvalidCursorSource { description, records }))
@@ -33,7 +36,7 @@ impl TelemetryProvider for CursorProvider {
 }
 
 #[async_trait]
-impl culprit_core::ProviderReads for CursorProvider {
+impl ProviderReads for CursorProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MYSQL)).unwrap()
     }

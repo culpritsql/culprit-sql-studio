@@ -1,11 +1,13 @@
 use super::*;
-use culprit_core::{LiveState, Provider};
+use culprit_core::LiveState;
 use culprit_model::{
     AuthKind, Environment, ServerInfo, error::Error, interactive::ExplainMode, snapshot_options::SnapshotOptions,
 };
 use culprit_model::{error::Result, interactive::ResultSet};
 use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
+use culprit_workspace::{
+    NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, Workspace,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -14,7 +16,7 @@ use std::sync::{
 struct Writer(Arc<AtomicUsize>);
 
 #[async_trait::async_trait]
-impl culprit_core::ProviderReads for Writer {
+impl ProviderReads for Writer {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap()
     }

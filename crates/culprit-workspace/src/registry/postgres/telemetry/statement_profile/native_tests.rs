@@ -12,7 +12,7 @@ use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, TelemetryRange,
 };
 
-use culprit_core::TelemetryProvider;
+use crate::{TelemetryProvider, TelemetryRequest};
 use std::{
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
@@ -202,7 +202,7 @@ async fn owned_counter_caller_five_and_retirement_never_repair_incomplete_native
     let request = request();
     let provider = crate::registry::postgres::PostgresBinding::new(&spec).unwrap();
     let mut source = provider
-        .telemetry_source(culprit_core::TelemetryRequest::Profiled {
+        .telemetry_source(TelemetryRequest::Profiled {
             request: &request,
             profile: &admission(&request, active.clone()),
         })
@@ -214,4 +214,4 @@ async fn owned_counter_caller_five_and_retirement_never_repair_incomplete_native
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
 }
 
-use culprit_core::ProviderReads as _;
+use crate::ProviderReads as _;

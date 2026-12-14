@@ -1,11 +1,10 @@
 use crate::{
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::columnstore_rowgroups::ColumnstoreFrame;
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql::row::invalid_data;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::columnstore::MssqlColumnstoreTarget;
@@ -39,10 +38,8 @@ fn bind_frame(frame: ColumnstoreFrame, request: &CollectionRequest) -> Result<Fr
     super::selected_snapshot::bounded_observation(observation, &request.budget)
 }
 
-pub fn bind_columnstore_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ColumnstoreFrame, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
+pub fn prepare_columnstore_capture(request: &CollectionRequest) -> Result<FrozenBinding<ColumnstoreFrame>> {
+    request.validate()?;
     columnstore_target(request)?;
-    FrozenSource::bind(reader, bind_frame, request)
+    Ok(FrozenBinding::new(request.clone(), bind_frame))
 }

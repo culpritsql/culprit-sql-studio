@@ -8,6 +8,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use culprit_core::evidence::RangeManifest;
 use culprit_core::telemetry::*;
+type SourceProfileAdmission = culprit_read::SourceProfileAdmission<RecipeSelector>;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::{BatchManifest, RowReceipt};
 use culprit_model::{

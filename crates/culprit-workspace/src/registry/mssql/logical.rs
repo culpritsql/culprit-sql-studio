@@ -1,13 +1,14 @@
 use super::{MssqlBinding, builtin_guard};
+use crate::SourceProfileAdmission;
 #[cfg(feature = "collector")]
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::{
     facts::mssql::LogicalBinding,
-    read_adapter::bind_profiled_source,
-    telemetry::{CollectionRequest, SourceProfileAdmission, TelemetrySource},
+    telemetry::{CollectionRequest, TelemetrySource},
 };
 use culprit_model::error::Result;
 use culprit_mssql_provider::LogicalRead;
+use culprit_read::{SnapshotSource, bind_profiled_source};
 
 impl MssqlBinding {
     pub(super) fn logical_source(
@@ -19,7 +20,7 @@ impl MssqlBinding {
         let guard = builtin_guard(request, profile)?;
         let (binding, focus) = LogicalBinding::admit(request, read)?;
         let native = self.0.open_logical(read, &request.budget, focus, guard.clone())?;
-        let source = binding.bind(native, request)?;
+        let source = SnapshotSource::new(native, binding, request)?;
         Ok(bind_profiled_source(source, guard))
     }
     #[cfg(feature = "collector")]
@@ -37,6 +38,6 @@ impl MssqlBinding {
         }
         let (binding, focus) = LogicalBinding::admit(request, read)?;
         let native = self.0.measure_compilation(&request.budget, focus)?;
-        Ok(Box::new(binding.bind(native, request)?))
+        Ok(Box::new(SnapshotSource::new(native, binding, request)?))
     }
 }

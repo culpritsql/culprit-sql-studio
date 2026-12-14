@@ -103,7 +103,7 @@ async fn memory_failures_paginate_frozen_multiset_and_enforce_budget_and_selecti
         ))),
         budget: CollectionBudget::default(),
     };
-    assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&refused)).is_err());
+    assert!(MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&refused)).is_err());
 }
 
 #[tokio::test]

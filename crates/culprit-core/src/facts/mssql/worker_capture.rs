@@ -1,11 +1,10 @@
 //! Attach the admitted worker question to a settled native task and request population.
 
-use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::{MssqlFact, bind_activity_point};
 use crate::{
-    read_adapter::{FrozenObservation, FrozenSource},
+    read_adapter::{FrozenBinding, FrozenObservation},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -30,9 +29,7 @@ fn bind_worker_read(point: NativeWorkerStarvationPoint, request: &CollectionRequ
     Ok(FrozenObservation { description, records: vec![TelemetryRecord::Operational(record)] })
 }
 
-pub fn bind_worker_capture(
-    reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = NativeWorkerStarvationPoint, Work = SourceReadMetrics>>,
-    request: &CollectionRequest,
-) -> Result<FrozenSource> {
-    FrozenSource::bind(reader, bind_worker_read, request)
+pub fn prepare_worker_capture(request: &CollectionRequest) -> Result<FrozenBinding<NativeWorkerStarvationPoint>> {
+    request.validate()?;
+    Ok(FrozenBinding::new(request.clone(), bind_worker_read))
 }
