@@ -322,7 +322,7 @@ async fn execution_profile_request(writable: bool, begin: u32) -> CollectionRequ
     )
     .unwrap()
     .unwrap();
-    let original = source_focus.execution_profile_request().unwrap();
+    let original = source_focus.execution_prerequisite().unwrap().request.as_ref();
     let context = NativeReadContext {
         target: original.target.clone(),
         partition: original.partition.clone(),

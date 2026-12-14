@@ -4,7 +4,8 @@ use super::prerequisite::CurrentExecutionPrerequisite;
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::request_work::execution_profile::{
     CURRENT_EXECUTION_PROFILE_SOURCE, CurrentExecutionProfileEvidence, ExecutionFocus, ExecutionProfileAvailability,
-    MssqlCurrentExecutionProfilePoint, ParallelOperatorContext, profile_point_key, report::ExecutionProfileExplanation,
+    MssqlCurrentExecutionProfilePoint, NativeExecutionFocus, NativeExecutionPoint, ParallelOperatorContext,
+    profile_point_key, report::ExecutionProfileExplanation,
 };
 use culprit_model::{
     ObservationBounds, Result,
@@ -19,11 +20,41 @@ use culprit_protocol::derived_diagnosis::{
 };
 use culprit_protocol::source_read::SnapshotReceipts;
 use culprit_protocol::{
-    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    TelemetryStream,
+    CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, LocalResourceReadScope, NativeReadContext,
+    NativeRecordIdentity, TelemetryStream,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+impl<N: RequestSession, L: ActivityLock> CurrentExecutionPrerequisite<RequestPoint<N, L>> {
+    /// An execution profile continues the selected statement on the exact
+    /// owner that produced the current-work receipt.
+    pub fn native_focus(&self, scope: &LocalResourceReadScope) -> Result<NativeExecutionFocus> {
+        if self.request.target.database() != Some(&scope.target)
+            || !self.request.request_origin().matches_execution(scope)
+        {
+            return Err(CollectionStop::InvalidPage.error());
+        }
+        NativeExecutionFocus::from_original(&self.request)
+    }
+}
+
+impl<Row: Clone> CurrentExecutionPrerequisite<Row>
+where
+    ActivityRequestFocus<Row>: ExecutionFocus,
+{
+    pub fn bind_profile(
+        &self,
+        point: NativeExecutionPoint,
+    ) -> Result<Box<MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<Row>>>> {
+        if point.context.target != self.request.target
+            || ObservationBounds::new(&self.observed_until, &point.context.observed_from).is_none()
+        {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        point.bind_original(&self.request)
+    }
+}
 
 /// Shared source-free report used by the persisted answer, developer fields and ordinary local consumers.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

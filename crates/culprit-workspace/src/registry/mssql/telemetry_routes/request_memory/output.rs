@@ -80,7 +80,12 @@ async fn foreign_execution_stops_before_layout_or_grants_and_a_final_clock_or_me
     };
     let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!("expected local execution scope") };
     scope.database_writable = false;
-    let (mut wrong, _) = source(grant_replies(vec![output_row()], true), &request, None);
+    assert!(culprit_core::facts::mssql::grant_request(&request).is_err());
+
+    let request = output_request().await;
+    let mut replies = grant_replies(vec![output_row()], true);
+    replies[1] = Ok(vec![replace(&database_context(5), &[("updateability", Val::Text("READ_ONLY".into()))])]);
+    let (mut wrong, _) = source(replies, &request, None);
     assert!(wrong.describe().await.is_err());
     assert_eq!(wrong.query_count(), 2);
     assert_eq!(wrong.close().await, SourceShutdown::Quiescent);
