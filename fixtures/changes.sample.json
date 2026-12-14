@@ -43,7 +43,10 @@
     "minor": true,
     "object": null,
     "source": "database",
-    "table": "telemetry.events",
+    "table": {
+     "name": "events",
+     "schema": "telemetry"
+    },
     "title": {
      "text": "Statistics on telemetry.events were updated"
     },
@@ -427,7 +430,10 @@
     "minor": false,
     "object": "ix_grp",
     "source": "database",
-    "table": "shop.telemetry_items",
+    "table": {
+     "name": "telemetry_items",
+     "schema": "shop"
+    },
     "title": {
      "text": "Index ix_grp was dropped from shop.telemetry_items"
     },
@@ -548,7 +554,10 @@
     "minor": false,
     "object": "ix_items_grp",
     "source": "scans",
-    "table": "telemetry.items",
+    "table": {
+     "name": "items",
+     "schema": "telemetry"
+    },
     "title": {
      "text": "Index ix_items_grp was dropped from telemetry.items"
     },

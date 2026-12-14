@@ -459,9 +459,7 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
     use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
     use culprit_portable_roster::engine_ids;
     use culprit_protocol::{ReferenceCoverage, TelemetryStream};
-    use culprit_workspace::fixture_admission::recorded::{
-        query_wait_fragment_evidence, runtime_fragment_with_missing_mean,
-    };
+    use culprit_workspace::fixture_admission::recorded::saved_query_fragments;
     use culprit_workspace::{AgentAccess, NewConnection, reports};
     use serde_json::{Value, json};
 
@@ -525,7 +523,11 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
     ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let mut snapshot: SnapshotDraft = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.identity = None;
-    let (source, rows) = runtime_fragment_with_missing_mean();
+    let ((source, rows), (wait_source, wait_rows)) = saved_query_fragments();
+    assert_eq!(source.target, wait_source.target);
+    let database = source.target.database().unwrap();
+    assert_eq!(database.engine, snapshot.server.engine);
+    snapshot.server.database.clone_from(&database.database);
     let runtime_window = source.query_history().unwrap().interval.clone();
     let runtime = read(source, rows, TelemetryStream::QueryRuntime);
     culprit_core::facts::mssql::set_runtime_fragments(
@@ -533,9 +535,8 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
         Some(Box::new(RecordedQueryHistoryRead::Captured { read: runtime })),
     )
     .unwrap();
-    let (source, rows) = query_wait_fragment_evidence();
-    let wait_window = source.query_history().unwrap().interval.clone();
-    let waits = read(source, rows, TelemetryStream::QueryWaits);
+    let wait_window = wait_source.query_history().unwrap().interval.clone();
+    let waits = read(wait_source, wait_rows, TelemetryStream::QueryWaits);
     culprit_core::facts::mssql::set_query_wait_fragments(
         &mut snapshot,
         Some(Box::new(RecordedQueryHistoryRead::Captured { read: waits })),
