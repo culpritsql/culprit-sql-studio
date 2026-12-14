@@ -354,6 +354,7 @@ pub fn is_canonical_utc_instant(value: &str) -> bool {
 }
 
 /// Local acquisition bounds qualify observation clocks, never native event times or an atomic source snapshot.
+#[derive(Clone, Copy, Debug)]
 pub struct ObservationBounds {
     from: DateTime<Utc>,
     until: DateTime<Utc>,
@@ -364,6 +365,14 @@ impl ObservationBounds {
         let from = parse_utc_instant(from).ok()?;
         let until = parse_utc_instant(until).ok()?;
         (from <= until).then_some(Self { from, until })
+    }
+
+    pub fn start(&self) -> DateTime<Utc> {
+        self.from
+    }
+
+    pub fn end(&self) -> DateTime<Utc> {
+        self.until
     }
 
     pub fn contains(&self, instant: &str) -> bool {

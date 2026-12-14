@@ -320,12 +320,13 @@ async fn authenticate_report_participants(
             replication_pressure::authenticate_opening(store, manifest, trigger, originals).await?;
         }
         if let Some(interval) = episode.signal.counter_interval() {
-            let baseline = match interval.baseline() {
+            let evidence = interval.evidence();
+            let baseline = match evidence.baseline() {
                 Some(reference) => Some(original_participant_id(store, manifest, reference, originals).await?),
                 None => None,
             };
-            let earlier = original_participant_id(store, manifest, interval.before(), originals).await?;
-            let later = original_participant_id(store, manifest, interval.after(), originals).await?;
+            let earlier = original_participant_id(store, manifest, evidence.before, originals).await?;
+            let later = original_participant_id(store, manifest, evidence.after, originals).await?;
             let later = originals.get(&later).ok_or_else(|| {
                 locate_error!(invalid(), "delivery.diagnostic_recovery.counter_interval.later_original_present")
             })?;

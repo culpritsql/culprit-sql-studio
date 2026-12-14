@@ -1,5 +1,6 @@
 //! A pinned read view holds committed undo history on the nonce-owned test server.
 use super::*;
+use culprit_mysql_knowledge::operational_history::OperationalChange;
 use support::Queryable;
 
 #[tokio::test]
@@ -42,7 +43,7 @@ async fn a_pinned_read_view_grows_undo_history_past_the_configured_purge_lag_tar
         .revisions
         .iter()
         .filter_map(|revision| match revision.episode.signal.counter_interval()? {
-            CounterIncidentInterval::PurgeBacklog(change) => Some(change),
+            CounterIncidentInterval::MysqlOperational(OperationalChange::PurgeBacklog(change)) => Some(change),
             _ => None,
         })
         .collect();

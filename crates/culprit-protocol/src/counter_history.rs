@@ -11,8 +11,7 @@ pub const MAX_COUNTER_HISTORY_SPAN: Duration = Duration::from_secs(60 * 60);
 /// A candidate from this series must participate in ordering even if it cannot establish ownership.
 pub struct HistoryWindow {
     index: usize,
-    from: DateTime<Utc>,
-    until: DateTime<Utc>,
+    bounds: ObservationBounds,
     interruption: Option<HistoryBoundary>,
 }
 
@@ -22,16 +21,12 @@ impl HistoryWindow {
         header: &StateSnapshotDescription<D>,
         interruption: Option<HistoryBoundary>,
     ) -> Result<Self> {
-        let from = parse_utc_instant(&header.observed_from)?;
-        let until = parse_utc_instant(&header.observed_until)?;
-        if until < from {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        Ok(Self { index, from, until, interruption })
+        let bounds = header.observation_bounds().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+        Ok(Self { index, bounds, interruption })
     }
 
     pub(crate) fn begins_after(&self, end: DateTime<Utc>) -> bool {
-        self.from > end
+        self.bounds.start() > end
     }
 }
 
@@ -52,28 +47,95 @@ pub struct CounterHistory {
 }
 
 impl CounterHistory {
+    /// A replayed pair has the same clock requirements as the two windows selected by the journal.
+    pub fn continuous(earlier: ObservationBounds, later: ObservationBounds) -> bool {
+        Self::boundary(earlier, later.start()).is_none()
+    }
+
+    fn boundary(earlier: ObservationBounds, start: DateTime<Utc>) -> Option<HistoryBoundary> {
+        if earlier.end() >= start {
+            Some(HistoryBoundary::AmbiguousClock)
+        } else if (start - earlier.end()).to_std().is_ok_and(|gap| gap > MAX_COUNTER_HISTORY_SPAN) {
+            Some(HistoryBoundary::OutsideWindow)
+        } else {
+            None
+        }
+    }
+
     pub fn before(start: &str, mut windows: Vec<HistoryWindow>, limit: u32) -> Result<Self> {
         let mut cursor = parse_utc_instant(start)?;
-        windows.sort_unstable_by_key(|window| window.until);
+        windows.sort_unstable_by_key(|window| window.bounds.end());
         let mut history = Self::default();
         while history.preceding.len() < limit as usize {
             let Some(window) = windows.pop() else { break };
-            history.boundary = if window.until >= cursor {
-                Some(HistoryBoundary::AmbiguousClock)
-            } else if (cursor - window.until).to_std().is_ok_and(|age| age > MAX_COUNTER_HISTORY_SPAN) {
-                Some(HistoryBoundary::OutsideWindow)
-            } else if windows.last().is_some_and(|older| older.until >= window.from) {
-                Some(HistoryBoundary::AmbiguousClock)
-            } else {
-                window.interruption
-            };
+            history.boundary = Self::boundary(window.bounds, cursor)
+                .or_else(|| {
+                    windows
+                        .last()
+                        .is_some_and(|older| older.bounds.end() >= window.bounds.start())
+                        .then_some(HistoryBoundary::AmbiguousClock)
+                })
+                .or(window.interruption);
             if history.boundary.is_some() {
                 break;
             }
             history.preceding.push(window.index);
-            cursor = window.from;
+            cursor = window.bounds.start();
         }
         Ok(history)
+    }
+}
+
+/// Original inputs for one reported movement. A supporting reset clock belongs to the later capture.
+/// Only a baseline identifies a third capture that the history reader must reopen.
+#[derive(Clone, Copy)]
+pub struct CounterEvidence<'a> {
+    pub before: &'a DiagnosticEvidenceRef,
+    pub after: &'a DiagnosticEvidenceRef,
+    support: CounterSupport<'a>,
+}
+
+#[derive(Clone, Copy)]
+enum CounterSupport<'a> {
+    Pair,
+    Baseline(&'a DiagnosticEvidenceRef),
+    ResetClock(&'a DiagnosticEvidenceRef),
+}
+
+impl<'a> CounterEvidence<'a> {
+    pub fn pair(before: &'a DiagnosticEvidenceRef, after: &'a DiagnosticEvidenceRef) -> Self {
+        Self { before, after, support: CounterSupport::Pair }
+    }
+
+    pub fn regression(
+        start: &'a DiagnosticEvidenceRef,
+        middle: &'a DiagnosticEvidenceRef,
+        end: &'a DiagnosticEvidenceRef,
+    ) -> Self {
+        Self { before: middle, after: end, support: CounterSupport::Baseline(start) }
+    }
+
+    pub fn with_reset_clock(
+        before: &'a DiagnosticEvidenceRef,
+        after: &'a DiagnosticEvidenceRef,
+        clock: &'a DiagnosticEvidenceRef,
+    ) -> Self {
+        Self { before, after, support: CounterSupport::ResetClock(clock) }
+    }
+
+    pub fn baseline(self) -> Option<&'a DiagnosticEvidenceRef> {
+        match self.support {
+            CounterSupport::Baseline(start) => Some(start),
+            CounterSupport::Pair | CounterSupport::ResetClock(_) => None,
+        }
+    }
+
+    pub fn prerequisites(self) -> impl Iterator<Item = &'a DiagnosticEvidenceRef> {
+        let support = match self.support {
+            CounterSupport::Pair => None,
+            CounterSupport::Baseline(row) | CounterSupport::ResetClock(row) => Some(row),
+        };
+        std::iter::once(self.before).chain(support)
     }
 }
 

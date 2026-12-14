@@ -89,22 +89,21 @@ pub struct InnodbHistory {
 }
 
 impl InnodbHistory {
-    pub fn from_capture<'a, D>(
+    pub(crate) fn record<D>(
+        &mut self,
         snapshot: &StateSnapshotDescription<D>,
-        rows: impl IntoIterator<Item = (&'a NativeCounterSet, &'a DiagnosticEvidenceRef)>,
-    ) -> Result<Self> {
-        let mut history = Self::default();
-        for (set, reference) in rows {
-            let Some(metric) = InnodbMetric::from_capture(snapshot, set) else { continue };
-            if let Some((epoch, reading)) = metric.wait(reference) {
-                history.waits.record(epoch, reading)?;
-            } else if let Some(purge) = metric.purge(reference)
-                && history.purge.replace(Box::new(purge)).is_some()
-            {
-                return Err(culprit_model::locate_error!(crate::invalid()));
-            }
+        set: &NativeCounterSet,
+        reference: &DiagnosticEvidenceRef,
+    ) -> Result<()> {
+        let Some(metric) = InnodbMetric::from_capture(snapshot, set) else { return Ok(()) };
+        if let Some((epoch, reading)) = metric.wait(reference) {
+            self.waits.record(epoch, reading)?;
+        } else if let Some(purge) = metric.purge(reference)
+            && self.purge.replace(Box::new(purge)).is_some()
+        {
+            return Err(culprit_model::locate_error!(crate::invalid()));
         }
-        Ok(history)
+        Ok(())
     }
 
     pub fn waits(&self) -> &InnodbWaitReadings {
