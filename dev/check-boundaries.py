@@ -2870,6 +2870,25 @@ def engine_path_owner(path):
     return None
 
 
+def verify_core_report_bindings(root, rust):
+    """Core supplies native data to Checks. Report bindings may only dispatch through the selected owner."""
+    core = root / "crates/culprit-core/src"
+    bindings = (Path("finding"), Path("verification"), Path("analysis/summary"))
+    decisions = re.compile(r"\b(?:PlanIndexUse|VerifiedFinding|VerifyStatus)\b")
+    for path, body in rust.under(core):
+        relative = path.relative_to(root)
+        code = without_doc_attributes(body)
+        module = path.relative_to(core).with_suffix("")
+        if any(module.is_relative_to(binding) for binding in bindings):
+            if match := ENGINE_NAME.search(code):
+                raise RuntimeError(location(relative, code, match.start(), "bind engine policy through the selected owner"))
+        if decisions.search(code) and (match := decisions.search(mask_tokens(code, literals=True))):
+            raise RuntimeError(location(relative, code, match.start(), f"{match[0]} report decision belongs to Checks"))
+        for offset, key in rust_string_literals(code):
+            if key.startswith(("model.absence.", "model.verify.")):
+                raise RuntimeError(location(relative, code, offset, "report wording belongs with the decision"))
+
+
 def verify_shared_analysis_policy(root, rust):
     """Native thresholds and source labels cross the boundary through the engine policy."""
     crates = root / "crates"
@@ -6393,6 +6412,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     rust = RustSources(root, strict=strict)
     verify_secret_holders(root, rust, report=print)
     verify_shared_analysis_policy(root, rust)
+    verify_core_report_bindings(root, rust)
     verify_dataset_owners(root, rust)
     verify_capture_type_ownership(root, rust)
     verify_capture_registrations(root, rust)
