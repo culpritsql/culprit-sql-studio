@@ -125,6 +125,9 @@ class TypeScope:
         if parts[-1] in {"fn", "Fn", "FnOnce", "FnMut"} and tail.startswith("("):
             end = after_balanced(tail, 1, re.compile(r"[()]"), "(")
             for arg in arguments(tail[1:end-1]):
+                # Bare function pointers allow named parameters. A path's :: is part of the type.
+                if parts == ("fn",):
+                    arg = re.sub(r"^(?:r#)?\w+\s*:(?!:)\s*", "", arg)
                 self.type(arg)
             tail = tail[end:].strip()
             if tail.startswith("->"):
