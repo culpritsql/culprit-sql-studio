@@ -12,7 +12,7 @@ pub struct ScanSources<Archive> {
 
 /// The reports that can satisfy each explicit request. An empty list leaves the
 /// outcome to the host, which must still account for the request.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OptionalSources {
     pub request_memory: &'static [&'static str],
     pub session_memory: &'static [&'static str],

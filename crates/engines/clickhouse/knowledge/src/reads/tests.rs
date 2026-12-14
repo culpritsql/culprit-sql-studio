@@ -155,8 +155,8 @@ fn inventory_and_recipes_are_derived_from_the_same_reads() {
 
 #[test]
 fn scan_opt_ins_do_not_switch_to_background_reads() {
-    // All seven requests are accounted for by the generic 0.15 backstop, not by ordinary ClickHouse reads.
-    assert!(SNAPSHOT_OPT_IN_SATISFYING_SOURCES.is_empty());
+    // The host accounts for each optional request when the engine declares no satisfying read.
+    assert_eq!(SCAN_SOURCES.optional, culprit_protocol::scan_sources::OptionalSources::NONE);
     let recipes: Vec<_> = recipes().collect();
     let node: Vec<_> = recipes[4].reads().map(|read| read.source.name).collect();
     assert_eq!(node, ["system.asynchronous_metric_log", "system.metric_log.global-worker-queue"]);
