@@ -319,7 +319,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database);
     snapshot.taken_at = "2026-11-15T12:01:00Z".into();
-    snapshot.set_jobs_fact(Some(read));
+    snapshot.set_jobs_fact(Some(read)).unwrap();
     let expected = culprit_core::analysis::jobs::execution_events_snapshot(&snapshot).unwrap();
     assert_eq!(expected.len(), 1);
     let id = snapshot.server.engine.clone();
@@ -350,7 +350,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     assert_eq!(serde_json::to_value(unknown.jobs_fact().unwrap()).unwrap(), original_scope);
     let shared = read_case(Case::AgentSummaryAndRetries).await;
     let original = shared.verified_original().unwrap();
-    snapshot.set_jobs_fact(Some(crate::collected_resources::jobs::from_original(&original).unwrap()));
+    snapshot.set_jobs_fact(Some(crate::collected_resources::jobs::from_original(&original).unwrap())).unwrap();
     assert!(culprit_core::analysis::jobs::execution_events_snapshot(&snapshot).unwrap().is_empty());
 }
 

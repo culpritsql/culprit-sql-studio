@@ -28,11 +28,7 @@ fn wait_counters_impl(
         capture,
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
     )?;
-    let observations = sources.into_iter().flat_map(CapturedRows::into_rows).cloned().collect();
-    let read = capture
-        .source()
-        .wait_counter_snapshot(observations, capture.is_read_complete())
-        .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
+    let read = capture.source().retained_wait_counters(sources, capture.is_read_complete())?;
     let engine = match roster {
         Some(roster) => {
             roster.admit_value(&(capture.source(), &read))?;
@@ -43,4 +39,16 @@ fn wait_counters_impl(
     let report = culprit_core::analysis::wait_counters::explain(&read, engine)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(capture.with_report(report))
+}
+
+impl CollectionDescription {
+    pub(in crate::retained_synthesis) fn retained_wait_counters(
+        &self,
+        sources: Vec<CapturedRows<'_, WaitCounterObservation>>,
+        read_complete: bool,
+    ) -> Result<WaitCounterSnapshot> {
+        let observations = sources.into_iter().flat_map(CapturedRows::into_rows).cloned().collect();
+        self.wait_counter_snapshot(observations, read_complete)
+            .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))
+    }
 }

@@ -255,7 +255,8 @@ async fn scheduled_events_preserve_original_unknown_results_body_gaps_and_withho
     rows[0].key = point.key().unwrap();
     report
         .snapshot
-        .set_jobs_fact(Some(culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap()));
+        .set_jobs_fact(Some(culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap()))
+        .unwrap();
     let shared = {
         let snapshot = &report.snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

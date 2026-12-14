@@ -212,11 +212,16 @@ impl NativeEngineSpec for Postgres {
         Some(culprit_postgres_knowledge::family::catalog::EDITOR_CATALOG)
     }
 
-    fn operational_dashboard(&self) -> OperationalDashboard {
-        OperationalDashboard::ReplicaLag {
-            empty_status: culprit_model::reports::dashboard::TileStatus::Good,
-            empty_message: key!("view.dashboard.replication.none_postgres"),
-        }
+    fn operational_dashboard(
+        &self,
+        input: &OperationalDashboard<'_>,
+    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
+        input.readings.replica_lag(
+            &input.findings,
+            Some(crate::source_id::DATABASE_STATS),
+            culprit_model::reports::dashboard::TileStatus::Good,
+            key!("view.dashboard.replication.none_postgres"),
+        )
     }
 
     fn observe_request_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {

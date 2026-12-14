@@ -157,11 +157,18 @@ impl NativeEngineSpec for Mysql {
         Some(culprit_mysql_knowledge::catalog::EDITOR_CATALOG)
     }
 
-    fn operational_dashboard(&self) -> OperationalDashboard {
-        OperationalDashboard::ReplicaLag {
-            empty_status: culprit_model::reports::dashboard::TileStatus::Good,
-            empty_message: key!("view.dashboard.replication.none_mysql"),
-        }
+    fn operational_dashboard(
+        &self,
+        input: &OperationalDashboard<'_>,
+    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
+        let mut tiles = input.readings.replica_lag(
+            &input.findings,
+            Some(crate::source_id::GLOBAL_STATUS),
+            culprit_model::reports::dashboard::TileStatus::Good,
+            key!("view.dashboard.replication.none_mysql"),
+        );
+        tiles.connection_source = Some(crate::source_id::CONNECTIONS);
+        tiles
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {

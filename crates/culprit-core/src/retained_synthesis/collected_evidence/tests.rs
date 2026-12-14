@@ -1475,6 +1475,17 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
         reason: culprit_protocol::EvidenceGapReason::MissingRows,
     }];
     partial.gaps = &gaps;
+    let verify_range =
+        culprit_evidence::original_projection::references::verified_range::<crate::evidence::NativeRange>;
+    use culprit_evidence::original_projection::references::ReferenceIndex;
+    verify_range(&partial).unwrap();
+    let reference = &retained[0].0;
+    assert!(ReferenceIndex::new(&[&partial]).resolve(reference).unwrap().is_none());
+    assert!(ReferenceIndex::new(&[&original]).resolve(reference).unwrap().is_some());
+    let mut inflated = original.clone();
+    inflated.streams[0].1 += 1;
+    assert!(ReferenceIndex::new(&[&inflated]).resolve(reference).is_err());
+    assert!(ReferenceIndex::new(&[&inflated]).capture(original.original()).is_err());
     let accepted = CapturedRows::<crate::Observation>::reconstruct(&partial).unwrap();
     assert!(!accepted.read_complete);
     assert_eq!(accepted.description.observation.snapshot().unwrap().records, count);
@@ -1486,6 +1497,7 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
     assert!(CapturedRows::<crate::Observation>::verified_receipts(&partial).unwrap().is_empty());
     assert!(CapturedRows::<crate::Observation>::verified_points(&partial).unwrap().is_empty());
     partial.receipt.source_scope_id = digest(b"foreign backup database");
+    assert!(verify_range(&partial).is_err());
     assert!(CapturedRows::<crate::Observation>::verified_receipts(&partial).is_err());
     assert!(CapturedRows::<crate::Observation>::verified_points(&partial).is_err());
     assert!(CapturedRows::<crate::Observation>::verified_observations(&partial, name).is_err());
@@ -1498,7 +1510,8 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
         ("unrelated", vec![(stream, count), (TelemetryStream::QueryRuntime, 0)]),
     ] {
         partial.streams = streams;
-        if CapturedRows::<crate::Observation>::reconstruct(&partial).is_ok()
+        if verify_range(&partial).is_ok()
+            || CapturedRows::<crate::Observation>::reconstruct(&partial).is_ok()
             || CapturedRows::<crate::Observation>::verified_observations(&partial, name).is_ok()
             || CapturedRows::<crate::Observation>::verified_receipts(&partial).is_ok()
             || CapturedRows::<crate::Observation>::verified_points(&partial).is_ok()

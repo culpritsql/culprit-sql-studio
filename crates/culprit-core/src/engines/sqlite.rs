@@ -119,11 +119,16 @@ impl NativeEngineSpec for Sqlite {
         Some(culprit_sqlite_knowledge::catalog::EDITOR_CATALOG)
     }
 
-    fn operational_dashboard(&self) -> OperationalDashboard {
-        OperationalDashboard::ReplicaLag {
-            empty_status: culprit_model::reports::dashboard::TileStatus::Good,
-            empty_message: guidance::REPLICATION_EMPTY,
-        }
+    fn operational_dashboard(
+        &self,
+        input: &OperationalDashboard<'_>,
+    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
+        input.readings.replica_lag(
+            &input.findings,
+            None,
+            culprit_model::reports::dashboard::TileStatus::Good,
+            guidance::REPLICATION_EMPTY,
+        )
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {

@@ -1,11 +1,10 @@
 //! ClickHouse describes logged executions and MergeTree parts. Conventional B-tree index advice does not apply.
-use super::NativeEngineSpec;
+use super::{NativeEngineSpec, OperationalDashboard};
 use crate::analysis::DeclaredScanCheck;
 use crate::facts::clickhouse::{retained::Projection, validation};
 use crate::retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection};
+use culprit_checks::views::dashboard::health::OperationalTiles;
 use culprit_clickhouse_knowledge::{guidance, health, reads};
-use culprit_model::Profile;
-use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
 
 pub(super) struct ClickHouse;
 
@@ -66,23 +65,19 @@ impl NativeEngineSpec for ClickHouse {
         Some(culprit_clickhouse_knowledge::reads::EDITOR_CATALOG)
     }
 
-    fn native_operational_tiles(
-        &self,
-        snapshot: &crate::SnapshotDraft,
-        findings: &culprit_checks::views::dashboard::evidence::DashboardFindings<'_>,
-        profile: &Profile,
-    ) -> Option<(Tile, Tile)> {
+    fn operational_dashboard(&self, input: &OperationalDashboard<'_>) -> OperationalTiles {
         use culprit_checks::views::dashboard::family_in;
         use culprit_model::finding::DashboardSignalSlot;
 
-        let finding = findings.headline(DashboardSignalSlot::ColumnarHealth);
+        let snapshot = input.source.wire();
+        let finding = input.findings.headline(DashboardSignalSlot::ColumnarHealth);
         let (health, replication) = health::operational_dashboard(
             snapshot.clickhouse_observations(),
             &snapshot.sources,
             finding,
-            family_in(&snapshot.server, profile),
+            family_in(&snapshot.server, input.source.engine().spec()),
         );
-        Some((tile(TileKey::Health, health), tile(TileKey::Replication, replication)))
+        OperationalTiles::new(health, replication)
     }
 
     fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
@@ -104,16 +99,4 @@ impl NativeEngineSpec for ClickHouse {
     ) -> culprit_model::catalog::TableDdlSource {
         guidance::table_ddl_source()
     }
-}
-
-fn tile(key: TileKey, contribution: health::DashboardTile) -> Tile {
-    let status = match contribution.status {
-        health::DashboardStatus::Bad => TileStatus::Bad,
-        health::DashboardStatus::Watch => TileStatus::Watch,
-        health::DashboardStatus::Info => TileStatus::Info,
-        health::DashboardStatus::Unavailable => TileStatus::Unavailable,
-    };
-    let mut tile = Tile::new(key, status, contribution.headline);
-    tile.detail = contribution.detail;
-    tile
 }

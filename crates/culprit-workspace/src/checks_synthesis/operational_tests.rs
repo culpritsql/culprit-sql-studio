@@ -182,6 +182,40 @@ async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_ei
     }
 }
 
+#[test]
+fn a_storage_read_gap_has_the_same_reason_in_the_report_and_snapshot() {
+    let source = mssql_database_base(
+        SnapshotDataset::Operational,
+        vec![StateSourceCoverage::collected(source_id::LOG_CAPACITY.into(), 1)],
+        1,
+    );
+    let point = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        source_id::LOG_CAPACITY,
+        "database-transaction-log",
+        culprit_core::ObservationBody::OperationalSpace(database_log(&source)),
+    ));
+    let buffer = RetainedCaptureBuffer::new(source, "log-coverage", vec![point]);
+    let mut original = buffer.projection();
+    let complete = retained_projection_report(&original).unwrap();
+    let measured = complete.snapshot.source_outcome(source_id::LOG_CAPACITY).unwrap();
+    assert_eq!(measured.state, SourceState::Collected);
+    assert!(measured.reason.is_none());
+
+    let gaps = [culprit_protocol::EvidenceGap {
+        stream: Some(TelemetryStream::OperationalSamples),
+        batch_id: None,
+        row_ordinal: Some(0),
+        reason: culprit_protocol::EvidenceGapReason::MissingRows,
+    }];
+    original.rows.clear();
+    original.gaps = &gaps;
+    let report = retained_projection_report(&original).unwrap();
+    let storage = culprit_core::analysis::storage::explain_snapshot(&report.snapshot).unwrap().unwrap();
+    assert_eq!(storage.sources[0].state, SourceState::Partial);
+    assert!(storage.sources[0].reason.is_some());
+    assert_eq!(report.snapshot.source_outcome(source_id::LOG_CAPACITY), Some(&storage.sources[0]));
+}
+
 #[tokio::test]
 async fn operational_log_space_capture_synthesizes_log_reuse_blocked_and_storage_capacity_in_gold() {
     let source = mssql_database_base(
@@ -316,13 +350,17 @@ async fn cleanup_capture_synthesizes_held_cleanup_for_confirmed_database_horizon
 }
 
 fn retained_operational_report(capture: &EvidenceCapture) -> culprit_model::Result<culprit_core::Report> {
+    retained_projection_report(&capture.verified_original()?)
+}
+
+fn retained_projection_report(original: &NativeProjection<'_>) -> culprit_model::Result<culprit_core::Report> {
     let roster = crate::fixture_admission::fixture_roster();
     let result = crate::collected_evidence::analyze_operational_original_in(
-        &capture.verified_original()?,
+        original,
         &Default::default(),
         &culprit_core::analysis::Pipeline::builtin(),
         roster,
-        roster.require(&capture.source().target.engine())?,
+        roster.require(&original.source().target.engine())?,
     )?;
     Ok(result.report)
 }
@@ -808,16 +846,7 @@ fn complete_deadlock_history(until: &str) -> RetainedCaptureBuffer {
 }
 
 fn replay_deadlocks(proof: &NativeProjection<'_>) -> culprit_model::deadlock::DeadlockReport {
-    let roster = crate::fixture_admission::fixture_roster();
-    let result = crate::collected_evidence::analyze_operational_original_in(
-        proof,
-        &crate::collected_evidence::catalogs::CatalogContext::default(),
-        &culprit_core::analysis::Pipeline::builtin(),
-        roster,
-        roster.require(&proof.source().target.engine()).unwrap(),
-    )
-    .unwrap();
-    result.report.snapshot.deadlocks.as_ref().unwrap().clone()
+    retained_projection_report(proof).unwrap().snapshot.deadlocks.as_ref().unwrap().clone()
 }
 
 #[test]
@@ -936,6 +965,13 @@ fn retained_deadlocks_keep_observed_graphs_without_claiming_a_complete_count_ove
     assert_eq!(partial.deadlocks.len(), 1);
     assert_eq!(partial.deadlocks[0].id, complete.deadlocks[0].id);
     assert!(partial.recent_only);
+    let report = retained_projection_report(&proof).unwrap();
+    let coverage = report.snapshot.source_outcome(culprit_model::coverage::sources::DEADLOCKS).unwrap();
+    assert_eq!(coverage.state, SourceState::Partial);
+    assert_eq!(
+        coverage.reason.as_ref().and_then(culprit_model::LocalizedText::source),
+        Some(&culprit_model::message!("engine.collected_resources.incomplete_read"))
+    );
 }
 
 #[test]
@@ -1152,8 +1188,16 @@ async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold()
         .find(|row| row.finding.check == "sync-stats-refresh")
         .expect("sync-stats-refresh synthesized from database WaitCounters capture");
     assert_eq!(finding.finding.facts.cause, Some(culprit_model::finding::FindingCause::SynchronousStatisticsRefresh));
-    assert_eq!(finding.inputs, vec![capture.verified_original().unwrap().reference(0).unwrap()]);
+    let mut original = capture.verified_original().unwrap();
+    let expected = [original.reference(0).unwrap()];
+    assert_eq!(finding.inputs, expected);
     assert_eq!(finding.guidance, DerivedGuidance::HistoricalRequiresFreshVerification);
+
+    original.rows.reverse();
+    let reversed = policy().analyze_originals(&[&original], RECORDED_AT, &display(), vec![]).unwrap();
+    reversed.validate().unwrap();
+    let replayed = reversed.findings.iter().find(|row| row.finding.check == "sync-stats-refresh").unwrap();
+    assert_eq!(replayed.inputs, expected);
 }
 
 fn azure_backup_input(records: u32) -> (DatabaseIdentity, CollectionDescription, MssqlBackupHistoryObservation) {
@@ -1222,6 +1266,20 @@ fn backup_history_row(backup_obs: MssqlBackupHistoryObservation) -> TelemetryRec
             culprit_core::facts::MssqlFact::MssqlBackupHistory(Box::new(backup_obs)),
         )),
     ))
+}
+
+#[test]
+fn captured_backup_metadata_explains_its_native_retention_limit() {
+    let (_, source, point) = azure_backup_input(1);
+    let buffer = RetainedCaptureBuffer::new(source, "backup-coverage", vec![backup_history_row(point)]);
+    let report = retained_projection_report(&buffer.projection()).unwrap();
+    assert!(report.snapshot.posture().unwrap().last_full_backup_days.is_some());
+    let coverage = report.snapshot.source_outcome(MSSQL_BACKUP_HISTORY_SOURCE).unwrap();
+    assert_eq!(coverage.state, SourceState::Partial);
+    assert_eq!(
+        coverage.reason.as_ref().and_then(culprit_model::LocalizedText::source),
+        Some(&culprit_model::message!("view.backup_history.limit.retained"))
+    );
 }
 
 #[test]

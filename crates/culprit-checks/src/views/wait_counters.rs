@@ -16,6 +16,11 @@ pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
 
 pub const MAX_WAIT_COUNTER_ENTRIES: usize = 256;
 
+/// Use the same native refusals and read-gap reasons for a standalone report and its snapshot.
+pub fn source_outcomes(read: &WaitCounterRead<'_>) -> Result<Vec<SourceOutcome>> {
+    read.sources().iter().map(|source| outcome(source, read.read_complete())).collect()
+}
+
 pub fn explain(
     read: WaitCounterRead<'_>,
     native_limitations: impl IntoIterator<Item = culprit_model::i18n::Message>,
@@ -23,7 +28,7 @@ pub fn explain(
     let read_complete = read.read_complete();
     let observations = read.observations();
     let entries = observations.iter().take(MAX_WAIT_COUNTER_ENTRIES).map(entry).collect::<Vec<_>>();
-    let sources = read.sources().iter().map(|source| outcome(source, read_complete)).collect::<Result<Vec<_>>>()?;
+    let sources = source_outcomes(&read)?;
     let partial = !read_complete
         || sources.iter().any(|source| {
             matches!(source.state, SourceState::Partial | SourceState::Unavailable | SourceState::NotApplicable)
@@ -130,9 +135,8 @@ fn scope(scope: MeasurementScope) -> String {
     }
 }
 fn outcome(source: &StateSourceCoverage, read_complete: bool) -> Result<SourceOutcome> {
-    let readable = matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
     // The checked population proves source cardinality whenever all original bodies are present.
-    let missing = readable && !read_complete;
+    let missing = source.state.has_read_gap(read_complete);
     let reason = if missing {
         Some(culprit_model::message!("view.wait_counters.limit.read"))
     } else {

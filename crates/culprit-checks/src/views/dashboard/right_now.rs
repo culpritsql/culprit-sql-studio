@@ -3,7 +3,9 @@
 use culprit_check_kit::statement_handle::statement_handle;
 use culprit_model::{Profile, catalog_key, changes::short_time, format, profile::SessionActivity, t};
 
-use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
+use culprit_model::reports::dashboard::{
+    Dashboard, ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus,
+};
 
 use culprit_protocol::{Session, blocking::BlockingChain};
 use std::collections::HashSet;
@@ -104,7 +106,7 @@ pub fn not_read(profile: &Profile) -> Tile {
     tile
 }
 
-pub fn without_now_tile(reason: &str) -> Tile {
+fn without_now_tile(reason: &str) -> Tile {
     let mut tile =
         Tile::new(TileKey::Now, TileStatus::Unavailable, t!("view.dashboard.now.unreadable", reason = reason));
     tile.detail = Some(t!("view.dashboard.now.unreadable_detail"));
@@ -211,4 +213,21 @@ fn blocking_status(waiters: usize, ms: Option<f64>) -> TileStatus {
     } else {
         TileStatus::Info
     }
+}
+
+/// Re-rank attention whenever the live result replaces the selected dashboard's previous reading.
+pub fn with_now<Native>(profile: &Profile, dashboard: &mut Dashboard, live: LiveStateInput<'_, Native>) {
+    replace_now(dashboard, now(profile, live));
+}
+
+pub fn without_now(dashboard: &mut Dashboard, reason: &str) {
+    replace_now(dashboard, without_now_tile(reason));
+}
+
+fn replace_now(dashboard: &mut Dashboard, tile: Tile) {
+    match dashboard.tiles.iter_mut().find(|t| t.key == TileKey::Now) {
+        Some(slot) => *slot = tile,
+        None => dashboard.tiles.push(tile),
+    }
+    super::summarize(dashboard);
 }

@@ -1,13 +1,19 @@
-use super::{FileIo, FileKind, IoAccounting, Report, Severity, coherent_latency, severity_status, t};
+use crate::Report;
+use culprit_checks::views::dashboard::{severity_status, signal_tiles::coherent_latency};
 use culprit_model::reports::dashboard::TileStatus;
 use culprit_model::resources::{FileIoContext, FileScope, FileWriteOperation};
+use culprit_model::{
+    FileKind, Severity,
+    resources::{FileIo, IoAccounting},
+    t,
+};
 
 fn storage(report: &Report) -> culprit_model::reports::dashboard::Tile {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let source = crate::ResolvedReport::resolve(report, &roster).unwrap();
-    let readings = super::super::readings(source.snapshot());
+    let readings = super::readings(source.snapshot());
     readings.storage(
-        &super::super::finding_evidence(report),
+        &super::finding_evidence(report),
         culprit_model::resources::StorageIdentities::new(
             &report.snapshot.server.database,
             report.snapshot.redaction_stamps.as_ref(),

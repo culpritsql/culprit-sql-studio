@@ -702,7 +702,8 @@ async fn check_job_history(access: AgentAccess) {
     report.rebind_section_provenance();
     report
         .snapshot
-        .set_jobs_fact(Some(culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap()));
+        .set_jobs_fact(Some(culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap()))
+        .unwrap();
     culprit_workspace::reports::save_for_connection(&workspace, "local-evidence", &report).unwrap();
     let args = json!({"connection": "local-evidence", "report_id": report.snapshot.id});
     let reply = server.handle("jobs-review", "waits", args.as_object().unwrap().clone()).await;

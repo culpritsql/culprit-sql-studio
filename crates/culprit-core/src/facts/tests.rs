@@ -2,13 +2,14 @@ use culprit_protocol::source_observation::ReadScope;
 use std::collections::BTreeSet;
 
 use super::{
-    EngineFact, IndexUsageScope, MssqlFact, MysqlFact, Observation, ObservationBody, OperationalCounter, PostgresFact,
+    EngineFact, IndexUsageScope, MssqlFact, MysqlFact, ObservationBody, OperationalCounter, PostgresFact,
     SequenceCapacity, SpaceUsage,
 };
 use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 use culprit_sqlite_knowledge::evidence::SqliteFact;
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
+use crate::Observation;
 use crate::telemetry::RecordedOperationalRead;
 use culprit_model::resources::OperationalCounterKind;
 use culprit_model::workload::LoggedFailure;
@@ -168,13 +169,51 @@ fn replacing_a_snapshot_entry_collapses_duplicates_without_touching_other_observ
     let first = snapshot.observations.last().unwrap().clone();
     assert_eq!(first.source.as_str(), "wal_file");
     assert_eq!(first.scope, MeasurementScope::Database);
+    assert!(snapshot.checked_pair().is_ok());
     snapshot.observations.push(first);
+    assert!(snapshot.checked_pair().is_err());
+    assert!(file_health(&snapshot).is_none());
+    assert!(super::sqlite::file_health_mut(&mut snapshot).is_none());
 
     set_file_health(&mut snapshot, Some(health(512.0)));
     assert_eq!(file_health(&snapshot), Some(&health(512.0)));
     assert_eq!(snapshot.observations.len(), unrelated.len() + 1);
     set_file_health(&mut snapshot, None);
     assert_eq!(snapshot.observations, unrelated);
+}
+
+#[test]
+fn shared_snapshot_fields_do_not_borrow_ambiguous_or_relabelled_posture() {
+    let mut snapshot: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    snapshot.set_posture(Some(Box::default()));
+    assert!(snapshot.checked_pair().is_ok());
+    let original = snapshot.observations.last().unwrap().clone();
+    for change in [
+        (|row: &mut Observation| row.source = "unrelated".into()) as fn(&mut Observation),
+        |row| row.key = "keyed".to_owned(),
+        |row| row.scope = MeasurementScope::Server,
+        |row| row.identity = Some(culprit_model::NativeIdentity::new("other-acquisition")),
+        |row| {
+            row.coverage = Some(culprit_model::SourceOutcome {
+                source: culprit_model::SourceId::parse(culprit_model::posture::POSTURE_SOURCE).unwrap(),
+                state: culprit_model::SourceState::Collected,
+                reason: None,
+            })
+        },
+    ] {
+        let mut invalid = snapshot.clone();
+        change(invalid.observations.last_mut().unwrap());
+        assert!(invalid.checked_pair().is_err());
+        assert!(invalid.posture().is_none());
+        assert!(invalid.posture_mut().is_none());
+    }
+    snapshot.observations.push(original);
+    assert!(snapshot.checked_pair().is_err());
+    assert!(snapshot.posture().is_none());
+    assert!(snapshot.posture_mut().is_none());
+    snapshot.set_posture(Some(Box::default()));
+    assert!(snapshot.checked_pair().is_ok());
 }
 
 #[test]

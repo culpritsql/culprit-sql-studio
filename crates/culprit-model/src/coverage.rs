@@ -567,23 +567,30 @@ impl StateSourceCoverage {
     }
 }
 
+impl SourceState {
+    /// A warehouse gap cannot turn a refusal or an inapplicable source into a measurement.
+    pub fn has_read_gap(self, read_complete: bool) -> bool {
+        !read_complete && matches!(self, Self::Collected | Self::Empty | Self::Partial)
+    }
+
+    /// The caller has already checked the native population against the original receipt.
+    pub fn recorded_outcome(self, source: SourceId, read_complete: bool) -> SourceOutcome {
+        let missing = self.has_read_gap(read_complete);
+        SourceOutcome {
+            source,
+            state: if missing { Self::Partial } else { self },
+            reason: missing
+                .then(|| crate::LocalizedText::new(crate::message!("engine.collected_resources.incomplete_read"))),
+        }
+    }
+}
+
 /// One read qualification policy for authenticated archive selections and original local snapshots.
 pub fn read_outcome(coverage: &StateSourceCoverage, rows: usize, read_complete: bool) -> crate::Result<SourceOutcome> {
     if rows > coverage.records as usize {
         return Err(crate::locate_error!(crate::error_detail::DeliveryProblem::Integrity.error()));
     }
-    // A warehouse gap cannot turn an explicitly unavailable native source into a partially read population.
-    let readable = match coverage.state {
-        SourceState::Collected | SourceState::Empty | SourceState::Partial => true,
-        SourceState::Unavailable | SourceState::NotApplicable => false,
-    };
-    let incomplete_read = readable && (!read_complete || rows != coverage.records as usize);
-    Ok(SourceOutcome {
-        source: coverage.source_id()?,
-        state: if incomplete_read { SourceState::Partial } else { coverage.state },
-        reason: incomplete_read
-            .then(|| crate::LocalizedText::new(crate::message!("engine.collected_resources.incomplete_read"))),
-    })
+    Ok(coverage.state.recorded_outcome(coverage.source_id()?, read_complete && rows == coverage.records as usize))
 }
 
 #[cfg(test)]
