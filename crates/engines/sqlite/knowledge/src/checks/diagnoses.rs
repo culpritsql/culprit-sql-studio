@@ -9,7 +9,7 @@ use culprit_model::{
     finding::{
         Actionability, Category, Confidence, DashboardSignalSlot, QueryRef, Subject, SubjectKind, WorkloadDependency,
     },
-    format, t,
+    format,
     workload::LoggedFailure,
 };
 
