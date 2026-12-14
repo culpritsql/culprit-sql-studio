@@ -1,7 +1,7 @@
 //! Episode lifecycle, evidence joins and the questions eligible for a later observation.
 use super::{
     ActivityCondition, ActivityRequestFocus, ActivityWaitFocus, CollectionTarget, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, PageWaitWriterFocus, Result, invalid,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticScope, DiagnosticSignal, PageWaitWriterFocus, Result,
 };
 use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDiagnosticReport;
@@ -104,11 +104,7 @@ impl DiagnosticEpisode {
         observed_at: culprit_model::UtcInstant,
         evidence: DiagnosticEvidenceRef,
     ) -> Result<Self> {
-        let value = Self(EpisodeHistory::start(scope, signal, observed_at, evidence)?);
-        if !value.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(value)
+        Self::from_history(EpisodeHistory::start(scope, signal, observed_at, evidence)?)
     }
     /// The caller separately authenticates the original row through its exact evidence receipt.
     fn mssql_request(&self, focus: &ActivityRequestFocus) -> Option<&MssqlDiagnosticSignal> {

@@ -45,6 +45,14 @@ impl RevisionEpisode for DiagnosticEpisode {
         Self::is_valid(self)
     }
 
+    fn from_history(history: HistoryOf<Self>) -> culprit_model::Result<Self> {
+        let episode = Self(history);
+        if !episode.is_valid() {
+            return Err(culprit_model::locate_error!(culprit_protocol::CollectionStop::InvalidPage.error()));
+        }
+        Ok(episode)
+    }
+
     fn history(&self) -> &HistoryOf<Self> {
         &self.0
     }

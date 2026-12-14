@@ -1,8 +1,8 @@
 use super::{
     ActivityBlockingStatus, ActivityCondition, ActivityObservation, ActivityPolicy, ActivityScopeBasis,
     CollectionDescription, DiagnosticActivityRow, DiagnosticAnalysisIssue, DiagnosticAnalysisStatus,
-    DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticRecoveryProof,
-    DiagnosticSignal, TelemetryRecord, observe_diagnostic_activity,
+    DiagnosticCaptureRef, DiagnosticEpisode, DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal,
+    TelemetryRecord, observe_diagnostic_activity,
 };
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
@@ -25,6 +25,7 @@ use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestS
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::ActivityWaitOwner;
+use culprit_protocol::DiagnosticLifecycle;
 use culprit_protocol::{ActivityPopulation, ActivitySnapshotDescription, activity::ActivityCounters};
 use culprit_protocol::{DiagnosticEvidenceRef, SourcePartition, TelemetryRange};
 
@@ -165,6 +166,24 @@ fn observe(
         .collect::<Vec<_>>();
     observe_diagnostic_activity(&frame.0, &frame.1, &rows, before, &ActivityPolicy::default(), "2020-01-01T01:00:00Z")
         .unwrap()
+}
+
+#[test]
+fn the_observation_batch_rejects_a_valid_row_from_another_capture_before_planning() {
+    let source = frame(1, vec![actor()], true);
+    let observed = observe(&source, None);
+    let episode = &observed.checkpoint.episodes[0];
+    let (_, other, _) = frame(2, vec![actor()], true);
+    for input in [&source.1, &other] {
+        let mut batch = super::Baseline::admit(None, &[], &episode.scope, input, "2020-01-01T01:00:00Z").unwrap();
+        let mut planned = false;
+        let result = batch.observe(&episode.signal, &episode.first_seen_at, &episode.first, |_, _| {
+            planned = true;
+            Ok(())
+        });
+        assert_eq!(result.is_ok(), input == &source.1);
+        assert_eq!(planned, input == &source.1);
+    }
 }
 
 #[test]

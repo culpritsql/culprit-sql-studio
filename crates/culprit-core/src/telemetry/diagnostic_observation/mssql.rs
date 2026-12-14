@@ -72,7 +72,7 @@ pub fn observe_diagnostic_page_tasks(
         revisions.push(revision);
     }
     let commit = DiagnosticFocusUpdate::publish(&source.target, input, episodes, revisions)?;
-    Ok(DiagnosticObservationUpdate { revisions: commit.revisions, checkpoint: commit.checkpoint, focuses })
+    Ok(commit.with_focuses(focuses))
 }
 
 fn check_population(
