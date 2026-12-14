@@ -39,8 +39,8 @@ async fn pool_cpu_keeps_every_native_pool_reset_and_exact_total_in_one_bounded_o
     let rows = read_pools(&mut reader, &owner(), MAX_MSSQL_CPU_POOLS as usize).await.unwrap();
     assert_eq!(rows.len(), 2);
     let first = MssqlCpuPoolPoint::from_sample(&rows[0]).unwrap();
-    assert_eq!((first.pool_id(), first.total_ms(), first.host_processors()), ("1", Some("9007199254740993"), "64"));
-    assert_eq!(MssqlCpuPoolPoint::from_sample(&rows[1]).unwrap().total_ms(), Some("0"));
+    assert_eq!((first.pool_id(), first.total_ms(), first.host_processors()), ("1", Some(9_007_199_254_740_993), "64"));
+    assert_eq!(MssqlCpuPoolPoint::from_sample(&rows[1]).unwrap().total_ms(), Some(0));
     assert!(rows.iter().all(|row| row.counters[0].reset == ResetMarker::Unknown));
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].limit, 2);

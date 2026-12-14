@@ -113,12 +113,12 @@ fn description() -> CollectionDescription {
 fn native_pool_counter_keeps_exact_ms_unknown_reset_and_all_logical_capacity_distinct() {
     let sample = pool();
     let point = MssqlCpuPoolPoint::from_original(&sample, &context()).unwrap();
-    assert_eq!(point.total_ms(), Some("9007199254740993"));
+    assert_eq!(point.total_ms(), Some(9_007_199_254_740_993));
     assert_eq!(point.host_processors(), "64");
     assert_eq!(point.statistics_started(), "2020-01-01T05:00:00.0030000");
     let mut zero = sample.clone();
     zero.counters[0].value = MeasurementValue::count(0);
-    assert_eq!(MssqlCpuPoolPoint::from_sample(&zero).unwrap().total_ms(), Some("0"));
+    assert_eq!(MssqlCpuPoolPoint::from_sample(&zero).unwrap().total_ms(), Some(0));
     zero.counters.clear();
     assert_eq!(MssqlCpuPoolPoint::from_sample(&zero).unwrap().total_ms(), None);
     let restored: NativeCounterSet = serde_json::from_slice(&serde_json::to_vec(&sample).unwrap()).unwrap();
