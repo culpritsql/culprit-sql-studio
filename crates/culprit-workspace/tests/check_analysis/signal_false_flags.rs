@@ -507,6 +507,14 @@ fn hot_rows_are_one_finding_per_table() {
     };
     let hot = of(&r, "hot-rows");
     assert_eq!(hot.len(), 1, "{:?}", hot.iter().map(|f| &f.id).collect::<Vec<_>>());
+    assert_eq!(
+        hot[0].facts.catalog_refs,
+        [culprit_model::finding::CatalogObjectRef::Index {
+            schema: "shop".into(),
+            table: "orders".into(),
+            index: "pk_orders".into(),
+        }]
+    );
     assert!(
         hot[0].title.contains("orders") && hot[0].summary.contains("waited on pk_orders and"),
         "{}",
@@ -944,6 +952,14 @@ fn aggregate_page_latches_do_not_authorize_a_cause_specific_change_or_hide_paced
                     .iter()
                     .find(|finding| finding.id == id)
                     .expect("remaining page-latch waits need evidence even when insert pacing is enabled");
+                assert_eq!(
+                    finding.facts.catalog_refs,
+                    [culprit_model::finding::CatalogObjectRef::Index {
+                        schema: "archive".into(),
+                        table: "hot".into(),
+                        index: "pk_hot".into(),
+                    }]
+                );
                 assert!(finding.queries.is_empty(), "aggregate counters identify no responsible query");
                 assert!(
                     finding.fix.as_ref().unwrap().sql.is_none(),

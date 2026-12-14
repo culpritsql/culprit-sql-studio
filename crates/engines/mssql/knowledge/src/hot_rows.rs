@@ -14,7 +14,8 @@ use culprit_check_kit::{
 use culprit_model::{
     CheckId, EngineOwners, Fix, Result, Severity, Unit,
     finding::{
-        Actionability, Category, Confidence, FindingCause, QueryRef, SubjectKind, VerificationBasis, WorkloadDependency,
+        Actionability, CatalogObjectRef, Category, Confidence, FindingCause, QueryRef, SubjectKind, VerificationBasis,
+        WorkloadDependency,
     },
     format, key, t,
     workload::{PER_DAY_MIN_HOURS, RATE_MIN_HOURS},
@@ -309,6 +310,12 @@ fn decision(case: ContendedTable) -> Decision<ContendedTable> {
     let mut decided = kit::decision(case, &key, SubjectKind::Index, &index);
     decided.facts.cause = Some(FindingCause::RowLockContention);
     decided.facts.table = Some(key);
+    // The subject is the highest-wait index even when several contribute to the table total.
+    decided.facts.catalog_refs.push(CatalogObjectRef::Index {
+        schema: decided.case.schema.clone(),
+        table: decided.case.table.clone(),
+        index: decided.case.indexes[0].clone(),
+    });
     decided.facts.workload_dependency = Some(WorkloadDependency::Independent);
     decided.evidence.verification_basis = VerificationBasis::CounterChange;
     decided.evidence.queries = decided
