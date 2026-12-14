@@ -429,6 +429,10 @@ fn export_protocol_declarations() {
     source_read::SourceReadStage::<(), ()>::export(&config).unwrap();
     source_read::SourceReadStages::<(), ()>::export(&config).unwrap();
     EpisodeRevision::export(&config).unwrap();
+    collector_fleet::DiagnosticAttemptReceipt::export(&config).unwrap();
+    collector_fleet::DiagnosticAnalysisIssue::export(&config).unwrap();
+    diagnostic_revision::DiagnosticInvestigationOutcome::export(&config).unwrap();
+    diagnostic_revision::DiagnosticInvestigationEvent::<()>::export(&config).unwrap();
     diagnostic_revision::DiagnosticRevision::<(), ()>::export(&config).unwrap();
     DiagnosticCheckpoint::<()>::export(&config).unwrap();
     DiagnosticCheckpointPart::<()>::export(&config).unwrap();

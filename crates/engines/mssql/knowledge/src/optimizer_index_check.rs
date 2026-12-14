@@ -1,6 +1,6 @@
 //! Evaluate the optimizer's recorded index requests against the admitted scan.
 use crate::included_columns::LargeIncludes;
-use crate::optimizer_requests::{Candidate, merge_candidates, workload::RequestWorkload};
+use crate::optimizer_requests::{Candidate, observations::OptimizerInputs, workload::RequestWorkload};
 use crate::workload_advice::TuningAdvice;
 use assessment::{Assessment, Omissions, trim_includes};
 use culprit_check_kit::IndexTarget;
@@ -21,13 +21,15 @@ use culprit_model::{
     Capability, CheckId, EngineRefusal, Fix, ResolvedServer, Result, Severity, SnapshotBase, Unit, UtcInstant, format,
     key, t,
 };
+use std::sync::{Arc, LazyLock};
 
 const DAYS_WITHOUT_WORKLOAD: f64 = 7.0;
 const SCAN_ROWS: f64 = culprit_model::plan::SCAN_ROWS;
 const MEASURED_READS: f64 = 100.0;
 
-pub fn declaration(id: CheckId) -> CheckDecl {
-    let mut decl = CheckDecl::new(id, Category::Indexes);
+pub const ID: &str = "missing-index";
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Indexes);
     decl.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     decl.capabilities = &[Capability::MissingIndexes];
     decl.requires = &[
@@ -38,73 +40,53 @@ pub fn declaration(id: CheckId) -> CheckDecl {
     decl.index_advice = Some(IndexAdviceRole::Add);
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     decl
-}
+});
 
 pub mod advisor;
 pub mod assessment;
 
-/// Native evidence and fix operations whose storage representation belongs to the scan host.
-pub trait Measurements<'a>: Send + Sync {
-    fn requests(&self) -> &[&'a MissingIndex];
-    fn workload(&self) -> RequestWorkload<'a, QueryStat>;
-    fn tuning(&self) -> Option<&TuningAdvice>;
-    fn serving(&self, candidate: &Candidate) -> Option<(&'a IndexStat, Vec<String>)>;
-    fn candidate_fix(&self, candidate: &Candidate, linked: &[&QueryStat]) -> IndexFix;
-    fn new_index_cost(&self, candidate: &Candidate) -> Option<String>;
-}
-
-pub struct OptimizerIndexes<'a, M> {
-    base: &'a SnapshotBase,
-    measurements: M,
+pub struct OptimizerIndexes<'a> {
+    inputs: Arc<OptimizerInputs<'a>>,
     server: ResolvedServer<'a>,
     policies: &'a AnalysisPolicies,
-    window: CounterWindow,
-    declaration: CheckDecl,
 }
 
-impl<'a, M: Measurements<'a>> OptimizerIndexes<'a, M> {
-    pub fn bind(
-        base: &'a SnapshotBase,
-        measurements: M,
-        server: ResolvedServer<'a>,
-        policies: &'a AnalysisPolicies,
-        window: CounterWindow,
-        id: CheckId,
-    ) -> Self {
-        Self { base, measurements, server, policies, window, declaration: declaration(id) }
+impl<'a> OptimizerIndexes<'a> {
+    pub fn bind(inputs: Arc<OptimizerInputs<'a>>, server: ResolvedServer<'a>, policies: &'a AnalysisPolicies) -> Self {
+        Self { inputs, server, policies }
     }
 }
 
-impl<'a, M: Measurements<'a>> Diagnosis for OptimizerIndexes<'a, M> {
+impl<'a> Diagnosis for OptimizerIndexes<'a> {
     type Case<'s> = IndexCase<IndexRequest<'a>>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        if scan.engine().id() != culprit_mssql_portable::ID
-            || self.server.engine().id() != scan.engine().id()
-            || self.server.wire().database != scan.server().database
-            || !std::ptr::eq(scan.base(), self.base)
-        {
+        let recorded = self.inputs.recorded(scan)?;
+        if self.server.engine().id() != scan.engine().id() || self.server.wire().database != scan.server().database {
             return Err(EngineRefusal::InvalidSource.into());
         }
-        let m = &self.measurements;
-        let candidates = merge_candidates(m.requests().iter().copied());
-        if candidates.is_empty() {
+        let base = self.inputs.catalog.base();
+        if self.inputs.candidates.is_empty() {
             return Ok(Vec::new());
         }
-        let workload = m.workload();
-        Ok(candidates
-            .into_iter()
+        let workload = RequestWorkload::observe(&base.fields().server.database, base.queries(), |position, _| {
+            Some(self.inputs.local_plan(position)?.index_hints.as_slice())
+        });
+        Ok(self
+            .inputs
+            .candidates
+            .iter()
             .filter_map(|candidate| {
-                let table = match self.base.table_match(Some(&candidate.schema), &candidate.table) {
-                    Some(found) => self.base.fields().tables.get(found.position()?),
-                    None => None,
-                };
-                let linked = workload.asking(&candidate);
-                Some(decision(decide(self.base, table, m, candidate, linked), table))
+                let table = base.table(&candidate.schema, &candidate.table)?;
+                let linked = workload.asking(candidate);
+                Some(decision(
+                    decide(&self.inputs, Some(table), recorded.tuning, candidate.clone(), linked),
+                    Some(table),
+                ))
             })
             .collect())
     }
@@ -115,33 +97,27 @@ impl<'a, M: Measurements<'a>> Diagnosis for OptimizerIndexes<'a, M> {
 
     fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
         let context = RequestWords {
-            workload: self.base.fields().workload.as_ref(),
-            taken_at: self.base.fields().taken_at.as_str(),
-            window: self.window,
+            workload: self.inputs.catalog.base().fields().workload.as_ref(),
+            taken_at: self.inputs.catalog.base().fields().taken_at.as_str(),
+            window: self.inputs.catalog.reading(),
         };
         case.words(|value| match value {
             IndexRequest::Literal(literal) => {
                 let sql = literal.miss.statement(&literal.remainder, self.server, self.policies);
-                let cost = sql.as_ref().and_then(|_| self.measurements.new_index_cost(&literal.c));
+                let cost =
+                    sql.as_ref().and_then(|_| self.inputs.catalog.new_index_cost(&literal.c.schema, &literal.c.table));
                 literal_words(literal, &context, sql, cost)
             }
             IndexRequest::Request(request) => {
                 let fix = matches!(request.shape, Shape::Advice(_))
-                    .then(|| self.measurements.candidate_fix(&request.c, &request.linked));
+                    .then(|| self.inputs.catalog.remedy(request.c.shape(), &request.linked, self.policies));
                 request_words(request, &context, fix)
             }
         })
     }
 }
 
-impl<'a, M: Measurements<'a>> culprit_check_kit::Check for OptimizerIndexes<'a, M> {
-    fn declaration(&self) -> &CheckDecl {
-        &self.declaration
-    }
-    fn run(&self, scan: &Scan<'_>) -> Result<Vec<culprit_check_kit::Finding>> {
-        culprit_check_kit::run_diagnosis(self, scan)
-    }
-}
+culprit_check_kit::diagnose!(OptimizerIndexes<'_>);
 
 /// The literal, remainder and SQL writer must all refer to the exact definition that qualified.
 pub struct FilteredIndex<'a> {
@@ -314,12 +290,13 @@ enum Shape<'s> {
 }
 
 fn decide<'s>(
-    base: &'s SnapshotBase,
+    inputs: &OptimizerInputs<'s>,
     table: Option<&'s TableStat>,
-    m: &dyn Measurements<'s>,
+    tuning: Option<&TuningAdvice>,
     mut c: Candidate,
     linked: Vec<&'s QueryStat>,
 ) -> IndexRequest<'s> {
+    let base = inputs.catalog.base();
     let trim = |candidate: &mut Candidate| {
         trim_includes(
             candidate,
@@ -340,7 +317,7 @@ fn decide<'s>(
     let rows = table.and_then(|t| t.rows);
     let lookups = c.lookups();
     // Asked for only before the window: history once that is a day back, otherwise said and kept active.
-    let asked = wanted_before_window(base, m.requests(), &c);
+    let asked = wanted_before_window(base, &inputs.requests, &c);
     // Asked for by statements that all stopped running: told in the past, as refine then marks it.
     let all_stopped = base.fields().workload.as_ref().is_some_and(|workload| {
         let complete = complete_workload(workload, &base.fields().sources);
@@ -352,7 +329,7 @@ fn decide<'s>(
         base.fields().workload.as_ref(),
         &linked,
         base.fields().pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
-        m.tuning(),
+        tuning,
     );
     let small = assessment.too_small(rows);
     let Assessment { impact, mut severity, azure } = assessment;
@@ -409,7 +386,7 @@ fn decide<'s>(
             rows: rows.unwrap_or_default(),
             stopped: all_stopped,
             writes: writes(),
-            serving: m.serving(&c),
+            serving: inputs.catalog.serving(c.shape()),
             inactive,
         })
     } else if let Some(a) = asked.as_ref().filter(|_| !inactive) {

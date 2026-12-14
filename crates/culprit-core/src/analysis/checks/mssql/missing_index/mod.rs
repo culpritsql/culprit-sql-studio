@@ -1,28 +1,14 @@
-//! The `missing-index` check: Index suggestions recorded by SQL Server's optimizer, merged with each other and checked against existing indexes.
-
+//! Register SQL Server's optimizer requests against its admitted index catalog.
+use crate::Finding;
+use crate::analysis::checks::{findings_from_diagnosis, indexes::diagnosis::admitted_catalog};
+use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::Scan;
 use culprit_model::{
     Capability,
-    catalog::MissingIndex,
     finding::{Category, CheckInfo},
+    t,
 };
-
-use crate::analysis::checks::indexes::*;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::{CheckDecl, Scan};
-use culprit_model::catalog::IndexStat as PortableIndex;
-use culprit_model::t;
-use culprit_model::workload::QueryStat as PortableQuery;
-use culprit_mssql::optimizer_index_check as optimizer;
-use culprit_mssql::optimizer_requests::Candidate;
-use std::sync::LazyLock;
-
-const ID: &str = "missing-index";
-
-fn declared_id() -> culprit_model::CheckId {
-    culprit_model::CheckId::parse(ID).expect("declared check ID")
-}
-
-static MISSING_INDEX_DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| optimizer::declaration(declared_id()));
+use culprit_mssql::optimizer_index_check::{DECLARATION, ID, OptimizerIndexes};
 
 pub(crate) mod advisor;
 pub(crate) mod candidates;
@@ -33,11 +19,7 @@ pub fn missing_index_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
         id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.missing_index.info.title"),
         category: Category::Indexes,
-        engines: roster
-            .engines()
-            .filter(|owner| MISSING_INDEX_DECLARATION.applies(*owner))
-            .map(|owner| owner.id())
-            .collect(),
+        engines: roster.engines().filter(|owner| DECLARATION.applies(*owner)).map(|owner| owner.id()).collect(),
         requires: vec![Capability::MissingIndexes],
         description: t!("check.missing_index.info.description"),
     }
@@ -50,66 +32,7 @@ check!(
 );
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    let check = bind(source, scan.base());
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
-}
-
-pub(crate) fn bind<'a>(
-    source: crate::ResolvedSnapshot<'a>,
-    base: &'a culprit_model::SnapshotBase,
-) -> optimizer::OptimizerIndexes<'a, impl optimizer::Measurements<'a>> {
-    let snapshot = source.wire();
-    optimizer::OptimizerIndexes::bind(
-        base,
-        Measurements { source, base, requests: candidates::admitted_requests(snapshot).collect() },
-        source.server(),
-        source.policies(),
-        diagnosis::counter_reading(snapshot, source.access()),
-        declared_id(),
-    )
-}
-
-struct Measurements<'a> {
-    source: crate::ResolvedSnapshot<'a>,
-    base: &'a culprit_model::SnapshotBase,
-    requests: Vec<&'a MissingIndex>,
-}
-
-impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
-    fn requests(&self) -> &[&'a MissingIndex] {
-        &self.requests
-    }
-
-    fn workload(&self) -> culprit_mssql::optimizer_requests::workload::RequestWorkload<'a, PortableQuery> {
-        candidates::request_workload(self.base.queries(), self.source.wire(), self.source.plans())
-    }
-
-    fn tuning(&self) -> Option<&culprit_mssql::workload_advice::TuningAdvice> {
-        self.source.wire().tuning.as_ref()
-    }
-
-    fn serving(&self, candidate: &Candidate) -> Option<(&'a PortableIndex, Vec<String>)> {
-        let (position, keys) = catalog::serving_index(self.source.wire(), candidate.shape(), self.source.access())?;
-        Some((self.base.fields().indexes.get(position)?, keys))
-    }
-
-    fn candidate_fix(
-        &self,
-        candidate: &Candidate,
-        linked: &[&PortableQuery],
-    ) -> culprit_check_kit::index_remedy::IndexFix {
-        catalog::fix(
-            self.source.wire(),
-            candidate.shape(),
-            self.base.fields().workload.as_ref(),
-            linked,
-            self.source.access(),
-            self.source.policies(),
-        )
-    }
-
-    fn new_index_cost(&self, candidate: &Candidate) -> Option<String> {
-        index_write_cost(self.source.wire(), self.source.access(), &candidate.schema, &candidate.table)
-            .map(|cost| cost.word(&t!("common.write_cost.this_index")))
-    }
+    let inputs = super::optimizer_inputs(source, admitted_catalog(source, scan)?)?;
+    let diagnosis = OptimizerIndexes::bind(inputs, source.server(), source.policies());
+    findings_from_diagnosis(source, scan, &diagnosis)
 }

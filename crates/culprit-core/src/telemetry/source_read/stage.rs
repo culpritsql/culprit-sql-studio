@@ -5,7 +5,7 @@ use super::{
     SourceReadQuestion, SourceReadStages, invalid,
 };
 use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::{DiagnosticEpisode, DiagnosticInvestigationEvent, DiagnosticSignal};
+use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_protocol::{
     ActivityCondition, CollectionTarget, DiagnosticCaptureRef,
     source_read::{ReadAnswer, ReadEpisode, ReadFocus, SelectedRead},
@@ -65,8 +65,6 @@ impl ReadAnswer for SourceReadAnswer {
 }
 
 impl ReadEpisode<SourceReadFocus, SourceReadAnswer> for DiagnosticEpisode {
-    type Event = DiagnosticInvestigationEvent;
-
     fn read_stages(&self) -> &SourceReadStages {
         &self.source_reads
     }

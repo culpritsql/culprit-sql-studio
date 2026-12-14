@@ -10,12 +10,7 @@ use culprit_mssql::source_read::relational_input::RelationalInputSelection;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;
 use culprit_protocol::DiagnosticEvidenceRef;
 
-fn temporary(
-    result: &AnswerCapture<'_>,
-    answer: &TemporaryResourceAnswer,
-    roster: &Roster,
-    explanation: &mut Explanation,
-) -> Result<()> {
+fn temporary(result: &AnswerCapture<'_>, answer: &TemporaryResourceAnswer, roster: &Roster) -> Result<Explanation> {
     let original = result.projection();
     let access = RetainedAccess::resolve(roster, original.source().target.engine())?;
     let report = task_space_report(original, access)?;
@@ -26,8 +21,7 @@ fn temporary(
             row.operational().and_then(|point| point.body.task_allocation()).ok_or_else(|| locate_error!(invalid()))?;
         tasks.push((reference, task));
     }
-    explanation.merge_followup(answer.retained_explanation(report, &tasks)?);
-    Ok(())
+    answer.retained_explanation(report, &tasks)
 }
 
 fn reopened_point<'a>(result: &AnswerCapture<'a>, reference: &DiagnosticEvidenceRef) -> Result<Option<&'a MssqlFact>> {
@@ -39,50 +33,38 @@ fn reopened_point<'a>(result: &AnswerCapture<'a>, reference: &DiagnosticEvidence
 }
 
 impl MssqlAnswer {
-    pub(super) fn append_retained(
+    pub(super) fn retained_explanation(
         &self,
         focus: &super::SourceReadFocus,
         result: &AnswerCapture<'_>,
         roster: &Roster,
-        followup: &mut Explanation,
-    ) -> Result<()> {
+    ) -> Result<Explanation> {
         match self {
-            MssqlAnswer::TemporaryResources(answer) => temporary(result, answer, roster, followup),
-            MssqlAnswer::QueryCompilation(answer) => query_compilation::append(result, answer, roster, followup),
+            MssqlAnswer::TemporaryResources(answer) => temporary(result, answer, roster),
+            MssqlAnswer::QueryCompilation(answer) => query_compilation::explain(result, answer, roster),
             MssqlAnswer::WorkerStarvation(answer) => match reopened_point(result, &answer.point)? {
-                Some(MssqlFact::MssqlWorkerStarvation(point)) => {
-                    followup.merge_followup(answer.retained_explanation(point)?);
-                    Ok(())
-                }
-                None => Ok(()),
+                Some(MssqlFact::MssqlWorkerStarvation(point)) => answer.retained_explanation(point),
+                None => Ok(Explanation::default()),
                 _ => Err(locate_error!(invalid())),
             },
             MssqlAnswer::RelationalInputs(answer) => {
                 let RelationalInputSelection::Observed { observation, .. } = &answer.selection else {
-                    return Ok(());
+                    return Ok(Explanation::default());
                 };
                 match result.record(observation)? {
                     Some(TelemetryRecord::ObjectDefinition(row)) => {
-                        followup.merge_followup(row.retained_plan_incident(
-                            result.projection().source(),
-                            answer,
-                            roster,
-                        )?);
-                        Ok(())
+                        row.retained_plan_incident(result.projection().source(), answer, roster)
                     }
-                    None => Ok(()),
+                    None => Ok(Explanation::default()),
                     _ => Err(locate_error!(invalid())),
                 }
             }
             MssqlAnswer::CurrentExecutionProfile(answer) => match reopened_point(result, &answer.observation)? {
-                Some(MssqlFact::MssqlCurrentExecutionProfile(point)) => {
-                    followup.merge_followup(answer.retained_explanation(point)?);
-                    Ok(())
-                }
-                None => Ok(()),
+                Some(MssqlFact::MssqlCurrentExecutionProfile(point)) => answer.retained_explanation(point),
+                None => Ok(Explanation::default()),
                 _ => Err(locate_error!(invalid())),
             },
-            MssqlAnswer::OutputGrantRetention(answer) => output_grant::append(focus, result, answer, roster, followup),
+            MssqlAnswer::OutputGrantRetention(answer) => output_grant::explain(focus, result, answer, roster),
         }
     }
 }

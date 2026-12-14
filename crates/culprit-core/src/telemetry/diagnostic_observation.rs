@@ -37,11 +37,7 @@ pub struct DiagnosticObservationUpdate {
     pub focuses: Vec<(String, DiagnosticFocus)>,
 }
 
-type Baseline<'a> = culprit_protocol::diagnostic_revision::ObservationBatch<
-    'a,
-    DiagnosticEpisode,
-    crate::telemetry::DiagnosticInvestigationEvent,
->;
+type Baseline<'a> = culprit_protocol::diagnostic_revision::ObservationBatch<'a, DiagnosticEpisode>;
 
 impl DiagnosticObservationUpdate {
     fn finish(batch: Baseline<'_>, focuses: Vec<(String, DiagnosticFocus)>) -> Result<Self> {

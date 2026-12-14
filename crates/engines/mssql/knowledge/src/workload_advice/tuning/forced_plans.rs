@@ -35,12 +35,16 @@ pub(super) fn seekable_scan<'a>(
     if dominant.id != plan_id {
         return None;
     }
-    input.evidence.plan(position)?.nodes().into_iter().find_map(|node| {
+    input.optimizer.local_plan(position)?.nodes().into_iter().find_map(|node| {
         if node.kind != NodeKind::Scan {
             return None;
         }
-        let (schema, table) = input.evidence.plan_target(node)?;
-        let rows = input.evidence.scan_rows(node, &schema, &table)?;
+        let (schema, table) = culprit_check_kit::index_findings::plan_target_in(
+            &input.fields.server.database,
+            input.server.engine().spec().plan,
+            node,
+        )?;
+        let rows = input.optimizer.catalog.scan_rows(node, &schema, &table)?;
         if rows < SCAN_ROWS {
             return None;
         }
@@ -57,7 +61,7 @@ pub(super) fn seekable_scan<'a>(
         if columns.is_empty() {
             return None;
         }
-        let index = input.evidence.leading_index(&schema, &table, &cols.equality, &columns)?;
+        let index = input.optimizer.catalog.leading_index(&schema, &table, &cols.equality, &columns)?;
         // Without the plan's output columns, coverage is unknown: count it as lookups.
         let lookups = node.facts().output_columns.as_ref().map(|list| uncovered(&input.fields.indexes, index, list));
         if lookups.as_ref().is_none_or(|l| !l.is_empty()) && kept > LOOKUPS_KEEP_AT_MOST {

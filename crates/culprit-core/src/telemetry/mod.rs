@@ -67,7 +67,6 @@ mod fleet;
 mod focus;
 mod focused_request;
 mod identity;
-mod investigation_events;
 mod investigations;
 mod io;
 mod jobs;
@@ -186,6 +185,7 @@ use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSamp
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::DeadlockEvent;
 use culprit_protocol::QueryHistoryDescription;
+pub use culprit_protocol::diagnostic_revision::DiagnosticInvestigationOutcome;
 use culprit_protocol::query_definitions::{PlanDefinition, QueryDefinition};
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 pub(crate) use current_request_work::request_work_fits_source;
@@ -228,7 +228,8 @@ pub use identity::ExportedRecord;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use identity::fixture;
-pub use investigation_events::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome};
+pub type DiagnosticInvestigationEvent =
+    culprit_protocol::diagnostic_revision::DiagnosticInvestigationEvent<DiagnosticInvestigationIntent>;
 pub use investigations::{
     DiagnosticInvestigationIntent, DiagnosticInvestigationLineage, DiagnosticSharedOwner, RecipeCostScope,
 };

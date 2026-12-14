@@ -67,7 +67,6 @@ struct Leading<'s> {
 }
 
 pub(super) fn cases<'s>(input: &ScanInput<'s, '_>) -> impl Iterator<Item = TuningFinding<'s>> {
-    let optimizer = std::cell::OnceCell::new();
     input.tuning.recommendations.iter().filter(|r| waiting(r)).filter_map(move |recommendation| {
         let (action, index) = recommendation.index_action()?;
         match action {
@@ -75,17 +74,8 @@ pub(super) fn cases<'s>(input: &ScanInput<'s, '_>) -> impl Iterator<Item = Tunin
                 if index.columns.is_empty() {
                     return None;
                 }
-                let candidates = optimizer.get_or_init(|| {
-                    crate::optimizer_requests::merge_candidates(
-                        input
-                            .fields
-                            .missing_indexes
-                            .iter()
-                            .filter(|request| input.evidence.can_change_index(&request.schema, &request.table)),
-                    )
-                });
                 // The missing-index finding already includes a matching Azure recommendation.
-                if candidates.iter().any(|candidate| {
+                if input.optimizer.candidates.iter().any(|candidate| {
                     matches_create(
                         index,
                         &candidate.schema,
@@ -106,7 +96,7 @@ fn compared_reads<'a>(input: &ScanInput<'a, '_>, index: &RecommendedIndex) -> Ve
     if unpartitioned_workload(input.fields).is_none() {
         return Vec::new();
     }
-    let mut reads = input.evidence.application_reads(&index.schema, &index.table);
+    let mut reads = input.application_reads(&index.schema, &index.table);
     reads.retain(|row| {
         let text = &row.query.text;
         !culprit_model::sql::is_session_statement(text)
@@ -144,7 +134,7 @@ fn create_index_advice<'s>(
     // An index that leads with the keys may hold the included columns too: then the recommendation predates it (a
     // migration added it since), and it expires on its own; the clustered index holds every column. One that lacks
     // them can be widened instead.
-    let same_keys = input.evidence.leading_index(&ix.schema, &ix.table, &ix.columns, &ix.columns);
+    let same_keys = input.optimizer.catalog.leading_index(&ix.schema, &ix.table, &ix.columns, &ix.columns);
     let lacking: Vec<String> = match same_keys {
         Some(existing) => {
             let held: Vec<&str> =
@@ -206,11 +196,8 @@ fn create_index_advice<'s>(
             Leading { index, keys, instead }
         })),
     };
-    let create_sql = input
-        .evidence
-        .can_change_index(&ix.schema, &ix.table)
-        .then(|| create_sql(input.server, r, ix, &include))
-        .flatten();
+    let create_sql =
+        input.can_change_index(&ix.schema, &ix.table).then(|| create_sql(input.server, r, ix, &include)).flatten();
     let widen = match &advice {
         Advice::Widen { existing, lacking } if create_sql.is_some() => {
             with_widening(input.server, existing, lacking, |result, _, _| {
@@ -660,14 +647,13 @@ fn drop_index_advice<'s>(
             && i.table.eq_ignore_ascii_case(&ix.table)
             && i.name.eq_ignore_ascii_case(name)
     })?;
-    if input.evidence.covered_drop(position)? {
+    if input.optimizer.catalog.covered_drop(position)? {
         return None;
     }
-    let disable_sql = (input.evidence.all_index_read_members()
-        && input.evidence.can_change_index(&ix.schema, &ix.table))
-    .then(|| disable_sql(input.server, r, existing))
-    .flatten();
-    Some(DropIndex { r, ix, existing, disable_sql, period: input.evidence.index_counter_period() })
+    let disable_sql = (input.optimizer.catalog.all_read_members() && input.can_change_index(&ix.schema, &ix.table))
+        .then(|| disable_sql(input.server, r, existing))
+        .flatten();
+    Some(DropIndex { r, ix, existing, disable_sql, period: input.optimizer.catalog.reading().period })
 }
 
 pub(super) fn drop_index_words(d: &DropIndex<'_>, taken_at: &str) -> Words {

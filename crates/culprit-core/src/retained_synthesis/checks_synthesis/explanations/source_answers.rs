@@ -43,22 +43,14 @@ pub fn append(
                 return Err(locate_error!(invalid()));
             }
         }
-        let mut followup = Explanation::default();
-        match answer {
-            SourceReadAnswer::Mssql(value) => value.append_retained(focus, selected.result, roster, &mut followup),
-            SourceReadAnswer::Mysql(value) => metadata_locks::append_context(
-                &mut followup,
-                selected.result.projection(),
-                value.metadata_lock(),
-                roster,
-            ),
-            SourceReadAnswer::Postgres(value) => {
-                followup = value.retained_explanation(selected.result, originals, episode)?;
-                Ok(())
+        let followup = match answer {
+            SourceReadAnswer::Mssql(value) => value.retained_explanation(focus, selected.result, roster),
+            SourceReadAnswer::Mysql(value) => {
+                metadata_locks::explain(selected.result.projection(), value.metadata_lock(), roster)
             }
+            SourceReadAnswer::Postgres(value) => value.retained_explanation(selected.result, originals, episode),
             SourceReadAnswer::ReadableSecondaryRecovery(value) => {
-                followup = readable_secondary_recovery::explain(selected.result, value)?;
-                Ok(())
+                readable_secondary_recovery::explain(selected.result, value)
             }
         }?;
         explanation.merge_followup(followup);

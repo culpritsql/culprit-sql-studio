@@ -1,16 +1,17 @@
 //! Immutable owner events describe admission and attempt history; they never approve native source work.
-#[cfg(test)]
-export_bindings!(DiagnosticInvestigationOutcome, DiagnosticInvestigationEvent,);
-
-use super::{Deserialize, DiagnosticEpisode, DiagnosticInvestigationIntent, Result, Serialize, TS};
-use culprit_model::error_detail::CollectionStop;
-use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue};
-
-use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
+use super::FocusIntent;
+use crate::{
+    DiagnosticCaptureRef, SourceWorkState,
+    collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
+};
+use culprit_model::{Result, error_detail::CollectionStop};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
+#[engine_owners(api=culprit_model,id=culprit_model::EngineId)]
 pub enum DiagnosticInvestigationOutcome {
     Admitted,
     Stopped { issue: DiagnosticAnalysisIssue },
@@ -20,15 +21,16 @@ pub enum DiagnosticInvestigationOutcome {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
-pub struct DiagnosticInvestigationEvent {
-    pub intent: Box<DiagnosticInvestigationIntent>,
+#[engine_owners(api=culprit_model,id=culprit_model::EngineId)]
+pub struct DiagnosticInvestigationEvent<Intent> {
+    pub intent: Box<Intent>,
     pub attempt: Option<DiagnosticAttemptReceipt>,
     /// Explicit owner settlement. Neither elapsed time nor an error category establishes native quiescence.
     pub source_work: SourceWorkState,
     pub outcome: DiagnosticInvestigationOutcome,
 }
 
-impl DiagnosticInvestigationEvent {
+impl<Intent: FocusIntent> DiagnosticInvestigationEvent<Intent> {
     pub fn is_valid(&self) -> bool {
         if !self.intent.is_valid() || self.attempt.as_ref().is_some_and(|attempt| !attempt.is_valid()) {
             return false;
@@ -58,12 +60,12 @@ impl DiagnosticInvestigationEvent {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        culprit_protocol::capture_digest(&("diagnostic-investigation-event-v1", self))
+        crate::capture_digest(&("diagnostic-investigation-event-v1", self))
     }
 
     /// A newer revision can still owe an earlier question, including after native symptom recovery.
     /// The caller independently authenticates the original row and the selected source's cost artifact.
-    pub fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        self.is_valid() && self.intent.matches_episode(episode)
+    pub fn matches_episode(&self, episode: &Intent::Episode) -> bool {
+        self.is_valid() && self.intent.accepts_episode(episode)
     }
 }
