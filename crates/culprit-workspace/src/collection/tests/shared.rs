@@ -37,7 +37,7 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
     assert!(matching.next().is_none(), "one original focus cannot select multiple native episodes");
     let recipe = &fixture.investigation.recipe;
     let RecipeAdmission::Measured(receipt) = &recipe.admission else { panic!() };
-    let DiagnosticExecutionBinding::Shared { owner } = &fixture.investigation.intent.execution else { panic!() };
+    let Some(owner) = &fixture.investigation.intent.shared_owner else { panic!() };
     let intent = DiagnosticInvestigationIntent::new_shared(
         episode,
         recipe,

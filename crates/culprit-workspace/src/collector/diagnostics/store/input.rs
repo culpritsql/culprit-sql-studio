@@ -433,7 +433,7 @@ impl CaptureStore {
         }
         match &intent.focus {
             DiagnosticFocus::SourceRead { focus } => {
-                let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else {
+                let Some(execution) = intent.native_execution() else {
                     return Err(locate_error!(integrity()));
                 };
                 self.verify_source_read_parent(focus, execution)?;
@@ -446,7 +446,7 @@ impl CaptureStore {
             }
             _ => self.verify_activity_focus(intent)?,
         }
-        if let DiagnosticExecutionBinding::Shared { owner } = &intent.execution {
+        if let Some(owner) = &intent.shared_owner {
             let (source, row) = self.diagnostic_reference(owner)?;
             if !intent.matches_shared_owner(&source, &row) {
                 return Err(locate_error!(integrity()));
@@ -597,7 +597,7 @@ fn pin_restored_input(tx: &CaptureTx<'_>, input: &RestoredInput, installation: I
     }
     let observed;
     let focus = if let Some(intent) = investigation_intent(&input.source, input.investigation.as_ref())? {
-        if let DiagnosticExecutionBinding::Shared { owner: shared } = &intent.execution {
+        if let Some(shared) = &intent.shared_owner {
             capture_journal::pin(tx, &owner, &shared.capture.observation_id)?;
         }
         Some(&intent.focus)

@@ -156,7 +156,7 @@ fn shared_execution_publishes_exact_owner_receipt_without_native_resource_or_que
     let recovery = focused_capture(&intent);
     let public = capture_context(&recovery.manifest, &digest(b"shared-recovery-manifest")).unwrap();
     let lineage = &public.optional.investigation;
-    let DiagnosticExecutionBinding::Shared { owner } = &intent.execution else { panic!() };
+    let Some(owner) = &intent.shared_owner else { panic!() };
     assert_eq!(lineage["execution"]["kind"], "shared");
     assert_eq!(lineage["execution"]["owner"], serde_json::to_value(owner).unwrap());
     assert_eq!(lineage["intent_key"], intent.key().unwrap());

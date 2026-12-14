@@ -408,7 +408,7 @@ fn authorize_shared_owner(
     authorized: &mut BTreeMap<String, BTreeSet<String>>,
     intent: &DiagnosticInvestigationIntent,
 ) -> Result<()> {
-    if let DiagnosticExecutionBinding::Shared { owner } = &intent.execution {
+    if let Some(owner) = &intent.shared_owner {
         authorized.entry(intent.episode_id.clone()).or_default().insert(owner.key()?);
     }
     Ok(())
@@ -421,10 +421,7 @@ async fn authenticate_investigation_intent(
     authenticated: &mut BTreeSet<String>,
 ) -> Result<()> {
     let native = intent.focus.page_prerequisite();
-    let shared = match &intent.execution {
-        DiagnosticExecutionBinding::Shared { owner } => Some(owner.as_ref()),
-        _ => None,
-    };
+    let shared = intent.shared_owner.as_deref();
     let recorded = matches!(intent.focus, DiagnosticFocus::RecordedExecution { .. });
     let source_read = matches!(intent.focus, DiagnosticFocus::SourceRead { .. });
     if native.is_none() && shared.is_none() && !source_read && !recorded {

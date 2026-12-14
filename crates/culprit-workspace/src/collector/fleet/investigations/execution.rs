@@ -276,7 +276,7 @@ impl Investigations {
         if !intent.matches_parent_record(&source, &original) {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        if let DiagnosticExecutionBinding::Shared { owner } = &intent.execution {
+        if let Some(owner) = &intent.shared_owner {
             let Some((owner_source, owner_row)) =
                 resolve_optional_evidence(storage.outbox, &job.connection, owner, storage.recovery, cancellation)
                     .await?

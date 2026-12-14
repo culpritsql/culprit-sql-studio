@@ -300,7 +300,7 @@ impl Files {
                 return Err(locate_error!(integrity()));
             }
             if let Some(intent) = intent
-                && let DiagnosticExecutionBinding::Shared { owner } = &intent.execution
+                && let Some(owner) = &intent.shared_owner
                 && (!revision.inputs.contains(intent.focus.parent()) || !revision.inputs.contains(owner))
             {
                 return Err(locate_error!(integrity()));
@@ -311,7 +311,7 @@ impl Files {
                     let shared_intent = revision.investigation.as_ref().map(|event| event.intent.as_ref()).or(intent);
                     let shared_owner = shared_intent.is_some_and(|intent| {
                         intent.matches_episode(&revision.episode)
-                            && matches!(&intent.execution, DiagnosticExecutionBinding::Shared { owner } if owner.as_ref() == reference)
+                            && intent.shared_owner.as_deref() == Some(reference)
                             && intent.matches_shared_owner(source, row)
                     });
                     if source.target.telemetry_id()? != revision.episode.scope.target.telemetry_id()? && !shared_owner {
@@ -365,7 +365,7 @@ impl Files {
                     )?;
                     if let Some(intent) = report_intent {
                         self.verify_investigation_intent(intent)?;
-                        if let DiagnosticExecutionBinding::Shared { owner } = &intent.execution
+                        if let Some(owner) = &intent.shared_owner
                             && !revision.inputs.contains(owner)
                         {
                             return Err(locate_error!(integrity()));

@@ -61,7 +61,7 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
     assert_eq!(runtime.native_calls(), [1; 5], "only the independently selected shared baseline has run");
     assert!(runtime.enroll().await);
     let intent = only_intent(&runtime).await;
-    let DiagnosticExecutionBinding::Shared { owner } = &intent.execution else { panic!() };
+    let Some(owner) = &intent.shared_owner else { panic!() };
     let (owner_source, owner_row) = runtime.fixture.outbox.diagnostic_evidence(owner).await.unwrap();
     assert!(intent.matches_shared_owner(&owner_source, &owner_row));
     assert_eq!(intent.focus.target().clone(), runtime.fixture.backend.activity.source.target);
@@ -195,7 +195,7 @@ async fn database_outside_scope_result_can_progress_to_a_distinct_explicit_share
     assert_eq!(runtime.native_calls(), [2; 5], "both configured periodic routes establish their own live binding");
     assert!(runtime.enroll().await);
     let database_intent = only_intent(&runtime).await;
-    assert_eq!(database_intent.execution, DiagnosticExecutionBinding::Database);
+    assert!(database_intent.shared_owner.is_none() && database_intent.native_execution().is_none());
     runtime.fixture.backend.focus_request = PageWaitRequestState::SameStatement;
     runtime.fixture.backend.focus_resolution = Some(PageWaitResolution::OutsideDatabase);
     let database_job = runtime.take_focus().await;
@@ -220,7 +220,7 @@ async fn database_outside_scope_result_can_progress_to_a_distinct_explicit_share
         "a completed database stage must not suppress the separately qualified shared scope"
     );
     let shared_intent = only_intent(&runtime).await;
-    assert!(matches!(shared_intent.execution, DiagnosticExecutionBinding::Shared { .. }));
+    assert!(shared_intent.shared_owner.is_some());
     assert_eq!(shared_intent.episode_id, database_intent.episode_id);
     assert_eq!(shared_intent.focus, database_intent.focus);
     assert_ne!(shared_intent.episode_stage_key().unwrap(), database_intent.episode_stage_key().unwrap());

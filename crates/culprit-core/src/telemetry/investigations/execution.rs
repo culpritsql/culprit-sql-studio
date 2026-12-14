@@ -1,7 +1,7 @@
 //! A shared owner is independently authenticated; it never replaces the database participant's original scope.
 use super::{
-    CollectionDescription, CollectionRequest, Deserialize, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticInvestigationIntent, RecipeCostScope, Result, Serialize, SourceReadExecutionScope, TS, invalid,
+    CollectionDescription, CollectionRequest, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
+    RecipeCostScope, Result, SourceReadExecutionScope, invalid,
 };
 use crate::telemetry::{
     ActivityCaptureHeader, CollectionSelection, ExportedRecord, RecordedExecutionFocus, SourceObservation,
@@ -10,16 +10,6 @@ use crate::telemetry::{
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::{CollectionSubject, NativeRecordIdentity, SourcePartition, TelemetryStream};
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub enum DiagnosticExecutionBinding {
-    Database,
-    NativeRead { execution: Box<SourceReadExecutionScope> },
-    Shared { owner: Box<DiagnosticEvidenceRef> },
-}
-
 /// A caller-authenticated sealed row. The pure constructor checks consistency, not storage authenticity.
 pub struct DiagnosticSharedOwner<'a> {
     pub source: &'a CollectionDescription,
@@ -27,22 +17,25 @@ pub struct DiagnosticSharedOwner<'a> {
     pub reference: &'a DiagnosticEvidenceRef,
 }
 
-impl DiagnosticExecutionBinding {
-    pub(super) fn matches_focus(&self, scope: &RecipeCostScope, focus: &DiagnosticFocus) -> bool {
-        match (self, scope) {
-            (Self::Database, RecipeCostScope::RecordedExecution(scope)) => {
+impl DiagnosticInvestigationIntent {
+    /// A native read runs in the exact scope approved by its measured receipt or built-in policy.
+    pub fn native_execution(&self) -> Option<&SourceReadExecutionScope> {
+        match self.qualification.scope() {
+            RecipeCostScope::NativeRead(scope) => Some(scope),
+            _ => None,
+        }
+    }
+
+    pub(super) fn matches_qualified_focus(&self) -> bool {
+        let focus = &self.focus;
+        match (self.qualification.scope(), self.shared_owner.as_deref()) {
+            (RecipeCostScope::RecordedExecution(scope), None) => {
                 matches!(focus, DiagnosticFocus::RecordedExecution { focus } if &focus.scope == scope)
             }
-            (Self::Database, RecipeCostScope::Activity(scope)) => {
-                let Some(participant) = focus.activity_participant() else {
-                    return false;
-                };
-                scope.source == participant.source
-                    && scope.native_epoch.as_deref() == Some(participant.epoch.as_str())
-                    && scope.partition == participant.partition
-                    && scope.target.same_resource(&participant.target)
+            (RecipeCostScope::Activity(scope), None) => {
+                focus.activity_participant().is_some_and(|participant| scope.matches_participant(participant))
             }
-            (Self::Shared { owner }, RecipeCostScope::SharedResource { target, .. }) => {
+            (RecipeCostScope::SharedResource { target, .. }, Some(owner)) => {
                 let Some(participant) = focus.activity_participant() else {
                     return false;
                 };
@@ -52,30 +45,26 @@ impl DiagnosticExecutionBinding {
                     && focus.selector().permits_shared_execution()
                     && participant.is_valid_for(&CollectionSubject::Shared { resource: target.clone() })
             }
-            (Self::NativeRead { execution }, RecipeCostScope::NativeRead(scope)) => {
-                execution.is_valid()
-                    && execution.as_ref() == scope
-                    && matches!(focus, DiagnosticFocus::SourceRead { focus }
-                        if execution.accepts_question(focus.question) && execution.matches_target(&focus.target))
+            (RecipeCostScope::NativeRead(execution), None) => {
+                matches!(focus, DiagnosticFocus::SourceRead { focus }
+                    if execution.accepts_question(focus.question) && execution.matches_target(&focus.target))
             }
             _ => false,
         }
     }
-}
 
-impl DiagnosticInvestigationIntent {
     pub fn subject(&self) -> CollectionSubject {
         self.qualification.scope().subject()
     }
 
     pub fn selection(&self) -> Result<CollectionSelection> {
-        Ok(match (&self.focus, &self.execution) {
-            (DiagnosticFocus::Mssql(focus), DiagnosticExecutionBinding::Shared { .. }) => {
+        Ok(match (&self.focus, self.qualification.scope()) {
+            (DiagnosticFocus::Mssql(focus), RecipeCostScope::SharedResource { .. }) => {
                 DiagnosticFocus::mssql_selection(focus, Some(self.qualification.scope().partition()))
                     .ok_or_else(|| culprit_model::locate_error!(invalid()))?
             }
-            (DiagnosticFocus::SourceRead { focus }, DiagnosticExecutionBinding::NativeRead { execution }) => {
-                CollectionSelection::SourceRead { focus: focus.clone(), execution: execution.clone() }
+            (DiagnosticFocus::SourceRead { focus }, RecipeCostScope::NativeRead(execution)) => {
+                CollectionSelection::SourceRead { focus: focus.clone(), execution: Box::new(execution.clone()) }
             }
             _ => self.focus.activity_selection().ok_or_else(|| culprit_model::locate_error!(invalid()))?,
         })
@@ -87,11 +76,11 @@ impl DiagnosticInvestigationIntent {
         if !self.is_valid() {
             return false;
         }
-        match (&self.focus, &self.execution) {
-            (DiagnosticFocus::SourceRead { focus }, DiagnosticExecutionBinding::NativeRead { execution }) => {
+        match (&self.focus, self.qualification.scope()) {
+            (DiagnosticFocus::SourceRead { focus }, RecipeCostScope::NativeRead(execution)) => {
                 focus.matches_basis(source, row, execution)
             }
-            (DiagnosticFocus::RecordedExecution { focus }, DiagnosticExecutionBinding::Database) => {
+            (DiagnosticFocus::RecordedExecution { focus }, RecipeCostScope::RecordedExecution(_)) => {
                 RecordedExecutionFocus::from_record(source, row, &focus.parent).as_ref() == Some(focus.as_ref())
             }
             _ => matches!(&row.record, TelemetryRecord::Activity(original)
@@ -101,7 +90,7 @@ impl DiagnosticInvestigationIntent {
 
     /// Recheck the exact owner artifact after the caller resolves its manifest, membership and row ordinal.
     pub fn matches_shared_owner(&self, source: &CollectionDescription, row: &ExportedRecord) -> bool {
-        let DiagnosticExecutionBinding::Shared { owner } = &self.execution else {
+        let Some(owner) = &self.shared_owner else {
             return false;
         };
         if !self.is_valid() || !self.qualification.scope().matches_source(source) {
@@ -176,8 +165,8 @@ impl DiagnosticInvestigationIntent {
     }
 
     fn matches_result_owner(&self, source: &CollectionDescription) -> bool {
-        match &self.execution {
-            DiagnosticExecutionBinding::NativeRead { execution } => {
+        match self.qualification.scope() {
+            RecipeCostScope::NativeRead(execution) => {
                 execution.matches_target(&source.target)
                     && (if matches!(
                         &source.observation,
@@ -193,10 +182,7 @@ impl DiagnosticInvestigationIntent {
                     })
                     && source.observation.execution_context().is_some_and(|context| execution.matches_context(context))
             }
-            _ => {
-                source.target == self.qualification.scope().target()
-                    && source.partition == *self.qualification.scope().partition()
-            }
+            scope => source.target == scope.target() && source.partition == *scope.partition(),
         }
     }
 }

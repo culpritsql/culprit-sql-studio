@@ -33,7 +33,7 @@ DeclaredSample.ts
 DefinitionCoverage.ts
 DiagnosticAnalysisIssue.ts DiagnosticAttemptReceipt.ts
 DiagnosticCaptureRef.ts
-DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticExecutionBinding.ts DiagnosticFocus.ts
+DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticFocus.ts
 DiagnosticInvestigationEvent.ts
 DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts DiagnosticInvestigationOutcome.ts
 DiagnosticOriginalCondition.ts

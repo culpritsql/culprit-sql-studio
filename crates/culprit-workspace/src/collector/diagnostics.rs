@@ -22,7 +22,7 @@ use culprit_core::collector_diagnostics::DiagnosticAnalysisInput;
 // Concrete receipt and policy types supplied by the existing Outbox and fleet.
 use culprit_core::telemetry::{
     ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, CollectionRequest,
-    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticFocusPlan,
+    DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
     DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
     DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticReport, DiagnosticRevision, DiagnosticSignal,
     DiagnosticSourceKind, ExportedRecord, FleetInventory, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission,
@@ -196,7 +196,7 @@ async fn analyze_input(
         return Ok(false);
     }
     if let Some(intent) = input.investigation_intent()?
-        && let DiagnosticExecutionBinding::Shared { owner } = &intent.execution
+        && let Some(owner) = &intent.shared_owner
     {
         let Some((source, row)) = resolve_evidence(outbox, &input.connection, owner, recovery, cancellation).await?
         else {

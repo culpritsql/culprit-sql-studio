@@ -38,14 +38,10 @@ pub(crate) fn prepare_commit(
             },
         )?;
         if let Some(intent) = investigation_intent(source, validated.manifest.investigation.as_ref())? {
-            match &intent.execution {
-                DiagnosticExecutionBinding::Shared { owner } => {
-                    pin(tx, &format!("focus:{}", capture.identity.observation_id), &owner.capture.observation_id)?;
-                }
-                DiagnosticExecutionBinding::NativeRead { .. } => {
-                    super::focus_pins::pin_source_read_result(tx, intent, &capture.identity)?;
-                }
-                DiagnosticExecutionBinding::Database => (),
+            if let Some(owner) = &intent.shared_owner {
+                pin(tx, &format!("focus:{}", capture.identity.observation_id), &owner.capture.observation_id)?;
+            } else if intent.native_execution().is_some() {
+                super::focus_pins::pin_source_read_result(tx, intent, &capture.identity)?;
             }
         }
     } else if capture.request.focus().is_some() {

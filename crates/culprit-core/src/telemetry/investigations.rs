@@ -15,7 +15,7 @@ mod admission;
 mod execution;
 mod retained;
 mod scope;
-pub use execution::{DiagnosticExecutionBinding, DiagnosticSharedOwner};
+pub use execution::DiagnosticSharedOwner;
 pub use scope::RecipeCostScope;
 
 /// One immutable focused question for an episode. Route/admission ownership stays with the scheduler.
@@ -27,7 +27,10 @@ pub struct DiagnosticInvestigationIntent {
     pub episode_id: String,
     pub episode_revision: culprit_protocol::EpisodeRevision,
     pub focus: DiagnosticFocus,
-    pub execution: DiagnosticExecutionBinding,
+    /// Only a shared resource needs a second original beyond the participant's receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub shared_owner: Option<Box<culprit_protocol::DiagnosticEvidenceRef>>,
     pub qualification: RecipeExecutionAdmission,
 }
 
@@ -49,7 +52,7 @@ impl DiagnosticInvestigationIntent {
             && self.qualification.is_valid()
             && self.qualification.purpose() == RecipePurpose::Investigation
             && self.focus.selector() == self.qualification.selector()
-            && self.execution.matches_focus(self.qualification.scope(), &self.focus)
+            && self.matches_qualified_focus()
     }
 
     pub fn key(&self) -> Result<String> {

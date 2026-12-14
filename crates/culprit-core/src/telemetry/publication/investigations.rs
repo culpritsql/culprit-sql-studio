@@ -57,12 +57,12 @@ pub fn lineage(value: &DiagnosticInvestigationLineage) -> Result<Value> {
                 PublicAdmission::BuiltinSafety { policy, original_scope_key: scope.key()? }
             }
         },
-        execution: match &intent.execution {
-            DiagnosticExecutionBinding::Database => PublicExecution::Database,
-            DiagnosticExecutionBinding::Shared { owner } => PublicExecution::Shared { owner },
-            DiagnosticExecutionBinding::NativeRead { execution } => {
-                PublicExecution::NativeRead { execution_key: execution.key()? }
-            }
+        execution: if let Some(owner) = intent.shared_owner.as_deref() {
+            PublicExecution::Shared { owner }
+        } else if let Some(execution) = intent.native_execution() {
+            PublicExecution::NativeRead { execution_key: execution.key()? }
+        } else {
+            PublicExecution::Database
         },
     })
     .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.diagnostic_projection.lineage_serialize"))

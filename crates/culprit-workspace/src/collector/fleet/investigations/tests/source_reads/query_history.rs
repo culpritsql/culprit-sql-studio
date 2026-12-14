@@ -246,7 +246,7 @@ async fn large_runtime(fence: Option<&culprit_evidence::delivery::mutations::Fen
         .find(|intent| matches!(intent.focus, DiagnosticFocus::SourceRead { .. }))
         .unwrap();
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
-    let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else { panic!() };
+    let execution = intent.native_execution().unwrap();
     let (source, records) = query_compilation_followup_result(
         &runtime.fixture.backend.activity.source,
         &runtime.fixture.backend.activity.records,

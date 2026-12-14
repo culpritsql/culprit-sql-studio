@@ -130,7 +130,7 @@ async fn capture_profile(
     let intent = next_intent(runtime, &job).await;
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
     assert_eq!(focus.question, SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile));
-    let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else { panic!() };
+    let execution = intent.native_execution().unwrap();
     let (source, records) = if include_context {
         current_execution_profile_result_with_input_context(focus, execution, case)
     } else {
@@ -181,7 +181,7 @@ async fn finish_retained(runtime: &mut Runtime) -> DiagnosticEpisode {
     let intent = next_intent(runtime, &job).await;
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
     assert_eq!(focus.question, SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext));
-    let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else { panic!() };
+    let execution = intent.native_execution().unwrap();
     runtime.fixture.backend.source_read_result = Some(retained_empty(focus, execution));
     let result = runtime.execute(&job).await;
     runtime.finish(result.outcome).await;
@@ -302,7 +302,7 @@ async fn cancelled_profile_keeps_owner_until_settlement_and_unknown_source_debt_
         let job = runtime.take_focus().await;
         let intent = next_intent(&runtime, &job).await;
         let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
-        let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else { panic!() };
+        let execution = intent.native_execution().unwrap();
         let (source, records) =
             current_execution_profile_result_with_input_context(focus, execution, ExecutionProfileCase::Observed);
         runtime.fixture.backend.source_read_result = Some(Frame { source, records });

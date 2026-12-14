@@ -503,10 +503,7 @@ fn validate_foreign_parent_intent(
     if intent.focus.target().telemetry_id()? != source.target.telemetry_id()? {
         return Err(locate_error!(invalid(), "delivery.staged_diagnostics.foreign_parent_namespace_matches"));
     }
-    if !matches!(
-        intent.execution,
-        DiagnosticExecutionBinding::Shared { .. } | DiagnosticExecutionBinding::NativeRead { .. }
-    ) {
+    if intent.shared_owner.is_none() && intent.native_execution().is_none() {
         return Err(locate_error!(invalid(), "delivery.staged_diagnostics.foreign_parent_execution_matches"));
     }
     Ok(())
