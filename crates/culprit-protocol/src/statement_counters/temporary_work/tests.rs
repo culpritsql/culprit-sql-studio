@@ -12,7 +12,7 @@ fn sample(totals: Vec<StatementCounter>) -> StatementCounterSample {
         member: None,
         identity: NativeQueryIdentity { query_id: "native-query".into(), qualifiers: Default::default() },
         scope: culprit_model::MeasurementScope::Database,
-        observed_at: "2020-01-01T12:00:00.123456789Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00.123456789Z").unwrap(),
         reset: culprit_model::time::ResetMarker::Unknown,
         totals,
         distributions: vec![],
@@ -168,9 +168,11 @@ fn malformed_identity_clock_reset_values_and_unbounded_time_conversion_do_not_yi
     let mut bad = good.clone();
     bad.reset = culprit_model::time::ResetMarker::At("not-a-time".into());
     assert!(bad.temporary_work("native").is_err());
-    let mut bad = good;
-    bad.observed_at = "not-a-time".into();
-    assert!(bad.temporary_work("native").is_err());
+    for clock in ["not-a-time", "2020-01-01T12:00:00.1234567891Z"] {
+        let mut wire = serde_json::to_value(&good).unwrap();
+        wire["observed_at"] = serde_json::json!(clock);
+        assert!(serde_json::from_value::<StatementCounterSample>(wire).is_err());
+    }
     for value in [-1.0, f64::NAN, f64::INFINITY, f64::MAX] {
         let bad = sample(vec![StatementCounter {
             key: RuntimeMetricKey::TemporaryWriteTime,

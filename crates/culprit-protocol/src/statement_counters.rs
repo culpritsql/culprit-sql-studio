@@ -1,6 +1,5 @@
 //! One original cumulative statement counter point and its independently reset distributions.
 use super::{NativeReadContext, SourcePartition};
-use chrono::DateTime;
 use culprit_model::{
     MeasurementScope, NativeQueryIdentity, ResetMarker, Result, SharedResourceIdentity, SharedResourceKind,
     reports::statement_outcomes::StatementOutcomeCounts,
@@ -58,7 +57,7 @@ pub struct StatementCounterSample {
     pub identity: NativeQueryIdentity,
     /// A database observed on one distributed node is not a database-wide or cluster-wide total.
     pub scope: MeasurementScope,
-    pub observed_at: String,
+    pub observed_at: culprit_model::UtcInstant,
     /// Unknown remains unknown: two observations alone do not establish a safe delta.
     pub reset: ResetMarker,
     pub totals: Vec<StatementCounter>,
@@ -109,8 +108,6 @@ impl StatementCounterSample {
                 _ => false,
             }
             && valid_reset(&self.reset)
-            && self.observed_at.len() <= 64
-            && DateTime::parse_from_rfc3339(&self.observed_at).is_ok()
             && !self.totals.is_empty()
             && self.totals.len() <= MAX_STATEMENT_METRICS
             && self.totals.iter().all(|metric| metric.is_valid() && keys.insert(&metric.key))

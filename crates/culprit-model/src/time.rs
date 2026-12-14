@@ -393,6 +393,22 @@ pub struct ObservationWindow {
 }
 
 impl ObservationWindow {
+    /// Compare instants at native precision. The winning observations keep their original wire spelling.
+    pub fn covering<'a>(instants: impl IntoIterator<Item = &'a UtcInstant>) -> Option<Self> {
+        let mut clocks = instants.into_iter().map(|at| (at.datetime(), at));
+        let first = clocks.next()?;
+        let (mut earliest, mut latest) = (first, first);
+        for at in clocks {
+            if at.0 < earliest.0 {
+                earliest = at;
+            }
+            if at.0 > latest.0 {
+                latest = at;
+            }
+        }
+        Some(Self { observed_from: earliest.1.clone(), observed_until: latest.1.clone() })
+    }
+
     pub fn bounds(&self) -> Option<ObservationBounds> {
         let from = self.observed_from.datetime();
         let until = self.observed_until.datetime();

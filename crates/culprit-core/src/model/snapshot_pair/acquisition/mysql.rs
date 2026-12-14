@@ -200,7 +200,7 @@ mod tests {
                 query_id: "0123456789abcdef0123456789abcdef".into(),
                 qualifiers: [("schema".into(), "shop".into())].into(),
             },
-            observed_at: "2026-03-04T12:00:00.123456Z".into(),
+            observed_at: culprit_model::UtcInstant::parse("2026-03-04T12:00:00.123456Z").unwrap(),
             executions: Counter::new(1),
             errors: Some(Counter::new(9_007_199_254_740_993)),
             warnings: None,

@@ -34,7 +34,7 @@ fn sample(errors: Option<u64>, warnings: Option<u64>) -> StatementCounterSample 
             qualifiers: [("schema".into(), "private-schema-canary".into())].into(),
         },
         scope: MeasurementScope::Database,
-        observed_at: "2020-01-01T12:00:00.123456Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00.123456Z").unwrap(),
         reset: ResetMarker::Unknown,
         totals,
         distributions: vec![],
@@ -269,7 +269,7 @@ fn export_admission_requires_the_original_typed_member_and_native_point_bounds()
         if change == "member" {
             point.member = culprit_yugabyte_knowledge::statements::node_member("11111111111111111111111111111111");
         } else {
-            point.observed_at = "2020-01-01T11:59:59Z".into();
+            point.observed_at = culprit_model::UtcInstant::parse("2020-01-01T11:59:59Z").unwrap();
         }
         assert!(point.is_valid());
         assert!(!point.fits_source_scope(&source));
@@ -315,7 +315,7 @@ fn a_streamed_point_requires_its_declared_dataset_and_native_lower_bound_before_
         .is_ok()
     );
     let crate::ObservationBody::StatementCounters(point) = &mut row.body else { panic!() };
-    point.observed_at = "2020-01-01T12:00:02Z".into();
+    point.observed_at = culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap();
     assert!(
         ExportedRecord::new_in(
             &source,
@@ -343,7 +343,7 @@ fn a_streamed_point_requires_its_declared_dataset_and_native_lower_bound_before_
         .is_err()
     );
     let crate::ObservationBody::StatementCounters(point) = &mut row.body else { panic!() };
-    point.observed_at = "2020-01-01T11:59:59Z".into();
+    point.observed_at = culprit_model::UtcInstant::parse("2020-01-01T11:59:59Z").unwrap();
     assert!(
         ExportedRecord::new_in(
             &source,

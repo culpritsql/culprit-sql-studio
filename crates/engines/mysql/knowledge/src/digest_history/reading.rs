@@ -22,7 +22,7 @@ impl DigestRow {
             member: None,
             scope: culprit_model::MeasurementScope::Database,
             identity,
-            observed_at: self.observed_at.into(),
+            observed_at: self.observed_at,
             reset: culprit_model::time::ResetMarker::Unknown,
             totals,
             distributions: vec![],
@@ -107,11 +107,11 @@ impl DigestCounter {
         (key, unit, value)
     }
 
-    pub(super) fn exact(self, totals: &[StatementCounter]) -> Option<String> {
+    pub(super) fn exact(self, totals: &[StatementCounter]) -> Option<Counter> {
         let (key, unit) = self.metric();
         let counter = totals.iter().find(|total| total.key == key && total.unit == unit)?;
         let MeasurementValue::Integer(value) = &counter.total else { return None };
-        Some(value.to_string())
+        Some(*value)
     }
 }
 
@@ -155,7 +155,7 @@ mod tests {
             total: MeasurementValue::count(u64::MAX),
         };
         let exact = |point: &StatementCounter| DigestCounter::ElapsedPicoseconds.exact(std::slice::from_ref(point));
-        assert_eq!(exact(&elapsed), Some(u64::MAX.to_string()));
+        assert_eq!(exact(&elapsed), Some(culprit_model::Counter::new(u64::MAX)));
         assert!(DigestCounter::Executions.exact(std::slice::from_ref(&elapsed)).is_none());
         elapsed.unit = RuntimeMetricUnit::Microseconds;
         assert!(exact(&elapsed).is_none());

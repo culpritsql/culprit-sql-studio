@@ -1984,7 +1984,7 @@ fn operational_rows(scenario: Scenario) -> Vec<TelemetryRecord> {
                 query_id: "opaque-query".into(),
                 qualifiers: [("userid".into(), "17".into()), ("dbid".into(), "42".into())].into(),
             },
-            observed_at: "2020-01-01T06:00:00Z".into(),
+            observed_at: culprit_model::UtcInstant::parse("2020-01-01T06:00:00Z").unwrap(),
             reset: culprit_model::time::ResetMarker::Unknown,
             totals: vec![
                 StatementCounter {

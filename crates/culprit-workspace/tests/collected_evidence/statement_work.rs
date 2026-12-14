@@ -158,7 +158,7 @@ async fn conflicting_subject_scope_clock_family_or_dataset_is_rejected_before_ex
                 })
             }
             "scope" => sample.scope = MeasurementScope::Server,
-            "clock" => sample.observed_at = "2020-01-01T12:00:02Z".into(),
+            "clock" => sample.observed_at = culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap(),
             "dataset" => {
                 let SourceObservation::Snapshot { snapshot: native, header: None, scope: None } =
                     &mut source.observation
@@ -251,7 +251,7 @@ fn node_scope_and_native_source_identity_require_original_qualification_before_e
                     "top" => {
                         sample.identity.qualifiers.insert("toplevel".into(), "unknown".into());
                     }
-                    _ => sample.observed_at = "2020-01-01T12:00:02Z".into(),
+                    _ => sample.observed_at = culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap(),
                 }
                 observation.key = sample.key().unwrap();
                 if matches!(changed, "user" | "database" | "top") {

@@ -20,7 +20,7 @@ fn read() -> Box<StatementCounterSnapshot> {
             qualifiers: [("schema".into(), "private-qualifier-canary".into())].into(),
         },
         scope: MeasurementScope::Database,
-        observed_at: "2020-01-01T12:00:00.123456Z".into(),
+        observed_at: culprit_model::UtcInstant::parse("2020-01-01T12:00:00.123456Z").unwrap(),
         reset: ResetMarker::Unknown,
         totals: vec![StatementCounter {
             key: RuntimeMetricKey::Errors,

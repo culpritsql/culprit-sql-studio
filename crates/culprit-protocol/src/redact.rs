@@ -310,7 +310,7 @@ mod tests {
                 qualifiers: BTreeMap::from([("schema".into(), "private-schema".into())]),
             },
             scope: MeasurementScope::Node,
-            observed_at: "2026-01-01T00:00:00Z".into(),
+            observed_at: culprit_model::UtcInstant::parse("2026-01-01T00:00:00Z").unwrap(),
             reset: ResetMarker::Unknown,
             totals: vec![StatementCounter {
                 key: RuntimeMetricKey::Errors,

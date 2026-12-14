@@ -430,7 +430,7 @@ pub fn decode_statement_counters(
         member: Some(node_member(node).ok_or_else(invalid)?),
         identity: local_identity(family::identity(row)?, database_oid, node)?,
         scope: MeasurementScope::Node,
-        observed_at: Columns(row).text("observed_at")?.to_owned(),
+        observed_at: culprit_model::UtcInstant::parse(Columns(row).text("observed_at")?).map_err(|_| invalid())?,
         reset: ResetMarker::Unknown,
         totals,
         distributions: vec![],

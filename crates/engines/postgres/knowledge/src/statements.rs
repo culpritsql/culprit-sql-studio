@@ -532,7 +532,7 @@ pub fn counters(row: &impl NativeRow, meta: &Metadata) -> Result<StatementCounte
         member: None,
         scope: MeasurementScope::Database,
         identity,
-        observed_at: text(row, "observed_at")?,
+        observed_at: culprit_model::UtcInstant::try_from(text(row, "observed_at")?).map_err(|_| invalid())?,
         reset,
         totals,
         distributions,
