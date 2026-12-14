@@ -63,7 +63,6 @@ fn configured_rate_admission_counts_only_the_singleton_source_inside_a_shared_ca
     let capture = CaptureIdentity { observation_id: "limits".into(), revision: None };
     let row = observation(point());
     let record = TelemetryRecord::Operational(row.clone());
-    let export = |source| ExportedRecord::new(source, &capture, record.clone());
     for sibling in [true, false] {
         let mut source = source();
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
@@ -76,7 +75,7 @@ fn configured_rate_admission_counts_only_the_singleton_source_inside_a_shared_ca
         assert!(snapshot.is_valid());
         assert_eq!(configured_log_rate_read(&source, [&row], false).is_ok(), sibling);
         assert_eq!(record.validate_retained_native_row(&source).is_ok(), sibling);
-        assert_eq!(export(&source).is_ok(), sibling);
+        assert_eq!(ExportedRecord::new(&source, &capture, record.clone()).is_ok(), sibling);
     }
 }
 

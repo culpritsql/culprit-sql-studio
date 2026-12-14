@@ -1,6 +1,7 @@
 //! What each pressure finding says, word for word, in every shape it takes: its messages come from locales/en.json,
 //! and moving them there must not change a word of English.
 
+use super::startup_wait;
 use super::{
     CHECKS, Finding, HeldCleanupCheck, MINUTE_MS, Pressure, SignalUnit, checkpoint_pressure, compile_pressure, format,
     memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
@@ -8,12 +9,14 @@ use super::{
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::waits::snapshot_with;
 use crate::{ResourceSample, WaitStat};
+use culprit_model::MeasurementScope;
 use culprit_model::SignalScope;
 use culprit_model::resources::{CleanupHolder, TransactionActivity};
 use culprit_model::{
     catalog::Setting,
     resources::{OpenTransaction, Signal},
 };
+use culprit_mssql::resources::scan_pressure::signals::{pending_grants_signal, threadpool_now_signal};
 
 /// Every word a finding shows, a part a line, with what it concludes beside: what these tests pin.
 pub(crate) fn words(snapshot: &Snapshot, f: &Finding) -> String {
@@ -210,7 +213,7 @@ fn tier_limit_words() {
 
 #[test]
 fn memory_grant_words() {
-    let mut named = with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![sig("memory-grants-pending", 6.0)]);
+    let mut named = with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![pending_grants_signal(6.0)]);
     crate::analysis::statement_grant_fixture::install(&mut named);
     let mut last_balanced = named.clone();
     let row = &mut last_balanced.pressure.as_mut().unwrap().native.grants[0].observations[0];
@@ -308,11 +311,10 @@ fn memory_waits(mut s: Snapshot, ms: f64) -> Snapshot {
 
 #[test]
 fn memory_queue_words() {
-    let pending =
-        |n: f64| with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![sig("memory-grants-pending", n)]);
+    let pending = |n: f64| with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![pending_grants_signal(n)]);
     let grants = azure(with_signals(
         culprit_portable_roster::engine_ids::MSSQL,
-        vec![sig("grant-wait-ms", 72.0 * 30.0 * MINUTE_MS)],
+        vec![startup_wait("grant-wait-ms", 72.0 * 30.0 * MINUTE_MS, MeasurementScope::Database)],
     ));
     // Query Store's window: the waits are this database's.
     let mut windowed = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
@@ -349,7 +351,7 @@ fn memory_queue_words() {
 #[test]
 fn worker_pressure_words() {
     let threadpool = |signals: Vec<Signal>| with_signals(culprit_portable_roster::engine_ids::MSSQL, signals);
-    let history = || sig("threadpool-wait-ms", 72.0 * 120_000.0);
+    let history = || startup_wait("threadpool-wait-ms", 72.0 * 120_000.0, MeasurementScope::Database);
     let peak = |used: f64, pct: f64, ago: Option<f64>| {
         let mut signals = vec![sig("connections", used), sig("max-used-connections", pct)];
         signals.extend(ago.map(|a| sig("max-used-connections-ago", a)));
@@ -357,12 +359,12 @@ fn worker_pressure_words() {
     };
     pin(
         vec![
-            ("waiting", said_kit(worker_pressure, &threadpool(vec![sig("threadpool-waiting", 2.0)]))),
-            ("one-waiting", said_kit(worker_pressure, &threadpool(vec![sig("threadpool-waiting", 1.0)]))),
+            ("waiting", said_kit(worker_pressure, &threadpool(vec![threadpool_now_signal(2.0)]))),
+            ("one-waiting", said_kit(worker_pressure, &threadpool(vec![threadpool_now_signal(1.0)]))),
             ("history", said_kit(worker_pressure, &azure(threadpool(vec![history()])))),
             (
                 "history-and-queue",
-                said_kit(worker_pressure, &azure(threadpool(vec![history(), sig("threadpool-waiting", 6.0)]))),
+                said_kit(worker_pressure, &azure(threadpool(vec![history(), threadpool_now_signal(6.0)]))),
             ),
             (
                 "postgres",

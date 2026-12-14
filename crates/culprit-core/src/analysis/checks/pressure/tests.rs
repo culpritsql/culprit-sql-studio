@@ -1,13 +1,16 @@
+use super::startup_wait;
 use super::{
     Confidence, Finding, MINUTE_MS, Pressure, Snapshot, WaitClass, checkpoint_pressure, compile_pressure, format,
     held_cleanup, memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
 };
 use crate::analysis::waits::snapshot_with;
 use crate::{ResourceSample, WaitStat};
+use culprit_model::MeasurementScope;
 use culprit_model::finding::Actionability;
 use culprit_model::resources::{CleanupHolder, TransactionActivity};
 use culprit_model::resources::{OpenTransaction, Signal, SignalUnit};
 use culprit_model::{Severity, SignalScope};
+use culprit_mssql::resources::scan_pressure::signals::{pending_grants_signal, threadpool_now_signal};
 
 fn with_signals(engine: culprit_model::EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);
@@ -46,8 +49,7 @@ fn fixture(name: &str) -> Snapshot {
 
 #[test]
 fn cached_entry_imbalance_is_named_without_claiming_the_cause_of_a_queue() {
-    let mut snapshot =
-        with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![sig("memory-grants-pending", 6.0)]);
+    let mut snapshot = with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![pending_grants_signal(6.0)]);
     crate::analysis::statement_grant_fixture::install(&mut snapshot);
     let findings = memory_grant(&snapshot);
     assert_eq!(findings.len(), 1);
@@ -183,17 +185,20 @@ fn resettable_worker_and_grant_wait_totals_do_not_borrow_server_uptime() {
 
 #[test]
 fn a_single_pending_grant_is_low_and_grant_history_is_at_most_medium() {
-    let s = with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![sig("memory-grants-pending", 1.0)]);
+    let s = with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![pending_grants_signal(1.0)]);
     let f = memory_queue(&s);
     assert_eq!((f[0].severity, f[0].confidence), (Severity::Low, Confidence::Low));
     assert!(f[0].caveats[0].starts_with("Seen once"));
-    let mut s =
-        with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![sig("grant-wait-ms", 72.0 * 30.0 * MINUTE_MS)]);
+    let mut s = with_signals(
+        culprit_portable_roster::engine_ids::MSSQL,
+        vec![startup_wait("grant-wait-ms", 72.0 * 30.0 * MINUTE_MS, MeasurementScope::Server)],
+    );
     let f = memory_queue(&s);
     // The instance's totals, with nothing of this database's queueing: said, not graded on this database.
     assert!(f.is_empty());
     // On Azure SQL Database the instance is the database: the same history is this database's, at most Medium.
     s.server.platform = Some(culprit_model::platform::Platform::AzureSqlDatabase);
+    s.pressure.as_mut().unwrap().signals[0].measurement_scope = Some(MeasurementScope::Database);
     let f = memory_queue(&s);
     assert_eq!(f[0].severity, Severity::Medium);
     assert!(
@@ -203,8 +208,11 @@ fn a_single_pending_grant_is_low_and_grant_history_is_at_most_medium() {
     );
     assert!(f[0].summary.contains("RESOURCE_SEMAPHORE"));
     assert!(
-        memory_queue(&with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![sig("grant-wait-ms", 30_000.0)]))
-            .is_empty()
+        memory_queue(&with_signals(
+            culprit_portable_roster::engine_ids::MSSQL,
+            vec![startup_wait("grant-wait-ms", 30_000.0, MeasurementScope::Server)]
+        ))
+        .is_empty()
     );
 }
 
@@ -420,8 +428,10 @@ fn a_connection_peak_since_startup_is_not_a_current_emergency() {
 // requests seen once are Low.
 #[test]
 fn threadpool_waits_since_startup_are_totals_not_rates() {
-    let mut s =
-        with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![sig("threadpool-wait-ms", 72.0 * 120_000.0)]);
+    let mut s = with_signals(
+        culprit_portable_roster::engine_ids::MSSQL,
+        vec![startup_wait("threadpool-wait-ms", 72.0 * 120_000.0, MeasurementScope::Server)],
+    );
     assert!(worker_pressure(&s).is_empty(), "another database may account for the instance totals");
     {
         let server = &mut s.server;
@@ -429,6 +439,7 @@ fn threadpool_waits_since_startup_are_totals_not_rates() {
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_model::platform::Platform::AzureSqlDatabase), owner).unwrap()
     };
+    s.pressure.as_mut().unwrap().signals[0].measurement_scope = Some(MeasurementScope::Database);
     let f = worker_pressure(&s);
     assert_eq!(f[0].severity, Severity::Medium);
     assert!(
@@ -437,19 +448,20 @@ fn threadpool_waits_since_startup_are_totals_not_rates() {
         f[0].title
     );
     assert!(f[0].summary.contains("the counters don't say when"));
-    let f = worker_pressure(&with_signals(
-        culprit_portable_roster::engine_ids::MSSQL,
-        vec![sig("threadpool-waiting", 2.0)],
-    ));
+    let f =
+        worker_pressure(&with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![threadpool_now_signal(2.0)]));
     assert_eq!((f[0].severity, f[0].confidence), (Severity::Low, Confidence::Low));
-    let f = worker_pressure(&with_signals(
-        culprit_portable_roster::engine_ids::MSSQL,
-        vec![sig("threadpool-waiting", 6.0)],
-    ));
+    let f =
+        worker_pressure(&with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![threadpool_now_signal(6.0)]));
     assert_eq!(f[0].severity, Severity::Medium);
     assert!(f[0].title.contains("THREADPOOL"));
     // Under an hour since the start, a total is no rate: nothing to grade unless someone is waiting now.
-    let mut s = with_signals(culprit_portable_roster::engine_ids::MSSQL, vec![sig("threadpool-wait-ms", 900_000.0)]);
+    let mut s = with_signals(
+        culprit_portable_roster::engine_ids::MSSQL,
+        vec![startup_wait("threadpool-wait-ms", 900_000.0, MeasurementScope::Server)],
+    );
+    s.server.platform = Some(culprit_model::platform::Platform::AzureSqlDatabase);
+    s.pressure.as_mut().unwrap().signals[0].measurement_scope = Some(MeasurementScope::Database);
     s.pressure.as_mut().unwrap().uptime_hours = Some(0.5);
     assert!(worker_pressure(&s).is_empty());
 }

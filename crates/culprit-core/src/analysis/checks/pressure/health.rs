@@ -10,7 +10,7 @@ pub(crate) fn grade_findings(snapshot: &mut Snapshot, findings: &[Finding], acce
     let Some(pressure) = snapshot.pressure.as_mut() else { return };
     culprit_checks::health::grade_signals(
         access.resolved(),
-        &mut pressure.signals,
+        &mut pressure.base,
         &super::graded_declarations(),
         findings.iter().map(|finding| &finding.base),
     );
@@ -32,13 +32,7 @@ pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess
         selected,
     );
     if let Some(p) = snapshot.pressure.as_mut() {
-        let uptime_hours = p.uptime_hours;
-        culprit_checks::health::normalize_pressure_signals(
-            &mut p.signals,
-            uptime_hours,
-            &snapshot.server,
-            access.resolved(),
-        );
+        culprit_checks::health::normalize_pressure_signals(&mut p.base, &snapshot.server, access.resolved());
     }
     owner.refresh_resource_signals(&snapshot.resources, &snapshot.taken_at, selected, &mut snapshot.pressure);
 }
@@ -511,7 +505,12 @@ mod tests {
             assert!(signal.measurement_scope.is_some());
             let readings = registered.pressure.get_or_insert_with(Pressure::default);
             readings.uptime_hours = uptime;
-            readings.signals = vec![signal.clone()];
+            let mut example = signal.clone();
+            if owner.spec().signal_rule(&example.key).is_some_and(|rule| rule.watch_nonzero_now) {
+                // Keep the fixture's display label but grade only the supplier's own database queue.
+                example.measurement_scope = Some(culprit_model::MeasurementScope::Database);
+            }
+            readings.signals = vec![example];
             evaluate(registered);
             let evaluated = &mut registered.pressure.as_mut().unwrap().signals;
             assert_eq!(evaluated.len(), 1);

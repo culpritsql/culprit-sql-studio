@@ -74,10 +74,9 @@ pub struct WaitsInput<'a, P, C, V, W, SW> {
     pub workload: Option<&'a Workload<P, C, V, W>>,
     /// Only this view may supply statement text and handles for publication.
     pub display_workload: Option<&'a Workload<P, C, V, W>>,
-    pub uptime_hours: Option<f64>,
+    pub pressure: Option<&'a Pressure>,
     pub native_wait_mechanism: &'a dyn Fn(&str) -> Option<WaitMechanism>,
     pub plan_rules: &'a PlanAnalysisPolicy,
-    pub pending_memory_grants: Option<f64>,
     pub activity: Option<ActivityReport>,
     pub engine_notes: &'a dyn Fn(WaitScope) -> Vec<String>,
 }
@@ -138,13 +137,17 @@ impl<'s> WaitInput<'s> {
 
 pub fn explain<P, C, V, W: WaitReading, SW: WaitReading>(input: WaitsInput<'_, P, C, V, W, SW>) -> Option<WaitsReport> {
     let profile = input.engine.spec();
+    let pending_memory_grants = input.pressure.and_then(|pressure| {
+        let rule = profile.signal_rule(culprit_model::resources::signal_id::MEMORY_GRANTS_PENDING)?;
+        pressure.signal(&culprit_model::MetricKey::from_static(rule.key))?.current_database_queue()
+    });
     let server = profile.server_policy(input.server).ok()?;
     let WaitTotals { categories: totals, measured, total } =
         wait_totals(input.waits.iter().map(|wait| (wait.measured_wait_ms(), wait.wait_class(), wait.wait_type())));
     let period = WaitPolicyPeriod {
         server,
         workload_hours: input.workload.and_then(Workload::measurement_hours),
-        uptime_hours: input.uptime_hours,
+        uptime_hours: input.pressure.and_then(|pressure| pressure.uptime_hours),
     };
     let attributed = attribute(input.workload, input.display_workload, profile);
     let (scope, source) = profile.wait_report_scope_and_source(period, !attributed.is_empty())?;
@@ -189,7 +192,7 @@ pub fn explain<P, C, V, W: WaitReading, SW: WaitReading>(input: WaitsInput<'_, P
             };
             fill_queries(&mut category, contributors);
             category.detail = if category.mechanisms.is_empty() {
-                detail(input.pending_memory_grants, input.plan_rules, &category, contributors.first())
+                detail(pending_memory_grants, input.plan_rules, &category, contributors.first())
             } else {
                 Some(t!(
                     "view.waits.mechanisms",
