@@ -41,8 +41,12 @@ pub fn lineage(value: &DiagnosticInvestigationLineage) -> Result<Value> {
     let intent = value.checked_intent().map_err(|_| {
         locate_error!(DeliveryProblem::Integrity.error(), "evidence.diagnostic_projection.lineage_identity")
     })?;
+    public_lineage(intent, value.intent_key.as_str())
+}
+
+fn public_lineage(intent: &DiagnosticInvestigationIntent, intent_key: &str) -> Result<Value> {
     serde_json::to_value(PublicLineage {
-        intent_key: value.intent_key.as_str(),
+        intent_key,
         episode_id: &intent.episode_id,
         episode_revision: intent.episode_revision,
         recipe_id: intent.qualification.recipe_id(),
@@ -69,10 +73,9 @@ pub fn lineage(value: &DiagnosticInvestigationLineage) -> Result<Value> {
 }
 
 pub fn event(value: &DiagnosticInvestigationEvent) -> Result<Value> {
-    let provenance = DiagnosticInvestigationLineage::from_intent(&value.intent)?;
     Ok(json!({
         "key": value.key()?,
-        "lineage": lineage(&provenance)?,
+        "lineage": public_lineage(&value.intent, &value.intent.key()?)?,
         "attempt": value.attempt,
         "source_work": value.source_work,
         "outcome": value.outcome,
