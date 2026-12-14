@@ -7,6 +7,7 @@ use crate::capture_fixtures::request_memory::reservation_demand_evidence_cases;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
     error_detail::DeliveryProblem,
@@ -456,10 +457,30 @@ async fn wrong_scope_database_dataset_and_observation_bounds_cannot_acquire_requ
             "mixed-points" => grant.observed_at = "2020-01-01T12:00:00.500Z".into(),
             _ => unreachable!(),
         }
-        let fixture = Fixture::new(source, rows).await;
-        let family =
-            if shape == "wrong-family" { EvidenceFamily::ResourceSamples } else { EvidenceFamily::OperationalSamples };
-        let capture = fixture.read_families(&[family]).await;
+        let capture = match shape {
+            "wrong-family" => Fixture::new(source, rows).await.read_families(&[EvidenceFamily::ResourceSamples]).await,
+            "mixed-points" => {
+                Fixture::new(source, rows).await.read_families(&[EvidenceFamily::OperationalSamples]).await
+            }
+            "dataset" => {
+                Fixture::read_after_refusal(
+                    source,
+                    rows,
+                    EvidenceFamily::OperationalSamples,
+                    OriginalRefusal::UnscopedSample,
+                )
+                .await
+            }
+            _ => {
+                Fixture::read_after_refusal(
+                    source,
+                    rows,
+                    EvidenceFamily::OperationalSamples,
+                    OriginalRefusal::MssqlDataset,
+                )
+                .await
+            }
+        };
         let error =
             collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap_err();
         let problem = if matches!(shape, "shared-target" | "dataset" | "wrong-family") {

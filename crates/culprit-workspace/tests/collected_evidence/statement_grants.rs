@@ -1,4 +1,5 @@
 use super::*;
+use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::{
     CaptureIdentity,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -180,8 +181,7 @@ async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_gra
             2 => source.partition = SourcePartition::Target,
             _ => {
                 let TelemetryRecord::Operational(row) = &mut records[0] else { panic!() };
-                // Suspect-page facts now require their dedicated original source. A generic native counter
-                // remains valid raw evidence here, so this still exercises the SDK's wrong-kind refusal.
+                // A portable gauge is valid on its own but cannot stand in for a cached grant.
                 row.body = culprit_core::ObservationBody::CounterSample(NativeCounterSample::gauge(
                     "unrelated-native-counter",
                     1,
@@ -192,8 +192,13 @@ async fn wrong_dataset_family_subject_partition_or_native_fact_is_not_cached_gra
                 ));
             }
         }
-        let fixture = Fixture::new(source, records).await;
-        let wrong = fixture.read_families(FAMILY).await;
+        let wrong = Fixture::read_after_refusal(
+            source,
+            records,
+            EvidenceFamily::OperationalSamples,
+            OriginalRefusal::CachedSample,
+        )
+        .await;
         let expected = if change <= 1 { DeliveryProblem::UnsupportedSchema } else { DeliveryProblem::Integrity };
         assert_eq!(
             collected_resources::statement_grants(&wrong).unwrap_err().detail,

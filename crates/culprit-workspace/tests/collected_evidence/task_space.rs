@@ -3,6 +3,7 @@ use crate::capture_fixtures::task_space::task_space_evidence_cases;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -257,10 +258,27 @@ async fn task_analysis_rejects_wrong_dataset_subject_scope_and_independent_check
             "check-clock" => row.after_check.as_mut().unwrap().observed_at = "2020-01-01T12:00:02Z".into(),
             _ => unreachable!(),
         }
-        let fixture = Fixture::new(source, rows).await;
-        let family =
-            if shape == "family" { EvidenceFamily::ResourceSamples } else { EvidenceFamily::OperationalSamples };
-        let capture = fixture.read_families(&[family]).await;
+        let capture = match shape {
+            "family" => Fixture::new(source, rows).await.read_families(&[EvidenceFamily::ResourceSamples]).await,
+            "dataset" => {
+                Fixture::read_after_refusal(
+                    source,
+                    rows,
+                    EvidenceFamily::OperationalSamples,
+                    OriginalRefusal::UnscopedSample,
+                )
+                .await
+            }
+            _ => {
+                Fixture::read_after_refusal(
+                    source,
+                    rows,
+                    EvidenceFamily::OperationalSamples,
+                    OriginalRefusal::MssqlDataset,
+                )
+                .await
+            }
+        };
         assert!(
             collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).is_err(),
             "{shape}"

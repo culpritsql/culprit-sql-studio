@@ -5,6 +5,7 @@ use culprit_core::evidence::RecoveryRecords;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::{
     coverage::StateSourceCoverage,
     error_detail::DeliveryProblem,
@@ -346,12 +347,29 @@ async fn compilation_admission_rejects_foreign_subjects_formats_datasets_and_ope
             "family" => {}
             _ => unreachable!(),
         }
-        let family =
-            if shape == "family" { EvidenceFamily::ResourceSamples } else { EvidenceFamily::OperationalSamples };
-        let capture = if shape == "foreign-native-format" {
-            Fixture::read_for_foreign_owner_refusal(source, rows, family).await
-        } else {
-            Fixture::new(source, rows).await.read_families(&[family]).await
+        let capture = match shape {
+            "family" => Fixture::new(source, rows).await.read_families(&[EvidenceFamily::ResourceSamples]).await,
+            "foreign-native-format" => {
+                Fixture::read_for_foreign_owner_refusal(source, rows, EvidenceFamily::OperationalSamples).await
+            }
+            "dataset" => {
+                Fixture::read_after_refusal(
+                    source,
+                    rows,
+                    EvidenceFamily::OperationalSamples,
+                    OriginalRefusal::UnscopedSample,
+                )
+                .await
+            }
+            _ => {
+                Fixture::read_after_refusal(
+                    source,
+                    rows,
+                    EvidenceFamily::OperationalSamples,
+                    OriginalRefusal::MssqlDataset,
+                )
+                .await
+            }
         };
         let error =
             collected_resources::compilation_in(&capture, None, None, &culprit_portable_roster::builtin_roster())
