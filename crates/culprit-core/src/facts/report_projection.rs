@@ -6,7 +6,6 @@ use culprit_postgres_knowledge::retention::{RetentionCoverage, RetentionObservat
 
 use crate::{Observation, ObservationBody, telemetry::*};
 use culprit_model::{Error, Result, locate_error, t};
-use culprit_model::{error_detail::CollectionStop, identity::BlockingRequestState};
 
 pub(crate) enum CleanupObservation<'a> {
     Holder(&'a RetentionObservation),
@@ -72,16 +71,5 @@ impl Observation {
 
     pub(crate) fn maintenance_progress_fits(&self, source: &CollectionDescription) -> bool {
         self.is_valid() && self.body.engine_fact().is_some_and(|fact| fact.fits_maintenance_progress_source(source))
-    }
-
-    pub(crate) fn secondary_recovery_context(
-        &self,
-        answer: &ReadableSecondaryRecoveryAnswer,
-        report: &mut ReadableSecondaryRecoveryReport,
-    ) -> Result<BlockingRequestState> {
-        self.body
-            .engine_fact()
-            .ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?
-            .secondary_recovery_context(answer, report)
     }
 }

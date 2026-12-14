@@ -18,6 +18,7 @@ pub mod maintenance;
 pub mod maintenance_progress;
 pub mod replication;
 pub mod retained_failures;
+pub mod secondary_recovery;
 pub mod session_census;
 pub mod source_overhead;
 pub mod statement_work;

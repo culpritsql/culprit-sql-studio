@@ -14,6 +14,26 @@ pub fn episode_guidance(has_before: bool, has_after: bool) -> Option<(ReportText
     (has_before && has_after).then(|| (summary(), investigation()))
 }
 
+impl<Request, Source, Row, Session> crate::facts::MssqlFact<Request, Source, Row, Session>
+where
+    culprit_protocol::activity::ActivityRequestFocus<Request>: culprit_protocol::secondary_recovery::RecoveryFocus,
+{
+    pub fn secondary_recovery_context<Change>(
+        &self,
+        report: &mut culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryReport<Change>,
+    ) -> culprit_model::Result<culprit_model::identity::BlockingRequestState> {
+        let Self::ReadableSecondaryRecovery(point) = self else {
+            return Err(culprit_protocol::CollectionStop::InvalidPage.error());
+        };
+        report.readers = point.native_blocking_readers();
+        if let Some((summary, investigation)) = episode_guidance(point.before.is_some(), point.after.is_some()) {
+            report.summary = summary;
+            report.investigation = investigation;
+        }
+        Ok(point.request_end)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
