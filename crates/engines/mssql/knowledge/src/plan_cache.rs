@@ -9,35 +9,35 @@ pub mod retained;
 pub mod runtime;
 pub mod summary;
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
     ScoreBasis, Verdict, Wording, Words, severity_score,
 };
 use culprit_model::finding::{
-    Actionability, Category, Confidence, ElapsedTimeExplanation, FindingCause, Subject, SubjectKind, VerificationBasis,
-    WorkloadDependency,
+    Actionability, Category, Confidence, FindingCause, Subject, SubjectKind, VerificationBasis, WorkloadDependency,
 };
-use culprit_model::{
-    CheckId, EngineRefusal, FindingFacts, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, t,
-};
+use culprit_model::{EngineRefusal, FindingFacts, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, t};
 
 const AD_HOC_SETTING: &str = "optimize for ad hoc workloads";
 const DATABASE_AD_HOC_SETTING: &str = "OPTIMIZE_FOR_AD_HOC_WORKLOADS";
 const MATERIAL_SINGLE_USE_BYTES: f64 = 256.0 * 1024.0 * 1024.0;
 const MATERIAL_CACHE_SHARE: f64 = 0.25;
 
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
+    applicability: Applicability::Engines(crate::APPLICABLE_ENGINES),
+    ..culprit_check_kit::workload_family::declaration()
+});
+
 pub struct PlanCacheCheck<'a> {
     base: &'a SnapshotBase,
     cache: &'a PlanCacheUse,
-    declaration: CheckDecl,
 }
 
 impl<'a> PlanCacheCheck<'a> {
-    pub fn bind(base: &'a SnapshotBase, cache: &'a PlanCacheUse, id: CheckId) -> Self {
-        let mut declaration = CheckDecl::new(id, Category::Queries);
-        declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
-        declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-        Self { base, cache, declaration }
+    pub fn bind(base: &'a SnapshotBase, cache: &'a PlanCacheUse) -> Self {
+        Self { base, cache }
     }
 }
 
@@ -45,7 +45,7 @@ impl Diagnosis for PlanCacheCheck<'_> {
     type Case<'s> = SingleUsePlans;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

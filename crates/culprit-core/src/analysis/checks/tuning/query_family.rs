@@ -5,32 +5,17 @@ use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, ResolvedSnapshot};
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
-use culprit_checks::query_family::{self, QueryFamilyDiagnosis};
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, SnapshotBase, t};
+use culprit_checks::query_family::QueryFamilyDiagnosis;
+use culprit_model::finding::CheckInfo;
+use culprit_model::{SnapshotBase, t};
 use culprit_mssql::plan_cache::PlanCacheCheck;
 
-const ID: &str = "query-family";
-
-fn declared_id() -> CheckId {
-    CheckId::parse(ID).expect("declared check ID")
-}
-
 pub fn query_family_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    let declaration = query_family::declaration(declared_id());
-    CheckInfo {
-        id: CheckId::parse(ID).expect("declared check ID"),
-        category: Category::Queries,
-        title: t!("check.query_family.info.title"),
-        description: t!("check.query_family.info.description"),
-        engines: engines
-            .roster()
-            .engines()
-            .filter(|owner| declaration.applies(*owner))
-            .map(|owner| owner.id())
-            .collect(),
-        requires: vec![],
-    }
+    culprit_check_kit::workload_family::declaration().info(
+        engines.roster().engines(),
+        t!("check.query_family.info.title"),
+        t!("check.query_family.info.description"),
+    )
 }
 
 check!(QueryFamilyCheck: query_family_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::FamiliesOrPlanCache)]);
@@ -41,8 +26,8 @@ fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>>
 
 pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &'a SnapshotBase) -> FamilyChecks<'a> {
     let policy = source.policies().statements_for(source.engine()).family;
-    let cache = source.wire().plan_cache.as_ref().map(|cache| PlanCacheCheck::bind(base, cache, declared_id()));
-    FamilyChecks { base, portable: QueryFamilyDiagnosis::new(declared_id(), policy), cache }
+    let cache = source.wire().plan_cache.as_ref().map(|cache| PlanCacheCheck::bind(base, cache));
+    FamilyChecks { base, portable: QueryFamilyDiagnosis::new(policy), cache }
 }
 
 /// The owner cache contribution shares the family slot and follows any statement findings.

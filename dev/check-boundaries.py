@@ -2505,6 +2505,7 @@ def check_declarations(crates, rust):
     constants_by_path, declarations = {}, {}
     families = check_kit_families(crates, rust)
     manifests = [
+        *(crates / "culprit-check-kit").glob("Cargo.toml"),
         *(crates / "culprit-checks").glob("Cargo.toml"),
         *(crates / "engines").glob("*/knowledge/Cargo.toml"),
     ]

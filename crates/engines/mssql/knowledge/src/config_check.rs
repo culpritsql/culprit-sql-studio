@@ -9,7 +9,7 @@ use culprit_check_kit::{
     workload_finding::{number as numeric, rate_per_day_of},
 };
 use culprit_model::{
-    CheckId, Fix, MetricKey, Profile, Result, ServerInfo, SettingChange, Severity, SnapshotBase, Unit, catalog_key,
+    Fix, MetricKey, Profile, Result, ServerInfo, SettingChange, Severity, SnapshotBase, Unit, catalog_key,
     finding::{Category, Confidence},
     format, t, version_at_least,
     waits::WaitClass,
@@ -583,13 +583,10 @@ pub enum MssqlConfigCase<'s> {
 
 pub struct MssqlConfigDiagnosis;
 
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("config").expect("registered check id"), Category::Configuration);
-    static ENGINES: &[culprit_model::EngineId] = &[crate::ID];
-    declaration.applicability = Applicability::Engines(ENGINES);
-    declaration.requires = &[Requirement::Source(crate::read_sources::catalog::SETTINGS.id)];
-    declaration
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
+    applicability: Applicability::Engines(crate::APPLICABLE_ENGINES),
+    requires: &[Requirement::Source(crate::read_sources::catalog::SETTINGS.id)],
+    ..culprit_check_kit::settings::configuration()
 });
 
 impl Diagnosis for MssqlConfigDiagnosis {
