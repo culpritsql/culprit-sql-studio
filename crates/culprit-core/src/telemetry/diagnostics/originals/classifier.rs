@@ -20,12 +20,24 @@ pub(in crate::telemetry) struct OriginalCaptureClassifier<'a> {
 
 enum CaptureContext<'a> {
     IndependentRows,
+    NativeFailures(crate::facts::NativeFailureRead<'a>),
     Cleanup(Option<CleanupRoster<'a>>),
     AsyncInserts(Option<ClickHouseInsertFailures>),
     TemporaryAllocations(BTreeSet<NativeActivityIdentity>),
 }
 
 impl<'a> OriginalCaptureClassifier<'a> {
+    pub(super) fn single(kind: DiagnosticSourceKind, source: &'a CollectionDescription) -> Result<Self> {
+        let context = match kind {
+            DiagnosticSourceKind::NativeFailures => CaptureContext::NativeFailures(
+                crate::facts::NativeFailureRead::bind(source)
+                    .ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())?,
+            ),
+            _ => CaptureContext::IndependentRows,
+        };
+        Ok(Self { kind, source, context })
+    }
+
     pub(in crate::telemetry) fn new(
         kind: DiagnosticSourceKind,
         originals: &DiagnosticOriginals<'a, TelemetryRecord>,
@@ -52,13 +64,14 @@ impl<'a> OriginalCaptureClassifier<'a> {
                     &source.target.engine(),
                 )?)
             }
-            _ => CaptureContext::IndependentRows,
+            _ => return Self::single(kind, source),
         };
         Ok(Self { kind, source, context })
     }
 
     pub(in crate::telemetry) fn condition(&self, row: &TelemetryRecord) -> Option<DiagnosticOriginalCondition> {
         match &self.context {
+            CaptureContext::NativeFailures(read) => return read.incident(row),
             CaptureContext::Cleanup(roster) => {
                 let pin = roster.as_ref()?.pin(row.cleanup_row()?)?;
                 return Some(DiagnosticOriginalCondition::Provider {

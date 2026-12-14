@@ -103,28 +103,39 @@ impl From<SqliteFact> for EngineFact {
     }
 }
 
+impl crate::Observation {
+    fn native_failure_fact(&self, coverage: &culprit_model::StateSourceCoverage) -> Option<&EngineFact> {
+        if coverage.records == 0
+            || self.source.as_str() != coverage.source
+            || !self.observed_sample().is_plain()
+            || !self.is_valid_sample()
+        {
+            return None;
+        }
+        self.body.engine_fact()
+    }
+}
+
 pub(crate) fn native_failure_rows<'a, T: Clone + 'a>(
-    source: &str,
+    coverage: &culprit_model::StateSourceCoverage,
     observations: impl IntoIterator<Item = &'a crate::Observation>,
     point: impl Fn(&EngineFact) -> Option<&T>,
 ) -> culprit_model::error::Result<Vec<T>> {
-    observations
-        .into_iter()
-        .map(|observation| {
-            if observation.source != source
-                || !observation.observed_sample().is_plain()
-                || !observation.is_valid_sample()
-            {
-                return Err(CollectionStop::InvalidPage.error());
-            }
-            observation.body.engine_fact().and_then(&point).cloned().ok_or_else(|| CollectionStop::InvalidPage.error())
-        })
-        .collect()
+    let invalid = || CollectionStop::InvalidPage.error();
+    let mut rows = Vec::new();
+    for observation in observations {
+        if rows.len() >= coverage.records as usize {
+            return Err(invalid());
+        }
+        let event = observation.native_failure_fact(coverage).and_then(&point).ok_or_else(invalid)?;
+        rows.push(event.clone());
+    }
+    Ok(rows)
 }
 
 impl EngineFact {
     /// Only a native failure point from the admitted owner can become an original incident.
-    pub(crate) fn original_failure(
+    fn original_failure(
         &self,
         owner: &culprit_model::EngineId,
     ) -> Option<crate::telemetry::DiagnosticOriginalCondition> {

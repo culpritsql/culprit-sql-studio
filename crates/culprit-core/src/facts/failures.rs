@@ -46,19 +46,27 @@ impl<'a> NativeFailureRead<'a> {
         Some(Self { family, acquisition })
     }
 
+    pub(crate) fn incident(
+        &self,
+        record: &crate::telemetry::TelemetryRecord,
+    ) -> Option<crate::telemetry::DiagnosticOriginalCondition> {
+        let crate::telemetry::TelemetryRecord::Operational(row) = record else { return None };
+        row.native_failure_fact(self.acquisition.coverage())?.original_failure(self.acquisition.engine())
+    }
+
     pub fn restore<'row>(&self, observations: impl IntoIterator<Item = &'row Observation>) -> Result<EngineFact> {
-        let source = self.acquisition.source();
+        let coverage = self.acquisition.coverage();
         Ok(match self.family {
             FailureHistory::ExtendedEvents => {
-                let rows = native_failure_rows(source, observations, EngineFact::mssql_failure_point)?;
+                let rows = native_failure_rows(coverage, observations, EngineFact::mssql_failure_point)?;
                 self.acquisition.restore(rows)?.into()
             }
             FailureHistory::PostgresLog => {
-                let rows = native_failure_rows(source, observations, EngineFact::postgres_failure_point)?;
+                let rows = native_failure_rows(coverage, observations, EngineFact::postgres_failure_point)?;
                 self.acquisition.restore(rows)?.into()
             }
             FailureHistory::MysqlErrorLog => {
-                let rows = native_failure_rows(source, observations, EngineFact::mysql_failure_point)?;
+                let rows = native_failure_rows(coverage, observations, EngineFact::mysql_failure_point)?;
                 self.acquisition.restore(rows)?.into()
             }
         })

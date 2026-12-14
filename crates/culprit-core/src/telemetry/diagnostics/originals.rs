@@ -218,9 +218,9 @@ impl DiagnosticOriginalCondition {
     /// It cannot grant source admission or restore an unavailable body.
     pub fn from_record(source: &CollectionDescription, record: &TelemetryRecord) -> Option<Self> {
         let source_kind = diagnostic_original_source_kind(source)?;
-        Self::from_qualified_record(source_kind, source, record)
+        OriginalCaptureClassifier::single(source_kind, source).ok()?.condition(record)
     }
-    pub(crate) fn from_qualified_record(
+    fn from_qualified_record(
         source_kind: DiagnosticSourceKind,
         source: &CollectionDescription,
         record: &TelemetryRecord,
@@ -230,9 +230,6 @@ impl DiagnosticOriginalCondition {
                 Self::Provider { incident: ProviderIncident::from_record(input, source, record)? }
             }
             (DiagnosticSourceKind::Deadlocks, TelemetryRecord::Deadlock(row)) if row.is_valid() => Self::DeadlockEvent,
-            (DiagnosticSourceKind::NativeFailures, TelemetryRecord::Operational(row)) => {
-                row.body.engine_fact()?.original_failure(&source.target.engine())?
-            }
             (DiagnosticSourceKind::QueryHistory, TelemetryRecord::QueryRuntime(row)) => {
                 let failure =
                     culprit_mssql::query_store::failure::from_runtime(&source.target.engine(), &source.source, row)?;
