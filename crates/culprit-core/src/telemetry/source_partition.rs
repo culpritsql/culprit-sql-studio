@@ -45,7 +45,7 @@ impl CollectionDescription {
         if self.observation.has_conflicting_scope() {
             return false;
         }
-        if let Some(valid) = super::snapshot_acquisition::source_is_consistent(self) {
+        if let Some(valid) = self.observation.matches_acquisition_partition(&self.target, &self.partition) {
             return valid;
         }
         if self.observation.activity().is_some_and(|frame| frame.scope == culprit_model::MeasurementScope::Server) {

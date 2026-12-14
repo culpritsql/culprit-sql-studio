@@ -3,19 +3,14 @@
 export_bindings!(CollectionDescription,);
 
 use crate::telemetry::MetadataLockContextReceipt;
-use culprit_protocol::source_read::ReadQuestion;
 
 use super::{
     ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityRequestFocus, CurrentRequestWorkProfile, Deserialize,
     DiagnosticFocus, DiagnosticScope, FocusedRequestResult, NativeSettingsContext, PagedSnapshotDescription, Result,
-    Serialize, SnapshotCompletionHeader, SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus,
-    StateSnapshotDescription, TS, same_time,
+    Serialize, SnapshotDataset, SourceCompletion, SourceReadExecutionScope, SourceReadFocus, StateSnapshotDescription,
+    TS,
 };
-use culprit_model::{
-    error_detail::CollectionStop,
-    runtime_measurement::NativeMeasurementKey,
-    time::{ObservationBounds, SourceContinuity},
-};
+use culprit_model::{error_detail::CollectionStop, runtime_measurement::NativeMeasurementKey, time::SourceContinuity};
 use culprit_protocol::{
     ActivitySnapshotDescription, CollectionTarget, SourcePartition, derived_diagnosis::DerivedDiagnosisDescription,
 };
@@ -35,6 +30,8 @@ impl culprit_protocol::collection_selection::SelectedRead<super::NativeDataset> 
     }
 }
 
+#[cfg(test)]
+mod acquisition_tests;
 mod bindings;
 mod request_match;
 
@@ -208,116 +205,28 @@ impl CollectionDescription {
         if !self.partition_is_consistent() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        match completion {
-            SourceCompletion::Changed => Ok(None),
-            SourceCompletion::Verified
-                if !matches!(self.observation, SourceObservation::PagedSnapshot { .. })
-                    && !matches!(&self.observation, SourceObservation::QueryHistory(history) if history.acquisition_owner.is_some()) =>
-            {
-                Ok(Some(self.clone()))
+        let observation = match completion {
+            SourceCompletion::Changed => return Ok(None),
+            SourceCompletion::Verified if !self.observation.requires_completion() => return Ok(Some(self.clone())),
+            SourceCompletion::Verified => {
+                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
             }
-            SourceCompletion::QueryHistory(history) => {
-                let SourceObservation::QueryHistory(initial) = &self.observation else {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                };
-                if !initial.accepts_completion(&history) {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-                let mut completed = self.clone();
-                completed.observation = SourceObservation::QueryHistory(*history);
-                if !completed.partition_is_consistent() || !completed.observation.covers_request() {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-                Ok(Some(completed))
+            SourceCompletion::QueryHistory(history) => self.observation.completed_history(*history)?,
+            SourceCompletion::Snapshot { snapshot, header } => {
+                self.observation.completed_snapshot(&self.target, &self.partition, snapshot, header)?
             }
-            SourceCompletion::Snapshot {
-                snapshot,
-                header: Some(SnapshotCompletionHeader::SourceRead { execution }),
-            } => {
-                let SourceObservation::PagedSnapshot {
-                    snapshot: declared,
-                    header: Some(PagedCaptureHeader::SourceRead(initial)),
-                    scope: Some(_),
-                } = &self.observation
-                else {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                };
-                let question = self
-                    .observation
-                    .source_read_question()
-                    .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))?;
-                if !declared.accepts_completion(&snapshot)
-                    || !question.accepts_dataset(snapshot.dataset)
-                    || !SourceReadExecutionScope::from_context(question, &initial.execution)?
-                        .matches_context(&execution)
-                    || !same_time(&initial.execution.observed_from, &execution.observed_from)
-                    || ObservationBounds::new(&initial.execution.observed_until, &execution.observed_until).is_none()
-                {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-                let mut completed = self.clone();
-                completed.observation =
-                    SourceObservation::source_read(snapshot, question, initial.focus_key.clone(), execution);
-                if !completed.partition_is_consistent() || !completed.observation.covers_request() {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-                Ok(Some(completed))
-            }
-            SourceCompletion::Snapshot {
-                snapshot,
-                header: Some(SnapshotCompletionHeader::Acquisition { execution, settings_context }),
-            } => super::snapshot_acquisition::complete(self, snapshot, execution, settings_context).map(Some),
-            SourceCompletion::Snapshot {
-                snapshot,
-                header: Some(SnapshotCompletionHeader::LocalResource { execution }),
-            } => {
-                let SourceObservation::PagedSnapshot { snapshot: declared, header: None, scope: None } =
-                    &self.observation
-                else {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                };
-                let Some(database_writable) = execution.database_writable else {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                };
-                if !matches!(
-                    super::state::local_resource_read(&snapshot),
-                    Some(super::state::LocalResourceRead::Catalog)
-                ) || !culprit_mssql::read_sources::owns_local_catalog_partition(&self.target, &execution.partition)
-                    || self.target.database().is_none()
-                    || !declared.accepts_completion(&snapshot)
-                    || !execution.has_qualified_local_owner()
-                    || self.target != execution.target
-                    || self.partition != execution.partition
-                    || !same_time(&snapshot.observed_from, &execution.observed_from)
-                    || !same_time(&snapshot.observed_until, &execution.observed_until)
-                {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-                let mut completed = self.clone();
-                completed.observation = SourceObservation::local_resource(snapshot, database_writable);
-                if !completed.partition_is_consistent() {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-                Ok(Some(completed))
-            }
-            SourceCompletion::Snapshot { snapshot, header: None } => {
-                let SourceObservation::PagedSnapshot { snapshot: declared, header: None, scope: None } =
-                    &self.observation
-                else {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                };
-                if !declared.accepts_completion(&snapshot) {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-                let mut completed = self.clone();
-                completed.observation = SourceObservation::plain_snapshot(snapshot);
-                if !completed.partition_is_consistent() {
-                    return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-                Ok(Some(completed))
-            }
-            SourceCompletion::Verified => Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error())),
+        };
+        let completed = Self {
+            target: self.target.clone(),
+            partition: self.partition.clone(),
+            source: self.source.clone(),
+            continuity: self.continuity.clone(),
+            observation,
+        };
+        if !completed.partition_is_consistent() {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
+        Ok(Some(completed))
     }
 
     pub fn query_history(&self) -> Option<&QueryHistoryDescription> {

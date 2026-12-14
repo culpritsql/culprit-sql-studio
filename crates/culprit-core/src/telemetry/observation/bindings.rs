@@ -3,9 +3,9 @@ use crate::telemetry::{
     ActivityRequestFocus, CurrentRequestWorkProfile, FocusedRequestResult, NativeDataset, NativeSettingsContext,
     SnapshotDataset, StateSnapshotDescription,
 };
-use culprit_model::Result;
+use culprit_model::{EngineId, Result};
 use culprit_protocol::{
-    NativeReadContext,
+    NativeReadContext, SourcePartition,
     source_observation::{AcquisitionPolicy, RequestReceipt},
 };
 
@@ -13,12 +13,23 @@ impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
     fn accepts_local_resource(snapshot: &StateSnapshotDescription) -> bool {
         super::super::state::local_resource_read(snapshot).is_some()
     }
-    fn accepts_acquisition(
-        snapshot: &StateSnapshotDescription,
-        execution: &NativeReadContext,
-        settings: Option<&NativeSettingsContext>,
-    ) -> bool {
-        super::super::snapshot_acquisition::completed_header_is_valid(snapshot, execution, settings)
+    fn accepts_local_catalog(dataset: SnapshotDataset, execution: &NativeReadContext) -> bool {
+        use culprit_mssql::dataset::LocalResourceRead;
+        dataset.try_map_native(NativeDataset::mssql).and_then(LocalResourceRead::for_dataset).is_some_and(|read| {
+            read == LocalResourceRead::Catalog && read.accepts_partition(&execution.target, &execution.partition)
+        })
+    }
+    fn owns_database_replication(engine: &EngineId) -> bool {
+        culprit_mysql_knowledge::replication::owns_database_replication(engine)
+            || culprit_postgres_knowledge::replication::owns_database_replication(engine)
+    }
+    fn settings_partition<'a>(
+        execution: &'a NativeReadContext,
+        settings: &NativeSettingsContext,
+    ) -> Option<&'a SourcePartition> {
+        let engine = execution.target.engine();
+        let local = culprit_mssql::read_sources::settings_acquisition_uses_execution_partition(&engine);
+        settings.is_valid_for(engine).then_some(if local { &execution.partition } else { &SourcePartition::Target })
     }
 }
 

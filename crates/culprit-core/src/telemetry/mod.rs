@@ -150,7 +150,6 @@ mod retained_actual;
 mod runtime;
 mod runtime_distributions;
 mod settings;
-mod snapshot_acquisition;
 mod source_partition;
 mod source_read;
 use source_read::same_time;
