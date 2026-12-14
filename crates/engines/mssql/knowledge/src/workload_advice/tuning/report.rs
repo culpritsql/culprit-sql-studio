@@ -11,27 +11,16 @@ use culprit_protocol::{CollectionBudget, CollectionStop};
 
 use crate::workload_advice::{
     AutomaticTuningOption,
+    capture::TuningEvidence,
     originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation},
 };
 
 pub use culprit_mssql_portable::reports::tuning::{TuningExplanation, TuningReport};
 
-pub enum TuningDetail<'a> {
-    Automatic(&'a AutomaticTuningOption),
-    Recommendation(&'a NativeTuningRecommendation),
-    Forced(&'a NativeForcedPlan),
-    Hint(&'a NativeQueryHint),
-}
-
-pub struct TuningRow<'a> {
-    pub source: &'a str,
-    pub key: String,
-    pub attribution_complete: bool,
-    pub detail: TuningDetail<'a>,
-}
-
 struct ValidatedCase<'a> {
-    row: &'a TuningRow<'a>,
+    source: &'a str,
+    key: String,
+    attribution_complete: bool,
     detail: ValidatedDetail<'a>,
 }
 
@@ -42,18 +31,33 @@ enum ValidatedDetail<'a> {
     Hint { native: &'a NativeQueryHint, failures: u64 },
 }
 
-pub fn explain(rows: &[TuningRow<'_>], sources: &[SourceOutcome]) -> Result<TuningReport> {
-    let mut cases = validate(rows, sources)?;
-    cases.sort_by(|left, right| (left.row.source, &left.row.key).cmp(&(right.row.source, &right.row.key)));
+pub fn explain<'a>(
+    observations: impl ExactSizeIterator<Item = Option<(&'a str, TuningEvidence<'a>)>>,
+    sources: &[SourceOutcome],
+) -> Result<TuningReport> {
+    if observations.len() > CollectionBudget::upper_limits().max_snapshot_rows as usize {
+        return Err(locate_error!(invalid()));
+    }
+    let mut rows = observations
+        .map(|point| {
+            let (source, evidence) = point.ok_or_else(|| locate_error!(invalid()))?;
+            ValidatedCase::new(source, evidence)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    validate_sources(&rows, sources)?;
+    rows.sort_unstable_by(|left, right| (left.source, &left.key).cmp(&(right.source, &right.key)));
+    if rows.windows(2).any(|pair| pair[0].source == pair[1].source && pair[0].key == pair[1].key) {
+        return Err(locate_error!(invalid()));
+    }
     let mut limitations = Vec::new();
     if rows.iter().any(|row| !row.attribution_complete) {
         limitations.push(message!("view.tuning.limit.scope"));
     }
     limitations.extend([message!("view.tuning.limit.execution"), message!("view.tuning.limit.management")]);
     if rows.iter().any(|row| match row.detail {
-        TuningDetail::Recommendation(value) => !value.script.is_available(),
-        TuningDetail::Hint(value) => !value.hint.is_available(),
-        TuningDetail::Automatic(_) | TuningDetail::Forced(_) => false,
+        ValidatedDetail::Recommendation(value) => !value.script.is_available(),
+        ValidatedDetail::Hint { native, .. } => !native.hint.is_available(),
+        ValidatedDetail::Automatic(_) | ValidatedDetail::Forced { .. } => false,
     }) {
         limitations.push(message!("view.tuning.limit.definition"));
     }
@@ -78,24 +82,15 @@ pub fn explain(rows: &[TuningRow<'_>], sources: &[SourceOutcome]) -> Result<Tuni
             message!("view.tuning.summary.rows", count = MessageValue::Digits(rows.len().to_string()))
         },
         limitations,
-        entries: cases.into_iter().map(render).collect(),
+        entries: rows.into_iter().map(render).collect(),
     })
 }
 
-pub fn check_row_limit(row_count: usize) -> Result<()> {
-    if row_count > CollectionBudget::upper_limits().max_snapshot_rows as usize {
-        return Err(locate_error!(invalid()));
-    }
-    Ok(())
-}
-
-fn validate<'a>(rows: &'a [TuningRow<'a>], sources: &[SourceOutcome]) -> Result<Vec<ValidatedCase<'a>>> {
-    check_row_limit(rows.len())?;
+fn validate_sources(rows: &[ValidatedCase<'_>], sources: &[SourceOutcome]) -> Result<()> {
     let mut source_names = BTreeSet::new();
     for source in sources {
         if source.source.trim().is_empty()
-            || source.source.len() > 512
-            || source.source.chars().any(char::is_control)
+            || !culprit_model::ids::valid_evidence_key(&source.source)
             || !source_names.insert(&source.source)
             || !consistent_source(
                 Some(source),
@@ -105,27 +100,28 @@ fn validate<'a>(rows: &'a [TuningRow<'a>], sources: &[SourceOutcome]) -> Result<
             return Err(locate_error!(invalid()));
         }
     }
-    let mut keys = BTreeSet::new();
-    rows.iter()
-        .map(|row| {
-            if !keys.insert((row.source, row.key.as_str())) {
-                return Err(locate_error!(invalid()));
-            }
-            let detail = match row.detail {
-                TuningDetail::Automatic(value) => ValidatedDetail::Automatic(value),
-                TuningDetail::Recommendation(value) => ValidatedDetail::Recommendation(value),
-                TuningDetail::Forced(native) => ValidatedDetail::Forced {
-                    native,
-                    failures: native.failures.parse().map_err(|_| locate_error!(invalid()))?,
-                },
-                TuningDetail::Hint(native) => ValidatedDetail::Hint {
-                    native,
-                    failures: native.failures.parse().map_err(|_| locate_error!(invalid()))?,
-                },
-            };
-            Ok(ValidatedCase { row, detail })
-        })
-        .collect()
+    Ok(())
+}
+
+impl<'a> ValidatedCase<'a> {
+    fn new(source: &'a str, evidence: TuningEvidence<'a>) -> Result<Self> {
+        if !evidence.is_valid_for(source) {
+            return Err(locate_error!(invalid()));
+        }
+        let detail = match evidence {
+            TuningEvidence::Option(value) => ValidatedDetail::Automatic(value),
+            TuningEvidence::Recommendation(value) => ValidatedDetail::Recommendation(value),
+            TuningEvidence::ForcedPlan(native) => ValidatedDetail::Forced {
+                native,
+                failures: native.failures.parse().map_err(|_| locate_error!(invalid()))?,
+            },
+            TuningEvidence::Hint(native) => ValidatedDetail::Hint {
+                native,
+                failures: native.failures.parse().map_err(|_| locate_error!(invalid()))?,
+            },
+        };
+        Ok(Self { source, key: evidence.key(), attribution_complete: evidence.attribution_is_complete(), detail })
+    }
 }
 
 fn render(case: ValidatedCase<'_>) -> TuningExplanation {
@@ -202,8 +198,8 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
         ),
     };
     TuningExplanation {
-        source: case.row.source.to_owned(),
-        observation_key: case.row.key.clone(),
+        source: case.source.to_owned(),
+        observation_key: case.key,
         scope,
         title,
         explanation,
@@ -212,6 +208,6 @@ fn render(case: ValidatedCase<'_>) -> TuningExplanation {
     }
 }
 
-pub fn invalid() -> Error {
+fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }

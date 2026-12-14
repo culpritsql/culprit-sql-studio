@@ -1,10 +1,12 @@
 //! Bind the PostgreSQL facts in the observation union to their native owner.
 use crate::telemetry::{CollectionDescription, TelemetryRecord};
-use culprit_postgres_knowledge::retention::cleanup::{CleanupCapture, CleanupRow};
+use culprit_postgres_knowledge::retention::cleanup::{CleanupCapture, CleanupRow, holder_database};
 
 impl CollectionDescription {
     pub(in crate::telemetry::diagnostics::originals) fn cleanup_capture(&self) -> Option<CleanupCapture<'_>> {
-        CleanupCapture::from_snapshot(&self.target.database()?.database, self.observation.snapshot()?)
+        let snapshot = self.observation.snapshot()?;
+        let database = holder_database(&self.target, &self.partition, &snapshot.dataset)?;
+        CleanupCapture::from_snapshot(database, snapshot)
     }
 }
 

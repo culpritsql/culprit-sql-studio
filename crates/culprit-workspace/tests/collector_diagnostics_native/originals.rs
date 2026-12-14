@@ -750,6 +750,7 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
         culprit_yugabyte_portable::reports::TerminationReason::Sigsegv,
     ] {
         let rows = [row_for(node, reason)];
+        assert_eq!(rows[0].operational().unwrap().scope, culprit_model::MeasurementScope::Node);
         require_original_dataset(&source, &rows, SnapshotDataset::Cleanup);
         let update = observe(&source, &rows, None, "ysql-retained");
         assert_eq!(update.revisions.len(), 1);

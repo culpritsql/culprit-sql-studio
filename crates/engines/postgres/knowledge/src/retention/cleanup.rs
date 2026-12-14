@@ -10,7 +10,7 @@ use culprit_model::{
     message,
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, CLEANUP_SLOT_ATTENTION_XIDS, CleanupHolder},
 };
-use culprit_protocol::StateSnapshotDescription;
+use culprit_protocol::{CollectionTarget, DatasetFields, SourcePartition, StateSnapshotDescription};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -90,6 +90,19 @@ fn eligible_holder(holder: &RetentionObservation) -> bool {
     };
     start.is_some_and(|at| ObservationBounds::new(at, &holder.observed_at).is_some())
         && holder.age_seconds.is_some_and(|age| age >= CLEANUP_ATTENTION_AGE_SECONDS as f64)
+}
+
+/// Cleanup holders are read against a single PostgreSQL database. The native
+/// holder can still protect a server-wide horizon from that database.
+pub fn holder_database<'a, D>(
+    target: &'a CollectionTarget,
+    partition: &SourcePartition,
+    dataset: &DatasetFields<D>,
+) -> Option<&'a str> {
+    if !matches!(dataset, DatasetFields::Cleanup) || *partition != SourcePartition::Target {
+        return None;
+    }
+    target.database().filter(|database| database.engine == crate::ID).map(|database| database.database.as_str())
 }
 
 /// The host binds the native body to the captured source and row key.

@@ -89,19 +89,30 @@ impl YsqlTerminationObservation {
             && self.started_at.as_deref().is_none_or(|start| ObservationBounds::new(start, &self.ended_at).is_some())
     }
 
-    pub fn fits_capture(
+    pub fn fits_capture<D>(
         &self,
         target: &CollectionTarget,
         partition: &SourcePartition,
         source: &str,
-        observed_until: Option<&str>,
+        snapshot: &culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<D>>,
+    ) -> bool {
+        matches!(snapshot.dataset, culprit_protocol::DatasetFields::Operational)
+            && self.fits_node(target, partition, source, &snapshot.observed_until)
+    }
+
+    fn fits_node(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+        observed_until: &str,
     ) -> bool {
         self.is_valid()
             && target.engine() == culprit_yugabyte_portable::ID
             && target.database().is_some()
             && *partition == SourcePartition::Target
             && ysql_operational_node(source) == Some(self.node.as_str())
-            && observed_until.is_some_and(|until| ObservationBounds::new(&self.ended_at, until).is_some())
+            && ObservationBounds::new(&self.ended_at, observed_until).is_some()
     }
 
     pub fn measurement_scope(&self) -> MeasurementScope {
@@ -115,7 +126,7 @@ impl YsqlTerminationObservation {
         source: &str,
         observed_until: &str,
     ) -> bool {
-        self.fits_capture(target, partition, source, Some(observed_until))
+        self.fits_node(target, partition, source, observed_until)
             && self.emitter_node.as_deref() == Some(self.node.as_str())
     }
 }
@@ -425,7 +436,7 @@ impl<Read> YugabyteFact<Read> {
 impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
     fn sample_scope(&self) -> MeasurementScope {
         match self {
-            Self::Termination(_) => MeasurementScope::Server,
+            Self::Termination(point) => point.measurement_scope(),
             _ => MeasurementScope::Database,
         }
     }
@@ -485,6 +496,7 @@ mod tests {
         );
         let replayed: YugabyteFact<()> = serde_json::from_str(&wire).unwrap();
         use culprit_protocol::SamplePayload;
+        assert_eq!(replayed.sample_scope(), MeasurementScope::Node);
         assert!(replayed.matches_sample_key(key));
         assert!(replayed.valid_sample_from(YB_TERMINATED_QUERIES_SOURCE));
         assert!(!replayed.valid_sample_from(YB_SERVERS_METRICS_SOURCE));

@@ -1010,7 +1010,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
         let Self::ExtendedEvents(buffer) = self else { return None };
         Some(crate::native_failures::view(buffer))
     }
-    fn tuning_evidence(&self) -> Option<TuningEvidence<'_>> {
+    pub fn tuning_evidence(&self) -> Option<TuningEvidence<'_>> {
         Some(match self {
             Self::MssqlTuningAutomaticOption(v) => TuningEvidence::Option(v),
             Self::MssqlTuningRecommendation(v) => TuningEvidence::Recommendation(v),
@@ -1018,15 +1018,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
             Self::MssqlTuningQueryHint(v) => TuningEvidence::Hint(v),
             _ => return None,
         })
-    }
-    pub fn tuning_key(&self) -> String {
-        self.tuning_evidence().map(TuningEvidence::key).unwrap_or_default()
-    }
-    pub fn tuning_attribution_is_complete(&self) -> bool {
-        self.tuning_evidence().is_some_and(TuningEvidence::attribution_is_complete)
-    }
-    pub fn is_valid_tuning_fact(&self) -> bool {
-        self.tuning_evidence().is_some_and(TuningEvidence::is_valid)
     }
     pub fn redact_tuning(&mut self, grammar: &culprit_model::GrammarProfile) {
         match self {

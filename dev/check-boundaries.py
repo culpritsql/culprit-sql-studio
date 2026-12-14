@@ -139,8 +139,11 @@ ALL_FEATURES = object()
 FINAL_SERVICES = COLLECTION_HOSTS | {"culprit-evidence", "culprit-checks", "culprit-synthesis", "culprit-warehouse"}
 FINAL_LOWER = {"culprit-http", "culprit-process", "culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
 ENGINE_NEUTRAL_ROOTS = FINAL_SERVICES | FINAL_LOWER | {"culprit-querylog"}
+# Model and Plans have dedicated source rules. Their dependency graphs must
+# also stay independent of any installed engine, including optional codecs.
+ENGINE_NEUTRAL_GRAPHS = ENGINE_NEUTRAL_ROOTS | {MODEL_PACKAGE, "culprit-plans"}
 # Cloud adapters map actual vendor product identifiers to portable engine IDs.
-FINAL_ROOTS = ENGINE_NEUTRAL_ROOTS | CLOUD
+FINAL_ROOTS = ENGINE_NEUTRAL_GRAPHS | CLOUD
 ISOLATED_PROVIDERS = {
     "culprit-clickhouse-provider": {
         "culprit-clickhouse-knowledge", "culprit-clickhouse-portable",
@@ -404,14 +407,17 @@ PROCESS_FORBIDDEN_PACKAGES = {
 } | AUTHENTICATION | COLLECTION_HOSTS
 
 
-def final_forbidden_dependencies(package):
+def final_forbidden_dependencies(package, knowledge_rules):
     forbidden = {"culprit-core"}
+    if package in ENGINE_NEUTRAL_GRAPHS:
+        forbidden |= SOURCES | PORTABLE_ENGINE_PACKAGES | {ROSTER_PACKAGE}
+        forbidden.update(owner for _, owner, _, _ in knowledge_rules)
     if package == "culprit-warehouse":
         forbidden |= WAREHOUSE_FORBIDDEN_ADAPTERS
     if package == "culprit-synthesis":
         forbidden |= SYNTHESIS_FORBIDDEN_CHECKS
     if package in COLLECTION_HOSTS:
-        forbidden |= {"culprit-portable-roster", "culprit-workspace"}
+        forbidden.add("culprit-workspace")
     if package in PROCESS_FORBIDDEN_PACKAGES:
         forbidden |= {"culprit-process", "process-wrap"}
     return forbidden
@@ -422,7 +428,7 @@ def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
     for package in sorted(roots | {package for _, package, _, _ in knowledge_rules}):
         if package not in workspace.packages:
             raise RuntimeError(f"missing final package: {package}")
-        forbidden = final_forbidden_dependencies(package)
+        forbidden = final_forbidden_dependencies(package, knowledge_rules)
         for features in ((), ("default",), workspace.all_features(package)):
             workspace.reject_dependencies(package, features, forbidden)
 
@@ -473,7 +479,7 @@ def verify_final_graphs(root=ROOT):
         verify(PGWIRE_HOST, features, set(), target=target, allowed_workspace=transport | PGWIRE_HOST_TEST_OWNERS,
                edges="normal,build,dev")
     for package in sorted(FINAL_ROOTS):
-        forbidden = final_forbidden_dependencies(package)
+        forbidden = final_forbidden_dependencies(package, knowledge_rules)
         for features, target in FINAL_SELECTIONS:
             verify(package, features, forbidden, target=target)
             if package == "culprit-warehouse":
@@ -2376,16 +2382,22 @@ CHECK_OPERATION = re.compile(
 )
 CHECK_INVOCATION = re.compile(r"\bcheck\s*!\s*")
 CHECK_REGISTRATION = re.compile(
-    rf"\s*\w+\s*:\s*({PATH.pattern})\s*,\s*kit\s*=\s*{PATH.pattern}\s*,\s*evidence\s*=\s*\S"
+    rf"\s*\w+\s*:\s*({PATH.pattern})\s*,\s*kit\s*=\s*{PATH.pattern}"
+    rf"(?:\s*,\s*observes\s*=\s*({PATH.pattern}))?\s*,?\s*"
 )
 MACRO_DELIMITERS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
 CHECK_DECLARATION = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckDecl\s*>")
+
+
+CHECK_REQUIREMENTS = re.compile(r",\s*&\s*\[\s*Requirement\s*::\s*\w+")
+ADDITIONAL_OBSERVATION = re.compile(r"\bRequirement\s*::\s*Additional\s*\(")
 
 
 class RegisteredCheckDeclaration(NamedTuple):
     identity: str
     path: Path
     id_argument: int | None
+    observation: bool
 
 
 def lazy_check_initializer(syntax, declaration):
@@ -2431,13 +2443,13 @@ def check_registrations(path, syntax, *, source=None, offset=0):
         except RuntimeError as err:
             raise RuntimeError(site) from err
         arguments = syntax[start:end]
-        declaration = CHECK_REGISTRATION.match(arguments)
+        declaration = CHECK_REGISTRATION.fullmatch(arguments)
         if not declaration:
             raise RuntimeError(site)
         owner = declaration[1]
         if owner in registered:
             raise RuntimeError(location(path, source or syntax, position, f"duplicate registered check {owner}"))
-        registered[owner] = position
+        registered[owner] = position, declaration[2] is not None
     return registered
 
 
@@ -2528,11 +2540,12 @@ def registered_declaration(module, declaration, constants, families):
     shared = TYPED_CHECK_ARGUMENT.findall(module.syntax, body, end)
     if shared:
         identity = families.get(path_parts(shared[0])) if len(shared) == 1 and not identity else None
-    if not identity:
+    if not identity or not CHECK_REQUIREMENTS.search(module.syntax, body, end):
         return None
+    additional = ADDITIONAL_OBSERVATION.search(module.syntax, body, end)
     constructor = DECLARED_ID_ARGUMENT.search(module.syntax, body, end)
     site = module.offset + constructor.start("parse") if constructor else None
-    return RegisteredCheckDeclaration(identity, module.path, site)
+    return RegisteredCheckDeclaration(identity, module.path, site, additional is not None)
 
 
 def imported_check_values(module, values):
@@ -2560,10 +2573,12 @@ def check_owners(crates, rust, declaration_sites=None):
                 if not registrations:
                     continue
                 imported = imported_check_values(module, declarations)
-                for name, position in registrations.items():
+                for name, (position, observed) in registrations.items():
                     declared = imported.get(path_parts(name))
                     if not declared:
                         raise RuntimeError(location(path, body, position, f"cannot identify the registered CheckDecl {name}"))
+                    if declared.observation != observed:
+                        raise RuntimeError(location(path, body, position, f"observation binding disagrees with {name}"))
                     if declared.identity in owners:
                         raise RuntimeError(location(path, body, position, f"duplicate registered check {declared.identity}"))
                     if declaration_sites is not None and declared.id_argument is not None:
