@@ -237,11 +237,15 @@ impl CollectedPopulationScan {
         evidence.attach(&mut self.requested.snapshot)
     }
 
-    pub(crate) fn attach_cloud_posture(&mut self, result: Result<culprit_model::posture::PostureSnapshot>) {
-        apply_cloud_posture(&mut self.requested.snapshot, &result);
+    pub(crate) fn attach_cloud_posture(
+        &mut self,
+        result: Result<culprit_model::posture::PostureSnapshot>,
+    ) -> Result<()> {
+        apply_cloud_posture(&mut self.requested.snapshot, &result)?;
         for population in &mut self.populations {
-            apply_cloud_posture(&mut population.snapshot, &result);
+            apply_cloud_posture(&mut population.snapshot, &result)?;
         }
+        Ok(())
     }
 
     pub async fn finish(
@@ -319,7 +323,10 @@ fn record_unreported_optional_sources_in(
     }
 }
 
-fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_model::posture::PostureSnapshot>) {
+fn apply_cloud_posture(
+    snapshot: &mut Snapshot,
+    result: &Result<culprit_model::posture::PostureSnapshot>,
+) -> Result<()> {
     use culprit_model::{
         coverage::{SourceOutcome, SourceState},
         posture::POSTURE_SOURCE,
@@ -327,7 +334,7 @@ fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_model::p
     match result {
         Ok(cloud_posture) => {
             if cloud_posture.has_any_observation() {
-                snapshot.posture_or_insert_default().merge(cloud_posture.clone());
+                snapshot.posture_or_insert_default()?.merge(cloud_posture.clone());
                 if let Some(existing) = snapshot.sources.iter_mut().find(|s| s.source == POSTURE_SOURCE) {
                     existing.state = SourceState::Collected;
                     existing.reason = None;
@@ -357,6 +364,7 @@ fn apply_cloud_posture(snapshot: &mut Snapshot, result: &Result<culprit_model::p
             }
         }
     }
+    Ok(())
 }
 
 /// All native work has ended. Analysis and persistence cannot reopen a provider.

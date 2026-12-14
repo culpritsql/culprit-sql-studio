@@ -763,7 +763,7 @@ mod tests {
         let mut snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let coverage = culprit_model::message!("engine.cloud.rds.note.log_exports_not_audit");
-        snapshot.posture_or_insert_default().record_coverage_note(coverage.clone().into());
+        snapshot.posture_or_insert_default().unwrap().record_coverage_note(coverage.clone().into());
         snapshot.notes.push(culprit_model::CollectorNote::recorded(
             "query log",
             culprit_model::message!("engine.query_log.statements", n = 1234, count = MessageValue::Count(1234.0)),

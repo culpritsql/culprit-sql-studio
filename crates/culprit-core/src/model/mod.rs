@@ -274,6 +274,7 @@ mod telemetry_model {
         ) -> culprit_model::OwnerWalkResult {
             visitor.check_integrity(
                 self.identity_names_this_database()
+                    && crate::facts::validate_snapshot_facts(&self.observations).is_ok()
                     && snapshot_pair::validate_suspect_pages(
                         &self.server,
                         self.identity.as_ref(),

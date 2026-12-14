@@ -31,7 +31,7 @@ fn populate_backup_history(
                 .ok_or_else(|| locate_error!(invalid()))?;
             measured.record(FindingCause::FullBackupAge, position);
         }
-        snapshot.posture_or_insert_default().last_full_backup_days = Some(age.days);
+        snapshot.posture_or_insert_default()?.last_full_backup_days = Some(age.days);
         RetainedCoverage::record_posture(&mut snapshot.sources)?;
     }
     Ok(())
@@ -143,7 +143,7 @@ impl Snapshot {
         let properties = crate::telemetry::database_properties_read(original.source(), rows(), complete)?;
         if let Some(days) = properties.retained_integrity_check_days() {
             measured.record(FindingCause::IntegrityCheckAge, position);
-            self.posture_or_insert_default().last_integrity_check_days = Some(days);
+            self.posture_or_insert_default()?.last_integrity_check_days = Some(days);
             RetainedCoverage::record_posture(&mut self.sources)?;
         }
         Ok(())

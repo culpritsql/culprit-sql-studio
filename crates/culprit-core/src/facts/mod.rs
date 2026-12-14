@@ -9,6 +9,7 @@
 export_bindings!(EngineFact,);
 
 use culprit_model::i18n::ReportText;
+use std::mem::Discriminant;
 pub mod clickhouse;
 mod failures;
 pub(crate) use failures::FailureHistory;
@@ -20,19 +21,6 @@ pub mod postgres;
 pub mod recorded;
 mod singleton;
 pub mod sqlite;
-use std::mem::Discriminant;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum SnapshotSlot {
-    Jobs,
-    NativeFailures,
-    Maintenance,
-    Mssql(Discriminant<MssqlFact>),
-    Mysql(Discriminant<MysqlFact>),
-    Postgres(Discriminant<PostgresFact>),
-    Yugabyte(Discriminant<YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot>>),
-    Sqlite(Discriminant<SqliteFact>),
-}
 
 pub(crate) use singleton::validate_snapshot_facts;
 mod synthesis;
@@ -81,6 +69,18 @@ pub enum EngineFact {
     Yugabyte(YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot>),
     Clickhouse(ClickhouseFact),
     Sqlite(SqliteFact),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum NativeSlot {
+    Jobs,
+    NativeFailures,
+    Maintenance,
+    Mssql(Discriminant<MssqlFact>),
+    Mysql(Discriminant<MysqlFact>),
+    Postgres(Discriminant<PostgresFact>),
+    Yugabyte(Discriminant<YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot>>),
+    Sqlite(Discriminant<SqliteFact>),
 }
 
 impl From<MssqlFact> for EngineFact {
@@ -424,24 +424,24 @@ impl EngineFact {
     /// Slot identity is independent of the recorded source label. Different
     /// engines can supply a schedule, failure log or maintenance read, but the
     /// snapshot has just one place for each of those assessments.
-    fn snapshot_binding(&self) -> Option<(SnapshotSlot, &str, culprit_model::MeasurementScope)> {
+    fn snapshot_binding(&self) -> Option<(NativeSlot, &str, culprit_model::MeasurementScope)> {
         use std::mem::discriminant;
         let (native, (source, scope)) = match self {
-            Self::Mssql(fact) => (SnapshotSlot::Mssql(discriminant(fact)), fact.singleton_envelope()?),
-            Self::Postgres(fact) => (SnapshotSlot::Postgres(discriminant(fact)), fact.singleton_envelope()?),
-            Self::Mysql(fact) => (SnapshotSlot::Mysql(discriminant(fact)), fact.singleton_envelope()?),
+            Self::Mssql(fact) => (NativeSlot::Mssql(discriminant(fact)), fact.singleton_envelope()?),
+            Self::Postgres(fact) => (NativeSlot::Postgres(discriminant(fact)), fact.singleton_envelope()?),
+            Self::Mysql(fact) => (NativeSlot::Mysql(discriminant(fact)), fact.singleton_envelope()?),
             Self::Yugabyte(fact) => {
-                (SnapshotSlot::Yugabyte(discriminant(fact)), fact.singleton_envelope(|read| &read.source)?)
+                (NativeSlot::Yugabyte(discriminant(fact)), fact.singleton_envelope(|read| &read.source)?)
             }
             Self::Clickhouse(_) => return None,
-            Self::Sqlite(fact) => (SnapshotSlot::Sqlite(discriminant(fact)), fact.singleton_envelope()),
+            Self::Sqlite(fact) => (NativeSlot::Sqlite(discriminant(fact)), fact.singleton_envelope()),
         };
         let slot = if self.is_jobs_fact() {
-            SnapshotSlot::Jobs
+            NativeSlot::Jobs
         } else if self.is_native_failures_fact() {
-            SnapshotSlot::NativeFailures
+            NativeSlot::NativeFailures
         } else if self.maintenance_progress().is_some() {
-            SnapshotSlot::Maintenance
+            NativeSlot::Maintenance
         } else {
             native
         };

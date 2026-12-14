@@ -1,16 +1,47 @@
 //! Binding and admission for unkeyed, single-read snapshot observations.
 //! Keyed samples and recorded histories are separate populations.
 
-use super::EngineFact;
+use super::{EngineFact, NativeSlot};
+use crate::RecordedProviderAcquisition;
+use crate::observation::PROVIDER_ACQUISITION;
+use crate::operations::IndexUsageScope;
 use crate::telemetry::MaintenanceProgressSnapshot;
+use crate::telemetry::StatementCounterSnapshot;
 use crate::{Observation, ObservationBody, SnapshotDraft};
 use culprit_model::{EngineRefusal, Result};
+use culprit_model::{MeasurementScope, posture::PostureSnapshot};
 use std::collections::HashSet;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Slot {
+    IndexUsage,
+    Posture,
+    StatementWork,
+    ProviderAcquisition,
+    Native(NativeSlot),
+}
+
+impl ObservationBody {
+    fn snapshot_binding(&self) -> Option<(Slot, &str, MeasurementScope)> {
+        let (slot, source) = match self {
+            Self::IndexUsageScope(_) => (Slot::IndexUsage, culprit_model::coverage::sources::INDEXES),
+            Self::Posture(_) => (Slot::Posture, culprit_model::posture::POSTURE_SOURCE),
+            Self::StatementWork(read) => (Slot::StatementWork, read.source.as_str()),
+            Self::ProviderAcquisition(_) => (Slot::ProviderAcquisition, PROVIDER_ACQUISITION),
+            Self::Engine(fact) => {
+                let (native, source, scope) = fact.snapshot_binding()?;
+                return Some((Slot::Native(native), source, scope));
+            }
+            _ => return None,
+        };
+        Some((slot, source, MeasurementScope::Database))
+    }
+}
 
 pub(crate) fn validate_snapshot_facts(rows: &[Observation]) -> Result<()> {
     let mut occupied = HashSet::new();
     for row in rows {
-        let Some((slot, source, scope)) = row.body.engine_fact().and_then(EngineFact::snapshot_binding) else {
+        let Some((slot, source, scope)) = row.body.snapshot_binding() else {
             continue;
         };
         if !row.is_snapshot_envelope(source, scope) || !occupied.insert(slot) {
@@ -29,51 +60,73 @@ pub(super) fn is_maintenance(fact: &EngineFact) -> bool {
 impl SnapshotDraft {
     /// A draft can be inspected before admission. Check the original envelope
     /// and competing rows before lending, editing or taking a selected value.
-    fn locate_singleton(&self, select: Select) -> Result<Option<(usize, &EngineFact)>> {
+    fn single_position(&self, select: impl Fn(&ObservationBody) -> bool) -> Result<Option<usize>> {
         let mut selected = None;
         for (index, row) in self.observations.iter().enumerate() {
-            let Some(fact) = row.body.engine_fact().filter(|fact| select(fact)) else { continue };
-            let (source, scope) = fact.singleton_envelope().ok_or(EngineRefusal::InvalidSource)?;
+            if !select(&row.body) {
+                continue;
+            }
+            let (_, source, scope) = row.body.snapshot_binding().ok_or(EngineRefusal::InvalidSource)?;
             if selected.is_some() || !row.is_snapshot_envelope(source, scope) {
                 return Err(EngineRefusal::InvalidSource.into());
             }
-            selected = Some((index, fact));
+            selected = Some(index);
         }
         Ok(selected)
     }
 
+    fn single_body(&self, select: impl Fn(&ObservationBody) -> bool) -> Result<Option<&ObservationBody>> {
+        Ok(self.single_position(select)?.map(|index| &self.observations[index].body))
+    }
+
+    fn single_body_mut(&mut self, select: impl Fn(&ObservationBody) -> bool) -> Result<Option<&mut ObservationBody>> {
+        Ok(self.single_position(select)?.map(|index| &mut self.observations[index].body))
+    }
+
+    fn take_body(&mut self, select: impl Fn(&ObservationBody) -> bool) -> Result<Option<ObservationBody>> {
+        Ok(self.single_position(select)?.map(|index| self.observations.remove(index).body))
+    }
+
     pub(super) fn singleton(&self, select: Select) -> Result<Option<&EngineFact>> {
-        Ok(self.locate_singleton(select)?.map(|(_, fact)| fact))
+        Ok(self.single_body(|body| body.engine_fact().is_some_and(select))?.and_then(ObservationBody::engine_fact))
     }
 
     pub(super) fn singleton_mut(&mut self, select: Select) -> Result<Option<&mut EngineFact>> {
-        let Some((index, _)) = self.locate_singleton(select)? else { return Ok(None) };
-        Ok(self.observations[index].body.engine_fact_mut())
+        Ok(self
+            .single_body_mut(|body| body.engine_fact().is_some_and(select))?
+            .and_then(ObservationBody::engine_fact_mut))
     }
 
     pub(super) fn take_singleton(&mut self, select: Select) -> Result<Option<EngineFact>> {
-        let Some((index, _)) = self.locate_singleton(select)? else { return Ok(None) };
-        let ObservationBody::Engine(fact) = self.observations.remove(index).body else {
-            return Err(EngineRefusal::InvalidSource.into());
-        };
-        Ok(Some(fact))
+        match self.take_body(|body| body.engine_fact().is_some_and(select))? {
+            Some(ObservationBody::Engine(fact)) => Ok(Some(fact)),
+            _ => Ok(None),
+        }
     }
 
     /// Validate a replacement before removing any originals. An explicit clear
     /// or a valid replacement also repairs duplicate entries in a draft.
-    fn try_replace_singleton(&mut self, select: Select, value: Option<EngineFact>) -> Result<()> {
-        let replacement = if let Some(fact) = value {
-            if !select(&fact) {
+    fn replace_body(
+        &mut self,
+        select: impl Fn(&ObservationBody) -> bool,
+        value: Option<ObservationBody>,
+    ) -> Result<()> {
+        let replacement = if let Some(body) = value {
+            if !select(&body) {
                 return Err(EngineRefusal::InvalidSource.into());
             }
-            let (source, scope) = fact.singleton_envelope().ok_or(EngineRefusal::InvalidSource)?;
-            Some(Observation::new(source.to_owned(), scope, ObservationBody::Engine(fact)))
+            let (_, source, scope) = body.snapshot_binding().ok_or(EngineRefusal::InvalidSource)?;
+            Some(Observation::new(source.to_owned(), scope, body))
         } else {
             None
         };
-        self.observations.retain(|row| !row.body.engine_fact().is_some_and(select));
+        self.observations.retain(|row| !select(&row.body));
         self.observations.extend(replacement);
         Ok(())
+    }
+
+    fn try_replace_singleton(&mut self, select: Select, value: Option<EngineFact>) -> Result<()> {
+        self.replace_body(|body| body.engine_fact().is_some_and(select), value.map(ObservationBody::Engine))
     }
 
     pub(super) fn replace_singleton(&mut self, select: Select, value: Option<impl Into<EngineFact>>) {
@@ -107,6 +160,80 @@ impl SnapshotDraft {
 
     pub fn maintenance_progress_mut(&mut self) -> Option<&mut MaintenanceProgressSnapshot> {
         self.singleton_mut(is_maintenance).ok()??.maintenance_progress_mut()
+    }
+}
+
+macro_rules! shared_field {
+    ($variant:ident($ty:ty) => $get:ident, set $set:ident $(, edit $edit:ident)? $(, take $take:ident)?) => {
+        impl SnapshotDraft {
+            pub fn $get(&self) -> Option<&$ty> {
+                match self.single_body(|body| matches!(body, ObservationBody::$variant(_))).ok()?? {
+                    ObservationBody::$variant(value) => Some(value),
+                    _ => None,
+                }
+            }
+
+            pub fn $set(&mut self, value: Option<Box<$ty>>) {
+                self.replace_body(
+                    |body| matches!(body, ObservationBody::$variant(_)),
+                    value.map(ObservationBody::$variant),
+                ).expect("typed snapshot setter must supply its registered variant");
+            }
+
+            $(
+                pub fn $edit(&mut self) -> Option<&mut $ty> {
+                    match self.single_body_mut(|body| matches!(body, ObservationBody::$variant(_))).ok()?? {
+                        ObservationBody::$variant(value) => Some(value),
+                        _ => None,
+                    }
+                }
+            )?
+
+            $(
+                pub fn $take(&mut self) -> Option<Box<$ty>> {
+                    match self.take_body(|body| matches!(body, ObservationBody::$variant(_))).ok()?? {
+                        ObservationBody::$variant(value) => Some(value),
+                        _ => None,
+                    }
+                }
+            )?
+        }
+    };
+}
+
+shared_field!(Posture(PostureSnapshot) => posture, set set_posture, edit posture_mut);
+shared_field!(StatementWork(StatementCounterSnapshot) => statement_work, set set_statement_work, edit statement_work_mut, take take_statement_work);
+shared_field!(ProviderAcquisition(RecordedProviderAcquisition) => provider_acquisition, set set_provider_acquisition);
+
+impl SnapshotDraft {
+    pub fn index_usage_scope(&self) -> Option<IndexUsageScope> {
+        match self.single_body(|body| matches!(body, ObservationBody::IndexUsageScope(_))).ok()?? {
+            ObservationBody::IndexUsageScope(scope) => Some(*scope),
+            _ => None,
+        }
+    }
+
+    pub fn set_index_usage_scope(&mut self, value: Option<IndexUsageScope>) {
+        self.replace_body(
+            |body| matches!(body, ObservationBody::IndexUsageScope(_)),
+            value.map(ObservationBody::IndexUsageScope),
+        )
+        .expect("the index usage field is registered");
+    }
+
+    pub fn posture_or_insert_default(&mut self) -> Result<&mut PostureSnapshot> {
+        let index = match self.single_position(|body| matches!(body, ObservationBody::Posture(_)))? {
+            Some(index) => index,
+            None => {
+                let index = self.observations.len();
+                self.set_posture(Some(Box::default()));
+                index
+            }
+        };
+        match &mut self.observations[index].body {
+            ObservationBody::Posture(value) => Ok(value),
+            _ => Err(EngineRefusal::InvalidSource.into()),
+        }
     }
 }
 
