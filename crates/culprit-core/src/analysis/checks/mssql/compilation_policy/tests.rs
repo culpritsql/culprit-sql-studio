@@ -68,6 +68,36 @@ fn recorded_policy_needs_no_runtime_denominator_and_cannot_borrow_live_waits_or_
 }
 
 #[test]
+fn the_compiler_finding_and_report_preserve_identical_native_timings_and_memory() {
+    let mut snapshot = recorded();
+    let raw = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
+    let timings = &mut native(&mut raw.observations[0]).timings;
+    timings.last_duration_us = Some("9007199254740993".into());
+    timings.binding.last_cpu_us = Some("0".into());
+    timings.optimization.average_duration_us = Some(12.5);
+
+    let read = crate::facts::mssql::query_compilation(&snapshot).unwrap();
+    let report = crate::analysis::views::compilation::tests::explain_native(
+        &[&read.observations[0]],
+        snapshot.source_outcome(&read.source),
+    )
+    .unwrap();
+    let entry = &report.entries[0];
+    let finding = crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).remove(0);
+    assert_eq!(finding.title, entry.title);
+    assert_eq!(finding.summary, entry.explanation.to_string());
+    assert_eq!(finding.metrics, entry.metrics);
+    for (key, text) in [
+        ("view.compilation.metric.last_duration", "9007199254740993 µs"),
+        ("view.compilation.metric.last_bind_cpu", "0 µs"),
+        ("view.compilation.metric.average_optimize_duration", "12.5 µs"),
+    ] {
+        let metric = finding.metrics.iter().find(|metric| metric.is(key)).unwrap();
+        assert_eq!(metric.text.as_deref(), Some(text));
+    }
+}
+
+#[test]
 fn comparable_material_compilation_keeps_its_supported_severity_and_impact_instead_of_a_historical_case() {
     let mut snapshot = recorded();
     let raw = crate::facts::mssql::query_compilation_mut(&mut snapshot).unwrap();
@@ -100,6 +130,13 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     assert_eq!(finding.severity, Severity::Medium);
     assert!(finding.metrics.iter().any(|metric| metric.unit == Unit::Ratio && metric.value > 0.9));
     assert!(finding.fix.as_ref().unwrap().summary.contains("keep the hint if"));
+    let mut ambiguous = snapshot.clone();
+    let queries = &mut ambiguous.workload.as_mut().unwrap().queries;
+    let mut duplicate = queries[0].clone();
+    duplicate.id = "another-statement".into();
+    queries.push(duplicate);
+    let ambiguous_history = crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &ambiguous).remove(0);
+    assert!(ambiguous_history.queries.is_empty(), "ambiguous runtime cannot suppress or inherit historical evidence");
     snapshot.workload.as_mut().unwrap().queries[0].costs.as_mut().unwrap().plan_ms = None;
     let historical = crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).remove(0);
     assert_eq!(historical.queries[0].id, "42");

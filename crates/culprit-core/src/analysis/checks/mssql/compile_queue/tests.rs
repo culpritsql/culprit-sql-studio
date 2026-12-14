@@ -1,4 +1,4 @@
-use super::{CompileQueueCheck, SourceState, signal_id, t};
+use super::{CompileQueueCheck, signal_id, t};
 use crate::analysis::views::compilation::tests::{native as retained_native, observation};
 use crate::analysis::waits::snapshot_with;
 use crate::{Pressure, QueryCosts, telemetry::*};
@@ -6,7 +6,7 @@ use crate::{QueryStat, SnapshotDraft as Snapshot};
 use culprit_model::Severity;
 use culprit_model::{MeasurementScope, SignalScope};
 use culprit_model::{
-    coverage::SourceOutcome,
+    coverage::{SourceOutcome, SourceState},
     resources::{CompilationMemory, Signal, SignalUnit},
 };
 use culprit_mssql::query_store::compilation::CompileHistory;

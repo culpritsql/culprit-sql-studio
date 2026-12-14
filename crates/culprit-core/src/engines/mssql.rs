@@ -119,18 +119,19 @@ impl NativeEngineSpec for Mssql {
         catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
     ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
         use crate::analysis::checks::mssql::{
-            compilation_policy, compile_pressure, compile_queue, heap_table, hot_rows, last_page_insert,
-            lock_escalations, log_reuse_blocked, memory_grant, memory_queue, optimizer_checks, storage_capacity,
-            sync_stats_refresh, tier_limit,
+            compilation_policy, compile_pressure, heap_table, hot_rows, last_page_insert, lock_escalations,
+            log_reuse_blocked, memory_grant, memory_queue, optimizer_checks, storage_capacity, sync_stats_refresh,
+            tier_limit,
         };
         let base = catalog.base();
         let counters = source.wire().index_counters();
+        let (queue, policy) = compilation_policy::bind(source, scan);
         let mut checks: Vec<_> = optimizer_checks(source, catalog)?.into();
         checks.extend([
             Box::new(heap_table::bind(source, base)) as Box<dyn culprit_check_kit::Check>,
             Box::new(compile_pressure::bind()),
-            Box::new(compile_queue::bind(source, base)),
-            Box::new(compilation_policy::bind(source, base)),
+            Box::new(queue),
+            Box::new(policy),
             Box::new(sync_stats_refresh::bind(source, base)),
             Box::new(tier_limit::bind()),
             Box::new(last_page_insert::bind(source, base)),

@@ -95,6 +95,6 @@ pub(crate) fn graded_declarations() -> [&'static culprit_check_kit::CheckDecl; 4
         &worker_pressure::DECLARATION,
         &held_cleanup::DECLARATION,
         &crate::analysis::checks::mssql::memory_queue::DECLARATION,
-        &crate::analysis::checks::mssql::compile_queue::DECLARATION,
+        &culprit_mssql::pressure_checks::compilation_queue::DECLARATION,
     ]
 }

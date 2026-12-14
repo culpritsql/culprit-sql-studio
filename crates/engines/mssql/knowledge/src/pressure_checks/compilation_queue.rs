@@ -1,5 +1,6 @@
 //! Compiler admission pressure and suitably recent compiler-memory observations.
 
+use crate::query_store::compilation::report::BoundCompilationCase;
 use std::{sync::LazyLock, time::Duration};
 
 use culprit_check_kit::{
@@ -9,17 +10,17 @@ use culprit_check_kit::{
 use culprit_model::finding::{Category, Confidence, QueryRef, Subject, SubjectKind};
 use culprit_model::resources::signal_id;
 use culprit_model::{
-    CheckId, EngineOwners, Fix, MeasurementScope, MetricKey, ObservationBounds, Result, Severity, SignalScope, Unit,
-    format, key, t,
+    CheckId, EngineOwners, Fix, MeasurementScope, MetricKey, ObservationBounds, Result, SectionProvenance, Severity,
+    SignalScope, Unit, format, key, t,
 };
 
+pub const ID: &str = "compile-queue";
 const RECENT_COMPILE_LOOKBACK: Duration = Duration::from_secs(5 * 60);
 const CANDIDATE_MEMORY_KB: f64 = 16.0 * 1024.0;
 const MAX_CANDIDATES: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("compile-queue").expect("declared check ID"), Category::Queries);
+    let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Queries);
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.requires = &[Requirement::Observed(|scan| {
         scan.base()
@@ -36,54 +37,57 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
-#[derive(EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct CompilationReading {
-    pub query_id: String,
-    pub first_compile_at: Option<String>,
-    pub last_compile_at: String,
-    pub compilations: String,
-    pub seconds_since_first_compile: i64,
-    pub last_kb: Option<f64>,
-}
+pub struct CompilationQueueDiagnosis<'a>(Contributed<Vec<RecentCompiler<'a>>>);
 
-#[derive(EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct Compilers {
-    pub observed_until: String,
-    pub readings: Vec<CompilationReading>,
-}
-
-pub struct CompilationQueueDiagnosis {
-    evidence: Contributed<Option<Compilers>>,
-}
-
-impl CompilationQueueDiagnosis {
-    pub fn bind(evidence: Contributed<Option<Compilers>>) -> Self {
-        Self { evidence }
+impl<'a> CompilationQueueDiagnosis<'a> {
+    pub(super) fn bind(origin: SectionProvenance, mut candidates: Vec<RecentCompiler<'a>>) -> Self {
+        candidates.sort_by(|a, b| b.memory_bytes.total_cmp(&a.memory_bytes).then_with(|| a.query_id.cmp(b.query_id)));
+        candidates.truncate(MAX_CANDIDATES);
+        Self(Contributed::new(origin, candidates))
     }
 }
 
-pub struct CompilationQueue {
+pub struct CompilationQueue<'a> {
     waiting: f64,
-    candidates: Vec<RecentCompiler>,
+    candidates: Vec<RecentCompiler<'a>>,
 }
 
-struct RecentCompiler {
-    query_id: String,
+#[derive(Clone, Copy, EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub(super) struct RecentCompiler<'a> {
+    query_id: &'a str,
     memory_bytes: f64,
-    compiled_at: String,
+    compiled_at: &'a str,
 }
 
-impl Diagnosis for CompilationQueueDiagnosis {
-    type Case<'s> = CompilationQueue;
+impl<'a> RecentCompiler<'a> {
+    pub(super) fn observed(case: &BoundCompilationCase<'a>, observed_until: &str, query_id: &'a str) -> Option<Self> {
+        let row = case.native;
+        if case.count == 0
+            || row.seconds_since_first_compile < 0
+            || ObservationBounds::new(&case.first_compile_at, &row.last_compile_at).is_none()
+        {
+            return None;
+        }
+        let age = ObservationBounds::new(&row.last_compile_at, observed_until)?;
+        if !age.duration_at_most(RECENT_COMPILE_LOOKBACK) {
+            return None;
+        }
+        let memory_kb = row.memory?.last_kb.filter(|kb| *kb >= CANDIDATE_MEMORY_KB)?;
+        let memory_bytes = memory_kb * 1024.0;
+        memory_bytes.is_finite().then_some(Self { query_id, memory_bytes, compiled_at: &row.last_compile_at })
+    }
+}
+
+impl<'a> Diagnosis for CompilationQueueDiagnosis<'a> {
+    type Case<'s> = CompilationQueue<'a>;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
-        let candidates = scan.contribution(&self.evidence)?;
+        let candidates = scan.contribution(&self.0)?;
         let Some(signal) = scan
             .base()
             .fields()
@@ -100,10 +104,7 @@ impl Diagnosis for CompilationQueueDiagnosis {
         {
             return Ok(Vec::new());
         }
-        let case = CompilationQueue {
-            waiting: signal.value,
-            candidates: candidates.as_ref().map(recent_compilers).unwrap_or_default(),
-        };
+        let case = CompilationQueue { waiting: signal.value, candidates: candidates.clone() };
         Ok(vec![Decision {
             subject_key: "server".into(),
             subject: Subject { kind: SubjectKind::Database, name: scan.server().database.clone() },
@@ -112,7 +113,7 @@ impl Diagnosis for CompilationQueueDiagnosis {
                 queries: case
                     .candidates
                     .iter()
-                    .map(|candidate| QueryRef { id: candidate.query_id.clone(), plan_node: None, note: None })
+                    .map(|candidate| QueryRef { id: candidate.query_id.to_owned(), plan_node: None, note: None })
                     .collect(),
                 ..Evidence::default()
             },
@@ -123,7 +124,7 @@ impl Diagnosis for CompilationQueueDiagnosis {
         }])
     }
 
-    fn verdict(&self, _: &CompilationQueue) -> Verdict {
+    fn verdict(&self, _: &Self::Case<'_>) -> Verdict {
         Verdict {
             category: Category::Queries,
             severity: Severity::Low,
@@ -132,43 +133,14 @@ impl Diagnosis for CompilationQueueDiagnosis {
         }
     }
 
-    fn word(&self, _: &Wording<'_>, case: &CompilationQueue) -> Words {
+    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
         words(case)
     }
 }
 
-culprit_check_kit::diagnose!(CompilationQueueDiagnosis);
+culprit_check_kit::diagnose!(CompilationQueueDiagnosis<'_>);
 
-fn recent_compilers(evidence: &Compilers) -> Vec<RecentCompiler> {
-    let mut candidates: Vec<_> = evidence
-        .readings
-        .iter()
-        .filter_map(|row| {
-            if row.compilations.parse::<u64>().ok()? == 0
-                || row.seconds_since_first_compile < 0
-                || ObservationBounds::new(row.first_compile_at.as_deref()?, &row.last_compile_at).is_none()
-            {
-                return None;
-            }
-            let age = ObservationBounds::new(&row.last_compile_at, &evidence.observed_until)?;
-            if !age.duration_at_most(RECENT_COMPILE_LOOKBACK) {
-                return None;
-            }
-            let memory_kb = row.last_kb.filter(|kb| *kb >= CANDIDATE_MEMORY_KB)?;
-            let memory_bytes = memory_kb * 1024.0;
-            memory_bytes.is_finite().then(|| RecentCompiler {
-                query_id: row.query_id.clone(),
-                memory_bytes,
-                compiled_at: row.last_compile_at.clone(),
-            })
-        })
-        .collect();
-    candidates.sort_by(|a, b| b.memory_bytes.total_cmp(&a.memory_bytes).then_with(|| a.query_id.cmp(&b.query_id)));
-    candidates.truncate(MAX_CANDIDATES);
-    candidates
-}
-
-fn words(case: &CompilationQueue) -> Words {
+fn words(case: &CompilationQueue<'_>) -> Words {
     let title = t!("check.compile_queue.title", n = case.waiting, count = format::count(case.waiting));
     Words {
         impact_label: title.clone(),
@@ -182,7 +154,7 @@ fn words(case: &CompilationQueue) -> Words {
                 Some(t!(
                     "check.compile_queue.candidate",
                     memory = format::bytes(candidate.memory_bytes),
-                    at = &candidate.compiled_at
+                    at = candidate.compiled_at
                 ))
             })
             .collect(),

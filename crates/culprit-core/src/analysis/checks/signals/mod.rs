@@ -46,7 +46,7 @@ pub(crate) use large_rows::LargeRowsCheck;
 pub(crate) use large_rows::restate_large_rows;
 pub(crate) use lock_time::LockTimeCheck;
 pub(crate) use log_volume::LogVolumeCheck;
-pub(crate) use planning_time::{PlanningTimeCheck, comparable_planning_time};
+pub(crate) use planning_time::PlanningTimeCheck;
 pub(crate) use replica_lag::ReplicaLagCheck;
 pub(crate) use slow_storage::SlowStorageCheck;
 pub(crate) use untrusted_constraint::UntrustedConstraintCheck;
