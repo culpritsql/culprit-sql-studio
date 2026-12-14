@@ -622,7 +622,8 @@ fn supports_index_hiding(visibility: IndexVisibility, version: (u32, u32)) -> bo
     }
 }
 
-fn version_pair(version: &str) -> Option<(u32, u32)> {
+fn version_pair(server: ServerPolicyInput<'_>) -> Option<(u32, u32)> {
+    let version = crate::version::release(server.product, server.version);
     let mut parts = version.split(['.', '-']);
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
@@ -635,7 +636,7 @@ fn inactive_index_state(server: ServerPolicyInput<'_>) -> IndexState {
 }
 
 fn unused_index_advice(server: ServerPolicyInput<'_>, _: Option<&str>) -> String {
-    let Some(version) = version_pair(server.version) else {
+    let Some(version) = version_pair(server) else {
         return t!("core.engines.mysql.unused_index.unknown_version");
     };
     let visibility = index_visibility(server);
@@ -653,7 +654,7 @@ fn hide_index(
     table: &str,
     index: &str,
 ) -> Option<culprit_model::AdviceSql> {
-    let version = version_pair(server.version)?;
+    let version = version_pair(server)?;
     let visibility = index_visibility(server);
     if !supports_index_hiding(visibility, version) {
         return None;
@@ -1235,6 +1236,30 @@ mod tests {
         let mut product = MARIADB_PRODUCT;
         product.label = "Alternate display label";
         assert!(is_mariadb_plan(&product, Some("mysql"), Some("10.11.6-MariaDB")));
+    }
+
+    #[test]
+    fn mariadb_compatibility_prefix_preserves_the_native_index_hiding_decision() {
+        let input = |product, version| ServerPolicyInput {
+            product,
+            version,
+            edition: None,
+            platform: None,
+            database: "shop",
+            capabilities: &[],
+        };
+        let hide = |server| PROFILE.hide_index(server, "shop", "orders", "ix");
+        let current = input(&MARIADB_PRODUCT, "11.8.3-MariaDB");
+        let prefixed = input(&MARIADB_PRODUCT, "5.5.5-11.8.3-MariaDB");
+        assert!(hide(current).is_some());
+        assert_eq!(hide(current), hide(prefixed));
+        assert_eq!(PROFILE.unused_index_advice(current, None), PROFILE.unused_index_advice(prefixed, None));
+
+        for version in ["", "unknown", "5.5.5-10.5.29-MariaDB", "5.5.5-11.8.3", "5.5.5-11.8.x-MariaDB"] {
+            assert!(hide(input(&MARIADB_PRODUCT, version)).is_none(), "{version}");
+        }
+        assert!(hide(input(&PRIMARY_PRODUCT, "5.5.5-11.8.3-MariaDB")).is_none());
+        assert!(hide(input(&PRIMARY_PRODUCT, "8.0.36-commercial")).is_some());
     }
 
     #[test]

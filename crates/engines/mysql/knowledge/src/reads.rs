@@ -40,11 +40,15 @@ impl Flavor {
         if version.to_ascii_lowercase().contains("mariadb") { Flavor::Mariadb } else { Flavor::Mysql }
     }
 
-    pub fn name(self) -> &'static str {
+    pub(crate) fn product(self) -> &'static culprit_model::ProductDescriptor {
         match self {
-            Flavor::Mysql => "MySQL",
-            Flavor::Mariadb => "MariaDB",
+            Flavor::Mysql => &culprit_mysql_portable::PRIMARY_PRODUCT,
+            Flavor::Mariadb => &culprit_mysql_portable::MARIADB_PRODUCT,
         }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.product().label
     }
 
     pub fn version_at_least(self, version: &str, minimum: [u32; 3]) -> bool {

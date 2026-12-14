@@ -91,8 +91,7 @@ pub(crate) enum GrantSource {
 
 impl Probe {
     pub fn product(&self) -> String {
-        let short = self.version.split('-').next().unwrap_or(&self.version);
-        format!("{} {short}", self.flavor.name())
+        culprit_mysql_portable::version::product_label(self.flavor.product(), &self.version)
     }
 
     pub(crate) fn read_grant(&self, source: GrantSource, error: &Error) -> Option<AdviceSql> {
@@ -343,6 +342,27 @@ mod tests {
             long_query_time: Some(10.0),
             userstat: (flavor == Flavor::Mariadb).then_some(false),
             read_only: false,
+        }
+    }
+
+    #[test]
+    fn live_and_retained_product_labels_agree_without_rewriting_the_native_version() {
+        for (raw, release, label) in [
+            ("5.5.5-11.8.3-MariaDB", "11.8.3-MariaDB", "MariaDB 11.8.3"),
+            ("10.11.6-MariaDB-log", "10.11.6-MariaDB-log", "MariaDB 10.11.6"),
+            ("8.0.36-commercial", "8.0.36-commercial", "MySQL 8.0.36"),
+            ("8.4.11", "8.4.11", "MySQL 8.4.11"),
+        ] {
+            let flavor = Flavor::of_version(raw);
+            let mut probe = fixture(flavor, true);
+            probe.version = raw.into();
+            let live = probe.server_info(&PROFILE);
+            assert_eq!(live.version, raw);
+            assert_eq!(live.product, label);
+            let (id, retained) = crate::settings::product_version(flavor, raw).unwrap();
+            assert_eq!(retained, release);
+            assert_eq!(id, flavor.product().id);
+            assert_eq!(culprit_mysql_portable::version::product_label(flavor.product(), &retained), live.product);
         }
     }
 

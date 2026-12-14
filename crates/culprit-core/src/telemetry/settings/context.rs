@@ -63,7 +63,10 @@ impl NativeSettingsContext {
         };
         server.product = match self.format.deployment().and_then(|host| host.hosted_product()) {
             Some(label) => label.into(),
-            None => format!("{} {}", product.label, version.split('-').next().unwrap_or(&version)),
+            None if self.format.mysql_flavor().is_some() => {
+                culprit_mysql_portable::version::product_label(product, &version)
+            }
+            None => format!("{} {version}", product.label),
         };
         server.version = version;
         true
@@ -80,11 +83,7 @@ impl NativeSettingsContext {
                 culprit_postgres_knowledge::settings::normalize_version(&self.version)?,
             ),
             NativeSettingsFormat::MysqlGlobalVariables | NativeSettingsFormat::MariaDbGlobalVariables => {
-                let flavor = self.format.mysql_flavor()?;
-                (
-                    culprit_mysql_knowledge::settings::product_id(flavor),
-                    culprit_mysql_knowledge::settings::normalize_version(flavor, &self.version)?,
-                )
+                culprit_mysql_knowledge::settings::product_version(self.format.mysql_flavor()?, &self.version)?
             }
             NativeSettingsFormat::MssqlSettings | NativeSettingsFormat::AzureSqlManagedInstanceSettings => (
                 culprit_mssql_portable::PRIMARY_PRODUCT.id,
