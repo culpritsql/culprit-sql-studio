@@ -18,8 +18,7 @@ pub(super) async fn collect(
     options: &SnapshotOptions,
     coverage: &mut Coverage,
 ) -> Option<TerminationHistory> {
-    let result =
-        driver.within(culprit_model::limits::OBSERVE_TIMEOUT, read_from(session, probe, options, MAX_RECORDS)).await;
+    let result = driver.observe_substep(read_from(session, probe, options, MAX_RECORDS)).await;
     let history = coverage.read(&DocdbRead::Terminations.source(), result)?;
     coverage.completed(&DocdbRead::Terminations.source(), history.events.len());
     if history.partial {

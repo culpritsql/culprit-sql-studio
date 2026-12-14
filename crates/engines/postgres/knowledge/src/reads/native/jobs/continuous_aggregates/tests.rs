@@ -65,7 +65,7 @@ fn reader_with_aggregates(rows: Vec<Row>, granular: bool) -> Reader {
     io
 }
 async fn captured(io: &mut Reader) -> Result<JobRead> {
-    capture(io, "fixture.invalid", 9, &bounded_budget(&CollectionBudget::default())).await
+    capture(io, "fixture.invalid", 9, &data_limits(&CollectionBudget::default())).await
 }
 
 #[tokio::test]
@@ -138,7 +138,7 @@ async fn aggregate_limit_and_shared_caller_limit_are_explicit_without_an_extra_p
     assert_eq!(io.calls.len(), 7);
     let mut io = reader_with_aggregates(vec![aggregate(None)], false);
     io.replies.remove(4);
-    let budget = CollectionBudget { max_snapshot_rows: 2, ..bounded_budget(&CollectionBudget::default()) };
+    let budget = CollectionBudget { max_snapshot_rows: 2, ..data_limits(&CollectionBudget::default()) };
     let read = capture(&mut io, "fixture.invalid", 9, &budget).await.unwrap();
     assert_eq!(read.sources[2].state, culprit_model::SourceState::Unavailable);
     assert_eq!(read.sources[2].stopped, Some(CollectionStop::RowLimit));

@@ -33,10 +33,7 @@ use culprit_model::{
     catalog::StatisticsInfo, resources::Pressure, snapshot_options::SnapshotOptions,
 };
 use culprit_protocol::text_query::NoticeRead;
-use std::{
-    future::Future,
-    time::{Duration, Instant},
-};
+use std::{future::Future, time::Instant};
 
 const MAX_PLANS: u32 = 1000;
 
@@ -50,8 +47,7 @@ pub struct Target<'a> {
 pub trait ScanDriver: Sync {
     type Elapsed: Send;
     fn target(&self) -> Target<'_>;
-    fn now(&self) -> Instant;
-    fn plan_timeout(&self) -> Duration;
+    fn plan_deadline(&self) -> Instant;
     fn estimate(&self, sql: &str) -> impl Future<Output = Result<YugabytePlan>> + Send;
     fn until<T: Send>(
         &self,
@@ -59,15 +55,10 @@ pub trait ScanDriver: Sync {
         work: impl Future<Output = T> + Send,
     ) -> impl Future<Output = std::result::Result<T, Self::Elapsed>> + Send;
 
-    fn within<T: Send>(
+    fn observe_substep<T: Send>(
         &self,
-        budget: Duration,
         work: impl Future<Output = Result<T>> + Send,
-    ) -> impl Future<Output = Result<T>> + Send {
-        async move {
-            self.until(self.now() + budget, work).await.unwrap_or_else(|_| Err(culprit_model::limits::timeout_error()))
-        }
-    }
+    ) -> impl Future<Output = Result<T>> + Send;
 }
 
 #[cfg(test)]
@@ -194,7 +185,7 @@ pub async fn capture_plans(
         return;
     }
     // One budget for the phase, including ownership checks and connection setup, rather than 1,000 timeouts.
-    let deadline = driver.now() + driver.plan_timeout();
+    let deadline = driver.plan_deadline();
     if driver.until(deadline, history::collect(session, probe, workload, coverage)).await.is_err() {
         coverage.partial(
             &crate::DocdbRead::PlanHistory.source(),

@@ -35,10 +35,8 @@ const MAX_JOBS_PAGE_BYTES: u32 = 512 * 1024;
 const MAX_JOBS_BYTES: u32 = 4 * 1024 * 1024;
 const MAX_JOBS_PAGE_ROWS: u32 = 64;
 const MAX_JOBS_PAGES: u32 = 16;
-const JOBS_STATEMENT_TIMEOUT_MS: u32 = 1_000;
-const JOBS_TOTAL_TIMEOUT_MS: u32 = 5_000;
 
-pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_TIMESCALE_JOB_OBSERVATIONS as u32);
     budget.page_rows = budget.page_rows.min(MAX_JOBS_PAGE_ROWS);
@@ -46,8 +44,6 @@ pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     budget.total_bytes = budget.total_bytes.min(MAX_JOBS_BYTES);
     budget.max_pages = budget.max_pages.min(MAX_JOBS_PAGES);
     budget.max_queries = budget.max_queries.min(MAX_JOBS_QUERIES);
-    budget.statement_timeout_ms = budget.statement_timeout_ms.min(JOBS_STATEMENT_TIMEOUT_MS);
-    budget.total_timeout_ms = budget.total_timeout_ms.min(JOBS_TOTAL_TIMEOUT_MS);
     budget
 }
 

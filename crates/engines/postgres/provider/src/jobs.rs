@@ -17,7 +17,7 @@ pub(crate) async fn collect(
     scope: crate::read::ApplicationReadScope,
     freshness: &FreshnessObjectives,
 ) -> SettledJobs {
-    let budget = native::jobs::bounded_budget(&CollectionBudget::default());
+    let budget = crate::execution::job_budget(&CollectionBudget::default());
     let mut reader = ReadSession::new(connector.clone(), budget.clone()).under_scope(scope);
     collect_from(&mut reader, &connector.host, connector.port, &budget, freshness).await
 }

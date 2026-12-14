@@ -8,7 +8,7 @@ use culprit_protocol::{
 };
 use culprit_read::NativeFrozenCapture;
 use culprit_yugabyte_knowledge::maintenance_progress::YsqlMaintenanceProgressObservation;
-use culprit_yugabyte_knowledge::reads::progress::{bounded_budget, capture};
+use culprit_yugabyte_knowledge::reads::progress::capture;
 
 pub struct ProgressReader<R = ReadSession> {
     io: R,
@@ -20,7 +20,7 @@ pub struct ProgressReader<R = ReadSession> {
 }
 impl ProgressReader {
     pub(crate) fn new(connector: Connector, focus: NativeRequestOrigin, requested: &CollectionBudget) -> Self {
-        let budget = bounded_budget(requested);
+        let budget = crate::execution::progress_budget(requested);
         Self {
             host: connector.host.clone(),
             port: connector.port,

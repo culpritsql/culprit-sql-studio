@@ -218,21 +218,16 @@ fn visible_actor(frame: &native_activity::ActivityFrame) -> Result<Option<&crate
 const MAX_BLOCKING_QUERIES: u32 = 25;
 const MAX_BLOCKING_BYTES: u32 = 1024 * 1024;
 
-const STATEMENT_TIMEOUT_MS: u32 = 1_000;
-const TOTAL_TIMEOUT_MS: u32 = 5_000;
-
 pub(crate) fn detail_budget(budget: &CollectionBudget) -> usize {
     (budget.total_bytes as usize / 8).min(MAX_BLOCKING_SQL_BYTES)
 }
 
-pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
+pub fn data_limits(requested: &CollectionBudget) -> CollectionBudget {
     let mut budget = requested.clone();
     budget.max_queries = budget.max_queries.min(MAX_BLOCKING_QUERIES);
     budget.max_snapshot_rows = budget.max_snapshot_rows.min(MAX_BLOCKING_PARTICIPANTS);
     budget.page_rows = budget.page_rows.min(MAX_BLOCKING_PARTICIPANTS);
     budget.total_bytes = budget.total_bytes.min(MAX_BLOCKING_BYTES);
     budget.page_bytes = budget.page_bytes.min(budget.total_bytes);
-    budget.statement_timeout_ms = budget.statement_timeout_ms.min(STATEMENT_TIMEOUT_MS);
-    budget.total_timeout_ms = budget.total_timeout_ms.min(TOTAL_TIMEOUT_MS);
     budget
 }
