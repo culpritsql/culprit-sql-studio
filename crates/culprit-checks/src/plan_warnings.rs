@@ -121,7 +121,8 @@ pub struct PlanWarningsDiagnosis {
 }
 
 impl PlanWarningsDiagnosis {
-    pub fn bind(id: CheckId, readings: Contributed<Vec<WarningRead>>) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("plan-warnings").expect("declared check ID");
         let mut decl = CheckDecl::new(id, Category::Queries);
         decl.applicability = Applicability::Where(|owner| owner.spec().check_support().query_plans_or_regression);
         decl.capabilities = &[Capability::QueryPlans];
@@ -133,7 +134,11 @@ impl PlanWarningsDiagnosis {
                     && workload.queries.iter().any(|query| query.plan.is_some())
             })
         })];
-        Self { decl, readings }
+        decl
+    }
+
+    pub fn bind(readings: Contributed<Vec<WarningRead>>) -> Self {
+        Self { decl: Self::declaration(), readings }
     }
 }
 

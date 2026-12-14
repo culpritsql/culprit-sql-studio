@@ -4,105 +4,90 @@
 use crate::query_store::identity::{
     query_store_database_namespace, query_store_query_identity_is_complete, query_store_query_incarnation_key,
 };
-use culprit_model::{
-    Error, NativeQueryIdentity, Result, error_detail::CollectionStop, locate_error, plan::DefinitionPayload,
-    workload::StatementOrigin,
-};
+use culprit_model::{Error, NativeQueryIdentity, Result, error_detail::CollectionStop, locate_error};
 use culprit_mssql_portable::reports::compilation::{
     QueryStoreDefinitionNamespace, QueryStoreDefinitionRead, QueryStoreStatementBinding,
 };
-use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, SourcePartition, TelemetryStream};
-use std::collections::{BTreeMap, BTreeSet};
+use culprit_protocol::{
+    CollectionTarget, NativeReadContext, SourcePartition,
+    captured_snapshot::{
+        CapturedReadRef,
+        history::{
+            HistoryScope, HistorySource,
+            definitions::{QueryDefinitionEvidence, ReferencedQueryDefinition},
+        },
+    },
+    query_definitions::{DefinitionSource, QueryDefinition},
+};
+use std::collections::BTreeMap;
 
 // The existing bounded referenced-definition population; overflow never selects a shortened roster.
 pub const MAX_DEFINITION_RECORDS: usize = 10_000;
 
-#[derive(Clone, Copy)]
-pub struct DefinitionRow<'a> {
-    pub reference: &'a DiagnosticEvidenceRef,
-    pub identity: &'a NativeQueryIdentity,
-    pub id: &'a str,
-    pub sql: &'a DefinitionPayload,
-    pub origin: StatementOrigin,
-    pub monitoring_template_id: Option<&'a str>,
-}
-
-/// A runtime history interval never supplies an acquisition clock for compiler observations.
-pub enum StatementScope<'a> {
-    Compiler(Option<&'a NativeReadContext>),
-    History { target: &'a CollectionTarget, partition: &'a SourcePartition, same_capture: bool },
-}
-
-impl StatementScope<'_> {
-    fn namespace(&self) -> Result<Option<String>> {
-        match self {
-            Self::Compiler(None) => Ok(None),
-            Self::Compiler(Some(context)) => {
-                if !context.is_valid() {
-                    return Err(locate_error!(invalid()));
-                }
-                namespace(&context.target, &context.partition)
-            }
-            Self::History { target, partition, .. } => namespace(target, partition),
-        }
-    }
-}
-
-pub struct DefinitionIndex<'a> {
+pub(crate) struct DefinitionIndex<'a> {
     report: QueryStoreDefinitionRead,
     same_capture: bool,
-    rows: BTreeMap<String, DefinitionRow<'a>>,
+    rows: BTreeMap<String, &'a ReferencedQueryDefinition<'a>>,
 }
 
 impl<'a> DefinitionIndex<'a> {
-    pub fn bind(
-        original: StatementScope<'_>,
-        target: &CollectionTarget,
-        partition: &SourcePartition,
-        selected_rows: u32,
-        read_complete: bool,
-        rows: impl ExactSizeIterator<Item = Result<DefinitionRow<'a>>>,
-    ) -> Result<Self> {
-        let observed_rows = rows.len();
-        if observed_rows > MAX_DEFINITION_RECORDS
-            || observed_rows > selected_rows as usize
-            || read_complete && observed_rows != selected_rows as usize
-        {
+    pub(in crate::query_store) fn for_compiler<S>(
+        input: QueryDefinitionEvidence<'a, S>,
+        context: Option<&NativeReadContext>,
+    ) -> Result<Self>
+    where
+        S: HistorySource + DefinitionSource,
+        S::Record: From<&'a QueryDefinition>,
+    {
+        let original = match context {
+            Some(context) if context.is_valid() => namespace(&context.target, &context.partition)?,
+            Some(_) => return Err(locate_error!(invalid())),
+            None => None,
+        };
+        Self::bind(input, original, false)
+    }
+
+    pub(in crate::query_store) fn for_history<S>(
+        input: QueryDefinitionEvidence<'a, S>,
+        source: &S,
+        read: &CapturedReadRef,
+        scope: &HistoryScope<'_>,
+    ) -> Result<Self>
+    where
+        S: HistorySource + DefinitionSource + PartialEq,
+        S::Record: From<&'a QueryDefinition>,
+    {
+        let same_capture = input.shares_capture_with(source, read)?;
+        Self::bind(input, namespace(scope.target, scope.partition)?, same_capture)
+    }
+
+    fn bind<S>(input: QueryDefinitionEvidence<'a, S>, original: Option<String>, same_capture: bool) -> Result<Self>
+    where
+        S: HistorySource + DefinitionSource,
+        S::Record: From<&'a QueryDefinition>,
+    {
+        if input.rows.len() > MAX_DEFINITION_RECORDS {
             return Err(locate_error!(invalid()));
         }
-        let namespace = match (original.namespace()?, namespace(target, partition)?) {
+        let scope = input.checked_scope()?;
+        let namespace = match (original, namespace(scope.target, scope.partition)?) {
             (Some(left), Some(right)) if left == right => QueryStoreDefinitionNamespace::Matched,
             (Some(_), Some(_)) => QueryStoreDefinitionNamespace::Changed,
             _ => QueryStoreDefinitionNamespace::Unverified,
         };
-        let same_capture = matches!(original, StatementScope::History { same_capture: true, .. });
         let mut statements = BTreeMap::new();
-        let mut records = BTreeSet::new();
-        let mut ordinals = BTreeSet::new();
-        for row in rows {
-            let row = row?;
-            if row.reference.stream != TelemetryStream::QueryDefinitions
-                || row.reference.row_ordinal >= selected_rows
-                || !records.insert(&row.reference.record_id)
-                || !ordinals.insert(row.reference.row_ordinal)
-                || statements.len() == observed_rows
-            {
-                return Err(locate_error!(invalid()));
-            }
-            let key = query_store_query_incarnation_key(row.identity)?;
+        for row in input.rows {
+            let key = query_store_query_incarnation_key(&row.definition.identity)?;
             if statements.insert(key, row).is_some() {
                 return Err(locate_error!(invalid()));
             }
         }
-        if statements.len() != observed_rows {
-            return Err(locate_error!(invalid()));
-        }
         Ok(Self {
             report: QueryStoreDefinitionRead {
                 namespace,
-                selected_rows,
-                observed_rows: observed_rows as u32,
-                read_complete,
+                selected_rows: input.selected_rows,
+                observed_rows: input.rows.len() as u32,
+                read_complete: input.read_complete,
             },
             same_capture,
             rows: statements,
@@ -141,27 +126,27 @@ impl<'a> DefinitionIndex<'a> {
         };
         Ok(match self.rows.get(&key) {
             Some(row) if self.same_capture => {
-                if recorded_definition_id != Some(row.id) {
+                if recorded_definition_id != Some(row.definition.id.as_str()) {
                     return Err(locate_error!(invalid()));
                 }
-                DefinitionBinding::Captured(*row)
+                DefinitionBinding::Captured(row)
             }
-            Some(row) => DefinitionBinding::Matched(*row),
+            Some(row) => DefinitionBinding::Matched(row),
             None => DefinitionBinding::NotObserved,
         })
     }
 }
 
 pub(in crate::query_store) enum DefinitionBinding<'a> {
-    Captured(DefinitionRow<'a>),
-    Matched(DefinitionRow<'a>),
+    Captured(&'a ReferencedQueryDefinition<'a>),
+    Matched(&'a ReferencedQueryDefinition<'a>),
     NotObserved,
     SourceUnverified,
     SourceChanged,
     IdentityUnavailable,
 }
 impl<'a> DefinitionBinding<'a> {
-    pub(in crate::query_store) fn definition(&self) -> Option<&DefinitionRow<'a>> {
+    pub(in crate::query_store) fn definition(&self) -> Option<&'a ReferencedQueryDefinition<'a>> {
         match self {
             Self::Captured(row) | Self::Matched(row) => Some(row),
             _ => None,

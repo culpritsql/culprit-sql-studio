@@ -2,7 +2,7 @@
 //! Receipt authentication is independent of the number of entries displayed.
 use super::{CapturedReadRef, CapturedRecordReference, HistorySource, MAX_CAPTURED_QUERY_HISTORY_ROWS};
 use crate::{
-    CollectionTarget, ExportedRecord, ReferenceCoverage, SourcePartition, TelemetryStream,
+    ExportedRecord, ReferenceCoverage, TelemetryStream,
     captured_snapshot::{CapturedReadBinding, CapturedStreamRows},
     invalid_page,
 };
@@ -22,15 +22,15 @@ impl CapturedReadRef {
     }
 
     /// Check all original rows, including those beyond a report's presentation limit.
-    pub fn validate_history<'a, S: HistorySource, Row>(
-        &self,
-        source: &S,
+    pub fn validate_history<'a, 's, S: HistorySource, Row>(
+        &'s self,
+        source: &'s S,
         stream: TelemetryStream,
         coverage: &ReferenceCoverage,
         read_complete: bool,
         rows: &'a [Row],
         original: impl Fn(&'a Row) -> (&'a CapturedRecordReference, S::Record),
-    ) -> Result<u32> {
+    ) -> Result<super::HistorySelection<'s>> {
         if self.history_stream().is_none_or(|selected| selected.stream != stream) {
             return Err(locate_error!(invalid_page()));
         }
@@ -42,12 +42,13 @@ impl CapturedReadRef {
             admission.validate_reference(reference)?;
             admission.binding.validate_canonical_record(reference, &record)?;
         }
-        Ok(admission.population.selected)
+        Ok(super::HistorySelection { scope: admission.scope, selected_rows: admission.population.selected })
     }
 }
 
 pub(super) struct HistoryAdmission<'a, S> {
     binding: CapturedReadBinding<'a, S>,
+    scope: super::HistoryScope<'a>,
     population: Population,
     references_complete: bool,
     positions: BTreeSet<u32>,
@@ -62,16 +63,13 @@ impl<'a, S: HistorySource> HistoryAdmission<'a, S> {
     ) -> Result<Self> {
         let selected = read.history_stream().ok_or_else(|| locate_error!(invalid_page()))?;
         let population = Population::new(selected.rows, complete)?;
-        let scope = source.history_scope().ok_or_else(|| locate_error!(invalid_page()))?;
-        if !matches!(scope.target, CollectionTarget::Database(_))
-            || scope.partition != &SourcePartition::Target
-            || !scope.history.is_valid()
-            || !coverage.is_valid()
-        {
+        let scope = super::HistoryScope::checked(source)?;
+        if !coverage.is_valid() {
             return Err(locate_error!(invalid_page()));
         }
         Ok(Self {
             binding: read.bind(source)?,
+            scope,
             population,
             references_complete: coverage.complete,
             positions: BTreeSet::new(),

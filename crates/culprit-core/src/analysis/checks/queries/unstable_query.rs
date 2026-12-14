@@ -1,6 +1,6 @@
 //! Bind admitted statement plans and catalog evidence for the run-variation check.
 
-use super::{Category, CheckInfo, Finding, QueryStat, check_query_plan, log_lock_waits, t};
+use super::{CheckInfo, Finding, QueryStat, check_query_plan, log_lock_waits, t};
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
@@ -10,17 +10,12 @@ use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::unstable_query::UnstableDiagnosis;
 use culprit_model::{CheckPlans, EngineId};
 
-const ID: &str = "unstable-query";
-
 pub fn unstable_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.unstable_query.info.title"),
-        category: Category::Queries,
-        engines: engines.where_supported(|_| true),
-        requires: vec![],
-        description: t!("check.unstable_query.info.description"),
-    }
+    UnstableDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.unstable_query.info.title"),
+        t!("check.unstable_query.info.description"),
+    )
 }
 
 check!(
@@ -40,7 +35,6 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Unst
         })
         .collect();
     UnstableDiagnosis::bind(
-        culprit_model::CheckId::parse(ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), plan_owners),
         log_lock_waits,
         super::recorded_waits::wait_source_label,

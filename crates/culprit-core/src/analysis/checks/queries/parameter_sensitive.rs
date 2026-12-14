@@ -5,20 +5,15 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::runtime_variation::ParameterSensitiveDiagnosis;
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, Result, SnapshotBase, t};
-
-const ID: &str = "parameter-sensitive";
+use culprit_model::finding::CheckInfo;
+use culprit_model::{Result, SnapshotBase, t};
 
 pub fn parameter_sensitive_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.parameter_sensitive.info.title"),
-        category: Category::Queries,
-        engines: engines.where_supported(|_| true),
-        requires: vec![],
-        description: t!("check.parameter_sensitive.info.description"),
-    }
+    ParameterSensitiveDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.parameter_sensitive.info.title"),
+        t!("check.parameter_sensitive.info.description"),
+    )
 }
 check!(
     ParameterSensitiveCheck: parameter_sensitive_info,
@@ -31,7 +26,6 @@ pub(crate) fn bind<'a>(source: crate::ResolvedSnapshot<'a>, base: &'a SnapshotBa
     let roster = source.roster();
     ParameterSensitiveDiagnosis::bind(
         base,
-        CheckId::parse(ID).expect("declared check ID"),
         snapshot.setting("long_query_time").and_then(|setting| threshold_ms(&setting.value)),
         move |position| {
             let query = snapshot.queries().get(position).ok_or(culprit_model::EngineRefusal::InvalidSource)?;

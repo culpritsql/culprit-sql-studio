@@ -6,20 +6,15 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::planning_time::PlanningTimeDiagnosis;
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{CheckId, t};
-
-const ID: &str = "planning-time";
+use culprit_model::finding::CheckInfo;
+use culprit_model::t;
 
 pub fn planning_time_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.planning_time.info.title"),
-        category: Category::Queries,
-        engines: engines.where_supported(|s| s.large_rows_or_log_or_planning),
-        requires: vec![],
-        description: t!("check.planning_time.info.description"),
-    }
+    PlanningTimeDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.planning_time.info.title"),
+        t!("check.planning_time.info.description"),
+    )
 }
 
 check!(
@@ -38,7 +33,6 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Plan
         })
         .collect();
     PlanningTimeDiagnosis::bind(
-        CheckId::parse(ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, scan.base()), memory),
         crate::native_spec(source.engine()).waits().history,
     )

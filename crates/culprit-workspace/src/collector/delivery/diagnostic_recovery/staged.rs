@@ -3,7 +3,10 @@
 use super::*;
 use culprit_core::evidence::{NativeRange, RangeManifest};
 use culprit_model::{error_detail::DeliveryProblem, locate_error, plan::digest};
-use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, TelemetryStream};
+use culprit_protocol::{
+    CollectionTarget, DiagnosticAncestryReference, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, TelemetryStream,
+    diagnostic_revision::RevisionEvidence,
+};
 
 use culprit_core::telemetry::ObservationReferences;
 
@@ -291,33 +294,7 @@ impl<'a> StagedDiagnostics<'a> {
         let manifest = self.manifest;
         let manifests = &mut self.manifests;
         let shared_references = &self.shared_references;
-        let mut exact_refs = BTreeMap::new();
-        for revision in &references.diagnostic_revisions {
-            for reference in revision
-                .inputs
-                .iter()
-                .chain([&revision.episode.first, &revision.episode.latest])
-                .chain(revision.episode.peak.iter())
-                .chain(revision.episode.signal.references())
-                .chain(revision.episode.report.iter().flat_map(DiagnosticReport::references))
-            {
-                let entry = exact_refs.entry(reference.key()?).or_insert_with(|| (reference.clone(), BTreeSet::new()));
-                entry.1.insert(revision.episode.id.clone());
-            }
-        }
-        for episode in &checkpoint.episodes {
-            for reference in [&episode.first, &episode.latest]
-                .into_iter()
-                .chain(episode.peak.iter())
-                .chain(episode.signal.references())
-                .chain(episode.report.iter().flat_map(DiagnosticReport::references))
-            {
-                let entry = exact_refs.entry(reference.key()?).or_insert_with(|| (reference.clone(), BTreeSet::new()));
-                entry.1.insert(episode.id.clone());
-            }
-        }
-        for (reference, episodes) in exact_refs.into_values() {
-            let reference_key = reference.key()?;
+        for (reference_key, ReferencedRow { reference, episodes }) in exact_references(references, checkpoint)? {
             let range_id = range_id_for(&manifest.contract, &reference.capture)?;
             if !manifests.contains_key(&range_id) {
                 ManifestUse::Reference.check_capacity(manifests.len())?;
@@ -331,7 +308,7 @@ impl<'a> StagedDiagnostics<'a> {
                 shared_references,
                 &reference_key,
             )?;
-            verify_reference(referenced, &reference)?;
+            verify_reference(referenced, reference)?;
         }
         Ok(())
     }
@@ -460,17 +437,46 @@ fn validate_shared_recovery_intent<'a>(
     Ok(intent)
 }
 
+/// Keep the owners of each exact row, including unchanged checkpoint episodes.
+/// An authorization for one shared owner cannot authorize the other consumers.
+struct ReferencedRow<'a> {
+    reference: &'a DiagnosticEvidenceRef,
+    episodes: BTreeSet<&'a str>,
+}
+
+fn exact_references<'a>(
+    references: &'a ObservationReferences,
+    checkpoint: &'a DiagnosticCheckpoint,
+) -> Result<BTreeMap<String, ReferencedRow<'a>>> {
+    let mut rows = BTreeMap::new();
+    let mut include = |id: &'a str, links: Vec<DiagnosticAncestryReference<'a>>| -> Result<()> {
+        for reference in links.into_iter().filter_map(|link| link.record()) {
+            let row =
+                rows.entry(reference.key()?).or_insert_with(|| ReferencedRow { reference, episodes: BTreeSet::new() });
+            row.episodes.insert(id);
+        }
+        Ok(())
+    };
+    for revision in &references.diagnostic_revisions {
+        include(&revision.episode.id, revision.referenced_evidence()?)?;
+    }
+    for episode in &checkpoint.episodes {
+        include(&episode.id, RevisionEvidence::episode_links(episode)?)?;
+    }
+    Ok(rows)
+}
+
 fn validate_reference_target(
     referenced: &CollectionTarget,
     target: &CollectionTarget,
-    episodes: &BTreeSet<String>,
+    episodes: &BTreeSet<&str>,
     shared_references: &BTreeMap<String, BTreeSet<String>>,
     reference_key: &str,
 ) -> Result<()> {
     if referenced.telemetry_id()? != target.telemetry_id()?
         && !episodes
             .iter()
-            .all(|episode| shared_references.get(episode).is_some_and(|allowed| allowed.contains(reference_key)))
+            .all(|episode| shared_references.get(*episode).is_some_and(|allowed| allowed.contains(reference_key)))
     {
         return Err(locate_error!(invalid(), "delivery.staged_diagnostics.reference_target_authorized"));
     }

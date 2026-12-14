@@ -130,8 +130,6 @@ pub fn explain_operational_in(
     Ok((context, report))
 }
 
-mod query_store_definitions;
-
 mod session_census;
 mod storage;
 pub use session_census::session_census;

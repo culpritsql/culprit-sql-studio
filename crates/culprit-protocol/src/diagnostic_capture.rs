@@ -313,12 +313,12 @@ impl<Episode: CheckpointEpisode> DiagnosticCheckpoint<Episode> {
     /// and the controller output have their own lifetimes and are tracked by the caller.
     pub fn visit_episode_captures(&self, mut visit: impl FnMut(&str) -> Result<()>) -> Result<()> {
         for episode in &self.episodes {
+            let mut seen = BTreeSet::new();
             for link in RevisionEvidence::episode_links(episode)? {
-                let capture = match link.target {
-                    crate::DiagnosticAncestryTarget::Record(row) => &row.capture,
-                    crate::DiagnosticAncestryTarget::Capture(capture) => &capture.capture,
-                };
-                visit(&capture.observation_id)?;
+                let observation_id = link.observation_id();
+                if seen.insert(observation_id) {
+                    visit(observation_id)?;
+                }
             }
         }
         Ok(())

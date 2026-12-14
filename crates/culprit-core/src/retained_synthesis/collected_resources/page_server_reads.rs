@@ -1,8 +1,8 @@
 //! Original runtime and optional definitions keep independent authenticated source/row/read contexts.
-use super::query_store_definitions::QueryStoreDefinitionCapture;
 use super::{CollectionDescription, EvidenceCapture, Result, TelemetryRecord, invalid};
 use crate::page_server_read_report::CollectedPageServerReadsAnalysis;
 use culprit_core::analysis::page_server_reads::{PageServerReadEvidence, RuntimeEvidence};
+use culprit_evidence::original_projection::query_history::QueryDefinitionSelection;
 use culprit_model::locate_error;
 use culprit_protocol::TelemetryStream;
 use culprit_protocol::captured_snapshot::CapturedReadRef;
@@ -17,16 +17,17 @@ pub fn page_server_reads(
     let read = capture.history_read(TelemetryStream::QueryRuntime)?;
     let context = culprit_evidence::original_projection::context::from_capture(capture);
     let rows = original_rows(capture.source(), &read, &context.records)?;
-    let definition_capture = definitions.map(QueryStoreDefinitionCapture::new).transpose()?;
-    let report = culprit_core::analysis::page_server_reads::explain_archive(PageServerReadEvidence {
+    let definition_capture = definitions.map(|capture| capture.query_definitions(culprit_mssql::ID)).transpose()?;
+    let report = PageServerReadEvidence {
         source: capture.source(),
         read: &read,
         reference_coverage: capture.reference_coverage(),
         rows: &rows,
         selected_rows: capture.metrics().selected_rows,
         read_complete: capture.is_read_complete(),
-        definitions: definition_capture.as_ref().map(QueryStoreDefinitionCapture::evidence),
-    })?;
+        definitions: definition_capture.as_ref().map(QueryDefinitionSelection::evidence),
+    }
+    .explain()?;
     Ok(CollectedPageServerReadsAnalysis {
         context,
         definition_context: definitions

@@ -1,6 +1,6 @@
 use super::{
     CollectionTarget, DefinitionPayload, DiagnosticEvidenceRef, Fixture, PayloadUnavailable,
-    QueryStoreDefinitionRecord, QueryStoreStatementBinding, SourceObservation, StatementOrigin, TelemetryRecord,
+    QueryStoreStatementBinding, ReferencedQueryDefinition, SourceObservation, StatementOrigin, TelemetryRecord,
     TelemetryStream, digest,
 };
 use crate::page_server_read_report::PageServerReadReport;
@@ -27,7 +27,7 @@ fn runtime_read(fixture: &Fixture) -> CapturedReadRef {
     read
 }
 
-fn rows<'a>(fixture: &'a Fixture, read: &CapturedReadRef) -> Vec<QueryStoreDefinitionRecord<'a>> {
+fn rows<'a>(fixture: &'a Fixture, read: &CapturedReadRef) -> Vec<ReferencedQueryDefinition<'a>> {
     fixture
         .definitions
         .iter()
@@ -42,7 +42,7 @@ fn rows<'a>(fixture: &'a Fixture, read: &CapturedReadRef) -> Vec<QueryStoreDefin
             }
             .unwrap();
             assert_eq!(exported.record, record, "only original canonical records enter the binding");
-            QueryStoreDefinitionRecord {
+            ReferencedQueryDefinition {
                 reference: DiagnosticEvidenceRef::from_export(
                     &fixture.definition_source,
                     &read.manifest_sha256,
@@ -238,8 +238,8 @@ fn duplicated_physical_semantic_and_native_incarnations_are_refused_in_one_captu
         let mut second = original[0].reference.clone();
         second.row_ordinal = ordinal;
         let rows = [
-            QueryStoreDefinitionRecord { reference: original[0].reference.clone(), definition: original[0].definition },
-            QueryStoreDefinitionRecord { reference: second, definition: original[0].definition },
+            ReferencedQueryDefinition { reference: original[0].reference.clone(), definition: original[0].definition },
+            ReferencedQueryDefinition { reference: second, definition: original[0].definition },
         ];
         assert!(fixture.runtime_report(&rows, 2, true).is_err());
     }

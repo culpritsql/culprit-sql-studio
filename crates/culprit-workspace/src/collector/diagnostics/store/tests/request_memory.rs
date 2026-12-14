@@ -156,7 +156,8 @@ fn all_two_hundred_original_native_rows_can_enter_one_bounded_manifest_and_immut
         .unwrap()
         .episodes
         .iter()
-        .flat_map(super::super::journal::episode_references)
+        .flat_map(|episode| culprit_protocol::diagnostic_revision::RevisionEvidence::episode_links(episode).unwrap())
+        .filter_map(|link| link.record())
         .collect::<Vec<_>>();
     assert!(expected.as_ref().unwrap().references().all(|reference| pinned.contains(&reference)));
     assert_eq!(fixture.files.journal.debts().unwrap(), 0);

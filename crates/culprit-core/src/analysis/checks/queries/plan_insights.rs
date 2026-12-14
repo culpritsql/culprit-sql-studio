@@ -9,20 +9,15 @@ use crate::analysis::support::check_query_plan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::plan_insights::{PlanInsightReading, PlanInsightsDiagnosis};
-use culprit_model::finding::{Category, CheckInfo};
-use culprit_model::{Capability, CheckId, FindingId, SnapshotBase, t};
-
-const ID: &str = "plan-insights";
+use culprit_model::finding::CheckInfo;
+use culprit_model::{FindingId, SnapshotBase, t};
 
 pub fn plan_insights_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.plan_insights.info.title"),
-        category: Category::Queries,
-        engines: engines.where_supported(|s| s.btree_duplicate_or_fk),
-        requires: vec![Capability::QueryPlans],
-        description: t!("check.plan_insights.info.description"),
-    }
+    PlanInsightsDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.plan_insights.info.title"),
+        t!("check.plan_insights.info.description"),
+    )
 }
 
 check!(
@@ -72,10 +67,7 @@ fn bind_for(
             },
         ));
     }
-    Ok(PlanInsightsDiagnosis::bind(
-        CheckId::parse(ID).expect("declared check ID"),
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), readings),
-    ))
+    Ok(PlanInsightsDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), readings)))
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

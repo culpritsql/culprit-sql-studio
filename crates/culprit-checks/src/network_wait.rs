@@ -23,12 +23,17 @@ pub struct NetworkWaitDiagnosis {
 }
 
 impl NetworkWaitDiagnosis {
-    pub fn bind(id: CheckId) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("network-wait").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Queries);
         declaration.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, Some(QUERY_WAITS), |query| query.measured_wait_ms(WaitClass::Network).is_some())
         })];
-        Self { declaration }
+        declaration
+    }
+
+    pub fn bind() -> Self {
+        Self { declaration: Self::declaration() }
     }
 }
 

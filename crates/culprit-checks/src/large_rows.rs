@@ -44,7 +44,8 @@ pub struct LargeRowsDiagnosis<'a> {
 }
 
 impl<'a> LargeRowsDiagnosis<'a> {
-    pub fn bind(id: CheckId, origin: SectionProvenance, plans: CheckPlans<'a>, policies: &'a AnalysisPolicies) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("large-rows").expect("declared check ID");
         let mut declaration = CheckDecl::new(id, Category::Maintenance);
         declaration.applicability =
             Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
@@ -53,7 +54,11 @@ impl<'a> LargeRowsDiagnosis<'a> {
             let tables = &scan.base().fields().tables;
             !tables.is_empty() && tables.iter().all(|table| table_rows(table).is_some() && split_bytes(table).is_some())
         })];
-        Self { declaration, origin, plans, policies }
+        declaration
+    }
+
+    pub fn bind(origin: SectionProvenance, plans: CheckPlans<'a>, policies: &'a AnalysisPolicies) -> Self {
+        Self { declaration: Self::declaration(), origin, plans, policies }
     }
 }
 

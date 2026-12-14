@@ -29,7 +29,8 @@ pub struct ChattyDiagnosis<'a> {
 }
 
 impl<'a> ChattyDiagnosis<'a> {
-    pub fn bind(id: CheckId, origin: SectionProvenance, plans: CheckPlans<'a>, history: IntervalHistoryPolicy) -> Self {
+    pub fn declaration() -> CheckDecl {
+        let id = CheckId::parse("chatty-query").expect("declared check ID");
         let mut decl = CheckDecl::new(id, Category::Queries);
         decl.applicability = Applicability::Where(|owner| owner.spec().check_support().chatty_query);
         decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
@@ -41,7 +42,11 @@ impl<'a> ChattyDiagnosis<'a> {
                 .as_ref()
                 .is_some_and(|workload| complete_workload(workload, &fields.sources) && !workload.queries.is_empty())
         })];
-        Self { decl, origin, plans, history }
+        decl
+    }
+
+    pub fn bind(origin: SectionProvenance, plans: CheckPlans<'a>, history: IntervalHistoryPolicy) -> Self {
+        Self { decl: Self::declaration(), origin, plans, history }
     }
 }
 

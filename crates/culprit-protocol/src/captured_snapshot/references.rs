@@ -178,17 +178,32 @@ impl<S: CapturedSource> CapturedReadBinding<'_, S> {
     }
 
     pub fn validate_canonical_record(&self, reference: &CapturedRecordReference, record: &S::Record) -> Result<()> {
-        let stream = record.stream();
-        let ordinal = reference.row_ordinal();
-        self.validate_position(stream, ordinal)?;
-        if stream != reference.stream() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let canonical = CanonicalRecord::reconstruct(self.source, &self.parent.capture, record)?;
-        if self.canonical_reference(canonical, stream, ordinal)? != *reference {
+        if self.expected_reference(record, reference.stream(), reference.row_ordinal())? != *reference {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(())
+    }
+
+    pub(super) fn validate_diagnostic(&self, reference: &DiagnosticEvidenceRef, record: &S::Record) -> Result<()> {
+        let expected = self.expected_reference(record, reference.stream, reference.row_ordinal)?;
+        if !matches!(expected, CapturedRecordReference::Diagnostic { reference: original } if *original == *reference) {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(())
+    }
+
+    fn expected_reference(
+        &self,
+        record: &S::Record,
+        stream: TelemetryStream,
+        ordinal: u32,
+    ) -> Result<CapturedRecordReference> {
+        self.validate_position(stream, ordinal)?;
+        if stream != record.stream() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let canonical = CanonicalRecord::reconstruct(self.source, &self.parent.capture, record)?;
+        self.canonical_reference(canonical, stream, ordinal)
     }
 
     fn validate_position(&self, stream: TelemetryStream, ordinal: u32) -> Result<()> {
