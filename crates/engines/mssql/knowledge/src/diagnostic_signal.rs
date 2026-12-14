@@ -7,6 +7,7 @@ use culprit_protocol::{ActivityWaitClass, DiagnosticEvidenceRef, NativeRecordIde
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod focus;
 pub mod original;
 mod tasks;
 pub use tasks::TaskPoint;
@@ -86,17 +87,6 @@ impl MssqlDiagnosticSignal {
 
     pub fn accepts_participant_recovery(&self) -> bool {
         matches!(self, Self::PageWait { .. })
-    }
-
-    /// A primary report and a separately enrolled source read have independent lifecycles.
-    pub fn has_primary_question(&self) -> bool {
-        matches!(
-            self,
-            Self::PageWait { .. }
-                | Self::PageTaskWait { .. }
-                | Self::RequestMemory { .. }
-                | Self::CompilationAdmission { .. }
-        )
     }
 
     pub fn unenrolled_wait_question(&self) -> Option<crate::source_read::MssqlQuestion> {

@@ -7,7 +7,6 @@ use super::{
 use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::ReplicationGauge;
-use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_protocol::diagnostic_revision::{RecoveryBasis, RevisionEpisode, RevisionEvidence, episode_id};
 use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle};
 
@@ -105,17 +104,25 @@ impl DiagnosticEpisode {
     pub fn expected_id(&self) -> Result<String> {
         episode_id(&self.scope, &self.signal, &self.first)
     }
-    /// Bind a focused question to this episode's native participant, statement, resource and original scope.
-    /// The caller separately authenticates the focus's original row through its exact evidence receipt.
-    pub fn matches_page_wait_focus(&self, focus: &ActivityWaitFocus) -> bool {
-        self.is_valid()
-            && focus.is_valid()
-            && matches!(&self.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { key, statement_identity, resource })
-                if *key == focus.participant().original.key
-                    && statement_identity.as_ref() == Some(&focus.participant().statement_identity)
-                    && *resource == focus.resource)
-            && self.history().matches_request_source(focus.participant())
+    /// The caller separately authenticates the original row through its exact evidence receipt.
+    fn mssql_request(&self, focus: &ActivityRequestFocus) -> Option<&MssqlDiagnosticSignal> {
+        let DiagnosticSignal::Mssql(signal) = &self.signal else { return None };
+        (self.history().matches_request_source(focus) && self.is_valid()).then_some(signal)
     }
+
+    pub(super) fn native_report(&self) -> Option<&NativeDiagnosticReport> {
+        let DiagnosticReport::Native(answer) = self.report.as_ref()? else { return None };
+        Some(answer)
+    }
+
+    pub fn matches_page_wait_focus(&self, focus: &ActivityWaitFocus) -> bool {
+        focus.is_valid() && self.matches_page_request(focus)
+    }
+
+    fn matches_page_request(&self, focus: &ActivityWaitFocus) -> bool {
+        self.mssql_request(focus.participant()).is_some_and(|signal| signal.identifies_page_wait(focus))
+    }
+
     pub fn matches_focus(&self, focus: &DiagnosticFocus) -> bool {
         match focus {
             DiagnosticFocus::RecordedExecution { focus } => {
@@ -138,32 +145,15 @@ impl DiagnosticEpisode {
         }
     }
     pub fn matches_page_wait_writer_focus(&self, focus: &PageWaitWriterFocus) -> bool {
-        self.matches_page_wait_focus(&focus.waiter)
-            && focus.is_valid()
-            && match &self.report {
-                Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) => {
-                    *observation == focus.page
-                }
-                Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters {
-                    page, candidates, ..
-                })) => {
-                    page.as_ref() == &focus.page
-                        && candidates.iter().eq(focus.candidates.iter().map(|candidate| &candidate.parent))
-                }
-                _ => false,
-            }
+        focus.is_valid()
+            && self.matches_page_request(&focus.waiter)
+            && self.native_report().is_some_and(|answer| answer.matches_writer_focus(focus))
     }
     pub fn matches_request_memory_focus(&self, focus: &ActivityRequestFocus) -> bool {
-        self.matches_request_origin(focus)
-            && focus.is_request_memory_focus()
-            && matches!(&self.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { key, statement_identity })
-                if *key == focus.original.key && statement_identity.as_ref() == Some(&focus.statement_identity))
+        self.mssql_request(focus).is_some_and(|signal| signal.matches_request_memory(focus))
     }
     pub fn matches_compilation_admission_focus(&self, focus: &ActivityRequestFocus) -> bool {
-        self.matches_request_origin(focus)
-            && focus.is_compilation_admission_focus()
-            && matches!(&self.signal, DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { key, statement_identity })
-                if *key == focus.original.key && statement_identity.as_ref() == Some(&focus.statement_identity))
+        self.mssql_request(focus).is_some_and(|signal| signal.matches_compilation_admission(focus))
     }
     pub(in crate::telemetry) fn matches_request_origin(&self, focus: &ActivityRequestFocus) -> bool {
         self.is_valid() && self.matches_recorded_request_origin(focus)

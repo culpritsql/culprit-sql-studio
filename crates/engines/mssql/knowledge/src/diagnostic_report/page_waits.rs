@@ -16,6 +16,19 @@ use culprit_protocol::{
     diagnostic_revision::FocusResult,
 };
 
+impl MssqlDiagnosticReport {
+    pub fn matches_writer_focus<Row>(&self, focus: &PageWaitWriterFocus<Row>) -> bool {
+        match self {
+            Self::PageWait { observation, .. } => *observation == focus.page,
+            Self::PageWaitWriters { page, candidates, .. } => {
+                page.as_ref() == &focus.page
+                    && candidates.iter().eq(focus.candidates.iter().map(|candidate| &candidate.parent))
+            }
+            _ => false,
+        }
+    }
+}
+
 impl<N: RequestSession, L: ActivityLock> ActivityWaitFocusResult<RequestPoint<N, L>> {
     pub fn page_analysis(
         &self,

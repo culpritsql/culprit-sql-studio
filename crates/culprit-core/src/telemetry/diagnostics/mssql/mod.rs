@@ -1,52 +1,27 @@
 //! SQL Server diagnostic state, recovery proof, and report input checks.
 use super::{
     ActivityRequestFocus, ActivityRequestSelector, CollectionDescription, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticReport, DiagnosticSignal, NativeReadContext, Result, SourceObservation,
+    DiagnosticInvestigationIntent, DiagnosticSignal, NativeReadContext, Result, SourceObservation,
 };
-use crate::telemetry::MssqlDiagnosticSignal;
-use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{ActivityFrameEvidence, FocusedRecipeKind, MssqlDiagnosticFocus, RecipeSelector};
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_mssql_portable::capture::MssqlFocusedRecipeKind;
 use culprit_protocol::{PageInvestigation, PagePrerequisite};
 mod participants;
 pub use participants::ReportActivityEvidence;
 
 impl From<PageInvestigation> for RecipeSelector {
     fn from(investigation: PageInvestigation) -> Self {
-        let recipe = match investigation {
-            PageInvestigation::Wait => MssqlFocusedRecipeKind::PageWait,
-            PageInvestigation::Tasks => MssqlFocusedRecipeKind::PageWaitTasks,
-            PageInvestigation::Writers => MssqlFocusedRecipeKind::PageWaitWriters,
-            PageInvestigation::Holders => MssqlFocusedRecipeKind::PageTaskHolders,
-        };
+        let recipe = culprit_mssql::focused_recipe::page_recipe(investigation);
         Self::Focused(FocusedRecipeKind::Mssql(recipe))
     }
 }
 
 impl DiagnosticEpisode {
     pub fn native_primary_questions(&self) -> [Option<RecipeSelector>; 2] {
-        match &self.signal {
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }) => {
-                [Some(PageInvestigation::Holders.into()), None]
-            }
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. }) => {
-                [Some(RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory))), None]
-            }
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }) => [
-                Some(RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission))),
-                None,
-            ],
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. })
-                if matches!(self.report, Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { .. }))) =>
-            {
-                [Some(PageInvestigation::Writers.into()), Some(PageInvestigation::Wait.into())]
-            }
-            DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }) => {
-                [Some(PageInvestigation::Wait.into()), None]
-            }
-            _ => [None, None],
-        }
+        let DiagnosticSignal::Mssql(signal) = &self.signal else { return [None, None] };
+        signal
+            .primary_questions(self.native_report())
+            .map(|question| question.map(|recipe| RecipeSelector::Focused(FocusedRecipeKind::Mssql(recipe))))
     }
 }
 
