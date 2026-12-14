@@ -113,8 +113,8 @@ impl ObservationReader for Reader {
         }
     }
 
-    async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        self.native.verify(&description.partition).await
+    async fn verify(&mut self, _: &CollectionDescription) -> Result<bool> {
+        self.native.verify().await
     }
 
     fn query_count(&self) -> u32 {
