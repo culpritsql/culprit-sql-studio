@@ -33,7 +33,7 @@ mod tests {
     };
     use crate::SnapshotDraft as Snapshot;
     use culprit_model::Fix;
-    use culprit_model::finding::{Category, QueryRef};
+    use culprit_model::finding::{CatalogObjectRef, Category, QueryRef};
 
     fn snapshot() -> Snapshot {
         let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
@@ -97,6 +97,7 @@ mod tests {
     fn index_pair(s: &Snapshot) -> Vec<Finding> {
         let mut candidate = finding("filtered-scan", "shop.orders(state)", &s.queries()[0].id);
         candidate.subject = support::subject(SubjectKind::Table, "shop.orders");
+        candidate.facts.catalog_refs = vec![CatalogObjectRef::Table { schema: "shop".into(), table: "orders".into() }];
         candidate.facts.index_keys = vec!["state".into()];
         candidate.fix = Some(Fix {
             summary: "Candidate index".into(),
@@ -107,6 +108,11 @@ mod tests {
         });
         let mut fk = finding("unindexed-fk", "shop.orders(state)", &s.queries()[0].id);
         fk.subject = candidate.subject.clone();
+        fk.facts.catalog_refs = vec![
+            candidate.facts.catalog_refs[0].clone(),
+            CatalogObjectRef::ForeignKey { schema: "shop".into(), table: "orders".into(), name: "order_state".into() },
+            CatalogObjectRef::Table { schema: "shop".into(), table: "states".into() },
+        ];
         fk.facts.index_keys = candidate.facts.index_keys.clone();
         vec![candidate, fk]
     }
@@ -293,6 +299,39 @@ mod tests {
         let trace = Rule(Policy::ForeignKey).refine_fixture_traced(&material, &mut findings);
         assert_eq!(findings.len(), 1);
         assert!(matches!(&trace[0].outcome,RefinementOutcome::Covered {by} if by==&vec![findings[0].id.to_string()]));
+    }
+
+    #[test]
+    fn a_parent_lookup_cannot_cover_a_different_foreign_key_child_with_the_same_display_name() {
+        let s = snapshot();
+        let mut pair = index_pair(&s);
+        for finding in &mut pair {
+            finding.subject.name = "shop.eu.orders".into();
+        }
+        let parent = CatalogObjectRef::Table { schema: "shop.eu".into(), table: "orders".into() };
+        let child = CatalogObjectRef::Table { schema: "shop".into(), table: "eu.orders".into() };
+        pair[1].facts.catalog_refs = vec![
+            child.clone(),
+            CatalogObjectRef::ForeignKey {
+                schema: "shop".into(),
+                table: "eu.orders".into(),
+                name: "order_state".into(),
+            },
+            parent.clone(),
+        ];
+        for _ in 0..2 {
+            pair[0].facts.catalog_refs = vec![parent.clone()];
+            pair[0].fix.as_mut().unwrap().sql = Some(culprit_model::SuggestedSql::user_statement(
+                "CREATE INDEX ix_state ON [shop.eu].[orders] (state)",
+            ));
+            assert!(decide(Policy::ForeignKey, &s, &pair).is_empty());
+            pair[0].facts.catalog_refs = vec![child.clone()];
+            pair[0].fix.as_mut().unwrap().sql = Some(culprit_model::SuggestedSql::user_statement(
+                "CREATE INDEX ix_state ON [shop].[eu.orders] (state)",
+            ));
+            assert_eq!(decide(Policy::ForeignKey, &s, &pair).len(), 1);
+            pair[1].facts.catalog_refs.reverse();
+        }
     }
 
     #[test]
