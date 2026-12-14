@@ -1,0 +1,235 @@
+//! Verify changes between scans using the evidence available to the checks.
+mod coverage;
+pub use coverage::{Coverage, PlanRecovery};
+
+use culprit_model::{
+    finding::{Actionability, Finding, SubjectKind, VerificationBasis},
+    format,
+    reports::verification::{Verification, VerifiedFinding, VerifyStatus, summary},
+    t,
+    time::Comparison,
+    workload::Workload,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Below half the earlier score, report the measured improvement even though the finding remains.
+const SMALLER_IMPACT_RATIO: f64 = 0.5;
+const MILLIS_PER_HOUR: f64 = 3_600_000.0;
+
+pub enum History<'a> {
+    Log(&'a str),
+    Window { hours: f64 },
+    Totals { hours: f64, source: String },
+}
+
+impl<'a, P, C, V, W> From<&'a Workload<P, C, V, W>> for History<'a> {
+    fn from(workload: &'a Workload<P, C, V, W>) -> Self {
+        let hours = workload.measurement_hours().unwrap_or_default();
+        if let Some(log) = &workload.log {
+            Self::Log(log)
+        } else if workload.is_windowed() {
+            Self::Window { hours }
+        } else {
+            Self::Totals { hours, source: workload.source_name() }
+        }
+    }
+}
+
+impl History<'_> {
+    fn note(&self, connection: &str) -> String {
+        match self {
+            Self::Log(log) => t!("model.verify.still_in_the_log", log = log),
+            Self::Window { hours } => {
+                t!("model.verify.still_in_the_window", span = format::duration(hours * MILLIS_PER_HOUR))
+            }
+            Self::Totals { hours, source } => {
+                let connection = if connection.trim().is_empty() { "<connection>" } else { connection };
+                t!(
+                    "model.verify.still_in_the_totals",
+                    source = source,
+                    span = format::duration(hours * MILLIS_PER_HOUR),
+                    connection = connection
+                )
+            }
+        }
+    }
+}
+
+/// A scan borrows the ordered findings. Only the chosen display fields enter the result.
+pub struct Scan<'a, Facts> {
+    pub id: &'a str,
+    pub taken_at: &'a str,
+    pub connection: &'a str,
+    pub findings: Vec<&'a Finding<Facts>>,
+    pub history: Option<History<'a>>,
+    pub no_workload: Option<&'a str>,
+}
+
+impl<Facts> Scan<'_, Facts> {
+    fn report_id(&self) -> Option<String> {
+        (!self.id.is_empty()).then(|| self.id.to_owned())
+    }
+
+    /// Keep a duplicate distinguishable from a missing finding. Neither copy can establish a fix.
+    fn by_id(&self) -> BTreeMap<&str, Option<&Finding<Facts>>> {
+        let mut index = BTreeMap::new();
+        for &finding in &self.findings {
+            index.entry(finding.id.as_str()).and_modify(|entry| *entry = None).or_insert(Some(finding));
+        }
+        index
+    }
+
+    fn still_present_note(&self, was: &Finding<Facts>, now: &Finding<Facts>) -> Option<String> {
+        if !now.is_actionable() {
+            let kind = match now.actionability {
+                Actionability::History => "history",
+                _ => "information",
+            };
+            return Some(t!("model.verify.retained_as_context", kind = kind));
+        }
+        if !now.queries.is_empty()
+            && let Some(history) = &self.history
+        {
+            return Some(history.note(self.connection));
+        }
+        let (before, after) = (was.impact.score, now.impact.score);
+        (before > 0.0 && after < before * SMALLER_IMPACT_RATIO)
+            .then(|| t!("model.verify.smaller", before = &was.impact.label, now = &now.impact.label))
+    }
+
+    fn missing_history(&self) -> String {
+        let why = self
+            .no_workload
+            .map(|why| why.trim_end_matches('.').to_owned())
+            .unwrap_or_else(|| t!("model.verify.no_statement_statistics"));
+        t!("model.verify.no_query_history", why = why)
+    }
+}
+
+pub struct ReportPair<'a, Facts> {
+    pub before: Scan<'a, Facts>,
+    pub after: Scan<'a, Facts>,
+    pub identity: Comparison,
+    pub measurement: Comparison,
+}
+
+fn concerns_queries<Facts>(finding: &Finding<Facts>) -> bool {
+    !finding.queries.is_empty() || finding.subject.kind == SubjectKind::Query
+}
+
+impl<Facts> ReportPair<'_, Facts> {
+    /// An empty selection means all actionable findings in the earlier scan, in report order.
+    pub fn verify(&self, ids: &[String], absence_problem: impl Fn(&Finding<Facts>) -> Option<String>) -> Verification {
+        let before = self.before.by_id();
+        let after = self.after.by_id();
+        let targets: Vec<_> = if ids.is_empty() {
+            self.before.findings.iter().filter(|f| f.is_actionable()).map(|f| f.id.as_str()).collect()
+        } else {
+            ids.iter().map(String::as_str).collect()
+        };
+        let findings: Vec<_> = targets
+            .iter()
+            .map(|&id| {
+                let (prior, current) = (before.get(id), after.get(id));
+                if matches!(prior, Some(None)) || matches!(current, Some(None)) {
+                    return outcome(
+                        id,
+                        None::<&Finding<Facts>>,
+                        None,
+                        VerifyStatus::Unknown,
+                        Some(t!("model.absence.evidence_incomplete")),
+                    );
+                }
+                let (was, now) = (prior.copied().flatten(), current.copied().flatten());
+                let (status, note) = self.status(was, now, &absence_problem);
+                outcome(id, was, now, status, note)
+            })
+            .collect();
+
+        let selected: BTreeSet<_> = targets.into_iter().collect();
+        let new_findings: Vec<_> = self
+            .after
+            .findings
+            .iter()
+            .copied()
+            .filter(|f| {
+                self.identity.allows_comparison()
+                    && (self.measurement.allows_comparison() || !concerns_queries(f))
+                    && f.is_actionable()
+                    && after[f.id.as_str()].is_some()
+                    && !before.contains_key(f.id.as_str())
+                    && !selected.contains(f.id.as_str())
+            })
+            .map(|f| outcome(f.id.as_str(), None, Some(f), VerifyStatus::New, None))
+            .collect();
+        Verification {
+            before_report_id: self.before.report_id(),
+            after_report_id: self.after.report_id(),
+            connection: self.after.connection.to_owned(),
+            before_taken_at: self.before.taken_at.to_owned(),
+            after_taken_at: self.after.taken_at.to_owned(),
+            summary: summary(&findings, new_findings.len()),
+            findings,
+            new_findings,
+        }
+    }
+
+    fn status(
+        &self,
+        was: Option<&Finding<Facts>>,
+        now: Option<&Finding<Facts>>,
+        absence_problem: impl FnOnce(&Finding<Facts>) -> Option<String>,
+    ) -> (VerifyStatus, Option<String>) {
+        if let Some(reason) = self.identity.reason() {
+            return (VerifyStatus::Unknown, Some(reason.explanation()));
+        }
+        if (was.is_some_and(concerns_queries) || now.is_some_and(concerns_queries))
+            && self.before.history.is_some()
+            && self.after.history.is_some()
+            && let Some(reason) = self.measurement.reason()
+        {
+            return (VerifyStatus::Unknown, Some(reason.explanation()));
+        }
+        match (was, now) {
+            (Some(was), Some(now)) => (VerifyStatus::StillPresent, self.after.still_present_note(was, now)),
+            (Some(was), None) => self.absent(was, absence_problem),
+            (None, Some(_)) => (VerifyStatus::StillPresent, Some(t!("model.verify.newly_reported"))),
+            (None, None) => (VerifyStatus::Unknown, Some(t!("model.verify.unreported"))),
+        }
+    }
+
+    fn absent(
+        &self,
+        was: &Finding<Facts>,
+        absence_problem: impl FnOnce(&Finding<Facts>) -> Option<String>,
+    ) -> (VerifyStatus, Option<String>) {
+        if concerns_queries(was) && self.before.history.is_some() && self.after.history.is_none() {
+            return (VerifyStatus::Unknown, Some(self.after.missing_history()));
+        }
+        if was.verification_basis == VerificationBasis::CounterChange {
+            return (VerifyStatus::Unknown, Some(t!("model.verify.cumulative_counters")));
+        }
+        if let Some(missing) = absence_problem(was) {
+            let note = [t!("model.verify.cannot_establish_fixed"), missing].join(" ");
+            return (VerifyStatus::Unknown, Some(note));
+        }
+        (VerifyStatus::Fixed, None)
+    }
+}
+
+fn outcome<Facts>(
+    id: &str,
+    was: Option<&Finding<Facts>>,
+    now: Option<&Finding<Facts>>,
+    status: VerifyStatus,
+    note: Option<String>,
+) -> VerifiedFinding {
+    VerifiedFinding {
+        id: id.to_owned(),
+        title: now.or(was).map_or_else(|| id.to_owned(), |f| f.title.clone()),
+        status,
+        before: was.map(|f| f.impact.label.clone()),
+        after: now.map(|f| f.impact.label.clone()),
+        note,
+    }
+}
