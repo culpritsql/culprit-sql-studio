@@ -281,8 +281,7 @@ async fn cancelled_stage_replacement_reuses_its_slot_without_erasing_the_other_c
     }
     assert_eq!(receipts::<NativeSchedule>(&fixture.connection()).unwrap().len(), MAX_FOCUSED_STAGES_PER_EPISODE);
     let mut replacement = intent.clone();
-    replacement.recipe_version += 1;
-    replacement.qualification.measured_mut().unwrap().recipe_version = replacement.recipe_version;
+    replacement.qualification.measured_mut().unwrap().recipe_version += 1;
     enqueue(&fixture, &journal, &mut scheduler, &replacement).await;
     for other in others {
         assert_eq!(journal.focused_receipt(&other.episode_stage_key).await.unwrap(), Some(other));
@@ -388,8 +387,7 @@ async fn a_closed_source_question_keeps_its_stage_and_all_sibling_receipts_acros
     assert_eq!(intent.episode_stage_key().unwrap(), stage);
     let mut newer = intent.clone();
     newer.episode_revision = "2".parse().unwrap();
-    newer.recipe_version += 1;
-    newer.qualification.measured_mut().unwrap().recipe_version = newer.recipe_version;
+    newer.qualification.measured_mut().unwrap().recipe_version += 1;
     assert!(newer.is_valid());
     assert_ne!(newer.key().unwrap(), intent.key().unwrap());
     assert_eq!(newer.episode_stage_key().unwrap(), stage, "newer immutable attempts cannot create a sibling slot");

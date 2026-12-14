@@ -63,7 +63,7 @@ fn request(question: &DiagnosticInvestigationIntent) -> CollectionRequest {
             SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
             Box::new(question.focus.page_wait().unwrap().clone()),
         ),
-        budget: question.budget.clone(),
+        budget: question.qualification.budget().clone(),
     };
     value.validate().unwrap();
     value
