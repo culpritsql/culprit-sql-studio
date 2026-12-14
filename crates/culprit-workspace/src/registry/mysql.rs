@@ -436,19 +436,18 @@ mod tests {
 
     #[test]
     fn catalog_change_binding_keeps_the_native_date_and_trigger_parent() {
-        use culprit_model::events::{EventAction, EventKind, EventSource};
+        use culprit_model::events::{EventAction, EventKind, EventSource, EventTable};
         use culprit_mysql_knowledge::catalog::{CatalogChange, CatalogChangeKind};
 
         let event = culprit_core::ChangeEvent::from(CatalogChange {
-            kind: CatalogChangeKind::Trigger { table: "sales.Orders".into() },
-            name: "OrderAudit".into(),
+            kind: CatalogChangeKind::Trigger { table: EventTable::new("sales", "Orders"), name: "OrderAudit".into() },
             at: "2020-02-02T15:00:00Z".into(),
         });
         assert_eq!(event.id, "code:orderaudit:2020-02-02T15:00:00Z");
         assert_eq!(event.kind, EventKind::Code);
         assert_eq!(event.source, EventSource::Database);
         assert_eq!(event.action, Some(EventAction::Created));
-        assert_eq!(event.table.as_deref(), Some("sales.Orders"));
+        assert_eq!(event.table, Some(EventTable::new("sales", "Orders")));
         assert_eq!(event.object.as_deref(), Some("OrderAudit"));
         assert_eq!(event.title.text(), "Trigger OrderAudit on sales.Orders was created");
     }
