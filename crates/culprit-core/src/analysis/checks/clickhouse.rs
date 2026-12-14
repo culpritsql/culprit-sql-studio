@@ -5,13 +5,9 @@ use crate::analysis::evidence::Requirement;
 use crate::{Finding, SnapshotDraft};
 use culprit_check_kit::Check;
 use culprit_clickhouse_knowledge::health::{self, check::DECLARATION};
-use culprit_model::{Result, finding::CheckInfo};
+use culprit_model::Result;
 
-fn columnar_health_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    DECLARATION.info(engines.roster().engines())
-}
-
-check!(ColumnarHealthCheck: columnar_health_info, kit = run,
+check!(ColumnarHealthCheck: DECLARATION, kit = run,
     evidence = &[Requirement::ObservedFn(|snapshot| snapshot.clickhouse_observations().next().is_some(), health::check::SOURCES)],
 );
 

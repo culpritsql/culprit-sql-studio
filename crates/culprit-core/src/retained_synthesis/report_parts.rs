@@ -22,7 +22,11 @@ impl ReportPartsBuilder for culprit_core::analysis::Pipeline {
     }
 
     fn required_capabilities(&self, roster: &Roster) -> BTreeSet<Capability> {
-        self.checks().iter().flat_map(|check| check.info_in(crate::CheckEngines::Admitted(roster)).requires).collect()
+        let mut capabilities = BTreeSet::new();
+        for check in self.checks() {
+            check.extend_capabilities(crate::CheckEngines::Admitted(roster), &mut capabilities);
+        }
+        capabilities
     }
 
     fn build(&self, input: ReportInput<'_>) -> Result<Report> {

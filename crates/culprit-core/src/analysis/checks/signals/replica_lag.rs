@@ -4,14 +4,9 @@ use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::replica_lag::ReplicaLagDiagnosis;
-use culprit_model::finding::CheckInfo;
-
-pub fn replica_lag_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::replica_lag::DECLARATION.info(engines.roster().engines())
-}
 
 check!(
-    ReplicaLagCheck: replica_lag_info,
+    ReplicaLagCheck: culprit_checks::replica_lag::DECLARATION,
     kit = run,
     evidence = &[Evidence::Pressure { signal: None, timed_files: false, complete: false }],
 );

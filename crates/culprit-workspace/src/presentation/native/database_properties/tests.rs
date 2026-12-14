@@ -6,12 +6,9 @@ use culprit_mssql::catalog::database_properties::DatabasePropertiesRead;
 
 fn replay(case: DatabasePropertiesCase) -> (DatabasePropertiesRead, DatabasePropertiesReport) {
     let (source, rows) = crate::capture_fixtures::database_properties::database_properties_evidence(case);
-    let read = culprit_core::telemetry::database_properties_read(
-        &source,
-        rows.iter().map(|record| record.operational().unwrap()),
-        true,
-    )
-    .unwrap();
+    let read =
+        DatabasePropertiesRead::from_rows(&source, rows.iter().map(|record| record.operational().unwrap()), true)
+            .unwrap();
     let report = culprit_mssql::catalog::database_properties::explain(
         &read,
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),

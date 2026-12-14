@@ -12,10 +12,16 @@ mod cleanup;
 mod columnstore_rowgroups;
 mod compilation;
 pub(in crate::telemetry) mod compiler_admission;
-mod configured_log_rates;
+#[cfg(test)]
+mod configured_log_rates {
+    mod tests;
+}
 mod counter_read;
 mod current_execution_profile;
-mod database_properties;
+#[cfg(test)]
+mod database_properties {
+    mod tests;
+}
 mod full_text_populations;
 mod hyperscale_log_components;
 mod hyperscale_replicas;
@@ -45,9 +51,7 @@ pub use compilation::{
     compilation_counter_point,
 };
 pub use compiler_admission::{CompilerAdmissionSnapshot, CompilerWaiterObservation};
-pub use configured_log_rates::configured_log_rate_read;
 pub use current_execution_profile::{MssqlCurrentExecutionProfilePoint, execution_profile_fits_source};
-pub use database_properties::database_properties_read;
 pub use full_text_populations::full_text_point_fits_source;
 pub use full_text_populations::{
     full_text_population_context, full_text_populations_from_capture, full_text_populations_from_original,

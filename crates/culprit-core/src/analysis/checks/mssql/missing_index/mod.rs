@@ -3,18 +3,14 @@
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_model::finding::CheckInfo;
+
 use culprit_mssql::optimizer_index_check::{DECLARATION, OptimizerIndexes};
 
 pub(crate) mod advisor;
 pub(crate) mod candidates;
 
-pub fn missing_index_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    MissingIndexCheck: missing_index_info,
+    MissingIndexCheck: DECLARATION,
     kit = run,
     evidence = &[Evidence::IndexCatalog, Evidence::Source(crate::source_id::MISSING_INDEXES)],
 );

@@ -6,16 +6,11 @@ use crate::analysis::evidence::Requirement as Evidence;
 use crate::source_id;
 use culprit_check_kit::evidence::requirements::Observation;
 use culprit_model::SnapshotBase;
-use culprit_model::finding::CheckInfo;
 
 use culprit_mssql::pressure_checks::sync_stats_refresh::SyncStatsRefreshDiagnosis;
 
-pub fn sync_stats_refresh_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mssql::pressure_checks::sync_stats_refresh::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    SyncStatsRefreshCheck: sync_stats_refresh_info,
+    SyncStatsRefreshCheck: culprit_mssql::pressure_checks::sync_stats_refresh::DECLARATION,
     kit = run,
     evidence = &[Evidence::Observed(
         Observation::SyncStatsWaits,

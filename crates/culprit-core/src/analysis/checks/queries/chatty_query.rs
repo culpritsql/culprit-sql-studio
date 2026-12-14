@@ -1,17 +1,13 @@
 //! Bind the admitted statement owner and wait policy for the round-trip diagnosis.
 
-use super::{CheckInfo, Finding};
+use super::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::chatty_query::ChattyDiagnosis;
 
-pub fn chatty_query_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::chatty_query::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    ChattyQueryCheck: chatty_query_info,
+    ChattyQueryCheck: culprit_checks::chatty_query::DECLARATION,
     kit = run,
     evidence = &[Evidence::Query(QueryMeasure::Work)],
 );

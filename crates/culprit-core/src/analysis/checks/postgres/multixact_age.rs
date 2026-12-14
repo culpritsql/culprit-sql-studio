@@ -4,7 +4,6 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::Contributed;
-use culprit_model::finding::CheckInfo;
 
 use culprit_postgres_knowledge::multixact::{AgeReading, MultixactAgeDiagnosis};
 
@@ -12,12 +11,8 @@ fn has_multixacts(s: &Snapshot) -> bool {
     crate::facts::postgres::multixacts(s).next().is_some()
 }
 
-pub fn multixact_age_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_postgres_knowledge::multixact::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    MultixactAgeCheck: multixact_age_info,
+    MultixactAgeCheck: culprit_postgres_knowledge::multixact::DECLARATION,
     kit = run,
     evidence = &[Evidence::ObservedFn(has_multixacts, &[crate::source_id::MULTIXACTS])],
 );

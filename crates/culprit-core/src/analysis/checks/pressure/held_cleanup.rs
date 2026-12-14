@@ -1,6 +1,6 @@
 //! Supply the admitted transaction and original retention evidence to the portable check.
 
-use super::{CheckInfo, Finding};
+use super::Finding;
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
@@ -9,12 +9,8 @@ use culprit_check_kit::Contributed;
 use culprit_checks::held_cleanup::HeldCleanupDiagnosis;
 use culprit_model::SnapshotBase;
 
-pub fn held_cleanup_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::held_cleanup::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    HeldCleanupCheck: held_cleanup_info,
+    HeldCleanupCheck: culprit_checks::held_cleanup::DECLARATION,
     kit = run,
     evidence = &[Evidence::Pressure { signal: None, timed_files: false, complete: false }],
 );

@@ -194,9 +194,8 @@ fn native_signed_ticks_unknown_states_and_complete_original_point_roundtrip_with
     assert!(evidence.impacted_schedulers.is_empty());
     assert!(evidence.contributions.iter().all(|row| row.queue_scheduler_id.is_none()));
 }
-#[test]
-fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
-    let row = crate::Observation::engine_sample(
+fn worker_queue() -> crate::Observation {
+    crate::Observation::engine_sample(
         crate::source_id::WORKER_QUEUE,
         "worker-tasks",
         crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(QueueSample {
@@ -207,7 +206,58 @@ fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
             longest_wait_ms: Some("100".into()),
             minimum_wait_ms: 100,
         })),
-    );
+    )
+}
+
+#[test]
+fn a_worker_queue_cannot_be_exported_as_grants_or_as_the_answer_to_an_unasked_question() {
+    use culprit_protocol::captured_snapshot::CapturedPopulation;
+
+    let owner = point().context;
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = crate::test_support::engine(&roster, &owner.target.engine());
+    let capture = CaptureIdentity { observation_id: "worker-queue".into(), revision: None };
+    for (dataset, label, key, expected) in [
+        (SnapshotDataset::Operational, crate::source_id::WORKER_QUEUE, "worker-tasks", true),
+        (SnapshotDataset::Operational, crate::source_id::PENDING_GRANTS, "worker-tasks", false),
+        (SnapshotDataset::Operational, crate::source_id::WORKER_QUEUE, "memory-grants", false),
+        (
+            SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WorkerStarvation)),
+            crate::source_id::WORKER_QUEUE,
+            "worker-tasks",
+            false,
+        ),
+    ] {
+        let source = CollectionDescription {
+            target: owner.target.clone(),
+            partition: SourcePartition::Target,
+            source: label.into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+                dataset,
+                observed_from: owner.observed_from.clone(),
+                observed_until: owner.observed_until.clone(),
+                records: 1,
+                sources: vec![StateSourceCoverage::collected(label.into(), 1)],
+            }),
+        };
+        let mut row = worker_queue();
+        row.source = label.into();
+        row.key = key.into();
+        let record = TelemetryRecord::Operational(row.clone());
+        assert_eq!(source.validate_population([&row], true).is_ok(), expected, "{dataset:?} {label} {key}");
+        assert_eq!(record.validate_retained_native_row(&source).is_ok(), expected, "{dataset:?} {label} {key}");
+        assert_eq!(
+            ExportedRecord::new_in(&source, &capture, record, engine).is_ok(),
+            expected,
+            "{dataset:?} {label} {key}"
+        );
+    }
+}
+
+#[test]
+fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
+    let row = worker_queue();
     assert!(row.has_positive_worker_queue());
     let mut wrong = row.clone();
     wrong.source = crate::source_id::PENDING_GRANTS.into();

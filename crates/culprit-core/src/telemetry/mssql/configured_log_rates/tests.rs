@@ -1,4 +1,4 @@
-use super::super::{CollectionDescription, SnapshotDataset, configured_log_rate_read};
+use super::super::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
@@ -51,11 +51,11 @@ fn observation(point: ConfiguredLogRateLimits) -> crate::Observation {
 fn one_original_point_requires_its_exact_native_key_and_an_honest_body_count() {
     let source = source();
     let mut row = observation(point());
-    assert!(configured_log_rate_read(&source, [&row], true).is_ok());
-    assert!(configured_log_rate_read(&source, [&row, &row], false).is_err());
-    assert!(configured_log_rate_read(&source, [], true).is_err());
+    assert!(ConfiguredLogRateRead::from_rows(&source, [&row], true).is_ok());
+    assert!(ConfiguredLogRateRead::from_rows(&source, [&row, &row], false).is_err());
+    assert!(ConfiguredLogRateRead::from_rows(&source, std::iter::empty::<&crate::Observation>(), true).is_err());
     row.key = "substituted-point".into();
-    assert!(configured_log_rate_read(&source, [&row], false).is_err());
+    assert!(ConfiguredLogRateRead::from_rows(&source, [&row], false).is_err());
 }
 
 #[test]
@@ -73,7 +73,7 @@ fn configured_rate_admission_counts_only_the_singleton_source_inside_a_shared_ca
             snapshot.sources[0].records = 2;
         }
         assert!(snapshot.is_valid());
-        assert_eq!(configured_log_rate_read(&source, [&row], false).is_ok(), sibling);
+        assert_eq!(ConfiguredLogRateRead::from_rows(&source, [&row], false).is_ok(), sibling);
         assert_eq!(record.validate_retained_native_row(&source).is_ok(), sibling);
         assert_eq!(ExportedRecord::new(&source, &capture, record.clone()).is_ok(), sibling);
     }
@@ -130,14 +130,14 @@ fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limi
         let mut point = point();
         point.database_incarnation = incarnation.into();
         point.observed_at = Some(canonical_time(at).unwrap());
-        assert!(configured_log_rate_read(&source, [&observation(point)], true).is_err());
+        assert!(ConfiguredLogRateRead::from_rows(&source, [&observation(point)], true).is_err());
     }
 }
 
 #[test]
 fn same_logical_incarnation_cannot_bind_a_configuration_point_to_a_foreign_owner() {
     let source = source();
-    let captured = configured_log_rate_read(&source, [&observation(point())], true).unwrap();
+    let captured = ConfiguredLogRateRead::from_rows(&source, [&observation(point())], true).unwrap();
     let mut foreign = captured.context.clone();
     let CollectionTarget::Database(database) = &mut foreign.target else { panic!("database context") };
     database.engine = culprit_portable_roster::engine_ids::POSTGRES;
@@ -153,7 +153,7 @@ fn same_logical_incarnation_cannot_bind_a_configuration_point_to_a_foreign_owner
 #[test]
 fn missing_archived_body_keeps_original_count_and_cannot_be_a_complete_empty_read() {
     let source = source();
-    let read = configured_log_rate_read(&source, [], false).unwrap();
+    let read = ConfiguredLogRateRead::from_rows(&source, std::iter::empty::<&crate::Observation>(), false).unwrap();
     assert!(read.is_valid_read(false));
     assert!(!read.is_valid_read(true));
     assert_eq!(read.source.records, 1);

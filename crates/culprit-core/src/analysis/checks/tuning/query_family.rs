@@ -7,14 +7,10 @@ use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
 use culprit_checks::query_family::QueryFamilyDiagnosis;
 use culprit_model::SnapshotBase;
-use culprit_model::finding::CheckInfo;
+
 use culprit_mssql::plan_cache::PlanCacheCheck;
 
-pub fn query_family_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_check_kit::workload_family::DECLARATION.info(engines.roster().engines())
-}
-
-check!(QueryFamilyCheck: query_family_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::FamiliesOrPlanCache)]);
+check!(QueryFamilyCheck: culprit_check_kit::workload_family::DECLARATION, kit = run, evidence = &[Evidence::Query(QueryMeasure::FamiliesOrPlanCache)]);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&bind(context.source, context.base()))

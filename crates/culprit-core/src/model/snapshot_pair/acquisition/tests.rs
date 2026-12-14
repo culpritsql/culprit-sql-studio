@@ -189,6 +189,43 @@ fn postgres_acquisition_keeps_native_scan_order_and_checks_the_owner() {
 }
 
 #[test]
+fn admitting_both_engines_does_not_make_another_sources_native_read_part_of_the_snapshot() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut draft: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
+    let owner = roster.require(&engine_ids::POSTGRES).unwrap();
+    assert!(ResolvedSnapshot::open(&draft, &roster, owner).is_ok());
+    let mut foreign = clickhouse_demo();
+    assert!(ResolvedSnapshot::resolve(&foreign, &roster).is_ok());
+    draft.observations.push(foreign.observations.remove(0));
+    assert!(ResolvedSnapshot::open(&draft, &roster, owner).is_err());
+    assert!(draft.checked_pair().is_err());
+}
+
+#[test]
+fn a_native_plan_cache_cannot_be_attached_to_a_different_database_engine() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut draft: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
+    let mut original: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
+    let cache = culprit_mssql::plan_cache::PlanCacheUse {
+        single_use_plans: 2.0,
+        single_use_bytes: 4096.0,
+        total_plans: 20.0,
+        total_bytes: 65536.0,
+    };
+    original.plan_cache = Some(cache.clone());
+    assert!(ResolvedSnapshot::resolve(&original, &roster).is_ok());
+    let mut wire = serde_json::to_value(&draft).unwrap();
+    wire["plan_cache"] = serde_json::to_value(&cache).unwrap();
+    draft.plan_cache = Some(cache);
+    assert!(ResolvedSnapshot::resolve(&draft, &roster).is_err());
+    assert!(draft.checked_pair().is_err());
+    assert!(serde_json::from_value::<SnapshotDraft>(wire).is_err());
+}
+
+#[test]
 fn portable_input_cannot_smuggle_another_engines_native_observation() {
     let mut draft: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();

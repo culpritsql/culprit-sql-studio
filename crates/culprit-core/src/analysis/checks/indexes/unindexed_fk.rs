@@ -1,6 +1,6 @@
 //! Supply admitted relation, plan, and counter evidence to the portable foreign-key rule.
 
-use super::{CheckInfo, Finding, Snapshot, diagnosis};
+use super::{Finding, Snapshot, diagnosis};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::foreign_keys as portable;
@@ -8,12 +8,8 @@ use culprit_checks::indexes::foreign_keys as portable;
 use culprit_model::EngineId;
 use culprit_model::catalog::ForeignKey;
 
-pub fn unindexed_fk_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    portable::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    UnindexedFkCheck: unindexed_fk_info,
+    UnindexedFkCheck: portable::DECLARATION,
     kit = run,
     evidence = &[Evidence::IndexCatalog, Evidence::ForeignKeys],
 );

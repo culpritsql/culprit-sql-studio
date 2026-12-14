@@ -1,18 +1,14 @@
 //! Attach the qualified original native statement-cache row to its Kit finding.
 
 use crate::analysis::checks::context::CheckContext;
-use culprit_model::{finding::CheckInfo, key};
+use culprit_model::finding::key;
 
 use crate::analysis::checks::pressure::*;
 use crate::{analysis::evidence::Requirement as Evidence, source_id};
 use culprit_mssql::memory_grant::MemoryGrantDiagnosis;
 
-pub fn memory_grant_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mssql::memory_grant::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    MemoryGrantCheck: memory_grant_info,
+    MemoryGrantCheck: culprit_mssql::memory_grant::DECLARATION,
     kit = run,
     evidence = &[Evidence::Source(source_id::GRANTS), Evidence::Incomplete(key!("evidence.statement_grants_historical"))],
 );

@@ -8,14 +8,9 @@ use culprit_check_kit::evidence::requirements::Observation;
 use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_checks::sequence_capacity::{CapacityEvidence, SequenceCapacityDiagnosis};
 use culprit_model::SnapshotBase;
-use culprit_model::finding::CheckInfo;
-
-pub fn sequence_capacity_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::sequence_capacity::DECLARATION.info(engines.roster().engines())
-}
 
 check!(
-    SequenceCapacityCheck: sequence_capacity_info,
+    SequenceCapacityCheck: culprit_checks::sequence_capacity::DECLARATION,
     kit = run,
     evidence = &[Evidence::Observed(Observation::Sequences, &[crate::source_id::SEQUENCE_CAPACITY])],
 );

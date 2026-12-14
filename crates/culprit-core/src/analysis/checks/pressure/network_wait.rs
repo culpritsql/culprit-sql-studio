@@ -6,15 +6,11 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::network_wait::NetworkWaitDiagnosis;
 use culprit_model::Result;
-use culprit_model::finding::CheckInfo;
+
 use culprit_model::waits::WaitClass;
 
-pub fn network_wait_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::network_wait::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    NetworkWaitCheck: network_wait_info,
+    NetworkWaitCheck: culprit_checks::network_wait::DECLARATION,
     kit = run,
     evidence = &[Evidence::Query(QueryMeasure::Waits(WaitClass::Network))],
 );

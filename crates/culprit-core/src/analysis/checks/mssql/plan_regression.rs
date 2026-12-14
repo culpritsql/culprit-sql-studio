@@ -4,17 +4,12 @@ use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_model::finding::CheckInfo;
+
 #[cfg(test)]
-use culprit_model::t;
 use culprit_mssql::workload_advice::plan_regression::PlanRegression;
 
-pub fn plan_regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mssql::workload_advice::plan_regression::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    PlanRegressionCheck: plan_regression_info,
+    PlanRegressionCheck: culprit_mssql::workload_advice::plan_regression::DECLARATION,
     kit = run,
     evidence = &[Evidence::Query(QueryMeasure::PlanVariants)],
 );
@@ -191,8 +186,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
         let engine = roster.require(&snapshot.server.engine).unwrap();
         let engines = crate::CheckEngines::Admitted(&roster);
-        let kit_ids =
-            crate::analysis::checks::builtins().into_iter().map(|slot| slot.info_in(engines).id).collect::<Vec<_>>();
+        let kit_ids = crate::analysis::checks::builtins().map(|slot| slot.info_in(engines).id).collect::<Vec<_>>();
         for id in ["plan-regression", "tuning-advice"] {
             assert_eq!(kit_ids.iter().filter(|registered| registered.as_str() == id).count(), 1);
         }
@@ -235,7 +229,10 @@ mod tests {
         let slots = inputs.contributions(supplied).unwrap();
         let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
         let regression = PlanRegression::bind(inputs.base());
-        assert_eq!(super::plan_regression_info(engines).id, culprit_check_kit::Diagnosis::declaration(&regression).id);
+        assert!(std::ptr::eq(
+            crate::analysis::checks::KitCheck::declaration(&super::PlanRegressionCheck),
+            culprit_check_kit::Diagnosis::declaration(&regression),
+        ));
         let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(resolved, &scan).unwrap();
         let optimizer = super::super::optimizer_inputs(resolved, catalog).unwrap();
         let advice = culprit_mssql::workload_advice::tuning::TuningCheck::bind(optimizer);

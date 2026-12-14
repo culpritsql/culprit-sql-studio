@@ -5,15 +5,11 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::TableMeasure;
 use culprit_model::SnapshotBase;
-use culprit_model::finding::CheckInfo;
+
 use culprit_mssql::heap_table::HeapTableDiagnosis;
 
-pub fn heap_table_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mssql::heap_table::DECLARATION.info(engines.roster().engines())
-}
-
 check!(
-    HeapTableCheck: heap_table_info,
+    HeapTableCheck: culprit_mssql::heap_table::DECLARATION,
     kit = run,
     evidence = &[Evidence::Tables(TableMeasure::Heap)],
 );

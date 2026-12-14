@@ -7,14 +7,9 @@ use culprit_check_kit::Contributed;
 use culprit_check_kit::evidence::requirements::Observation;
 use culprit_checks::operational_errors::OperationalErrorsDiagnosis;
 use culprit_model::SnapshotBase;
-use culprit_model::finding::CheckInfo;
-
-pub fn operational_errors_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::operational_errors::DECLARATION.info(engines.roster().engines())
-}
 
 check!(
-    OperationalErrorsCheck: operational_errors_info,
+    OperationalErrorsCheck: culprit_checks::operational_errors::DECLARATION,
     kit = run,
     evidence = &[Evidence::Observed(
         Observation::OperationalCounters,

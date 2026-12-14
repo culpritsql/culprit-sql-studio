@@ -6,14 +6,9 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_checks::untrusted_constraint::UntrustedConstraintDiagnosis;
 use culprit_model::SnapshotBase;
-use culprit_model::finding::CheckInfo;
-
-pub fn untrusted_constraint_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::untrusted_constraint::DECLARATION.info(engines.roster().engines())
-}
 
 check!(
-    UntrustedConstraintCheck: untrusted_constraint_info,
+    UntrustedConstraintCheck: culprit_checks::untrusted_constraint::DECLARATION,
     kit = run,
     evidence = &[Evidence::Source(crate::source_id::CONSTRAINTS)],
 );
@@ -33,7 +28,7 @@ fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>>
 
 #[cfg(test)]
 mod tests {
-    use super::untrusted_constraint_info;
+    use crate::analysis::checks::KitCheck;
     use culprit_model::{Profile, Roster, profile::ReportingProfile};
     use culprit_postgres_portable::PROFILE as RELATIONAL;
     use culprit_sqlite_portable::PROFILE as FILE;
@@ -52,9 +47,10 @@ mod tests {
             ..FILE
         };
         let roster = Roster::new([&VALIDATION_ONLY, &GROUPING_ONLY], &[]).unwrap();
-        let info = untrusted_constraint_info(crate::CheckEngines::Admitted(&roster));
+        let info = super::UntrustedConstraintCheck.info_in(crate::CheckEngines::Admitted(&roster));
         assert_eq!(info.engines, vec![VALIDATION_ONLY.id.clone()]);
-        let families = crate::analysis::checks::tuning::query_family_info(crate::CheckEngines::Admitted(&roster));
+        let families =
+            crate::analysis::checks::tuning::QueryFamilyCheck.info_in(crate::CheckEngines::Admitted(&roster));
         assert_eq!(families.engines, vec![GROUPING_ONLY.id.clone()]);
     }
 }
