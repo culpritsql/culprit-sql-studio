@@ -56,8 +56,8 @@ pub fn assert_tempdb_metadata_memory_capture(
     );
     if expected_enabled == Some(true) {
         let consumer = TempdbMetadataConsumer::from_original(sets[1], &context).unwrap();
-        assert_eq!(consumer.allocated_bytes(), Some("9007199254740993"));
-        assert_eq!(consumer.used_bytes(), Some("9007199254740992"));
+        assert_eq!(consumer.allocated_bytes(), Some(9_007_199_254_740_993));
+        assert_eq!(consumer.used_bytes(), Some(9_007_199_254_740_992));
         assert!(consumer.usage_is_applicable());
         assert_eq!(consumer.sample().scope, MeasurementScope::Server);
         assert_eq!(consumer.database_created(), feature.database_created());

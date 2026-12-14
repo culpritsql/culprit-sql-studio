@@ -198,7 +198,7 @@ fn scalar(counters: &NativeCounterSet, key: &str, native_name: &str, unit: Count
         return Err(culprit_model::locate_error!(invalid()));
     }
     let MeasurementValue::Integer(value) = &sample.value else { return Err(culprit_model::locate_error!(invalid())) };
-    canonical_counter(value).ok_or_else(|| culprit_model::locate_error!(invalid()))
+    Ok(value.get())
 }
 
 fn canonical_counter(value: &str) -> Option<u64> {

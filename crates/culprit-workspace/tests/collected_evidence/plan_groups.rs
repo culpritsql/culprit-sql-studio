@@ -161,7 +161,7 @@ async fn a_wait_for_a_third_plan_cannot_join_through_the_query_cohort_alone() {
     wait.key.native.qualifiers.insert("plan_id".into(), third.identity.plan_id.clone());
     wait.key.references.plan =
         Some(NativeDefinitionReference { native: third.identity.native(), definition_id: Some(third.id.clone()) });
-    wait.total = MeasurementValue::Integer("4000".into());
+    wait.total = MeasurementValue::count(4000);
     records.extend([TelemetryRecord::PlanDefinition(third), TelemetryRecord::QueryWaits(wait)]);
     let fixture = Fixture::new(source, records).await;
     let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();

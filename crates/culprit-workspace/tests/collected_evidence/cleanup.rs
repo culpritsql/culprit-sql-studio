@@ -60,14 +60,14 @@ async fn a_read_only_snapshot_is_only_a_retention_candidate_with_zero_unknown_or
         match case {
             CleanupCase::LocalSnapshotZeroVersions => {
                 assert_eq!(coverage.state, SourceState::Collected);
-                assert_eq!(observed, Some(MeasurementValue::Integer("0".into())));
+                assert_eq!(observed, Some(MeasurementValue::count(0)));
             }
             CleanupCase::LocalSnapshotUnknownVersions => {
                 assert_eq!(coverage.state, SourceState::Unavailable);
                 assert_eq!(coverage.error_code, Some(culprit_model::error::ErrorCode::PermissionDenied));
                 assert_eq!(observed, None, "an unavailable native gauge cannot become measured zero");
             }
-            CleanupCase::LocalSnapshotProtector => assert_eq!(observed, Some(MeasurementValue::Integer("64".into()))),
+            CleanupCase::LocalSnapshotProtector => assert_eq!(observed, Some(MeasurementValue::count(64))),
             _ => unreachable!(),
         }
         assert!(
@@ -97,14 +97,14 @@ async fn local_cleanup_distinguishes_logged_generator_from_zero_log_snapshot_and
         assert!(analysis.context.records.iter().any(|row| matches!(&row.row.record,
             TelemetryRecord::Operational(row) if row.source == source_id::VERSION_STORE
                 && matches!(&row.body, culprit_core::ObservationBody::CounterSample(counter)
-                    if counter.value == MeasurementValue::Integer("64".into())))));
+                    if counter.value == MeasurementValue::count(64)))));
     }
     let recovered = analyze_case(CleanupCase::LocalRecoveredHorizon).await;
     assert!(recovered.report.entries.iter().all(|entry| entry.mechanisms.is_empty()));
     assert!(
         recovered.context.records.iter().any(|row| matches!(&row.row.record,
         TelemetryRecord::Operational(row) if matches!(&row.body, culprit_core::ObservationBody::CounterSample(counter)
-            if counter.value == MeasurementValue::Integer("64".into())))),
+            if counter.value == MeasurementValue::count(64)))),
         "ending the original protection does not prove immediate native byte reclamation"
     );
     let unavailable = analyze_case(CleanupCase::LocalUnavailableHorizon).await;

@@ -39,10 +39,10 @@ fn original() -> (NativeReadContext, NativeCounterSet) {
         scope: culprit_model::MeasurementScope::Server,
         counters: MSSQL_PROCESS_CPU_COUNTERS
             .into_iter()
-            .zip(["9007199254740993", "0"])
+            .zip([9_007_199_254_740_993, 0])
             .map(|(name, value)| NativeCounterSample {
                 key: name.into(),
-                value: MeasurementValue::Integer(value.into()),
+                value: MeasurementValue::count(value),
                 unit: CounterUnit::Milliseconds,
                 nature: CounterNature::Cumulative,
                 scope: culprit_model::MeasurementScope::Server,
@@ -70,7 +70,7 @@ fn exact_process_totals_zero_and_unknown_roundtrip_without_a_cpu_percentage() {
     let (context, sample) = original();
     let sample: NativeCounterSet = serde_json::from_slice(&serde_json::to_vec(&sample).unwrap()).unwrap();
     let point = MssqlProcessCpuPoint::from_original(&sample, &context).unwrap();
-    assert_eq!((point.user_ms(), point.kernel_ms()), (Some("9007199254740993"), Some("0")));
+    assert_eq!((point.user_ms(), point.kernel_ms()), (Some(9_007_199_254_740_993), Some(0)));
     let mut unknown = sample.clone();
     unknown.counters.clear();
     let point = MssqlProcessCpuPoint::from_original(&unknown, &context).unwrap();
@@ -107,7 +107,12 @@ fn wrong_units_gauge_reset_duplicate_negative_and_inverted_ticks_never_become_cp
             1 => bad.counters[0].nature = CounterNature::Gauge,
             2 => bad.counters[0].reset = culprit_model::time::ResetMarker::Unknown,
             3 => bad.counters.push(bad.counters[0].clone()),
-            4 => bad.counters[0].value = MeasurementValue::Integer("-1".into()),
+            4 => {
+                let mut wire = serde_json::to_value(&bad).unwrap();
+                wire["counters"][0]["value"]["value"] = serde_json::json!("-1");
+                assert!(serde_json::from_value::<culprit_model::native_counters::NativeCounterSet>(wire).is_err());
+                bad.counters[0].value = MeasurementValue::count(i64::MAX as u64 + 1);
+            }
             5 => {
                 bad.properties.insert("sample_ms_ticks".into(), "99".into());
             }

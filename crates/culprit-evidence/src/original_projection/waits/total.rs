@@ -1,7 +1,7 @@
 //! Accumulate exact native integers before unit conversion. A failed addition can
 //! weaken coverage but cannot erase a larger, independently observed lower bound.
 use culprit_model::{
-    native_counters::{MAX_EXACT_COUNT, exact_count},
+    native_counters::MAX_EXACT_COUNT,
     runtime_measurement::{MeasurementValue, RuntimeMetricUnit},
     waits::WaitSum,
 };
@@ -57,7 +57,7 @@ struct TimeUnitTotal {
 impl TimeUnitTotal {
     fn from_native(unit: RuntimeMetricUnit, value: &MeasurementValue) -> Option<Self> {
         let (integer, real) = match value {
-            MeasurementValue::Integer(value) => (exact_count(value)?, 0.0),
+            MeasurementValue::Integer(value) => (value.exact_count()?, 0.0),
             MeasurementValue::Real(value) => (0, *value),
         };
         Some(Self { unit, integer, real })
@@ -77,14 +77,8 @@ mod tests {
     fn inexact_wait_fragments_preserve_the_strongest_observation_in_either_order() {
         let large = MAX_EXACT_COUNT as f64;
         for (small, big) in [
-            (
-                (MeasurementValue::Integer("1".into()), Milliseconds),
-                (MeasurementValue::Integer(MAX_EXACT_COUNT.to_string()), Milliseconds),
-            ),
-            (
-                (MeasurementValue::Real(1.0), Milliseconds),
-                (MeasurementValue::Integer(MAX_EXACT_COUNT.to_string()), Milliseconds),
-            ),
+            ((MeasurementValue::count(1), Milliseconds), (MeasurementValue::count(MAX_EXACT_COUNT), Milliseconds)),
+            ((MeasurementValue::Real(1.0), Milliseconds), (MeasurementValue::count(MAX_EXACT_COUNT), Milliseconds)),
             ((MeasurementValue::Real(0.001), Seconds), (MeasurementValue::Real(large), Milliseconds)),
         ] {
             for (first, second) in [(&small, &big), (&big, &small)] {
@@ -104,8 +98,8 @@ mod tests {
         assert_eq!(unit.milliseconds(MAX_EXACT_COUNT as f64), Some(observed));
         for [first, second] in [[large, 1], [1, large]] {
             let mut total = WaitTotal::default();
-            assert!(total.add(&MeasurementValue::Integer(first.to_string()), unit));
-            assert!(!total.add(&MeasurementValue::Integer(second.to_string()), unit));
+            assert!(total.add(&MeasurementValue::count(first), unit));
+            assert!(!total.add(&MeasurementValue::count(second), unit));
             assert_eq!(total.observed_ms(), observed);
         }
     }
@@ -113,10 +107,10 @@ mod tests {
     #[test]
     fn unsupported_wait_values_do_not_remove_supported_subtotals() {
         let mut total = WaitTotal::default();
-        assert!(total.add(&MeasurementValue::Integer("0".into()), Milliseconds));
+        assert!(total.add(&MeasurementValue::count(0), Milliseconds));
         assert!(total.add(&MeasurementValue::Real(0.25), Seconds));
         assert!(!total.add(&MeasurementValue::Real(f64::MAX), Seconds));
-        assert!(!total.add(&MeasurementValue::Integer((MAX_EXACT_COUNT + 1).to_string()), Milliseconds));
+        assert!(!total.add(&MeasurementValue::count(MAX_EXACT_COUNT + 1), Milliseconds));
         assert_eq!(total.observed_ms(), 250.0);
         assert!(total.add(&MeasurementValue::Real(0.5), Milliseconds));
         assert_eq!(total.observed_ms(), 250.5);

@@ -315,7 +315,7 @@ mod tests {
             totals: vec![StatementCounter {
                 key: RuntimeMetricKey::Errors,
                 unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer("7".into()),
+                total: MeasurementValue::count(7),
             }],
             distributions: Vec::new(),
         };
@@ -364,7 +364,7 @@ mod tests {
                     scope: MeasurementScope::Database,
                     unit: CounterUnit::Count,
                     nature: CounterNature::Cumulative,
-                    value: MeasurementValue::Integer("12".into()),
+                    value: MeasurementValue::count(12),
                     reset: ResetMarker::Generation("gen-private".into()),
                 }],
                 ratios: Vec::new(),

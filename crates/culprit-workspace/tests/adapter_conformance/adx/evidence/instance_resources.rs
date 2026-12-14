@@ -139,7 +139,7 @@ async fn process_cpu_counter_sets_replay_original_nullable_totals_source_clock_a
                     assert!(point.user_ms().is_none() && point.kernel_ms().is_none());
                 }
                 if case == crate::capture_fixtures::instance_resources::ProcessCpuCase::Exact {
-                    assert_eq!(point.user_ms(), Some("9007199254740993"));
+                    assert_eq!(point.user_ms(), Some(9_007_199_254_740_993));
                 }
                 points += 1;
             }

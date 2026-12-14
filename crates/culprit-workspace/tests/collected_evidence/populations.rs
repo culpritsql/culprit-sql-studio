@@ -397,7 +397,7 @@ async fn the_maximum_declared_population_set_assigns_every_measurement_to_one_in
         runtime.metrics[0].average = Some(1.0);
         runtime.metrics[0].minimum = Some(MeasurementValue::Real(0.5));
         runtime.metrics[0].maximum = Some(MeasurementValue::Real(2.0));
-        wait.total = MeasurementValue::Integer((index + 1).to_string());
+        wait.total = MeasurementValue::count(index as u64 + 1);
         records.push(TelemetryRecord::QueryRuntime(runtime));
         records.push(TelemetryRecord::QueryWaits(wait));
     }

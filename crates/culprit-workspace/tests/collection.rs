@@ -1990,7 +1990,7 @@ fn operational_rows(scenario: Scenario) -> Vec<TelemetryRecord> {
                 StatementCounter {
                     key: RuntimeMetricKey::Executions,
                     unit: RuntimeMetricUnit::Count,
-                    total: MeasurementValue::Integer("9007199254740993".into()),
+                    total: MeasurementValue::count(9_007_199_254_740_993),
                 },
                 StatementCounter {
                     key: RuntimeMetricKey::Duration,
@@ -2000,7 +2000,7 @@ fn operational_rows(scenario: Scenario) -> Vec<TelemetryRecord> {
                 StatementCounter {
                     key: RuntimeMetricKey::LogicalReads,
                     unit: RuntimeMetricUnit::Pages { bytes_per_page: 16384 },
-                    total: MeasurementValue::Integer("7".into()),
+                    total: MeasurementValue::count(7),
                 },
             ],
         };
@@ -2221,7 +2221,7 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
     let culprit_core::telemetry::TelemetryRecord::Operational(row) = record.record else { panic!("operational") };
     let culprit_core::ObservationBody::StatementCounters(sample) = row.body else { panic!("statement counters") };
     assert_eq!(sample.reset, culprit_model::time::ResetMarker::Unknown);
-    assert_eq!(sample.totals[0].total, MeasurementValue::Integer("9007199254740993".into()));
+    assert_eq!(sample.totals[0].total, MeasurementValue::count(9_007_199_254_740_993));
     assert_eq!(sample.totals.len(), 3, "unknown CPU measurements stay absent");
 }
 

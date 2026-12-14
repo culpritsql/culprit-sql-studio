@@ -397,7 +397,9 @@ async fn nullable_runtime_means_keep_exact_bigint_endpoints_counts_and_native_re
         let TelemetryRecord::QueryRuntime(first) = &capture.records()[0].row().record else { panic!() };
         let duration = first.metric(&RuntimeMetricKey::Duration).unwrap();
         assert_eq!(duration.average.is_none(), missing);
-        assert!(matches!(&duration.last,Some(MeasurementValue::Integer(value)) if value=="9007199254740993"));
+        assert!(
+            matches!(&duration.last,Some(MeasurementValue::Integer(value)) if value.get() == 9_007_199_254_740_993)
+        );
         let schema = fixture.catalog.get(TelemetryStream::QueryRuntime).unwrap();
         let column = schema.columns().iter().position(|column| column.name == "Metrics").unwrap();
         let mut rows = fixture.rows_for(EvidenceFamily::QueryRuntime);

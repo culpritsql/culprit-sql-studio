@@ -146,7 +146,7 @@ fn title(key: &RuntimeMetricKey) -> String {
 
 pub(crate) fn format_value(value: &MeasurementValue, unit: RuntimeMetricUnit, quantity_key: &str) -> String {
     match value {
-        MeasurementValue::Integer(value) => format_quantity(format::digits(value.clone()), unit, quantity_key),
+        MeasurementValue::Integer(value) => format_quantity(format::digits(value.to_string()), unit, quantity_key),
         MeasurementValue::Real(value) => format_number(*value, unit, quantity_key),
     }
 }

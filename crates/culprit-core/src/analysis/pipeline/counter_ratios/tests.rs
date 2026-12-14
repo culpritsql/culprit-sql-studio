@@ -21,7 +21,7 @@ fn sample() -> NativeCounterSet {
     .into_iter()
     .map(|(key, value, nature, code)| NativeCounterSample {
         key: key.into(),
-        value: MeasurementValue::Integer(value.to_string()),
+        value: MeasurementValue::count(value),
         unit: CounterUnit::Count,
         nature,
         scope: MeasurementScope::Server,
@@ -66,7 +66,7 @@ fn exact_counts_and_aggregate_ratio_are_text_metrics_without_a_grade_rate_or_cur
 #[test]
 fn missing_and_rejected_inputs_stay_unknown_while_zero_remains_zero() {
     let mut point = sample();
-    point.counters[0].value = MeasurementValue::Integer("0".into());
+    point.counters[0].value = MeasurementValue::count(0);
     let report = explain(&[point.clone()], None, true).unwrap();
     assert_eq!(report.entries[0].metrics[0].text.as_deref(), Some("0"));
     assert_eq!(report.entries[0].metrics[2].text.as_deref(), Some("0.00%"));

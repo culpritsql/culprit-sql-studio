@@ -26,18 +26,14 @@ fn context() -> NativeReadContext {
     }
 }
 
-fn row(key: RuntimeMetricKey, value: &str) -> crate::Observation {
+fn row(key: RuntimeMetricKey, value: u64) -> crate::Observation {
     let sample = StatementCounterSample {
         member: None,
         identity: NativeQueryIdentity { query_id: "native-query".into(), qualifiers: Default::default() },
         scope: MeasurementScope::Database,
         observed_at: "2020-01-01T12:00:00.123456789Z".into(),
         reset: ResetMarker::Unknown,
-        totals: vec![StatementCounter {
-            key,
-            unit: RuntimeMetricUnit::Count,
-            total: MeasurementValue::Integer(value.into()),
-        }],
+        totals: vec![StatementCounter { key, unit: RuntimeMetricUnit::Count, total: MeasurementValue::count(value) }],
         distributions: vec![],
     };
     crate::Observation::sample(
@@ -49,7 +45,7 @@ fn row(key: RuntimeMetricKey, value: &str) -> crate::Observation {
 
 #[test]
 fn statement_points_preserve_exact_identity_time_and_reset_and_reuse_native_temp_explanations() {
-    let observation = row(RuntimeMetricKey::TemporaryDiskTables, "9007199254740993");
+    let observation = row(RuntimeMetricKey::TemporaryDiskTables, 9_007_199_254_740_993);
     let report = report_for(&context(), &[&observation], None).unwrap();
     let entry = &report.entries[0];
     assert_eq!(entry.observation_key, observation.key);
@@ -67,11 +63,11 @@ fn statement_points_preserve_exact_identity_time_and_reset_and_reuse_native_temp
 
 #[test]
 fn recorded_zero_and_unmeasured_fields_remain_distinct_without_silently_hiding_a_statement() {
-    let zero = row(RuntimeMetricKey::TemporaryTables, "0");
+    let zero = row(RuntimeMetricKey::TemporaryTables, 0);
     let observed = report_for(&context(), &[&zero], None).unwrap();
     assert!(!observed.entries[0].work[0].metrics.is_empty());
     assert!(!observed.limitations.contains(&t!("view.statement_work.limit.unmeasured")));
-    let unknown = row(RuntimeMetricKey::Executions, "0");
+    let unknown = row(RuntimeMetricKey::Executions, 0);
     let unknown = report_for(&context(), &[&unknown], None).unwrap();
     assert_eq!(unknown.entries.len(), 1);
     assert!(unknown.entries[0].work.is_empty());
@@ -80,7 +76,7 @@ fn recorded_zero_and_unmeasured_fields_remain_distinct_without_silently_hiding_a
 
 #[test]
 fn errors_only_points_and_warnings_keep_exact_native_counts_without_rates_or_temporary_work() {
-    let errors = row(RuntimeMetricKey::Errors, "9007199254740993");
+    let errors = row(RuntimeMetricKey::Errors, 9_007_199_254_740_993);
     let report = report_for(&context(), &[&errors], None).unwrap();
     let entry = &report.entries[0];
     assert!(entry.work.is_empty());
@@ -89,12 +85,12 @@ fn errors_only_points_and_warnings_keep_exact_native_counts_without_rates_or_tem
     assert_eq!(entry.outcomes.warnings, None);
     assert_eq!(entry.outcome_metrics[0].text.as_deref(), Some("9007199254740993"));
     assert!(report.limitations.contains(&t!("view.statement_work.limit.outcomes")));
-    let warnings = row(RuntimeMetricKey::Warnings, "18446744073709551615");
+    let warnings = row(RuntimeMetricKey::Warnings, u64::MAX);
     let report = report_for(&context(), &[&warnings], None).unwrap();
     assert_eq!(report.entries[0].outcomes.errors, None);
     assert_eq!(report.entries[0].outcomes.warnings, Some(culprit_model::Counter::new(u64::MAX)));
     assert_eq!(report.entries[0].reset, ResetMarker::Unknown);
-    let zero = row(RuntimeMetricKey::Errors, "0");
+    let zero = row(RuntimeMetricKey::Errors, 0);
     assert_eq!(
         report_for(&context(), &[&zero], None).unwrap().entries[0].outcomes.errors,
         Some(culprit_model::Counter::new(0))
@@ -103,7 +99,7 @@ fn errors_only_points_and_warnings_keep_exact_native_counts_without_rates_or_tem
 
 #[test]
 fn original_counter_roster_survives_partial_read_without_fabricated_zero_or_healthy_empty() {
-    let original = row(RuntimeMetricKey::Errors, "7");
+    let original = row(RuntimeMetricKey::Errors, 7);
     let snapshot = StatementCounterSnapshot {
         source: original.source.to_string(),
         context: Some(Box::new(context())),
@@ -123,7 +119,7 @@ fn original_counter_roster_survives_partial_read_without_fabricated_zero_or_heal
 
 #[test]
 fn conflicting_source_state_duplicate_identity_or_non_database_scope_is_rejected() {
-    let observation = row(RuntimeMetricKey::TemporaryTables, "1");
+    let observation = row(RuntimeMetricKey::TemporaryTables, 1);
     assert!(report_for(&context(), &[&observation, &observation], None).is_err());
     for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
         let source = SourceOutcome {
@@ -198,7 +194,7 @@ fn node_row(user: &str, top: &str) -> crate::Observation {
         totals: vec![StatementCounter {
             key: RuntimeMetricKey::TemporaryBlocksWritten,
             unit: RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
-            total: MeasurementValue::Integer("9007199254740993".into()),
+            total: MeasurementValue::count(9_007_199_254_740_993),
         }],
         distributions: vec![],
     };
@@ -220,7 +216,7 @@ fn statement_points_cannot_cross_their_recorded_population_scope() {
     assert_eq!(first.scope, MeasurementScope::Node);
     assert!(!other.is_valid());
 
-    let mut database = row(RuntimeMetricKey::Errors, "1");
+    let mut database = row(RuntimeMetricKey::Errors, 1);
     assert_eq!(database.scope, MeasurementScope::Database);
     database.scope = MeasurementScope::Node;
     assert!(!database.is_valid());

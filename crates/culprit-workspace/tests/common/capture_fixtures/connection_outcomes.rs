@@ -206,7 +206,7 @@ fn counter(
 ) -> NativeCounterSample {
     NativeCounterSample {
         key: key.into(),
-        value: MeasurementValue::Integer(value.to_string()),
+        value: MeasurementValue::count(value),
         unit: CounterUnit::Count,
         nature,
         scope,

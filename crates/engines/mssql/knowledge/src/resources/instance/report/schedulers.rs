@@ -150,6 +150,9 @@ fn entry(point: &MssqlSchedulerPoint<'_>, observation_key: String) -> Result<Sch
     for field in MSSQL_SCHEDULER_FIELDS.iter().filter(|field| !matches!(field.kind, MssqlNativeFieldKind::Identity)) {
         let (value, unqualified, availability) = match point.field(field)? {
             MssqlNativeFieldValue::Observed(value) => (Some(value.into()), None, SchedulerFieldAvailability::Observed),
+            MssqlNativeFieldValue::Counter(value) => {
+                (Some(value.to_string()), None, SchedulerFieldAvailability::Observed)
+            }
             MssqlNativeFieldValue::Unqualified { native_value, required_global_trace_flag } => (
                 None,
                 Some(SchedulerUnqualifiedValue { native_value: native_value.into(), required_global_trace_flag }),
@@ -306,9 +309,11 @@ mod tests {
                 }
                 MssqlNativeFieldKind::Counter { unit, nature } => sample.counters.push(NativeCounterSample {
                     key: field.name.into(),
-                    value: MeasurementValue::Integer(
-                        if field.name == "work_queue_count" { "9007199254740993" } else { "0" }.into(),
-                    ),
+                    value: MeasurementValue::count(if field.name == "work_queue_count" {
+                        9_007_199_254_740_993
+                    } else {
+                        0
+                    }),
                     unit,
                     nature,
                     scope: MeasurementScope::Server,

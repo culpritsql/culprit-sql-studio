@@ -225,7 +225,7 @@ fn counter_set(after: bool, case: ReadableSecondaryCase) -> NativeCounterSet {
             native_object: "pg_stat_database_conflicts".into(),
             native_type: None,
             native_instance: None,
-            value: MeasurementValue::Integer(count.to_string()),
+            value: MeasurementValue::count(count),
             unit: CounterUnit::Count,
             nature: CounterNature::Cumulative,
             scope: MeasurementScope::Database,

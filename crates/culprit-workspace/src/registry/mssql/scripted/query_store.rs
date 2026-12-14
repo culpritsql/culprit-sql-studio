@@ -460,7 +460,7 @@ async fn query_store_history_streams_runtime_and_wait_fragments_through_binding(
     let TelemetryRecord::QueryWaits(bound_wait) = &exported_wait.record else { panic!("wait fragment") };
     assert!(bound_wait.is_valid());
     assert_eq!(bound_wait.category, "250");
-    assert_eq!(bound_wait.total, MeasurementValue::Integer("9007199254740993".into()));
+    assert_eq!(bound_wait.total, MeasurementValue::count(9_007_199_254_740_993));
     assert_eq!(bound_wait.category_description.as_deref(), Some("Future wait category"));
     assert_eq!(bound_wait.outcome_description.as_deref(), Some("Aborted"));
 

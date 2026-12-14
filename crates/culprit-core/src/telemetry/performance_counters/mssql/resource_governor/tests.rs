@@ -49,7 +49,7 @@ fn original() -> (CollectionDescription, NativeCounterSet) {
         scope: culprit_model::MeasurementScope::Server,
         counters: vec![NativeCounterSample {
             key: "completed".into(),
-            value: MeasurementValue::Integer("9007199254740993".into()),
+            value: MeasurementValue::count(9_007_199_254_740_993),
             unit: CounterUnit::Count,
             nature: CounterNature::Cumulative,
             scope: culprit_model::MeasurementScope::Server,

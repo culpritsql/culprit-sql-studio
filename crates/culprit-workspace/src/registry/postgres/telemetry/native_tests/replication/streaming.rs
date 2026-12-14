@@ -2,16 +2,13 @@ use super::support::*;
 use culprit_core::telemetry::PostgresReplicationGauge;
 use culprit_core::telemetry::*;
 use culprit_model::resources::ReplicaRole;
-use culprit_model::{replication::NativeReplicationSample, runtime_measurement::MeasurementValue};
+use culprit_model::{native_counters::counter_number, replication::NativeReplicationSample};
 use culprit_protocol::replication_pressure::ReplicationSource;
 use futures_util::FutureExt;
 use std::{collections::BTreeMap, time::Duration};
 
 fn counter(sample: &NativeReplicationSample, key: &str) -> f64 {
-    match &sample.measurements.counters.iter().find(|counter| counter.key == key).unwrap().value {
-        MeasurementValue::Real(value) => *value,
-        MeasurementValue::Integer(value) => value.parse().unwrap(),
-    }
+    counter_number(&sample.measurements, key).unwrap()
 }
 
 fn sender_for<'a>(snapshot: &'a ReplicationSnapshot, application: &str) -> &'a NativeReplicationSample {

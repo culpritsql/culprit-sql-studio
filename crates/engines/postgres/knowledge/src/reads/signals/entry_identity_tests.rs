@@ -33,7 +33,7 @@ fn query(row: &Row) -> QueryStat {
         StatementCounter {
             key: RuntimeMetricKey::Executions,
             unit: RuntimeMetricUnit::Count,
-            total: MeasurementValue::Integer("4".into()),
+            total: MeasurementValue::count(4),
         },
         StatementCounter {
             key: RuntimeMetricKey::Duration,

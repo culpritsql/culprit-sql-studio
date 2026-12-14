@@ -68,8 +68,8 @@ pub struct TempdbMetadataConsumer<'a> {
     sample: &'a NativeCounterSet,
     observed_at: &'a str,
     native_type: i32,
-    allocated: Option<&'a str>,
-    used: Option<&'a str>,
+    allocated: Option<u64>,
+    used: Option<u64>,
 }
 impl<'a> TempdbMetadataConsumer<'a> {
     pub fn from_original(sample: &'a NativeCounterSet, context: &NativeReadContext) -> Result<Self> {
@@ -114,8 +114,8 @@ impl<'a> TempdbMetadataConsumer<'a> {
                 || counter.reset != ResetMarker::Unknown
                 || counter.native_instance.is_some()
                 || counter.native_type.is_some()
-                || !value.parse::<i64>().is_ok_and(|number| number >= 0 && number.to_string() == *value)
-                || counters.insert(counter.key.as_str(), value.as_str()).is_some()
+                || value.as_i64().is_none()
+                || counters.insert(counter.key.as_str(), value.get()).is_some()
             {
                 return Err(culprit_model::locate_error!(invalid()));
             }
@@ -149,10 +149,10 @@ impl<'a> TempdbMetadataConsumer<'a> {
     pub fn native_type(&self) -> i32 {
         self.native_type
     }
-    pub fn allocated_bytes(&self) -> Option<&'a str> {
+    pub fn allocated_bytes(&self) -> Option<u64> {
         self.allocated
     }
-    pub fn used_bytes(&self) -> Option<&'a str> {
+    pub fn used_bytes(&self) -> Option<u64> {
         self.used
     }
     pub fn usage_is_applicable(&self) -> bool {

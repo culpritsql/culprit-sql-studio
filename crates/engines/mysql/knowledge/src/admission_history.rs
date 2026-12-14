@@ -16,7 +16,7 @@ use ts_rs::TS;
 pub use crate::operations::{FLUSH_AGE, GLOBAL_STATUS as SOURCE, REFUSALS};
 
 /// Only an uninstanced native scalar with the original status definition can establish a reading.
-fn recorded_status<'a>(name: &str, set: &'a NativeCounterSet) -> Option<(&'a str, &'a str)> {
+fn recorded_status<'a>(name: &str, set: &'a NativeCounterSet) -> Option<(&'a str, Counter)> {
     if set.identity.id != name
         || !set.identity.qualifiers.is_empty()
         || set.scope != MeasurementScope::Server
@@ -31,9 +31,8 @@ fn recorded_status<'a>(name: &str, set: &'a NativeCounterSet) -> Option<(&'a str
     (sample.native_instance.is_none()
         && sample.native_type.is_none()
         && sample.reset == ResetMarker::Unknown
-        && valid_digest(member)
-        && Counter::parse(value).is_ok())
-    .then_some((member, value))
+        && valid_digest(member))
+    .then_some((member, *value))
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -41,7 +40,7 @@ fn recorded_status<'a>(name: &str, set: &'a NativeCounterSet) -> Option<(&'a str
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub struct MysqlStatusReading {
-    pub value: String,
+    pub value: Counter,
     pub reference: DiagnosticEvidenceRef,
 }
 
@@ -49,12 +48,11 @@ impl MysqlStatusReading {
     fn matches_key(&self, name: &str) -> bool {
         let Ok(expected) = NativeIdentity::new(name).key() else { return false };
         self.reference.is_valid()
-            && Counter::parse(&self.value).is_ok()
             && matches!(&self.reference.native_key, NativeRecordIdentity::Operational { source, key } if source == SOURCE && key == &expected)
     }
 
     fn endpoint<'a>(&'a self, at: &'a str) -> CounterEndpoint<'a> {
-        CounterEndpoint { at, reference: &self.reference, value: &self.value }
+        CounterEndpoint { at, reference: &self.reference, value: self.value }
     }
 }
 
@@ -91,7 +89,7 @@ impl MysqlConnectionRefusalInterval {
         }
         let start = parse_utc_instant(&self.observed_from).ok()?;
         let end = parse_utc_instant(&self.observed_until).ok()?;
-        let age = self.seconds_since_flush.value.parse::<i64>().ok()?;
+        let age = self.seconds_since_flush.value.as_i64()?;
         // SHOW reports whole seconds and the capture clock brackets the query. Even the latest
         // possible reset must predate the start of the first read, including the rounded second.
         let latest_reset = end.timestamp().checked_sub(age)?.checked_add(1)?;
@@ -148,7 +146,7 @@ impl MysqlAdmissionFrame {
                 _ => continue,
             };
             let Some((member, value)) = recorded_status(name, set) else { continue };
-            let reading = MysqlStatusReading { value: value.into(), reference: reference.clone() };
+            let reading = MysqlStatusReading { value, reference: reference.clone() };
             if slot.replace((member, reading)).is_some() {
                 return Err(culprit_model::locate_error!(crate::invalid()));
             }
@@ -213,7 +211,7 @@ mod tests {
             properties: [("counter_member".into(), "a".repeat(64))].into(),
         };
         let (_, value) = recorded_status(REFUSALS, &set).unwrap();
-        assert_eq!(value, "18446744073709551615");
+        assert_eq!(value.get(), u64::MAX);
         assert!(recorded_status(FLUSH_AGE, &set).is_none());
         set.scope = MeasurementScope::Database;
         assert!(recorded_status(REFUSALS, &set).is_none());
@@ -224,7 +222,10 @@ mod tests {
         set.counters[0].native_instance = Some("other".into());
         assert!(recorded_status(REFUSALS, &set).is_none());
         set.counters[0].native_instance = None;
-        set.counters[0].value = MeasurementValue::Integer("01".into());
+        let mut wire = serde_json::to_value(&set).unwrap();
+        wire["counters"][0]["value"]["value"] = serde_json::json!("01");
+        assert!(serde_json::from_value::<NativeCounterSet>(wire).is_err());
+        set.counters[0].value = MeasurementValue::Real(1.0);
         assert!(recorded_status(REFUSALS, &set).is_none());
     }
 }

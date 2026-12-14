@@ -63,8 +63,7 @@ pub fn mysql_digest_sample(
         query_id: MYSQL_DIGEST_FIXTURE_ID.into(),
         qualifiers: [("schema".into(), "shop".into()), ("first_seen_us".into(), birth.into())].into(),
     };
-    let counter =
-        |key, unit, value: u64| StatementCounter { key, unit, total: MeasurementValue::Integer(value.to_string()) };
+    let counter = |key, unit, value: u64| StatementCounter { key, unit, total: MeasurementValue::count(value) };
     let point = StatementCounterSample {
         member: None,
         identity,

@@ -159,7 +159,7 @@ fn changed_artifact_source_target_native_payload_capture_or_export_format_is_rej
                 else {
                     panic!()
                 };
-                point.counters[0].value = MeasurementValue::Integer("1".into());
+                point.counters[0].value = MeasurementValue::count(1);
             }
             "capture" => record.capture.revision.as_mut().unwrap().sequence = "2".into(),
             _ => record.format_version += 1,

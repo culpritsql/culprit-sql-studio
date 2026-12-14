@@ -156,13 +156,12 @@ fn display(
 ) -> String {
     use culprit_model::{native_counters::CounterUnit, runtime_measurement::MeasurementValue};
     match (value, unit) {
-        (MeasurementValue::Integer(value), CounterUnit::Count) => format::digits(value.clone()),
         (MeasurementValue::Integer(value), CounterUnit::Milliseconds) => value
-            .parse::<u64>()
-            .map(|value| format::duration(value as f64))
-            .unwrap_or_else(|_| format::digits(value.clone())),
+            .exact_count()
+            .map(|milliseconds| format::duration(milliseconds as f64))
+            .unwrap_or_else(|| format::digits(value.to_string())),
         (MeasurementValue::Real(value), CounterUnit::Milliseconds) => format::duration(*value),
-        (MeasurementValue::Integer(value), _) => format::digits(value.clone()),
+        (MeasurementValue::Integer(value), _) => format::digits(value.to_string()),
         (MeasurementValue::Real(value), _) => format::count(*value),
     }
 }

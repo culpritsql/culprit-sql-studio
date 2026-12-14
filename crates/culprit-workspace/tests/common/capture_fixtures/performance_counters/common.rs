@@ -138,21 +138,21 @@ fn counters(case: CommonPerformanceCounterCase) -> Vec<NativeCounterSample> {
                     }
                 };
                 let raw = if case == CommonPerformanceCounterCase::MeasuredZero {
-                    "0"
+                    0
                 } else {
                     match spec.id {
-                        "common_buffer_hits" => "3",
-                        "common_buffer_base" => "4",
-                        "detailed_lock_wait_numerator" => "4500",
-                        "detailed_lock_wait_base" => "3",
-                        "common_blocked" => "0",
-                        _ => "9007199254740993",
+                        "common_buffer_hits" => 3,
+                        "common_buffer_base" => 4,
+                        "detailed_lock_wait_numerator" => 4500,
+                        "detailed_lock_wait_base" => 3,
+                        "common_blocked" => 0,
+                        _ => 9_007_199_254_740_993,
                     }
                 };
                 let (nature, unit) = spec.meaning(code);
                 Some(NativeCounterSample {
                     key: digest(&serde_json::to_vec(&(object.as_str(), spec.native_name, instance)).unwrap()),
-                    value: MeasurementValue::Integer(raw.into()),
+                    value: MeasurementValue::count(raw),
                     unit,
                     nature,
                     scope: MeasurementScope::Server,

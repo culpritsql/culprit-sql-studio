@@ -50,7 +50,7 @@ fn report_with_rows(rows: usize) -> Box<Report> {
                         ]),
                         counters: vec![NativeCounterSample {
                             key: "sessions".into(),
-                            value: MeasurementValue::Integer("9007199254740993".into()),
+                            value: MeasurementValue::count(9_007_199_254_740_993),
                             unit: CounterUnit::Count,
                             nature: CounterNature::Cumulative,
                             scope: MeasurementScope::Database,

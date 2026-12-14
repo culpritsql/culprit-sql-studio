@@ -43,8 +43,10 @@ impl MssqlNativeField {
     }
 }
 /// Original field absence is explicit; native NULL and an unavailable catalog column are different facts.
+#[derive(Clone, Copy)]
 pub enum MssqlNativeFieldValue<'a> {
     Observed(&'a str),
+    Counter(u64),
     Unqualified { native_value: &'a str, required_global_trace_flag: u32 },
     NativeNull,
     ColumnUnavailable,
@@ -53,10 +55,7 @@ pub enum MssqlNativeFieldValue<'a> {
 /// A complete original native roster; names and current values never replace units, nulls or scope proof.
 pub struct MssqlNativeFieldRoster<'a> {
     sample: &'a NativeCounterSet,
-    unavailable: BTreeSet<&'static str>,
-    native_null: BTreeSet<&'static str>,
-    object: &'static str,
-    fields: &'static [MssqlNativeField],
+    fields: Vec<(&'static MssqlNativeField, MssqlNativeFieldValue<'a>)>,
 }
 impl<'a> MssqlNativeFieldRoster<'a> {
     pub fn from_sample(
@@ -74,14 +73,9 @@ impl<'a> MssqlNativeFieldRoster<'a> {
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let point = Self {
-            sample,
-            object,
-            fields,
-            unavailable: missing_columns(sample, "unavailable_columns", fields)?,
-            native_null: missing_columns(sample, "native_null_columns", fields)?,
-        };
-        if !point.unavailable.is_disjoint(&point.native_null)
+        let unavailable = missing_columns(sample, "unavailable_columns", fields)?;
+        let native_null = missing_columns(sample, "native_null_columns", fields)?;
+        if !unavailable.is_disjoint(&native_null)
             || sample.properties.keys().any(|name| {
                 !matches!(name.as_str(), "unavailable_columns" | "native_null_columns")
                     && !fields.iter().any(|field| {
@@ -103,10 +97,20 @@ impl<'a> MssqlNativeFieldRoster<'a> {
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        for field in fields {
-            point.validate_field(field)?;
-        }
-        Ok(point)
+        let fields = fields
+            .iter()
+            .map(|field| {
+                let value = read_field(
+                    sample,
+                    object,
+                    field,
+                    unavailable.contains(field.name),
+                    native_null.contains(field.name),
+                )?;
+                Ok((field, value))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self { sample, fields })
     }
     pub fn native_id(&self) -> &'a str {
         &self.sample.identity.id
@@ -115,80 +119,66 @@ impl<'a> MssqlNativeFieldRoster<'a> {
         self.sample
     }
     pub fn field(&self, field: &MssqlNativeField) -> Result<MssqlNativeFieldValue<'a>> {
-        if !self.fields.contains(field) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        if self.unavailable.contains(field.name) {
-            Ok(MssqlNativeFieldValue::ColumnUnavailable)
-        } else if self.native_null.contains(field.name) {
-            Ok(MssqlNativeFieldValue::NativeNull)
-        } else {
-            // from_sample established exactly one original representation for every field.
-            let value = self.observed(field).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-            Ok(match field.kind {
-                MssqlNativeFieldKind::UnqualifiedCounter { required_global_trace_flag, .. } => {
-                    MssqlNativeFieldValue::Unqualified { native_value: value, required_global_trace_flag }
-                }
-                _ => MssqlNativeFieldValue::Observed(value),
-            })
-        }
-    }
-    fn observed(&self, field: &MssqlNativeField) -> Option<&'a str> {
-        match field.kind {
-            Identity => Some(self.native_id()),
-            MssqlNativeFieldKind::Counter { .. } => {
-                let counter = self.sample.counters.iter().find(|counter| counter.key == field.name)?;
-                let MeasurementValue::Integer(value) = &counter.value else { return None };
-                Some(value.as_str())
-            }
-            _ => self.sample.properties.get(field.name).map(String::as_str),
-        }
-    }
-    fn has_representation(&self, field: &MssqlNativeField) -> bool {
-        match field.kind {
-            Identity => true,
-            MssqlNativeFieldKind::Counter { .. } => {
-                self.sample.counters.iter().any(|counter| counter.key == field.name)
-            }
-            _ => self.sample.properties.contains_key(field.name),
-        }
-    }
-    fn validate_field(&self, field: &MssqlNativeField) -> Result<()> {
-        if self.unavailable.contains(field.name) || self.native_null.contains(field.name) {
-            if matches!(field.kind, Identity)
-                || self.unavailable.contains(field.name) && field.required_column
-                || self.has_representation(field)
-            {
-                return Err(culprit_model::locate_error!(invalid()));
-            }
-            return Ok(());
-        }
-        let value = self.observed(field).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let valid = match field.kind {
-            Identity | IntegerProperty => signed_native(value),
-            TextProperty => !value.is_empty() && !value.chars().any(char::is_control),
-            BooleanProperty => matches!(value, "0" | "1"),
-            MssqlNativeFieldKind::UnqualifiedCounter { .. } => native_count(value),
-            MssqlNativeFieldKind::Counter { unit, nature } => {
-                let counter = self
-                    .sample
-                    .counters
-                    .iter()
-                    .find(|counter| counter.key == field.name)
-                    .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-                counter.native_object == self.object
-                    && counter.native_name == field.name
-                    && counter.native_instance.is_none()
-                    && counter.native_type.is_none()
-                    && counter.unit == unit
-                    && counter.nature == nature
-                    && counter.reset == ResetMarker::Unknown
-                    && native_count(value)
-            }
-        };
-        valid.then_some(()).ok_or_else(|| culprit_model::locate_error!(invalid()))
+        self.fields
+            .iter()
+            .find(|(candidate, _)| *candidate == field)
+            .map(|(_, value)| *value)
+            .ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
 }
+
+fn read_field<'a>(
+    sample: &'a NativeCounterSet,
+    object: &str,
+    field: &MssqlNativeField,
+    unavailable: bool,
+    native_null: bool,
+) -> Result<MssqlNativeFieldValue<'a>> {
+    use MssqlNativeFieldValue as Value;
+    if unavailable || native_null {
+        if matches!(field.kind, Identity)
+            || unavailable && field.required_column
+            || sample.properties.contains_key(field.name)
+            || sample.counters.iter().any(|counter| counter.key == field.name)
+        {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        return Ok(if unavailable { Value::ColumnUnavailable } else { Value::NativeNull });
+    }
+    let property = || sample.properties.get(field.name).map(String::as_str);
+    let observed = |valid: fn(&str) -> bool| {
+        property()
+            .filter(|value| valid(value))
+            .map(Value::Observed)
+            .ok_or_else(|| culprit_model::locate_error!(invalid()))
+    };
+    match field.kind {
+        Identity => Ok(Value::Observed(&sample.identity.id)),
+        MssqlNativeFieldKind::Counter { unit, nature } => {
+            let counter = sample
+                .sample(field.name, object, field.name, unit, nature)
+                .filter(|counter| {
+                    counter.native_instance.is_none()
+                        && counter.native_type.is_none()
+                        && counter.reset == ResetMarker::Unknown
+                })
+                .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+            match &counter.value {
+                MeasurementValue::Integer(value) if value.as_i64().is_some() => Ok(Value::Counter(value.get())),
+                _ => Err(culprit_model::locate_error!(invalid())),
+            }
+        }
+        MssqlNativeFieldKind::UnqualifiedCounter { required_global_trace_flag, .. } => {
+            let native_value = property().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+            culprit_model::Counter::parse_i64(native_value).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+            Ok(Value::Unqualified { native_value, required_global_trace_flag })
+        }
+        IntegerProperty => observed(signed_native),
+        TextProperty => observed(|value| !value.is_empty() && !value.chars().any(char::is_control)),
+        BooleanProperty => observed(|value| matches!(value, "0" | "1")),
+    }
+}
+
 fn missing_columns(
     sample: &NativeCounterSet,
     key: &str,
@@ -208,9 +198,6 @@ fn missing_columns(
         }
     }
     Ok(columns)
-}
-fn native_count(value: &str) -> bool {
-    value.parse::<i64>().is_ok_and(|number| number >= 0 && number.to_string() == value)
 }
 fn signed_native(value: &str) -> bool {
     value.parse::<i64>().is_ok_and(|number| number.to_string() == value)

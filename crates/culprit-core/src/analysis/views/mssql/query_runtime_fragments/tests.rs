@@ -71,9 +71,9 @@ fn original() -> CapturedQueryHistoryRead {
                 key: RuntimeMetricKey::Duration,
                 unit: RuntimeMetricUnit::Microseconds,
                 average: if i == 0 { None } else { Some(1.25) },
-                last: Some(MeasurementValue::Integer((9007199254740993u64 + i).to_string())),
-                minimum: Some(MeasurementValue::Integer("0".into())),
-                maximum: Some(MeasurementValue::Integer(i64::MAX.to_string())),
+                last: Some(MeasurementValue::count(9_007_199_254_740_993u64 + i)),
+                minimum: Some(MeasurementValue::count(0)),
+                maximum: Some(MeasurementValue::count(i64::MAX as u64)),
                 standard_deviation: Some(i as f64 + 0.75),
             };
             let runtime = RuntimeMeasurement {
@@ -181,7 +181,7 @@ fn changed_original_bytes_source_clock_and_wrong_family_are_refused_before_rende
     assert!(explain(&changed).is_err());
     let mut changed = read.clone();
     let QueryHistoryFragment::Runtime(runtime) = &mut changed.rows[1].fragment else { panic!() };
-    runtime.metrics[0].last = Some(MeasurementValue::Integer("1".into()));
+    runtime.metrics[0].last = Some(MeasurementValue::count(1));
     assert!(explain(&changed).is_err());
     let mut changed = read;
     changed.read.streams[0].stream = TelemetryStream::QueryWaits;

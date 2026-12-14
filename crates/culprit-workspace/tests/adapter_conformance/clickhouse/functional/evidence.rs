@@ -94,8 +94,8 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
             culprit_core::ObservationBody::CounterSet(set) => {
                 kinds.insert("counter-set");
                 assert_eq!(set.scope, culprit_model::MeasurementScope::Server);
-                assert_eq!(set.counters[0].value, MeasurementValue::Integer("0".into()));
-                assert_eq!(set.counters[1].value, MeasurementValue::Integer("9007199254740993".into()));
+                assert_eq!(set.counters[0].value, MeasurementValue::count(0));
+                assert_eq!(set.counters[1].value, MeasurementValue::count(9_007_199_254_740_993));
                 assert_eq!(
                     set.counters[1].reset,
                     culprit_model::time::ResetMarker::At("2020-01-01T01:00:00.000000001Z".into())
@@ -105,7 +105,7 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
             }
             culprit_core::ObservationBody::CounterSample(counter) => {
                 kinds.insert("counter");
-                assert_eq!(counter.value, MeasurementValue::Integer("0".into()));
+                assert_eq!(counter.value, MeasurementValue::count(0));
                 assert_eq!(counter.unit, CounterUnit::Count);
                 assert_eq!(counter.scope, culprit_model::MeasurementScope::Server);
             }

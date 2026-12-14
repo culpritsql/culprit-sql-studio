@@ -48,7 +48,7 @@ fn wait_units_and_native_labels_round_trip_without_adding_a_last_value() {
         key: key(),
         category: "3".into(),
         unit: RuntimeMetricUnit::Picoseconds,
-        total: MeasurementValue::Integer("9007199254740993".into()),
+        total: MeasurementValue::count(9_007_199_254_740_993),
         average: None,
         minimum: None,
         maximum: None,

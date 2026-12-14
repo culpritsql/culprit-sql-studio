@@ -4,9 +4,9 @@ fn metric() -> RuntimeMetric {
         key: RuntimeMetricKey::Duration,
         unit: RuntimeMetricUnit::Microseconds,
         average: None,
-        last: Some(MeasurementValue::Integer("9007199254740993".into())),
-        minimum: Some(MeasurementValue::Integer("0".into())),
-        maximum: Some(MeasurementValue::Integer(i64::MAX.to_string())),
+        last: Some(MeasurementValue::count(9_007_199_254_740_993)),
+        minimum: Some(MeasurementValue::count(0)),
+        maximum: Some(MeasurementValue::count(i64::MAX as u64)),
         standard_deviation: Some(0.75),
     }
 }
@@ -37,9 +37,9 @@ fn omitted_statistic_keys_are_not_native_nulls_and_nonfinite_or_negative_values_
         value.standard_deviation = Some(number);
         assert!(!value.is_valid());
     }
-    let mut value = metric();
-    value.last = Some(MeasurementValue::Integer("-1".into()));
-    assert!(!value.is_valid());
+    let mut wire = serde_json::to_value(&metric()).unwrap();
+    wire["last"]["value"] = serde_json::json!("-1");
+    assert!(serde_json::from_value::<RuntimeMetric>(wire).is_err());
 }
 #[test]
 fn physical_read_operations_and_pages_are_distinct_native_units_and_unknown_statistics_are_valid() {

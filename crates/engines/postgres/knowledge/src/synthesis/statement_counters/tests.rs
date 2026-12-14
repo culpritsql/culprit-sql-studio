@@ -16,7 +16,7 @@ use culprit_model::{
 };
 use culprit_protocol::{NativeReadContext, SourcePartition, StatementCounterRow, StatementCounterSample};
 
-fn sample(calls: &str, observed_at: &str) -> StatementCounterSample {
+fn sample(calls: u64, observed_at: &str) -> StatementCounterSample {
     let mut qualifiers = BTreeMap::new();
     qualifiers.insert("stats_since".into(), "2026-10-01T00:00:00.000000000Z".into());
     qualifiers.insert("postmaster_started_at".into(), "2026-10-01T00:00:00.000000000Z".into());
@@ -33,17 +33,17 @@ fn sample(calls: &str, observed_at: &str) -> StatementCounterSample {
             StatementCounter {
                 key: RuntimeMetricKey::Executions,
                 unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer(calls.into()),
+                total: MeasurementValue::count(calls),
             },
             StatementCounter {
                 key: RuntimeMetricKey::Native("postgres.shared-block-hits".into()),
                 unit: RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
-                total: MeasurementValue::Integer("70".into()),
+                total: MeasurementValue::count(70),
             },
             StatementCounter {
                 key: RuntimeMetricKey::Native("postgres.shared-block-reads".into()),
                 unit: RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
-                total: MeasurementValue::Integer("30".into()),
+                total: MeasurementValue::count(30),
             },
             StatementCounter {
                 key: RuntimeMetricKey::Native("postgres.shared-io-read-time".into()),
@@ -57,8 +57,8 @@ fn sample(calls: &str, observed_at: &str) -> StatementCounterSample {
 
 #[test]
 fn guards_differences_and_projects_postgres_statement_counters() {
-    let before = sample("10", "2026-10-01T01:00:00.000000000Z");
-    let after = sample("25", "2026-10-01T02:00:00.000000000Z");
+    let before = sample(10, "2026-10-01T01:00:00.000000000Z");
+    let after = sample(25, "2026-10-01T02:00:00.000000000Z");
     assert!(guarded_sample_owner(&before).is_ok());
     assert!(is_top_level(&before.identity));
     assert_eq!(exact_calls(&before), Some(10));
@@ -93,7 +93,7 @@ fn context(from: u32, until: u32) -> NativeReadContext {
 }
 
 fn measured(id: &str, calls: u64, clock: &str) -> StatementCounterSample {
-    let mut sample = sample(&calls.to_string(), clock);
+    let mut sample = sample(calls, clock);
     sample.identity.query_id = id.into();
     sample.totals.push(StatementCounter {
         key: RuntimeMetricKey::Duration,

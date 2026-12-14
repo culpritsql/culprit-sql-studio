@@ -101,7 +101,7 @@ pub fn explain(first: &CpuPoolOriginal<'_>, second: &CpuPoolOriginal<'_>) -> Res
             report.summary = reason_text(CpuIntervalUnavailableReason::Reset);
             return Ok(report);
         }
-        let (Some(left), Some(right)) = (left.total_ms().and_then(native), right.total_ms().and_then(native)) else {
+        let (Some(left), Some(right)) = (left.total_ms(), right.total_ms()) else {
             report.summary = reason_text(CpuIntervalUnavailableReason::Counter);
             return Ok(report);
         };

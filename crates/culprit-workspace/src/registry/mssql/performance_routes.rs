@@ -135,7 +135,7 @@ async fn shared_performance_counters_preserve_meaning_precision_and_distinct_key
     assert_eq!(source, sources::PERFORMANCE_COUNTERS.name);
     assert!(exported.record.is_valid());
     assert_eq!(set.counters.len(), 2);
-    assert_eq!(set.counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
+    assert_eq!(set.counters[0].value, MeasurementValue::count(9_007_199_254_740_993));
     assert_eq!(set.counters[0].nature, CounterNature::Cumulative);
     assert_eq!(set.counters[1].nature, CounterNature::Gauge);
     assert_eq!(set.counters[1].unit, CounterUnit::Seconds);

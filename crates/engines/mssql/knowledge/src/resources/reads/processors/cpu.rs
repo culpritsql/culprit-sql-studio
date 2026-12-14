@@ -4,7 +4,7 @@ use crate::resources::processor::{
     MSSQL_PROCESS_CPU_COUNTERS, MSSQL_PROCESS_CPU_KIND, MSSQL_PROCESS_CPU_OBJECT, MssqlProcessCpuPoint,
 };
 use crate::resources::{InstancePointClock, instance_point_columns};
-use crate::row::{NativeRow, integer, invalid_data, optional_counter, optional_text, text};
+use crate::row::{NativeRow, integer, invalid_data, optional_count, optional_text, text};
 use culprit_model::native_counters::{
     CounterNature, CounterUnit, MeasurementValue, NativeCounterSample, NativeCounterSet,
 };
@@ -25,7 +25,7 @@ pub(super) fn decode(row: &NativeRow) -> Result<Option<NativeCounterSet>> {
         }
     }
     for column in ["edition", "process_id", "started_at_ticks", "ms_ticks"] {
-        if optional_counter(row, column)?.is_none() {
+        if optional_count(row, column)?.is_none() {
             return Ok(None);
         }
     }
@@ -35,7 +35,7 @@ pub(super) fn decode(row: &NativeRow) -> Result<Option<NativeCounterSet>> {
     let process_id = integer(row, "process_id")?.to_string();
     let mut counters = Vec::new();
     for name in MSSQL_PROCESS_CPU_COUNTERS {
-        let Some(value) = optional_counter(row, name)? else { continue };
+        let Some(value) = optional_count(row, name)? else { continue };
         counters.push(NativeCounterSample {
             key: name.into(),
             value: MeasurementValue::Integer(value),

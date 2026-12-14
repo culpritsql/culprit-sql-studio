@@ -288,9 +288,9 @@ async fn native_representation_recovery_is_shared_by_scalar_wait_families() {
     // AverageWait is an actual scalar Real column. Its shared normalizer maps -0 to +0, while the native receipt
     // still binds the original representation. Nested metric JSON would preserve signed zero and prove no loss.
     wait.average = Some(-0.0);
-    wait.total = MeasurementValue::Integer("0".into());
-    wait.minimum = Some(MeasurementValue::Integer("0".into()));
-    wait.maximum = Some(MeasurementValue::Integer("0".into()));
+    wait.total = MeasurementValue::count(0);
+    wait.minimum = Some(MeasurementValue::count(0));
+    wait.maximum = Some(MeasurementValue::count(0));
     let mut original = records
         .into_iter()
         .filter(|row| matches!(row, TelemetryRecord::QueryDefinition(_) | TelemetryRecord::PlanDefinition(_)))

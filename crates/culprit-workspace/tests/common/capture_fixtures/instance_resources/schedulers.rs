@@ -85,15 +85,14 @@ fn scheduler(id: u32, case: SchedulerCase) -> NativeCounterSet {
             }
             MssqlNativeFieldKind::Counter { unit, nature } => sample.counters.push(NativeCounterSample {
                 key: field.name.into(),
-                value: MeasurementValue::Integer(
+                value: MeasurementValue::count(
                     if case == SchedulerCase::MeasuredZero || field.name == "pending_disk_io_count" {
-                        "0"
+                        0
                     } else if field.name == "work_queue_count" {
-                        "9007199254740993"
+                        9_007_199_254_740_993
                     } else {
-                        "2"
-                    }
-                    .into(),
+                        2
+                    },
                 ),
                 unit,
                 nature,

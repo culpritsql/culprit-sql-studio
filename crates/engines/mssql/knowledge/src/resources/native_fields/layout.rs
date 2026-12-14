@@ -54,10 +54,10 @@ fn append_native_value(
                 .insert(field.name.into(), optional_integer(row, field.name)?.ok_or_else(invalid_data)?.to_string());
         }
         Kind::Counter { unit, nature } => {
-            let count = optional_integer(row, field.name)?.ok_or_else(invalid_data)?;
+            let count = crate::row::optional_count(row, field.name)?.ok_or_else(invalid_data)?;
             sample.counters.push(NativeCounterSample {
                 key: field.name.into(),
-                value: MeasurementValue::Integer(count.to_string()),
+                value: MeasurementValue::Integer(count),
                 unit,
                 nature,
                 scope: MeasurementScope::Server,

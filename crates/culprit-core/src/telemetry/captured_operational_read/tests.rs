@@ -251,7 +251,7 @@ fn undeclared_duplicate_or_changed_native_rows_are_refused_without_repair() {
             "key" => changed.observations[0].key = digest(b"another-row"),
             "body" => {
                 let crate::ObservationBody::CounterSet(sample) = &mut changed.observations[0].body else { panic!() };
-                sample.counters[0].value = MeasurementValue::Integer("9007199254740994".into());
+                sample.counters[0].value = MeasurementValue::count(9_007_199_254_740_994);
             }
             "duplicate-row" => changed.observations[1] = changed.observations[0].clone(),
             "duplicate-position" => changed.origin.positions[1].row_ordinal = 0,

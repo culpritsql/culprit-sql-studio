@@ -146,8 +146,8 @@ mod tests {
         assert_eq!(native.catalog.properties.get("has_pk").map(String::as_str), Some("1"));
         let counters = &native.counters.counters;
         assert_eq!(counters.len(), 2);
-        assert_eq!(counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
-        assert_eq!(counters[1].value, MeasurementValue::Integer("0".into()));
+        assert_eq!(counters[0].value, MeasurementValue::count(9_007_199_254_740_993));
+        assert_eq!(counters[1].value, MeasurementValue::count(0));
     }
 
     #[test]

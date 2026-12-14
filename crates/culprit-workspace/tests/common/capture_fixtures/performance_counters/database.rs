@@ -45,7 +45,7 @@ pub fn database_performance_counter_evidence(
             let descriptor = (&object, field.native_name, Some("shop"));
             counters.push(NativeCounterSample {
                 key: digest(&serde_json::to_vec(&descriptor).unwrap()),
-                value: MeasurementValue::Integer(if index == 0 { "9007199254740993".into() } else { "0".into() }),
+                value: MeasurementValue::count(if index == 0 { 9_007_199_254_740_993 } else { 0 }),
                 unit,
                 nature,
                 scope: MeasurementScope::Database,

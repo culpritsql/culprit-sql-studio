@@ -10,32 +10,31 @@ use culprit_protocol::{SourcePartition, StatementCounter, StatementCounterSample
 /// Native cumulative points keep exact values and reset uncertainty. No interval or query definition is supplied.
 pub fn statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     let tables = vec![
-        metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, "18446744073709551615"),
-        metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, "9007199254740993"),
-        metric(RuntimeMetricKey::SortMergePasses, RuntimeMetricUnit::Count, "0"),
+        metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, u64::MAX),
+        metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, 9_007_199_254_740_993),
+        metric(RuntimeMetricKey::SortMergePasses, RuntimeMetricUnit::Count, 0),
     ];
     let blocks = vec![
-        metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 8192 }, "0"),
+        metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 8192 }, 0),
         metric(
             RuntimeMetricKey::TemporaryBlocksWritten,
             RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
-            "9007199254740993",
+            9_007_199_254_740_993,
         ),
         StatementCounter {
             key: RuntimeMetricKey::TemporaryReadTime,
             unit: RuntimeMetricUnit::Microseconds,
             total: MeasurementValue::Real(1500.25),
         },
-        metric(RuntimeMetricKey::TemporaryWriteTime, RuntimeMetricUnit::Nanoseconds, "0"),
+        metric(RuntimeMetricKey::TemporaryWriteTime, RuntimeMetricUnit::Nanoseconds, 0),
     ];
     let mut mixed = tables.clone();
     mixed.extend(blocks.clone());
-    let unknown =
-        vec![metric(RuntimeMetricKey::Native("opaque-native-counter".into()), RuntimeMetricUnit::Count, "99")];
+    let unknown = vec![metric(RuntimeMetricKey::Native("opaque-native-counter".into()), RuntimeMetricUnit::Count, 99)];
     [
         (
             culprit_portable_roster::engine_ids::MYSQL,
-            vec![tables, vec![metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, "0")]],
+            vec![tables, vec![metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, 0)]],
             true,
             false,
         ),
@@ -78,15 +77,15 @@ pub fn statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<Teleme
 /// Source-declared outcome counts use exactly the MySQL/MariaDB native schema/digest identity and unknown reset.
 pub fn statement_outcome_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecord>)> {
     [
-        ("app", Some("9007199254740993"), Some("0"), true),
-        ("other", Some("18446744073709551615"), Some("7"), false),
-        ("app", None, Some("18446744073709551615"), true),
+        ("app", Some(9_007_199_254_740_993), Some(0), true),
+        ("other", Some(u64::MAX), Some(7), false),
+        ("app", None, Some(u64::MAX), true),
         ("app", None, None, false),
     ]
     .into_iter()
     .map(|(database, errors, warnings, complete)| {
         let source = "performance_schema.events_statements_summary_by_digest";
-        let mut totals = vec![metric(RuntimeMetricKey::Executions, RuntimeMetricUnit::Count, "17")];
+        let mut totals = vec![metric(RuntimeMetricKey::Executions, RuntimeMetricUnit::Count, 17)];
         for (key, value) in [(RuntimeMetricKey::Errors, errors), (RuntimeMetricKey::Warnings, warnings)] {
             if let Some(value) = value {
                 totals.push(metric(key, RuntimeMetricUnit::Count, value));
@@ -142,11 +141,11 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
         (
             node_a,
             "native-process-a",
-            vec![("10", true, Some("9007199254740993")), ("11", true, Some("0")), ("10", false, None)],
+            vec![("10", true, Some(9_007_199_254_740_993)), ("11", true, Some(0)), ("10", false, None)],
             true,
         ),
-        (node_b, "native-process-b", vec![("10", true, Some("18446744073709551615"))], true),
-        (node_a, "native-process-a", vec![("10", true, Some("7"))], false),
+        (node_b, "native-process-b", vec![("10", true, Some(u64::MAX))], true),
+        (node_a, "native-process-a", vec![("10", true, Some(7))], false),
     ]
     .into_iter()
     .map(|(node, epoch, populations, complete)| {
@@ -155,12 +154,12 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
             .into_iter()
             .enumerate()
             .map(|(ordinal, (user, toplevel, written))| {
-                let mut totals = vec![metric(RuntimeMetricKey::Executions, RuntimeMetricUnit::Count, "17")];
+                let mut totals = vec![metric(RuntimeMetricKey::Executions, RuntimeMetricUnit::Count, 17)];
                 if let Some(written) = written {
                     totals.push(metric(
                         RuntimeMetricKey::TemporaryBlocksRead,
                         RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
-                        "0",
+                        0,
                     ));
                     totals.push(metric(
                         RuntimeMetricKey::TemporaryBlocksWritten,
@@ -228,8 +227,8 @@ pub fn node_statement_work_evidence_cases() -> Vec<(CollectionDescription, Vec<T
     .collect()
 }
 
-fn metric(key: RuntimeMetricKey, unit: RuntimeMetricUnit, value: &str) -> StatementCounter {
-    StatementCounter { key, unit, total: MeasurementValue::Integer(value.into()) }
+fn metric(key: RuntimeMetricKey, unit: RuntimeMetricUnit, value: u64) -> StatementCounter {
+    StatementCounter { key, unit, total: MeasurementValue::count(value) }
 }
 
 fn record(index: usize, totals: Vec<StatementCounter>) -> TelemetryRecord {

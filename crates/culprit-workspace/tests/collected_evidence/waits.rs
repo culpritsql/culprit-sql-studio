@@ -96,8 +96,8 @@ fn native_wait(
     }
 }
 
-fn integer_wait(records: &[TelemetryRecord], category: &str, total: &str, id: &str) -> WaitMeasurement {
-    native_wait(records, category, MeasurementValue::Integer(total.into()), RuntimeMetricUnit::Milliseconds, id)
+fn integer_wait(records: &[TelemetryRecord], category: &str, total: u64, id: &str) -> WaitMeasurement {
+    native_wait(records, category, MeasurementValue::count(total), RuntimeMetricUnit::Milliseconds, id)
 }
 
 fn query(analysis: &CollectedQueryAnalysis) -> &QueryStat {
@@ -122,7 +122,7 @@ fn has_limit(analysis: &CollectedQueryAnalysis, reason: CollectedAnalysisLimit) 
 #[tokio::test]
 async fn an_unresolved_wait_preserves_known_runtime_totals_without_establishing_wait_absence() {
     let (source, mut records) = history();
-    let mut wait = integer_wait(&records, "native-lock", "900", "unresolved-wait");
+    let mut wait = integer_wait(&records, "native-lock", 900, "unresolved-wait");
     wait.key.references.query.as_mut().unwrap().definition_id = None;
     records.push(TelemetryRecord::QueryWaits(wait));
     let fixture = Fixture::new(source, records).await;
@@ -148,7 +148,7 @@ async fn authenticated_dictionary_projects_every_class_and_keeps_native_names_an
         records.push(TelemetryRecord::QueryWaits(integer_wait(
             &records,
             &format!("native-{}", class.key()),
-            &(100 + index).to_string(),
+            100 + index as u64,
             &format!("wait-{index}"),
         )));
     }
@@ -255,7 +255,7 @@ async fn unselected_wait_family_is_unknown_even_when_the_requested_read_has_no_g
 async fn currently_enabled_capture_preserves_positive_waits_without_proving_the_past_interval_complete() {
     let (mut source, mut records) = history();
     dictionary(&mut source).coverage = WaitCaptureCoverage::Unverified;
-    let wait = integer_wait(&records, "native-io", "15000", "historical-positive");
+    let wait = integer_wait(&records, "native-io", 15_000, "historical-positive");
     records.push(TelemetryRecord::QueryWaits(wait.clone()));
     let fixture = Fixture::new(source.clone(), records).await;
     let capture = fixture.read().await;
@@ -285,7 +285,7 @@ async fn turning_capture_off_or_losing_current_config_does_not_erase_historical_
         let (mut source, mut records) = history();
         dictionary(&mut source).capture = capture;
         dictionary(&mut source).coverage = WaitCaptureCoverage::Unverified;
-        let wait = integer_wait(&records, "native-lock", "60000", "retained-positive");
+        let wait = integer_wait(&records, "native-lock", 60_000, "retained-positive");
         records.push(TelemetryRecord::QueryWaits(wait.clone()));
         let fixture = Fixture::new(source, records).await;
         let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
@@ -320,8 +320,8 @@ async fn current_mode_does_not_override_independent_qualification_of_a_historica
 #[tokio::test]
 async fn a_missing_wait_row_preserves_known_positive_subtotals_without_inventing_absent_zeroes() {
     let (source, mut records) = history();
-    records.push(TelemetryRecord::QueryWaits(integer_wait(&records, "native-lock", "60000", "lost-lock-row")));
-    records.push(TelemetryRecord::QueryWaits(integer_wait(&records, "native-io", "15000", "retained-io-row")));
+    records.push(TelemetryRecord::QueryWaits(integer_wait(&records, "native-lock", 60_000, "lost-lock-row")));
+    records.push(TelemetryRecord::QueryWaits(integer_wait(&records, "native-io", 15_000, "retained-io-row")));
     let fixture = Fixture::new(source, records).await;
     fixture.remove_first_row(TelemetryStream::QueryWaits);
     let capture = fixture.read().await;
@@ -343,8 +343,8 @@ async fn a_missing_wait_row_preserves_known_positive_subtotals_without_inventing
 async fn observed_unknown_categories_preserve_positive_locks_but_never_become_other() {
     for category in ["native-unknown", "future-unrecognized-id"] {
         let (source, mut records) = history();
-        records.push(TelemetryRecord::QueryWaits(integer_wait(&records, "native-lock", "60000", "known-lock")));
-        records.push(TelemetryRecord::QueryWaits(integer_wait(&records, category, "9000", "unknown-wait")));
+        records.push(TelemetryRecord::QueryWaits(integer_wait(&records, "native-lock", 60_000, "known-lock")));
+        records.push(TelemetryRecord::QueryWaits(integer_wait(&records, category, 9000, "unknown-wait")));
         let fixture = Fixture::new(source, records).await;
         let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
         let projected = query(&analysis);
@@ -369,7 +369,7 @@ async fn observed_unknown_categories_preserve_positive_locks_but_never_become_ot
 #[tokio::test]
 async fn ignored_native_categories_do_not_poison_measurement_or_become_other() {
     let (source, mut records) = history();
-    records.push(TelemetryRecord::QueryWaits(integer_wait(&records, "native-idle", "99999", "ignored")));
+    records.push(TelemetryRecord::QueryWaits(integer_wait(&records, "native-idle", 99_999, "ignored")));
     let fixture = Fixture::new(source, records).await;
     let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
     let projected = query(&analysis);
@@ -385,7 +385,7 @@ async fn exact_qualifier_joins_do_not_attach_another_outcome_replica_or_plan() {
         let (source, mut records) = history();
         let TelemetryRecord::QueryRuntime(runtime) = &mut records[1] else { panic!() };
         runtime.key.native.qualifiers.insert(dimension.into(), "0".into());
-        let mut wait = integer_wait(&records, "native-lock", "60000", "foreign-dimension");
+        let mut wait = integer_wait(&records, "native-lock", 60_000, "foreign-dimension");
         wait.key.native.qualifiers.insert(dimension.into(), "1".into());
         records.push(TelemetryRecord::QueryWaits(wait.clone()));
         let fixture = Fixture::new(source, records).await;
@@ -435,7 +435,7 @@ async fn exact_plan_definition_references_isolate_waits_even_with_identical_sql_
     let mut second = first.clone();
     second.key.native.id = "second-native-runtime".into();
     second.key.references.plan = Some(references[1].clone());
-    let wait = integer_wait(&records, "native-lock", "60000", "first-plan-lock");
+    let wait = integer_wait(&records, "native-lock", 60_000, "first-plan-lock");
     records.extend([TelemetryRecord::QueryRuntime(second), TelemetryRecord::QueryWaits(wait)]);
     let fixture = Fixture::new(source, records).await;
     let analysis = crate::collected_evidence::analyze_capture(&fixture.read().await, None).unwrap();
@@ -474,7 +474,7 @@ async fn native_time_units_and_multiple_category_fragments_fold_once_without_exe
         records.push(TelemetryRecord::QueryWaits(native_wait(
             &records,
             category,
-            MeasurementValue::Integer(value.to_string()),
+            MeasurementValue::count(value),
             unit,
             &format!("unit-{index}"),
         )));
@@ -525,10 +525,10 @@ async fn a_positive_wait_fragment_cannot_vanish_into_a_complete_total_in_either_
 #[tokio::test]
 async fn integer_precision_and_conversion_overflow_keep_raw_values_and_only_supported_lower_bounds() {
     for (values, expected) in
-        [(vec!["9007199254740993"], None), (vec!["9007199254740991", "2"], Some(9007199254740991.0))]
+        [(vec![9_007_199_254_740_993], None), (vec![9_007_199_254_740_991, 2], Some(9_007_199_254_740_991.0))]
     {
         let (source, mut records) = history();
-        for (index, value) in values.iter().enumerate() {
+        for (index, value) in values.into_iter().enumerate() {
             records.push(TelemetryRecord::QueryWaits(integer_wait(
                 &records,
                 "native-lock",

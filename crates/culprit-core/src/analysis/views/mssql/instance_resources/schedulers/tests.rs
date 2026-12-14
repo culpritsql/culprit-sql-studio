@@ -44,9 +44,11 @@ fn sample(id: u32) -> NativeCounterSet {
             }
             MssqlNativeFieldKind::Counter { unit, nature } => sample.counters.push(NativeCounterSample {
                 key: field.name.into(),
-                value: MeasurementValue::Integer(
-                    if field.name == "work_queue_count" { "9007199254740993" } else { "0" }.into(),
-                ),
+                value: MeasurementValue::count(if field.name == "work_queue_count" {
+                    9_007_199_254_740_993
+                } else {
+                    0
+                }),
                 unit,
                 nature,
                 scope: MeasurementScope::Server,

@@ -123,8 +123,12 @@ pub fn optional_integer(row: &NativeRow, name: &str) -> Result<Option<i64>> {
         value => Ok(value),
     }
 }
+pub(crate) fn optional_count(row: &NativeRow, name: &str) -> Result<Option<culprit_model::Counter>> {
+    Ok(optional_integer(row, name)?.map(|value| culprit_model::Counter::new(value as u64)))
+}
+
 pub fn optional_counter(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    Ok(optional_integer(row, name)?.map(|value| value.to_string()))
+    Ok(optional_count(row, name)?.map(String::from))
 }
 pub fn optional_boolean(row: &NativeRow, name: &str) -> Result<Option<bool>> {
     match row.get(name) {

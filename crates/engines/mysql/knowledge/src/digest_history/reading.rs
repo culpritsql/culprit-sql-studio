@@ -111,7 +111,7 @@ impl DigestCounter {
         let (key, unit) = self.metric();
         let counter = totals.iter().find(|total| total.key == key && total.unit == unit)?;
         let MeasurementValue::Integer(value) = &counter.total else { return None };
-        Counter::parse(value).ok().map(|_| value.clone())
+        Some(value.to_string())
     }
 }
 
@@ -139,9 +139,7 @@ fn project_totals(measured: &DigestRow) -> Vec<StatementCounter> {
         DigestCounter::SortMergePasses.measured(measured.sort_merge_passes),
     ]
     .into_iter()
-    .filter_map(|(key, unit, value)| {
-        Some(StatementCounter { key, unit, total: MeasurementValue::Integer(value?.get().to_string()) })
-    })
+    .filter_map(|(key, unit, value)| Some(StatementCounter { key, unit, total: MeasurementValue::Integer(value?) }))
     .collect()
 }
 
@@ -154,7 +152,7 @@ mod tests {
         let mut elapsed = StatementCounter {
             key: RuntimeMetricKey::Duration,
             unit: RuntimeMetricUnit::Picoseconds,
-            total: MeasurementValue::Integer(u64::MAX.to_string()),
+            total: MeasurementValue::count(u64::MAX),
         };
         let exact = |point: &StatementCounter| DigestCounter::ElapsedPicoseconds.exact(std::slice::from_ref(point));
         assert_eq!(exact(&elapsed), Some(u64::MAX.to_string()));
@@ -164,7 +162,9 @@ mod tests {
         elapsed.unit = RuntimeMetricUnit::Picoseconds;
         elapsed.total = MeasurementValue::Real(32.0);
         assert!(exact(&elapsed).is_none());
-        elapsed.total = MeasurementValue::Integer("032".into());
-        assert!(exact(&elapsed).is_none());
+        elapsed.total = MeasurementValue::count(32);
+        let mut wire = serde_json::to_value(&elapsed).unwrap();
+        wire["total"]["value"] = serde_json::json!("032");
+        assert!(serde_json::from_value::<StatementCounter>(wire).is_err());
     }
 }

@@ -17,10 +17,10 @@ fn point() -> NativeCounterSet {
     numerator.nature = CounterNature::AverageNumerator;
     numerator.unit = CounterUnit::Milliseconds;
     numerator.native_type = Some("1073874176".into());
-    numerator.value = MeasurementValue::Integer("4500".into());
+    numerator.value = MeasurementValue::count(4500);
     numerator.native_name = "Average Wait Time (ms)".into();
     point.counters[1].native_name = "Average Wait Time Base".into();
-    point.counters[1].value = MeasurementValue::Integer("3".into());
+    point.counters[1].value = MeasurementValue::count(3);
     point
 }
 #[test]
@@ -44,7 +44,7 @@ fn complete_average_wait_inputs_are_exact_native_metrics_without_a_percentage_me
 #[test]
 fn absent_average_base_is_unknown_in_a_partial_original_and_zero_is_not_absence() {
     let mut point = point();
-    point.counters[0].value = MeasurementValue::Integer("0".into());
+    point.counters[0].value = MeasurementValue::count(0);
     point.counters.pop();
     point.ratios[0].base = None;
     let source = SourceOutcome {

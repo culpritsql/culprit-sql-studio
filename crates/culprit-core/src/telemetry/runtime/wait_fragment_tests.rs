@@ -10,11 +10,11 @@ fn fragment() -> WaitMeasurement {
         },
         category: "3".into(),
         unit: RuntimeMetricUnit::Milliseconds,
-        total: MeasurementValue::Integer("9007199254740993".into()),
+        total: MeasurementValue::count(9_007_199_254_740_993),
         average: Some(1.25),
-        minimum: Some(MeasurementValue::Integer("0".into())),
-        maximum: Some(MeasurementValue::Integer("9007199254740993".into())),
-        last: Some(MeasurementValue::Integer("9007199254740993".into())),
+        minimum: Some(MeasurementValue::count(0)),
+        maximum: Some(MeasurementValue::count(9_007_199_254_740_993)),
+        last: Some(MeasurementValue::count(9_007_199_254_740_993)),
         standard_deviation: Some(2.5),
         category_description: Some("Lock".into()),
         outcome_description: Some("Aborted".into()),
@@ -61,9 +61,9 @@ fn malformed_wait_fragment_statistics_are_refused_without_rounding_or_label_recl
         assert!(!row.is_valid());
     }
     for value in ["-1", "1.5", "18446744073709551616"] {
-        let mut row = fragment();
-        row.last = Some(MeasurementValue::Integer(value.into()));
-        assert!(!row.is_valid());
+        let mut wire = serde_json::to_value(&fragment()).unwrap();
+        wire["last"]["value"] = serde_json::json!(value);
+        assert!(serde_json::from_value::<WaitMeasurement>(wire).is_err());
     }
     let mut row = fragment();
     row.category_description = Some("x".repeat(129));

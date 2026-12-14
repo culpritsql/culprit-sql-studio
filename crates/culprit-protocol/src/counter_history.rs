@@ -80,7 +80,7 @@ impl CounterHistory {
 pub struct CounterEndpoint<'a> {
     pub reference: &'a DiagnosticEvidenceRef,
     pub at: &'a str,
-    pub value: &'a str,
+    pub value: Counter,
 }
 
 impl CounterEndpoint<'_> {
@@ -97,8 +97,6 @@ impl CounterEndpoint<'_> {
         {
             return None;
         }
-        let current = Counter::parse(self.value).ok()?;
-        let prior = Counter::parse(earlier.value).ok()?;
-        current.get().checked_sub(prior.get()).filter(|delta| *delta > 0)
+        self.value.get().checked_sub(earlier.value.get()).filter(|delta| *delta > 0)
     }
 }

@@ -108,11 +108,7 @@ pub fn decode(row: &Row) -> Result<ReplicationPoint> {
             continue;
         }
         let value = if integer {
-            let number = value.parse::<u64>().map_err(|_| invalid())?;
-            if number.to_string() != *value {
-                return Err(invalid());
-            }
-            MeasurementValue::Integer(value.clone())
+            MeasurementValue::Integer(culprit_model::Counter::parse(value).map_err(|_| invalid())?)
         } else {
             MeasurementValue::Real(
                 value.parse::<f64>().ok().filter(|value| value.is_finite() && *value >= 0.0).ok_or_else(invalid)?,

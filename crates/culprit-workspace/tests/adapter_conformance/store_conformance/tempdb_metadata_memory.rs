@@ -70,7 +70,7 @@ pub async fn missing_feature_body_retains_original_population_and_present_consum
     let context = source.snapshot_read_context().unwrap();
     assert_eq!(
         TempdbMetadataConsumer::from_original(set, &context).unwrap().allocated_bytes(),
-        Some("9007199254740993")
+        Some(9_007_199_254_740_993)
     );
     assert_eq!(capture.metrics().recovery_objects, 0);
     assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);

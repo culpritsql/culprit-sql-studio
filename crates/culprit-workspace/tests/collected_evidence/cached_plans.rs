@@ -671,7 +671,7 @@ async fn authenticated_yugabyte_node_cache_uses_the_native_parser_and_keeps_inde
     assert_eq!(raw.counters, expected.counters);
     assert_eq!(raw.counters.scope, MeasurementScope::Node);
     assert_eq!(raw.counters.identity.qualifiers["node"], node);
-    assert_eq!(raw.counters.counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
+    assert_eq!(raw.counters.counters[0].value, MeasurementValue::count(9_007_199_254_740_993));
     assert_eq!(raw.counters.counters[0].reset, culprit_model::time::ResetMarker::Unknown);
     assert_eq!(raw.first_used, expected.first_used);
     assert_eq!(raw.last_used, expected.last_used);

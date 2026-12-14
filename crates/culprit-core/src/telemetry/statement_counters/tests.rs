@@ -12,18 +12,18 @@ use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity};
 use culprit_model::{MeasurementScope, coverage::SourceState, identity::DatabaseIdentity, time::ResetMarker};
 use culprit_protocol::{StatementCounter, StatementCounterSample};
 
-fn sample(errors: Option<&str>, warnings: Option<&str>) -> StatementCounterSample {
+fn sample(errors: Option<u64>, warnings: Option<u64>) -> StatementCounterSample {
     let mut totals = vec![StatementCounter {
         key: RuntimeMetricKey::Executions,
         unit: RuntimeMetricUnit::Count,
-        total: MeasurementValue::Integer("17".into()),
+        total: MeasurementValue::count(17),
     }];
     for (key, value) in [(RuntimeMetricKey::Errors, errors), (RuntimeMetricKey::Warnings, warnings)] {
         if let Some(value) = value {
             totals.push(StatementCounter {
                 key,
                 unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer(value.into()),
+                total: MeasurementValue::count(value),
             });
         }
     }
@@ -69,7 +69,7 @@ fn snapshot(sample: StatementCounterSample) -> StatementCounterSnapshot {
 
 #[test]
 fn source_declared_error_and_warning_totals_preserve_large_zero_and_missing_values() {
-    let point = sample(Some("9007199254740993"), Some("0"));
+    let point = sample(Some(9_007_199_254_740_993), Some(0));
     assert!(point.is_valid());
     assert_eq!(
         point.outcomes(None::<()>).unwrap(),
@@ -80,7 +80,7 @@ fn source_declared_error_and_warning_totals_preserve_large_zero_and_missing_valu
         }
     );
     assert!(point.outcomes(None::<()>).unwrap().is_recorded());
-    let missing = sample(None, Some(&u64::MAX.to_string()));
+    let missing = sample(None, Some(u64::MAX));
     assert_eq!(missing.outcomes(None::<()>).unwrap().errors, None);
     assert_eq!(missing.outcomes(None::<()>).unwrap().warnings, Some(culprit_model::Counter::new(u64::MAX)));
     assert!(!sample(None, None).outcomes(None::<()>).unwrap().is_recorded());
@@ -92,15 +92,17 @@ fn native_names_do_not_gain_error_meaning_and_invalid_units_or_real_counts_are_r
     opaque.totals.push(StatementCounter {
         key: RuntimeMetricKey::Native("mysql.errors".into()),
         unit: RuntimeMetricUnit::Count,
-        total: MeasurementValue::Integer("999".into()),
+        total: MeasurementValue::count(999),
     });
     assert!(!opaque.outcomes(None::<()>).unwrap().is_recorded());
+    let mut wire = serde_json::to_value(&sample(Some(1), None)).unwrap();
+    wire["totals"][1]["total"]["value"] = serde_json::json!("18446744073709551616");
+    assert!(serde_json::from_value::<StatementCounterSample>(wire).is_err());
     for (unit, value) in [
-        (RuntimeMetricUnit::Bytes, MeasurementValue::Integer("1".into())),
+        (RuntimeMetricUnit::Bytes, MeasurementValue::count(1)),
         (RuntimeMetricUnit::Count, MeasurementValue::Real(1.0)),
-        (RuntimeMetricUnit::Count, MeasurementValue::Integer("18446744073709551616".into())),
     ] {
-        let mut invalid = sample(Some("1"), None);
+        let mut invalid = sample(Some(1), None);
         invalid.totals[1].unit = unit;
         invalid.totals[1].total = value;
         assert!(!invalid.is_valid() && invalid.outcomes(None::<()>).is_err());
@@ -109,7 +111,7 @@ fn native_names_do_not_gain_error_meaning_and_invalid_units_or_real_counts_are_r
 
 #[test]
 fn schema_and_full_identity_remain_separate_while_counts_never_gain_a_reset_epoch() {
-    let left = sample(Some("1"), None);
+    let left = sample(Some(1), None);
     let mut right = left.clone();
     right.identity.qualifiers.insert("schema".into(), "another-schema".into());
     assert_ne!(left.key().unwrap(), right.key().unwrap());
@@ -119,7 +121,7 @@ fn schema_and_full_identity_remain_separate_while_counts_never_gain_a_reset_epoc
 
 #[test]
 fn absent_native_context_cannot_certify_a_healthy_empty_source() {
-    let mut input = snapshot(sample(Some("0"), None));
+    let mut input = snapshot(sample(Some(0), None));
     input.context = None;
     assert!(!input.is_valid());
     input.observations.clear();
@@ -134,11 +136,11 @@ fn absent_native_context_cannot_certify_a_healthy_empty_source() {
 
 #[test]
 fn missing_read_rows_preserve_original_counts_and_each_source_clock_and_namespace_is_checked() {
-    let mut input = snapshot(sample(Some("7"), None));
+    let mut input = snapshot(sample(Some(7), None));
     input.observations.clear();
     assert!(input.is_valid_read(false) && !input.is_valid());
     assert_eq!(input.coverage.records, 1);
-    let mut input = snapshot(sample(Some("7"), None));
+    let mut input = snapshot(sample(Some(7), None));
     input.observations[0].source = "another-source".into();
     assert!(!input.is_valid());
     input.observations[0].source = input.source.clone().into();
@@ -149,7 +151,7 @@ fn missing_read_rows_preserve_original_counts_and_each_source_clock_and_namespac
 #[test]
 fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_native_labels() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut point = sample(Some("9007199254740993"), Some("0"));
+    let mut point = sample(Some(9_007_199_254_740_993), Some(0));
     let member = culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef").unwrap();
     point.scope = MeasurementScope::Node;
     point.member = Some(member.clone());
@@ -209,7 +211,7 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
 #[test]
 fn export_admission_requires_the_original_typed_member_and_native_point_bounds() {
     let roster = culprit_portable_roster::builtin_roster();
-    let mut point = sample(Some("1"), Some("0"));
+    let mut point = sample(Some(1), Some(0));
     point.scope = MeasurementScope::Node;
     point.member = culprit_yugabyte_knowledge::statements::node_member("0123456789abcdef0123456789abcdef");
     let mut input = snapshot(point);
@@ -288,7 +290,7 @@ fn export_admission_requires_the_original_typed_member_and_native_point_bounds()
 #[test]
 fn a_streamed_point_requires_its_declared_dataset_and_native_lower_bound_before_final_enclosure() {
     let roster = culprit_portable_roster::builtin_roster();
-    let input = snapshot(sample(Some("1"), Some("0")));
+    let input = snapshot(sample(Some(1), Some(0)));
     let context = input.context.as_ref().unwrap();
     let mut source = CollectionDescription {
         target: context.target.clone(),
@@ -370,7 +372,7 @@ fn a_streamed_point_requires_its_declared_dataset_and_native_lower_bound_before_
 #[test]
 fn acquired_counter_rows_use_their_native_member_clock_and_preserve_actual_read_role_separately() {
     let roster = culprit_portable_roster::builtin_roster();
-    let point = sample(Some("0"), None);
+    let point = sample(Some(0), None);
     let mut input = snapshot(point);
     let context = input.context.as_mut().unwrap();
     context.partition = SourcePartition::InstanceLocal {

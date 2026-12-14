@@ -417,7 +417,7 @@ fn cumulative_query_facts_keep_exact_totals_units_and_resets_in_the_analytical_c
             StatementCounter {
                 key: RuntimeMetricKey::Executions,
                 unit: RuntimeMetricUnit::Count,
-                total: MeasurementValue::Integer("9007199254740993".into()),
+                total: MeasurementValue::count(9_007_199_254_740_993),
             },
             StatementCounter {
                 key: RuntimeMetricKey::Duration,
@@ -427,7 +427,7 @@ fn cumulative_query_facts_keep_exact_totals_units_and_resets_in_the_analytical_c
             StatementCounter {
                 key: RuntimeMetricKey::LogicalReads,
                 unit: RuntimeMetricUnit::Pages { bytes_per_page: 16384 },
-                total: MeasurementValue::Integer("7".into()),
+                total: MeasurementValue::count(7),
             },
         ],
     };

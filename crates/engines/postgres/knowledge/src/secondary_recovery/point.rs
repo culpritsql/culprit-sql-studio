@@ -1,5 +1,5 @@
 //! PostgreSQL recovery endpoints and the native witnesses they can establish.
-use culprit_model::native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSet};
+use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_model::{
     MeasurementScope, NativeActivityIdentity, NativeIdentity, ObservationBounds, ResetMarker,
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
@@ -42,10 +42,7 @@ impl RecoveryConflicts for NativeCounterSet {
             native_name: &counter.native_name,
             scope: counter.scope,
             cumulative_count: counter.nature == CounterNature::Cumulative && counter.unit == CounterUnit::Count,
-            integer_value: match &counter.value {
-                MeasurementValue::Integer(value) => Some(value),
-                _ => None,
-            },
+            integer_value: counter.value.integer(),
             key: &counter.key,
             native_object: &counter.native_object,
             reset: &counter.reset,
@@ -57,7 +54,7 @@ pub struct ConflictCounter<'a> {
     pub native_name: &'a str,
     pub scope: MeasurementScope,
     pub cumulative_count: bool,
-    pub integer_value: Option<&'a str>,
+    pub integer_value: Option<u64>,
     pub key: &'a str,
     pub native_object: &'a str,
     pub reset: &'a ResetMarker,

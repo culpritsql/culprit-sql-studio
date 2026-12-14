@@ -46,7 +46,7 @@ fn malformed_cohort_invalidates_both_runtime_and_wait_measurements() {
         key: native,
         category: "native-lock".into(),
         unit: RuntimeMetricUnit::Milliseconds,
-        total: MeasurementValue::Integer("1".into()),
+        total: MeasurementValue::count(1),
         average: None,
         minimum: None,
         maximum: None,

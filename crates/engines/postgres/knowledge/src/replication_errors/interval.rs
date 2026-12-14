@@ -19,13 +19,13 @@ use super::{PostgresReplicationError, PostgresSubscriptionConflict};
 pub struct PostgresErrorReading {
     pub reference: DiagnosticEvidenceRef,
     pub observed_at: String,
-    pub value: String,
-    pub subscription_conflicts: BTreeMap<PostgresSubscriptionConflict, String>,
+    pub value: Counter,
+    pub subscription_conflicts: BTreeMap<PostgresSubscriptionConflict, Counter>,
 }
 
 impl PostgresErrorReading {
     fn endpoint(&self) -> CounterEndpoint<'_> {
-        CounterEndpoint { reference: &self.reference, at: &self.observed_at, value: &self.value }
+        CounterEndpoint { reference: &self.reference, at: &self.observed_at, value: self.value }
     }
 }
 
@@ -75,10 +75,9 @@ pub fn increase(
     if !valid_digest(member)
         || !valid_evidence_key(subject)
         || ObservationBounds::new(reset_at, &before.observed_at).is_none()
-        || [before, after].iter().any(|p| {
-            !p.subscription_conflicts.values().all(|v| Counter::parse(v).is_ok())
-                || error != PostgresReplicationError::Apply && !p.subscription_conflicts.is_empty()
-        })
+        || [before, after]
+            .iter()
+            .any(|p| error != PostgresReplicationError::Apply && !p.subscription_conflicts.is_empty())
     {
         return None;
     }
@@ -129,8 +128,8 @@ pub fn subscription_conflict_changes<'a>(
     after: &'a PostgresErrorReading,
 ) -> impl Iterator<Item = (PostgresSubscriptionConflict, u64)> + 'a {
     after.subscription_conflicts.iter().filter_map(|(&kind, after)| {
-        let before = before.subscription_conflicts.get(&kind)?.parse::<u64>().ok()?;
-        let change = after.parse::<u64>().ok()?.checked_sub(before)?;
+        let before = before.subscription_conflicts.get(&kind)?.get();
+        let change = after.get().checked_sub(before)?;
         (change > 0).then_some((kind, change))
     })
 }
@@ -185,8 +184,8 @@ mod tests {
                 row_ordinal: 0,
             },
             observed_at: at.into(),
-            value: value.into(),
-            subscription_conflicts: conflicts.iter().map(|&(k, v)| (k, v.into())).collect(),
+            value: Counter::parse(value).unwrap(),
+            subscription_conflicts: conflicts.iter().map(|&(k, v)| (k, Counter::parse(v).unwrap())).collect(),
         }
     }
 

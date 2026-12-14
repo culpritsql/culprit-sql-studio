@@ -3,8 +3,8 @@ use super::{
 };
 use culprit_model::{NativeQueryIdentity, runtime_measurement::MeasurementValue};
 
-fn metric(key: RuntimeMetricKey, unit: RuntimeMetricUnit, value: &str) -> StatementCounter {
-    StatementCounter { key, unit, total: MeasurementValue::Integer(value.into()) }
+fn metric(key: RuntimeMetricKey, unit: RuntimeMetricUnit, value: u64) -> StatementCounter {
+    StatementCounter { key, unit, total: MeasurementValue::count(value) }
 }
 
 fn sample(totals: Vec<StatementCounter>) -> StatementCounterSample {
@@ -22,14 +22,14 @@ fn sample(totals: Vec<StatementCounter>) -> StatementCounterSample {
 #[test]
 fn mixed_native_families_preserve_exact_counts_without_using_an_engine_or_native_metric_name() {
     let original = sample(vec![
-        metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, "18446744073709551615"),
-        metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, "0"),
-        metric(RuntimeMetricKey::SortMergePasses, RuntimeMetricUnit::Count, "9007199254740993"),
-        metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 8192 }, "0"),
+        metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, u64::MAX),
+        metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, 0),
+        metric(RuntimeMetricKey::SortMergePasses, RuntimeMetricUnit::Count, 9_007_199_254_740_993),
+        metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 8192 }, 0),
         metric(
             RuntimeMetricKey::TemporaryBlocksWritten,
             RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
-            "9007199254740993",
+            9_007_199_254_740_993,
         ),
     ]);
     let work = original.temporary_work("embedding-native-source").unwrap();
@@ -58,7 +58,7 @@ fn mixed_native_families_preserve_exact_counts_without_using_an_engine_or_native
 
 #[test]
 fn zero_is_retained_while_missing_metrics_and_opaque_native_lookalikes_remain_unknown() {
-    let zero = sample(vec![metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, "0")]);
+    let zero = sample(vec![metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, 0)]);
     let work = zero.temporary_work("native").unwrap();
     assert_eq!(
         work,
@@ -73,7 +73,7 @@ fn zero_is_retained_while_missing_metrics_and_opaque_native_lookalikes_remain_un
     let opaque = sample(vec![metric(
         RuntimeMetricKey::Native("mysql.temporary-disk-tables".into()),
         RuntimeMetricUnit::Count,
-        "99",
+        99,
     )]);
     assert!(opaque.temporary_work("native").unwrap().is_empty());
 }
@@ -110,21 +110,21 @@ fn time_only_native_observations_keep_unknown_block_counts_and_convert_declared_
 fn incompatible_page_sizes_units_duplicate_metrics_and_fractional_counts_are_rejected() {
     let cases = [
         vec![
-            metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 8192 }, "1"),
-            metric(RuntimeMetricKey::TemporaryBlocksWritten, RuntimeMetricUnit::Pages { bytes_per_page: 4096 }, "1"),
+            metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 8192 }, 1),
+            metric(RuntimeMetricKey::TemporaryBlocksWritten, RuntimeMetricUnit::Pages { bytes_per_page: 4096 }, 1),
         ],
-        vec![metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Count, "1")],
-        vec![metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Bytes, "1")],
+        vec![metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Count, 1)],
+        vec![metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Bytes, 1)],
         vec![
-            metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, "1"),
-            metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, "2"),
+            metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, 1),
+            metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, 2),
         ],
         vec![StatementCounter {
             key: RuntimeMetricKey::TemporaryTables,
             unit: RuntimeMetricUnit::Count,
             total: MeasurementValue::Real(1.0),
         }],
-        vec![metric(RuntimeMetricKey::TemporaryBlocksWritten, RuntimeMetricUnit::Pages { bytes_per_page: 1234 }, "1")],
+        vec![metric(RuntimeMetricKey::TemporaryBlocksWritten, RuntimeMetricUnit::Pages { bytes_per_page: 1234 }, 1)],
     ];
     for totals in cases {
         assert!(sample(totals).temporary_work("native").is_err());
@@ -133,19 +133,32 @@ fn incompatible_page_sizes_units_duplicate_metrics_and_fractional_counts_are_rej
 
 #[test]
 fn an_invalid_native_counter_cannot_be_removed_to_save_a_partial_result() {
-    for invalid in [
-        metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, "01"),
-        metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 8192 }, "+1"),
-        metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 1234 }, "1"),
+    let valid = metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, 1);
+    for (original, bad) in [
+        (metric(RuntimeMetricKey::TemporaryDiskTables, RuntimeMetricUnit::Count, 1), "01"),
+        (metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 8192 }, 1), "+1"),
     ] {
-        let valid = metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, "1");
-        assert!(sample(vec![valid, invalid]).temporary_work("native").is_err());
+        let point = sample(vec![valid.clone(), original]);
+        assert!(point.temporary_work("native").is_ok());
+        let mut wire = serde_json::to_value(&point).unwrap();
+        wire["totals"][1]["total"]["value"] = serde_json::json!(bad);
+        assert!(serde_json::from_value::<StatementCounterSample>(wire).is_err());
     }
+    let invalid = metric(RuntimeMetricKey::TemporaryBlocksRead, RuntimeMetricUnit::Pages { bytes_per_page: 1234 }, 1);
+    assert!(sample(vec![valid, invalid]).temporary_work("native").is_err());
+}
+
+#[test]
+fn integer_duration_does_not_silently_lose_the_last_native_tick() {
+    let point =
+        |ticks| sample(vec![metric(RuntimeMetricKey::TemporaryReadTime, RuntimeMetricUnit::Milliseconds, ticks)]);
+    assert!(point(1 << 53).temporary_work("native").is_ok());
+    assert!(point((1 << 53) + 1).temporary_work("native").is_err());
 }
 
 #[test]
 fn malformed_identity_clock_reset_values_and_unbounded_time_conversion_do_not_yield_work() {
-    let good = sample(vec![metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, "1")]);
+    let good = sample(vec![metric(RuntimeMetricKey::TemporaryTables, RuntimeMetricUnit::Count, 1)]);
     for source in ["", " ", "native\nsource"] {
         assert!(good.temporary_work(source).is_err());
     }

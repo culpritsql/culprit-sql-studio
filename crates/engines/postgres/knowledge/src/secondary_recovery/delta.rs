@@ -57,16 +57,14 @@ impl<Conflicts: RecoveryConflicts, Replay: RecoveryReplay> PostgresRecoveryEndpo
                     let (Some(earlier), Some(later)) = (first.integer_value, last.integer_value) else {
                         return Err(RecoveryConflictDeltaGap::MissingCounter);
                     };
-                    let a_count = earlier.parse::<u64>().map_err(|_| RecoveryConflictDeltaGap::MissingCounter)?;
-                    let b_count = later.parse::<u64>().map_err(|_| RecoveryConflictDeltaGap::MissingCounter)?;
-                    let change = b_count.checked_sub(a_count).ok_or(RecoveryConflictDeltaGap::CounterDecreased)?;
+                    let change = later.checked_sub(earlier).ok_or(RecoveryConflictDeltaGap::CounterDecreased)?;
                     Ok(RecoveryConflictChange::Observed {
                         kind: *kind,
                         from: a.observed_at.clone(),
                         until: b.observed_at.clone(),
                         reset_at: left.clone(),
-                        before: earlier.to_owned(),
-                        after: later.to_owned(),
+                        before: earlier.to_string(),
+                        after: later.to_string(),
                         change: change.to_string(),
                     })
                 };

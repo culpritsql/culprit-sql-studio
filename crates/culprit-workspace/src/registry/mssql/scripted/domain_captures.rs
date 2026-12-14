@@ -523,7 +523,7 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
                 observed_queues.push((queue.kind, queue.count));
             }
             ObservationBody::CounterSample(sample) if observation.source == culprit_core::source_id::VERSION_STORE => {
-                assert_eq!(sample.value, MeasurementValue::Integer("9007199254740993".into()));
+                assert_eq!(sample.value, MeasurementValue::count(9_007_199_254_740_993));
                 assert_eq!(sample.unit, CounterUnit::Kibibytes);
                 assert_eq!(sample.nature, CounterNature::Gauge);
                 assert_eq!(sample.scope, MeasurementScope::Database);
@@ -701,22 +701,15 @@ async fn operational_instance_capture_binds_processor_topology_gauges_and_cpu_co
                 }
                 ObservationBody::CounterSet(set) => {
                     let point = MssqlProcessCpuPoint::from_original(&set, &context).unwrap();
-                    assert_eq!(point.user_ms(), Some("9007199254740993"));
-                    assert_eq!(point.kernel_ms(), Some("0"));
+                    assert_eq!(point.user_ms(), Some(9_007_199_254_740_993));
+                    assert_eq!(point.kernel_ms(), Some(0));
                     cpu_points += 1;
                 }
                 _ => panic!("unexpected processor topology observation"),
             }
         }
     }
-    assert_eq!(
-        gauges,
-        vec![
-            MeasurementValue::Integer("64".into()),
-            MeasurementValue::Integer("8".into()),
-            MeasurementValue::Integer("2".into()),
-        ]
-    );
+    assert_eq!(gauges, vec![MeasurementValue::count(64), MeasurementValue::count(8), MeasurementValue::count(2),]);
     assert_eq!(cpu_points, 1);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -738,14 +731,7 @@ async fn operational_instance_capture_binds_processor_topology_gauges_and_cpu_co
             _ => None,
         })
         .collect();
-    assert_eq!(
-        zero_gauges,
-        vec![
-            MeasurementValue::Integer("64".into()),
-            MeasurementValue::Integer("0".into()),
-            MeasurementValue::Integer("0".into()),
-        ]
-    );
+    assert_eq!(zero_gauges, vec![MeasurementValue::count(64), MeasurementValue::count(0), MeasurementValue::count(0),]);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

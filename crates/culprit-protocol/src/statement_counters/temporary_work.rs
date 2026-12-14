@@ -88,16 +88,11 @@ struct TableWork {
 
 fn count(metric: &StatementCounter) -> Result<Counter> {
     let MeasurementValue::Integer(value) = &metric.total else { return Err(culprit_model::locate_error!(invalid())) };
-    Counter::parse(value).map_err(|_| culprit_model::locate_error!(invalid()))
+    Ok(*value)
 }
 
 fn milliseconds(metric: &StatementCounter) -> Result<f64> {
-    let value = match &metric.total {
-        MeasurementValue::Integer(value) => {
-            Counter::from_native_decimal(value).ok_or_else(|| culprit_model::locate_error!(invalid()))?.get() as f64
-        }
-        MeasurementValue::Real(value) => *value,
-    };
+    let value = metric.total.exact_real().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     metric.unit.milliseconds(value).ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
 

@@ -35,8 +35,8 @@ async fn scheduler_facts_preserve_native_identity_shared_scope_and_exact_countin
     assert_eq!(sample.properties["status"], "VISIBLE ONLINE");
     assert_eq!(sample.properties["parent_node_id"], "3");
     assert_eq!(sample.properties["cpu_id"], "6");
-    assert_eq!(counter(sample, "work_queue_count").value, MeasurementValue::Integer("9007199254740993".into()));
-    assert_eq!(counter(sample, "pending_disk_io_count").value, MeasurementValue::Integer("0".into()));
+    assert_eq!(counter(sample, "work_queue_count").value, MeasurementValue::count(9_007_199_254_740_993));
+    assert_eq!(counter(sample, "pending_disk_io_count").value, MeasurementValue::count(0));
     assert_eq!(counter(sample, "runnable_tasks_count").nature, CounterNature::Gauge);
     assert_eq!(counter(sample, "runnable_tasks_count").unit, CounterUnit::Count);
     assert_eq!(counter(sample, "total_cpu_usage_ms").nature, CounterNature::Cumulative);
@@ -213,7 +213,9 @@ async fn canonical_scheduler_contract_accepts_actual_decoder_fields_nulls_and_un
             match point.field(field).unwrap() {
                 MssqlNativeFieldValue::ColumnUnavailable => assert!(missing.contains(&field.name)),
                 MssqlNativeFieldValue::NativeNull => assert_eq!(field.name, "failed_to_create_worker"),
-                MssqlNativeFieldValue::Observed(_) => assert!(!missing.contains(&field.name)),
+                MssqlNativeFieldValue::Observed(_) | MssqlNativeFieldValue::Counter(_) => {
+                    assert!(!missing.contains(&field.name))
+                }
                 MssqlNativeFieldValue::Unqualified { native_value, required_global_trace_flag } => {
                     assert!(matches!(field.kind, MssqlNativeFieldKind::UnqualifiedCounter { .. }));
                     assert_eq!(native_value, "0");
@@ -249,7 +251,10 @@ async fn sql2019_2022_and_2025_layouts_share_two_bounded_reads_and_no_instrument
                 ));
                 assert!(!samples[0].counters.iter().any(|counter| counter.key == field.name));
             } else {
-                assert!(matches!(point.field(field).unwrap(), MssqlNativeFieldValue::Observed(_)));
+                assert!(matches!(
+                    point.field(field).unwrap(),
+                    MssqlNativeFieldValue::Observed(_) | MssqlNativeFieldValue::Counter(_)
+                ));
             }
         }
         assert_eq!(reader.calls.len(), 2);

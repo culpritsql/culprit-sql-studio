@@ -82,8 +82,8 @@ impl Topology {
 
 pub struct MssqlProcessCpuPoint<'a> {
     sample: &'a NativeCounterSet,
-    user_ms: Option<&'a str>,
-    kernel_ms: Option<&'a str>,
+    user_ms: Option<u64>,
+    kernel_ms: Option<u64>,
 }
 
 impl<'a> MssqlProcessCpuPoint<'a> {
@@ -115,7 +115,9 @@ impl<'a> MssqlProcessCpuPoint<'a> {
             let MeasurementValue::Integer(value) = &counter.value else {
                 return Err(culprit_model::locate_error!(invalid()));
             };
-            native(value)?;
+            if value.as_i64().is_none() {
+                return Err(culprit_model::locate_error!(invalid()));
+            }
             if !MSSQL_PROCESS_CPU_COUNTERS.contains(&counter.key.as_str())
                 || counter.native_name != counter.key
                 || counter.native_object != MSSQL_PROCESS_CPU_OBJECT
@@ -124,7 +126,7 @@ impl<'a> MssqlProcessCpuPoint<'a> {
                 || counter.reset != ResetMarker::Generation(sample.identity.qualifiers["instance_epoch"].clone())
                 || counter.native_instance.is_some()
                 || counter.native_type.is_some()
-                || values.insert(counter.key.as_str(), value.as_str()).is_some()
+                || values.insert(counter.key.as_str(), value.get()).is_some()
             {
                 return Err(culprit_model::locate_error!(invalid()));
             }
@@ -161,20 +163,16 @@ impl<'a> MssqlProcessCpuPoint<'a> {
     pub fn sampled_ticks(&self) -> &'a str {
         &self.sample.properties["sample_ms_ticks"]
     }
-    pub fn user_ms(&self) -> Option<&'a str> {
+    pub fn user_ms(&self) -> Option<u64> {
         self.user_ms
     }
-    pub fn kernel_ms(&self) -> Option<&'a str> {
+    pub fn kernel_ms(&self) -> Option<u64> {
         self.kernel_ms
     }
 }
 
 fn native(value: &str) -> Result<u64> {
-    value
-        .parse::<i64>()
-        .ok()
-        .filter(|value| *value >= 0)
-        .filter(|number| number.to_string() == value)
+    culprit_model::Counter::parse_i64(value)
         .map(|value| value as u64)
         .ok_or_else(|| culprit_model::locate_error!(invalid()))
 }
@@ -303,7 +301,7 @@ fn fits_point(sample: &NativeCounterSet, context: &NativeReadContext) -> bool {
 
 pub struct MssqlCpuPoolPoint<'a> {
     sample: &'a NativeCounterSet,
-    total_ms: Option<&'a str>,
+    total_ms: Option<u64>,
 }
 impl<'a> MssqlCpuPoolPoint<'a> {
     pub fn from_sample(sample: &'a NativeCounterSet) -> Result<Self> {
@@ -326,7 +324,9 @@ impl<'a> MssqlCpuPoolPoint<'a> {
             let MeasurementValue::Integer(value) = &counter.value else {
                 return Err(culprit_model::locate_error!(invalid()));
             };
-            native(value)?;
+            if value.as_i64().is_none() {
+                return Err(culprit_model::locate_error!(invalid()));
+            }
             if counter.key != "total_cpu_usage_ms"
                 || counter.native_name != counter.key
                 || counter.native_object != MSSQL_CPU_POOL_OBJECT
@@ -339,7 +339,7 @@ impl<'a> MssqlCpuPoolPoint<'a> {
             {
                 return Err(culprit_model::locate_error!(invalid()));
             }
-            total_ms = Some(value.as_str());
+            total_ms = Some(value.get());
         }
         Ok(Self { sample, total_ms })
     }
@@ -353,7 +353,7 @@ impl<'a> MssqlCpuPoolPoint<'a> {
     pub fn pool_id(&self) -> &'a str {
         &self.sample.identity.id
     }
-    pub fn total_ms(&self) -> Option<&'a str> {
+    pub fn total_ms(&self) -> Option<u64> {
         self.total_ms
     }
     pub fn statistics_started(&self) -> &'a str {

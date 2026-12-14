@@ -584,7 +584,7 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
     let mut changed = second.clone();
     let row = changed.observations.iter_mut().find(|row| row.source == MSSQL_CPU_POOLS_SOURCE).unwrap();
     let culprit_core::ObservationBody::CounterSet(sample) = &mut row.body else { panic!() };
-    sample.counters[0].value = MeasurementValue::Integer("2001".into());
+    sample.counters[0].value = MeasurementValue::count(2001);
     assert!(!changed.is_valid());
     assert!(culprit_core::analysis::instance_resources::compare_cpu_originals(&first, &changed).is_err());
     for input in ["process_utilization", "system_idle"] {

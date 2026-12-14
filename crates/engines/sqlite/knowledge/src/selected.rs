@@ -813,9 +813,12 @@ mod tests {
         assert!(!accepts_counter_set(FileDataset::Operational, &make("page_size", vec![real_value])));
 
         for bad in ["-1", "18446744073709551616", "not-a-number"] {
-            let mut invalid_int = sample("page_size", 4096, CounterUnit::Bytes, FILE_SOURCE, "page_size");
-            invalid_int.value = MeasurementValue::Integer(bad.into());
-            assert!(!accepts_counter_set(FileDataset::Operational, &make("page_size", vec![invalid_int])), "{bad}");
+            let original =
+                make("page_size", vec![sample("page_size", 4096, CounterUnit::Bytes, FILE_SOURCE, "page_size")]);
+            assert!(accepts_counter_set(FileDataset::Operational, &original));
+            let mut wire = serde_json::to_value(&original).unwrap();
+            wire["counters"][0]["value"]["value"] = serde_json::json!(bad);
+            assert!(serde_json::from_value::<NativeCounterSet>(wire).is_err());
         }
     }
 }

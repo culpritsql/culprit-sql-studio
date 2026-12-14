@@ -298,8 +298,8 @@ fn worker_queue_count(op_cap: &Captured) -> Result<u64> {
                 && matches!(value("is_online"), Some(MssqlNativeFieldValue::Observed("1")))
             {
                 saw_scheduler = true;
-                if let Some(MssqlNativeFieldValue::Observed(count)) = value("work_queue_count") {
-                    total += count.parse::<u64>().unwrap();
+                if let Some(MssqlNativeFieldValue::Counter(count)) = value("work_queue_count") {
+                    total += count;
                 }
             }
         }

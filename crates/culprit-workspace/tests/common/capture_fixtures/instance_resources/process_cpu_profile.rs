@@ -92,7 +92,7 @@ fn point(case: ProcessCpuIntervalCase, later: bool) -> (CollectionDescription, V
                 native_object: MSSQL_CPU_POOL_OBJECT.into(),
                 native_instance: Some(native_id.to_string()),
                 native_type: None,
-                value: MeasurementValue::Integer(total.to_string()),
+                value: MeasurementValue::count(total),
                 unit: CounterUnit::Milliseconds,
                 nature: CounterNature::Cumulative,
                 scope: culprit_model::MeasurementScope::Server,

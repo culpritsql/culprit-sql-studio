@@ -87,7 +87,7 @@ fn client_acquisition_clocks_never_supply_native_origin_or_bound_native_property
     assert_eq!(input, decoded);
     let ReplicationFact::Native(point) = &decoded.observations[0].fact else { panic!() };
     assert_eq!(point.measurements.properties["inactive_since"], "2026-11-16T12:00:00Z");
-    assert_eq!(point.measurements.counters[0].value, MeasurementValue::Integer("9007199254740993".into()));
+    assert_eq!(point.measurements.counters[0].value, MeasurementValue::count(9_007_199_254_740_993));
     assert!(
         ObservationReadContext::collector(SystemTime::UNIX_EPOCH + Duration::from_secs(1), SystemTime::UNIX_EPOCH)
             .is_err()

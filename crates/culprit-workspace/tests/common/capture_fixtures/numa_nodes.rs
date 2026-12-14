@@ -63,16 +63,13 @@ pub fn numa_node_evidence(case: NumaNodeCase) -> (CollectionDescription, Vec<Tel
                     }
                     MssqlNativeFieldKind::Counter { unit, nature } => sample.counters.push(NativeCounterSample {
                         key: field.name.into(),
-                        value: MeasurementValue::Integer(
-                            if case == NumaNodeCase::Zero {
-                                "0"
-                            } else if kind == MssqlNumaNodeKind::Cpu {
-                                "17"
-                            } else {
-                                "9007199254740993"
-                            }
-                            .into(),
-                        ),
+                        value: MeasurementValue::count(if case == NumaNodeCase::Zero {
+                            0
+                        } else if kind == MssqlNumaNodeKind::Cpu {
+                            17
+                        } else {
+                            9_007_199_254_740_993
+                        }),
                         unit,
                         nature,
                         scope: sample.scope,

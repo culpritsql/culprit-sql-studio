@@ -249,17 +249,17 @@ fn replace_counters(
             if case == Case::TimingMissing && after && unit == CounterUnit::Milliseconds {
                 return None;
             }
-            let mut value = if after && case != Case::NoWork { b } else { a }.to_owned();
+            let mut value = if after && case != Case::NoWork { b } else { a };
             if case == Case::LargeInteger && unit == CounterUnit::Bytes {
-                value = if after { "9007199254741010" } else { "9007199254740993" }.into();
+                value = if after { "9007199254741010" } else { "9007199254740993" };
             }
             if case == Case::TimingZero && unit == CounterUnit::Milliseconds || case == Case::Decreased && after {
-                value = "0".into();
+                value = "0";
             }
             let value = if value.contains('.') {
                 MeasurementValue::Real(value.parse().unwrap())
             } else {
-                MeasurementValue::Integer(value)
+                MeasurementValue::count(value.parse().unwrap())
             };
             Some(NativeCounterSample {
                 key: name.into(),
@@ -324,8 +324,8 @@ fn mssql(case: CommitPipelineIntervalCase) -> CommitPipelineFixture {
     let set = set(&mut after);
     set.properties.insert(PERFORMANCE_COUNTER_CLOCK_PROPERTY.into(), "2020-01-01T12:00:02.500000000Z".into());
     for sample in &mut set.counters {
-        if let MeasurementValue::Integer(value) = &mut sample.value {
-            *value = (value.parse::<u64>().unwrap() + 2).to_string();
+        if let Some(value) = sample.value.integer() {
+            sample.value = MeasurementValue::count(value + 2);
         }
     }
     CommitPipelineFixture { originals: vec![primary, before, after] }

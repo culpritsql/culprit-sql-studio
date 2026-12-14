@@ -20,7 +20,7 @@ fn point() -> StatementCounterSample {
         observed_at: "2026-01-01T12:00:00Z".into(),
         reset: ResetMarker::At("2026-01-01T10:00:00Z".into()),
         totals: vec![
-            counter(RuntimeMetricKey::Executions, RuntimeMetricUnit::Count, MeasurementValue::Integer("4".into())),
+            counter(RuntimeMetricKey::Executions, RuntimeMetricUnit::Count, MeasurementValue::count(4)),
             counter(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, MeasurementValue::Real(20.0)),
         ],
         distributions: vec![],
@@ -49,7 +49,7 @@ fn distribution(point: &StatementCounterSample) -> StatementDistribution {
 fn counter_only_limits_preserve_precision_and_duration_gaps_without_repeating_them() {
     use culprit_model::derived_diagnosis::CollectedAnalysisLimit::*;
     let mut imprecise = point();
-    imprecise.totals[0].total = MeasurementValue::Integer("9007199254740993".into());
+    imprecise.totals[0].total = MeasurementValue::count(9_007_199_254_740_993);
     let mut missing = point();
     missing.totals.pop();
     let partial = StatementQueryMetrics::counter_only_limits([&imprecise, &missing, &imprecise], false).unwrap();
@@ -103,9 +103,9 @@ fn missing_required_metrics_are_unavailable_instead_of_measured_zero() {
 #[test]
 fn exact_required_count_ceiling_does_not_round_large_native_integers() {
     let mut sample = point();
-    sample.totals[0].total = MeasurementValue::Integer("9007199254740992".into());
+    sample.totals[0].total = MeasurementValue::count(9_007_199_254_740_992);
     assert_eq!(metrics(&sample).executions, 9_007_199_254_740_992.0);
-    sample.totals[0].total = MeasurementValue::Integer("9007199254740993".into());
+    sample.totals[0].total = MeasurementValue::count(9_007_199_254_740_993);
     let original = sample.clone();
     assert!(sample.is_valid());
     assert_eq!(StatementQueryMetrics::from_sample(&sample).unwrap(), None);
@@ -116,12 +116,12 @@ fn exact_required_count_ceiling_does_not_round_large_native_integers() {
 fn optional_unrepresentable_counts_stay_unknown_while_exact_totals_survive() {
     let mut sample = point();
     sample.totals.extend([
-        counter(RuntimeMetricKey::Rows, RuntimeMetricUnit::Count, MeasurementValue::Integer("9007199254740993".into())),
+        counter(RuntimeMetricKey::Rows, RuntimeMetricUnit::Count, MeasurementValue::count(9_007_199_254_740_993)),
         counter(RuntimeMetricKey::CpuTime, RuntimeMetricUnit::Seconds, MeasurementValue::Real(0.008)),
         counter(
             RuntimeMetricKey::LogicalReads,
             RuntimeMetricUnit::Pages { bytes_per_page: 8192 },
-            MeasurementValue::Integer("16".into()),
+            MeasurementValue::count(16),
         ),
     ]);
     let projected = metrics(&sample);
@@ -181,11 +181,11 @@ fn unknown_or_foreign_distribution_reset_does_not_gain_continuity_from_equal_lab
 fn byte_read_totals_and_native_metric_names_do_not_become_page_counts() {
     let mut sample = point();
     sample.totals.extend([
-        counter(RuntimeMetricKey::LogicalReads, RuntimeMetricUnit::Bytes, MeasurementValue::Integer("8192".into())),
+        counter(RuntimeMetricKey::LogicalReads, RuntimeMetricUnit::Bytes, MeasurementValue::count(8192)),
         counter(
             RuntimeMetricKey::Native("postgres.shared-block-reads".into()),
             RuntimeMetricUnit::Count,
-            MeasurementValue::Integer("99".into()),
+            MeasurementValue::count(99),
         ),
     ]);
     let projected = metrics(&sample);
@@ -196,7 +196,7 @@ fn byte_read_totals_and_native_metric_names_do_not_become_page_counts() {
 #[test]
 fn genuine_zero_counts_remain_zero_but_nonzero_duration_without_runs_has_no_average() {
     let mut sample = point();
-    sample.totals[0].total = MeasurementValue::Integer("0".into());
+    sample.totals[0].total = MeasurementValue::count(0);
     assert_eq!(StatementQueryMetrics::from_sample(&sample).unwrap(), None);
     sample.totals[1].total = MeasurementValue::Real(0.0);
     let projected = metrics(&sample);
