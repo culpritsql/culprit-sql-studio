@@ -21,8 +21,9 @@ mod merge;
 pub mod populations;
 mod revisions;
 pub mod scope;
-pub mod sections;
-pub use revisions::WindowSelection;
+mod sections;
+use revisions::WindowSelection;
+pub use sections::{SelectedWindow, WindowCatalog};
 
 #[cfg(test)]
 mod tests;
@@ -100,17 +101,13 @@ impl<'a> WindowRequest<'a> {
         Ok(Self { requested, bounds, inputs })
     }
 
-    pub fn requested(&self) -> &'a PublishedResourceWindow {
-        self.requested
-    }
-
     /// Keep selected originals and their qualified scopes together through revision choice.
     /// Caller indices still refer to the unfiltered catalog population.
     pub fn select<'row, D: history::index::HistoryDomain>(
         &self,
         originals: &[history::index::HistoryOriginal<'row, D>],
         check: &dyn Fn() -> Result<()>,
-    ) -> Result<WindowSelection<history::index::HistoryInput<'row, D>>> {
+    ) -> Result<SelectedWindow<'row, D>> {
         if originals.len() != self.inputs {
             return Err(locate_error!(invalid()));
         }
@@ -127,7 +124,7 @@ impl<'a> WindowRequest<'a> {
             .into_iter()
             .map(|index| inputs.get_mut(index).and_then(Option::take).ok_or_else(|| locate_error!(invalid())))
             .collect::<Result<_>>()?;
-        Ok(WindowSelection { selected, superseded, gaps })
+        Ok(SelectedWindow { inputs: selected, requested: self.requested.clone(), superseded, gaps })
     }
 }
 

@@ -64,7 +64,7 @@ pub(super) struct BoundDefinitions<'a> {
     pub plan: Option<Plan<'a>>,
 }
 
-type RuntimeRow<'a, Row, Pages> = (&'a ExportedRecord<Row>, &'a RuntimeMeasurement<Pages>);
+pub type RuntimeRow<'a, Row, Pages> = (&'a ExportedRecord<Row>, &'a RuntimeMeasurement<Pages>);
 type RemoteSummary<Row, Pages, R> = fn(&[RuntimeRow<'_, Row, Pages>], &mut Vec<Limitation>) -> Option<Box<R>>;
 
 struct NativeGroup<'a, Row, Pages> {
@@ -76,16 +76,26 @@ struct NativeGroup<'a, Row, Pages> {
 
 type Groups<'a, Row, Pages> = BTreeMap<String, BTreeMap<String, NativeGroup<'a, Row, Pages>>>;
 
+/// The same registered history domain supplies both the source records and the
+/// concrete workload used for individual and multi-interval analysis.
+pub type HistoryPlan<D> = PlanWire<<D as index::HistoryDomain>::PlanFacts>;
+pub type HistoryWorkload<D> = MeasuredWorkload<
+    HistoryPlan<D>,
+    <D as index::HistoryDomain>::Costs,
+    <D as index::HistoryDomain>::PageSummary,
+    <D as index::HistoryDomain>::Wait,
+>;
+pub type HistoryPopulation<D> = PreparedPopulation<HistoryWorkload<D>>;
+
 impl<'a, D: index::HistoryDomain> index::QueryHistory<'a, D> {
     /// Each population is built from this capture's index. Only the admitted plan
     /// parser and the native page metric projection belong to the host.
-    pub fn prepare<F: NativePlanFacts, C, R, W: From<WaitStat>>(
+    pub fn prepare(
         &self,
-        parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
-        remote: RemoteSummary<D::Row, D::Pages, R>,
-    ) -> impl Iterator<Item = Result<Population<PlanWire<F>, C, R, W>>> {
+        parse: impl Fn(&str) -> Result<Option<HistoryPlan<D>>>,
+    ) -> impl Iterator<Item = Result<HistoryPopulation<D>>> {
         self.populations()
-            .map(move |rows| rows.prepare(self.original(), |references| self.join(references), &parse, remote))
+            .map(move |rows| rows.prepare(self.original(), |references| self.join(references), &parse, D::page_summary))
     }
 }
 

@@ -9,8 +9,8 @@ use std::{
 };
 
 #[derive(Default)]
-pub struct WindowSelection<T = usize> {
-    pub selected: Vec<T>,
+pub(super) struct WindowSelection {
+    pub selected: Vec<usize>,
     pub superseded: Vec<CollectedWindowSupersession>,
     pub gaps: Vec<CollectedWindowGap>,
 }
