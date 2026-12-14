@@ -1,3 +1,4 @@
+import { queryLinks, type QueryLink } from "../lib/query-navigation";
 import { ArrowUpRight, Check, ChevronRight, Copy, Info, Layers, Rows3, Table2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AdviceQuery } from "../gen/AdviceQuery";
@@ -148,7 +149,7 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
     await copyAndTell(sql, t("ui.index_advisor.copied"));
   };
   const openFinding = (fid: string | null) => fid && setState({ view: "overview", finding: fid });
-  const openQuery = (q: AdviceQuery) => setState({ view: "queries", query: q.id });
+  const queryLink = useMemo(() => queryLinks(report), [report]);
 
   const current = items[Math.min(focus, items.length - 1)];
   useHotkeys({
@@ -260,7 +261,7 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
                   onCopy: () => void copy(adviceOf(item).sql),
                   onFinding: () => openFinding(adviceOf(item).finding_id),
                   onTable: () => onOpenTable(advisorTableKey(item)),
-                  onQuery: openQuery,
+                  queryLink,
                 };
                 if (item.kind === "add") return <CandidateRow key={item.key} c={item.candidate} rank={item.rank} {...props} />;
                 if (item.kind === "cleanup") return <CleanupRow key={item.key} c={item.cleanup} {...props} />;
@@ -312,7 +313,7 @@ type RowProps = {
   onCopy: () => void;
   onFinding: () => void;
   onTable: () => void;
-  onQuery: (q: AdviceQuery) => void;
+  queryLink: QueryLink;
 };
 
 function Keys({ keys, include, shared = 0 }: { keys: string[]; include?: string[]; shared?: number }) {
@@ -351,14 +352,14 @@ function SqlBlock({ sql, onCopy }: { sql: string | null; onCopy: () => void }) {
   );
 }
 
-function Queries({ queries, onQuery, title }: { queries: AdviceQuery[]; onQuery: (q: AdviceQuery) => void; title: string }) {
+function Queries({ queries, queryLink, title }: { queries: AdviceQuery[]; queryLink: QueryLink; title: string }) {
   if (!queries.length) return null;
   const max = Math.max(0.0001, ...queries.map((q) => q.share ?? 0));
   return (
     <div className="ia-block">
       <div className="ia-label">{title}</div>
       {queries.map((q) => (
-        <button type="button" key={q.id} className="ia-query" onClick={() => onQuery(q)} title={t("ui.common.open_in_queries")}>
+        <button type="button" key={q.id} className="ia-query" {...queryLink(q.id)}>
           <span className="ia-qbar" aria-hidden>
             <span style={{ width: `${Math.max(4, ((q.share ?? 0) / max) * 100)}%` }} />
           </span>
@@ -401,7 +402,7 @@ function Links({ onFinding, hasFinding, onTable }: { onFinding: () => void; hasF
   );
 }
 
-function CandidateRow({ c, rank, focused, onFocus, expanded, onToggle, onCopy, onFinding, onTable, onQuery }: RowProps & { c: IndexCandidate; rank: number }) {
+function CandidateRow({ c, rank, focused, onFocus, expanded, onToggle, onCopy, onFinding, onTable, queryLink }: RowProps & { c: IndexCandidate; rank: number }) {
   const facts: string[] = [];
   if (c.lookups != null) facts.push(t("ui.index_advisor.lookups", { n: c.lookups, count: count(c.lookups) }));
   if (c.estimated_improvement != null) facts.push(t("ui.index_advisor.cheaper", { share: percent(c.estimated_improvement) }));
@@ -439,7 +440,7 @@ function CandidateRow({ c, rank, focused, onFocus, expanded, onToggle, onCopy, o
       </button>
       <Body expanded={expanded}>
         <p className="ia-reason">{c.reason}</p>
-        <Queries queries={c.queries} onQuery={onQuery} title={t("ui.index_advisor.queries_title", { n: c.queries.length })} />
+        <Queries queries={c.queries} queryLink={queryLink} title={t("ui.index_advisor.queries_title", { n: c.queries.length })} />
         {c.requests.length > 1 && (
           <div className="ia-block">
             <div className="ia-label">{t("ui.index_advisor.merges", { n: c.requests.length })}</div>
@@ -522,7 +523,7 @@ function CleanupRow({ c, focused, onFocus, expanded, onToggle, onCopy, onFinding
   );
 }
 
-function TableRow({ table, focused, onFocus, expanded, onToggle, onCopy, onFinding, onTable, onQuery }: RowProps & { table: TableAdvice }) {
+function TableRow({ table, focused, onFocus, expanded, onToggle, onCopy, onFinding, onTable, queryLink }: RowProps & { table: TableAdvice }) {
   const kind = tableKind(table.kind);
   const facts: string[] = [];
   if (table.full_scans_per_day != null) facts.push(t("ui.index_advisor.full_reads_per_day", { count: count(table.full_scans_per_day) }));
@@ -546,7 +547,7 @@ function TableRow({ table, focused, onFocus, expanded, onToggle, onCopy, onFindi
       </button>
       <Body expanded={expanded}>
         <p className="ia-reason">{table.reason}</p>
-        <Queries queries={table.queries} onQuery={onQuery} title={t("ui.index_advisor.read_by")} />
+        <Queries queries={table.queries} queryLink={queryLink} title={t("ui.index_advisor.read_by")} />
         <SqlBlock sql={table.sql} onCopy={onCopy} />
         <Links onFinding={onFinding} hasFinding={!!table.finding_id} onTable={onTable} />
       </Body>
