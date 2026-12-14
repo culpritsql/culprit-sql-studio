@@ -137,7 +137,7 @@ flate2 = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "net"] }
 tokio-util = { workspace = true, optional = true }
 toml.workspace = true
 ts-rs.workspace = true
@@ -180,4 +180,4 @@ culprit-workspace = { path = ".", default-features = false, features = ["test-su
 proptest.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

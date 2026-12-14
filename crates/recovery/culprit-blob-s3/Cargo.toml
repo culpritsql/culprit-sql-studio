@@ -30,5 +30,6 @@ ureq.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["io-util"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

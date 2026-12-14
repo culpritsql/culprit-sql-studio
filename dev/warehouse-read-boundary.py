@@ -3,7 +3,8 @@
 
 Cargo compilation and `cargo tree --edges normal,build` remain the authoritative resolved dependency checks.
 This small manifest check catches accidental feature/dependency regressions without building or resolving crates.
-It deliberately ignores dev dependencies and never reads credentials or opens a source/warehouse.
+Reader graphs exclude dev dependencies. The separate Tokio ownership check covers every declaration,
+including test fixtures. Neither check reads credentials or opens a source or warehouse.
 """
 from __future__ import annotations
 import argparse
@@ -57,12 +58,15 @@ class Workspace:
     def load(self, path):
         selected = self.overlay / path if self.overlay and (self.overlay / path).exists() else self.root / path
         return tomllib.loads(selected.read_text())
-    def dependencies(self, package):
+    def dependencies(self, package, *, include_dev=False):
+        kinds = ("dependencies", "build-dependencies")
+        if include_dev:
+            kinds += ("dev-dependencies",)
         manifest = self.packages[package]
         merged = {}
         # Consider all target conditions. Declarations of one alias can enable different features.
         for table in (manifest, *manifest.get("target", {}).values()):
-            for kind in ("dependencies", "build-dependencies"):
+            for kind in kinds:
                 for alias, spec in table.get(kind, {}).items():
                     spec = {"version": spec} if isinstance(spec, str) else dict(spec)
                     if spec.get("workspace"):
@@ -72,6 +76,21 @@ class Workspace:
                         spec = {**parent, **spec, "features": features}
                     merged.setdefault(alias, []).append(spec)
         return merged
+
+    def assert_tokio_process_owner(self):
+        """Check direct requests, since a host may legitimately inherit Tokio through culprit-process."""
+        for package, manifest in self.packages.items():
+            if package == "culprit-process":
+                continue
+            forwarded = {item for members in manifest.get("features", {}).values() for item in members}
+            for alias, declarations in self.dependencies(package, include_dev=True).items():
+                for spec in declarations:
+                    if spec.get("package", alias) != "tokio":
+                        continue
+                    for feature in ("process", "full"):
+                        routes = {f"{alias}/{feature}", f"{alias}?/{feature}"}
+                        if feature in spec.get("features", ()) or forwarded & routes:
+                            raise RuntimeError(f"{package} enables tokio/process outside culprit-process")
 
     def all_features(self, package):
         features = self.packages[package].get("features", {})
@@ -148,6 +167,33 @@ class Workspace:
 
 class BoundaryControls(unittest.TestCase):
     workspace: Workspace
+
+    def test_only_the_process_owner_requests_tokio_process(self):
+        self.workspace.assert_tokio_process_owner()
+        owner = self.workspace.packages["culprit-process"]["dependencies"]["tokio"]
+        self.assertIn("process", owner["features"])
+        inherited = copy.deepcopy(self.workspace)
+        inherited.workspace["tokio"]["features"].append("process")
+        with self.assertRaisesRegex(RuntimeError, r"tokio/process"):
+            inherited.assert_tokio_process_owner()
+
+    def test_renamed_tokio_cannot_enable_process_by_target_or_feature(self):
+        for section, features, forwarding in (
+            ("build-dependencies", ["full"], []),
+            ("dev-dependencies", ["process"], []),
+            ("dependencies", [], ["runtime?/process"]),
+            ("dependencies", [], ["runtime/full"]),
+        ):
+            with self.subTest(section=section, features=features, forwarding=forwarding):
+                altered = copy.deepcopy(self.workspace)
+                runtime = {"package": "tokio", "features": features, "optional": bool(forwarding)}
+                altered.packages["fixture"] = {
+                    "target": {"cfg(windows)": {section: {"runtime": runtime}}},
+                    "features": {"forward": forwarding},
+                }
+                with self.assertRaisesRegex(RuntimeError, r"fixture.*tokio/process"):
+                    altered.assert_tokio_process_owner()
+
     def test_all_actual_reader_compositions_exclude_ingestion_sources_and_builtin_auth(self):
         for selected in READ_FEATURES:
             with self.subTest(features=selected):
@@ -187,6 +233,7 @@ if __name__ == "__main__":
         BoundaryControls.workspace = workspace
         result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(BoundaryControls))
         raise SystemExit(not result.wasSuccessful())
+    workspace.assert_tokio_process_owner()
     for selected in READ_FEATURES:
         states = workspace.assert_reader(selected)
         print(f"{','.join(selected)}: {len(set(states) & set(workspace.packages))} workspace crates; no Collector/source-provider/builtin-auth/write feature")
