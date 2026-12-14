@@ -1,4 +1,6 @@
 //! Project native snapshot rows through the host's shared, receipt-bound source labels.
+mod requests;
+
 use culprit_model::redact::{redact_native_qualifiers, visit_native_qualifiers};
 use culprit_model::{
     ResetMarker, Result, SensitiveKind, StampLookup, StateSourceCoverage, ids::valid_evidence_key, message,
@@ -22,6 +24,8 @@ pub trait SourceLabels {
     type Row;
     fn name(&mut self, raw: &str) -> String;
     fn observation(&mut self, row: &mut Self::Row);
+    /// Publish all labels of one read together, or release them all on refusal.
+    fn try_read(&mut self, project: impl FnOnce(&mut Self) -> Result<()>) -> Result<()>;
 }
 
 fn project_source(name: &mut String, labels: &mut impl SourceLabels) {
@@ -33,7 +37,7 @@ fn project_source(name: &mut String, labels: &mut impl SourceLabels) {
     }
 }
 
-pub fn agent_jobs_disposition(valid: bool) -> FactShareDisposition {
+fn agent_jobs_disposition(valid: bool) -> FactShareDisposition {
     let message =
         if valid { message!("view.mssql_agent_jobs.sharing_withheld") } else { message!("view.jobs.invalid") };
     FactShareDisposition::DropAndRecordUnavailable { order: 1, source: crate::agent_jobs::JOBS, message }
@@ -57,7 +61,7 @@ pub fn cached_runtime_disposition(
 }
 
 /// Use only the registered source when an invalid read has no trustworthy source label.
-pub enum RequestRead {
+enum RequestRead {
     CompilerAdmission,
     QueryCompilation,
     PageWaits,
@@ -65,7 +69,7 @@ pub enum RequestRead {
 }
 
 impl RequestRead {
-    pub fn disposition(self, result: Result<()>) -> FactShareDisposition {
+    fn disposition(self, result: Result<()>) -> FactShareDisposition {
         use crate::read_sources::{activity, query_store};
         if result.is_ok() {
             return FactShareDisposition::Keep;
@@ -82,7 +86,7 @@ impl RequestRead {
     }
 }
 
-pub fn visit_compilation<Row>(
+fn visit_compilation<Row>(
     source: &str,
     context: Option<&NativeReadContext>,
     rows: &[Row],
@@ -98,7 +102,7 @@ pub fn visit_compilation<Row>(
     }
 }
 
-pub fn redact_compilation<Row>(
+fn redact_compilation<Row>(
     source: &mut String,
     context: Option<&mut NativeReadContext>,
     rows: &mut [Row],
@@ -116,13 +120,13 @@ pub fn redact_compilation<Row>(
     }
 }
 
-pub fn visit_cache<'a, Row>(
+pub fn visit_cache<Row: crate::plan_cache::runtime::read::RuntimeSample>(
     target: &CollectionTarget,
     partition: &SourcePartition,
     source: &str,
     sources: &[StateSourceCoverage],
-    rows: &'a [Row],
-    visit_row: impl Fn(&'a Row, &mut dyn FnMut(SensitiveKind, &str)) -> Option<&'a CachedStatementRuntime>,
+    rows: &[Row],
+    visit_row: impl Fn(&Row, &mut dyn FnMut(SensitiveKind, &str)),
     visit: &mut dyn FnMut(SensitiveKind, &str),
 ) {
     visit_target(target, visit);
@@ -132,7 +136,8 @@ pub fn visit_cache<'a, Row>(
         visit(SensitiveKind::SourceName, &source.source);
     }
     for row in rows {
-        if let Some(runtime) = visit_row(row, visit)
+        visit_row(row, visit);
+        if let Some(runtime) = row.cached_runtime()
             && let ResetMarker::Generation(generation) = &runtime.reset
         {
             visit(SensitiveKind::ResetGeneration, generation);
@@ -194,7 +199,7 @@ impl<Request> PageWaitSnapshot<Request> {
         }
     }
 
-    pub fn redact_for_sharing(
+    fn redact_for_sharing(
         &mut self,
         labels: &mut impl SourceLabels,
         lookup: &StampLookup<'_>,
@@ -237,7 +242,7 @@ impl<Request> TaskSpaceSnapshot<Request> {
         }
     }
 
-    pub fn redact_for_sharing(&mut self, labels: &mut impl SourceLabels, mut redact_request: impl FnMut(&mut Request)) {
+    fn redact_for_sharing(&mut self, labels: &mut impl SourceLabels, mut redact_request: impl FnMut(&mut Request)) {
         project_source(&mut self.source, labels);
         for row in &mut self.observations {
             project_source(&mut row.source, labels);
@@ -264,7 +269,7 @@ impl<Request> RequestMemorySnapshot<Request> {
         }
     }
 
-    pub fn redact_for_sharing(
+    fn redact_for_sharing(
         &mut self,
         labels: &mut impl SourceLabels,
         lookup: &StampLookup<'_>,

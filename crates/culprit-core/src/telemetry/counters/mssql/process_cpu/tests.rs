@@ -13,6 +13,7 @@ use culprit_model::{
 use culprit_mssql::resources::processor::{
     MSSQL_PROCESS_CPU_COUNTERS, MSSQL_PROCESS_CPU_KIND, MSSQL_PROCESS_CPU_OBJECT, MssqlProcessCpuPoint,
 };
+use culprit_mssql::resources::sample::ResourceSample;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 
 fn original() -> (NativeReadContext, NativeCounterSet) {
@@ -229,14 +230,11 @@ fn operational_source(context: NativeReadContext, records: u32) -> CollectionDes
 
 fn topology_report(rows: &[crate::Observation]) -> culprit_model::Result<()> {
     let source = operational_source(original().0, rows.len() as u32);
-    let coverage = &source.observation.snapshot().unwrap().sources[0];
-    crate::analysis::instance_resources::explain_process_cpu_source(
-        &source,
-        coverage,
-        &rows.iter().collect::<Vec<_>>(),
-        true,
-    )
-    .map(|_| ())
+    source
+        .instance_operations(rows, true)?
+        .process_cpu()?
+        .map(|_| ())
+        .ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())
 }
 
 fn topology_rows() -> Vec<crate::Observation> {
