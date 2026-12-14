@@ -7,6 +7,7 @@ use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
     coverage::StateSourceCoverage,
+    error_detail::DeliveryProblem,
     identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
 };
 use culprit_mssql::request_work::task_space::TaskRequestContext;
@@ -279,10 +280,13 @@ async fn task_analysis_rejects_wrong_dataset_subject_scope_and_independent_check
                 .await
             }
         };
-        assert!(
-            collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).is_err(),
-            "{shape}"
-        );
+        let error =
+            collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap_err();
+        let problem = match shape {
+            "dataset" | "shared-target" | "family" => DeliveryProblem::UnsupportedSchema,
+            _ => DeliveryProblem::Integrity,
+        };
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(problem)), "{shape}");
     }
 }
 
