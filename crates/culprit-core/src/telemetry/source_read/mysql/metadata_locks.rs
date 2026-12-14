@@ -5,7 +5,7 @@ use super::{
 };
 use crate::blocking::MetadataQueueEvidence;
 use crate::telemetry::MetadataLockContextReceipt;
-use crate::telemetry::source_read::invalid;
+use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
 use crate::telemetry::{
     ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, DiagnosticSignal,
     MetadataLockContextDescription, SourceObservation, SourceReadPrerequisite, SourceReadQuestion, TelemetryRecord,
@@ -90,47 +90,77 @@ pub fn reopen_mysql_metadata_lock_answer(
     capture: &DiagnosticCaptureRef,
     rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
 ) -> Result<MetadataLockContextAnswer> {
-    let Some((_, _, result)) = source.metadata_lock_context() else {
-        return Err(culprit_model::locate_error!(invalid()));
-    };
     if rows.len() > MAX_BLOCKING_PARTICIPANTS as usize {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    let response = focus.read_result(
-        SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
-        original_source,
-        original,
-        source,
-        capture,
-        rows,
-    )?;
-    let borrowed = response
-        .rows
-        .verified()
-        .map(|row| {
+    focus
+        .read_result(
+            SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
+            original_source,
+            original,
+            source,
+            capture,
+            rows,
+        )?
+        .metadata_lock_answer()
+}
+
+impl SourceReadResponse<'_> {
+    pub(in crate::telemetry::source_read) fn matches_metadata_lock(
+        self,
+        answer: &MetadataLockContextAnswer,
+        complete: bool,
+    ) -> Result<bool> {
+        if self.rows.declared() as usize != answer.observations.len() {
+            return Ok(false);
+        }
+        if complete {
+            return Ok(self.metadata_lock_answer()? == *answer);
+        }
+        // A sparse read still proves the header count and its visible ordinals.
+        for row in self.rows.verified() {
+            let row = row?;
+            if !matches!(row.record, TelemetryRecord::Activity(_))
+                || answer.observations.get(row.reference.row_ordinal as usize) != Some(row.reference)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn metadata_lock_answer(self) -> Result<MetadataLockContextAnswer> {
+        let source = self.rows.source();
+        let Some((_, _, result)) = source.metadata_lock_context() else {
+            return Err(culprit_model::locate_error!(invalid()));
+        };
+        let mut borrowed = Vec::new();
+        let mut observations = Vec::new();
+        for row in self.rows.verified() {
             let row = row?;
             let TelemetryRecord::Activity(observation) = row.record else {
                 return Err(culprit_model::locate_error!(invalid()));
             };
-            Ok(ActivityFrameRow { observation, reference: Some(row.reference) })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let frame = ActivityFrameEvidence::new(source, &borrowed, true)?;
-    if !result.accepts_frame(&frame) {
-        return Err(culprit_model::locate_error!(invalid()));
+            observations.push(row.reference.clone());
+            borrowed.push(ActivityFrameRow { observation, reference: Some(row.reference) });
+        }
+        let frame = ActivityFrameEvidence::new(source, &borrowed, true)?;
+        if !result.accepts_frame(&frame) {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let read = self.receipts;
+        let answer = MetadataLockContextAnswer {
+            basis: read.basis,
+            basis_context: read.basis_context,
+            result: read.result,
+            result_context: read.result_context,
+            source_state: read.source_state,
+            observations,
+            evidence: crate::blocking::metadata_queue(&frame)?,
+        };
+        if !answer.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(answer)
     }
-    let read = response.receipts;
-    let answer = MetadataLockContextAnswer {
-        basis: read.basis,
-        basis_context: read.basis_context,
-        result: read.result,
-        result_context: read.result_context,
-        source_state: read.source_state,
-        observations: rows.iter().map(|(reference, _)| (*reference).clone()).collect(),
-        evidence: crate::blocking::metadata_queue(&frame)?,
-    };
-    if !answer.is_valid() {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    Ok(answer)
 }
