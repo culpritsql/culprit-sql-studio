@@ -340,6 +340,36 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
 }
 
 #[test]
+fn foreign_source_names_alone_cannot_replace_the_admitted_engines_dashboard_tiles() {
+    use culprit_model::{Coverage, SourceState};
+    use culprit_yugabyte_knowledge::DocdbRead;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+    let mut snapshot = crate::analysis::waits::snapshot_with(owner.id().clone());
+    snapshot.pressure = None;
+    let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+    let tiles = |report: &Report| {
+        let admitted = crate::ResolvedReport::resolve(report, &roster).unwrap();
+        dashboard_in(&admitted)
+            .tiles
+            .into_iter()
+            .filter(|tile| matches!(tile.key, TileKey::Health | TileKey::Failures))
+            .collect::<Vec<_>>()
+    };
+    let baseline = tiles(&report);
+    assert_eq!(baseline.len(), 2);
+    let mut foreign = Coverage::default();
+    for read in [DocdbRead::NodeResources, DocdbRead::Terminations] {
+        foreign.recorded(&read.source(), SourceState::Unavailable, None);
+    }
+    let gaps = foreign.outcomes();
+    assert_eq!(gaps.len(), 2);
+    report.snapshot.sources.extend(gaps);
+    assert_eq!(tiles(&report), baseline);
+}
+
+#[test]
 fn admitted_clickhouse_dashboard_distinguishes_empty_replication_from_unreadable() {
     let snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/clickhouse-demo.json")).unwrap();
