@@ -7,12 +7,12 @@ use culprit_model::{
     finding::{Category, CheckInfo},
     t,
 };
-use culprit_mssql::workload_advice::plan_regression::{ID, PlanRegression};
+use culprit_mssql::workload_advice::plan_regression::PlanRegression;
 
 pub fn plan_regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     let _ = engines;
     CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
+        id: culprit_model::CheckId::parse("plan-regression").expect("declared check ID"),
         title: t!("check.plan_regression.info.title"),
         category: Category::Queries,
         engines: vec![culprit_portable_roster::engine_ids::MSSQL],
@@ -246,6 +246,7 @@ mod tests {
         let slots = inputs.contributions(&supplied).unwrap();
         let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
         let regression = PlanRegression::bind(inputs.base());
+        assert_eq!(super::plan_regression_info(engines).id, culprit_check_kit::Diagnosis::declaration(&regression).id);
         let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(resolved, &scan).unwrap();
         let advice = super::super::tuning_advice::bind(resolved, catalog).unwrap();
         let portable = culprit_checks::analyze(&scan, &roster, &[&regression, &advice]).unwrap();

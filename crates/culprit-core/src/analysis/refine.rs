@@ -473,7 +473,6 @@ mod tests {
 #[cfg(test)]
 mod tables_tests {
     use super::{QueryStat, Snapshot, SubjectKind, absorb, caveats_repeat_nothing};
-    use crate::analysis::support;
     use crate::analysis::support::{finding, subject};
     use culprit_model::Fix;
     use culprit_model::finding::{Category, QueryRef};
