@@ -20,7 +20,20 @@ pub mod postgres;
 pub mod recorded;
 mod singleton;
 pub mod sqlite;
-use singleton::SnapshotSlot;
+use std::mem::Discriminant;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum SnapshotSlot {
+    Jobs,
+    NativeFailures,
+    Maintenance,
+    Mssql(Discriminant<MssqlFact>),
+    Mysql(Discriminant<MysqlFact>),
+    Postgres(Discriminant<PostgresFact>),
+    Yugabyte(Discriminant<YugabyteFact<crate::telemetry::MaintenanceProgressSnapshot>>),
+    Sqlite(Discriminant<SqliteFact>),
+}
+
 pub(crate) use singleton::validate_snapshot_facts;
 mod synthesis;
 use culprit_protocol::collection_selection::SelectionTarget;

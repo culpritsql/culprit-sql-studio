@@ -1,24 +1,11 @@
 //! Binding and admission for unkeyed, single-read snapshot observations.
 //! Keyed samples and recorded histories are separate populations.
 
-use super::{EngineFact, MssqlFact, MysqlFact, PostgresFact, SqliteFact, YugabyteFact};
+use super::EngineFact;
 use crate::telemetry::MaintenanceProgressSnapshot;
 use crate::{Observation, ObservationBody, SnapshotDraft};
 use culprit_model::{EngineRefusal, Result};
 use std::collections::HashSet;
-use std::mem::Discriminant;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum SnapshotSlot {
-    Jobs,
-    NativeFailures,
-    Maintenance,
-    Mssql(Discriminant<MssqlFact>),
-    Mysql(Discriminant<MysqlFact>),
-    Postgres(Discriminant<PostgresFact>),
-    Yugabyte(Discriminant<YugabyteFact<MaintenanceProgressSnapshot>>),
-    Sqlite(Discriminant<SqliteFact>),
-}
 
 pub(crate) fn validate_snapshot_facts(rows: &[Observation]) -> Result<()> {
     let mut occupied = HashSet::new();
