@@ -884,7 +884,7 @@ impl OriginalProjection<NativeProjection> for BorrowedProjection<'_> {
 }
 
 async fn revision_capture() -> EvidenceCapture {
-    let revision = crate::analysis::incident_history::tests::first();
+    let revision = crate::analysis::views::incident_history::tests::first();
     let scope = &revision.episode.scope;
     let parent = revision.episode.latest.capture_ref();
     let source = CollectionDescription {

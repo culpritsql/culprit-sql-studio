@@ -29,6 +29,8 @@ pub trait FocusIntent: serde::Serialize {
     fn accepts_episode(&self, episode: &Self::Episode) -> bool;
     fn accepts_outcome(&self, episode: &Self::Episode, outcome: &super::DiagnosticInvestigationOutcome) -> bool;
     fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef>;
+    /// Public identity only. Native focus and execution authority remain private.
+    fn recorded_recipe(&self) -> (&str, u32);
 }
 
 pub struct FocusedCheckpoint<'a, Episode: RevisionEpisode> {

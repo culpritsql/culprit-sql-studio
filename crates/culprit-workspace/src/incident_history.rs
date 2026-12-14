@@ -1,6 +1,6 @@
 //! Source-free revision intake. Authentication belongs to the original archive/Outbox reader; JSONL is unverified.
 
-use culprit_core::analysis::incident_history::{HistoryRevision, explain};
+use culprit_checks::views::incident_history::{HistoryRevision, explain};
 use culprit_core::telemetry::*;
 use culprit_model::{error::Result, limits::OperationHandle};
 use culprit_model::{

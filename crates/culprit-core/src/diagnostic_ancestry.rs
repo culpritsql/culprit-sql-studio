@@ -33,6 +33,9 @@ impl RevisionEpisode for DiagnosticEpisode {
             latest: &self.latest,
             peak: self.peak.as_ref(),
             lifecycle: self.lifecycle,
+            analysis: self.analysis,
+            issue: self.issue.as_ref(),
+            report: self.report.as_ref().map(crate::telemetry::DiagnosticReport::evidence),
             recovery: self.recovery.as_ref(),
         }
     }

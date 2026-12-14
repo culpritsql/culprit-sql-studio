@@ -226,8 +226,8 @@ impl Synthesizer for IncidentCallerAnalysis {
         let TelemetryRecord::Operational(row) = &primary.records()[0].record else { panic!("revision") };
         let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body else { panic!("revision") };
         let reference = primary.reference(0)?;
-        let entry = culprit_core::analysis::incident_history::explain(
-            &[culprit_core::analysis::incident_history::HistoryRevision { revision, original: Some(&reference) }],
+        let entry = culprit_checks::views::incident_history::explain(
+            &[culprit_checks::views::incident_history::HistoryRevision { revision, original: Some(&reference) }],
             culprit_protocol::reports::incident_history_report::IncidentHistoryProvenance::AuthenticatedCapture,
             true,
         )?

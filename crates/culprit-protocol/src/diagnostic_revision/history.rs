@@ -38,6 +38,9 @@ pub struct EpisodeHistory<'a, Source, Signal> {
     pub latest: &'a DiagnosticEvidenceRef,
     pub peak: Option<&'a DiagnosticEvidenceRef>,
     pub lifecycle: DiagnosticLifecycle,
+    pub analysis: crate::DiagnosticAnalysisStatus,
+    pub issue: Option<&'a crate::collector_fleet::DiagnosticAnalysisIssue>,
+    pub report: Option<&'a DiagnosticEvidenceRef>,
     pub recovery: Option<&'a DiagnosticRecoveryProof>,
 }
 
