@@ -123,22 +123,20 @@ impl Read {
         }
     }
 
-    pub(crate) fn statement_timeout_ms(&self, caller: &CollectionBudget) -> u32 {
-        let timeout = match self.dataset {
-            FileDataset::Sizes | FileDataset::Integrity => 3_000,
-            FileDataset::QueryLog => CollectionBudget::upper_limits().statement_timeout_ms,
-            _ => file::METADATA_TIMEOUT_MS,
+    /// The caller has already set the deadline for the held session. Only published rows
+    /// count against this declaration, while the driver accounts for every native row.
+    pub fn publication_budget(&self, native: &CollectionBudget) -> Result<CollectionBudget> {
+        native.validate()?;
+        let upper = CollectionBudget::upper_limits();
+        let statement_timeout_ms = match self.dataset {
+            FileDataset::Sizes | FileDataset::Integrity => file::WHOLE_FILE_TIMEOUT_MS,
+            _ => upper.statement_timeout_ms,
         };
-        timeout.min(caller.statement_timeout_ms).min(caller.total_timeout_ms)
-    }
-
-    pub fn budget(&self, caller: &CollectionBudget) -> Result<CollectionBudget> {
-        caller.validate()?;
-        Ok(caller.intersection(&CollectionBudget {
-            page_rows: self.max_rows.min(CollectionBudget::upper_limits().page_rows),
+        Ok(native.intersection(&CollectionBudget {
+            page_rows: self.max_rows.min(upper.page_rows),
             max_snapshot_rows: self.max_rows,
-            statement_timeout_ms: self.statement_timeout_ms(caller),
-            ..CollectionBudget::upper_limits()
+            statement_timeout_ms,
+            ..upper
         }))
     }
 }
@@ -163,7 +161,7 @@ pub trait DeclaredRead: EngineTypes<Scope = FileScope, Target = FileScope, Datas
         {
             return Err(invalid());
         }
-        if read.rows.len() > Self::READ.budget(budget)?.max_snapshot_rows as usize {
+        if read.rows.len() > Self::READ.publication_budget(budget)?.max_snapshot_rows as usize {
             return Err(culprit_protocol::CollectionStop::RowLimit.error());
         }
         Ok(())

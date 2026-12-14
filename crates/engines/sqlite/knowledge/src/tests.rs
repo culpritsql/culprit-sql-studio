@@ -16,31 +16,23 @@ use crate::{
 const AT: &str = "2026-03-01T10:00:00Z";
 
 #[test]
-fn native_metadata_reads_are_capped_by_the_file_policy_and_both_caller_deadlines() {
-    let read = reads::selected_read(FileDataset::Tables).unwrap();
-    let mut budget = CollectionBudget::upper_limits();
-    assert_eq!(read.statement_timeout_ms(&budget), 250);
-    budget.statement_timeout_ms = 25;
-    assert_eq!(read.statement_timeout_ms(&budget), 25);
-    budget.total_timeout_ms = 10;
-    assert_eq!(read.statement_timeout_ms(&budget), 10);
-    assert!(crate::selected::SelectedRead::new(FileDataset::Tables, &budget).is_err());
-}
-
-#[test]
-fn selected_capture_keeps_native_clock_rows_separate_from_the_publication_limit() {
-    use crate::selected::SelectedRead;
-
-    let budget = CollectionBudget::default();
-    let selected = SelectedRead::new(FileDataset::Operational, &budget).unwrap();
-    let read = reads::selected_read(FileDataset::Operational).unwrap();
-    assert_eq!(selected.source(), read.source);
-    let publication = read.budget(&budget).unwrap();
-    assert_eq!(publication.max_snapshot_rows, 1);
-    assert_eq!(selected.budget().max_snapshot_rows, budget.max_snapshot_rows);
-    assert_eq!(selected.budget().statement_timeout_ms, publication.statement_timeout_ms);
-    assert_eq!(selected.budget().total_bytes, budget.total_bytes);
-    assert!(SelectedRead::new(FileDataset::Integrity, &budget).is_err());
+fn publication_respects_each_dataset_ceiling_and_never_raises_the_native_budget() {
+    let caller = CollectionBudget::upper_limits();
+    for read in reads::READS {
+        let publication = read.publication_budget(&caller).unwrap();
+        assert!(publication.fits_within(&caller));
+        assert_eq!(publication.max_snapshot_rows, read.max_rows);
+        assert!(publication.page_rows <= read.max_rows);
+    }
+    let full_file = reads::Sizes::READ.publication_budget(&caller).unwrap();
+    assert_eq!(full_file.statement_timeout_ms, 3_000);
+    assert_eq!(reads::Integrity::READ.publication_budget(&caller).unwrap().statement_timeout_ms, 3_000);
+    assert_eq!(
+        reads::QueryLog::READ.publication_budget(&caller).unwrap().statement_timeout_ms,
+        caller.statement_timeout_ms
+    );
+    let invalid = CollectionBudget { total_timeout_ms: 0, ..caller };
+    assert!(reads::Tables::READ.publication_budget(&invalid).is_err());
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! A selected read owns its native file and transaction through rollback and connection close.
 use crate::{
+    execution::FileExecution,
     file::FileIdentity,
-    native::state::capture,
     read::{FileAccounting, FileReader},
 };
 use culprit_model::{Result, UtcInstant};
@@ -10,9 +10,8 @@ use culprit_protocol::{CollectionBudget, CollectionStop, SnapshotRecheck, Snapsh
 use culprit_read::{NativePagedCapture, ReadBatch};
 use culprit_sqlite_knowledge::{
     reads::FileDataset,
-    selected::{SelectedHeader, SelectedRead, SelectedRow},
+    selected::{SelectedHeader, SelectedRow},
 };
-use std::time::Duration;
 
 struct FileReceipt {
     identity: FileIdentity,
@@ -32,7 +31,7 @@ pub struct CaptureReader {
 }
 
 enum CapturePhase {
-    Ready(SelectedRead),
+    Ready(FileExecution),
     Observed(FileBatch),
     Reading(FileBatch),
     Drained(FileReceipt),
@@ -41,12 +40,8 @@ enum CapturePhase {
 
 impl CaptureReader {
     pub(crate) fn new(reader: FileReader, dataset: FileDataset, budget: &CollectionBudget) -> Result<Self> {
-        let read = SelectedRead::new(dataset, budget)?;
-        Ok(Self {
-            reader,
-            accounting: FileAccounting::new(read.budget().max_queries),
-            phase: CapturePhase::Ready(read),
-        })
+        let read = FileExecution::new(dataset, budget)?;
+        Ok(Self { reader, accounting: FileAccounting::new(read.query_limit()), phase: CapturePhase::Ready(read) })
     }
 
     fn take_phase(&mut self) -> CapturePhase {
@@ -65,17 +60,7 @@ impl NativePagedCapture for CaptureReader {
         let CapturePhase::Ready(read) = self.take_phase() else {
             return Err(CollectionStop::InvalidPage.error());
         };
-        let path = self.reader.path().to_path_buf();
-        let identity = tokio::task::spawn_blocking(move || FileIdentity::read(&path))
-            .await
-            .map_err(|_| crate::task_stopped())??;
-        let timeout = Duration::from_millis(read.budget().statement_timeout_ms.into());
-        let captured = self
-            .reader
-            .with_accounting(timeout, self.accounting.clone(), move |conn, path, accounting| {
-                capture(conn, path, identity, read, accounting)
-            })
-            .await?;
+        let captured = read.execute(&self.reader, self.accounting.clone()).await?;
         let selection = captured.selection;
         self.phase = CapturePhase::Observed(FileBatch {
             rows: selection.rows,
