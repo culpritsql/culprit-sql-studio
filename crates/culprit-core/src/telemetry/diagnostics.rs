@@ -4,9 +4,9 @@ export_bindings!(DiagnosticSignal, DiagnosticEpisode, DiagnosticReport,);
 
 use super::{
     ActivityCaptureHeader, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize,
-    DiagnosticExecutionBinding, DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, Error,
-    ExecutionGrantObservation, ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result,
-    Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS, TelemetryRecord,
+    DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, Error, ExecutionGrantObservation,
+    ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result, Serialize,
+    SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
 use culprit_model::coverage::SourceState;
 use culprit_model::{
@@ -112,9 +112,7 @@ impl DiagnosticEpisode {
         {
             return false;
         }
-        if let Some(intent) =
-            intent.filter(|intent| matches!(intent.execution, DiagnosticExecutionBinding::Shared { .. }))
-        {
+        if let Some(intent) = intent.filter(|intent| intent.shared_owner.is_some()) {
             return self.accepts_shared_recovery(proof, source, intent);
         }
         if !source.target.same_resource(&self.scope.target) {

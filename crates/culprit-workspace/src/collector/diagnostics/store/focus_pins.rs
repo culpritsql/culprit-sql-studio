@@ -37,7 +37,7 @@ impl CaptureStore {
             .references()
             .map(|reference| reference.capture.observation_id.clone())
             .collect::<BTreeSet<_>>();
-        if let DiagnosticExecutionBinding::Shared { owner } = &intent.execution {
+        if let Some(owner) = &intent.shared_owner {
             expected.insert(owner.capture.observation_id.clone());
         }
         // Revalidation still needs the original native-cost artifact until this exact queued owner retires.

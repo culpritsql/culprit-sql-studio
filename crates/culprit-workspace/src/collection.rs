@@ -313,7 +313,7 @@ impl Workspace {
                 }
             }
             if let Some(intent) = admitted.and_then(|admitted| admitted.investigation.as_ref())
-                && let culprit_core::telemetry::DiagnosticExecutionBinding::Shared { owner } = &intent.execution
+                && let Some(owner) = &intent.shared_owner
             {
                 let (source, row) = outbox.diagnostic_evidence_for_saved(owner, &route.stored.id).await?;
                 if !intent.matches_shared_owner(&source, &row) {

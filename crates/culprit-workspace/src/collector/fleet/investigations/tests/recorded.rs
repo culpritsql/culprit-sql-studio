@@ -83,7 +83,7 @@ async fn terminal_failure_schedules_one_authenticated_archive_capture() {
     let outcome = runtime.execute(&job).await.outcome;
     let Outcome::FocusedComplete { result } = &outcome else { panic!("recorded lookup did not complete") };
     let manifest = runtime.fixture.outbox.verify(&result.capture.observation_id).await.unwrap();
-    assert_eq!(manifest.investigation_intent().unwrap().unwrap(), intent);
+    assert_eq!(manifest.investigation_intent().unwrap().unwrap(), &intent);
     let source = manifest.description.as_ref().unwrap();
     let lineage = manifest.investigation.as_ref();
     assert!(crate::collector::outbox::diagnostic_source_eligible(source, lineage).unwrap());

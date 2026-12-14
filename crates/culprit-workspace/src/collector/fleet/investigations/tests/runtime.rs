@@ -380,7 +380,7 @@ async fn admitted_missing_focus_keeps_lineage_and_original_after_terminal_retire
     ));
     assert_eq!(
         reopened.verify(&capture.capture.observation_id).await.unwrap().investigation_intent().unwrap(),
-        Some(intent.clone())
+        Some(&intent)
     );
     let journal =
         crate::collector::fleet::FleetJournal::open(&directory.path().join("fleet"), &inventory, "one").await.unwrap();

@@ -197,7 +197,6 @@ pub(super) fn filter_columns(text: &str) -> Vec<String> {
             cols.push(c);
         }
     }
-    cols.truncate(4);
     cols
 }
 

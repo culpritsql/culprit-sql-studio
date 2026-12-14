@@ -150,8 +150,7 @@ async fn canonical_intent_enrollment_is_atomic_and_an_exact_lost_acknowledgement
 
     let mut newer = original;
     newer.episode_revision = "2".parse().unwrap();
-    newer.recipe_version += 1;
-    newer.qualification.measured_mut().unwrap().recipe_version = newer.recipe_version;
+    newer.qualification.measured_mut().unwrap().recipe_version += 1;
     let mut stale = Scheduler::new(&fixture.inventory, "one").unwrap();
     stale.restore(before, Duration::ZERO, wall(0)).unwrap();
     let competing = enrollment(&mut stale, fixture.focused_job(&newer), 0);
@@ -345,8 +344,7 @@ async fn only_a_new_validated_intent_can_replace_a_never_started_cancellation() 
     drop(journal);
     let (journal, mut scheduler) = fixture.reopen(0).await;
     let mut replacement = intent;
-    replacement.recipe_version += 1;
-    replacement.qualification.measured_mut().unwrap().recipe_version = replacement.recipe_version;
+    replacement.qualification.measured_mut().unwrap().recipe_version += 1;
     let replacement_job = enqueue(&fixture, &journal, &mut scheduler, &replacement).await;
     assert_ne!(replacement_job.key, job.key);
     assert_eq!(replacement_job.family, job.family, "recipe version does not reset its resource family");

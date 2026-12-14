@@ -12,9 +12,9 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::SnapshotInput;
 use crate::telemetry::diagnostic_observation::tests::focus_frame;
 use crate::telemetry::{
-    ActivityObservation, DiagnosticCheckpoint, DiagnosticExecutionBinding, DiagnosticInvestigationEvent,
-    DiagnosticInvestigationOutcome, DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticSharedOwner,
-    PageWaitFocusPlan, analyze_diagnostic_page_wait,
+    ActivityObservation, DiagnosticCheckpoint, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
+    DiagnosticRecoveryProof, DiagnosticRevision, DiagnosticSharedOwner, PageWaitFocusPlan,
+    analyze_diagnostic_page_wait,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::recipes::RecipeSubject;
@@ -334,7 +334,7 @@ fn shared_lineage_preserves_exact_selection_subject_budget_and_owner_without_an_
     assert_eq!(lineage.checked_intent().unwrap().key().unwrap(), intent.key().unwrap());
     let restored: DiagnosticInvestigationLineage =
         serde_json::from_slice(&serde_json::to_vec(&lineage).unwrap()).unwrap();
-    assert_eq!(restored.checked_intent().unwrap().execution, intent.execution);
+    assert_eq!(restored.checked_intent().unwrap().shared_owner, intent.shared_owner);
     for mutation in ["database-selection", "subject", "epoch", "budget"] {
         let mut changed = request.clone();
         match mutation {
@@ -363,7 +363,7 @@ fn shared_lineage_preserves_exact_selection_subject_budget_and_owner_without_an_
         assert!(!lineage.matches_request(&changed), "{mutation}");
     }
     let mut other = intent.clone();
-    let DiagnosticExecutionBinding::Shared { owner } = &mut other.execution else { panic!() };
+    let Some(owner) = &mut other.shared_owner else { panic!() };
     owner.row_ordinal += 1;
     assert_ne!(other.key().unwrap(), intent.key().unwrap());
     assert_eq!(other.episode_stage_key().unwrap(), intent.episode_stage_key().unwrap());

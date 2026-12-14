@@ -86,7 +86,7 @@ async fn adverse_completed_current_work_runs_one_bounded_shared_profile_and_pres
         .unwrap();
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
     assert_eq!(focus.question, q);
-    let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else { panic!() };
+    let execution = intent.native_execution().unwrap();
     let (source, records) = current_execution_profile_result(focus, execution, ExecutionProfileCase::Observed);
     runtime.fixture.backend.source_read_result = Some(Frame { source, records });
     let result = runtime.execute(&job).await;

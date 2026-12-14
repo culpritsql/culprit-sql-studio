@@ -1,7 +1,7 @@
 //! Bind original evidence roles once for both immutable diagnostic revisions and warehouse ancestry.
 use crate::telemetry::{
-    DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome,
-    DiagnosticRecoveryProof, MAX_DIAGNOSTIC_INPUTS, SourceReadStageState,
+    DiagnosticEpisode, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, DiagnosticRecoveryProof,
+    MAX_DIAGNOSTIC_INPUTS, SourceReadStageState,
 };
 use culprit_model::Result;
 use culprit_protocol::{
@@ -106,7 +106,7 @@ impl RevisionEpisode<DiagnosticInvestigationEvent> for DiagnosticEpisode {
             for reference in event.intent.focus.references() {
                 walk.input(Role::Investigation, reference)?;
             }
-            if let DiagnosticExecutionBinding::Shared { owner } = &event.intent.execution {
+            if let Some(owner) = &event.intent.shared_owner {
                 walk.input(Role::SharedExecutionOwner, owner)?;
             }
             if let DiagnosticInvestigationOutcome::Captured { capture } = &event.outcome {

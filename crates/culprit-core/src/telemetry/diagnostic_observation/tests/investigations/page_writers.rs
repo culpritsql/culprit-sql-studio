@@ -4,9 +4,7 @@ use super::{
     DiagnosticFocus, DiagnosticInvestigationIntent, FocusedRecipeKind, RecipeAdmission, RecipeDescriptor,
     RecipeSelector, scenario,
 };
-use crate::telemetry::{
-    DiagnosticExecutionBinding, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, DiagnosticRevision,
-};
+use crate::telemetry::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, DiagnosticRevision};
 use culprit_protocol::SourceWorkState;
 
 pub(in super::super) fn writer_intent()
@@ -74,9 +72,7 @@ fn a_mapping_cost_receipt_cannot_be_reinterpreted_as_writer_work_or_shared_owner
     assert!(!recipe.is_valid());
     assert!(!intent.matches_admission(&episode, &recipe, &component, &CollectionBudget::default()));
     let mut shared = intent;
-    shared.execution = DiagnosticExecutionBinding::Shared {
-        owner: Box::new(shared.qualification.measured().unwrap().evidence.clone()),
-    };
+    shared.shared_owner = Some(Box::new(shared.qualification.measured().unwrap().evidence.clone()));
     assert!(!shared.is_valid(), "a database writer question never borrows shared execution authority");
 }
 

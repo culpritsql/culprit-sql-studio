@@ -55,6 +55,14 @@ pub struct DiagnosticScope<Source> {
     pub native_epoch: Option<String>,
 }
 impl<Source: DiagnosticSource> DiagnosticScope<Source> {
+    /// The question retains its resource and generation even when its route changes.
+    pub fn matches_participant<Row>(&self, focus: &crate::activity::ActivityRequestFocus<Row>) -> bool {
+        self.source == focus.source
+            && self.native_epoch.as_deref() == Some(focus.epoch.as_str())
+            && self.partition == focus.partition
+            && self.target.same_resource(&focus.target)
+    }
+
     pub fn is_valid(&self) -> bool {
         self.partition.is_valid_for(&self.target)
             && self.population.is_valid()

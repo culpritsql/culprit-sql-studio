@@ -84,7 +84,7 @@ pub async fn shared_investigation_provenance_stays_private_and_requires_explicit
     let TelemetryRecord::Operational(row) = &restored.records()[0].row().record else { panic!() };
     let culprit_core::ObservationBody::DiagnosticRevision(revision) = &row.body else { panic!() };
     let event = revision.investigation.as_ref().unwrap();
-    let DiagnosticExecutionBinding::Shared { owner } = &event.intent.execution else { panic!() };
+    let Some(owner) = &event.intent.shared_owner else { panic!() };
     assert!(revision.inputs.contains(owner));
     assert!(revision.episode.scope.target.database().is_some());
     assert!(matches!(event.intent.subject(), CollectionSubject::Shared { .. }));

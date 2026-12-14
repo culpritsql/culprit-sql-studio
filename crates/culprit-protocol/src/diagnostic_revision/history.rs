@@ -81,10 +81,7 @@ impl<Source, Signal> EpisodeHistory<'_, Source, Signal> {
     /// The caller checks the participant and authenticates the original row separately.
     /// A later revision may have displaced an intermediate observation from the header.
     pub fn matches_request_source<Row>(&self, focus: &ActivityRequestFocus<Row>) -> bool {
-        self.scope.source == focus.source
-            && self.scope.native_epoch.as_deref() == Some(focus.epoch.as_str())
-            && self.scope.partition == focus.partition
-            && self.scope.target.same_resource(&focus.target)
+        self.scope.matches_participant(focus)
             && self.first.source_scope_id == focus.parent.source_scope_id
             && self.matches_activity_receipt(&focus.parent, &focus.original_observed_at)
     }

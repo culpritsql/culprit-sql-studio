@@ -75,8 +75,8 @@ async fn builtin_source_question_runs_through_the_existing_owner_and_retains_ans
     let DiagnosticFocus::SourceRead { focus } = &intent.focus else { panic!() };
     assert_eq!(focus.question, SourceReadQuestion::ReadableSecondaryRecovery);
     assert!(intent.qualification.measured().is_none());
-    let DiagnosticExecutionBinding::NativeRead { execution } = &intent.execution else { panic!() };
-    assert!(matches!(execution.as_ref(), SourceReadExecutionScope::Local(_)));
+    let execution = intent.native_execution().unwrap();
+    assert!(matches!(execution, SourceReadExecutionScope::Local(_)));
     assert!(execution.target().database().unwrap().incarnation.is_none());
     let (source, records) = readable_secondary_result(focus, execution, Case::PostgresRelation);
     runtime.fixture.backend.source_read_result = Some(Frame { source, records });

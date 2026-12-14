@@ -9,10 +9,10 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     ActivityCompilationAdmissionFocusResult, ActivitySessionContext, ActivityWait, CollectionRequest,
-    CollectionSelection, CompilerWaiterObservation, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticSignal,
-    FocusedRecipeKind, PagedSnapshotDescription, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope,
-    RecipeDescriptor, RecipeSelector, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion, SourceObservation,
+    CollectionSelection, CompilerWaiterObservation, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
+    DiagnosticRecoveryProof, DiagnosticReport, DiagnosticRevision, DiagnosticSignal, FocusedRecipeKind,
+    PagedSnapshotDescription, ReadWorkMetrics, RecipeAdmission, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
+    RecipeSelector, SnapshotCaptureHeader, SnapshotDataset, SourceCompletion, SourceObservation,
     SourceProfileAdmission, StateSnapshotDescription, TelemetryCollection,
 };
 use culprit_model::plan::digest;
@@ -646,11 +646,17 @@ fn finite_source_admission_is_question_specific_and_requires_exact_native_cost_s
         receipt.selector = selector;
         assert!(!receipt.is_valid(), "no generic snapshot or Activity approval follows from this NativeRead scope");
     }
-    let mut changed = intent;
-    let DiagnosticExecutionBinding::NativeRead { execution } = &mut changed.execution else { panic!() };
-    let SourceReadExecutionScope::Logical(execution) = execution.as_mut() else { panic!() };
+    let mut owner = crate::telemetry::DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
+    let changed = &mut owner.intent;
+    let receipt = changed.qualification.measured_mut().unwrap();
+    let RecipeCostScope::NativeRead(SourceReadExecutionScope::Logical(execution)) = &mut receipt.scope else {
+        panic!()
+    };
     execution.database_writable = false;
-    assert!(!changed.is_valid());
+    assert!(!changed.matches_admission(&enrolled, &recipe, &component, &CollectionBudget::default()));
+    assert!(!changed.matches_parent_record(&original.source, &original.row));
+    assert!(!changed.matches_result_source(&description(&original, "2020-01-01T12:00:03Z")));
+    assert!(owner.checked_intent().is_err());
 }
 
 #[test]

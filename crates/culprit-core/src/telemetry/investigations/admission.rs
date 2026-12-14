@@ -1,8 +1,8 @@
 //! Validate native qualification and bind one immutable question to an eligible episode.
 use super::{
-    CollectionBudget, ComponentVersion, DiagnosticEpisode, DiagnosticExecutionBinding, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticSharedOwner, RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission,
-    Result, SourceReadExecutionScope, SourceReadFocus, invalid,
+    CollectionBudget, ComponentVersion, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
+    DiagnosticSharedOwner, RecipeCostScope, RecipeDescriptor, RecipeExecutionAdmission, Result,
+    SourceReadExecutionScope, SourceReadFocus, invalid,
 };
 
 impl DiagnosticInvestigationIntent {
@@ -20,15 +20,7 @@ impl DiagnosticInvestigationIntent {
             RecipeCostScope::from_diagnostic(&episode.scope, &recipe.selector),
             caller_budget,
         )?;
-        Self::admitted(
-            episode,
-            recipe,
-            focus,
-            DiagnosticExecutionBinding::Database,
-            qualification,
-            component,
-            caller_budget,
-        )
+        Self::admitted(episode, recipe, focus, None, qualification, component, caller_budget)
     }
 
     /// Native execution approval is independent of the logical compilation dataset namespace. The caller
@@ -41,14 +33,13 @@ impl DiagnosticInvestigationIntent {
         component: &ComponentVersion,
         caller_budget: &CollectionBudget,
     ) -> Result<Self> {
-        let execution = execution.into();
         let qualification =
-            RecipeExecutionAdmission::for_scope(recipe, RecipeCostScope::NativeRead(execution.clone()), caller_budget)?;
+            RecipeExecutionAdmission::for_scope(recipe, RecipeCostScope::NativeRead(execution.into()), caller_budget)?;
         Self::admitted(
             episode,
             recipe,
             DiagnosticFocus::SourceRead { focus: Box::new(focus) },
-            DiagnosticExecutionBinding::NativeRead { execution: Box::new(execution) },
+            None,
             qualification,
             component,
             caller_budget,
@@ -70,7 +61,7 @@ impl DiagnosticInvestigationIntent {
             episode,
             recipe,
             focus,
-            DiagnosticExecutionBinding::Shared { owner: Box::new(owner.reference.clone()) },
+            Some(Box::new(owner.reference.clone())),
             qualification,
             component,
             caller_budget,
@@ -85,7 +76,7 @@ impl DiagnosticInvestigationIntent {
         episode: &DiagnosticEpisode,
         recipe: &RecipeDescriptor,
         focus: DiagnosticFocus,
-        execution: DiagnosticExecutionBinding,
+        shared_owner: Option<Box<culprit_protocol::DiagnosticEvidenceRef>>,
         qualification: RecipeExecutionAdmission,
         component: &ComponentVersion,
         caller_budget: &CollectionBudget,
@@ -94,7 +85,7 @@ impl DiagnosticInvestigationIntent {
             episode_id: episode.id.clone(),
             episode_revision: episode.revision,
             focus,
-            execution,
+            shared_owner,
             qualification,
         };
         if !intent.matches_admission(episode, recipe, component, caller_budget) {

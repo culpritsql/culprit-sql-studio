@@ -304,7 +304,7 @@ fn shared_input_keeps_immutable_lineage_and_the_original_database_head_after_res
 fn one_investigation_pin_owner_protects_both_authenticated_parents_and_rejects_substituted_rows() {
     let mut fixture = SharedInvestigation::new();
     let mut wrong = fixture.intent.clone();
-    let DiagnosticExecutionBinding::Shared { owner } = &mut wrong.execution else { unreachable!() };
+    let Some(owner) = &mut wrong.shared_owner else { unreachable!() };
     owner.row_ordinal = 1;
     assert!(wrong.is_valid());
     assert!(fixture.files.pin_investigation_parent(&wrong).is_err());
@@ -574,10 +574,7 @@ async fn cold_shared_inputs_authenticate_and_cache_both_originals_without_revivi
         .unwrap();
     let pending = cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     assert_eq!(pending.investigation_intent().unwrap().unwrap().key().unwrap(), fixture.intent.key().unwrap());
-    let owner = match &fixture.intent.execution {
-        DiagnosticExecutionBinding::Shared { owner } => owner.as_ref(),
-        _ => unreachable!(),
-    };
+    let owner = fixture.intent.shared_owner.as_deref().unwrap();
     for reference in [fixture.intent.focus.parent(), owner] {
         assert_eq!(
             cold.diagnostic_evidence(reference).await.unwrap_err().detail,
