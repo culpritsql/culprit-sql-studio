@@ -87,9 +87,7 @@ impl CollectionDescription {
     }
 }
 
-use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle};
-
-use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
+use culprit_protocol::{DiagnosticAnalysisStatus, diagnostic_revision::EpisodeHistory};
 
 impl DiagnosticEpisode {
     /// The complete native inventory must actually exclude this request. A matching manifest
@@ -280,34 +278,28 @@ impl DiagnosticSignal {
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
+/// Bind the journal record to this host's registered signals, reports and follow-ups.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(transparent)]
 #[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_structure)]
-pub struct DiagnosticEpisode {
-    pub id: String,
-    pub scope: DiagnosticScope,
-    pub signal: DiagnosticSignal,
-    /// Exact decimal revision. A state transition cannot silently overwrite a previous revision.
-    pub revision: culprit_protocol::EpisodeRevision,
-    pub lifecycle: DiagnosticLifecycle,
-    pub analysis: DiagnosticAnalysisStatus,
-    pub report: Option<DiagnosticReport>,
-    /// Finite independently owed questions never replace the completed waiter/gateway answer.
-    pub source_reads: SourceReadStages,
-    pub issue: Option<DiagnosticAnalysisIssue>,
-    pub first_seen_at: culprit_model::UtcInstant,
-    pub last_seen_at: culprit_model::UtcInstant,
-    pub first: DiagnosticEvidenceRef,
-    pub peak: Option<DiagnosticEvidenceRef>,
-    pub latest: DiagnosticEvidenceRef,
-    /// Recovery is a qualified complete capture; absence does not have a native row receipt.
-    pub recovery: Option<DiagnosticRecoveryProof>,
-    /// Compact reference only; the complete event belongs to immutable revision history.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub investigation_event: Option<String>,
+pub struct DiagnosticEpisode(
+    pub(crate) EpisodeHistory<DiagnosticSourceKind, DiagnosticSignal, DiagnosticReport, SourceReadStages>,
+);
+
+impl std::ops::Deref for DiagnosticEpisode {
+    type Target = EpisodeHistory<DiagnosticSourceKind, DiagnosticSignal, DiagnosticReport, SourceReadStages>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
+
+impl std::ops::DerefMut for DiagnosticEpisode {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 impl DiagnosticEpisode {
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.scope.target.engine())

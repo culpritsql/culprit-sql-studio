@@ -56,27 +56,15 @@ impl DiagnosticEpisode {
         let Some(previous) = previous else {
             return Self::start(scope.clone(), signal.clone(), at.clone(), reference.clone());
         };
-        if previous.last_seen_at.datetime() > at.datetime() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
         let mut next = previous.clone();
-        next.lifecycle =
-            if next.signal.is_capture_point() { DiagnosticLifecycle::Uncertain } else { DiagnosticLifecycle::Active };
-        next.latest = reference.clone();
-        next.last_seen_at = at.clone();
+        next.observe(at, reference)?;
         Ok(next)
     }
 
     fn unobserved(&self, recovery: Option<DiagnosticRecoveryProof>) -> Result<Self> {
         let mut next = self.clone();
-        if let Some(proof) = recovery {
-            next.lifecycle = DiagnosticLifecycle::Resolved;
-            next.recovery = Some(proof);
-            next.into_recovered_source_reads()
-        } else {
-            next.lifecycle = DiagnosticLifecycle::Uncertain;
-            Ok(next)
-        }
+        next.mark_absent(recovery)?;
+        if next.lifecycle == DiagnosticLifecycle::Resolved { next.into_recovered_source_reads() } else { Ok(next) }
     }
 }
 

@@ -6,20 +6,6 @@ use crate::{
 };
 use culprit_model::identity::FocusedRequestBinding;
 
-pub trait FocusedEpisode {
-    type Report;
-
-    fn focus_state(&mut self) -> FocusState<'_, Self::Report>;
-}
-
-pub struct FocusState<'a, Report> {
-    pub analysis: &'a mut DiagnosticAnalysisStatus,
-    pub issue: &'a mut Option<DiagnosticAnalysisIssue>,
-    pub report: &'a mut Option<Report>,
-    pub lifecycle: &'a mut DiagnosticLifecycle,
-    pub recovery: &'a mut Option<DiagnosticRecoveryProof>,
-}
-
 enum Participant {
     Unchanged,
     Uncertain,
@@ -82,22 +68,26 @@ impl<Report> FocusResult<Report> {
         self
     }
 
-    pub(super) fn install<Stored: From<Report>>(self, state: FocusState<'_, Stored>, input: &DiagnosticCaptureRef) {
-        *state.analysis = self.analysis;
-        *state.issue = self.issue;
+    pub(super) fn install<Source, Signal, Stored: From<Report>, Stages>(
+        self,
+        state: &mut super::EpisodeHistory<Source, Signal, Stored, Stages>,
+        input: &DiagnosticCaptureRef,
+    ) {
+        state.analysis = self.analysis;
+        state.issue = self.issue;
         if let Some(report) = self.report {
-            *state.report = Some(report.into());
+            state.report = Some(report.into());
         }
         // An earlier native recovery and its first receipt remain immutable during historical analysis.
-        if *state.lifecycle == DiagnosticLifecycle::Resolved {
+        if state.lifecycle == DiagnosticLifecycle::Resolved {
             return;
         }
         match self.participant {
             Participant::Unchanged => {}
-            Participant::Uncertain => *state.lifecycle = DiagnosticLifecycle::Uncertain,
+            Participant::Uncertain => state.lifecycle = DiagnosticLifecycle::Uncertain,
             Participant::Gone(parent) => {
-                *state.lifecycle = DiagnosticLifecycle::Resolved;
-                *state.recovery =
+                state.lifecycle = DiagnosticLifecycle::Resolved;
+                state.recovery =
                     Some(DiagnosticRecoveryProof::FocusedParticipantGone { capture: input.clone(), parent });
             }
         }

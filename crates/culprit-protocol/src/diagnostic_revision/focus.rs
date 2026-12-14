@@ -1,6 +1,6 @@
 //! One focused capture can revise several eligible episodes. Admission binds the logical
 //! checkpoint owner before any decision can alter the retained history.
-use super::{DiagnosticCommit, DiagnosticRevision, FocusResult, FocusedEpisode, RevisionEpisode};
+use super::{DiagnosticCommit, DiagnosticRevision, FocusResult, RevisionEpisode};
 use crate::{CollectionTarget, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef, invalid_page};
 use culprit_model::Result;
 
@@ -60,7 +60,6 @@ impl<'a, Episode: RevisionEpisode + Clone> FocusedCheckpoint<'a, Episode> {
     ) -> Result<DiagnosticCommit<Episode, Episode::Intent>>
     where
         'a: 'r,
-        Episode: FocusedEpisode,
         Episode::Report: From<Report>,
     {
         let mut inputs = originals.into_iter().take(Episode::MAX_INPUTS.saturating_add(1)).collect::<Vec<_>>();
@@ -78,7 +77,7 @@ impl<'a, Episode: RevisionEpisode + Clone> FocusedCheckpoint<'a, Episode> {
                 episodes.push(next);
                 continue;
             }
-            analyze(before)?.install(next.focus_state(), self.input);
+            analyze(before)?.install(next.history_mut(), self.input);
             let Some(revision) = DiagnosticRevision::with_inputs(Some(before), next, self.analyzed_at, &inputs)? else {
                 episodes.push(before.clone());
                 continue;

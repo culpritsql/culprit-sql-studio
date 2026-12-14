@@ -189,7 +189,7 @@ fn select_original(
     }
     if let Some((_, before)) = selected.get(key) {
         use culprit_protocol::diagnostic_revision::RevisionEpisode;
-        before.history().check_origin(&episode.history()).map_err(|_| locate_error!(integrity()))?;
+        before.history().check_origin(episode.history()).map_err(|_| locate_error!(integrity()))?;
         let now = episode.revision;
         let previous = before.revision;
         if now == previous && episode != before {

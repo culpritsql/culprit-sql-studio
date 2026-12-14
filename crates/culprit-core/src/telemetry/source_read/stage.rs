@@ -66,10 +66,6 @@ impl ReadAnswer for SourceReadAnswer {
 }
 
 impl ReadEpisode<SourceReadFocus, SourceReadAnswer> for DiagnosticEpisode {
-    fn read_stages(&self) -> &SourceReadStages {
-        &self.source_reads
-    }
-
     fn has_reusable_context(&self, focus: &SourceReadFocus) -> bool {
         self.source_read_context_reuse(focus).is_some()
     }

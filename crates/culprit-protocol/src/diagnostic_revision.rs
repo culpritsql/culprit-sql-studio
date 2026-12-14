@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod focused_result;
-pub use focused_result::{FocusResult, FocusState, FocusedEpisode};
+pub use focused_result::FocusResult;
 mod focus;
 pub use focus::{FocusIntent, FocusPlan, FocusedCheckpoint};
 mod baseline;
@@ -22,7 +22,7 @@ pub use incident::{IncidentRecovery, NativeIncident};
 mod original;
 pub use original::RecoveryInventory;
 mod history;
-pub use history::{EpisodeHistory, RecoveryBasis, TransitionViolation, episode_id};
+pub use history::{EpisodeHistory, HistoryOf, RecoveryBasis, RevisionReport, RevisionSignal, TransitionViolation};
 
 pub struct DiagnosticCommit<Episode, Intent> {
     pub revisions: Vec<DiagnosticRevision<Episode, Intent>>,
@@ -59,13 +59,13 @@ pub trait RevisionEpisode: crate::CheckpointEpisode + PartialEq + Serialize + Si
 
     fn is_valid(&self) -> bool;
     type Source: crate::diagnostic_scope::DiagnosticSource;
-    type Signal: PartialEq;
+    type Signal: RevisionSignal;
+    type Report: RevisionReport;
+    type Stages;
 
-    fn history(&self) -> EpisodeHistory<'_, Self::Source, Self::Signal>;
-    fn signal_key(&self) -> Result<String>;
+    fn history(&self) -> &HistoryOf<Self>;
+    fn history_mut(&mut self) -> &mut HistoryOf<Self>;
     fn accepts_read_transition(&self, next: &Self) -> bool;
-    fn advance_to(&mut self, revision: EpisodeRevision);
-    fn install_event(&mut self, key: String);
     fn visit_originals<'a>(
         &'a self,
         event: Option<&'a DiagnosticInvestigationEvent<Self::Intent>>,
@@ -101,9 +101,9 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
         match self.investigation.as_deref() {
             Some(event) => {
                 event.recorded_on(&self.episode)
-                    && event.key().is_ok_and(|key| self.episode.history().event_key == Some(key.as_str()))
+                    && event.key().is_ok_and(|key| self.episode.history().investigation_event.as_ref() == Some(&key))
             }
-            None => self.previous_revision.is_some() || self.episode.history().event_key.is_none(),
+            None => self.previous_revision.is_some() || self.episode.history().investigation_event.is_none(),
         }
     }
 
@@ -148,7 +148,9 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
         at: &str,
         focused_inputs: &[&DiagnosticEvidenceRef],
     ) -> Result<Option<Self>> {
-        if before.map(Episode::history).and_then(|history| history.event_key) != next.history().event_key {
+        if before.and_then(|episode| episode.history().investigation_event.as_ref())
+            != next.history().investigation_event.as_ref()
+        {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         Self::transition(before, next, None, at, focused_inputs)
@@ -165,8 +167,8 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         let key = event.key()?;
-        let changed = before.history().event_key != Some(&key);
-        next.install_event(key);
+        let changed = before.history().investigation_event.as_ref() != Some(&key);
+        next.history_mut().investigation_event = Some(key);
         Self::transition(Some(before), next, changed.then(|| Box::new(event)), at, &[])
     }
 
@@ -187,7 +189,7 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
             }
             let number =
                 before.history().revision.checked_next().ok_or_else(|| culprit_model::locate_error!(invalid_page()))?;
-            next.advance_to(number);
+            next.history_mut().revision = number;
         }
         let mut walk = RevisionEvidence::default();
         next.visit_originals(investigation.as_deref(), &mut walk)

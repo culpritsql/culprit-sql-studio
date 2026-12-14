@@ -74,13 +74,13 @@ where
     RequestPoint<N, L>: Serialize,
 {
     /// The caller validates the snapshot and its native read context before projecting the facts.
-    pub fn report_observation<'a, D, Signal>(
+    pub fn report_observation<'a, D, Signal, Report, Stages>(
         &'a self,
         point: &'a Self,
         report: &'a MssqlDiagnosticReport,
         signal: &MssqlDiagnosticSignal,
         enrolled: Option<&MssqlDiagnosticReport>,
-        history: &EpisodeHistory<'_, D, Signal>,
+        history: &EpisodeHistory<D, Signal, Report, Stages>,
         context: &NativeReadContext,
     ) -> Option<ReportObservation<'a, RequestPoint<N, L>>> {
         use MssqlDiagnosticReport as Report;
@@ -110,7 +110,7 @@ where
                 let PageFollowup::Holders { focus, .. } = self.page_followup(context, Some(point))? else {
                     return None;
                 };
-                (signal.matches_task(history.scope, focus)
+                (signal.matches_task(&history.scope, focus)
                     && page.as_ref() == &focus.page
                     && parent.as_ref() == &request.parent)
                     .then_some(ReportObservation::Page(PageEvidence::Holders(focus)))

@@ -6,7 +6,7 @@ use crate::telemetry::{
 use culprit_model::Result;
 use culprit_protocol::{
     DiagnosticAncestryRole as Role,
-    diagnostic_revision::{EpisodeHistory, RevisionEpisode, RevisionEvidence},
+    diagnostic_revision::{HistoryOf, RevisionEpisode, RevisionEvidence},
 };
 
 impl RevisionEpisode for DiagnosticEpisode {
@@ -20,40 +20,19 @@ impl RevisionEpisode for DiagnosticEpisode {
     type Source = crate::telemetry::DiagnosticSourceKind;
     type Signal = crate::telemetry::DiagnosticSignal;
 
-    fn history(&self) -> EpisodeHistory<'_, Self::Source, Self::Signal> {
-        EpisodeHistory {
-            id: &self.id,
-            revision: self.revision,
-            event_key: self.investigation_event.as_deref(),
-            scope: &self.scope,
-            signal: &self.signal,
-            first_seen_at: &self.first_seen_at,
-            last_seen_at: &self.last_seen_at,
-            first: &self.first,
-            latest: &self.latest,
-            peak: self.peak.as_ref(),
-            lifecycle: self.lifecycle,
-            analysis: self.analysis,
-            issue: self.issue.as_ref(),
-            report: self.report.as_ref().map(crate::telemetry::DiagnosticReport::evidence),
-            recovery: self.recovery.as_ref(),
-        }
+    type Report = crate::telemetry::DiagnosticReport;
+    type Stages = crate::telemetry::SourceReadStages;
+
+    fn history(&self) -> &HistoryOf<Self> {
+        &self.0
     }
 
-    fn signal_key(&self) -> Result<String> {
-        self.signal.key()
+    fn history_mut(&mut self) -> &mut HistoryOf<Self> {
+        &mut self.0
     }
 
     fn accepts_read_transition(&self, next: &Self) -> bool {
         self.accepts_source_read_transition(next)
-    }
-
-    fn advance_to(&mut self, revision: culprit_protocol::EpisodeRevision) {
-        self.revision = revision;
-    }
-
-    fn install_event(&mut self, key: String) {
-        self.investigation_event = Some(key);
     }
 
     fn visit_originals<'a>(

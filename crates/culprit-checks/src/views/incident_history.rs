@@ -103,9 +103,9 @@ impl<E: ReportedEpisode> HistoryRevision<'_, E> {
             && revision.previous_revision == entry.previous_revision
             && episode.lifecycle == entry.lifecycle
             && episode.analysis == entry.analysis
-            && episode.issue == entry.issue.as_ref()
-            && episode.first_seen_at == &entry.first_seen_at
-            && episode.last_seen_at == &entry.last_seen_at
+            && episode.issue == entry.issue
+            && episode.first_seen_at == entry.first_seen_at
+            && episode.last_seen_at == entry.last_seen_at
             && revision.analyzed_at == entry.recorded_at
             && revision.inputs.len() == entry.input_references as usize
             && intent.map(|intent| intent.recorded_recipe().0) == entry.followup_recipe.as_deref()
@@ -130,7 +130,7 @@ pub fn explain<E: ReportedEpisode>(
         let episode = revision.episode.history();
         Ok(Revision {
             controller: revision.controller_version,
-            episode: episode.id,
+            episode: &episode.id,
             number: episode.revision,
             value: item,
         })
@@ -240,7 +240,7 @@ fn entry<E: ReportedEpisode>(
         input_references: revision.inputs.len() as u32,
         followup_recipe: revision.investigation.as_ref().map(|event| event.intent.recorded_recipe().0.to_owned()),
         followup_recipe_version: revision.investigation.as_ref().map(|event| event.intent.recorded_recipe().1),
-        issue: episode.issue.cloned(),
+        issue: episode.issue.clone(),
         reasons: reasons.into_iter().map(ReportText::from).collect(),
         next_step: next_step
             .unwrap_or_else(|| {
@@ -264,8 +264,8 @@ fn evidence_links<E: ReportedEpisode>(
         IncidentHistoryProvenance::ImportedArtifact => message!("view.incident_history.evidence.unverified"),
     };
     let mut evidence = vec![
-        link(message!("view.incident_history.evidence.first"), episode.first, &availability),
-        link(message!("view.incident_history.evidence.latest"), episode.latest, &availability),
+        link(message!("view.incident_history.evidence.first"), &episode.first, &availability),
+        link(message!("view.incident_history.evidence.latest"), &episode.latest, &availability),
     ];
     let native = revision.episode.native_links();
     if let Some(baseline) = native.counter_baseline {
@@ -275,10 +275,10 @@ fn evidence_links<E: ReportedEpisode>(
         evidence.push(link(message!("incident.trend.evidence.baseline"), before, &availability));
         evidence.push(link(message!("incident.trend.evidence.increase"), after, &availability));
     }
-    if let Some(peak) = episode.peak {
+    if let Some(peak) = &episode.peak {
         evidence.push(link(message!("view.incident_history.evidence.peak"), peak, &availability));
     }
-    if let Some(proof) = episode.recovery {
+    if let Some(proof) = &episode.recovery {
         evidence.push(IncidentHistoryEvidence {
             label: message!("view.incident_history.evidence.recovery").into(),
             capture: proof.capture().clone(),
@@ -297,7 +297,7 @@ fn evidence_links<E: ReportedEpisode>(
             availability: availability.clone().into(),
         });
     }
-    if let Some(report) = episode.report {
+    if let Some(report) = episode.report_evidence() {
         evidence.push(link(message!("view.incident_history.evidence.analysis"), report, &availability));
     }
     if let Some(event) = &revision.investigation
@@ -319,14 +319,14 @@ fn recorded_reasons<E: ReportedEpisode>(
     predecessor_selected: bool,
 ) -> Vec<Message> {
     let episode = revision.episode.history();
-    if let Some(issue) = episode.issue {
+    if let Some(issue) = &episode.issue {
         reasons.push(issue_message(issue));
     }
     if !predecessor_selected {
         reasons.push(message!("view.incident_history.limit.predecessor"));
     }
     reasons.extend(read_reasons);
-    if revision.investigation.is_none() && episode.event_key.is_some() {
+    if revision.investigation.is_none() && episode.investigation_event.is_some() {
         reasons.push(message!("view.incident_history.limit.prior_attempt"));
     }
     if let Some(event) = &revision.investigation {

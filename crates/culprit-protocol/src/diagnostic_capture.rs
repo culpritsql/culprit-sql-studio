@@ -259,7 +259,7 @@ impl<S: crate::diagnostic_scope::DiagnosticSource>
                 "telemetry.export.revision_analysis_time_matches"
             ));
         }
-        let scope = revision.episode.history().scope;
+        let scope = &revision.episode.history().scope;
         if scope.target.telemetry_id()? != target.telemetry_id()? {
             return Err(culprit_model::locate_error!(invalid_page(), "telemetry.export.revision_target_matches"));
         }
