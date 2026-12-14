@@ -35,10 +35,11 @@ pub fn append(
     explanation: &mut Explanation,
 ) -> Result<()> {
     let result_original = result.projection();
-    let read = CapturedRows::<crate::Observation>::reconstruct(result_original)?;
-    let outcome = super::super::super::source(&read, crate::source_id::QUERY_COMPILATION)?;
+    let (outcome, observations) = CapturedRows::<crate::Observation>::verified_observations(
+        result_original,
+        crate::source_id::QUERY_COMPILATION,
+    )?;
     let context = result_original.source().snapshot_read_context()?;
-    let observations = read.observations.iter().collect::<Vec<_>>();
     let engine = EngineAccess::admitted(roster.require(&context.target.engine())?);
     let report = culprit_core::analysis::compilation::explain(CompilationEvidence {
         engine,

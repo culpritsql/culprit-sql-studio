@@ -33,9 +33,12 @@ impl CapturedPopulation<MssqlManagedInstanceResourceSample> for CollectionDescri
 
     fn validate_population<'a>(
         &'a self,
-        rows: &'a [MssqlManagedInstanceResourceSample],
+        rows: impl IntoIterator<Item = &'a MssqlManagedInstanceResourceSample>,
         complete: bool,
-    ) -> Result<&'a MssqlManagedInstanceResourceHistory> {
+    ) -> Result<&'a MssqlManagedInstanceResourceHistory>
+    where
+        MssqlManagedInstanceResourceSample: 'a,
+    {
         let history = self.managed_instance_history()?;
         history.validate_rows(rows, complete)?;
         Ok(history)

@@ -190,19 +190,25 @@ impl MssqlManagedInstanceResourceHistory {
         visitor.check_integrity(self.is_valid())
     }
 
-    pub fn validate_rows(&self, rows: &[MssqlManagedInstanceResourceSample], complete: bool) -> Result<()> {
-        if !self.is_valid()
-            || rows.len() > self.coverage.records as usize
-            || complete && rows.len() != self.coverage.records as usize
-        {
+    pub fn validate_rows<'a>(
+        &self,
+        rows: impl IntoIterator<Item = &'a MssqlManagedInstanceResourceSample>,
+        complete: bool,
+    ) -> Result<()> {
+        if !self.is_valid() {
             return Err(invalid_data());
         }
+        let mut remaining = self.coverage.records;
         let mut previous = None;
         for row in rows {
+            remaining = remaining.checked_sub(1).ok_or_else(invalid_data)?;
             if !self.accepts_interval(row) || previous.is_some_and(|at: &str| at >= row.ended_at.as_str()) {
                 return Err(invalid_data());
             }
             previous = Some(row.ended_at.as_str());
+        }
+        if complete && remaining != 0 {
+            return Err(invalid_data());
         }
         Ok(())
     }

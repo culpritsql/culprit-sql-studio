@@ -19,7 +19,14 @@ impl From<crate::Observation> for TelemetryRecord {
 impl CapturedPopulation<crate::Observation> for CollectionDescription {
     type Members<'a> = ();
 
-    fn validate_population<'a>(&'a self, observations: &'a [crate::Observation], complete: bool) -> Result<()> {
+    fn validate_population<'a>(
+        &'a self,
+        observations: impl IntoIterator<Item = &'a crate::Observation>,
+        complete: bool,
+    ) -> Result<()>
+    where
+        crate::Observation: 'a,
+    {
         let Some(header) = self.observation.snapshot() else {
             return Err(culprit_model::locate_error!(invalid()));
         };
@@ -37,7 +44,7 @@ impl CapturedPopulation<crate::Observation> for CollectionDescription {
             SourceObservation::Snapshot { header: None, scope, .. } => scope.as_ref(),
             _ => None,
         };
-        let rows = observations.iter().map(|row| {
+        let rows = observations.into_iter().map(|row| {
             if !row.is_valid()
                 || retained_scope.is_some_and(|scope| !scope.accepts_retained_operational_row(header, row))
             {

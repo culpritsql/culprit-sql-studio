@@ -17,7 +17,13 @@ pub trait CapturedPopulation<Row>: CapturedSource {
         Self: 'a,
         Row: 'a;
 
-    fn validate_population<'a>(&'a self, rows: &'a [Row], complete: bool) -> Result<Self::Members<'a>>;
+    fn validate_population<'a>(
+        &'a self,
+        rows: impl IntoIterator<Item = &'a Row>,
+        complete: bool,
+    ) -> Result<Self::Members<'a>>
+    where
+        Row: 'a;
 }
 
 /// Operational coverage is defined only for the operational sample stream.

@@ -1,6 +1,6 @@
 //! Qualify a retained snapshot once, preserving native source order and each source's original row order.
 use super::{
-    ExportProjection, OriginalProjection, invalid,
+    ExportProjection, OriginalProjection, OriginalProjectionTypes, invalid,
     references::{SelectedRows, ordered_stream},
 };
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceFamily};
@@ -11,7 +11,7 @@ use culprit_model::{
     locate_error,
 };
 use culprit_protocol::captured_snapshot::{
-    CapturedPopulation, CapturedSnapshotPosition, CapturedSnapshotRead, population::SourcePopulation,
+    CapturedPopulation, CapturedSnapshotPosition, CapturedSnapshotRead, CapturedSource, population::SourcePopulation,
 };
 use culprit_protocol::{
     CollectionTarget, NativeRecordIdentity, RetainedRecord, SnapshotStreams, StateSnapshotDescription,
@@ -107,6 +107,43 @@ impl<'a, T> CapturedRows<'a, T> {
         let selected = Self::snapshot_stream(original, native)?;
         let records = selected.into_iter().map(|record| T::read(source, &record.row().record));
         Self::group(source.target(), native, records, original.is_read_complete())
+    }
+
+    /// Borrow the entire native population in its original order, with coverage for the named
+    /// source. An interpreter must still see sibling rows to reject an incompatible population.
+    pub fn verified_observations<Row>(
+        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+        name: &str,
+    ) -> Result<(SourceOutcome, Vec<&'a T>)>
+    where
+        Row: RetainedRecord + 'a,
+        Row::Source: SnapshotEnvelope + CapturedPopulation<T, Record = Row>,
+        T: SnapshotRow<Row>,
+    {
+        let source = original.source();
+        let native = source.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        let selected = Self::snapshot_stream(original, native)?;
+        let population = source.snapshot_population()?;
+        if population.stream != T::FAMILY.stream()
+            || population.rows != native.records
+            || !original.original().is_valid()
+            || Row::receipt_scope_id(source)? != original.original().source_scope_id
+        {
+            return Err(locate_error!(invalid()));
+        }
+        let coverage =
+            native.sources.iter().find(|entry| entry.source == name).ok_or_else(|| locate_error!(invalid()))?;
+        let mut rows = Vec::with_capacity(selected.len());
+        let mut matching = 0;
+        for record in selected {
+            ExportProjection::<Row>::reference(source, original.original(), record)?;
+            let (origin, row) = T::read(source, &record.row().record).ok_or_else(|| locate_error!(invalid()))?;
+            matching += usize::from(origin == name);
+            rows.push(row);
+        }
+        let complete = original.is_read_complete();
+        source.validate_population(rows.iter().copied(), complete)?;
+        Ok((read_outcome(coverage, matching, complete)?, rows))
     }
 
     /// Reconstruct an owned snapshot for native consumers that must retain it. Sparse selections

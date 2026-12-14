@@ -1,6 +1,6 @@
 use super::{
     DiagnosticEpisode, DiagnosticReport, DiagnosticSignal, EngineFact, Explanation, LocalSnapshotReport,
-    OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster, invalid, operational_point, source,
+    OriginalProjection, ResolvedEngine, Result, RetainedAccess, Roster, invalid, operational_point,
 };
 use crate::LocalCaptureAnalysisKind as Kind;
 use crate::evidence::NativeProjection;
@@ -71,24 +71,21 @@ pub(super) fn bind_grants(
 }
 
 pub fn compilation(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
-    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
     let point = operational_point(original, position)?;
-    let context = read.context()?;
-    let outcome = source(&read, &point.source)?;
+    let (outcome, observations) = CapturedRows::<crate::Observation>::verified_observations(original, &point.source)?;
+    let context = original.source().snapshot_read_context()?;
     let report =
-        compiler::from_observations(point.source.as_str(), Some(&context), read.observations.iter(), Some(&outcome))?;
+        compiler::from_observations(point.source.as_str(), Some(&context), observations.into_iter(), Some(&outcome))?;
     Ok(compiler::incident(report, &point.key))
 }
 
 fn page(original: &dyn OriginalProjection<NativeProjection>, position: usize) -> Result<Explanation> {
-    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
     let point = operational_point(original, position)?;
-    let rows = read
-        .observations
-        .iter()
+    let (outcome, observations) = CapturedRows::<crate::Observation>::verified_observations(original, &point.source)?;
+    let rows = observations
+        .into_iter()
         .map(|row| row.body.page_wait().ok_or_else(|| locate_error!(invalid())))
         .collect::<Result<Vec<_>>>()?;
-    let outcome = source(&read, &point.source)?;
     incident::waiter(&rows, &outcome, &point.key)
 }
 
@@ -105,16 +102,15 @@ pub fn writers(
     else {
         return Err(locate_error!(invalid()));
     };
-    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
-    let context = read.context()?;
     let point = operational_point(original, position)?;
+    let (outcome, _) = CapturedRows::<crate::Observation>::verified_observations(original, &point.source)?;
+    let context = original.source().snapshot_read_context()?;
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
         observation,
     ))) = &point.body
     else {
         return Err(locate_error!(invalid()));
     };
-    let outcome = source(&read, &point.source)?;
     let explanation = incident::writers(focus, &context, observation, &outcome, owner)?;
     super::super::causal_actors::mssql::bind(explanation, original, position)
 }
@@ -128,16 +124,15 @@ pub fn holders(original: &dyn OriginalProjection<NativeProjection>, position: us
     else {
         return Err(locate_error!(invalid()));
     };
-    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
-    let context = read.context()?;
     let point = operational_point(original, position)?;
+    let (outcome, _) = CapturedRows::<crate::Observation>::verified_observations(original, &point.source)?;
+    let context = original.source().snapshot_read_context()?;
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
         observation,
     ))) = &point.body
     else {
         return Err(locate_error!(invalid()));
     };
-    let outcome = source(&read, &point.source)?;
     let explanation = incident::holders(focus, &context, observation, &outcome)?;
     super::super::causal_actors::mssql::bind(explanation, original, position)
 }
