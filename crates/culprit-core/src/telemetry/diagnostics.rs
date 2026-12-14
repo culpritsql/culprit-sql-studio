@@ -387,11 +387,11 @@ impl DiagnosticReport {
                         Some(SnapshotCaptureHeader::FocusedRequest(FocusedSnapshotHeader { profile: Some(_), result })),
                     scope: None,
                 },
-                TelemetryRecord::Operational(crate::Observation { body: crate::ObservationBody::Engine(fact), .. }),
-            ) if fact.is_current_request_work() => {
+                TelemetryRecord::Operational(row),
+            ) if row.body.engine_fact().is_some_and(|fact| fact.is_current_request_work()) => {
                 (result.focus.as_deref().is_some_and(|focus| episode.matches_current_request_work_focus(focus))
                     && result.binding == FocusedRequestBinding::Matched
-                    && fact.fits_current_request_work_source(source)
+                    && row.fits_current_request_work_source(source)
                     && (episode.analysis != DiagnosticAnalysisStatus::Analyzed
                         || snapshot
                             .coverage_state()

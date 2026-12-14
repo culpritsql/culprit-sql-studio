@@ -17,7 +17,7 @@ pub fn analyze_diagnostic_current_request_work(
     intent: Option<&DiagnosticInvestigationIntent>,
 ) -> Result<DiagnosticFocusUpdate> {
     let checkpoint = focused_checkpoint(source, input, previous, analyzed_at, intent)?;
-    let Some((_, snapshot, result)) = source.observation.current_request_work_result() else {
+    let Some((profile, snapshot, result)) = source.observation.current_request_work_result() else {
         return Err(culprit_model::locate_error!(invalid()));
     };
     let focus = result
@@ -25,12 +25,10 @@ pub fn analyze_diagnostic_current_request_work(
         .as_deref()
         .filter(|focus| focus.is_current_request_work_focus())
         .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-    if !result.is_valid_source(source, snapshot) {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
+    let context = result.verified_context(source, snapshot).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     let point = source.focused_point(input, rows)?;
     if let Some(row) = &point
-        && !matches!(&row.observation.body, crate::ObservationBody::Engine(fact) if fact.fits_current_request_work_source(source))
+        && !row.observation.matches_request_point(&context, &snapshot.sources[0].source, Some(profile), result)
     {
         return Err(culprit_model::locate_error!(invalid()));
     }

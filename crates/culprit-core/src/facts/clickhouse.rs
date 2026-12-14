@@ -37,7 +37,6 @@ pub(super) trait CaptureEnvelope {
     fn is_recorded_execution_selection(&self, dataset: SnapshotDataset) -> bool;
     fn matches_recorded_execution_scope(&self, dataset: SnapshotDataset, scope: &DiagnosticScope) -> bool;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
-    fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
         profile: CurrentRequestWorkProfile,
@@ -116,11 +115,6 @@ impl CaptureEnvelope for ClickhouseFact {
             ClickhouseFact::Observation(point) => validation::point_fits(point, source),
             ClickhouseFact::CurrentRequestWork(_) | ClickhouseFact::ClickHouseInvestigationScope { .. } => false,
         }
-    }
-
-    fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
-        let ClickhouseFact::CurrentRequestWork(point) = self else { return false };
-        request_work_fits_source(CurrentRequestWorkProfile::ClickHouseProcess, source, point.as_ref())
     }
 
     fn matches_current_request_work_snapshot(

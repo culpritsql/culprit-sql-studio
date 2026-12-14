@@ -242,7 +242,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
             require_rule(fact.is_current_request_work(), || {
                 locate_error!(invalid_page(), "telemetry.export.current_request_work_fact_kind")
             })?;
-            require_rule(fact.fits_current_request_work_source(source), || {
+            require_rule(row.fits_current_request_work_source(source), || {
                 locate_error!(invalid_page(), "telemetry.export.current_request_work_matches_source")
             })?;
         }
@@ -266,7 +266,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
             require_rule(fact.is_maintenance_progress_sample(), || {
                 locate_error!(invalid_page(), "telemetry.export.maintenance_progress_fact_kind")
             })?;
-            require_rule(fact.fits_maintenance_progress_source(source), || {
+            require_rule(row.maintenance_progress_fits(source), || {
                 locate_error!(invalid_page(), "telemetry.export.maintenance_progress_matches_source")
             })?;
         }

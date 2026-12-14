@@ -72,7 +72,8 @@ async fn host_binding_rejects_relabeling_a_native_point_to_a_different_original(
     else {
         panic!("native request work")
     };
-    assert!(mysql_request_work_fits_source(point, &frozen.description));
+    assert!(point.is_valid());
+    frozen.records[0].validate_retained_native_row(&frozen.description).unwrap();
 }
 
 #[test]

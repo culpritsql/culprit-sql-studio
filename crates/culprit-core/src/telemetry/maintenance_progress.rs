@@ -1,5 +1,5 @@
 //! Native maintenance progress is a bounded point, not completion history, lock acquisition or resource ownership.
-use super::{CollectionDescription, FocusedRequestResult};
+use super::FocusedRequestResult;
 use culprit_model::{ActivityKey, coverage::StateSourceCoverage, identity::NativeIdentity};
 use culprit_protocol::NativeReadContext;
 
@@ -13,14 +13,6 @@ pub(crate) use yugabyte::yugabyte_maintenance_matches;
 /// An empty native result and a missing warehouse body carry no row that can identify the owner.
 pub(super) fn supports_target(target: &culprit_protocol::CollectionTarget) -> bool {
     [postgres::ENGINE, yugabyte::ENGINE].contains(&target.engine())
-}
-
-pub(crate) fn maintenance_fits_source(
-    source: &CollectionDescription,
-    matches_result: impl FnOnce(&NativeReadContext, &FocusedRequestResult) -> bool,
-) -> bool {
-    let Some((snapshot, result)) = source.observation.maintenance_progress_result() else { return false };
-    result.is_valid_source(source, snapshot) && matches_result(&result.read_context(source, snapshot), result)
 }
 
 pub(super) fn maintenance_matches_result(
@@ -56,10 +48,7 @@ impl culprit_postgres_knowledge::family::maintenance_progress::ProgressCapture<c
     }
 
     fn accepts_point(&self, context: &NativeReadContext, source: &str, row: &crate::Observation) -> bool {
-        row.is_valid()
-            && row.source == source
-            && row.scope == culprit_model::MeasurementScope::Database
-            && row.body.engine_fact().is_some_and(|fact| fact.matches_maintenance_progress_snapshot(context, self))
+        row.matches_request_point(context, source, None, self)
     }
 }
 

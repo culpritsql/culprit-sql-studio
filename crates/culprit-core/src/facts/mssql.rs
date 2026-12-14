@@ -175,7 +175,6 @@ impl culprit_mssql::facts::snapshot::SnapshotSample for crate::Observation {
 
 pub(crate) trait MssqlHostFact {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
-    fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
         profile: CurrentRequestWorkProfile,
@@ -190,13 +189,6 @@ impl MssqlHostFact for MssqlFact {
             Self::SourceQuestion(question) => Some(SourceReadQuestion::Mssql(*question)),
             Self::ReadableSecondaryRecoveryScope => Some(SourceReadQuestion::ReadableSecondaryRecovery),
             _ => None,
-        }
-    }
-
-    fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
-        match self {
-            Self::CurrentRequestWork(point) => mssql_request_work_fits_source(point, source),
-            _ => false,
         }
     }
 

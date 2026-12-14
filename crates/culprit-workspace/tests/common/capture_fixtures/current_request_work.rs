@@ -2,7 +2,7 @@
 use super::{
     ActivityObservation, ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection,
     CurrentRequestWorkProfile, ExportedRecord, FocusedRequestResult, SnapshotDataset, SourceObservation,
-    StateSnapshotDescription, TelemetryRecord, bind_mysql_request_work, mysql_request_work_fits_source,
+    StateSnapshotDescription, TelemetryRecord, bind_mysql_request_work,
 };
 use crate::capture_fixtures::{Recovery, activity::activity_observation, assert_operational_capture};
 use culprit_clickhouse_knowledge::evidence::{
@@ -212,7 +212,8 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
         else {
             unreachable!()
         };
-        assert!(mysql_request_work_fits_source(point, &source));
+        assert!(point.is_valid());
+        record.validate_retained_native_row(&source).unwrap();
     }
     (source, rows)
 }
@@ -422,16 +423,15 @@ pub fn assert_current_request_work_capture(
         else {
             panic!("current request work point")
         };
+        row.row().record.validate_retained_native_row(source).unwrap();
         match fact {
             culprit_core::facts::EngineFact::Clickhouse(
                 culprit_clickhouse_knowledge::evidence::ClickhouseFact::CurrentRequestWork(point),
             ) => {
-                row.row().record.validate_retained_native_row(source).unwrap();
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
                 assert_eq!(point.work.read_bytes.get(), 9_007_199_254_740_993);
             }
             culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::CurrentRequestWork(point)) => {
-                assert!(mysql_request_work_fits_source(point, source));
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
                 assert_eq!(point.work.rows_examined.as_deref(), Some("9007199254740993"));
                 assert_eq!(point.work.created_tmp_disk_tables.as_deref(), Some("0"));
@@ -442,7 +442,6 @@ pub fn assert_current_request_work_capture(
                 );
             }
             culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CurrentRequestWork(point)) => {
-                assert!(culprit_core::telemetry::mssql_request_work_fits_source(point, source));
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
                 assert_eq!(point.work.reads.as_deref(), Some("9007199254740993"));
                 assert_eq!(point.work.writes.as_deref(), Some("0"));
@@ -450,7 +449,6 @@ pub fn assert_current_request_work_capture(
                 assert!(point.work.is_valid());
             }
             culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::CurrentRequestWork(point)) => {
-                assert!(culprit_core::telemetry::postgres_copy_fits_source(point, source));
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
                 assert_eq!(point.progress.bytes_processed.as_deref(), Some("9007199254740993"));
                 assert_eq!(point.progress.bytes_total.as_deref(), Some("0"));
