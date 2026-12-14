@@ -59,28 +59,12 @@ impl ClickhouseFact {
         Ok(self.investigation_key()?.map(|focus_key| PublishedScope::ClickHouseInvestigation { snapshot, focus_key }))
     }
 
-    pub fn is_valid_sample(&self) -> bool {
-        match self {
-            Self::Observation(point) => point.is_valid(),
-            Self::CurrentRequestWork(point) => point.is_valid(),
-            Self::ClickHouseInvestigationScope { .. } => false,
-        }
-    }
-
-    pub fn matches_sample_key(&self, key: &str) -> bool {
-        self.sample_key().is_ok_and(|expected| key == expected)
-    }
-
     fn sample_key(&self) -> Result<String> {
         match self {
             Self::Observation(point) => identity_key(&point.identity()),
             Self::CurrentRequestWork(point) => point.key(),
             Self::ClickHouseInvestigationScope { .. } => Err(CollectionStop::InvalidPage.error()),
         }
-    }
-
-    pub fn matches_sample_source(&self, source: &str) -> bool {
-        self.sample_source() == Some(source)
     }
 
     fn sample_source(&self) -> Option<&'static str> {
@@ -93,7 +77,8 @@ impl ClickhouseFact {
 
     /// Validate the payload against the read that produced it and return its native row key.
     pub fn capture_key(&self, source: &str) -> Result<String> {
-        if !self.matches_sample_source(source) || !self.is_valid_sample() {
+        use culprit_protocol::SamplePayload;
+        if !self.valid_sample_from(source) {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
         self.sample_key()
@@ -178,15 +163,30 @@ impl ClickhouseFact {
         }
     }
 
-    pub fn default_sample_scope(&self) -> MeasurementScope {
+    pub fn current_request_work(&self) -> Option<&CurrentRequestWork> {
+        if let Self::CurrentRequestWork(point) = self { Some(point) } else { None }
+    }
+}
+
+impl culprit_protocol::SamplePayload for ClickhouseFact {
+    fn sample_scope(&self) -> MeasurementScope {
         match self {
             Self::Observation(_) => MeasurementScope::Server,
             Self::CurrentRequestWork(_) | Self::ClickHouseInvestigationScope { .. } => MeasurementScope::Database,
         }
     }
 
-    pub fn current_request_work(&self) -> Option<&CurrentRequestWork> {
-        if let Self::CurrentRequestWork(point) = self { Some(point) } else { None }
+    fn valid_sample_from(&self, source: &str) -> bool {
+        self.sample_source() == Some(source)
+            && match self {
+                Self::Observation(point) => point.is_valid(),
+                Self::CurrentRequestWork(point) => point.is_valid(),
+                Self::ClickHouseInvestigationScope { .. } => false,
+            }
+    }
+
+    fn matches_sample_key(&self, key: &str) -> bool {
+        self.sample_key().is_ok_and(|expected| key == expected)
     }
 }
 

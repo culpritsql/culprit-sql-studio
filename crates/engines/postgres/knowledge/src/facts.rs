@@ -99,13 +99,6 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         }
     }
 
-    pub fn default_sample_scope(&self) -> MeasurementScope {
-        match self {
-            Self::PostgresLog(_) => MeasurementScope::Server,
-            _ => MeasurementScope::Database,
-        }
-    }
-
     pub fn jobs_context(&self) -> Option<&culprit_protocol::NativeReadContext> {
         match self {
             Self::TimescaleJobs { snapshot, .. } => Some(&snapshot.context),
@@ -219,24 +212,45 @@ where
             _ => false,
         }
     }
+}
 
-    pub fn is_valid_sample(&self) -> bool {
+impl<Row, Focus, Actor, Original, Conflicts, Replay> culprit_protocol::SamplePayload
+    for PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay>
+where
+    Row: SchedulerRow,
+    Actor: transaction_metadata::TransactionActor,
+    Original: culprit_protocol::secondary_recovery::RecoveryFocus,
+    Conflicts: secondary_recovery::RecoveryConflicts,
+    Replay: secondary_recovery::RecoveryReplay,
+{
+    fn sample_scope(&self) -> MeasurementScope {
         match self {
-            Self::PostgresTransactionMetadata(obs) => obs.is_valid(),
+            Self::PostgresLog(_) => MeasurementScope::Server,
+            _ => MeasurementScope::Database,
+        }
+    }
+
+    fn valid_sample_from(&self, source: &str) -> bool {
+        match self {
+            Self::PostgresTransactionMetadata(obs) => source == POSTGRES_TRANSACTION_METADATA_SOURCE && obs.is_valid(),
             Self::PostgresLog(obs) => obs.is_valid(),
-            Self::TimescaleJobState(point) => point.is_valid(),
-            Self::TimescaleJobRun(point) => point.is_valid(),
-            Self::TimescaleContinuousAggregate(point) => point.is_valid(),
-            Self::Retention(retainer) => retainer.is_valid(),
-            Self::RetentionCoverage(coverage) => coverage.is_valid(),
-            Self::ReadableSecondaryRecovery(point) => point.is_valid(),
+            Self::TimescaleJobState(point) => source == TIMESCALE_JOBS_SOURCE && point.is_valid(),
+            Self::TimescaleJobRun(point) => source == TIMESCALE_JOB_RUNS_SOURCE && point.is_valid(),
+            Self::TimescaleContinuousAggregate(point) => {
+                source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE && point.is_valid()
+            }
+            Self::Retention(retainer) => retainer.source == source && retainer.is_valid(),
+            Self::RetentionCoverage(coverage) => source == RetentionCoverage::SOURCE && coverage.is_valid(),
+            Self::ReadableSecondaryRecovery(point) => {
+                source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE && point.is_valid()
+            }
             Self::CurrentRequestWork(point) => point.is_valid(),
             Self::MaintenanceProgress(point) => point.is_valid(),
             _ => false,
         }
     }
 
-    pub fn matches_sample_key(&self, key: &str) -> bool {
+    fn matches_sample_key(&self, key: &str) -> bool {
         let expected = match self {
             Self::PostgresTransactionMetadata(obs) => obs.key(),
             Self::PostgresLog(obs) => obs.key(),
@@ -251,22 +265,6 @@ where
             _ => return false,
         };
         expected.is_ok_and(|expected| expected == key)
-    }
-
-    pub fn matches_sample_source(&self, source: &str) -> bool {
-        match self {
-            Self::PostgresTransactionMetadata(_) => source == POSTGRES_TRANSACTION_METADATA_SOURCE,
-            Self::PostgresLog(_) => true,
-            Self::TimescaleJobState(_) => source == TIMESCALE_JOBS_SOURCE,
-            Self::TimescaleJobRun(_) => source == TIMESCALE_JOB_RUNS_SOURCE,
-            Self::TimescaleContinuousAggregate(_) => source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
-            Self::Retention(retainer) => retainer.source == source,
-            Self::RetentionCoverage(_) => source == RetentionCoverage::SOURCE,
-            Self::ReadableSecondaryRecovery(_) => source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
-            Self::CurrentRequestWork(point) => point.is_valid(),
-            Self::MaintenanceProgress(point) => point.is_valid(),
-            _ => false,
-        }
     }
 }
 

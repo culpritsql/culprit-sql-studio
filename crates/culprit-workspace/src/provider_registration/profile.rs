@@ -120,6 +120,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_revoked_profile_refuses_native_completion_and_keeps_the_original_shutdown() {
+        for retired in [false, true] {
+            let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Unconfirmed);
+            let request = fixture.request();
+            let context = fixture.source.activity_read_context().unwrap();
+            let active = Arc::new(AtomicBool::new(true));
+            let flag = active.clone();
+            let admission = baseline_profile_expectation(&request, &context, move || flag.load(Ordering::Acquire));
+            let guard = admission.open_guard(&request).unwrap();
+            guard.check_connection(Some(1)).unwrap();
+            let mut source = culprit_core::read_adapter::GuardedTelemetrySource::new(fixture.reader(), guard);
+            source.describe().await.unwrap();
+            source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap();
+            active.store(!retired, Ordering::Release);
+            let result = source.finish().await;
+            assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
+            assert!(fixture.closed());
+            if retired {
+                assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged);
+                assert_eq!(fixture.finishes(), 0);
+            } else {
+                assert_eq!(result.unwrap(), SourceCompletion::Verified);
+                assert_eq!(fixture.finishes(), 1);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn retirement_observed_by_the_outer_gate_cannot_be_healed_before_the_native_guard_or_close() {
         let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Unconfirmed);
         let request = fixture.request();

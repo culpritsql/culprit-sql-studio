@@ -33,7 +33,7 @@ impl CollectionDescription {
         }
     }
 
-    fn investigation_snapshot(&self) -> Option<&MssqlFact> {
+    pub(crate) fn investigation_snapshot(&self) -> Option<&MssqlFact> {
         match &self.observation {
             SourceObservation::Snapshot { header: None, scope: Some(EngineFact::Mssql(fact)), .. } => Some(fact),
             _ => None,
@@ -51,7 +51,7 @@ impl CollectionDescription {
 
     pub fn focused_page_wait(&self) -> Option<&ActivityWaitFocusResult> {
         let fact = self.investigation_snapshot()?;
-        let MssqlFact::FocusedPageWaitScope { result } = fact else { return None };
+        let result = fact.page_wait_focus_result()?;
         fact.snapshot_scope_covers_request(self.observation.snapshot()?).then_some(result)
     }
 

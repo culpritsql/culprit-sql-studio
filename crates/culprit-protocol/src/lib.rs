@@ -68,7 +68,7 @@ pub use interactive_session::{
 mod native_read_sql;
 mod observation;
 pub mod text_query;
-pub use observation::{ObservedSample, ObservedSourceId};
+pub use observation::{ObservedSample, ObservedSourceId, SamplePayload};
 mod outbox;
 mod page_prerequisite;
 mod published_resources;

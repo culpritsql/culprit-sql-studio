@@ -13,6 +13,8 @@ use culprit_protocol::{
 };
 use std::collections::BTreeSet;
 
+mod source;
+
 pub enum Lookup<'a> {
     Focused { waiter: &'a ActivityKey, resource: Option<&'a ObservedWaitResource> },
     Tasks,

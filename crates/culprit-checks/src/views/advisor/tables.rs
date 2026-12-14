@@ -53,6 +53,10 @@ impl<'a, T: RefineTable> ObservedTables<'a, T> {
         self.rows.get(position).map(RefineTable::table_stat)
     }
 
+    pub(super) fn identities(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.rows.iter().map(RefineTable::identity)
+    }
+
     pub(super) fn ambiguous(&self, schema: &str, table: &str) -> bool {
         self.lookup(schema, table) == Some(TableMatch::Ambiguous)
     }

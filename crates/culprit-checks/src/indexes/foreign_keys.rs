@@ -1,8 +1,11 @@
 //! Decide foreign-key access and type advice over admitted catalog and workload measurements.
 use super::*;
+use crate::refine::RefinePlan;
 use culprit_check_kit::index_findings::enforced_foreign_keys;
 use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
+use culprit_check_kit::statement_handle::TableTarget;
 use culprit_check_kit::workload_finding::{QueryImpact, severity_for_impact};
+use culprit_model::CheckPlans;
 use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::finding::{ElapsedTimeExplanation, FindingRole, IndexAdviceRole, QueryRef};
 use culprit_model::workload::QueryStat;
@@ -10,17 +13,11 @@ use wording::BetweenScans;
 
 use culprit_check_kit::engine_policy::{AnalysisPolicies, ForeignKeyWords};
 
-/// A statement that uses the key. Its position belongs to the original workload.
-/// Only an admitted plan that reads the child by this key establishes a slowdown.
-#[derive(Clone, Copy)]
-pub struct KeyRead {
-    pub position: usize,
+/// Only an admitted plan reading the child by this key establishes lost time.
+/// A text reference can show the relation in use without attributing a slowdown.
+pub struct KeyRead<'a, Query> {
+    pub query: &'a Query,
     pub plan_reads_child: bool,
-}
-
-pub trait Measurements: Send + Sync {
-    fn catalog_for_key(&self, key: &ForeignKey) -> bool;
-    fn touching(&self, key: &ForeignKey) -> Vec<KeyRead>;
 }
 
 /// Missing measurements cannot prove rates. Contradictory catalog rows
@@ -34,26 +31,28 @@ pub(crate) fn observed_keys<'a>(
         .filter(move |key| !ambiguous(&key.schema, &key.table) && !ambiguous(&key.ref_schema, &key.ref_table))
 }
 
-pub struct ForeignKeyCheck<'a, M> {
+pub struct ForeignKeyCheck<'a, Covered> {
     catalog: AdmittedCatalog<'a>,
-    host: M,
+    covered: Covered,
+    plans: CheckPlans<'a>,
     declaration: CheckDecl,
     words: ForeignKeyWords,
 }
 
-impl<'a, M: Measurements> ForeignKeyCheck<'a, M> {
+impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> ForeignKeyCheck<'a, Covered> {
     pub fn bind(
         catalog: AdmittedCatalog<'a>,
-        host: M,
+        covered: Covered,
+        plans: CheckPlans<'a>,
         id: culprit_model::CheckId,
         policies: &AnalysisPolicies,
     ) -> Self {
         let words = policies.foreign_key_words(catalog.server.engine());
-        Self { catalog, host, declaration: declaration(id), words }
+        Self { catalog, plans, covered, declaration: declaration(id), words }
     }
 }
 
-impl<'a, M: Measurements> Diagnosis for ForeignKeyCheck<'a, M> {
+impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> Diagnosis for ForeignKeyCheck<'a, Covered> {
     type Case<'s> = IndexCase<UnindexedFk<'a>>;
 
     fn declaration(&self) -> &CheckDecl {
@@ -64,20 +63,17 @@ impl<'a, M: Measurements> Diagnosis for ForeignKeyCheck<'a, M> {
         let profile = self.catalog.require_scan(scan)?;
         let base = self.catalog.base;
         let fields = base.fields();
-        let host = &self.host;
         let enforced: Vec<_> = observed_keys(&fields.foreign_keys, &fields.constraints, |schema, table| {
             base.table_match(Some(schema), table) == Some(culprit_model::catalog::TableMatch::Ambiguous)
         })
         .collect();
-        let unindexed = self.catalog.review.unindexed_keys(
-            enforced.iter().copied(),
-            |key| host.catalog_for_key(key),
-            |key| base.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
-        );
+        let unindexed = self.catalog.review.unindexed_keys(enforced.iter().copied(), &self.covered, |key| {
+            base.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows))
+        });
         let mut cases = Vec::new();
         for key in &unindexed {
             if let Some(rows) = key.large_table() {
-                let finding = unindexed_key(&self.catalog, key, rows, profile, host)?;
+                let finding = unindexed_key(&self.catalog, key, rows, profile, self.plans);
                 cases.push(UnindexedFk::Key(Box::new(finding)));
             }
         }
@@ -97,7 +93,7 @@ impl<'a, M: Measurements> Diagnosis for ForeignKeyCheck<'a, M> {
         case.words(|case| word_fk(case, self.words))
     }
 }
-impl<'a, M: Measurements> culprit_check_kit::Check for ForeignKeyCheck<'a, M> {
+impl<'a, Covered: Fn(&ForeignKey) -> bool + Send + Sync> culprit_check_kit::Check for ForeignKeyCheck<'a, Covered> {
     fn declaration(&self) -> &CheckDecl {
         &self.declaration
     }
@@ -560,18 +556,19 @@ fn unindexed_key<'s>(
     missing: &MissingLookup<'s>,
     rows: f64,
     profile: &'static culprit_model::Profile,
-    host: &dyn Measurements,
-) -> Result<UnindexedKey<'s>> {
+    plans: CheckPlans<'_>,
+) -> UnindexedKey<'s> {
     let base = catalog.base;
     let fk = missing.key;
     let counter = catalog.reading;
-    let mut touching = Vec::new();
-    for read in host.touching(fk) {
-        let query = catalog.statement(read.position)?;
-        if !catalog.history(query) {
-            touching.push((read, query));
-        }
-    }
+    let mut touching = catalog.review.key_reads(
+        fk,
+        &base.fields().server.database,
+        base.fields().tables.iter().map(|table| (table.schema.as_str(), table.name.as_str())),
+        base.queries(),
+        plans,
+    );
+    touching.retain(|read| !catalog.history(read.query));
     let parent = base.table(&fk.ref_schema, &fk.ref_table);
     let quiet_parent = parent_quiet(parent.map(|row| (row.deletes, row.updates)), fk, catalog.usage().covers_week());
     let opt_in = profile.foreign_keys_opt_in_per_connection();
@@ -603,7 +600,7 @@ fn unindexed_key<'s>(
     // The statements the missing index slows are this finding's (refine folds their heavy-query findings into it), so
     // their database time is its weight too, graded by the same amount rule. Only those whose plan shows it: naming the
     // key in the text isn't enough, since another index can serve the statement or the column can be another table's.
-    let slowed: Vec<_> = touching.iter().filter(|(read, _)| read.plan_reads_child).map(|(_, query)| *query).collect();
+    let slowed: Vec<_> = touching.iter().filter(|read| read.plan_reads_child).map(|read| read.query).collect();
     let impact = catalog.impact(&slowed).filter(|i| i.share >= 0.01);
     if let Some(impact) = &impact {
         score = (impact.share.clamp(0.0, 1.0).sqrt() * 100.0).max(score);
@@ -611,9 +608,8 @@ fn unindexed_key<'s>(
     }
     // The statements it claims: those the plans show slowed when there are any (the share and the headline count these),
     // otherwise the ones that name the key with no captured plan to say otherwise, as evidence of the relation in use.
-    let listed =
-        if slowed.is_empty() { touching.into_iter().map(|(_, query)| query).collect() } else { slowed.clone() };
-    Ok(UnindexedKey {
+    let listed = if slowed.is_empty() { touching.into_iter().map(|read| read.query).collect() } else { slowed.clone() };
+    UnindexedKey {
         period: counter.period,
         between_scans: BetweenScans::new(
             base.fields().workload.as_ref().filter(|work| !work.is_windowed()).map(|work| work.source_message()),
@@ -636,7 +632,7 @@ fn unindexed_key<'s>(
         opt_in,
         severity,
         score,
-    })
+    }
 }
 
 fn create_sql(catalog: &AdmittedCatalog<'_>, key: &ForeignKey) -> Option<culprit_model::AdviceSql> {
@@ -1163,42 +1159,63 @@ fn only_excludes_null_keys(filter: &str, columns: &[String]) -> bool {
     })
 }
 
-/// Text alone can establish that a statement mentions the key. If the owner
-/// admitted a plan, only a step for the same child can establish missing access.
-pub fn key_reads<'a, F: culprit_model::plan::NativePlanFacts + 'a>(
-    key: &ForeignKey,
-    target: &culprit_check_kit::statement_handle::TableTarget,
-    grammar: &culprit_model::GrammarProfile,
-    statements: impl Iterator<Item = (usize, &'a str, Option<crate::plan_presentation::PlanInput<'a, F>>)>,
-    indexes: impl Iterator<Item = &'a culprit_model::catalog::IndexStat>,
-) -> Vec<KeyRead> {
-    let mut by_name = std::collections::HashMap::new();
-    for index in indexes {
-        let non_unique = !index.is_unique && !index.is_primary_key;
-        by_name.entry(index.name.to_ascii_lowercase()).and_modify(|eligible| *eligible = false).or_insert(non_unique);
+impl CatalogReview<'_> {
+    /// Bind the native or portable statement directly. No external position
+    /// can select a different row when advice and checks share this evidence.
+    pub fn key_reads<'a, 't, P: RefinePlan, C, V, W>(
+        &self,
+        key: &ForeignKey,
+        database: &str,
+        relations: impl Iterator<Item = (&'t str, &'t str)>,
+        statements: &'a [QueryStat<P, C, V, W>],
+        plans: CheckPlans<'_>,
+    ) -> Vec<KeyRead<'a, QueryStat<P, C, V, W>>> {
+        let target = TableTarget::from_catalog(database, &key.schema, &key.table, relations);
+        let indexes = self.rows.iter().map(|row| row.index).filter(|index| {
+            index.schema.eq_ignore_ascii_case(&key.schema) && index.table.eq_ignore_ascii_case(&key.table)
+        });
+        let mut by_name = std::collections::HashMap::new();
+        for index in indexes {
+            let non_unique = !index.is_unique && !index.is_primary_key;
+            by_name
+                .entry(index.name.to_ascii_lowercase())
+                .and_modify(|eligible| *eligible = false)
+                .or_insert(non_unique);
+        }
+        statements
+            .iter()
+            .filter_map(|query| {
+                let text = &query.text;
+                let plan = match &query.plan {
+                    Some(plan) => Some(plan.admitted_input(Some(plans))?),
+                    None => None,
+                };
+                let grammar = match plan {
+                    Some(input) if !input.policy().is_monitoring_text(text) => input.policy().grammar(),
+                    None if !self.profile.is_monitoring_text(text) => self.profile.grammar(),
+                    _ => return None,
+                };
+                if !culprit_check_kit::index_findings::uses_foreign_key_in(grammar, text, key) {
+                    return None;
+                }
+                let relevant = match plan {
+                    Some(input) => reads_whole(&target, text, input, &key.columns, |name| {
+                        by_name.get(&name.to_ascii_lowercase()) == Some(&true)
+                    }),
+                    None => target.mentioned_in(text, grammar),
+                };
+                relevant.then_some(KeyRead { query, plan_reads_child: plan.is_some() })
+            })
+            .collect()
     }
-    statements
-        .filter_map(|(position, text, plan)| {
-            if !culprit_check_kit::index_findings::uses_foreign_key_in(grammar, text, key) {
-                return None;
-            }
-            let relevant = match plan {
-                Some(input) => reads_whole(target, text, input, &key.columns, |name| {
-                    by_name.get(&name.to_ascii_lowercase()) == Some(&true)
-                }),
-                None => target.mentioned_in(text, grammar),
-            };
-            relevant.then_some(KeyRead { position, plan_reads_child: plan.is_some() })
-        })
-        .collect()
 }
 
 /// A plan must show a selective full read, a seek past this key on a nonunique
 /// index when local filters are omitted, or an automatic index on this key.
-fn reads_whole<F: culprit_model::plan::NativePlanFacts>(
+fn reads_whole(
     target: &culprit_check_kit::statement_handle::TableTarget,
     query_text: &str,
-    input: crate::plan_presentation::PlanInput<'_, F>,
+    input: culprit_plans::insights::PlanInput<'_>,
     columns: &[String],
     is_non_unique_index: impl Fn(&str) -> bool,
 ) -> bool {

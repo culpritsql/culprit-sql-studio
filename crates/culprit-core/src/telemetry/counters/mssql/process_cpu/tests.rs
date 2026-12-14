@@ -79,6 +79,25 @@ fn exact_process_totals_zero_and_unknown_roundtrip_without_a_cpu_percentage() {
 }
 
 #[test]
+fn process_cpu_totals_cannot_become_portable_by_changing_their_kind() {
+    let (_, mut sample) = original();
+    sample.identity.qualifiers.insert("kind".into(), "generic-counter".into());
+    assert!(MssqlProcessCpuPoint::from_sample(&sample).is_err());
+    assert!(crate::Observation::from_counters(crate::source_id::PROCESSOR_TOPOLOGY, sample.clone()).is_err());
+    sample.counters.clear();
+    assert!(crate::Observation::from_counters("independent", sample).is_err());
+}
+
+#[test]
+fn a_process_read_cannot_ignore_an_additional_unverified_acquisition_identity() {
+    let (context, sample) = original();
+    let row = crate::Observation::from_counters(crate::source_id::PROCESSOR_TOPOLOGY, sample).unwrap();
+    assert!(row.cpu_profile_row().unwrap().fits(&context));
+    let unrelated = row.with_identity(NativeIdentity::new("other-process"));
+    assert!(unrelated.cpu_profile_row().is_err());
+}
+
+#[test]
 fn changed_member_process_epoch_database_scope_and_outside_clock_cannot_borrow_original_authority() {
     let (context, sample) = original();
     let mut wrong_member = context.clone();

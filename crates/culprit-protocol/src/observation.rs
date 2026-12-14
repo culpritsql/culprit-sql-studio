@@ -115,6 +115,14 @@ impl fmt::Display for ObservedSourceId {
     }
 }
 
+/// A native payload determines the measurement scope, row identity and admissible sources together.
+/// Snapshot-only owners do not implement this interface.
+pub trait SamplePayload {
+    fn sample_scope(&self) -> culprit_model::MeasurementScope;
+    fn valid_sample_from(&self, source: &str) -> bool;
+    fn matches_sample_key(&self, key: &str) -> bool;
+}
+
 /// Coordinates borrowed from the original envelope. Native facts stay in the concrete row.
 pub struct ObservedSample<'a> {
     pub source: &'a ObservedSourceId,
@@ -129,6 +137,14 @@ impl ObservedSample<'_> {
             && valid_key(self.key)
             && self.identity.is_none_or(NativeIdentity::is_valid)
             && self.window.is_none_or(|window| window.bounds().is_some())
+    }
+
+    /// The enclosing label can never widen or narrow the native measurement.
+    pub fn matches_payload(&self, scope: culprit_model::MeasurementScope, payload: &dyn SamplePayload) -> bool {
+        self.is_valid()
+            && scope == payload.sample_scope()
+            && payload.valid_sample_from(self.source)
+            && payload.matches_sample_key(self.key)
     }
 
     /// The read owner supplies the acquisition clock and interpreted row. Binding preserves the original

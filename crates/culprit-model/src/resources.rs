@@ -1370,6 +1370,17 @@ impl LowSequenceHeadroom {
 }
 
 impl SequenceCapacity {
+    /// Keep a full signed 128-bit decimal, including a possible leading sign.
+    pub fn is_valid_sample(&self) -> bool {
+        const MAX_IDENTIFIER_BYTES: usize = 2048;
+        const MAX_SIGNED_DECIMAL_BYTES: usize = 40;
+        self.name.len() <= MAX_IDENTIFIER_BYTES
+            && self.table.as_ref().is_none_or(|name| name.len() <= MAX_IDENTIFIER_BYTES)
+            && [&self.current, &self.increment, &self.minimum, &self.maximum]
+                .into_iter()
+                .all(|value| value.len() <= MAX_SIGNED_DECIMAL_BYTES && value.parse::<i128>().is_ok())
+    }
+
     pub fn low_headroom(&self) -> Option<LowSequenceHeadroom> {
         let (remaining, span) = self.remaining()?;
         if span == 0 {

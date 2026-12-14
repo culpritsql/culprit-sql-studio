@@ -833,6 +833,36 @@ fn retained_deadlocks_keep_the_positive_native_window_to_the_nanosecond() {
 }
 
 #[test]
+fn simultaneous_deadlocks_retain_native_order_when_archive_delivery_is_reversed() {
+    let capture = complete_deadlock_history("2020-01-01T11:56:00Z");
+    let mut original = capture.projection();
+    let expected = replay_deadlocks(&original);
+    assert_eq!(expected.deadlocks.len(), 2);
+    assert_eq!(expected.deadlocks[0].at, expected.deadlocks[1].at);
+    assert_ne!(expected.deadlocks[0].id, expected.deadlocks[1].id);
+    original.rows.reverse();
+    let reopened = replay_deadlocks(&original);
+    let ids = |report: &culprit_model::deadlock::DeadlockReport| {
+        report.deadlocks.iter().map(|event| event.id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&reopened), ids(&expected));
+}
+
+#[test]
+fn deadlock_findings_keep_the_original_receipt_order_on_reversed_delivery() {
+    let capture = complete_deadlock_history("2020-01-01T11:56:00Z");
+    let mut original = capture.projection();
+    let expected = [original.reference(0).unwrap(), original.reference(1).unwrap()];
+    for _ in 0..2 {
+        let gold = policy().analyze_originals(&[&original], RECORDED_AT, &display(), vec![]).unwrap();
+        gold.validate().unwrap();
+        let finding = gold.findings.iter().find(|row| row.finding.check == "deadlocks").unwrap();
+        assert_eq!(finding.inputs, expected);
+        original.rows.reverse();
+    }
+}
+
+#[test]
 fn retained_deadlocks_refuse_repeated_graphs_and_events_outside_the_qualified_window() {
     let buffer = complete_deadlock_history("2020-01-01T11:56:00Z");
     let source = &buffer.source;

@@ -66,8 +66,7 @@ fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::e
 }
 
 #[cfg(test)]
-#[test]
-fn refused_plan_table_links_match_missing_plan() {
+fn contended_snapshot() -> Snapshot {
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.indexes.iter_mut().for_each(|i| i.contention = None);
     let index = &mut snapshot.indexes[0];
@@ -87,6 +86,30 @@ fn refused_plan_table_links_match_missing_plan() {
         tasks: Some(1.0),
         wait_type: None,
     }];
+    *queries = vec![query];
+    snapshot
+}
+
+#[cfg(test)]
+#[test]
+fn hot_rows_do_not_name_monitored_catalog_reads() {
+    let mut snapshot = contended_snapshot();
+    let index = &mut snapshot.indexes[0];
+    index.schema = "sys".into();
+    index.table = "objects".into();
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    query.text = "SELECT * FROM sys.objects WHERE object_id = 42".into();
+    query.plan = None;
+    let findings = crate::analysis::checks::test_kit_run(&HotRowsCheck, &snapshot);
+    assert_eq!(findings.len(), 1, "The counters still establish contention");
+    assert!(findings[0].queries.is_empty(), "A catalog read is not application work");
+}
+
+#[cfg(test)]
+#[test]
+fn refused_plan_table_links_match_missing_plan() {
+    let mut snapshot = contended_snapshot();
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     let plan = query.plan.as_mut().unwrap();
     *plan = crate::analysis::plan_fixture::for_owner(plan, culprit_portable_roster::engine_ids::POSTGRES);
     crate::analysis::plan_fixture::edit(plan, |plan| {
@@ -94,7 +117,6 @@ fn refused_plan_table_links_match_missing_plan() {
         plan.root.children.clear();
     });
     let id = query.id.clone();
-    *queries = vec![query];
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let access = EngineAccess::admitted(roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap());
     let plans = crate::CheckEngines::Admitted(&roster).plans();
