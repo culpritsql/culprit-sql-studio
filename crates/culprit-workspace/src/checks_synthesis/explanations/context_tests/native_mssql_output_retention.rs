@@ -87,9 +87,9 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
     let grant_answer = build_grant_answer(r_basis, r_grant, &output_focus, &output_id)?;
     let grant_read = CapturedRows::<culprit_core::Observation>::reconstruct(&r_grant.verified_original()?)?;
     let grant_report = culprit_core::analysis::output_grant_retention::explain(
+        &output_focus,
         &grant_answer,
         &grant_read,
-        None,
         culprit_model::engine_access::EngineAccess::admitted(
             culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         ),
@@ -99,9 +99,9 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
     let grant_ended_answer = build_grant_answer(r_basis, r_grant_ended, &output_focus, &output_id)?;
     let grant_ended_read = CapturedRows::<culprit_core::Observation>::reconstruct(&r_grant_ended.verified_original()?)?;
     let grant_ended_report = culprit_core::analysis::output_grant_retention::explain(
+        &output_focus,
         &grant_ended_answer,
         &grant_ended_read,
-        None,
         culprit_model::engine_access::EngineAccess::admitted(
             culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
         ),

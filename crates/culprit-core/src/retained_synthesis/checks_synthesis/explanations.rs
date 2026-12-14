@@ -11,9 +11,9 @@ use mssql::agent_steps;
 mod job_history;
 use super::IncidentReferences;
 use super::{
-    CapturedOperationalRead, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition,
-    DiagnosticReport, DiagnosticSignal, IncidentHistoryEvidence, ResolvedEngine, Result, RetainedAccess, Roster,
-    SnapshotDataset, SourceOutcome, TelemetryRecord, invalid,
+    DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport,
+    DiagnosticSignal, IncidentHistoryEvidence, ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset,
+    TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
 use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
@@ -159,11 +159,6 @@ fn from_report(
             .ok_or_else(|| locate_error!(invalid()))?
             .retained_focused_explanation(report, original, position, engine.owner(), engine.roster()),
     }
-}
-fn source(read: &CapturedOperationalRead, name: &str) -> Result<SourceOutcome> {
-    let coverage = read.source_coverage(name).ok_or_else(|| locate_error!(invalid()))?;
-    let rows = read.observations.iter().filter(|row| row.source == name).count();
-    culprit_model::coverage::read_outcome(coverage, rows, read.read_complete)
 }
 fn operational_point(
     original: &dyn OriginalProjection<NativeProjection>,
