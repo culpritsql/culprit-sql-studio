@@ -345,7 +345,11 @@ impl Investigations {
             let page = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, cursor.as_deref(), 1).await?;
             for checkpoint in page.checkpoints {
                 retained.extend(
-                    checkpoint.episodes.into_iter().map(|episode| episode.id).filter(|id| receipts.contains(id)),
+                    checkpoint
+                        .episodes
+                        .into_iter()
+                        .map(|episode| episode.into_history().id)
+                        .filter(|id| receipts.contains(id)),
                 );
             }
             cursor = page.next_cursor;

@@ -70,8 +70,16 @@ pub trait RevisionSignal: PartialEq + Serialize {
     fn key(&self) -> culprit_model::Result<String>;
 }
 
-pub trait RevisionReport {
+/// Original reports follow the source row. A separate analysis can have its own receipt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ReportOrigin {
+    Original,
+    Analysis,
+}
+
+pub trait RevisionReport<Signal>: PartialEq {
     fn evidence(&self) -> &DiagnosticEvidenceRef;
+    fn origin_for(&self, signal: &Signal) -> Option<ReportOrigin>;
 }
 
 /// Native owners select the evidence that can settle their signal. The protocol enforces its clock and custody.
@@ -184,15 +192,26 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
 impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
     pub fn report_evidence(&self) -> Option<&DiagnosticEvidenceRef>
     where
-        Report: RevisionReport,
+        Report: RevisionReport<Signal>,
     {
         self.report.as_ref().map(RevisionReport::evidence)
     }
 
-    pub fn has_analysis_evidence(&self) -> bool {
+    pub fn analysis_is_consistent(&self) -> bool
+    where
+        Report: RevisionReport<Signal>,
+    {
         (self.analysis != DiagnosticAnalysisStatus::Analyzed || self.report.is_some())
             && (!matches!(self.analysis, DiagnosticAnalysisStatus::Deferred | DiagnosticAnalysisStatus::Unresolved)
                 || self.issue.is_some())
+            && (self.report.is_none() || self.report_origin().is_some())
+    }
+
+    pub(crate) fn report_origin(&self) -> Option<ReportOrigin>
+    where
+        Report: RevisionReport<Signal>,
+    {
+        self.report.as_ref()?.origin_for(&self.signal)
     }
 
     /// The caller checks the participant and authenticates the original row separately.

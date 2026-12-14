@@ -84,7 +84,7 @@ pub(super) fn pin(files: &Files, owner: &str) -> bool {
 
 pub(super) fn admitted_intent(input: &DiagnosticInput) -> DiagnosticInvestigationIntent {
     let question = focus(input);
-    let episode = page_episode(input, &question);
+    let episode = page_episode(input, &question).into_history();
     let mut intent = crate::capture_fixtures::investigations::investigation_fixture().intent;
     intent.focus = question.into();
     intent.episode_id = episode.id;

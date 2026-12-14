@@ -22,7 +22,9 @@ pub use incident::{IncidentRecovery, NativeIncident};
 mod original;
 pub use original::RecoveryInventory;
 mod history;
-pub use history::{EpisodeHistory, HistoryOf, RecoveryBasis, RevisionReport, RevisionSignal, TransitionViolation};
+pub use history::{
+    EpisodeHistory, HistoryOf, RecoveryBasis, ReportOrigin, RevisionReport, RevisionSignal, TransitionViolation,
+};
 
 pub struct DiagnosticCommit<Episode, Intent> {
     pub revisions: Vec<DiagnosticRevision<Episode, Intent>>,
@@ -60,7 +62,7 @@ pub trait RevisionEpisode: crate::CheckpointEpisode + PartialEq + Serialize + Si
     fn is_valid(&self) -> bool;
     type Source: crate::diagnostic_scope::DiagnosticSource;
     type Signal: RevisionSignal;
-    type Report: RevisionReport;
+    type Report: RevisionReport<Self::Signal>;
     type Stages;
 
     fn history(&self) -> &HistoryOf<Self>;
