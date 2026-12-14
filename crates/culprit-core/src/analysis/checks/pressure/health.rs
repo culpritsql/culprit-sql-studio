@@ -1,18 +1,8 @@
 //! Health counters describe what was measured. A ratio, a lifetime peak or a shared server counter alone cannot
 //! establish pressure in this database. This preparation also corrects grades and wording in saved scans.
 
-use super::{EngineAccess, Finding, Pressure, SignalStatus, SignalUnit, format, parse_epoch_seconds};
-use crate::ResourceSample;
+use super::{EngineAccess, Finding};
 use crate::SnapshotDraft as Snapshot;
-use culprit_model::SignalScope;
-use culprit_model::resources::Signal;
-use culprit_model::t;
-
-fn epoch(at: &str) -> Option<i64> {
-    parse_epoch_seconds(at).map(|t| t.floor() as i64)
-}
-
-pub(crate) type ResourcePick = fn(&ResourceSample) -> Option<f64>;
 
 /// Queue and cleanup grades use the final findings, including their amount, scope and confidence rules. A tile
 /// cannot independently escalate a one-off queue or a harmless transaction just because it crossed a raw threshold.
@@ -36,15 +26,6 @@ pub(crate) fn grade_findings_with(
     });
 }
 
-fn resource_usage(
-    samples: &[ResourceSample],
-    pick: ResourcePick,
-) -> Option<culprit_mssql::pressure_checks::utilization::ResourceUsage> {
-    culprit_mssql::pressure_checks::utilization::resource_usage(
-        samples.iter().map(|sample| (sample.at.as_str(), pick(sample))),
-    )
-}
-
 #[cfg(test)]
 pub(super) fn grade_on_evidence(snapshot: &mut Snapshot) {
     let access = crate::analysis::test_engine_access(snapshot);
@@ -55,121 +36,40 @@ pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess
     let profile = access.profile();
     let azure = snapshot.server.on(culprit_model::platform::Platform::AzureSqlDatabase);
     let selected = snapshot.options.as_ref().map(|o| o.window_in_minutes());
-    let scan_at = epoch(&snapshot.taken_at);
-    if let (Some(minutes), Some(end)) = (selected, scan_at) {
-        let start = end - i64::from(minutes) * 60;
-        snapshot.resources.retain(|s| epoch(&s.at).is_some_and(|t| t > start && t <= end));
-        if let Some(d) = &mut snapshot.deadlocks {
-            let hours = d.since_hours.min(f64::from(minutes) / 60.0);
-            d.deadlocks.retain(|d| {
-                d.at.as_deref().and_then(epoch).is_none_or(|t| t > end - (hours * 3600.0) as i64 && t <= end)
-            });
-            d.since_hours = hours;
-        }
-    }
-    snapshot.resources.retain(|s| epoch(&s.at).is_some());
-    snapshot.resources.sort_by_key(|s| epoch(&s.at));
-    snapshot.resources.dedup_by_key(|s| epoch(&s.at));
-    if snapshot.pressure.is_none() && !snapshot.resources.is_empty() {
-        snapshot.pressure = Some(Pressure::default());
-    }
-    let Some(p) = snapshot.pressure.as_mut() else { return };
-    let uptime_hours = p.uptime_hours;
-    let signal_rules = [
-        crate::native_spec(access.resolved()).signal_rules(),
-        culprit_mssql_portable::SIGNAL_RULES,
-        culprit_postgres_portable::SIGNAL_RULES,
-        culprit_mysql_portable::SIGNAL_RULES,
-    ];
-    culprit_checks::health::normalize_pressure_signals(
-        &mut p.signals,
-        uptime_hours,
-        &snapshot.server,
-        profile,
-        azure,
-        &signal_rules,
+    let owner = crate::native_spec(access.resolved());
+    culprit_checks::health::select_measurements(
+        &mut snapshot.resources,
+        snapshot.deadlocks.as_mut(),
+        &snapshot.taken_at,
+        selected,
     );
-    let dimensions: [(&str, String, ResourcePick); 5] = [
-        ("cpu-use", t!("health.resource.label.cpu_use"), |s| s.cpu_pct),
-        ("data-io", ResourceSample::common_data_io_accounting(&snapshot.resources).unwrap_or_default().label(), |s| {
-            s.data_io_pct
-        }),
-        ("log-write-use", t!("health.resource.label.log_write_use"), |s| s.log_write_pct),
-        ("workers-use", t!("health.resource.label.workers_use"), |s| s.workers_pct),
-        ("memory-use", t!("health.resource.label.memory_use"), |s| s.memory_pct),
-    ];
-    for (key, label, pick) in dimensions {
-        p.signals.retain(|s| s.key != key);
-        let data_io =
-            if key == "data-io" { ResourceSample::common_data_io_accounting(&snapshot.resources) } else { None };
-        if key == "data-io" && data_io.is_none() {
-            continue;
-        }
-        let Some(u) = resource_usage(&snapshot.resources, pick) else {
-            continue;
-        };
-        let status = if key == "memory-use"
-            || data_io == Some(culprit_model::resources::DataIoAccounting::Unknown)
-            || !u.measured
-        {
-            SignalStatus::Info
-        } else if u.at_limit >= 0.3 {
-            SignalStatus::Bad
-        } else if u.at_limit >= 0.1 {
-            SignalStatus::Watch
-        } else {
-            SignalStatus::Good
-        };
-        let covers_selection = selected.zip(scan_at).is_some_and(|(minutes, end)| {
-            let first = snapshot.resources.iter().filter(|s| pick(s).is_some()).filter_map(|s| epoch(&s.at)).min();
-            let last = snapshot.resources.iter().filter(|s| pick(s).is_some()).filter_map(|s| epoch(&s.at)).max();
-            first.is_some_and(|t| t <= end - i64::from(minutes) * 60 + 30) && last.is_some_and(|t| t >= end - 30)
-        });
-        let span = culprit_model::span::span_words(u.hours);
-        let coverage = selected
-            .map(|m| t!("health.resource.selected", window = culprit_model::window::window_label(m), span = &span));
-        let said = [
-            t!("health.resource.average", span = &span, peak = format::percent_value(u.peak)),
-            t!("health.resource.at_limit", limit = format::percent(0.95), share = format::percent(u.at_limit)),
-            if key == "memory-use" {
-                t!("health.resource.memory")
-            } else if u.measured {
-                t!("health.resource.warning", share = format::percent(0.1))
-            } else {
-                t!("health.resource.coverage", span = culprit_model::span::span_words(0.5))
-            },
+    if let Some(p) = snapshot.pressure.as_mut() {
+        let uptime_hours = p.uptime_hours;
+        let signal_rules = [
+            owner.signal_rules(),
+            culprit_mssql_portable::SIGNAL_RULES,
+            culprit_postgres_portable::SIGNAL_RULES,
+            culprit_mysql_portable::SIGNAL_RULES,
         ];
-        let signal = Signal {
-            healthy: Some(
-                data_io
-                    .map(|accounting| accounting.meaning())
-                    .into_iter()
-                    .chain(coverage)
-                    .chain(said)
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            ),
-            status,
-            ..Signal::new(
-                key,
-                &label,
-                u.average,
-                SignalUnit::Percent,
-                if covers_selection { SignalScope::Window } else { SignalScope::LastHour },
-            )
-        };
-        p.signals.push(signal);
+        culprit_checks::health::normalize_pressure_signals(
+            &mut p.signals,
+            uptime_hours,
+            &snapshot.server,
+            profile,
+            azure,
+            &signal_rules,
+        );
     }
+    owner.refresh_resource_signals(&snapshot.resources, &snapshot.taken_at, selected, &mut snapshot.pressure);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Pressure, ResourceSample, Signal, SignalScope, SignalStatus, SignalUnit, format, grade_findings,
-        grade_on_evidence, parse_epoch_seconds, t,
-    };
-    use crate::SnapshotDraft as Snapshot;
-    use culprit_model::Severity;
+    use super::{grade_findings, grade_on_evidence};
+    use crate::{Pressure, ResourceSample, SnapshotDraft as Snapshot};
+    use culprit_check_kit::settings::parse_epoch_seconds;
+    use culprit_model::resources::{Signal, SignalStatus, SignalUnit};
+    use culprit_model::{Severity, SignalScope, format, t};
 
     #[test]
     fn cumulative_counters_cannot_borrow_an_unrelated_age_or_a_current_queue_verdict() {

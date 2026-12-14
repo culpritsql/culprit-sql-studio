@@ -7,6 +7,35 @@ use culprit_model::resources::{Pressure, Signal, SignalRule, SignalStatus};
 use culprit_model::workload::RATE_MIN_HOURS;
 use culprit_model::{CheckId, MeasurementScope, Profile, ServerInfo, Severity, SignalScope, message, t};
 
+/// Keep available timestamps inside the requested interval. Deadlocks without a
+/// recorded time still belong to their measured history.
+pub fn select_measurements<M>(
+    resources: &mut Vec<culprit_model::resources::ResourceSample<M>>,
+    deadlocks: Option<&mut culprit_model::deadlock::DeadlockReport>,
+    taken_at: &str,
+    selected: Option<u32>,
+) {
+    fn epoch(at: &str) -> Option<i64> {
+        culprit_model::format::epoch_seconds(at).map(|t| t.floor() as i64)
+    }
+
+    if let Some((minutes, end)) = selected.zip(epoch(taken_at)) {
+        let start = end - i64::from(minutes) * 60;
+        resources.retain(|s| epoch(&s.at).is_some_and(|t| t > start && t <= end));
+        if let Some(d) = deadlocks {
+            let hours = d.since_hours.min(f64::from(minutes) / 60.0);
+            d.deadlocks.retain(|d| {
+                d.at.as_deref().and_then(epoch).is_none_or(|t| t > end - (hours * 3600.0) as i64 && t <= end)
+            });
+            d.since_hours = hours;
+        }
+    } else {
+        resources.retain(|s| epoch(&s.at).is_some());
+    }
+    resources.sort_by_cached_key(|s| epoch(&s.at));
+    resources.dedup_by_key(|s| epoch(&s.at));
+}
+
 /// Queue and cleanup grades use the final findings, including their amount, scope and confidence rules.
 pub fn grade_signals<'a>(
     signals: &mut [Signal],
