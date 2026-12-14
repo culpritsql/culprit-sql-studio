@@ -6,7 +6,9 @@ use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
     Verdict, Wording, Words,
     evidence::{
-        RateBasis, Requirement, assesses_all_queries, complete_workload, query_stopped, severity_for_recent_time,
+        RateBasis, complete_workload, query_stopped,
+        requirements::{QueryMeasure, Requirement},
+        severity_for_recent_time,
     },
     severity_score, share_score,
     statement_handle::{Handle, capitalize},
@@ -18,19 +20,17 @@ use culprit_model::{CheckId, Fix, MetricKey, Result, Severity, Unit, UtcInstant,
 
 const WAITED: &str = key!("check.network_wait.metric.recorded");
 const ROWS: &str = key!("check.network_wait.metric.rows");
-const QUERY_WAITS: &str = "query_waits";
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("network-wait").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.network_wait.info.title"),
-                description: culprit_model::t!("check.network_wait.info.description"),
-            }
-        });
-    declaration.requires = &[Requirement::Observed(|scan| {
-        assesses_all_queries(scan, Some(QUERY_WAITS), |query| query.measured_wait_ms(WaitClass::Network).is_some())
-    })];
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("network-wait").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::Waits(culprit_model::waits::WaitClass::Network))],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.network_wait.info.title"),
+            description: culprit_model::t!("check.network_wait.info.description"),
+        },
+    );
     declaration
 });
 

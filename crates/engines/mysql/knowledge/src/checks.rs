@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, Scan, Tense, Verdict, Wording, Words,
-    evidence::{RateBasis, Requirement},
+    evidence::{RateBasis, requirements::Requirement},
 };
 
 use culprit_model::{
@@ -53,15 +53,16 @@ fn decide_cluster_reading(health: ClusterHealth) -> Option<ClusterNode> {
 }
 
 pub static CLUSTER_HEALTH: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("cluster-health").expect("declared check ID"), Category::Configuration, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.cluster_health.info.title"),
-                description: culprit_model::t!("check.cluster_health.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("cluster-health").expect("declared check ID"),
+        Category::Configuration,
+        &[Requirement::Additional(&[crate::reads::sources::CLUSTER_HEALTH.name])],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.cluster_health.info.title"),
+            description: culprit_model::t!("check.cluster_health.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-    declaration.requires = &[Requirement::Source(crate::reads::sources::CLUSTER_HEALTH.name)];
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
     declaration
 });
@@ -257,21 +258,20 @@ pub fn decide_row_lock_waits(input: &LockInput<'_>) -> Option<RowLockWaits> {
 
 pub static ROW_LOCK_WAITS: LazyLock<CheckDecl> = LazyLock::new(|| {
     use culprit_model::resources::signal_id;
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("row-lock-waits").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.row_lock_waits.info.title"),
-                description: culprit_model::t!("check.row_lock_waits.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("row-lock-waits").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Pressure {
+            signal: Some(culprit_model::resources::signal_id::ROW_LOCK_AVG),
+            timed_files: false,
+            complete: true,
+        }],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.row_lock_waits.info.title"),
+            description: culprit_model::t!("check.row_lock_waits.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        scan.base()
-            .fields()
-            .pressure
-            .as_ref()
-            .is_some_and(|p| p.signal(&culprit_model::MetricKey::from_static(signal_id::ROW_LOCK_AVG)).is_some())
-    })];
     declaration
 });
 

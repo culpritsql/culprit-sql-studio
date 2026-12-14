@@ -4,14 +4,9 @@ use super::Finding;
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::scan_heavy as portable;
 
-check!(
-    ScanHeavyCheck: culprit_checks::indexes::scan_heavy::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Tables(culprit_check_kit::evidence::requirements::TableMeasure::Scans)],
-);
+check!(ScanHeavyCheck: culprit_checks::indexes::scan_heavy::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&portable::ScanHeavyCheck::bind(context.scans()?))

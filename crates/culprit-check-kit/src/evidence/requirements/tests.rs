@@ -547,10 +547,15 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
         assess_in(&[Requirement::Observed(Observation::SyncStatsWaits, &[])], &base, access),
         CheckEvidence::Available
     ));
-    assert!(matches!(
-        assess_in(&[Requirement::ObservedFn(|s: &SnapshotBase| s.has_settings(), &[])], &base, access),
-        CheckEvidence::Available
-    ));
+    struct SettingsRead;
+    impl EvidenceContribution<SnapshotBase> for SettingsRead {
+        fn additional_observation(&self, s: &SnapshotBase) -> Option<bool> {
+            Some(s.has_settings())
+        }
+    }
+    let observation = [Requirement::Additional(&[])];
+    assert!(matches!(assess_with(&observation, &base, access, &SettingsRead), CheckEvidence::Available));
+    assert!(matches!(assess_in(&observation, &base, access), CheckEvidence::Unavailable(_)));
     assert!(matches!(
         assess_in(&[], &base, access),
         CheckEvidence::Insufficient(reason) if reason == t!("evidence.undeclared")
@@ -618,7 +623,11 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     struct SettingsContribution;
     impl EvidenceContribution<SnapshotBase> for SettingsContribution {
         fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy { settings_sources: &["engine-extra-settings"], per_node_index_usage_source: None }
+            EvidencePolicy {
+                operational_sources: &[],
+                settings_sources: &["engine-extra-settings"],
+                per_node_index_usage_source: None,
+            }
         }
         fn configuration_applicability_problem(&self, _source: &SnapshotBase) -> Option<String> {
             Some("role qualification missing".into())
@@ -740,7 +749,11 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     struct PerNodeContribution;
     impl EvidenceContribution<ScopedSource> for PerNodeContribution {
         fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy { settings_sources: &[], per_node_index_usage_source: Some("cluster-index-usage") }
+            EvidencePolicy {
+                operational_sources: &[],
+                settings_sources: &[],
+                per_node_index_usage_source: Some("cluster-index-usage"),
+            }
         }
     }
     assert!(matches!(

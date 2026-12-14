@@ -2,17 +2,12 @@
 
 use super::{Finding, Snapshot, diagnosis};
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::foreign_keys as portable;
 #[cfg(test)]
 use culprit_model::EngineId;
 use culprit_model::catalog::ForeignKey;
 
-check!(
-    UnindexedFkCheck: portable::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::IndexCatalog, Evidence::ForeignKeys],
-);
+check!(UnindexedFkCheck: portable::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&bind_foreign_keys(context.source, context.catalog()?))

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
     ScoreBasis, Verdict, Wording, Words,
-    evidence::{Requirement, complete_workload},
+    evidence::requirements::{QueryMeasure, Requirement},
     share_score,
     statement_handle::Handle,
 };
@@ -144,14 +144,15 @@ enum TailSource {
 type CompilationParameters<'a> = dyn Fn(usize) -> Result<Option<String>> + Send + Sync + 'a;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("parameter-sensitive").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.parameter_sensitive.info.title"),
-                description: culprit_model::t!("check.parameter_sensitive.info.description"),
-            }
-        });
-    declaration.requires = &[Requirement::Observed(has_runtime_evidence)];
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("parameter-sensitive").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::ParameterSpread)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.parameter_sensitive.info.title"),
+            description: culprit_model::t!("check.parameter_sensitive.info.description"),
+        },
+    );
     declaration
 });
 
@@ -227,26 +228,6 @@ impl Diagnosis for ParameterSensitiveDiagnosis<'_> {
 }
 
 culprit_check_kit::diagnose!(ParameterSensitiveDiagnosis<'_>);
-
-fn has_runtime_evidence(scan: &Scan<'_>) -> bool {
-    let fields = scan.base().fields();
-    let Some(workload) = fields.workload.as_ref() else { return false };
-    if !complete_workload(workload, &fields.sources) {
-        return false;
-    }
-    !workload.queries.is_empty()
-        && workload.queries.iter().all(|query| {
-            query.workload_plans().len() >= 2
-                || query.spread.as_ref().and_then(|spread| spread.bounded_distributions()).is_some_and(|observed| {
-                    observed.iter().any(|distribution| {
-                        distribution.is_usable()
-                            && distribution.population.sample_count().is_some_and(|count| count >= MIN_RUNS as u64)
-                            && distribution.p50.as_ref().and_then(RuntimeQuantile::upper_ms).is_some()
-                            && distribution.p99.as_ref().and_then(RuntimeQuantile::lower_ms).is_some()
-                    })
-                })
-        })
-}
 
 fn selected_cases<'s>(
     workload: &'s Workload,

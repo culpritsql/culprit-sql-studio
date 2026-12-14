@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Scan, Tense, Verdict, Wording, Words,
-    evidence::{RateBasis, Requirement, assesses_all_queries, complete_workload, query_stopped},
+    evidence::{
+        RateBasis, complete_workload, query_stopped,
+        requirements::{QueryMeasure, Requirement},
+    },
     recorded_waits::IntervalHistoryPolicy,
     statement_handle::Handle,
     workload_finding::{
@@ -21,21 +24,18 @@ use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{CheckId, Engine, Fix, PlanningStep, Result, ServerInfo, Severity, Unit, format, key, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("planning-time").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.planning_time.info.title"),
-                description: culprit_model::t!("check.planning_time.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("planning-time").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::Planning)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.planning_time.info.title"),
+            description: culprit_model::t!("check.planning_time.info.description"),
+        },
+    );
     declaration.applicability =
         Applicability::Where(|engine| engine.spec().check_support().large_rows_or_log_or_planning);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        assesses_all_queries(scan, Some("query costs"), |query| {
-            query.costs.as_ref().and_then(|costs| costs.plan_ms).is_some_and(|ms| ms.is_finite() && ms >= 0.0)
-        })
-    })];
     declaration
 });
 

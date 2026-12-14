@@ -2,15 +2,10 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 
 use culprit_mssql::pressure_checks::tier_limit::TierLimitDiagnosis;
 
-check!(
-    TierLimitCheck: culprit_mssql::pressure_checks::tier_limit::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Pressure { signal: None, timed_files: false, complete: false }],
-);
+check!(TierLimitCheck: culprit_mssql::pressure_checks::tier_limit::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&TierLimitDiagnosis)

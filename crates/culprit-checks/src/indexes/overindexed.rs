@@ -1,4 +1,5 @@
 use super::*;
+use culprit_check_kit::evidence::requirements::{Requirement, TableMeasure};
 use culprit_model::IndexWriteAccounting;
 use culprit_model::catalog::TableStat;
 
@@ -28,6 +29,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         culprit_model::CheckId::parse("over-indexed").expect("declared check ID"),
         Category::Indexes,
+        &[Requirement::IndexCatalog, Requirement::Tables(TableMeasure::Writes)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.over_indexed.info.title"),
             description: culprit_model::t!("check.over_indexed.info.description"),
@@ -35,10 +37,6 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().over_indexed);
     declaration.capabilities = &[Capability::TableStats];
-    declaration.requires = &[
-        culprit_check_kit::evidence::Requirement::Observed(super::has_index_catalog),
-        culprit_check_kit::evidence::Requirement::Observed(super::has_table_writes),
-    ];
     declaration.refine_role = Some(culprit_model::finding::FindingRole::OverIndexed);
     declaration
 });

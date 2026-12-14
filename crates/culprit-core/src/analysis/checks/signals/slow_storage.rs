@@ -2,16 +2,11 @@
 
 use super::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::slow_storage::SlowStorageDiagnosis;
 #[cfg(test)]
 use culprit_model::t;
 
-check!(
-    SlowStorageCheck: culprit_checks::slow_storage::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Pressure { signal: None, timed_files: true, complete: true }],
-);
+check!(SlowStorageCheck: culprit_checks::slow_storage::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&SlowStorageDiagnosis)

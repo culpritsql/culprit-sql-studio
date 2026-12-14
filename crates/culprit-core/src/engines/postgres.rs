@@ -99,6 +99,11 @@ impl NativeEngineSpec for Postgres {
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_check_kit::evidence::requirements::EvidencePolicy {
             settings_sources: &[culprit_postgres_knowledge::scan_sources::ADVICE_SETTINGS.name],
+            operational_sources: &[
+                culprit_postgres_knowledge::scan_sources::ARCHIVER.name,
+                culprit_postgres_knowledge::scan_sources::SUBSCRIPTION_ERRORS.name,
+                culprit_postgres_knowledge::scan_sources::STANDBY_CONFLICTS.name,
+            ],
             per_node_index_usage_source: None,
         }
     }

@@ -12,7 +12,10 @@ use std::cell::OnceCell;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
     engine_policy::AnalysisPolicies,
-    evidence::{RateBasis, Requirement, assesses_all_queries, complete_workload, query_stopped},
+    evidence::{
+        RateBasis, complete_workload, query_stopped,
+        requirements::{QueryMeasure, Requirement},
+    },
     query_health::ImageCompression,
     severity_score as base_score,
     statement_handle::{Handle, capitalize, first_verb, is_write_statement},
@@ -31,26 +34,19 @@ use culprit_model::{
 const MB: f64 = 1024.0 * 1024.0;
 const GB: f64 = 1024.0 * MB;
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("log-volume").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.log_volume.info.title"),
-                description: culprit_model::t!("check.log_volume.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("log-volume").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::LogBytes)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.log_volume.info.title"),
+            description: culprit_model::t!("check.log_volume.info.description"),
+        },
+    );
     declaration.applicability =
         Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration.refine_role = Some(FindingRole::LogVolume);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        assesses_all_queries(scan, Some("query costs"), |query| {
-            query
-                .costs
-                .as_ref()
-                .and_then(|costs| costs.log_bytes)
-                .is_some_and(|bytes| bytes.is_finite() && bytes >= 0.0)
-        })
-    })];
     declaration
 });
 

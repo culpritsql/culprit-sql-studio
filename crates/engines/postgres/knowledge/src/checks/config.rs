@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict,
     Wording, Words,
-    evidence::{Requirement, counter_rate_per_day, severity_for_workload_time},
+    evidence::{counter_rate_per_day, severity_for_workload_time},
     settings::{CounterClock, setting_change, setting_decision, setting_words},
     workload_finding::number as numeric,
 };
@@ -707,7 +707,6 @@ impl PostgresConfigDiagnosis {
 
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Engines(crate::APPLICABLE_ENGINES),
-    requires: &[Requirement::Source(crate::scan_sources::SETTINGS.name)],
     ..(*culprit_check_kit::settings::CONFIGURATION).clone()
 });
 

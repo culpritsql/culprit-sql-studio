@@ -6,7 +6,8 @@ use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
     engine_policy::AnalysisPolicies,
     evidence::{
-        LockAdvice, Requirement, assesses_all_queries, complete_workload, lock_advice, query_stopped, rate_per_day,
+        LockAdvice, complete_workload, lock_advice, query_stopped, rate_per_day,
+        requirements::{QueryMeasure, Requirement},
         severity_for_share,
     },
     lock_advice::{CaptureWords, LockHolder},
@@ -29,17 +30,16 @@ const MATERIAL_LOCK_RUNTIME_RATIO: f64 = 0.25;
 const MAX_LOCK_FINDINGS: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("lock-time").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.lock_time.info.title"),
-                description: culprit_model::t!("check.lock_time.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("lock-time").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::Waits(culprit_model::waits::WaitClass::Lock))],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.lock_time.info.title"),
+            description: culprit_model::t!("check.lock_time.info.description"),
+        },
+    );
     declaration.refine_role = Some(FindingRole::LockTime);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        assesses_all_queries(scan, None, |query| query.measured_wait_ms(WaitClass::Lock).is_some())
-    })];
     declaration
 });
 

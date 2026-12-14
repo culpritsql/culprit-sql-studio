@@ -7,7 +7,7 @@ use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, Scan, Verdict, Wording,
     Words,
     engine_policy::AnalysisPolicies,
-    evidence::Requirement,
+    evidence::requirements::{Requirement, TableMeasure},
     statement_handle::{TableTarget, is_write_statement},
     table_advice::{NativeTableAdvice, TableAdvice},
     workload_finding::{number, query_impact, runs_of_all, share_words},
@@ -39,20 +39,18 @@ pub struct TableContext<'s, P = culprit_model::plan::PortablePlan, C = QueryCost
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("large-rows").expect("declared check ID"), Category::Maintenance, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.large_rows.info.title"),
-                description: culprit_model::t!("check.large_rows.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("large-rows").expect("declared check ID"),
+        Category::Maintenance,
+        &[Requirement::Tables(TableMeasure::RowSize)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.large_rows.info.title"),
+            description: culprit_model::t!("check.large_rows.info.description"),
+        },
+    );
     declaration.applicability =
         Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        let tables = &scan.base().fields().tables;
-        !tables.is_empty() && tables.iter().all(|table| table_rows(table).is_some() && split_bytes(table).is_some())
-    })];
     declaration
 });
 

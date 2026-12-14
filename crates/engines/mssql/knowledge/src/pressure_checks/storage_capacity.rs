@@ -5,33 +5,30 @@ use std::sync::LazyLock;
 use super::allocation::{Allocation, AllocationReading, CAPACITY_SOURCES};
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense,
-    Verdict, Wording, Words, evidence::Requirement, workload_finding::number,
+    Verdict, Wording, Words,
+    evidence::requirements::{Observation, Requirement},
+    workload_finding::number,
 };
 use culprit_model::file_kind::FileKind;
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
 use culprit_model::resources::FileScope;
-use culprit_model::{CheckId, Fix, Result, Severity, SourceState, Unit, format, key, t};
+use culprit_model::{CheckId, Fix, Result, Severity, Unit, format, key, t};
 use culprit_model::{i18n::MessageValue, message};
 
 pub const CAPACITY_WARNING_PERCENT: u32 = 90;
 pub const CAPACITY_ATTENTION_PERCENT: u32 = 95;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("storage-capacity").expect("declared check ID"), Category::Configuration, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.storage_capacity.info.title"),
-                description: culprit_model::t!("check.storage_capacity.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("storage-capacity").expect("declared check ID"),
+        Category::Configuration,
+        &[Requirement::Observed(Observation::Spaces, &CAPACITY_SOURCES)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.storage_capacity.info.title"),
+            description: culprit_model::t!("check.storage_capacity.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        let sources = &scan.base().fields().sources;
-        CAPACITY_SOURCES.iter().all(|name| {
-            culprit_model::coverage::source_outcome(sources, name)
-                .is_some_and(|source| matches!(source.state, SourceState::Collected | SourceState::Empty))
-        })
-    })];
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
     declaration
 });

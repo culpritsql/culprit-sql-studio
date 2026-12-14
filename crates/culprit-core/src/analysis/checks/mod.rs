@@ -14,7 +14,7 @@
 
 /// Bind one shipped check to its Kit diagnosis and its declared evidence gate.
 macro_rules! check {
-    ($ty:ident: $declaration:path, kit = $run:path, evidence = $requirements:expr $(,)?) => {
+    ($ty:ident: $declaration:path, kit = $run:path $(, observes = $predicate:path)? $(,)?) => {
         pub(crate) struct $ty;
 
         impl crate::analysis::checks::KitCheck for $ty {
@@ -22,13 +22,11 @@ macro_rules! check {
                 &$declaration
             }
 
-            fn evidence_in(
-                &self,
-                snapshot: &crate::SnapshotDraft,
-                engine: culprit_model::engine_access::EngineAccess,
-            ) -> culprit_model::check_evidence::CheckEvidence {
-                crate::analysis::evidence::assess_in($requirements, snapshot, engine)
-            }
+            $(
+                fn observation(&self) -> Option<fn(&crate::SnapshotDraft) -> bool> {
+                    Some($predicate)
+                }
+            )?
 
             fn diagnose(
                 &self,
@@ -65,11 +63,23 @@ pub(crate) trait KitCheck: Send + Sync {
         self.declaration().info(engines.roster().engines())
     }
 
+    fn observation(&self) -> Option<fn(&crate::SnapshotDraft) -> bool> {
+        None
+    }
+
     fn evidence_in(
         &self,
         snapshot: &crate::SnapshotDraft,
         engine: culprit_model::engine_access::EngineAccess,
-    ) -> culprit_model::check_evidence::CheckEvidence;
+    ) -> culprit_model::check_evidence::CheckEvidence {
+        crate::analysis::evidence::assess_registered(
+            self.declaration().requires,
+            snapshot,
+            engine,
+            self.observation().map(|present| present(snapshot)),
+        )
+    }
+
     fn diagnose(&self, context: &context::CheckContext<'_>) -> culprit_model::error::Result<Vec<crate::Finding>>;
 }
 

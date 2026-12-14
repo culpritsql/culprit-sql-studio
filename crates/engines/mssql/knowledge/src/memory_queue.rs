@@ -2,7 +2,7 @@
 
 use culprit_check_kit::wait_policy::DatabaseWaitWindow;
 use culprit_check_kit::{
-    CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement,
+    CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
 };
 use culprit_model::{
     Fix, MetricKey, Platform, Result, Severity, Unit,
@@ -26,20 +26,16 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = kit::declaration(
         culprit_model::CheckId::parse("memory-queue").expect("declared check ID"),
         Category::Configuration,
+        &[Requirement::Pressure {
+            signal: Some(culprit_model::resources::signal_id::MEMORY_GRANTS_PENDING),
+            timed_files: false,
+            complete: true,
+        }],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.memory_queue.info.title"),
             description: culprit_model::t!("check.memory_queue.info.description"),
         },
     );
-    declaration.requires = &[Requirement::Observed(|scan| {
-        scan.base()
-            .fields()
-            .pressure
-            .as_ref()
-            .and_then(|pressure| pressure.signal(&MetricKey::from_static(signal_id::MEMORY_GRANTS_PENDING)))
-            .and_then(|signal| signal.current_database_queue())
-            .is_some()
-    })];
     declaration.graded_signal = Some(culprit_check_kit::GradedSignal {
         key: culprit_model::MetricKey::parse(signal_id::MEMORY_GRANTS_PENDING).expect("a valid signal key"),
     });

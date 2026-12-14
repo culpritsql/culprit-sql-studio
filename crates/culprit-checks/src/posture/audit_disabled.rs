@@ -1,15 +1,19 @@
 //! The `audit-disabled` check: server or database audit logging is disabled.
 
 use super::*;
+use culprit_check_kit::evidence::requirements::{PostureMeasure, Requirement};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Where(server_posture),
-    ..CheckDecl::new(CheckId::parse("audit-disabled").expect("declared check ID"), Category::Posture, || {
-        culprit_check_kit::CheckText {
+    ..CheckDecl::new(
+        CheckId::parse("audit-disabled").expect("declared check ID"),
+        Category::Posture,
+        &[Requirement::Posture(PostureMeasure::Auditing)],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.audit_disabled.info.title"),
             description: culprit_model::t!("check.audit_disabled.info.description"),
-        }
-    })
+        },
+    )
 });
 
 posture_rule!(decide);

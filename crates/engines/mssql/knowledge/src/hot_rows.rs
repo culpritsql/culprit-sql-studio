@@ -8,7 +8,7 @@ use crate::catalog::index_operations::contention::{
     workload::IndexWorkload,
 };
 use culprit_check_kit::{
-    CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::Requirement,
+    CheckDecl, Contributed, Decision, Diagnosis, Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
     query_health::per_execution, workload_finding::total_wait,
 };
 use culprit_model::{
@@ -21,14 +21,15 @@ use culprit_model::{
 };
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        kit::declaration(CheckId::parse("hot-rows").expect("declared check ID"), Category::Indexes, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.hot_rows.info.title"),
-                description: culprit_model::t!("check.hot_rows.info.description"),
-            }
-        });
-    declaration.requires = &[Requirement::Source("index contention")];
+    let mut declaration = kit::declaration(
+        CheckId::parse("hot-rows").expect("declared check ID"),
+        Category::Indexes,
+        &[Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.hot_rows.info.title"),
+            description: culprit_model::t!("check.hot_rows.info.description"),
+        },
+    );
     declaration
 });
 

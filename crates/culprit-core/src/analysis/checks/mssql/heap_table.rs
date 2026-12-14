@@ -2,17 +2,12 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::evidence::requirements::TableMeasure;
+
 use culprit_model::SnapshotBase;
 
 use culprit_mssql::heap_table::HeapTableDiagnosis;
 
-check!(
-    HeapTableCheck: culprit_mssql::heap_table::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Tables(TableMeasure::Heap)],
-);
+check!(HeapTableCheck: culprit_mssql::heap_table::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> HeapTableDiagnosis {
     HeapTableDiagnosis::bind(crate::analysis::portable::scan_origin(source, base))

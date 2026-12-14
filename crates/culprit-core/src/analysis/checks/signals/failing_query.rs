@@ -2,15 +2,10 @@
 
 use super::{Finding, log_lock_waits};
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::evidence::requirements::QueryMeasure;
+
 use culprit_checks::failing_query::FailureDiagnosis;
 
-check!(
-    FailingQueryCheck: culprit_checks::failing_query::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Query(QueryMeasure::Failures)],
-);
+check!(FailingQueryCheck: culprit_checks::failing_query::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> FailureDiagnosis<'_> {
     FailureDiagnosis::bind(source.policies(), log_lock_waits)

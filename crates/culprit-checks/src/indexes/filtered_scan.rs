@@ -1,6 +1,7 @@
 //! Qualify plan timings and the permitted index action for selective scans.
 use super::*;
 use culprit_check_kit::Tense;
+use culprit_check_kit::evidence::requirements::{QueryMeasure, Requirement};
 use culprit_check_kit::index_findings::{plan_target_in, relation_target_in};
 use culprit_model::finding::{
     Actionability, ElapsedTimeExplanation, FindingRole, IndexAdviceRole, NothingToCheck, QueryRef, WorkloadDependency,
@@ -165,14 +166,6 @@ fn qualify<'a>(
     })
 }
 
-fn has_plan_evidence(scan: &Scan<'_>) -> bool {
-    scan.base()
-        .fields()
-        .workload
-        .as_ref()
-        .is_some_and(|work| !work.queries.is_empty() && work.queries.iter().all(|query| query.plan.is_some()))
-}
-
 struct DroppedIndex {
     /// The key and the index's name, as the statement wrote them (without brackets or quotes, in lowercase).
     key: String,
@@ -244,6 +237,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         culprit_model::CheckId::parse("filtered-scan").expect("declared check ID"),
         Category::Indexes,
+        &[Requirement::IndexCatalog, Requirement::Query(QueryMeasure::Plans)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.filtered_scan.info.title"),
             description: culprit_model::t!("check.filtered_scan.info.description"),
@@ -251,10 +245,6 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage_or_filtered);
     declaration.capabilities = &[Capability::QueryPlans];
-    declaration.requires = &[
-        culprit_check_kit::evidence::Requirement::Observed(has_index_catalog),
-        culprit_check_kit::evidence::Requirement::Observed(has_plan_evidence),
-    ];
     declaration.refine_role = Some(FindingRole::FilteredScan);
     declaration.index_advice = Some(IndexAdviceRole::Add);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

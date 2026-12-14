@@ -2,19 +2,14 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
-use culprit_check_kit::evidence::requirements::QueryMeasure;
+
 use culprit_model::SnapshotBase;
 #[cfg(test)]
 use culprit_mysql_knowledge::histograms::histogram_steps;
 use culprit_mysql_knowledge::histograms::{HistogramDiagnosis, histogram_queries};
 
-check!(
-    MissingHistogramCheck: culprit_mysql_knowledge::histograms::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Query(QueryMeasure::Histograms)],
-);
+check!(MissingHistogramCheck: culprit_mysql_knowledge::histograms::DECLARATION, kit = run);
 
 pub(crate) fn bind(
     source: crate::ResolvedSnapshot<'_>,

@@ -1,15 +1,19 @@
 //! The `password-auth-enabled` check: local/SQL password authentication remains enabled where managed identity (Entra / IAM) is available.
 
 use super::*;
+use culprit_check_kit::evidence::requirements::{PostureMeasure, Requirement};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Where(server_posture),
-    ..CheckDecl::new(CheckId::parse("password-auth-enabled").expect("declared check ID"), Category::Posture, || {
-        culprit_check_kit::CheckText {
+    ..CheckDecl::new(
+        CheckId::parse("password-auth-enabled").expect("declared check ID"),
+        Category::Posture,
+        &[Requirement::Posture(PostureMeasure::PasswordAuth)],
+        || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.password_auth_enabled.info.title"),
             description: culprit_model::t!("check.password_auth_enabled.info.description"),
-        }
-    })
+        },
+    )
 });
 
 posture_rule!(decide);

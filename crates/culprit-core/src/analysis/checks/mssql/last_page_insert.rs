@@ -2,18 +2,13 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::{counter_days_since, counter_rate_per_day_since};
 use culprit_check_kit::Contributed;
 use culprit_model::SnapshotBase;
 
 use culprit_mssql::pressure_checks::page_latch::{PageLatchDiagnosis, PageLatchReading};
 
-check!(
-    LastPageInsertCheck: culprit_mssql::pressure_checks::page_latch::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::IndexCatalog, Evidence::Source(crate::source_id::INDEX_CONTENTION)],
-);
+check!(LastPageInsertCheck: culprit_mssql::pressure_checks::page_latch::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> PageLatchDiagnosis {
     let snapshot = source.wire();

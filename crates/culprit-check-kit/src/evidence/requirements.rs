@@ -1,8 +1,6 @@
 //! Declarative requirements for a negative check result. Partial evidence can still produce findings;
 //! it cannot establish that an unobserved problem is absent. Requirements live beside each check.
 
-use std::fmt;
-
 use culprit_model::catalog::TableStat;
 use culprit_model::check_evidence::{CheckEvidence, PLAN_VARIANT_MIN_RUNS};
 use culprit_model::coverage::{source_outcome, source_problem, sources};
@@ -23,6 +21,8 @@ use crate::storage::{StorageCoverage, timing_coverage};
 pub struct EvidencePolicy {
     /// Engine-specific source IDs whose failure makes `Requirement::Settings` incomplete.
     pub settings_sources: &'static [&'static str],
+    /// Sources that qualify the operational counter population on this engine.
+    pub operational_sources: &'static [&'static str],
     /// Engine-specific source ID that bounds per-node index-usage resets when
     /// `Profile::per_node_index_usage_resets()` is true.
     pub per_node_index_usage_source: Option<&'static str>,
@@ -34,6 +34,12 @@ pub trait EvidenceContribution<S: ?Sized = SnapshotBase> {
     /// Static engine-specific source identifiers participating in portable evidence rules.
     fn policy(&self) -> EvidencePolicy {
         EvidencePolicy::default()
+    }
+
+    /// A native adapter can prove the additional observation requested by its declaration.
+    /// No adapter means the presence or absence of that evidence is unknown.
+    fn additional_observation(&self, _source: &S) -> Option<bool> {
+        None
     }
 
     /// Whether this contribution verifies engine-native sharding metadata when
@@ -119,10 +125,11 @@ pub enum PostureMeasure {
 }
 
 /// A reusable evidence contract. Custom checks can use the same evaluator in `Check::evidence_in`.
-pub enum Requirement<'a, S: ?Sized = SnapshotBase> {
+#[derive(Clone, Copy, Debug)]
+pub enum Requirement<'a> {
     Observed(Observation, &'a [&'a str]),
-    /// Engine-native observation predicate owned by that engine's check module.
-    ObservedFn(fn(&S) -> bool, &'a [&'a str]),
+    /// The composition binds a presence predicate to a native record. The declaration owns its sources.
+    Additional(&'a [&'a str]),
     Source(&'a str),
     IndexCatalog,
     ForeignKeys,
@@ -143,44 +150,6 @@ pub enum Requirement<'a, S: ?Sized = SnapshotBase> {
     Unknown,
     /// Evidence the check knows is incomplete, and why: the key of the message that says so.
     Incomplete(&'a str),
-}
-
-impl<S: ?Sized> Clone for Requirement<'_, S> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<S: ?Sized> Copy for Requirement<'_, S> {}
-
-impl<S: ?Sized> fmt::Debug for Requirement<'_, S> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Observed(observation, sources) => {
-                f.debug_tuple("Observed").field(observation).field(sources).finish()
-            }
-            Self::ObservedFn(_, sources) => f.debug_tuple("ObservedFn").field(&"<fn>").field(sources).finish(),
-            Self::Source(source) => f.debug_tuple("Source").field(source).finish(),
-            Self::IndexCatalog => f.write_str("IndexCatalog"),
-            Self::ForeignKeys => f.write_str("ForeignKeys"),
-            Self::IndexHistory => f.write_str("IndexHistory"),
-            Self::Query(measure) => f.debug_tuple("Query").field(measure).finish(),
-            Self::Tables(measure) => f.debug_tuple("Tables").field(measure).finish(),
-            Self::Posture(measure) => f.debug_tuple("Posture").field(measure).finish(),
-            Self::Statistics => f.write_str("Statistics"),
-            Self::Pressure { signal, timed_files, complete } => f
-                .debug_struct("Pressure")
-                .field("signal", signal)
-                .field("timed_files", timed_files)
-                .field("complete", complete)
-                .finish(),
-            Self::Settings => f.write_str("Settings"),
-            Self::ConfigurationApplicability => f.write_str("ConfigurationApplicability"),
-            Self::Deadlocks => f.write_str("Deadlocks"),
-            Self::Unknown => f.write_str("Unknown"),
-            Self::Incomplete(key) => f.debug_tuple("Incomplete").field(key).finish(),
-        }
-    }
 }
 
 /// The same measured observation interval supports admission, diagnosis and verification.
@@ -421,7 +390,7 @@ fn catalog_of<S: ScanEvidenceSource + ?Sized>(
 }
 
 pub fn assess_in<S: ScanEvidenceSource + ?Sized>(
-    requirements: &[Requirement<'_, S>],
+    requirements: &[Requirement<'_>],
     s: &S,
     engine: EngineAccess,
 ) -> CheckEvidence {
@@ -429,7 +398,7 @@ pub fn assess_in<S: ScanEvidenceSource + ?Sized>(
 }
 
 pub fn assess_with<S: ScanEvidenceSource + ?Sized>(
-    requirements: &[Requirement<'_, S>],
+    requirements: &[Requirement<'_>],
     s: &S,
     engine: EngineAccess,
     contribution: &dyn EvidenceContribution<S>,
@@ -553,13 +522,27 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
         .collect()
 }
 
-impl<S: ScanEvidenceSource + ?Sized> Requirement<'_, S> {
-    fn assess(&self, s: &S, engine: EngineAccess, contribution: &dyn EvidenceContribution<S>) -> CheckEvidence {
+impl Requirement<'_> {
+    fn assess<S: ScanEvidenceSource + ?Sized>(
+        &self,
+        s: &S,
+        engine: EngineAccess,
+        contribution: &dyn EvidenceContribution<S>,
+    ) -> CheckEvidence {
         use CheckEvidence::*;
         let insufficient = |why: String| Insufficient(why);
         match self {
-            Self::Observed(observation, sources) => assess_observed(s, has_observation(s, *observation), sources),
-            Self::ObservedFn(predicate, sources) => assess_observed(s, predicate(s), sources),
+            Self::Observed(observation, sources) => {
+                let sources = match observation {
+                    Observation::OperationalCounters if sources.is_empty() => contribution.policy().operational_sources,
+                    _ => *sources,
+                };
+                assess_observed(s, has_observation(s, *observation), sources)
+            }
+            Self::Additional(sources) => match contribution.additional_observation(s) {
+                Some(observed) => assess_observed(s, observed, sources),
+                None => Unavailable(t!("evidence.source_not_recorded")),
+            },
             Self::Source(name) => match source_outcome(s.sources(), name) {
                 Some(o) => match o.state {
                     SourceState::Collected | SourceState::Empty => Available,

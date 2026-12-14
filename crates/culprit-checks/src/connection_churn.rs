@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue,
-    Scan, Verdict, Wording, Words, evidence::Requirement,
+    Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, DashboardSignalSlot, Subject, SubjectKind};
 use culprit_model::resources::{ConnectionOutcomeRate, Pressure as PortablePressure, signal_id};
@@ -16,16 +16,17 @@ use culprit_model::{
 const RATE: &str = key!("check.connection_churn.metric.rate");
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("connection-churn").expect("declared check ID"), Category::Configuration, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.connection_churn.info.title"),
-                description: culprit_model::t!("check.connection_churn.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("connection-churn").expect("declared check ID"),
+        Category::Configuration,
+        &[Requirement::Pressure { signal: None, timed_files: false, complete: false }],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.connection_churn.info.title"),
+            description: culprit_model::t!("check.connection_churn.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
     declaration.dashboard_slot = Some(DashboardSignalSlot::ConnectionChurn);
-    declaration.requires = &[Requirement::Observed(|_| false)];
     declaration
 });
 

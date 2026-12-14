@@ -4,7 +4,9 @@ use std::{collections::BTreeSet, sync::LazyLock};
 
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense, Verdict,
-    Wording, Words, evidence::Requirement, statement_handle::Handle,
+    Wording, Words,
+    evidence::requirements::{QueryMeasure, Requirement},
+    statement_handle::Handle,
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, FindingPlanChange, FindingRole, NothingToCheck, PlanTimelineWording, QueryRef,
@@ -14,9 +16,7 @@ use culprit_model::{EngineRefusal, Fix, Result, Severity, SnapshotBase, Unit, fo
 
 use super::{PlanCommand, QueryStoreScope, decision, declaration, metric, verdict};
 use crate::plan_replacement::replaced_plan;
-use culprit_check_kit::evidence::{
-    complete_workload, query_stopped, requirements::measured_plan_variants, severity_for_recent_time,
-};
+use culprit_check_kit::evidence::{complete_workload, query_stopped, severity_for_recent_time};
 use culprit_check_kit::index_findings::relation_target_in;
 use culprit_check_kit::statement_handle::query_handle_of_with;
 use culprit_check_kit::workload_finding::{burst_hours, severity_for_time_of};
@@ -29,12 +29,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration(
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
         FindingRole::PlanRegression,
-        &[Requirement::Observed(|scan| {
-            scan.base().fields().workload.as_ref().is_some_and(|workload| {
-                !workload.queries.is_empty()
-                    && workload.queries.iter().all(|q| measured_plan_variants(q.workload_plans()))
-            })
-        })],
+        &[Requirement::Query(QueryMeasure::PlanVariants)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.plan_regression.info.title"),
             description: culprit_model::t!("check.plan_regression.info.description"),

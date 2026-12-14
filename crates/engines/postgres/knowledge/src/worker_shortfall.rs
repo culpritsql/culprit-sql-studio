@@ -4,7 +4,10 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, Scan, Verdict, Wording, Words,
-    evidence::{Requirement, complete_workload, query_stopped},
+    evidence::{
+        complete_workload, query_stopped,
+        requirements::{QueryMeasure, Requirement},
+    },
     statement_handle::capitalize,
     work_comparison::WorkComparison,
 };
@@ -14,25 +17,14 @@ use culprit_model::{CheckId, Fix, Result, Severity, t};
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("parallel-worker-shortfall").expect("declared check ID");
-    let mut declaration = CheckDecl::new(id, Category::Queries, || culprit_check_kit::CheckText {
-        title: culprit_model::t!("check.worker_shortfall.info.title"),
-        description: culprit_model::t!("check.worker_shortfall.info.description"),
-    });
+    let mut declaration =
+        CheckDecl::new(id, Category::Queries, &[Requirement::Query(QueryMeasure::ParallelWorkers)], || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.worker_shortfall.info.title"),
+                description: culprit_model::t!("check.worker_shortfall.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        let fields = scan.base().fields();
-        fields.workload.as_ref().is_some_and(|workload| {
-            complete_workload(workload, &fields.sources)
-                && !workload.queries.is_empty()
-                && workload.queries.iter().all(|query| {
-                    query
-                        .costs
-                        .as_ref()
-                        .and_then(|costs| costs.parallel_workers.as_ref())
-                        .is_some_and(|workers| workers.counts().is_some())
-                })
-        })
-    })];
     declaration
 });
 

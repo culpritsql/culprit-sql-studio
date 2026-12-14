@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue,
-    Scan, Verdict, Wording, Words, evidence::Requirement,
+    Scan, Verdict, Wording, Words, evidence::requirements::Requirement,
 };
 use culprit_model::catalog::{ConstraintIssue, ConstraintKind};
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
@@ -34,13 +34,13 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         CheckId::parse("untrusted-constraint").expect("declared check ID"),
         Category::Maintenance,
+        &[Requirement::Source(culprit_model::coverage::sources::CONSTRAINTS)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.untrusted_constraint.info.title"),
             description: culprit_model::t!("check.untrusted_constraint.info.description"),
         },
     );
     declaration.applicability = Applicability::Where(applies);
-    declaration.requires = &[Requirement::Source("constraints")];
     declaration
 });
 

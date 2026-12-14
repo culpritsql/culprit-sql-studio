@@ -4,7 +4,7 @@ use std::sync::{Arc, LazyLock};
 
 use culprit_check_kit::{
     Applicability, Check, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, Scan,
-    ScoreBasis, Verdict, Wording, Words, evidence::Requirement, severity_score,
+    ScoreBasis, Verdict, Wording, Words, evidence::requirements::Requirement, severity_score,
 };
 use culprit_model::{
     CheckId, EngineId, Fix, Result, SectionProvenance, Severity,
@@ -17,21 +17,19 @@ use crate::evidence::{ClickHouseIncident, ClickHouseObservation, ClickHouseParts
 
 static OWNERS: &[EngineId] = &[culprit_clickhouse_portable::ID];
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("clickhouse-health").expect("a valid check id"), Category::Maintenance, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("provider.clickhouse.check"),
-                description: culprit_model::t!("provider.clickhouse.check_description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("clickhouse-health").expect("a valid check id"),
+        Category::Maintenance,
+        &[Requirement::Additional(crate::evidence::CLICKHOUSE_INCIDENT_SOURCES)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("provider.clickhouse.check"),
+            description: culprit_model::t!("provider.clickhouse.check_description"),
+        },
+    );
     declaration.applicability = Applicability::Engines(OWNERS);
     declaration.dashboard_slot = Some(DashboardSignalSlot::ColumnarHealth);
-    // The host qualifies source coverage before publishing a negative assessment.
-    declaration.requires = &[Requirement::Observed(|_| false)];
     declaration
 });
-
-pub const SOURCES: &[&str] = crate::evidence::CLICKHOUSE_INCIDENT_SOURCES;
 
 pub fn bind<'a>(origin: SectionProvenance, points: Vec<&'a ClickHouseObservation>) -> impl Check + 'a {
     HealthDiagnosis { evidence: Contributed::new(origin, points) }

@@ -48,7 +48,7 @@ fn identical_zero_counts_and_a_week_require_explicit_all_read_member_coverage() 
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::evidence::assess_in(
-                &[crate::analysis::evidence::Requirement::IndexHistory],
+                &[culprit_check_kit::evidence::requirements::Requirement::IndexHistory],
                 snapshot,
                 culprit_model::engine_access::EngineAccess::admitted(owner),
             )

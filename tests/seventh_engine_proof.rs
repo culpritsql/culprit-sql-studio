@@ -624,11 +624,13 @@ mod evidence {
         let measured = MeasuredAccessCheck(CheckDecl::new(
             CheckId::parse("fixture-measured-access").unwrap(),
             Category::Queries,
+            &[culprit_check_kit::evidence::requirements::Requirement::Source(SOURCE.name)],
             || culprit_check_kit::CheckText {
                 title: "Measured access".into(),
                 description: "Reports evidence from the extra registered owner.".into(),
             },
         ));
+        assert!(measured.0.can_assess_absence(&scan));
         let duplicate_slot = MeasuredAccessCheck(measured.0.clone());
         let repeated = RepeatedRequestDiagnosis;
         let checks: [&dyn Check; 3] = [&measured, &duplicate_slot, &repeated];

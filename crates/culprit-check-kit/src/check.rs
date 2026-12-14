@@ -9,7 +9,10 @@ use culprit_model::{
 
 use crate::{
     Scan, Wording,
-    evidence::{RateBasis, Requirement},
+    evidence::{
+        RateBasis,
+        requirements::{self, Requirement},
+    },
 };
 
 #[derive(Clone, Copy)]
@@ -48,7 +51,7 @@ pub struct CheckDecl {
     pub text: fn() -> CheckText,
     pub applicability: Applicability,
     pub capabilities: &'static [Capability],
-    pub requires: &'static [Requirement],
+    pub requires: &'static [Requirement<'static>],
     pub refine_role: Option<FindingRole>,
     pub dashboard_slot: Option<DashboardSignalSlot>,
     pub explains_elapsed_time: Option<ElapsedTimeExplanation>,
@@ -58,14 +61,19 @@ pub struct CheckDecl {
 }
 
 impl CheckDecl {
-    pub fn new(id: CheckId, category: Category, text: fn() -> CheckText) -> Self {
+    pub fn new(
+        id: CheckId,
+        category: Category,
+        requires: &'static [Requirement<'static>],
+        text: fn() -> CheckText,
+    ) -> Self {
         Self {
             id,
             category,
             text,
             applicability: Applicability::All,
             capabilities: &[],
-            requires: &[],
+            requires,
             refine_role: None,
             dashboard_slot: None,
             explains_elapsed_time: None,
@@ -106,7 +114,15 @@ impl CheckDecl {
     pub fn can_assess_absence(&self, scan: &Scan<'_>) -> bool {
         self.applies(scan.engine())
             && self.capabilities.iter().all(|capability| scan.server().has(*capability))
-            && self.requires.iter().all(|requirement| requirement.established(scan))
+            && matches!(
+                requirements::assess_in(
+                    self.requires,
+                    scan.base(),
+                    culprit_model::engine_access::EngineAccess::admitted(scan.engine())
+                ),
+                culprit_model::check_evidence::CheckEvidence::Available
+                    | culprit_model::check_evidence::CheckEvidence::Queries { reason: None, .. }
+            )
     }
 }
 

@@ -2,15 +2,10 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::evidence::requirements::QueryMeasure;
+
 use culprit_checks::temporary_work::TemporaryWorkDiagnosis;
 
-check!(
-    TempSpillCheck: culprit_checks::temporary_work::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Query(QueryMeasure::TemporaryWork)],
-);
+check!(TempSpillCheck: culprit_checks::temporary_work::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&TemporaryWorkDiagnosis)

@@ -2,18 +2,13 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_model::SnapshotBase;
 
 use culprit_postgres_knowledge::table_bloat::TableBloatDiagnosis;
 
-check!(
-    TableBloatCheck: culprit_postgres_knowledge::table_bloat::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Tables(culprit_check_kit::evidence::requirements::TableMeasure::Bloat)],
-);
+check!(TableBloatCheck: culprit_postgres_knowledge::table_bloat::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> TableBloatDiagnosis {
     let partitions = match crate::analysis::partition_tail::policy(source.engine()) {

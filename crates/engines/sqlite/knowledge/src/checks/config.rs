@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Tense, Verdict,
-    Wording, Words, evidence::Requirement,
+    Wording, Words,
 };
 use culprit_model::{
     Capability, Fix, MetricKey, Severity, Unit,
@@ -16,7 +16,6 @@ use super::{ConfigCase, ConfigInput, decide_config, subject};
 
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Engines(super::APPLICABLE_ENGINES),
-    requires: &[Requirement::Source(crate::reads::SETTINGS)],
     ..(*culprit_check_kit::settings::CONFIGURATION).clone()
 });
 

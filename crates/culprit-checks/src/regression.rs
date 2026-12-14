@@ -1,8 +1,9 @@
 //! Checks over the workload timeline: queries that got slower at a point in time.
 
+use culprit_check_kit::evidence::requirements::{QueryMeasure, Requirement};
 use std::sync::LazyLock;
 
-use culprit_check_kit::evidence::{RateBasis, assesses_all_queries, severity_for_recent_time, severity_for_share};
+use culprit_check_kit::evidence::{RateBasis, severity_for_recent_time, severity_for_share};
 use culprit_check_kit::index_findings::{score_for_share, subject};
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::work_comparison::{MIN_BASELINE_RUNS, MIN_EXTRA_MS, MIN_FACTOR, MIN_RECENT_RUNS};
@@ -245,25 +246,18 @@ fn regression_verdict<P, C, V, W>(case: &Regression<'_, P, C, V, W>) -> Verdict 
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    use culprit_check_kit::evidence::Requirement;
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("regression").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.regression.info.title"),
-                description: culprit_model::t!("check.regression.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("regression").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::Timeline)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.regression.info.title"),
+            description: culprit_model::t!("check.regression.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
     declaration.refine_role = Some(FindingRole::Regression);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        scan.base().fields().workload.as_ref().is_some_and(|workload| {
-            workload.timeline.as_ref().is_some_and(|timeline| {
-                timeline.len() >= 4
-                    && !matches!(timeline.source, TimelineSource::SlowLog | TimelineSource::TerminalQueryLog)
-            })
-        }) && assesses_all_queries(scan, None, |query| query.trend.is_some())
-    })];
     declaration
 });
 

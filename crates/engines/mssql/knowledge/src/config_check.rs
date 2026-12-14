@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
-    evidence::{Requirement, complete_workload, query_is_history, severity_for_workload_time},
+    evidence::{complete_workload, query_is_history, severity_for_workload_time},
     query_health::row_versioning_candidate,
     settings::{setting_change, setting_decision, setting_words},
     workload_finding::{number as numeric, rate_per_day_of},
@@ -585,7 +585,6 @@ pub struct MssqlConfigDiagnosis;
 
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Engines(crate::APPLICABLE_ENGINES),
-    requires: &[Requirement::Source(crate::read_sources::catalog::SETTINGS.id)],
     ..(*culprit_check_kit::settings::CONFIGURATION).clone()
 });
 

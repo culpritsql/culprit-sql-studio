@@ -225,7 +225,7 @@ fn a_heuristic_deadlock_advice_link_does_not_establish_a_read_write_blocking_cau
 
 #[test]
 fn registered_configuration_checks_accept_only_their_own_admitted_source() {
-    use culprit_check_kit::evidence::Requirement;
+    use culprit_check_kit::evidence::requirements::Requirement;
     use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, SQLITE};
 
     let roster = culprit_portable_roster::builtin_roster();
@@ -243,7 +243,8 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
             let declaration = check.declaration();
             assert_eq!(declaration.id, registration.id);
             assert_eq!(declaration.category, registration.category);
-            assert!(matches!(declaration.requires, [Requirement::Source(id)] if !id.is_empty()));
+            assert!(matches!(declaration.requires, [Requirement::Settings, Requirement::ConfigurationApplicability]));
+            assert!(std::ptr::eq(declaration.requires, culprit_check_kit::settings::CONFIGURATION.requires));
             for owner in roster.engines() {
                 assert_eq!(declaration.applies(owner), engine.id() == owner.id());
             }
@@ -805,8 +806,8 @@ fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintena
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::evidence::assess_in(
                 &[
-                    crate::analysis::evidence::Requirement::Settings,
-                    crate::analysis::evidence::Requirement::ConfigurationApplicability,
+                    culprit_check_kit::evidence::requirements::Requirement::Settings,
+                    culprit_check_kit::evidence::requirements::Requirement::ConfigurationApplicability,
                 ],
                 snapshot,
                 culprit_model::engine_access::EngineAccess::admitted(owner),

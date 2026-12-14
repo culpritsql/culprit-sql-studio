@@ -3,7 +3,7 @@
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, GradedSignal, MetricEvidence, MetricValue,
     Scan, Verdict, Wording, Words,
-    evidence::Requirement,
+    evidence::requirements::Requirement,
     worker_queue::{WorkerQueue, uptime_words},
 };
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
@@ -17,22 +17,20 @@ const WAITING_METRIC: &str = key!("check.worker_pressure.metric.waiting");
 const NEAR_CONNECTION_LIMIT: f64 = 85.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("worker-pressure").expect("declared check ID"), Category::Configuration, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.worker_pressure.info.title"),
-                description: culprit_model::t!("check.worker_pressure.info.description"),
-            }
-        });
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("worker-pressure").expect("declared check ID"),
+        Category::Configuration,
+        &[Requirement::Pressure {
+            signal: Some(culprit_model::resources::signal_id::CONNECTIONS),
+            timed_files: false,
+            complete: true,
+        }],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.worker_pressure.info.title"),
+            description: culprit_model::t!("check.worker_pressure.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
-    declaration.requires = &[Requirement::Observed(|scan| {
-        scan.base()
-            .fields()
-            .pressure
-            .as_ref()
-            .and_then(|pressure| pressure.signal(&MetricKey::from_static(signal_id::CONNECTIONS)))
-            .is_some()
-    })];
     declaration.graded_signal =
         Some(GradedSignal { key: MetricKey::parse(signal_id::THREADPOOL_WAITING).expect("a valid signal key") });
     declaration

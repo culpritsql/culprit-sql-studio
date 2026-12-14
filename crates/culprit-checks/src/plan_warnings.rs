@@ -7,7 +7,10 @@ use std::sync::Arc;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue,
     Scan, ScoreBasis, Tense, Verdict, Wording, Words,
-    evidence::{Requirement, complete_workload, query_stopped},
+    evidence::{
+        complete_workload, query_stopped,
+        requirements::{QueryMeasure, Requirement},
+    },
     plan_warnings::{NativeNotice, NativeWarnings, WarningAuthority},
     statement_handle::capitalize,
     workload_finding::{QueryImpact, number, query_impact, severity_for_statement_share},
@@ -118,22 +121,18 @@ impl WarningEvidence {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut decl =
-        CheckDecl::new(CheckId::parse("plan-warnings").expect("declared check ID"), Category::Queries, || {
-            culprit_check_kit::CheckText {
-                title: culprit_model::t!("check.plan_warnings.info.title"),
-                description: culprit_model::t!("check.plan_warnings.info.description"),
-            }
-        });
+    let mut decl = CheckDecl::new(
+        CheckId::parse("plan-warnings").expect("declared check ID"),
+        Category::Queries,
+        &[Requirement::Query(QueryMeasure::CapturedPlans)],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.plan_warnings.info.title"),
+            description: culprit_model::t!("check.plan_warnings.info.description"),
+        },
+    );
     decl.applicability = Applicability::Where(|owner| owner.spec().check_support().query_plans_or_regression);
     decl.capabilities = &[Capability::QueryPlans];
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
-    decl.requires = &[Requirement::Observed(|scan| {
-        let fields = scan.base().fields();
-        fields.workload.as_ref().is_some_and(|workload| {
-            complete_workload(workload, &fields.sources) && workload.queries.iter().any(|query| query.plan.is_some())
-        })
-    })];
     decl
 });
 

@@ -2,18 +2,11 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::evidence::Requirement as Evidence;
-use culprit_model::resources::signal_id;
+
 #[cfg(test)]
 use culprit_model::t;
 
-check!(
-    CompileQueueCheck: culprit_mssql::pressure_checks::compilation_queue::DECLARATION,
-    kit = run,
-    evidence = &[Evidence::Pressure {
-        signal: Some(signal_id::COMPILATION_WAITING), timed_files: false, complete: true
-    }],
-);
+check!(CompileQueueCheck: culprit_mssql::pressure_checks::compilation_queue::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&context.compilation().0)
