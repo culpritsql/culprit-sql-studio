@@ -2,12 +2,11 @@
 
 use crate::Finding;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::{counter_days_for_rate, counters_measure_a_day_in};
+use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::TableMeasure;
-use culprit_check_kit::{Contributed, Scan};
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{Capability, CheckId, SnapshotBase, t};
-use culprit_mssql::heap_table::{HeapCounterWindow, HeapTableDiagnosis};
+use culprit_mssql::heap_table::HeapTableDiagnosis;
 
 const ID: &str = "heap-table";
 
@@ -29,17 +28,9 @@ check!(
 );
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> HeapTableDiagnosis {
-    let snapshot = source.wire();
-    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
-    let rate_days = counter_days_for_rate(snapshot);
-    let window = HeapCounterWindow {
-        counted: crate::analysis::support::counter_period_in(snapshot, access),
-        rate_days,
-        describe_rate: rate_days.is_some_and(|days| counters_measure_a_day_in(snapshot, days, access.profile())),
-    };
     HeapTableDiagnosis::bind(
         CheckId::parse(ID).expect("declared check ID"),
-        Contributed::new(crate::analysis::portable::scan_origin(source, base), window),
+        crate::analysis::portable::scan_origin(source, base),
     )
 }
 

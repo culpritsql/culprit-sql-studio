@@ -3,7 +3,6 @@
 //! cleanups, table advice, and advisor notes.
 
 use crate::indexes::{
-    CounterReading,
     catalog::{CatalogReview, IndexFinding},
     filter_groups::ScanGroup,
     foreign_keys::{FK_OWN_FINDING_ROWS, Measurements},
@@ -14,6 +13,7 @@ use crate::workload_evidence::RecordedStatements;
 use culprit_model::finding::{FindingRole, SubjectKind};
 use culprit_model::{Capability, ServerInfo, SourceOutcome};
 
+use culprit_check_kit::counter_period::CounterWindow;
 use culprit_check_kit::index_findings::lower_set;
 use culprit_model::catalog::{ConstraintIssue, ForeignKey};
 use culprit_model::plan::PortablePlan;
@@ -153,7 +153,7 @@ pub struct Advisor<'a, F, P, C, V, W> {
     pub findings: &'a [F],
     pub workload: Option<&'a Workload<P, C, V, W>>,
     pub sources: &'a [SourceOutcome],
-    pub reading: CounterReading,
+    pub reading: CounterWindow,
     pub rewrite_query_ids: Vec<&'a str>,
 }
 

@@ -171,7 +171,7 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
 pub(super) fn cases<'a>(
     base: &'a SnapshotBase,
     profile: &'static culprit_model::Profile,
-    reading: CounterReading,
+    reading: CounterWindow,
     catalog: &CatalogReview<'a>,
     cleanup: impl Fn(usize) -> IndexCleanup,
 ) -> Vec<Decision<IndexCase<UnreadIndexes<'a>>>> {

@@ -3,8 +3,9 @@ use crate::included_columns::LargeIncludes;
 use crate::optimizer_requests::{Candidate, merge_candidates};
 use crate::workload_advice::TuningAdvice;
 use assessment::{Assessment, Omissions, trim_includes};
-use culprit_check_kit::evidence::{Requirement, silent_long_enough};
-use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric};
+use culprit_check_kit::counter_period::CounterWindow;
+use culprit_check_kit::evidence::{Requirement, all_stopped, complete_workload, silent_long_enough};
+use culprit_check_kit::index_findings::{IndexCase, IndexDecision, IndexMetric, measured_table_writes};
 use culprit_check_kit::index_remedy::IndexFix;
 use culprit_check_kit::workload_finding::QueryImpact;
 use culprit_check_kit::{Applicability, CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words};
@@ -44,26 +45,23 @@ pub trait Measurements<'a>: Send + Sync {
     fn requests(&self) -> &[&'a MissingIndex];
     fn linked(&self, candidate: &Candidate) -> Vec<&'a QueryStat>;
     fn parameterized(&self, candidate: &Candidate, linked: &[&QueryStat]) -> Option<FilteredIndex<'a>>;
-    fn all_stopped(&self, linked: &[&QueryStat]) -> bool;
     fn tuning(&self) -> Option<&TuningAdvice>;
-    fn writes(&self, candidate: &Candidate) -> Option<(f64, f64)>;
     fn serving(&self, candidate: &Candidate) -> Option<(&'a IndexStat, Vec<String>)>;
     fn candidate_fix(&self, candidate: &Candidate, linked: &[&QueryStat]) -> IndexFix;
     fn remainder_sql(&self, index: &FilteredIndex<'_>, remainder: &Remainder) -> Option<culprit_model::SuggestedSql>;
     fn new_index_cost(&self, candidate: &Candidate) -> Option<String>;
-    fn since(&self) -> String;
-    fn describe_writes(&self, total: f64, days: f64) -> String;
 }
 
 pub struct OptimizerIndexes<'a, M> {
     base: &'a SnapshotBase,
     measurements: M,
+    window: CounterWindow,
     declaration: CheckDecl,
 }
 
 impl<'a, M: Measurements<'a>> OptimizerIndexes<'a, M> {
-    pub fn bind(base: &'a SnapshotBase, measurements: M, id: CheckId) -> Self {
-        Self { base, measurements, declaration: declaration(id) }
+    pub fn bind(base: &'a SnapshotBase, measurements: M, window: CounterWindow, id: CheckId) -> Self {
+        Self { base, measurements, window, declaration: declaration(id) }
     }
 }
 
@@ -93,7 +91,7 @@ impl<'a, M: Measurements<'a>> Diagnosis for OptimizerIndexes<'a, M> {
         let context = RequestWords {
             workload: self.base.fields().workload.as_ref(),
             taken_at: self.base.fields().taken_at.as_str(),
-            measurements: &self.measurements,
+            window: self.window,
         };
         case.words(|value| match value {
             IndexRequest::Literal(literal) => {
@@ -295,7 +293,10 @@ fn decide<'s>(base: &'s SnapshotBase, m: &dyn Measurements<'s>, mut c: Candidate
     // Asked for only before the window: history once that is a day back, otherwise said and kept active.
     let asked = wanted_before_window(base, m.requests(), &c);
     // Asked for by statements that all stopped running: told in the past, as refine then marks it.
-    let all_stopped = m.all_stopped(&linked);
+    let all_stopped = base.fields().workload.as_ref().is_some_and(|workload| {
+        let complete = complete_workload(workload, &base.fields().sources);
+        all_stopped(workload, &linked, complete)
+    });
     let history = all_stopped || asked.as_ref().is_some_and(LastAsked::stopped);
     let assessment = Assessment::measure(
         &c,
@@ -342,6 +343,14 @@ fn decide<'s>(base: &'s SnapshotBase, m: &dyn Measurements<'s>, mut c: Candidate
         score *= 0.25;
         last_seen = UtcInstant::parse(&a.last).ok();
     }
+    let writes = || {
+        measured_table_writes(
+            table,
+            base.indexes_on(&c.schema, &c.table),
+            base.fields().pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
+        )
+        .filter(|(writes, _)| *writes > 0.0)
+    };
     let shape = if small {
         actionability = Some(Actionability::Information);
         severity = Severity::Low;
@@ -350,7 +359,7 @@ fn decide<'s>(base: &'s SnapshotBase, m: &dyn Measurements<'s>, mut c: Candidate
         Shape::TooSmall(TooSmall {
             rows: rows.unwrap_or_default(),
             stopped: all_stopped,
-            writes: m.writes(&c),
+            writes: writes(),
             serving: m.serving(&c),
             inactive,
         })
@@ -361,7 +370,7 @@ fn decide<'s>(base: &'s SnapshotBase, m: &dyn Measurements<'s>, mut c: Candidate
         Shape::Previous
     } else if inactive {
         // A request no query in the window made is history: it gets no index of its own.
-        Shape::Stopped { writes: m.writes(&c) }
+        Shape::Stopped { writes: writes() }
     } else {
         // Columns to include matter only for an index worth creating.
         Shape::Advice(trim(&mut c))
@@ -514,7 +523,7 @@ fn too_small_words(
     c: &Candidate,
     linked: &[&QueryStat],
     small: &TooSmall<'_>,
-    context: &RequestWords<'_, '_>,
+    context: &RequestWords<'_>,
 ) {
     let table_name = format!("{}.{}", c.schema, c.table);
     f.title = t!(
@@ -573,18 +582,18 @@ fn lately_sentence(workload: Option<&Workload>, a: &LastAsked) -> String {
     )
 }
 
-struct RequestWords<'a, 'e> {
+struct RequestWords<'a> {
     workload: Option<&'a Workload>,
     taken_at: &'a str,
-    measurements: &'a dyn Measurements<'e>,
+    window: CounterWindow,
 }
 
-impl RequestWords<'_, '_> {
+impl RequestWords<'_> {
     fn writes(&self, total: f64, days: f64) -> String {
-        self.measurements.describe_writes(total, days)
+        self.window.how_many(total, days, key!("common.noun.write"))
     }
 }
-fn request_words(r: &Request<'_>, context: &RequestWords<'_, '_>, native_fix: Option<IndexFix>) -> Words {
+fn request_words(r: &Request<'_>, context: &RequestWords<'_>, native_fix: Option<IndexFix>) -> Words {
     let c = &r.c;
     let linked = &r.linked;
     let keys = c.keys();
@@ -602,7 +611,7 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_, '_>, native_fix: Op
             table = &table_name,
             keys = &key_text,
             lookups = format::count(lookups),
-            since = context.measurements.since()
+            since = context.window.period.say()
         ),
         t!(
             "check.missing_index.summary.reads_more",
@@ -662,7 +671,7 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_, '_>, native_fix: Op
                 when = format::when_phrase(&a.last),
                 window = a.window(context.workload),
                 lookups = format::count(lookups),
-                since = context.measurements.since()
+                since = context.window.period.say()
             );
             f.impact_label = t!("check.missing_index.impact.previous");
             f.impact_label_key.clear();
@@ -746,7 +755,7 @@ fn literal_filter<'s>(
 
 fn literal_words(
     l: &LiteralFilter<'_>,
-    context: &RequestWords<'_, '_>,
+    context: &RequestWords<'_>,
     sql: Option<culprit_model::SuggestedSql>,
     cost: Option<String>,
 ) -> Words {
@@ -772,7 +781,7 @@ fn literal_words(
             table = &table,
             keys = format::list(&c.keys()),
             lookups = format::count(lookups),
-            since = context.measurements.since(),
+            since = context.window.period.say(),
             index = index.name,
             index_keys = format::list(&index_keys),
             literals = &literals
@@ -783,7 +792,7 @@ fn literal_words(
             table = &table,
             keys = format::list(&c.keys()),
             lookups = format::count(lookups),
-            since = context.measurements.since(),
+            since = context.window.period.say(),
             index = index.name,
             index_keys = format::list(&index_keys),
             literals = &literals,

@@ -220,7 +220,7 @@ impl TableIndexes {
 pub(super) fn cases<'a>(
     base: &'a SnapshotBase,
     profile: &culprit_model::profile::Profile,
-    reading: CounterReading,
+    reading: CounterWindow,
     catalog: &CatalogReview<'a>,
     cleanup: impl Fn(usize) -> IndexCleanup,
 ) -> Vec<Decision<IndexCase<OverIndexed<'a>>>> {

@@ -50,8 +50,11 @@ pub(crate) fn catalog_review<'a>(
     )
 }
 
-pub(crate) fn counter_reading(snapshot: &Snapshot, access: EngineAccess) -> culprit_checks::indexes::CounterReading {
-    culprit_checks::indexes::CounterReading::observed(
+pub(crate) fn counter_reading(
+    snapshot: &Snapshot,
+    access: EngineAccess,
+) -> culprit_check_kit::counter_period::CounterWindow {
+    culprit_check_kit::counter_period::CounterWindow::observed(
         &snapshot.server,
         snapshot.workload.as_ref(),
         snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),

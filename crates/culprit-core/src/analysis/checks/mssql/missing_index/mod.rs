@@ -8,7 +8,6 @@ use culprit_model::{
 
 use crate::analysis::checks::indexes::*;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::counters_measure_a_day_in;
 use culprit_check_kit::{CheckDecl, Scan};
 use culprit_model::catalog::IndexStat as PortableIndex;
 use culprit_model::t;
@@ -64,6 +63,7 @@ pub(crate) fn bind<'a>(
     optimizer::OptimizerIndexes::bind(
         base,
         Measurements { source, base, requests: candidates::admitted_requests(snapshot).collect() },
+        diagnosis::counter_reading(snapshot, source.access()),
         declared_id(),
     )
 }
@@ -87,19 +87,8 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
         parameterized::parameterized_filter(self.source.wire(), candidate, linked)
     }
 
-    fn all_stopped(&self, linked: &[&PortableQuery]) -> bool {
-        self.base.fields().workload.as_ref().is_some_and(|workload| {
-            let complete = culprit_check_kit::evidence::complete_workload(workload, &self.source.wire().sources);
-            culprit_check_kit::evidence::all_stopped(workload, linked, complete)
-        })
-    }
-
     fn tuning(&self) -> Option<&culprit_mssql::workload_advice::TuningAdvice> {
         self.source.wire().tuning.as_ref()
-    }
-
-    fn writes(&self, candidate: &Candidate) -> Option<(f64, f64)> {
-        measured_writes(self.source.wire(), &candidate.schema, &candidate.table).filter(|(writes, _)| *writes > 0.0)
     }
 
     fn serving(&self, candidate: &Candidate) -> Option<(&'a PortableIndex, Vec<String>)> {
@@ -133,19 +122,5 @@ impl<'a> optimizer::Measurements<'a> for Measurements<'a> {
     fn new_index_cost(&self, candidate: &Candidate) -> Option<String> {
         index_write_cost(self.source.wire(), self.source.access(), &candidate.schema, &candidate.table)
             .map(|cost| cost.word(&t!("common.write_cost.this_index")))
-    }
-
-    fn since(&self) -> String {
-        crate::analysis::support::counter_period_in(self.source.wire(), self.source.access()).say()
-    }
-
-    fn describe_writes(&self, total: f64, days: f64) -> String {
-        let per_day = counters_measure_a_day_in(self.source.wire(), days, self.source.access().profile());
-        crate::analysis::support::counter_period_in(self.source.wire(), self.source.access()).how_many(
-            total,
-            days,
-            culprit_model::key!("common.noun.write"),
-            per_day,
-        )
     }
 }
