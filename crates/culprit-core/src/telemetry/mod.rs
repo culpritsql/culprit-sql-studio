@@ -186,11 +186,9 @@ use culprit_protocol::QueryHistoryDescription;
 pub use culprit_protocol::diagnostic_revision::DiagnosticInvestigationOutcome;
 use culprit_protocol::query_definitions::{PlanDefinition, QueryDefinition};
 use culprit_protocol::wait_semantics::WaitCounterObservation;
-pub(crate) use current_request_work::request_work_fits_source;
 pub use current_request_work::{
     CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, bind_mysql_request_work, bind_postgres_copy,
-    mssql_request_work_fits_source, mssql_request_work_observation, mysql_request_work_fits_source,
-    postgres_copy_fits_source,
+    mssql_request_work_observation,
 };
 pub(crate) use definitions::plan_for_profile;
 pub use definitions::plan_in;
@@ -242,7 +240,7 @@ pub(crate) use jobs::{
 };
 pub use maintenance_progress::{MaintenanceProgressSnapshot, bind_postgres_maintenance, bind_yugabyte_maintenance};
 pub(crate) use maintenance_progress::{
-    maintenance_fits_source, maintenance_matches_waiter, postgres_maintenance_matches, yugabyte_maintenance_matches,
+    maintenance_matches_waiter, postgres_maintenance_matches, yugabyte_maintenance_matches,
 };
 pub use monitoring::SourceProfileAdmission;
 pub use observation::{

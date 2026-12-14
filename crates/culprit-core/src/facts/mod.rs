@@ -714,17 +714,6 @@ impl EngineFact {
         self.current_request_statement().is_some()
     }
 
-    pub(crate) fn fits_current_request_work_source(&self, source: &crate::telemetry::CollectionDescription) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.fits_current_request_work_source(source),
-            Self::Postgres(fact) => fact.fits_current_request_work_source(source),
-            Self::Mysql(fact) => fact.fits_current_request_work_source(source),
-            Self::Yugabyte(_) => false,
-            Self::Clickhouse(fact) => fact.fits_current_request_work_source(source),
-            Self::Sqlite(_) => false,
-        }
-    }
-
     pub(crate) fn matches_current_request_work_snapshot(
         &self,
         profile: crate::telemetry::CurrentRequestWorkProfile,
@@ -745,14 +734,6 @@ impl EngineFact {
         match self {
             Self::Postgres(fact) => fact.is_maintenance_progress_sample(),
             Self::Yugabyte(fact) => fact.maintenance_point().is_some(),
-            Self::Mssql(_) | Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn fits_maintenance_progress_source(&self, source: &crate::telemetry::CollectionDescription) -> bool {
-        match self {
-            Self::Postgres(fact) => fact.fits_maintenance_progress_source(source),
-            Self::Yugabyte(fact) => fact.fits_maintenance_progress_source(source),
             Self::Mssql(_) | Self::Mysql(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }

@@ -4,7 +4,7 @@ use super::{
     focus, snapshot, source,
 };
 use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::{mssql_request_work_fits_source, mssql_request_work_observation};
+use crate::telemetry::mssql_request_work_observation;
 use culprit_model::workload::StatementOrigin;
 use culprit_mssql::request_work::original::MssqlCurrentRequestWorkObservation;
 use culprit_mssql::{
@@ -91,7 +91,7 @@ fn request_native_identity_and_signed_time_preserve_independent_unknowns_without
     assert_eq!(native["reads"], "9007199254740993");
     assert!(native["logical_reads"].is_null());
     let source = source(&input);
-    assert!(mssql_request_work_fits_source(point, &source));
+    assert!(input.observations[0].fits_current_request_work_source(&source));
     let record = TelemetryRecord::Operational(input.observations[0].clone());
     assert_eq!(record.definition_payloads().count(), 1);
 }

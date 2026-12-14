@@ -44,7 +44,6 @@ pub(super) trait MysqlRecords: Sized {
         row: &Observation,
     ) -> Result<Option<bool>>;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
-    fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
     fn matches_current_request_work_snapshot(
         &self,
         profile: CurrentRequestWorkProfile,
@@ -161,13 +160,6 @@ impl MysqlRecords for MysqlFact {
             Self::MysqlGroupReplication(point) => group_point_fits_source(point, source),
             Self::MariadbGalera(point) => galera_point_fits_source(point, source),
             _ => true,
-        }
-    }
-
-    fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
-        match self {
-            Self::CurrentRequestWork(point) => mysql_request_work_fits_source(point, source),
-            _ => false,
         }
     }
 

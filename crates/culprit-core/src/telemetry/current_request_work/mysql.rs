@@ -1,15 +1,7 @@
 //! Native MySQL Performance Schema statement and stage events retain parentage without implying completion.
-use super::{CollectionDescription, CurrentRequestWorkProfile, request_work_fits_source};
 use culprit_model::error::Result;
 
 use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
-
-pub fn mysql_request_work_fits_source(
-    point: &MysqlCurrentRequestWorkObservation,
-    source: &CollectionDescription,
-) -> bool {
-    request_work_fits_source(CurrentRequestWorkProfile::MysqlStatementEvent, source, point)
-}
 
 pub fn bind_mysql_request_work(
     point: MysqlCurrentRequestWorkObservation,

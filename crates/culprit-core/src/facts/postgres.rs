@@ -68,8 +68,6 @@ pub(super) trait PostgresRecords {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
     fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
     fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload>;
-    fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool;
-    fn fits_maintenance_progress_source(&self, source: &CollectionDescription) -> bool;
     fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool;
     fn fits_unscoped_operational_source(&self, source: &CollectionDescription) -> bool;
     fn is_valid_focused_blocking_scope(
@@ -147,22 +145,6 @@ impl PostgresRecords for PostgresFact {
 
     fn current_request_statement(&self) -> Option<&culprit_model::plan::DefinitionPayload> {
         if let PostgresFact::CurrentRequestWork(point) = self { Some(&point.statement) } else { None }
-    }
-
-    fn fits_current_request_work_source(&self, source: &CollectionDescription) -> bool {
-        match self {
-            PostgresFact::CurrentRequestWork(point) => postgres_copy_fits_source(point, source),
-            _ => false,
-        }
-    }
-
-    fn fits_maintenance_progress_source(&self, source: &CollectionDescription) -> bool {
-        match self {
-            PostgresFact::MaintenanceProgress(point) => {
-                maintenance_fits_source(source, |context, result| postgres_maintenance_matches(point, context, result))
-            }
-            _ => false,
-        }
     }
 
     fn fits_restricted_source_read(&self, source: &CollectionDescription, dataset: SnapshotDataset) -> bool {

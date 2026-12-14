@@ -71,9 +71,32 @@ impl<N: RequestSession, L: ActivityLock> FocusedRequestResult<RequestPoint<N, L>
         source: &impl RequestCapture<D, RequestPoint<N, L>>,
         snapshot: &StateSnapshotDescription<DatasetFields<D>>,
     ) -> bool {
-        self.is_valid_header(snapshot)
-            && source.matches_recorded_request(snapshot, self)
-            && self.accepts_read(&self.read_context(source, snapshot), &snapshot.sources[0])
+        self.verified_context(source, snapshot).is_some()
+    }
+
+    /// Validate the stored receipt first. Use exactly its clock, role and original partition for the point.
+    pub fn verified_context<D>(
+        &self,
+        source: &impl RequestCapture<D, RequestPoint<N, L>>,
+        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
+    ) -> Option<NativeReadContext> {
+        if !self.is_valid_header(snapshot) || !source.matches_recorded_request(snapshot, self) {
+            return None;
+        }
+        let context = self.read_context(source, snapshot);
+        self.accepts_read(&context, &snapshot.sources[0]).then_some(context)
+    }
+
+    /// Current work and maintenance are database observations even when the actor runs on a shared server.
+    pub fn accepts_sample(
+        &self,
+        source: &str,
+        sample: crate::ObservedSample<'_>,
+        scope: culprit_model::MeasurementScope,
+    ) -> bool {
+        self.membership == FocusedRequestMembership::Observed
+            && sample.source.as_str() == source
+            && scope == culprit_model::MeasurementScope::Database
     }
 
     pub fn accepts_read(&self, context: &NativeReadContext, coverage: &StateSourceCoverage) -> bool {

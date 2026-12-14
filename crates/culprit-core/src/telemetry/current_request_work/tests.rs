@@ -1,10 +1,10 @@
 use super::{
-    ActivityKey, CollectionDescription, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult,
-    NativeIdentity, StateSourceCoverage, bind_mysql_request_work, mysql_request_work_fits_source,
+    ActivityKey, CurrentRequestWorkProfile, CurrentRequestWorkSnapshot, FocusedRequestResult, NativeIdentity,
+    StateSourceCoverage, bind_mysql_request_work,
 };
 use crate::telemetry::{
-    ActivityRequestFocus, CollectionRequest, CollectionSelection, ExportedRecord, SnapshotSelectionFocus,
-    SourceObservation, TelemetryRecord,
+    ActivityRequestFocus, CollectionDescription, CollectionRequest, CollectionSelection, ExportedRecord,
+    SnapshotSelectionFocus, SourceObservation, TelemetryRecord,
 };
 use crate::telemetry::{SnapshotDataset, SnapshotInput, StateSnapshotDescription};
 use culprit_model::identity::DatabaseIdentity;
@@ -263,7 +263,7 @@ fn exact_request_counters_and_untimed_linked_stages_roundtrip_without_inventing_
     assert_eq!(event.timer_start_ps, None);
     assert_eq!(event.work_completed.as_deref(), Some("0"));
     assert_eq!(point.work.created_tmp_disk_tables.as_deref(), Some("0"));
-    assert!(mysql_request_work_fits_source(mysql_row(&input), &source(&input)));
+    assert!(input.observations[0].fits_current_request_work_source(&source(&input)));
 }
 
 #[test]
