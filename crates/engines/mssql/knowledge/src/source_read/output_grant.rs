@@ -1,10 +1,14 @@
 //! A retained grant is a later observation of the original request's reservation, with its own wait duration.
 use super::operational::distinct_rows;
+use crate::request_work::memory::{output_retention, report::RequestMemoryEvidence};
 use crate::request_work::{
     memory::{ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, focus::GrantPoint},
     participant::MssqlRequestFocus,
 };
-use culprit_model::{Result, SourceState, waits::WaitMechanism};
+use culprit_model::{
+    Result, SourceState, StateSourceCoverage, coverage::read_outcome, engine_access::EngineAccess, waits::WaitMechanism,
+};
+use culprit_mssql_portable::reports::memory::OutputGrantRetentionReport;
 use culprit_protocol::source_read::SnapshotReceipts;
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream,
@@ -33,7 +37,8 @@ pub struct OutputGrantRetentionAnswer {
     #[serde(deserialize_with = "Option::deserialize")]
     pub observed_output_wait_ms: Option<String>,
 }
-type Grant<'a, N, L> = (&'a DiagnosticEvidenceRef, &'a ExecutionGrantObservation<RequestPoint<N, L>>);
+type Reservation<N, L> = ExecutionGrantObservation<RequestPoint<N, L>>;
+type Grant<'a, N, L> = (&'a DiagnosticEvidenceRef, &'a Reservation<N, L>);
 
 fn response_point<'a, N: RequestSession, L: ActivityLock>(
     request: &'a ActivityRequestFocus<RequestPoint<N, L>>,
@@ -83,13 +88,13 @@ impl OutputGrantRetentionAnswer {
 
     /// The focus retains the original request generation. Each reopened response row
     /// must still have its declared role, even if the triggering activity is unavailable.
-    pub fn verify_selection<N: RequestSession, L: ActivityLock>(
+    pub fn verify_selection<'a, N: RequestSession, L: ActivityLock>(
         &self,
         request: &ActivityRequestFocus<RequestPoint<N, L>>,
         declared: u32,
         complete: bool,
-        grants: &[Grant<'_, N, L>],
-    ) -> Result<()> {
+        grants: &[Grant<'a, N, L>],
+    ) -> Result<Option<&'a Reservation<N, L>>> {
         let invalid = || culprit_model::locate_error!(CollectionStop::InvalidPage.error());
         let count = self.peers.len() + usize::from(self.subject.is_some());
         if !self.is_valid()
@@ -119,7 +124,34 @@ impl OutputGrantRetentionAnswer {
                 }
             }
         }
-        Ok(())
+        Ok(subject.map(|index| grants[index].1))
+    }
+
+    /// The report can describe the request's wait only for a reservation proved by
+    /// the authenticated roster. Peers still contribute their own memory context.
+    pub fn explain<N: RequestSession, L: ActivityLock>(
+        &self,
+        request: &ActivityRequestFocus<RequestPoint<N, L>>,
+        coverage: &StateSourceCoverage,
+        complete: bool,
+        grants: &[Grant<'_, N, L>],
+        engine: EngineAccess,
+    ) -> Result<OutputGrantRetentionReport> {
+        if coverage.source != crate::sources::CURRENT_REQUEST_MEMORY.name || coverage.state != self.source_state {
+            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+        }
+        let subject = self.verify_selection(request, coverage.records, complete, grants)?;
+        let source = read_outcome(coverage, grants.len(), complete)?;
+        let observations = grants.iter().map(|(_, grant)| *grant).collect::<Vec<_>>();
+        let memory = RequestMemoryEvidence { context: &self.result_context, observations: &observations }
+            .explain_in(Some(&source), engine)?;
+        Ok(output_retention::render(
+            memory,
+            subject.map(ExecutionGrantObservation::key).transpose()?,
+            complete,
+            self.original_wait_ms.as_deref(),
+            self.observed_output_wait_ms.as_deref(),
+        ))
     }
 
     pub fn matches_request<N: RequestSession, L: ActivityLock>(
@@ -158,7 +190,7 @@ impl OutputGrantRetentionAnswer {
         std::iter::once(&self.basis).chain(self.subject.iter()).chain(&self.peers)
     }
 
-    pub fn matches_subject_wait<Native>(&self, wait: Option<&ActivityWait<Native>>) -> bool {
+    fn matches_subject_wait<Native>(&self, wait: Option<&ActivityWait<Native>>) -> bool {
         self.observed_output_wait_ms.as_deref() == output_wait_ms(wait)
     }
 }

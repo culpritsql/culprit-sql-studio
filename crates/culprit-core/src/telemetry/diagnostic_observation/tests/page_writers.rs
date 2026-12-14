@@ -8,7 +8,6 @@ use super::{
     analyze_diagnostic_page_wait, digest, focus_frame, frame, observe,
 };
 use crate::telemetry::NativeDataset;
-use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, DiagnosticFocus, DiagnosticInvestigationEvent,
     DiagnosticInvestigationOutcome, DiagnosticPageWriterRow, DiagnosticReport, DiagnosticRevision, FocusedRecipeKind,
@@ -16,6 +15,7 @@ use crate::telemetry::{
     analyze_diagnostic_page_writers, plan_page_wait_writer_focus,
 };
 use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusRow, DiagnosticFocusUpdate};
+use crate::telemetry::{DiagnosticOriginalRow, NativeDiagnosticReport};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
 use culprit_mssql::request_work::page_waits::{
@@ -521,10 +521,7 @@ fn a_native_diagnostic_report_keeps_its_original_wire_shape_and_requires_its_eng
 
 #[test]
 fn a_focused_page_report_requires_its_single_exact_reopened_observation() {
-    use crate::{
-        facts::{EngineFact, MssqlFact},
-        telemetry::DiagnosticOriginalRow,
-    };
+    use crate::facts::{EngineFact, MssqlFact};
 
     let scenario = scenario(2);
     let episode = &scenario.mapped.checkpoint.episodes[0];
@@ -536,7 +533,9 @@ fn a_focused_page_report_requires_its_single_exact_reopened_observation() {
         EngineFact::Mssql(MssqlFact::PageWait(Box::new(page.clone()))),
     ));
     let row = || DiagnosticOriginalRow { reference: &scenario.page_ref, record: &record };
-    let verify = |rows: &[DiagnosticOriginalRow<'_>]| report.verify_focused_rows(episode, &scenario.page_source, rows);
+    let verify = |rows: &[DiagnosticOriginalRow<'_>]| {
+        report.verify_focused_rows(episode, &scenario.page_source, rows).map(|_| ())
+    };
     verify(&[row()]).unwrap();
     assert!(verify(&[]).is_err());
     assert!(verify(&[row(), row()]).is_err());
@@ -598,7 +597,9 @@ fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_w
     assert_eq!(episode.last_seen_at, scenario.before.episodes[0].last_seen_at);
     assert!(episode.recovery.is_none());
     let report = episode.report.as_ref().unwrap();
-    assert!(report.matches_writer_input(&source, [(&reference, &row)]));
+    let record = TelemetryRecord::Operational(row);
+    let primary = || DiagnosticOriginalRow { reference: &reference, record: &record };
+    report.verify_focused_rows(episode, &source, &[primary()]).unwrap();
     assert_eq!(report.references().filter(|candidate| **candidate == blocker).count(), 1);
     assert!(report.references().any(|candidate| *candidate == scenario.page_ref));
     assert!(report.references().all(|candidate| update.revisions[0].inputs.contains(candidate)));
@@ -606,15 +607,16 @@ fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_w
         serde_json::from_slice(&serde_json::to_vec(&update.checkpoint).unwrap()).unwrap();
     assert_eq!(restored, update.checkpoint);
     let restored_report = restored.episodes[0].report.as_ref().unwrap();
-    assert!(restored_report.matches_writer_input(&source, [(&reference, &row)]));
-    assert!(!restored_report.matches_writer_input(&source, [(&reference, &row), (&reference, &row)]));
+    let restored_episode = &restored.episodes[0];
+    restored_report.verify_focused_rows(restored_episode, &source, &[primary()]).unwrap();
+    assert!(restored_report.verify_focused_rows(restored_episode, &source, &[primary(), primary()]).is_err());
     let mut incomplete = restored_report.clone();
     let DiagnosticReport::Native(NativeDiagnosticReport::PageWaitWriters { candidates, .. }) = &mut incomplete else {
         panic!()
     };
     assert!(candidates.pop().is_some());
     assert!(incomplete.is_valid());
-    assert!(!incomplete.matches_writer_input(&source, [(&reference, &row)]));
+    assert!(incomplete.verify_focused_rows(restored_episode, &source, &[primary()]).is_err());
 }
 
 #[test]
@@ -742,7 +744,16 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
     assert_eq!(episode.latest, scenario.before.episodes[0].latest);
     assert!(episode.recovery.is_none());
-    assert!(episode.report.as_ref().unwrap().matches_writer_input(&source, [(&reference, &row)]));
+    episode
+        .report
+        .as_ref()
+        .unwrap()
+        .verify_focused_rows(
+            episode,
+            &source,
+            &[DiagnosticOriginalRow { reference: &reference, record: &exported.record }],
+        )
+        .unwrap();
 }
 
 #[test]
@@ -771,7 +782,13 @@ fn oversized_context_roles_are_rejected_even_when_the_distinct_total_fits_the_in
     };
     blocking_contexts.pop();
     assert!(report.is_valid());
-    assert!(report.matches_writer_input(&source, [(&reference, &row)]));
+    report
+        .verify_focused_rows(
+            &scenario.mapped.checkpoint.episodes[0],
+            &source,
+            &[DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row) }],
+        )
+        .unwrap();
 }
 
 #[test]

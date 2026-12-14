@@ -37,6 +37,7 @@ fn temporary(
 impl MssqlAnswer {
     pub(super) fn append_retained(
         &self,
+        focus: &super::SourceReadFocus,
         result: &AnswerCapture<'_>,
         roster: &Roster,
         followup: &mut Explanation,
@@ -47,7 +48,7 @@ impl MssqlAnswer {
             MssqlAnswer::WorkerStarvation(answer) => workers::append(result, answer, followup),
             MssqlAnswer::RelationalInputs(answer) => relational_inputs::append(result, answer, roster, followup),
             MssqlAnswer::CurrentExecutionProfile(answer) => execution_profiles::append(result, answer, followup),
-            MssqlAnswer::OutputGrantRetention(answer) => output_grant::append(result, answer, roster, followup),
+            MssqlAnswer::OutputGrantRetention(answer) => output_grant::append(focus, result, answer, roster, followup),
         }
     }
 }

@@ -21,12 +21,12 @@ use culprit_protocol::{
 };
 
 /// Native membership belongs to this snapshot even if only part of its historical body is available.
-pub struct FocusedClosure<'a, 'source, Row> {
-    pub frame: super::activity::ActivityRead<'a, 'source, Row>,
+pub struct FocusedClosure<'a, 'source, Row, Source> {
+    pub frame: &'a culprit_protocol::activity::ActivityFrameEvidence<'source, Row, Source>,
     pub result: &'a ActivityBlockingFocusResult<Row>,
 }
 
-impl<Row: ActivityFrameEntry> FocusedClosure<'_, '_, Row> {
+impl<Row: ActivityFrameEntry, Source> FocusedClosure<'_, '_, Row, Source> {
     pub fn report<Lock, Progress, Queue, Output>(
         self,
         relationships: Vec<BlockingObservation>,
@@ -36,17 +36,17 @@ impl<Row: ActivityFrameEntry> FocusedClosure<'_, '_, Row> {
         metadata_queue: Queue,
         output_retention: Output,
     ) -> Result<BlockingReport<Lock, Progress, Queue, Output>> {
-        let snapshot = self.frame.native;
+        let snapshot = self.frame.native();
         let result = self.result;
         let limitations = self.limitations(&relationships, maintenance_progress.is_some());
-        let observed = self.frame.index.by_key().len();
+        let observed = self.frame.index().by_key().len();
         let source_state = self.frame.outcome()?.state;
         Ok(BlockingReport {
-            source: self.frame.source.to_owned(),
-            context: self.frame.context,
+            source: self.frame.source_name().to_owned(),
+            context: self.frame.context().clone(),
             source_state,
             source_reason: snapshot.coverage.stopped.map(|stop| stop.error().message),
-            read_complete: self.frame.read_complete,
+            read_complete: self.frame.read_complete(),
             native_rows: snapshot.native_rows,
             observed_rows: observed as u32,
             maintenance_progress,
@@ -69,7 +69,7 @@ impl<Row: ActivityFrameEntry> FocusedClosure<'_, '_, Row> {
     }
 
     fn limitations(&self, relationships: &[BlockingObservation], has_progress: bool) -> Vec<ReportText> {
-        let snapshot = self.frame.native;
+        let snapshot = self.frame.native();
         let result = self.result;
         let mut limitations = vec![
             ReportText::from(message!("view.blocking.limit.point")),
@@ -79,10 +79,10 @@ impl<Row: ActivityFrameEntry> FocusedClosure<'_, '_, Row> {
         if result.binding == FocusedRequestBinding::UnverifiedOriginalScope {
             limitations.push(ReportText::from(message!("view.blocking.limit.original_scope")));
         }
-        if !self.frame.context.has_qualified_local_owner() {
+        if !self.frame.context().has_qualified_local_owner() {
             limitations.push(ReportText::from(message!("view.blocking.limit.current_scope")));
         }
-        if !self.frame.read_complete {
+        if !self.frame.read_complete() {
             limitations.push(ReportText::from(message!("view.blocking.limit.read")));
         }
         if snapshot.coverage.error_code == Some(culprit_model::error::ErrorCode::PermissionDenied) {

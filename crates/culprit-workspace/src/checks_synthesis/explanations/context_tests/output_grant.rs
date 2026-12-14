@@ -16,6 +16,24 @@ use culprit_protocol::{
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
     derived_diagnosis::MAX_DERIVED_QUERIES,
 };
+fn grant_focus(episode: &DiagnosticEpisode) -> SourceReadFocus {
+    episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).unwrap().unwrap()
+}
+
+fn standalone(
+    focus: &SourceReadFocus,
+    answer: &OutputGrantRetentionAnswer,
+    read: &culprit_core::telemetry::CapturedOperationalRead,
+) -> culprit_model::Result<culprit_mssql_portable::reports::memory::OutputGrantRetentionReport> {
+    let owner = culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+    culprit_core::analysis::output_grant_retention::explain(
+        focus,
+        answer,
+        read,
+        culprit_model::engine_access::EngineAccess::admitted(owner),
+    )
+}
+
 async fn scenario(
     case: Case,
     sequence: u64,
@@ -138,20 +156,13 @@ async fn canonical_output_wait_plus_same_request_positive_reservation_reuses_the
         [Case::Held, Case::Peer, Case::Partial, Case::RestrictedSql, Case::UnknownDuration].into_iter().enumerate()
     {
         let (basis, result, episode, answer) = scenario(case, 920_000 + index as u64 * 10).await;
+        let focus = grant_focus(&episode);
         let revisions = history(episode, 920_002 + index as u64 * 10).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
         let read =
             CapturedRows::<culprit_core::Observation>::reconstruct(&result.verified_original().unwrap()).unwrap();
-        let report = culprit_core::analysis::output_grant_retention::explain(
-            &answer,
-            &read,
-            None,
-            culprit_model::engine_access::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-            ),
-        )
-        .unwrap();
+        let report = standalone(&focus, &answer, &read).unwrap();
         assert_eq!(report.status, OutputGrantRetentionStatus::Observed);
         assert!(report.memory.entries.iter().any(|entry| entry.mechanism
             == Some(culprit_model::reports::memory_participants::MemoryParticipantMechanism::ReservationDuringClientOutputWait)));
@@ -234,15 +245,7 @@ async fn changed_wait_zero_null_or_missing_reservation_retains_the_original_symp
         let (basis, result, episode, answer) = scenario(case, 921_000 + index as u64 * 10).await;
         let read =
             CapturedRows::<culprit_core::Observation>::reconstruct(&result.verified_original().unwrap()).unwrap();
-        let report = culprit_core::analysis::output_grant_retention::explain(
-            &answer,
-            &read,
-            None,
-            culprit_model::engine_access::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-            ),
-        )
-        .unwrap();
+        let report = standalone(&grant_focus(&episode), &answer, &read).unwrap();
         assert_ne!(report.status, OutputGrantRetentionStatus::Observed);
         let revisions = history(episode, 921_002 + index as u64 * 10).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
@@ -296,36 +299,15 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
         CapturedRows::<culprit_core::Observation>::reconstruct(&result.verified_original().unwrap()).unwrap();
     let mut changed_original_role = answer.clone();
     changed_original_role.basis_context.database_writable = Some(false);
-    let matched_focus =
-        episode.source_read_focus(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).unwrap().unwrap();
+    let matched_focus = grant_focus(&episode);
     assert!(matched_focus.matches_output_grant_answer(&answer));
     assert!(!matched_focus.matches_output_grant_answer(&changed_original_role));
     let mut edited_duration = answer.clone();
     edited_duration.observed_output_wait_ms = Some("32".into());
-    assert!(
-        culprit_core::analysis::output_grant_retention::explain(
-            &edited_duration,
-            &read,
-            None,
-            culprit_model::engine_access::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap()
-            )
-        )
-        .is_err()
-    );
+    assert!(standalone(&matched_focus, &edited_duration, &read).is_err());
     let mut edited = answer.clone();
     edited.result_context.partition = SourcePartition::Target;
-    assert!(
-        culprit_core::analysis::output_grant_retention::explain(
-            &edited,
-            &read,
-            None,
-            culprit_model::engine_access::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap()
-            )
-        )
-        .is_err()
-    );
+    assert!(standalone(&matched_focus, &edited, &read).is_err());
     read.description.target = CollectionTarget::Database(culprit_model::identity::DatabaseIdentity::server(
         culprit_portable_roster::engine_ids::MSSQL,
         "foreign",
@@ -333,17 +315,7 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
         1,
         None,
     ));
-    assert!(
-        culprit_core::analysis::output_grant_retention::explain(
-            &answer,
-            &read,
-            None,
-            culprit_model::engine_access::EngineAccess::admitted(
-                culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap()
-            )
-        )
-        .is_err()
-    );
+    assert!(standalone(&matched_focus, &answer, &read).is_err());
     let mut bad = input.focus.clone();
     let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) = &mut bad.prerequisite
     else {
@@ -448,15 +420,7 @@ async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident
     assert_eq!(answer.peers.len(), peers);
     let native_read =
         CapturedRows::<culprit_core::Observation>::reconstruct(&result.verified_original().unwrap()).unwrap();
-    let full_report = culprit_core::analysis::output_grant_retention::explain(
-        &answer,
-        &native_read,
-        None,
-        culprit_model::engine_access::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        ),
-    )
-    .unwrap();
+    let full_report = standalone(&grant_focus(&episode), &answer, &native_read).unwrap();
     assert_eq!(full_report.memory.entries.len(), peers + 1);
     let original_body = serde_json::to_vec(&result.source()).unwrap();
     let revisions = history(episode, 924_002).await;
@@ -668,17 +632,20 @@ fn exchange_answer_roles(answer: &mut OutputGrantRetentionAnswer) {
 
 #[tokio::test]
 async fn standalone_output_reports_require_the_original_reservation_subject_even_with_genuine_receipts() {
-    let (_, result, _, mut answer) = scenario(Case::Peer, 922_972).await;
+    let (_, result, episode, mut answer) = scenario(Case::Peer, 922_972).await;
+    let focus = grant_focus(&episode);
     let read = CapturedRows::<culprit_core::Observation>::reconstruct(&result.verified_original().unwrap()).unwrap();
-    let engine = culprit_model::engine_access::EngineAccess::admitted(
-        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-    );
-    let report = |saved: &OutputGrantRetentionAnswer| {
-        culprit_core::analysis::output_grant_retention::explain(saved, &read, None, engine)
+    assert_eq!(standalone(&focus, &answer, &read).unwrap().status, OutputGrantRetentionStatus::Observed);
+    let mut other_request = focus.clone();
+    let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) =
+        &mut other_request.prerequisite
+    else {
+        panic!()
     };
-    assert_eq!(report(&answer).unwrap().status, OutputGrantRetentionStatus::Observed);
+    request.original.key.request.as_mut().unwrap().generation = "another-request".into();
+    assert!(standalone(&other_request, &answer, &read).is_err());
     exchange_answer_roles(&mut answer);
-    assert!(report(&answer).is_err(), "a genuine peer receipt was accepted as the subject");
+    assert!(standalone(&focus, &answer, &read).is_err(), "a genuine peer receipt was accepted as the subject");
 }
 
 #[tokio::test]

@@ -36,14 +36,73 @@ fn finding(check: &str, key: &str, ids: &[&str]) -> Finding {
     f
 }
 
+fn observed_table(schema: &str, table: &str) -> CatalogObjectRef {
+    CatalogObjectRef::Table { schema: schema.into(), table: table.into() }
+}
+
+#[test]
+fn conflicting_catalog_rows_are_never_selected_by_position_or_case() {
+    let mut source: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut first = source.tables[0].clone();
+    first.schema = "Shop".into();
+    first.name = "Orders".into();
+    first.rows = Some(20_000.0);
+    let mut second = first.clone();
+    second.name = "orders".into();
+    second.rows = Some(1.0);
+    second.partition_of = Some("Shop.Parent".into());
+    source.tables = vec![first, second];
+    for _ in 0..2 {
+        let captured = crate::Snapshot::try_from(source.clone()).unwrap();
+        assert!(captured.base().table("Shop", "Orders").is_none());
+        assert!(source.table("Shop", "Orders").is_none());
+        assert!(source.table("elsewhere", "Orders").is_none());
+        source.tables.reverse();
+    }
+    source.tables.pop();
+    let captured = crate::Snapshot::try_from(source.clone()).unwrap();
+    assert_eq!(captured.base().table("shop", "orders").unwrap().rows, Some(20_000.0));
+    assert_eq!(source.table("shop", "orders").unwrap().rows, Some(20_000.0));
+}
+
+#[test]
+fn index_requests_and_scans_cannot_join_on_a_dotted_subject_label() {
+    let s = snapshot();
+    let id = &s.queries()[0].id;
+    let mut scan = finding("filtered-scan", "scan", &[id]);
+    scan.subject.name = "shop.eu.orders".into();
+    scan.facts.index_keys = vec!["state".into()];
+    scan.facts.catalog_refs = vec![observed_table("shop", "eu.orders")];
+    let mut request = finding("missing-index", "request", &[id]);
+    request.subject = scan.subject.clone();
+    request.facts.index_keys = scan.facts.index_keys.clone();
+    let rule = indexes::Rule(indexes::Policy::MissingScan);
+    for refs in [
+        Vec::new(),
+        vec![observed_table("shop.eu", "orders")],
+        vec![observed_table("shop", "eu.orders"), observed_table("shop.eu", "orders")],
+    ] {
+        request.facts.catalog_refs = refs;
+        let mut findings = vec![scan.clone(), request.clone()];
+        assert!(rule.refine_fixture_traced(&s, &mut findings).is_empty());
+        assert_eq!(findings.len(), 2);
+    }
+    request.facts.catalog_refs = scan.facts.catalog_refs.clone();
+    let mut findings = vec![scan, request];
+    assert_eq!(rule.refine_fixture_traced(&s, &mut findings).len(), 1);
+    assert_eq!(findings.len(), 1);
+}
+
 #[test]
 fn index_keys_are_not_parsed_from_ids_or_display_labels() {
     let s = snapshot();
     let id = &s.queries()[0].id;
     let mut scan = finding("filtered-scan", "shop.orders(unrelated)", &[id]);
     scan.facts.index_keys = vec!["state,code".into()];
+    scan.facts.catalog_refs = vec![observed_table("shop", "orders")];
     let mut request = finding("missing-index", "shop.orders(other)", &[id]);
     request.facts.index_keys = vec!["state,code".into()];
+    request.facts.catalog_refs = scan.facts.catalog_refs.clone();
     let mut findings = vec![scan, request];
     let trace = indexes::Rule(indexes::Policy::MissingScan).refine_fixture_traced(&s, &mut findings);
     assert_eq!(findings.len(), 1);
@@ -57,8 +116,10 @@ fn histogram_coverage_needs_an_actionable_leading_key() {
     let mut histogram = finding("missing-histogram", "shop.orders", &[&id]);
     histogram.facts.refine_role = Some(culprit_model::finding::FindingRole::MissingHistogram);
     histogram.facts.histogram_columns = vec!["state".into(), "region".into()];
+    histogram.facts.catalog_refs = vec![observed_table("shop", "orders")];
     histogram.metrics = vec![Metric::text("Renamed column label", "unrelated")];
     let mut index = finding("missing-index", "shop.orders(unrelated)", &[&id]);
+    index.facts.catalog_refs = histogram.facts.catalog_refs.clone();
     index.fix = Some(Fix {
         summary: "Suggested index".into(),
         sql: Some(culprit_model::SuggestedSql::engine_statement(

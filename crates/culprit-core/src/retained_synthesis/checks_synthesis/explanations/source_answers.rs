@@ -45,7 +45,7 @@ pub fn append(
         }
         let mut followup = Explanation::default();
         match answer {
-            SourceReadAnswer::Mssql(value) => value.append_retained(selected.result, roster, &mut followup),
+            SourceReadAnswer::Mssql(value) => value.append_retained(focus, selected.result, roster, &mut followup),
             SourceReadAnswer::Mysql(value) => metadata_locks::append_context(
                 &mut followup,
                 selected.result.projection(),

@@ -8,7 +8,6 @@ use super::{
     ExecutionGrantObservation, ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result,
     Serialize, SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
-use crate::telemetry::RequestFocusPolicy;
 use culprit_model::coverage::SourceState;
 use culprit_model::{
     ActivityKey,
@@ -22,7 +21,7 @@ pub use culprit_mssql::diagnostic_signal::MssqlDiagnosticSignal;
 use culprit_mssql::request_work::page_waits::capture::ActivityRequestSelector;
 pub use culprit_postgres_knowledge::diagnostic_signal::PostgresDiagnosticSignal;
 use culprit_protocol::{
-    ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition, TelemetryStream,
+    ActivityCondition, CollectionTarget, NativeReadContext, NativeRecordIdentity, SourcePartition,
     collector_fleet::ActivityPolicy,
 };
 mod episode;
@@ -345,7 +344,16 @@ impl DiagnosticReport {
         source: &CollectionDescription,
         row: &ExportedRecord,
     ) -> bool {
-        match (self, &source.observation, &row.record) {
+        self.matches_record(episode, source, &row.record)
+    }
+
+    fn matches_record(
+        &self,
+        episode: &DiagnosticEpisode,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+    ) -> bool {
+        match (self, &source.observation, record) {
             (Self::OriginalObservation { observation, verdict, .. }, _, record) => {
                 observation == &episode.latest
                     && episode.original_observation_matches(source, record)
@@ -395,7 +403,7 @@ impl DiagnosticReport {
         match self {
             Self::Native(NativeDiagnosticReport::PageWaitWriters { .. })
             | Self::Native(NativeDiagnosticReport::PageTaskHolders { .. }) => {
-                self.matches_page_result(Some(episode), source, row)
+                self.matches_page_result(episode, source, row)
             }
             Self::Native(NativeDiagnosticReport::CompilationAdmission { .. }) => {
                 source.focused_compilation_admission().is_some_and(|result| {
@@ -425,7 +433,7 @@ impl DiagnosticReport {
 
     fn matches_page_result(
         &self,
-        episode: Option<&DiagnosticEpisode>,
+        episode: &DiagnosticEpisode,
         source: &CollectionDescription,
         row: &crate::Observation,
     ) -> bool {
@@ -436,7 +444,7 @@ impl DiagnosticReport {
                 let (Some(focus), Some(point)) = (source.page_wait_writer_focus(), row.body.page_wait_writers()) else {
                     return false;
                 };
-                episode.is_none_or(|episode| episode.matches_page_wait_writer_focus(focus))
+                episode.matches_page_wait_writer_focus(focus)
                     && agrees_with_originals(
                         page.as_ref(),
                         candidates,
@@ -449,7 +457,7 @@ impl DiagnosticReport {
                 let (Some(focus), Some(point)) = (source.page_task_holder_focus(), row.body.page_task_holders()) else {
                     return false;
                 };
-                episode.is_none_or(|episode| episode.matches_page_task_holder_focus(focus))
+                episode.matches_page_task_holder_focus(focus)
                     && agrees_with_originals(
                         page.as_ref(),
                         std::slice::from_ref(parent.as_ref()),
@@ -460,21 +468,6 @@ impl DiagnosticReport {
             }
             _ => false,
         }
-    }
-
-    fn selected_observation<'a>(
-        &self,
-        source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
-    ) -> Option<&'a crate::Observation> {
-        let mut rows = rows.into_iter();
-        let (reference, row) = rows.next()?;
-        (self.is_valid()
-            && source.observation.covers_request()
-            && source.observation.snapshot().is_some_and(|snapshot| snapshot.records == 1)
-            && rows.next().is_none()
-            && reference == self.evidence())
-        .then_some(row)
     }
 
     fn inputs(&self) -> DiagnosticInputs<'_> {
@@ -521,26 +514,6 @@ impl DiagnosticReport {
         correct_roles && inputs.originals_agree()
     }
 
-    /// The writer point contains one complete admitted roster. Original page and Activity receipts are separate
-    /// immutable prerequisites and must also be authenticated by the writer/recovery owner.
-    pub fn matches_writer_input<'a>(
-        &self,
-        source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
-    ) -> bool {
-        matches!(self, Self::Native(NativeDiagnosticReport::PageWaitWriters { .. }))
-            && self.selected_observation(source, rows).is_some_and(|row| self.matches_page_result(None, source, row))
-    }
-
-    pub fn matches_task_holder_input<'a>(
-        &self,
-        source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
-    ) -> bool {
-        matches!(self, Self::Native(NativeDiagnosticReport::PageTaskHolders { .. }))
-            && self.selected_observation(source, rows).is_some_and(|row| self.matches_page_result(None, source, row))
-    }
-
     pub fn matches_compiler_admission_input<'a>(
         &self,
         source: &CollectionDescription,
@@ -561,27 +534,6 @@ impl DiagnosticReport {
             && source
                 .request_memory_input(rows)
                 .is_ok_and(|(_, receipts)| receipts.is_some_and(|receipts| receipts.matches(observation, peers)))
-    }
-
-    pub fn matches_current_request_work_input<'a>(
-        &self,
-        source: &CollectionDescription,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a crate::Observation)>,
-    ) -> bool {
-        let Self::CurrentRequestWork { observation } = self else { return false };
-        let Some((_, snapshot, result)) = source.observation.current_request_work_result() else { return false };
-        let mut rows = rows.into_iter();
-        let Some((reference, row)) = rows.next() else { return false };
-        self.is_valid()
-            && source.observation.covers_request()
-            && snapshot.records == 1
-            && result.binding == FocusedRequestBinding::Matched
-            && snapshot.accepts(TelemetryStream::OperationalSamples, &row.source)
-            && result.focus.as_deref().is_some_and(ActivityRequestFocus::is_current_request_work_focus)
-            && rows.next().is_none()
-            && reference == observation
-            && row.is_valid()
-            && matches!(&row.body, crate::ObservationBody::Engine(fact) if fact.fits_current_request_work_source(source))
     }
 }
 

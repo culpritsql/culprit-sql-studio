@@ -1,18 +1,15 @@
 //! Project each native client and its own acquisition clocks onto the original session census.
-use crate::telemetry::{ActivityObservation, SessionNativeContext};
-use culprit_checks::views::{
-    activity::ActivityRead,
-    session_census::{
-        ClientReports,
-        client_groups::{self, ClientObservation, RecentPolicy, SessionFacts, SessionTimes},
-    },
+use crate::telemetry::{ActivityFrameEvidence, ActivityObservation, SessionNativeContext};
+use culprit_checks::views::session_census::{
+    ClientReports,
+    client_groups::{self, ClientObservation, RecentPolicy, SessionFacts, SessionTimes},
 };
 use culprit_mssql::activity::session_context::census::recent::{
     COMPLETION_WINDOW_MS, REPORTED_LABEL_POLICY, RecentSession,
 };
 use culprit_protocol::reports::session_census_report::SessionClientGroupKey;
 
-pub(super) fn explain(frame: &ActivityRead<'_, '_, ActivityObservation>) -> culprit_model::Result<ClientReports> {
+pub(super) fn explain(frame: &ActivityFrameEvidence<'_>) -> culprit_model::Result<ClientReports> {
     client_groups::explain(
         frame,
         project,

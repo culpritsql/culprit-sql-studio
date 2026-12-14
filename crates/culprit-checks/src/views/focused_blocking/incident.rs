@@ -24,7 +24,7 @@ type Report<Lock, Command, Wait, Resource, Candidate, Relation> = BlockingReport
     OutputBlockingReport<Relation>,
 >;
 
-impl<S: ActivitySession, L: ActivityLock> FocusedClosure<'_, '_, ActivityPoint<S, L>> {
+impl<S: ActivitySession, L: ActivityLock, Source> FocusedClosure<'_, '_, ActivityPoint<S, L>, Source> {
     pub fn incident<Query, Command, Wait, Resource, Candidate, Relation>(
         self,
         report: Report<L, Command, Wait, Resource, Candidate, Relation>,
@@ -43,9 +43,9 @@ impl<S: ActivitySession, L: ActivityLock> FocusedClosure<'_, '_, ActivityPoint<S
         } else {
             let mut answer = IncidentExplanation::words(&report.summary, &report.investigation, &report.verify);
             if let Some(root) = report.blocking.as_ref().and_then(|graph| {
-                graph.focused_root(&report.context, self.frame.native, self.result, self.frame.read_complete)
+                graph.focused_root(&report.context, self.frame.native(), self.result, self.frame.read_complete())
             }) {
-                if let Some(chain) = root.idle_transaction(self.frame.index) {
+                if let Some(chain) = root.idle_transaction(self.frame.index()) {
                     explain_idle_transaction(chain, profile, &mut answer);
                 }
                 if let Some((head, wait, lock)) = root.direct_lock()
