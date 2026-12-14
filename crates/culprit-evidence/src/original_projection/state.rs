@@ -20,6 +20,8 @@ use culprit_protocol::{
 };
 use std::collections::HashSet;
 
+pub mod reports;
+
 /// The native envelope selects the dataset and capture target.
 pub trait SnapshotEnvelope {
     type Dataset: SnapshotStreams + PartialEq;

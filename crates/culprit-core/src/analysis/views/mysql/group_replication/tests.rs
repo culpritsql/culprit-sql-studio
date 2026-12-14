@@ -1,4 +1,4 @@
-use super::{GroupReplicationEvidence, explain};
+use super::{OperationalRows, explain};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use culprit_model::{MeasurementScope, Result, SourceState, format, t};
@@ -108,11 +108,7 @@ fn report(
     rows: &[crate::Observation],
     complete: bool,
 ) -> Result<GroupReplicationReport> {
-    explain(GroupReplicationEvidence {
-        source,
-        observations: &rows.iter().collect::<Vec<_>>(),
-        read_complete: complete,
-    })
+    explain(OperationalRows { source, observations: &rows.iter().collect::<Vec<_>>(), read_complete: complete })
 }
 #[test]
 fn observed_member_role_and_exact_queues_totals_are_visible_without_current_database_or_query_cause() {
@@ -226,7 +222,7 @@ fn distinct_native_member_or_channel_never_borrows_a_counterpart_and_duplicate_o
     let (source, mut rows) = original();
     rows.push(rows[0].clone());
     assert!(
-        super::explain(GroupReplicationEvidence {
+        super::explain(OperationalRows {
             source: &source,
             observations: &rows.iter().collect::<Vec<_>>(),
             read_complete: false

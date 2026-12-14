@@ -11,7 +11,8 @@ use ts_rs::TS;
 
 macro_rules! native_analyses {
     ($kind:ident, $report:ident, specialized { $($other:ident => $plan:expr),* $(,)? },
-     snapshots { $($name:ident($body:ty) => $snapshot:expr),* $(,)? }) => {
+     snapshots { $($name:ident($body:ty) => $datasets:expr
+        $(; $reader:ident($selection:ident, $interpret:expr $(, local = $local:path)?))?),* $(,)? }) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
         #[serde(rename_all = "snake_case")]
         #[ts(export)]
@@ -19,7 +20,16 @@ macro_rules! native_analyses {
         impl $kind {
             pub(super) const ALL: &'static [Self] = &[$(Self::$other,)* $(Self::$name,)*];
             pub(super) fn read_plan(self) -> crate::LocalCaptureReadPlan {
-                match self { $(Self::$other => $plan,)* $(Self::$name => $snapshot,)* }
+                match self { $(Self::$other => $plan,)* $(Self::$name => crate::LocalCaptureReadPlan::Snapshot($datasets),)* }
+            }
+
+            pub(crate) fn report_from_snapshot(self, read: &crate::telemetry::CapturedOperationalRead)
+                -> culprit_model::Result<$report>
+            {
+                match self {
+                    $(Self::$other => Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error()),)*
+                    $(Self::$name => native_analyses!(@local read, $report, $name $(, $selection, $interpret $(, $local)?)?),)*
+                }
             }
         }
         #[derive(Debug)]
@@ -29,12 +39,34 @@ macro_rules! native_analyses {
                 match self { $( Self::$name(_) => $kind::$name, )* }
             }
         }
+
+        $($(
+            pub fn $reader(capture: &crate::evidence::EvidenceCapture)
+                -> culprit_model::Result<crate::collected_resource_analysis::CollectedResourceAnalysis<Box<$body>>>
+            {
+                let interpret: fn(crate::evidence::OperationalRows<'_>) -> culprit_model::Result<$body> = $interpret;
+                capture.snapshot_report($datasets,
+                    culprit_evidence::original_projection::state::reports::SnapshotSources::$selection,
+                    interpret)
+            }
+        )?)*
+    };
+    (@local $read:ident, $report:ident, $name:ident, $selection:ident, $interpret:expr) => {
+        culprit_evidence::original_projection::state::reports::SnapshotSources::$selection
+            .interpret_local($read, $interpret).map(Box::new).map($report::$name)
+    };
+    // Index reports word incomplete local receipts using their own catalog keys.
+    (@local $read:ident, $report:ident, $name:ident, $selection:ident, $interpret:expr, $local:path) => {
+        $local($read).map(Box::new).map($report::$name)
+    };
+    (@local $read:ident, $report:ident, $name:ident) => {
+        Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error())
     };
 }
 
-mod mssql;
+pub(crate) mod mssql;
 pub use mssql::{MssqlCaptureAnalysis, MssqlSnapshotReport};
-mod mysql;
+pub(crate) mod mysql;
 pub use mysql::{MysqlCaptureAnalysis, MysqlSnapshotReport};
 /// A closed analysis choice; selecting an analysis starts no native collection or source discovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

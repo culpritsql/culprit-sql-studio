@@ -12,13 +12,11 @@ fn report(case: ColumnstoreRowgroupCase) -> ColumnstoreRowgroupReport {
             _ => unreachable!(),
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::columnstore_rowgroups::explain(
-        culprit_core::analysis::columnstore_rowgroups::ColumnstoreRowgroupEvidence {
-            source: &source,
-            observations: &rows,
-            read_complete: true,
-        },
-    )
+    culprit_core::analysis::columnstore_rowgroups::explain(culprit_core::evidence::OperationalRows {
+        source: &source,
+        observations: &rows,
+        read_complete: true,
+    })
     .unwrap()
 }
 #[test]

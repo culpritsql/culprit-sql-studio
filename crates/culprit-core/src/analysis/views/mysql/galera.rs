@@ -1,29 +1,24 @@
 //! Bind original catalog telemetry to the owner's native interpretation.
-use crate::telemetry::{
-    CapturedOperationalRead, CollectionDescription, RecordedOperationalRead, SourceObservation, galera_context,
-};
+use crate::telemetry::{CapturedOperationalRead, RecordedOperationalRead, SourceObservation, galera_context};
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
 use culprit_mysql_knowledge::replication_reports::galera::GaleraReport;
 use culprit_mysql_knowledge::replication_reports::galera::unavailable;
 use culprit_mysql_knowledge::replication_reports::{MemberRead, MemberRow, galera as owner};
 
-pub struct GaleraEvidence<'a> {
-    pub source: &'a CollectionDescription,
-    pub observations: &'a [&'a crate::Observation],
-    pub read_complete: bool,
-}
+use crate::evidence::OperationalRows;
+
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<GaleraReport> {
     if !read.is_valid() {
         return Err(locate_error!(invalid()));
     }
-    explain(GaleraEvidence {
+    explain(OperationalRows {
         source: &read.description,
         observations: &read.observations.iter().collect::<Vec<_>>(),
         read_complete: read.read_complete,
     })
 }
-pub fn explain(evidence: GaleraEvidence<'_>) -> Result<GaleraReport> {
+pub fn explain(evidence: OperationalRows<'_>) -> Result<GaleraReport> {
     let context = galera_context(evidence.source)?;
     let SourceObservation::Snapshot {
         snapshot,

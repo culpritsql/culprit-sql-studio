@@ -19,13 +19,11 @@ fn report(case: GroupReplicationCase) -> GroupReplicationReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::group_replication::explain(
-        culprit_core::analysis::group_replication::GroupReplicationEvidence {
-            source: &source,
-            observations: &rows,
-            read_complete: true,
-        },
-    )
+    culprit_core::analysis::group_replication::explain(culprit_core::evidence::OperationalRows {
+        source: &source,
+        observations: &rows,
+        read_complete: true,
+    })
     .unwrap()
 }
 #[test]

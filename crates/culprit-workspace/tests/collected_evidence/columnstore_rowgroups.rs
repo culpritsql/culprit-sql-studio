@@ -22,14 +22,13 @@ async fn selected_rowgroups_replay_original_owner_exact_quantities_and_one_canon
                 row
             })
             .collect::<Vec<_>>();
-        let expected = culprit_core::analysis::columnstore_rowgroups::explain(
-            culprit_core::analysis::columnstore_rowgroups::ColumnstoreRowgroupEvidence {
+        let expected =
+            culprit_core::analysis::columnstore_rowgroups::explain(culprit_core::evidence::OperationalRows {
                 source: &source,
                 observations: &rows,
                 read_complete: true,
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(&expected).unwrap());
         assert_eq!(analysis.context.source, source);
         assert_eq!(fixture.recovery_object_reads(), before);
