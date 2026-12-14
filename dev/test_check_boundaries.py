@@ -4114,6 +4114,37 @@ class ArchitectureCeilingTests(unittest.TestCase):
             with self.subTest(spelling=spelling):
                 self.assertIsNotNone(checker.NATIVE_ENGINE_OR_PRODUCT.fullmatch(spelling))
 
+    def test_shared_analysis_gets_native_settings_and_labels_from_the_owner(self):
+        for package in ("culprit-core/src/analysis", "culprit-checks/src", "culprit-check-kit/src"):
+            shared = self.write(f"crates/{package}/bindings.rs", "")
+            for expression, message in (
+                ('snapshot.setting("long_query_time")', "native setting"),
+                ('source /* batched */ .setting(\n    KEY\n)', "native setting"),
+                ('Snapshot::setting(&source, r#"threshold"#)', "native setting"),
+                ('message!("provider.mssql.source.query_store")', "provider message"),
+                ('const NAME: &str = concat!("provider.", "mysql.source.log");', "provider message"),
+                (r'render("provider.\x70ostgres.source.log")', "provider message"),
+            ):
+                with self.subTest(package=package, expression=expression), redirect_stdout(StringIO()):
+                    shared.write_text(expression)
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        BOUNDARIES.verify_semantic_boundaries(self.root)
+            shared.unlink()
+
+    def test_shared_replica_marker_and_owner_specific_terms_are_distinct(self):
+        self.write("crates/culprit-core/src/analysis/history.rs", '''
+            fn marker(snapshot: &Snapshot) {
+                snapshot.setting(culprit_model::catalog::REPLICA_SETTING);
+                // snapshot.setting("test");
+                message!("provider.shared");
+            }
+            #[cfg(test)]
+            fn test_input() { snapshot.setting("scope"); message!("provider.mysql.sample"); }
+        ''')
+        self.write("crates/culprit-core/src/analysis/mysql/history.rs", 'message!("provider.mysql.source.log");')
+        with redirect_stdout(StringIO()):
+            BOUNDARIES.verify_semantic_boundaries(self.root)
+
     def test_manifest_owner_drives_directory_type_and_fact_rules(self):
         self.write("crates/culprit-checks/src/example/rule.rs", "type Native = ExampleFact;")
         with patch.object(BOUNDARIES, "ENGINE_DIRS", BOUNDARIES.ENGINE_DIRS | {"example"}), \
