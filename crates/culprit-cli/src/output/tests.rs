@@ -1540,7 +1540,7 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
 
     // Assessment reason canary.
     r.assessments = vec![CheckAssessment {
-        check: "unused-index".into(),
+        check: culprit_model::CheckId::from_static("unused-index"),
         title: "Unused index".into(),
         status: CheckStatus::InsufficientEvidence,
         reason: Some("CANARY_ASSESSMENT_REASON".into()),

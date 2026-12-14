@@ -34,7 +34,7 @@ pub enum CheckStatus {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct CheckAssessment {
-    pub check: String,
+    pub check: crate::CheckId,
     pub title: String,
     pub status: CheckStatus,
     pub reason: Option<String>,
@@ -42,4 +42,13 @@ pub struct CheckAssessment {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub assessed_queries: Vec<String>,
+}
+
+impl CheckAssessment {
+    /// A check runs once per scan. Conflicting assessments cannot prove absence.
+    pub fn unique<'a>(assessments: &'a [Self], id: &str) -> Option<&'a Self> {
+        let mut matches = assessments.iter().filter(|assessment| assessment.check == id);
+        let assessment = matches.next()?;
+        matches.next().is_none().then_some(assessment)
+    }
 }

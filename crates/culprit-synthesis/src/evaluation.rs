@@ -90,7 +90,7 @@ fn check_states(
             return Err(locate_error!(invalid()));
         }
         states.push(DerivedCheckEvaluation {
-            check: assessment.check.clone(),
+            check: assessment.check.to_string(),
             status: assessment.status,
             reason: assessment
                 .reason

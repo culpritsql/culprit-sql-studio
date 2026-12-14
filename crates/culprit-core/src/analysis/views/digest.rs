@@ -1164,14 +1164,14 @@ mod tests {
         after.findings.clear();
         after.assessments = vec![
             culprit_model::check_evidence::CheckAssessment {
-                check: "team".into(),
+                check: culprit_model::CheckId::from_static("team"),
                 title: String::new(),
                 status: culprit_model::check_evidence::CheckStatus::Assessed,
                 reason: None,
                 assessed_queries: Vec::new(),
             },
             culprit_model::check_evidence::CheckAssessment {
-                check: "team:policy".into(),
+                check: culprit_model::CheckId::from_static("team:policy"),
                 title: String::new(),
                 status: culprit_model::check_evidence::CheckStatus::Unavailable,
                 reason: Some("The policy source was unavailable.".into()),
