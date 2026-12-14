@@ -43,6 +43,11 @@ pub trait NativeEngineSpec: Send + Sync {
         ReplicaStatuses::default()
     }
 
+    /// Only the owner of the recorded code can rebuild its public name from the catalog.
+    fn public_statement_error(&self, _profile: &culprit_model::Profile, _error: &str) -> Option<String> {
+        None
+    }
+
     /// Native read identifiers outside the portable coverage catalog.
     fn declares_native_source(&self, _source: &str) -> bool {
         false

@@ -44,8 +44,8 @@ impl<'a, 's> SourceLabels<'a, 's> {
         result
     }
 
-    pub(super) fn owner(&self) -> &EngineId {
-        self.owner
+    pub(super) fn native(&self) -> &'static dyn crate::engines::NativeEngineSpec {
+        self.native
     }
 
     pub(crate) fn name(&mut self, source: &str) -> String {

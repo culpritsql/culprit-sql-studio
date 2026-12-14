@@ -54,6 +54,10 @@ impl NativeEngineSpec for Mysql {
         culprit_mysql_knowledge::redact::public_evidence_issues(source)
     }
 
+    fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String> {
+        culprit_mysql_knowledge::failure_advice::shared_error_label(profile, error)
+    }
+
     fn declares_native_source(&self, source: &str) -> bool {
         source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
     }
