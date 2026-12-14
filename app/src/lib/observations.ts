@@ -6,7 +6,6 @@ import type { ObservationBody } from "../gen/ObservationBody";
 import type { OperationalCounter } from "../gen/OperationalCounter";
 import type { PostureSnapshot } from "../gen/PostureSnapshot";
 import type { RecordedProviderAcquisition } from "../gen/RecordedProviderAcquisition";
-import type { RecordedSourceAcquisition } from "../gen/RecordedSourceAcquisition";
 import type { SequenceCapacity } from "../gen/SequenceCapacity";
 import type { Snapshot } from "../gen/Snapshot";
 import type { SpaceUsage } from "../gen/SpaceUsage";
@@ -61,7 +60,7 @@ export const sequences = (snapshot: HasObservations): SequenceCapacity[] => allO
 export const logFailures = (snapshot: HasObservations): LoggedFailure[] => allOfKind(snapshot, "log-failure");
 export const indexUsageScope = (snapshot: HasObservations): IndexUsageScope | null => firstOfKind(snapshot, "index-usage-scope");
 export const posture = (snapshot: HasObservations): PostureSnapshot | null => firstOfKind(snapshot, "posture");
-export const sourceAcquisitions = (snapshot: HasObservations): RecordedSourceAcquisition[] => allOfKind(snapshot, "source-acquisition");
+export const sourceAcquisitions = (snapshot: HasObservations): BodyOfKind<"source-acquisition">[] => allOfKind(snapshot, "source-acquisition");
 export const providerAcquisition = (snapshot: HasObservations): RecordedProviderAcquisition | null => firstOfKind(snapshot, "provider-acquisition");
 export type StatementCounterSnapshot = BodyOfKind<"statement-work">;
 export const statementWork = (snapshot: HasObservations): StatementCounterSnapshot | null => firstOfKind(snapshot, "statement-work");

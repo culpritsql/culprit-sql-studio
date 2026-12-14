@@ -109,6 +109,7 @@ mod session;
 pub mod settings;
 mod snapshot;
 pub mod source_observation;
+pub mod source_overhead;
 pub mod source_read;
 pub use snapshot::{
     PagedSnapshotDescription, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotStreams,

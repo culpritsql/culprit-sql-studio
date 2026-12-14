@@ -344,6 +344,12 @@ fn export_protocol_declarations() {
     crate::captured_snapshot::CapturedSnapshotPosition::export(&config).unwrap();
     crate::read_metrics::ReadWorkMetrics::<()>::export(&config).unwrap();
     crate::read_metrics::ReadWorkSummary::<()>::export(&config).unwrap();
+    crate::source_overhead::SourceAcquisitionSeal::export(&config).unwrap();
+    crate::source_overhead::CapturedSourceAcquisition::<()>::export(&config).unwrap();
+    crate::source_overhead::SourceOverheadCaptureSummary::<()>::export(&config).unwrap();
+    crate::source_overhead::SourceOverheadReport::<()>::export(&config).unwrap();
+    crate::source_overhead::CollectedSourceOverheadAnalysis::<()>::export(&config).unwrap();
+    crate::source_overhead::HistoricalSourceOverhead::<()>::export(&config).unwrap();
     StatementCounterSample::export(&config).unwrap();
     StatementCounterSnapshot::<()>::export(&config).unwrap();
     StatementDistribution::export(&config).unwrap();

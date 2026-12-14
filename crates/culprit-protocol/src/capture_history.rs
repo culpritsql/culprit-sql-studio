@@ -24,6 +24,15 @@ pub enum RecordedRead<Read> {
 /// Bounded saved attachments do not change the Outbox/store retention or native collection limits.
 pub const MAX_RECORDED_OPERATIONAL_READS: usize = 32;
 
+/// A historical record has a stable original identity and a validation policy
+/// for appending it. A metadata summary has no authority to open a native read.
+pub trait SavedCapture: PartialEq {
+    const HISTORY_LIMIT: usize;
+
+    fn capture_identity(&self) -> &CaptureIdentity;
+    fn validate_saved(&self) -> Result<()>;
+}
+
 /// The host binds the authenticated original and the closed dataset roster.
 pub trait OperationalReceipt: PartialEq {
     type NativeDataset;
@@ -33,6 +42,18 @@ pub trait OperationalReceipt: PartialEq {
     fn snapshot(&self) -> Option<&StateSnapshotDescription<DatasetFields<Self::NativeDataset>>>;
 }
 
+impl<Read: OperationalReceipt> SavedCapture for Read {
+    const HISTORY_LIMIT: usize = MAX_RECORDED_OPERATIONAL_READS;
+
+    fn capture_identity(&self) -> &CaptureIdentity {
+        OperationalReceipt::capture_identity(self)
+    }
+
+    fn validate_saved(&self) -> Result<()> {
+        self.is_valid().then_some(()).ok_or_else(|| culprit_model::locate_error!(crate::invalid_page()))
+    }
+}
+
 impl<Read> RecordedRead<Read> {
     /// Replace the indivisible original when masking it would invalidate its receipt.
     pub fn withhold_for_sharing(&mut self, reason: culprit_model::i18n::Message) {
@@ -40,7 +61,7 @@ impl<Read> RecordedRead<Read> {
     }
 }
 
-impl<Read: OperationalReceipt> RecordedRead<Read> {
+impl<Read: SavedCapture> RecordedRead<Read> {
     /// A withheld entry still occupies its own position. It cannot identify another entry.
     fn capture_identity(&self) -> Option<&CaptureIdentity> {
         match self {
@@ -60,11 +81,9 @@ impl<Read: OperationalReceipt> RecordedRead<Read> {
     where
         Read: 'a,
     {
-        if !read.is_valid() {
-            return Err(culprit_model::locate_error!(crate::invalid_page()));
-        }
+        read.validate_saved()?;
         let candidate = Self::Captured { read };
-        let append = CaptureHistory::classify(records).requires_append(&candidate, MAX_RECORDED_OPERATIONAL_READS)?;
+        let append = CaptureHistory::classify(records).requires_append(&candidate, Read::HISTORY_LIMIT)?;
         Ok(append.then_some(candidate))
     }
 
@@ -82,7 +101,7 @@ struct CaptureHistory<'a, Read> {
     stored: usize,
 }
 
-impl<'a, Read: OperationalReceipt> CaptureHistory<'a, Read> {
+impl<'a, Read: SavedCapture> CaptureHistory<'a, Read> {
     fn classify(records: impl IntoIterator<Item = &'a RecordedRead<Read>>) -> Self {
         let mut history = Self { positions: HashMap::new(), entries: Vec::new(), stored: 0 };
         for record in records {

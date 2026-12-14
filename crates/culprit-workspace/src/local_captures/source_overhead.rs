@@ -28,7 +28,7 @@ impl LocalSourceOverhead {
     }
     pub fn original(&self) -> Option<&CapturedSourceAcquisition> {
         match &self.original {
-            RecordedSourceAcquisition::Captured { original } => Some(original),
+            RecordedSourceAcquisition::Captured { read: original } => Some(original),
             _ => None,
         }
     }
@@ -39,7 +39,7 @@ impl LocalSourceOverhead {
     #[cfg(feature = "collector")]
     pub(crate) fn into_original(self) -> Result<Box<CapturedSourceAcquisition>> {
         match self.original {
-            RecordedSourceAcquisition::Captured { original } => Ok(original),
+            RecordedSourceAcquisition::Captured { read: original } => Ok(original),
             _ => Err(DeliveryProblem::InvalidContract.error()),
         }
     }
@@ -121,7 +121,7 @@ mod tests {
         LocalSourceOverhead {
             connection: connection.into(),
             bytes_read: 0,
-            original: RecordedSourceAcquisition::Captured { original: Box::new(original) },
+            original: RecordedSourceAcquisition::Captured { read: Box::new(original) },
             report: HistoricalSourceOverhead::Unavailable { reason: "unused".into() },
             route: Some(binding),
         }

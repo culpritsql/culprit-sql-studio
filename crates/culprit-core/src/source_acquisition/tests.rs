@@ -1,6 +1,5 @@
 use super::{
     CapturedSourceAcquisition, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition, SourceAcquisitionSeal,
-    append_source_acquisition, original_acquisitions,
 };
 use crate::{SourceOverheadEvidence, telemetry::ReadWorkMetrics};
 use culprit_model::{CaptureIdentity, CaptureRevision, error_detail::CollectionStop, plan::digest};
@@ -147,27 +146,53 @@ fn provisional_metadata_is_inspectable_but_never_replaces_a_later_sealed_origina
     assert!(original.is_valid());
     assert!(!original.is_saveable());
     let mut recorded = vec![];
-    assert!(append_source_acquisition(&mut recorded, original).is_err());
+    assert!(RecordedSourceAcquisition::append(&mut recorded, original).is_err());
     assert!(recorded.is_empty());
 }
+#[test]
+fn appending_an_acquisition_keeps_other_observations_in_place_and_refuses_a_competing_body() {
+    let mut snapshot: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    let first = Box::new(original());
+    snapshot.append_source_acquisition(first.clone()).unwrap();
+    snapshot.set_posture(Some(Box::default()));
+    let before = snapshot.observations.clone();
+    snapshot.append_source_acquisition(first.clone()).unwrap();
+    assert_eq!(snapshot.observations, before);
+
+    let conflict =
+        CapturedSourceAcquisition::captured(digest(b"another manifest"), first.seal, first.summary.clone()).unwrap();
+    assert!(snapshot.append_source_acquisition(Box::new(conflict)).is_err());
+    assert_eq!(snapshot.observations, before);
+    let mut later = first.summary.clone();
+    later.capture.observation_id = "f".repeat(32);
+    let next = CapturedSourceAcquisition::captured(digest(b"next manifest"), first.seal, later).unwrap();
+    snapshot.append_source_acquisition(Box::new(next)).unwrap();
+    assert_eq!(&snapshot.observations[..before.len()], before);
+    let records = snapshot.source_acquisitions_vec();
+    let value = serde_json::to_value(&records).unwrap();
+    assert_eq!(value[0]["read"], serde_json::to_value(first).unwrap());
+    assert_eq!(serde_json::from_value::<Vec<RecordedSourceAcquisition>>(value).unwrap(), records);
+}
+
 #[test]
 fn exact_replays_are_idempotent_conflicting_same_revisions_refuse_and_distinct_captures_coexist() {
     let first = Box::new(original());
     let mut recorded = vec![];
-    append_source_acquisition(&mut recorded, first.clone()).unwrap();
-    append_source_acquisition(&mut recorded, first.clone()).unwrap();
+    RecordedSourceAcquisition::append(&mut recorded, first.clone()).unwrap();
+    RecordedSourceAcquisition::append(&mut recorded, first.clone()).unwrap();
     assert_eq!(recorded.len(), 1);
     let changed = Box::new(
         CapturedSourceAcquisition::captured(digest(b"changed body"), first.seal, first.summary.clone()).unwrap(),
     );
-    assert!(append_source_acquisition(&mut recorded, changed.clone()).is_err());
-    recorded.push(RecordedSourceAcquisition::Captured { original: changed });
-    assert!(original_acquisitions(&recorded)[0].is_err());
+    assert!(RecordedSourceAcquisition::append(&mut recorded, changed.clone()).is_err());
+    recorded.push(RecordedSourceAcquisition::Captured { read: changed });
+    assert!(RecordedSourceAcquisition::replay(&recorded)[0].is_err());
     let mut second = first.summary.clone();
     second.capture.revision.as_mut().unwrap().sequence = "3".into();
     let second = Box::new(CapturedSourceAcquisition::captured(digest(b"other capture"), first.seal, second).unwrap());
-    let mut fresh = vec![RecordedSourceAcquisition::Captured { original: first }];
-    append_source_acquisition(&mut fresh, second).unwrap();
+    let mut fresh = vec![RecordedSourceAcquisition::Captured { read: first }];
+    RecordedSourceAcquisition::append(&mut fresh, second).unwrap();
     assert_eq!(fresh.len(), 2);
 }
 #[test]
@@ -177,7 +202,7 @@ fn bounded_history_refuses_overflow_without_dropping_durable_originals_or_healin
     for sequence in 1..=MAX_RECORDED_SOURCE_ACQUISITIONS {
         let mut summary = first.summary.clone();
         summary.capture.revision.as_mut().unwrap().sequence = sequence.to_string();
-        append_source_acquisition(
+        RecordedSourceAcquisition::append(
             &mut recorded,
             Box::new(
                 CapturedSourceAcquisition::captured(digest(sequence.to_string().as_bytes()), first.seal, summary)
@@ -190,11 +215,11 @@ fn bounded_history_refuses_overflow_without_dropping_durable_originals_or_healin
     let mut summary = first.summary.clone();
     summary.capture.revision.as_mut().unwrap().sequence = "99".into();
     let overflow = CapturedSourceAcquisition::captured(digest(b"extra"), first.seal, summary).unwrap();
-    assert!(append_source_acquisition(&mut recorded, Box::new(overflow)).is_err());
+    assert!(RecordedSourceAcquisition::append(&mut recorded, Box::new(overflow)).is_err());
     assert_eq!(recorded, before);
-    let RecordedSourceAcquisition::Captured { original } = &recorded[0] else { panic!() };
+    let RecordedSourceAcquisition::Captured { read: original } = &recorded[0] else { panic!() };
     recorded.push(RecordedSourceAcquisition::Captured {
-        original: Box::new(
+        read: Box::new(
             CapturedSourceAcquisition::captured(
                 digest(b"conflict beyond cap"),
                 original.seal,
@@ -203,5 +228,5 @@ fn bounded_history_refuses_overflow_without_dropping_durable_originals_or_healin
             .unwrap(),
         ),
     });
-    assert!(original_acquisitions(&recorded)[0].is_err());
+    assert!(RecordedSourceAcquisition::replay(&recorded)[0].is_err());
 }

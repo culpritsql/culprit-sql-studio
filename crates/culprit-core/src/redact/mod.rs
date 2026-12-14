@@ -151,9 +151,7 @@ fn redact_snapshot_with<E>(
             true
         }
         crate::ObservationBody::SourceAcquisition(recorded) => {
-            *recorded = crate::RecordedSourceAcquisition::Unavailable {
-                reason: culprit_model::message!("view.source_overhead.sharing_withheld"),
-            };
+            recorded.withhold_for_sharing(culprit_model::message!("view.source_overhead.sharing_withheld"));
             true
         }
         crate::ObservationBody::Engine(fact) => match fact.withdraw_for_sharing(&lookup) {
