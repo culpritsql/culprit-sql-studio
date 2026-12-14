@@ -625,7 +625,7 @@ mod evidence {
             MeasuredAccessCheck(CheckDecl::new(CheckId::parse("fixture-measured-access").unwrap(), Category::Queries));
         let duplicate_slot =
             MeasuredAccessCheck(CheckDecl::new(CheckId::parse("fixture-measured-access").unwrap(), Category::Queries));
-        let repeated = RepeatedRequestDiagnosis::new(CheckId::parse("repeated-request").unwrap());
+        let repeated = RepeatedRequestDiagnosis::bind();
         let checks: [&dyn Check; 3] = [&measured, &duplicate_slot, &repeated];
 
         // Foreign roster cannot analyze a seventh-engine scan.
