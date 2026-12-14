@@ -111,7 +111,6 @@ pub(super) fn retention_slot_proofs(snapshot: &Snapshot) -> Vec<RetentionSlotPro
 pub(super) fn core_inputs(snapshot: &Snapshot) -> RefinementInputs {
     RefinementInputs {
         retention_slots: retention_slot_proofs(snapshot),
-        cold_updates: RefinementInputs::cold_updates_from_tables(&snapshot.tables),
         matched_tuning_population: crate::analysis::tuning::plan_workload(snapshot).is_some(),
     }
 }

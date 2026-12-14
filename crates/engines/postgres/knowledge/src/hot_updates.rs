@@ -162,7 +162,11 @@ fn evidence(cold: ColdUpdates<'_>) -> Decision<ColdUpdates<'_>> {
         subject_key: name.clone(),
         subject: Subject { kind: SubjectKind::Table, name },
         evidence: Evidence { metrics, ..Evidence::default() },
-        facts: FindingFacts { cause: Some(FindingCause::HotUpdates), ..FindingFacts::default() },
+        facts: FindingFacts {
+            cause: Some(FindingCause::HotUpdates),
+            catalog_refs: vec![cold.table.into()],
+            ..FindingFacts::default()
+        },
         rate_basis: Default::default(),
         tense: Tense::Current,
         case: cold,

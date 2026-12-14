@@ -14,7 +14,7 @@ pub mod writes;
 
 use crate::table_catalog::{TableCatalogIndex, TableMatch};
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use crate::workload_evidence::RecordedStatements;
 use culprit_check_kit::evidence::query_is_history;
@@ -418,38 +418,8 @@ impl<R> RefinePlanVariant for PlanVariant<R> {
 pub struct RefinementInputs {
     /// Positive retention correlation: replication slots uniquely holding back a complete cleanup horizon.
     pub retention_slots: Vec<RetentionSlotProof>,
-    /// HOT-update populations: lowercased `schema.table` -> non-HOT (`updates - hot_updates`) counts.
-    pub cold_updates: BTreeMap<String, f64>,
     /// Installed-recommendation match: whether native tuning advice qualifies against the active workload population.
     pub matched_tuning_population: bool,
-}
-
-impl RefinementInputs {
-    /// Compute non-HOT update populations (`updates - hot_updates`) from catalog table statistics.
-    pub fn cold_updates_from_tables<Tb: RefineTable>(tables: &[Tb]) -> BTreeMap<String, f64> {
-        let mut seen = BTreeSet::new();
-        let mut out = BTreeMap::new();
-        for table in tables {
-            let key = table.table_stat().qualified().to_ascii_lowercase();
-            if !seen.insert(key.clone()) {
-                continue;
-            }
-            if let Some(cold) = table.table_stat().updates.zip(table.hot_updates()).map(|(updates, hot)| updates - hot)
-            {
-                out.insert(key, cold);
-            }
-        }
-        out
-    }
-
-    /// Build portable refinement inputs directly from a `SnapshotBase`.
-    pub fn from_base(base: &SnapshotBase) -> Self {
-        Self {
-            retention_slots: Vec::new(),
-            cold_updates: Self::cold_updates_from_tables(&base.fields().tables),
-            matched_tuning_population: false,
-        }
-    }
 }
 
 /// Borrowed snapshot data read by portable refinement rules.
@@ -587,6 +557,20 @@ impl<'a, F, P: RefinePlan, C, V, W, Tb: RefineTable> RefineContext<'a, F, P, C, 
 
     fn catalog(&self) -> &TableCatalogIndex {
         self.catalog.get_or_init(|| TableCatalogIndex::build(self.snapshot.tables, self.profile.grammar()))
+    }
+
+    /// Catalog observations are already decoded. A grammar-aware lookup rejects
+    /// ambiguities, then the original spelling must match both components.
+    fn observed_table(&self, finding: &impl RefinableFinding) -> Option<usize> {
+        let (schema, name) = table_subject(finding)?;
+        let grammar = self.profile.grammar();
+        let TableMatch::Unique(position) = self
+            .catalog()
+            .lookup(Some(normalized_catalog_ident(schema, grammar)), normalized_catalog_ident(name, grammar))?
+        else {
+            return None;
+        };
+        (self.snapshot.tables[position].identity() == (schema, name)).then_some(position)
     }
 
     fn successor(&self, query: &QueryStat<P, C, V, W>) -> SuccessorResult<'a, QueryStat<P, C, V, W>> {
@@ -1061,18 +1045,16 @@ pub fn missing_index_serves_scan(missing_keys: &[String], scan_keys: &[String]) 
     missing_keys.first().is_some_and(|lead| scan_keys.iter().any(|k| k.eq_ignore_ascii_case(lead)))
 }
 
-/// A finding's affected table, even when its displayed subject is a particular index.
-pub(crate) fn finding_table<F: RefinableFinding>(f: &F) -> String {
-    f.facts().table.as_deref().unwrap_or(&f.finding().subject.name).to_ascii_lowercase()
-}
-
-/// The position of the finding that establishes `cause` on `table` (`schema.table`, lowercased).
-pub(crate) fn position_on<F: RefinableFinding>(findings: &[F], cause: FindingCause, table: &str) -> Option<usize> {
-    findings.iter().position(|f| f.facts().cause == Some(cause) && finding_table(f) == table)
-}
-
-pub(crate) fn leaf(table: &str) -> &str {
-    table.rsplit('.').next().unwrap_or(table)
+/// A table subject has a catalog owner. The label must agree with that
+/// owner, but cannot distinguish identifiers that contain a dot.
+pub(crate) fn table_subject(finding: &impl RefinableFinding) -> Option<(&str, &str)> {
+    let subject = &finding.finding().subject;
+    if subject.kind != SubjectKind::Table {
+        return None;
+    }
+    let (schema, table) = crate::table_catalog::table_reference(&finding.facts().catalog_refs)?;
+    let name = subject.name.strip_prefix(schema)?.strip_prefix('.')?;
+    (name == table).then_some((schema, table))
 }
 
 #[cfg(test)]
