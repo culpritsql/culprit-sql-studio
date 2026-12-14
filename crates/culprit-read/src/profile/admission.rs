@@ -120,7 +120,7 @@ impl<S: ProfileSelection> SourceProfileAdmission<S> {
     }
 
     /// Supervise an already selected source using this exact revocable approval.
-    pub fn watch_source<D: super::ProfileDomain>(
+    pub fn watch_source<D: super::ProfileDomain<Request = S::Request>>(
         &self,
         source: Box<dyn culprit_protocol::CaptureSource<D>>,
     ) -> Box<dyn culprit_protocol::CaptureSource<D>> {
