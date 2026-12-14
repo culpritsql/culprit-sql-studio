@@ -3,7 +3,7 @@ import type { IndexStat } from "../../gen/IndexStat";
 import type { Report } from "../../gen/Report";
 import type { TableStat } from "../../gen/TableStat";
 import { t } from "../../lib/i18n";
-import { columnMembership, referenceOf, tableKey, type TableRelations } from "../../lib/schema-model";
+import { columnMembership, referenceOf, tableKey, tableLabel, type TableRelations } from "../../lib/schema-model";
 
 /** Each column with its type, the indexes it is a key of, and the foreign key it references. */
 export function Columns({
@@ -21,7 +21,7 @@ export function Columns({
 }) {
   const columns = report.snapshot.columns.filter((c) => c.schema === table.schema && c.table === table.name).sort((a, b) => a.ordinal - b.ordinal);
   if (columns.length === 0) {
-    const note = report.snapshot.notes.find((n) => n.collector === "catalog" && n.table === tableKey(table));
+    const note = report.snapshot.notes.find((n) => n.collector === "catalog" && n.table === tableLabel(table));
     return <div className="notice">{note?.message.text ?? t("ui.columns.no_metadata")}</div>;
   }
   return (
@@ -62,7 +62,7 @@ export function Columns({
                     {c.generated && <span className="tag">{t("ui.columns.generated")}</span>}
                   </span>
                   {ref && (
-                    <button type="button" className="fk-link" title={t("ui.columns.foreign_key", { target: `${ref.ref_table}.${ref.ref_columns[0]}`, name: ref.name })} onClick={() => onOpenTable(`${ref.ref_schema}.${ref.ref_table}`)}>
+                    <button type="button" className="fk-link" title={t("ui.columns.foreign_key", { target: `${ref.ref_table}.${ref.ref_columns[0]}`, name: ref.name })} onClick={() => onOpenTable(tableKey({ schema: ref.ref_schema, name: ref.ref_table }))}>
                       <Link2 size={11} />
                       <span>{ref.ref_table}.{ref.ref_columns[0]}</span>
                     </button>

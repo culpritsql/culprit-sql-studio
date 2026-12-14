@@ -5,7 +5,7 @@ import type { TableStat } from "../gen/TableStat";
 import { bytes, count, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
-import { fuzzy, isIndexAddition, isIndexCleanup, tableFindings, tableKey } from "../lib/schema-model";
+import { fuzzy, isIndexAddition, isIndexCleanup, tableFindings, tableKey, tableLabel } from "../lib/schema-model";
 import { getState, setState, useStore } from "../lib/store";
 import { DriftPanel } from "../components/DriftPanel";
 import { SchemaTable } from "./SchemaTable";
@@ -102,7 +102,7 @@ export function Schema({ report }: { report: Report }) {
       const key = tableKey(table);
       // Prefer matches inside the table name (what the row shows); fall back to `schema.table`.
       const own = fuzzy(table.name, query);
-      const wide = own ? null : fuzzy(key, query);
+      const wide = own ? null : fuzzy(tableLabel(table), query);
       if (!own && !wide) continue;
       const offset = table.schema.length + 1;
       out.push({
@@ -328,7 +328,7 @@ export function Schema({ report }: { report: Report }) {
                     role="option"
                     aria-selected={!advising && e.key === current?.key}
                     className={`tl-row ${!advising && e.key === current?.key ? "on" : ""}`}
-                    title={`${e.key} · ${rowCount(e.table.rows)} · ${bytes(e.table.total_bytes)}`}
+                    title={`${tableLabel(e.table)} · ${rowCount(e.table.rows)} · ${bytes(e.table.total_bytes)}`}
                     onClick={() => (setSelected(e.key), setAdvising(false))}
                   >
                     <span className="tl-name">{highlight(e.table.name, e.hits)}</span>

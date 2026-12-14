@@ -9,6 +9,7 @@ import { EngineBadge } from "./EngineBadge";
 import { useHotkeys } from "../lib/hotkeys";
 import { currentReport, loadSaved, openConnection, scan, setState, useStore, type View } from "../lib/store";
 import { keys } from "../lib/keys";
+import { tableKey, tableLabel } from "../lib/schema-model";
 import { canScreenshot, screenshotWorkspace } from "../lib/screenshot";
 import { checkForUpdates, installUpdate, restartToUpdate, setAutoCheck, useAutoCheck, useUpdate } from "../lib/updates";
 
@@ -137,12 +138,12 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
     );
     report?.snapshot.tables.forEach((table) =>
       list.push({
-        id: `t:${table.schema}.${table.name}`,
+        id: `t:${tableKey(table)}`,
         section: t("ui.palette.section.tables"),
-        title: `${table.schema}.${table.name}`,
+        title: tableLabel(table),
         hint: table.rows != null ? rowCount(table.rows) : t("ui.palette.table"),
         icon: icon(<Table2 size={13} />),
-        run: () => setState({ view: "schema", schemaTable: `${table.schema}.${table.name}`, palette: false }),
+        run: () => setState({ view: "schema", schemaTable: tableKey(table), palette: false }),
       }),
     );
     report?.snapshot.workload?.queries.forEach((q) =>
