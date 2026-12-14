@@ -2,12 +2,7 @@
 #[cfg(test)]
 export_bindings!(ActivityCensusRead,);
 
-use super::{
-    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, CollectionDescription, Deserialize, Error, Result,
-    Serialize, TS,
-};
-use culprit_model::error_detail::CollectionStop;
-use culprit_protocol::activity::MAX_ACTIVITY_FRAME_OBSERVATIONS;
+use super::{ActivityFrameEvidence, ActivityObservation, CollectionDescription, Deserialize, Result, Serialize, TS};
 #[cfg(test)]
 use {
     super::SessionNativeContext,
@@ -39,24 +34,12 @@ impl ActivityCensusRead {
         Ok(read)
     }
     pub fn frame(&self) -> Result<ActivityFrameEvidence<'_>> {
-        self.frame_with_context_error(|| CollectionStop::InvalidPage.error())
+        ActivityFrameEvidence::census(&self.source, &self.observations, self.read_complete)
     }
 
     /// Check the entire frame shape before binding the rows to their native source.
     pub fn live_frame(&self) -> Result<ActivityFrameEvidence<'_>> {
-        self.frame_with_context_error(|| culprit_model::EngineRefusal::InvalidSource.into())
-    }
-
-    fn frame_with_context_error(&self, context_error: fn() -> Error) -> Result<ActivityFrameEvidence<'_>> {
-        if self.observations.len() > MAX_ACTIVITY_FRAME_OBSERVATIONS {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        let rows = self
-            .observations
-            .iter()
-            .map(|observation| ActivityFrameRow { observation, reference: None })
-            .collect::<Vec<_>>();
-        ActivityFrameEvidence::with_context_error(&self.source, &rows, self.read_complete, context_error)
+        ActivityFrameEvidence::live_census(&self.source, &self.observations, self.read_complete)
     }
     pub fn is_valid(&self) -> bool {
         self.frame().is_ok()

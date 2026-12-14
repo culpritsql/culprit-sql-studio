@@ -25,6 +25,24 @@ pub trait PageActivityFrame<Row> {
     fn page_activity(&self) -> crate::page_wait_blocking::OriginalFrame<'_, Row>;
 }
 
+impl<Row: culprit_protocol::activity::ActivityFrameEntry, Source: culprit_protocol::activity::ActivityFocusSource>
+    PageActivityFrame<Row> for culprit_protocol::activity::ActivityFrameEvidence<'_, Row, Source>
+{
+    fn activity_source(&self) -> &impl culprit_protocol::activity::ActivityFocusSource {
+        self.source()
+    }
+    fn page_activity(&self) -> crate::page_wait_blocking::OriginalFrame<'_, Row> {
+        crate::page_wait_blocking::OriginalFrame {
+            source: self.source_name(),
+            native: self.native(),
+            context: self.context(),
+            index: self.index(),
+            references: self.references(),
+            read_complete: self.read_complete(),
+        }
+    }
+}
+
 impl<N: RequestSession, L: ActivityLock> crate::page_wait_blocking::OriginalFrame<'_, RequestPoint<N, L>> {
     fn matches_participant(
         &self,
