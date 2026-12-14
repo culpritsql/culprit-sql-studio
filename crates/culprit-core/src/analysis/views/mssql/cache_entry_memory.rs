@@ -1,16 +1,30 @@
 //! Bind whole-entry plan-cache memory observations to the owner's pure interpreter.
+use crate::telemetry::{CollectionDescription, SourceObservation};
 use culprit_model::coverage::SourceOutcome;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Result, locate_error};
-use culprit_mssql::plan_cache::memory::report::{self as owner, CacheEntryMemoryInput, CacheEntryMemoryRow};
+use culprit_mssql::plan_cache::memory::report::{self as owner, CacheEntryMemoryRow, CacheEntryPopulation};
 use culprit_mssql_portable::reports::cache_memory::CacheEntryMemoryReport;
 use culprit_protocol::NativeReadContext;
 
-pub struct CacheEntryMemoryEvidence<'a> {
-    pub context: &'a NativeReadContext,
-    pub observations: &'a [&'a crate::Observation],
-    pub source: Option<&'a SourceOutcome>,
-    /// Archive completeness is independent of the native source's intentionally selected population.
-    pub read_complete: bool,
+pub fn captured<'a>(
+    source: &CollectionDescription,
+    observations: &[&'a crate::Observation],
+    outcome: SourceOutcome,
+    read_complete: bool,
+) -> Result<CacheEntryPopulation<'a>> {
+    let SourceObservation::Snapshot {
+        header: None,
+        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CacheEntryMemoryScope { focus })),
+        ..
+    } = &source.observation
+    else {
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+    };
+    let context = source.snapshot_read_context()?;
+    owner::validate_header(&context, observations.len())?;
+    let rows = unpack(observations)?;
+    CacheEntryPopulation::captured(context, focus, &rows, outcome, read_complete)
 }
 
 pub fn explain(
@@ -21,30 +35,6 @@ pub fn explain(
     owner::validate_header(context, observations.len())?;
     let rows = unpack(observations)?;
     owner::explain(context, &rows, source)
-}
-
-pub fn compare(
-    previous: CacheEntryMemoryEvidence<'_>,
-    current: CacheEntryMemoryEvidence<'_>,
-) -> Result<CacheEntryMemoryReport> {
-    owner::validate_header(previous.context, previous.observations.len())?;
-    let before = unpack(previous.observations)?;
-    owner::validate_header(current.context, current.observations.len())?;
-    let after = unpack(current.observations)?;
-    owner::compare(
-        CacheEntryMemoryInput {
-            context: previous.context,
-            rows: &before,
-            source: previous.source,
-            read_complete: previous.read_complete,
-        },
-        CacheEntryMemoryInput {
-            context: current.context,
-            rows: &after,
-            source: current.source,
-            read_complete: current.read_complete,
-        },
-    )
 }
 
 fn unpack<'a>(observations: &[&'a crate::Observation]) -> Result<Vec<CacheEntryMemoryRow<'a>>> {

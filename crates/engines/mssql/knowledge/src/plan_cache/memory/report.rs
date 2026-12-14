@@ -11,7 +11,6 @@ use super::{CacheEntryStatement, MAX_CACHE_ENTRY_STATEMENTS, MssqlCacheEntryMemo
 
 mod comparison;
 mod set_options;
-pub use comparison::{CacheEntryMemoryInput, compare};
 
 pub use culprit_mssql_portable::reports::cache_memory::{
     CacheEntryContextDifference, CacheEntryMemoryExplanation, CacheEntryMemoryReport, CacheEntryPopulationComparison,
@@ -31,6 +30,61 @@ pub fn explain(
     source: Option<&SourceOutcome>,
 ) -> Result<CacheEntryMemoryReport> {
     let entries = validate(context, rows, source)?;
+    Ok(render_population(context, &entries, source))
+}
+
+/// A population keeps the exact native scope, separate from the completeness
+/// of the archive read. Both views use the same validated, ordered entries.
+pub struct CacheEntryPopulation<'a> {
+    context: NativeReadContext,
+    entries: Vec<Entry<'a>>,
+    source: Option<SourceOutcome>,
+    read_complete: bool,
+}
+
+impl<'a> CacheEntryPopulation<'a> {
+    pub fn observed(
+        context: NativeReadContext,
+        rows: &[CacheEntryMemoryRow<'a>],
+        source: Option<SourceOutcome>,
+        read_complete: bool,
+    ) -> Result<Self> {
+        let entries = validate(&context, rows, source.as_ref())?;
+        Ok(Self { context, entries, source, read_complete })
+    }
+
+    pub fn captured(
+        mut context: NativeReadContext,
+        focus: &super::CacheEntryMemoryFocus,
+        rows: &[CacheEntryMemoryRow<'a>],
+        source: SourceOutcome,
+        read_complete: bool,
+    ) -> Result<Self> {
+        if !focus.is_valid()
+            || !focus.matches_capture(&context.target, &context.partition, &context.observed_from)
+            || rows.iter().any(|row| !focus.matches_entry(row.entry))
+        {
+            return Err(locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
+        }
+        // A writable executor cannot prove the role of an earlier statement selection.
+        context.database_writable = focus.context.database_writable;
+        Self::observed(context, rows, Some(source), read_complete)
+    }
+
+    pub fn explain(&self, baseline: Option<&Self>) -> Result<CacheEntryMemoryReport> {
+        let report = render_population(&self.context, &self.entries, self.source.as_ref());
+        match baseline {
+            Some(previous) => comparison::compare(previous, self, report),
+            None => Ok(report),
+        }
+    }
+}
+
+fn render_population(
+    context: &NativeReadContext,
+    entries: &[Entry<'_>],
+    source: Option<&SourceOutcome>,
+) -> CacheEntryMemoryReport {
     let mut limitations = vec![
         t!("view.cache_entry_memory.limit.selected"),
         t!("view.cache_entry_memory.limit.memory"),
@@ -51,7 +105,7 @@ pub fn explain(
         }
         Some(SourceState::Collected | SourceState::Empty) => {}
     }
-    Ok(CacheEntryMemoryReport {
+    CacheEntryMemoryReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
         title: t!("view.cache_entry_memory.title"),
@@ -65,10 +119,10 @@ pub fn explain(
             )
         },
         limitations,
-        context_differences: if context.has_qualified_local_owner() { differences(&entries) } else { vec![] },
-        entries: entries.into_iter().map(|(key, entry)| render(key, entry)).collect(),
+        context_differences: if context.has_qualified_local_owner() { differences(entries) } else { vec![] },
+        entries: entries.iter().map(|(key, entry)| render(key, entry)).collect(),
         comparison: None,
-    })
+    }
 }
 
 type Entry<'a> = (&'a str, &'a MssqlCacheEntryMemory);

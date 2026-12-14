@@ -2,44 +2,35 @@
 use culprit_model::locate_error;
 
 use super::{
-    CacheEntryContextDifference, CacheEntryMemoryReport, CacheEntryMemoryRow, CacheEntryPopulationComparison,
-    CacheEntryRetainedChange, Entry, Metric, MssqlCacheEntryMemory, NativeReadContext, Result, SourceOutcome,
-    SourceState, canonical_time, entry_words, explain, format, invalid, key, known_keys, same_cache_keys_except,
-    same_native_statement, set_options, t, validate,
+    CacheEntryContextDifference, CacheEntryMemoryReport, CacheEntryPopulation, CacheEntryPopulationComparison,
+    CacheEntryRetainedChange, Entry, Metric, MssqlCacheEntryMemory, Result, SourceOutcome, SourceState, canonical_time,
+    entry_words, format, invalid, key, known_keys, same_cache_keys_except, same_native_statement, set_options, t,
 };
 
-pub struct CacheEntryMemoryInput<'a> {
-    pub context: &'a NativeReadContext,
-    pub rows: &'a [CacheEntryMemoryRow<'a>],
-    pub source: Option<&'a SourceOutcome>,
-    /// Archive completeness is independent of the native source's intentionally selected population.
-    pub read_complete: bool,
-}
-
-pub fn compare(
-    previous: CacheEntryMemoryInput<'_>,
-    current: CacheEntryMemoryInput<'_>,
+pub(super) fn compare(
+    previous: &CacheEntryPopulation<'_>,
+    current: &CacheEntryPopulation<'_>,
+    mut report: CacheEntryMemoryReport,
 ) -> Result<CacheEntryMemoryReport> {
-    let before = validate(previous.context, previous.rows, previous.source)?;
-    let after = validate(current.context, current.rows, current.source)?;
-    let mut report = explain(current.context, current.rows, current.source)?;
-    if let Some(reason) = refusal(&previous, &current) {
+    let before = &previous.entries;
+    let after = &current.entries;
+    if let Some(reason) = refusal(previous, current) {
         report.limitations.push(reason.words());
         return Ok(report);
     }
-    let anchors = retained_entries(&before, &after)?;
+    let anchors = retained_entries(before, after)?;
     if anchors.is_empty() {
         report.limitations.push(t!("view.cache_entry_memory.comparison.unavailable_anchor"));
         return Ok(report);
     }
-    let bytes_before = selected_bytes(&before)?;
-    let bytes_after = selected_bytes(&after)?;
+    let bytes_before = selected_bytes(before)?;
+    let bytes_after = selected_bytes(after)?;
     let mut limitations =
         vec![t!("view.cache_entry_memory.comparison.limit.selected"), t!("view.cache_entry_memory.limit.lookups")];
     if before.iter().any(|(_, entry)| !known_keys(entry)) || after.iter().any(|(_, entry)| !known_keys(entry)) {
         limitations.push(t!("view.cache_entry_memory.limit.keys"));
     }
-    let additional_contexts = additional_contexts(&before, &after, &anchors);
+    let additional_contexts = additional_contexts(before, after, &anchors);
     let retained_entries = anchors.into_iter().map(render_retained).collect();
     report.comparison = Some(Box::new(CacheEntryPopulationComparison {
         title: t!("view.cache_entry_memory.comparison.title"),
@@ -79,7 +70,7 @@ impl Refusal {
     }
 }
 
-fn refusal(previous: &CacheEntryMemoryInput<'_>, current: &CacheEntryMemoryInput<'_>) -> Option<Refusal> {
+fn refusal(previous: &CacheEntryPopulation<'_>, current: &CacheEntryPopulation<'_>) -> Option<Refusal> {
     if !previous.read_complete || !current.read_complete {
         return Some(Refusal::Incomplete);
     }
@@ -88,13 +79,13 @@ fn refusal(previous: &CacheEntryMemoryInput<'_>, current: &CacheEntryMemoryInput
             matches!(source.state, SourceState::Collected | SourceState::Partial | SourceState::Empty)
         })
     };
-    if !readable(previous.source)
-        || !readable(current.source)
-        || previous.source.map(|source| &source.source) != current.source.map(|source| &source.source)
+    if !readable(previous.source.as_ref())
+        || !readable(current.source.as_ref())
+        || previous.source.as_ref().map(|source| &source.source) != current.source.as_ref().map(|source| &source.source)
     {
         return Some(Refusal::Source);
     }
-    let (before, after) = (previous.context, current.context);
+    let (before, after) = (&previous.context, &current.context);
     if !after.matches_earlier_scope(before) {
         return Some(Refusal::Scope);
     }

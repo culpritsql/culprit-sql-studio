@@ -78,6 +78,37 @@ fn focus() -> CacheEntryMemoryFocus {
 }
 
 #[test]
+fn empty_cache_populations_still_require_the_original_process_clock_and_statement_selection() {
+    use super::report::CacheEntryPopulation;
+    use culprit_model::{SourceId, SourceOutcome, SourceState};
+
+    let source = SourceOutcome {
+        source: SourceId::parse("selected-cache-memory").unwrap(),
+        state: SourceState::Empty,
+        reason: None,
+    };
+    let selected = focus();
+    let bind = |original: &CacheEntryMemoryFocus| {
+        CacheEntryPopulation::captured(read_context(), original, &[], source.clone(), true)
+    };
+    let report = bind(&selected).unwrap().explain(None).unwrap();
+    assert_eq!(report.source_state, Some(SourceState::Empty));
+    assert!(report.entries.is_empty());
+
+    let mut foreign = selected.clone();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut foreign.context.partition else { panic!() };
+    *epoch = Some("different-process".into());
+    assert!(foreign.is_valid());
+    assert!(bind(&foreign).is_err());
+    let mut later = selected.clone();
+    later.context.observed_until = "2020-01-01T12:00:00.000000001Z".into();
+    assert!(later.is_valid());
+    assert!(bind(&later).is_err());
+    let missing = CacheEntryMemoryFocus { statements: vec![], ..selected };
+    assert!(bind(&missing).is_err());
+}
+
+#[test]
 fn one_whole_entry_keeps_multiple_statements_without_duplicating_or_rounding_its_counters() {
     let original = entry();
     assert!(original.is_valid());
