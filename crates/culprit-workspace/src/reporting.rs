@@ -134,7 +134,7 @@ impl<'a> ReportSelection<'a> {
             .map(|(index, _)| index)
     }
 
-    /// `None` means there is no query history. Otherwise, whether that history contains the id.
+    /// `None` means there is no query history. Only a unique, nonblank ID selects a query.
     pub fn contains_query(&self, id: &str) -> Option<bool> {
         self.0.snapshot.workload.as_ref().map(|workload| workload.query(id).is_some())
     }

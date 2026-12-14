@@ -1,11 +1,10 @@
 //! A workload and the source coverage that can authorize conclusions about its statements.
 use std::cell::OnceCell;
-use std::collections::HashMap;
 
 use culprit_check_kit::evidence::{complete_workload, query_is_history};
 use culprit_check_kit::workload_finding::{index_work_is_material, query_impact};
 use culprit_model::SourceOutcome;
-use culprit_model::workload::{QueryStat, Workload};
+use culprit_model::workload::{QueryPositions, QueryStat, Workload};
 
 type LinkedQueries<'a, Query> = Option<Vec<&'a Query>>;
 
@@ -18,7 +17,7 @@ pub(crate) fn same_display_key<P, C, V, W>(query: &QueryStat<P, C, V, W>, displa
 pub(crate) struct RecordedStatements<'a, P, C, V, W> {
     pub(crate) workload: Option<&'a Workload<P, C, V, W>>,
     pub(crate) complete: bool,
-    positions: OnceCell<HashMap<&'a str, usize>>,
+    positions: OnceCell<QueryPositions<'a>>,
 }
 
 impl<'a, P, C, V, W> RecordedStatements<'a, P, C, V, W> {
@@ -35,18 +34,11 @@ impl<'a, P, C, V, W> RecordedStatements<'a, P, C, V, W> {
         self.workload.map_or(&[], |workload| workload.queries.as_slice())
     }
 
-    /// Keep the first observation for a repeated ID, as Workload::query does.
-    /// Deferred until a rule actually follows a finding's statement reference.
+    /// Build the complete index only when a rule follows an ID-only reference.
     pub(crate) fn position(&self, id: &str) -> Option<usize> {
-        let queries = self.queries();
-        let positions = self.positions.get_or_init(|| {
-            let mut first = HashMap::with_capacity(queries.len());
-            for (position, query) in queries.iter().enumerate() {
-                first.entry(query.id.as_str()).or_insert(position);
-            }
-            first
-        });
-        positions.get(id).copied()
+        self.positions
+            .get_or_init(|| QueryPositions::new(self.queries().iter().map(|query| query.id.as_str())))
+            .position(id)
     }
 
     pub(crate) fn query(&self, id: &str) -> Option<&'a QueryStat<P, C, V, W>> {

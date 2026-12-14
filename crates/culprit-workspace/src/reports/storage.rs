@@ -300,7 +300,9 @@ pub(super) fn preflight_history_plans(
         let query = snapshot
             .workload
             .as_ref()
-            .and_then(|workload| workload.queries.iter().find(|query| query.id == source.query_id))
+            .and_then(|workload| {
+                culprit_model::workload::select_query(&workload.queries, &source.query_id, |query| &query.id).unique()
+            })
             .ok_or_else(|| crate::share::comparison_query_missing(source))?;
         let retained = query
             .plan_history
@@ -702,6 +704,43 @@ mod tests {
     use culprit_portable_roster::engine_ids;
 
     use super::*;
+
+    #[test]
+    fn comparison_preflight_requires_one_query_before_reading_any_plan() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::PlanComparisonSource {
+            connection: "sample".into(),
+            report_id: "captured".into(),
+            query_id: "peer".into(),
+            plan_id: None,
+        };
+        let expected = crate::share::comparison_query_missing(&source);
+        let mut rows = [
+            serde_json::json!({"id": "peer", "plan": {"invalid": "must not be opened"}}),
+            serde_json::json!({"id": "peer"}),
+        ];
+        for _ in 0..2 {
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "snapshot": {
+                    "format": culprit_core::SNAPSHOT_FORMAT,
+                    "server": {"engine": engine_ids::MSSQL},
+                    "id": &source.report_id,
+                    "workload": {"queries": &rows}
+                }
+            }))
+            .unwrap();
+            let refusal = preflight_history_plans(
+                std::path::Path::new("comparison.json"),
+                &bytes,
+                &roster,
+                Some((&source, Some(&engine_ids::MSSQL))),
+            )
+            .unwrap_err();
+            assert_eq!(refusal.code, expected.code);
+            assert_eq!(refusal.message, expected.message);
+            rows.reverse();
+        }
+    }
 
     #[test]
     fn selection_checks_unused_collection_fields_before_roster_admission() {

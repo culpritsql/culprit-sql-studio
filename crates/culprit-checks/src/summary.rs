@@ -14,7 +14,7 @@ use culprit_model::finding::{
 use culprit_model::i18n::{CatalogKey, Message, MessageValue};
 use culprit_model::plan::{NativePlanFacts, PlanWire};
 use culprit_model::snapshot_options::SnapshotOptions;
-use culprit_model::workload::{PER_DAY_MIN_HOURS, QueryStat, StatementCost, Workload};
+use culprit_model::workload::{PER_DAY_MIN_HOURS, QueryPositions, QueryStat, StatementCost, Workload};
 use culprit_model::{Capability, EngineAccess, Profile, message};
 use std::collections::HashMap;
 
@@ -132,14 +132,8 @@ pub fn summarize<'a, P, C, V, W, Facts: 'a>(
 pub fn index_usage_lookup<'a, P, C, V, W>(
     queries: &'a [QueryStat<P, C, V, W>],
 ) -> impl Fn(&str) -> Option<&'a QueryStat<P, C, V, W>> {
-    let mut by_id = HashMap::with_capacity(queries.len());
-    for query in queries {
-        let id = query.id.as_str();
-        if !id.trim().is_empty() {
-            by_id.entry(id).and_modify(|row| *row = None).or_insert(Some(query));
-        }
-    }
-    move |id| by_id.get(id).copied().flatten()
+    let positions = QueryPositions::new(queries.iter().map(|query| query.id.as_str()));
+    move |id| queries.get(positions.position(id)?)
 }
 
 /// Preserve workload ranking and the order in which distinct operations first
