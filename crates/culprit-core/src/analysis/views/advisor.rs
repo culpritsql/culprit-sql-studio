@@ -1,7 +1,6 @@
 //! The index advisor: one consolidated plan per database, built from a report with the same logic as the index checks
 //! (so the advisor and the findings never disagree).
 
-use crate::SnapshotDraft as Snapshot;
 use culprit_checks::views::advisor::{self as portable, Advisor, CandidateSources, tables::ObservedTables};
 #[cfg(test)]
 use culprit_model::engine_access::EngineAccess;
