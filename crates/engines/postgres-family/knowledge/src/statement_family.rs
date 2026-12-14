@@ -1,8 +1,10 @@
 //! PostgreSQL-family statement entries collapsed by value-list length.
 
-use culprit_check_kit::workload_family::SampleSplit;
+use culprit_check_kit::workload_family::{FamilyPolicy, SampleSplit};
 
-pub fn sample_split(text: &str) -> Option<SampleSplit> {
+pub const POLICY: FamilyPolicy = FamilyPolicy { sample_split, ..FamilyPolicy::OBSERVED_ONLY };
+
+fn sample_split(text: &str) -> Option<SampleSplit> {
     has_value_list(text).then_some(SampleSplit::Values)
 }
 
