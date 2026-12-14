@@ -11,9 +11,13 @@ pub use expression::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES};
 
 use crate::{IndexState, dialect::grammar::strip_direction, i18n::Message};
 
+/// Rust callers use portable storage unless an engine has bound its native detail.
+/// Keeping the default on the alias lets a flattened export follow only the selected storage type.
+pub type TableStat<Storage = TableStorage> = TableMeasurements<Storage>;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
 #[engine_owners(api = crate)]
-pub struct TableStat<Storage = TableStorage> {
+pub struct TableMeasurements<Storage> {
     pub schema: String,
     pub name: String,
     pub rows: Option<f64>,
@@ -93,7 +97,7 @@ impl TableMatch {
     }
 }
 
-impl<Storage> TableStat<Storage> {
+impl<Storage> TableMeasurements<Storage> {
     /// Rebind only the storage detail while keeping the observed columns and their original values.
     pub fn map_storage<T>(self, project: impl FnOnce(Storage) -> T) -> TableStat<T> {
         TableStat {
