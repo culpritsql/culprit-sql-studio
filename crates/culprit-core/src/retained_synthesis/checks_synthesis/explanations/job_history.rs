@@ -2,12 +2,15 @@
 //! the original row positions only if an incident needs that history.
 use super::{Explanation, OriginalProjection, Result, SnapshotDataset, operational_point};
 use crate::evidence::NativeProjection;
+use culprit_model::CaptureIdentity;
 use culprit_mssql::synthesis::agent_steps::FailedSteps;
 use culprit_postgres_knowledge::synthesis::timescale::TimescalePolicyCatalog;
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{collections::HashMap, sync::OnceLock};
 
 pub(super) struct JobHistory<'a> {
-    captures: BTreeMap<&'a str, OnceLock<Option<JobContext<'a>>>>,
+    // ReferenceIndex first rejects duplicate identities and validates each
+    // selected receipt's scope and manifest. Reuse its exact capture key.
+    captures: HashMap<&'a CaptureIdentity, OnceLock<Option<JobContext<'a>>>>,
 }
 
 enum JobContext<'a> {
@@ -35,7 +38,7 @@ impl<'a> JobHistory<'a> {
         let captures = originals
             .iter()
             .filter(|original| original.source().observation.snapshot_dataset() == Some(SnapshotDataset::Jobs))
-            .map(|&original| (original.capture_manifest_sha256(), OnceLock::new()))
+            .map(|&original| (original.capture(), OnceLock::new()))
             .collect();
         Self { captures }
     }
@@ -46,7 +49,7 @@ impl<'a> JobHistory<'a> {
         position: usize,
         answer: &mut Explanation,
     ) -> Result<()> {
-        let Some(slot) = self.captures.get(original.capture_manifest_sha256()) else { return Ok(()) };
+        let Some(slot) = self.captures.get(original.capture()) else { return Ok(()) };
         let reference = |index| original.reference(index);
         match slot.get_or_init(|| JobContext::from_original(original)) {
             Some(JobContext::Policies(policies)) => {
