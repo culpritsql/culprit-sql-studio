@@ -125,6 +125,42 @@ mod tests {
     }
 
     #[test]
+    fn index_notes_link_only_the_exact_recorded_index_even_when_table_keys_collide() {
+        let mut original = snapshot(10);
+        let mut unread = index("ix_orders_status", &["status"]);
+        unread.schema = "shop.eu".into();
+        original.indexes = vec![unread];
+        let findings = crate::analysis::indexes::unused_index(&original);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].id, "unused-index:shop.eu.orders");
+
+        let link = |snapshot: &Snapshot, findings: &[crate::Finding]| {
+            let notes = index_notes(snapshot, findings, access(snapshot));
+            assert_eq!(notes.len(), 1);
+            notes.into_iter().next().unwrap().finding
+        };
+        assert_eq!(link(&original, &findings).as_ref(), Some(&findings[0].id));
+
+        let mut other = original.clone();
+        other.indexes[0].schema = "shop".into();
+        other.indexes[0].table = "eu.orders".into();
+        assert_eq!(link(&other, &findings), None, "a dotted display key cannot identify the table");
+
+        let mut renamed = original.clone();
+        renamed.indexes[0].name = "ix_orders_alternative".into();
+        assert_eq!(link(&renamed, &findings), None, "a table finding covers only the indexes it names");
+
+        let mut incomplete = findings.clone();
+        incomplete[0].facts.catalog_refs.clear();
+        assert_eq!(link(&original, &incomplete), None);
+        let mut repeated = findings.clone();
+        repeated.extend(incomplete);
+        assert_eq!(link(&original, &repeated), None);
+        repeated.reverse();
+        assert_eq!(link(&original, &repeated), None);
+    }
+
+    #[test]
     fn under_a_week_of_counters_no_reads_is_not_called_unused() {
         let mut s = snapshot(2);
         s.indexes = vec![index("ix_orders_status", &["status"])];
