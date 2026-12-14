@@ -10,11 +10,11 @@ use super::{
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityFrameRow, DiagnosticFocus, DiagnosticInvestigationEvent,
-    DiagnosticInvestigationOutcome, DiagnosticPageWriterRow, DiagnosticReport, DiagnosticRevision, FocusedRecipeKind,
-    MAX_DIAGNOSTIC_INPUTS, PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RecipeSelector,
+    DiagnosticInvestigationOutcome, DiagnosticReport, DiagnosticRevision, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS,
+    PageWaitWriterCandidate, PageWaitWriterFocus, PageWaitWriterObservation, RecipeSelector,
     analyze_diagnostic_page_writers, plan_page_wait_writer_focus,
 };
-use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusRow, DiagnosticFocusUpdate};
+use crate::telemetry::{ActivityWaitFocus, DiagnosticFocusPlan, DiagnosticFocusUpdate};
 use crate::telemetry::{DiagnosticOriginalRow, NativeDiagnosticReport};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
@@ -93,7 +93,7 @@ fn scenario_with_role(peers: usize, role: Option<bool>) -> Scenario {
         PageWaitRelation::OriginalObserved,
         vec![page],
     );
-    let rows = [DiagnosticFocusRow { reference: &focused.2[0].0, observation: &focused.2[0].1 }];
+    let rows = [DiagnosticOriginalRow { reference: &focused.2[0].0, record: &super::page_record(&focused.2[0].1) }];
     let mapped = analyze_diagnostic_page_wait(
         &focused.0,
         &focused.1,
@@ -579,7 +579,7 @@ fn writer_results_retain_page_candidates_and_overlapping_blocker_receipts_once_w
     };
     blocking_contexts.push(blocker.clone());
     let (source, input, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
-    let rows = [DiagnosticPageWriterRow { reference: &reference, observation: &row }];
+    let rows = [DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }];
     let update = analyze_diagnostic_page_writers(
         &source,
         &input,
@@ -629,7 +629,8 @@ fn missing_current_requests_changed_mapping_and_partial_visibility_never_supply_
         (PageWriterTargetState::CurrentMapped, false, DiagnosticAnalysisStatus::Partial),
     ] {
         let (source, input, reference, row) = writer_read(&scenario, state, complete);
-        let rows = [DiagnosticPageWriterRow { reference: &reference, observation: &row }];
+        let rows =
+            [DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }];
         let update = analyze_diagnostic_page_writers(
             &source,
             &input,
@@ -663,7 +664,7 @@ fn writer_input_validation_rejects_a_replaced_roster_or_an_unsealed_raw_payload(
         analyze_diagnostic_page_writers(
             &source,
             &input,
-            &[DiagnosticPageWriterRow { reference: &reference, observation: &changed }],
+            &[DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(changed.clone()) }],
             &scenario.mapped.checkpoint,
             "2020-01-01T00:04:00Z",
             None,
@@ -676,7 +677,7 @@ fn writer_input_validation_rejects_a_replaced_roster_or_an_unsealed_raw_payload(
         analyze_diagnostic_page_writers(
             &source,
             &input,
-            &[DiagnosticPageWriterRow { reference: &forged, observation: &row }],
+            &[DiagnosticOriginalRow { reference: &forged, record: &TelemetryRecord::Operational(row.clone()) }],
             &scenario.mapped.checkpoint,
             "2020-01-01T00:04:00Z",
             None,
@@ -732,7 +733,7 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
     let update = analyze_diagnostic_page_writers(
         &source,
         &input,
-        &[DiagnosticPageWriterRow { reference: &reference, observation: &row }],
+        &[DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }],
         &scenario.mapped.checkpoint,
         "2020-01-01T00:04:00Z",
         None,
@@ -862,7 +863,7 @@ fn an_earlier_native_recovery_stays_intact_when_historical_writer_analysis_finis
     let update = analyze_diagnostic_page_writers(
         &source,
         &input,
-        &[DiagnosticPageWriterRow { reference: &reference, observation: &row }],
+        &[DiagnosticOriginalRow { reference: &reference, record: &TelemetryRecord::Operational(row.clone()) }],
         &recovered.checkpoint,
         "2020-01-01T01:05:00Z",
         Some(&intent),

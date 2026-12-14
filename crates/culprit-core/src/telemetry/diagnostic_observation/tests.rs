@@ -10,7 +10,7 @@ use crate::telemetry::{
     DiagnosticPopulation, DiagnosticSourceKind, ExportedRecord, PageWaitObservation, SnapshotDataset,
     SourceObservation, StateSnapshotDescription, analyze_diagnostic_page_wait,
 };
-use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult, DiagnosticCheckpointPart, DiagnosticFocusRow};
+use crate::telemetry::{ActivityWaitFocus, ActivityWaitFocusResult, DiagnosticCheckpointPart, DiagnosticOriginalRow};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_model::{
     ActivityKey, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity, SourceContinuity,
@@ -41,12 +41,9 @@ mod session_authority;
 fn original_rows<'a, T>(
     rows: &'a [(DiagnosticEvidenceRef, T)],
     records: &'a [TelemetryRecord],
-) -> Vec<crate::telemetry::DiagnosticOriginalRow<'a>> {
+) -> Vec<DiagnosticOriginalRow<'a>> {
     assert_eq!(rows.len(), records.len());
-    rows.iter()
-        .zip(records)
-        .map(|((reference, _), record)| crate::telemetry::DiagnosticOriginalRow { reference, record })
-        .collect()
+    rows.iter().zip(records).map(|((reference, _), record)| DiagnosticOriginalRow { reference, record }).collect()
 }
 
 fn actor() -> ActivityObservation {
@@ -671,6 +668,14 @@ fn changing_a_threshold_keeps_the_old_policy_and_cannot_claim_native_recovery() 
     assert!(episode.recovery.is_none());
 }
 
+fn page_record(page: &PageWaitObservation) -> TelemetryRecord {
+    TelemetryRecord::Operational(crate::Observation::engine_sample(
+        page.source.clone(),
+        page.key().unwrap(),
+        crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(page.clone()))),
+    ))
+}
+
 fn focus_frame(
     focus: ActivityWaitFocus,
     request: PageWaitRequestState,
@@ -710,13 +715,7 @@ fn focus_frame(
         .into_iter()
         .enumerate()
         .map(|(ordinal, page)| {
-            let record = TelemetryRecord::Operational(crate::Observation::sample(
-                page.source.clone(),
-                page.key().unwrap(),
-                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
-                    Box::new(page.clone()),
-                ))),
-            ));
+            let record = page_record(&page);
             let exported = ExportedRecord::new_in(
                 &source,
                 &input.capture,
@@ -878,11 +877,8 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
     };
     let focused =
         focus_frame(focus.clone(), PageWaitRequestState::SameStatement, PageWaitRelation::OriginalObserved, vec![page]);
-    let rows = focused
-        .2
-        .iter()
-        .map(|(reference, observation)| DiagnosticFocusRow { reference, observation })
-        .collect::<Vec<_>>();
+    let records = focused.2.iter().map(|(_, page)| page_record(page)).collect::<Vec<_>>();
+    let rows = original_rows(&focused.2, &records);
     let update = analyze_diagnostic_page_wait(
         &focused.0,
         &focused.1,
@@ -901,19 +897,24 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
     assert_eq!(episode.report.as_ref().unwrap().evidence(), &focused.2[0].0);
     let mut substituted = focused.2[0].1.clone();
     substituted.request.statement_identity = Some(NativeIdentity::new("different-statement"));
-    let rows = [DiagnosticFocusRow { reference: &focused.2[0].0, observation: &substituted }];
-    assert!(
-        analyze_diagnostic_page_wait(
-            &focused.0,
-            &focused.1,
-            &rows,
-            &first.checkpoint,
-            "2020-01-01T01:00:00Z",
-            None,
-            None
-        )
-        .is_err()
-    );
+    let mut renamed = page_record(&focused.2[0].1);
+    let TelemetryRecord::Operational(point) = &mut renamed else { unreachable!() };
+    point.key = "other-page".into();
+    for record in [page_record(&substituted), renamed] {
+        let rows = [DiagnosticOriginalRow { reference: &focused.2[0].0, record: &record }];
+        assert!(
+            analyze_diagnostic_page_wait(
+                &focused.0,
+                &focused.1,
+                &rows,
+                &first.checkpoint,
+                "2020-01-01T01:00:00Z",
+                None,
+                None
+            )
+            .is_err()
+        );
+    }
 }
 
 #[test]

@@ -62,11 +62,10 @@ fn tasks(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) ->
 }
 
 fn page(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {
-    let rows = input.observations(|record| record.operational()?.body.page_wait())?;
     analyze_diagnostic_page_wait(
         input.source,
         input.capture,
-        &rows,
+        input.rows,
         checkpoint,
         input.analyzed_at,
         input.intent,
@@ -91,16 +90,21 @@ fn compilation(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoi
 }
 
 fn writers(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {
-    let rows = input.observations(TelemetryRecord::operational)?;
-    analyze_diagnostic_page_writers(input.source, input.capture, &rows, checkpoint, input.analyzed_at, input.intent)
+    analyze_diagnostic_page_writers(
+        input.source,
+        input.capture,
+        input.rows,
+        checkpoint,
+        input.analyzed_at,
+        input.intent,
+    )
 }
 
 fn holders(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {
-    let rows = input.observations(TelemetryRecord::operational)?;
     analyze_diagnostic_page_task_holders(
         input.source,
         input.capture,
-        &rows,
+        input.rows,
         checkpoint,
         input.analyzed_at,
         input.intent,

@@ -107,6 +107,20 @@ impl<'a> FocusedAnalysis<'a> {
 }
 
 impl CollectionDescription {
+    /// Select a native observation only after verifying its complete original envelope.
+    pub(in crate::telemetry) fn focused_point<'r>(
+        &self,
+        input: &DiagnosticCaptureRef,
+        rows: &[DiagnosticOriginalRow<'r>],
+    ) -> Result<Option<ReferencedObservation<'r, crate::Observation>>> {
+        if !self.observation.covers_request() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let Some(row) = DiagnosticOriginalRow::point(self, input, rows)? else { return Ok(None) };
+        let observation = row.record.operational().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        Ok(Some(ReferencedObservation { reference: row.reference, observation }))
+    }
+
     pub fn retained_diagnostic_route(&self) -> Option<RetainedRoute<'_>> {
         self.focused_analysis()?.retained_route()
     }
@@ -129,11 +143,10 @@ impl CollectionDescription {
 }
 
 fn current_work(input: &FocusedAnalysisInput<'_>, checkpoint: &DiagnosticCheckpoint) -> Result<DiagnosticFocusUpdate> {
-    let rows = input.observations(TelemetryRecord::operational)?;
     analyze_diagnostic_current_request_work(
         input.source,
         input.capture,
-        &rows,
+        input.rows,
         checkpoint,
         input.analyzed_at,
         input.intent,

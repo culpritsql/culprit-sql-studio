@@ -31,11 +31,7 @@ impl DiagnosticReport {
         let valid = match population {
             ReportRows::Original => false,
             ReportRows::CurrentRequestWork | ReportRows::Page(_) => {
-                if rows.len() != 1
-                    || !source.observation.covers_request()
-                    || source.observation.snapshot().is_none_or(|snapshot| snapshot.records != 1)
-                    || primary.reference.validate_canonical_record(source, primary.record).is_err()
-                {
+                if !source.focused_point(&primary.reference.capture_ref(), rows).is_ok_and(|point| point.is_some()) {
                     return Err(DeliveryProblem::Integrity.error());
                 }
                 if let ReportRows::Page(proof) = population {

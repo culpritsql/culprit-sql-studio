@@ -1,19 +1,16 @@
 //! Writer-plan evidence continues the original wait incident; it never establishes a latch owner or recovery.
 use super::{
     CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticFocusUpdate,
-    DiagnosticInvestigationIntent, ReferencedObservation, Result, SourceObservation, TelemetryRecord,
-    focused_checkpoint, invalid,
+    DiagnosticInvestigationIntent, DiagnosticOriginalRow, Result, SourceObservation, focused_checkpoint, invalid,
 };
 use crate::telemetry::DiagnosticReport;
-
-pub type DiagnosticPageWriterRow<'a> = ReferencedObservation<'a, crate::Observation>;
 
 /// The caller authenticates the admitted intent and its exact original Activity/page prerequisites. This pure
 /// transition checks native result consistency and receipt derivation without replacing those sealed originals.
 pub fn analyze_diagnostic_page_writers(
     source: &CollectionDescription,
     input: &DiagnosticCaptureRef,
-    rows: &[DiagnosticPageWriterRow<'_>],
+    rows: &[DiagnosticOriginalRow<'_>],
     previous: &DiagnosticCheckpoint,
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
@@ -28,24 +25,19 @@ pub fn analyze_diagnostic_page_writers(
         return Err(culprit_model::locate_error!(invalid()));
     };
     let context = source.snapshot_read_context()?;
-    if !source.observation.covers_request()
-        || previous.target != focus.waiter.participant().target
-        || rows.len() != snapshot.records as usize
-        || rows.len() > 1
-    {
+    if previous.target != focus.waiter.participant().target {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    let row = if let Some(row) = rows.first() {
+    let row = if let Some(row) = source.focused_point(input, rows)? {
         let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
             point,
         ))) = &row.observation.body
         else {
             return Err(culprit_model::locate_error!(invalid()));
         };
-        if !focus.accepts_observation(&context, point) || row.reference.capture_ref() != *input {
+        if !focus.accepts_observation(&context, point) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        row.reference.validate_canonical_record(source, &TelemetryRecord::Operational(row.observation.clone()))?;
         Some((row.reference, point.as_ref()))
     } else {
         None

@@ -13,6 +13,24 @@ pub struct DiagnosticOriginalRow<'a, Row> {
 }
 
 impl<'a, Row: RetainedRecord> DiagnosticOriginalRow<'a, Row> {
+    /// A zero-or-one point is empty only when the original stream declared no records.
+    /// A present point must be the sole original, in its own stream at position zero.
+    pub fn point<'r>(
+        source: &Row::Source,
+        input: &super::DiagnosticCaptureRef,
+        rows: &'r [Self],
+    ) -> Result<Option<&'r Self>> {
+        let population = Row::declared_population(source).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
+        match (population.rows, rows) {
+            (0, []) if input.is_valid() && input.source_scope_id == Row::receipt_scope_id(source)? => Ok(None),
+            (1, [row]) if row.reference.row_ordinal == 0 && row.reference.is_for_stream(population.stream) => {
+                row.verify(source, input)?;
+                Ok(Some(row))
+            }
+            _ => Err(culprit_model::locate_error!(invalid())),
+        }
+    }
+
     pub fn verify(&self, source: &Row::Source, input: &super::DiagnosticCaptureRef) -> Result<&'a Row> {
         if !self.reference.belongs_to(input) {
             return Err(culprit_model::locate_error!(invalid()));

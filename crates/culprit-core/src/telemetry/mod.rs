@@ -197,11 +197,10 @@ pub use current_request_work::{
 pub(crate) use definitions::plan_for_profile;
 pub use definitions::plan_in;
 pub use diagnostic_focus::{
-    DiagnosticCompilerRow, DiagnosticCurrentRequestWorkRow, DiagnosticFocusRow, DiagnosticFocusUpdate,
-    DiagnosticPageTaskHolderRow, DiagnosticPageWriterRow, FocusedAnalysis, FocusedAnalysisInput, ReferencedObservation,
-    analyze_diagnostic_blocking, analyze_diagnostic_compilation_admission, analyze_diagnostic_current_request_work,
-    analyze_diagnostic_memory, analyze_diagnostic_page_task_holders, analyze_diagnostic_page_wait,
-    analyze_diagnostic_page_writers,
+    DiagnosticCompilerRow, DiagnosticFocusRow, DiagnosticFocusUpdate, FocusedAnalysis, FocusedAnalysisInput,
+    ReferencedObservation, analyze_diagnostic_blocking, analyze_diagnostic_compilation_admission,
+    analyze_diagnostic_current_request_work, analyze_diagnostic_memory, analyze_diagnostic_page_task_holders,
+    analyze_diagnostic_page_wait, analyze_diagnostic_page_writers,
 };
 pub use diagnostic_observation::{
     DiagnosticActivityRow, DiagnosticObservationUpdate, DiagnosticOriginalEvidence, DiagnosticOriginalRow,

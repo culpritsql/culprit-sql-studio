@@ -336,16 +336,7 @@ async fn a_caller_cannot_commit_partial_current_work_as_a_completed_native_expla
         .diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION)
         .await
         .unwrap();
-    let rows = input
-        .rows
-        .iter()
-        .map(|row| match &row.row.record {
-            TelemetryRecord::Operational(observation) => {
-                DiagnosticCurrentRequestWorkRow { reference: &row.reference, observation }
-            }
-            _ => panic!(),
-        })
-        .collect::<Vec<_>>();
+    let rows = input.original_rows();
     let at = "2020-01-01T13:00:00Z";
     let mut analysis = analyze_diagnostic_current_request_work(
         &input.source,
