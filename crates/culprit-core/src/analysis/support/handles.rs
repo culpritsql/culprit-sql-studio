@@ -24,19 +24,5 @@ pub fn app_queries_in(
     snapshot: &Snapshot,
     engine: culprit_model::engine_access::EngineAccess,
 ) -> impl Iterator<Item = &QueryStat> {
-    app_queries_with_profile(snapshot, engine.profile())
-}
-
-pub(crate) fn app_queries_with_profile<'a>(
-    snapshot: &'a Snapshot,
-    profile: &culprit_model::Profile,
-) -> impl Iterator<Item = &'a QueryStat> {
-    indexed_app_queries(snapshot, profile).map(|(_, query)| query)
-}
-
-pub(crate) fn indexed_app_queries<'a>(
-    snapshot: &'a Snapshot,
-    profile: &culprit_model::Profile,
-) -> impl Iterator<Item = (usize, &'a QueryStat)> {
-    culprit_check_kit::statement_handle::indexed_app_queries(snapshot.queries(), profile)
+    culprit_check_kit::statement_handle::app_queries_with_profile(snapshot.queries(), engine.profile())
 }

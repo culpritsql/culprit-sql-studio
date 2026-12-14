@@ -4,33 +4,15 @@
 use std::collections::HashSet;
 
 use crate::SnapshotDraft as Snapshot;
-use culprit_checks::views::advisor::{
-    self as portable, Advisor, CandidateSources, EngineBuiltGroup, tables::ObservedTables,
-};
-use culprit_model::Profile;
+use culprit_checks::views::advisor::{self as portable, Advisor, CandidateSources, tables::ObservedTables};
+use culprit_model::FindingId;
+#[cfg(test)]
+use culprit_model::engine_access::EngineAccess;
 use culprit_model::reports::advice::IndexAdvice;
-use culprit_model::{FindingId, engine_access::EngineAccess};
 
 use crate::analysis::indexes::{
     diagnosis, filtered_scan_finding_id, foreign_key_coverage, scan_groups_in, unindexed_fk_finding_id,
 };
-use crate::analysis::support::{app_queries_with_profile, check_query_plan};
-
-/// Every index the application's statements make the engine build for itself, by table and keys.
-fn engine_built<'a>(
-    s: &'a Snapshot,
-    profile: &Profile,
-    plans: culprit_model::engine_access::CheckPlans<'_>,
-) -> Vec<
-    EngineBuiltGroup<'a, culprit_portable_roster::BuiltinPlan, crate::QueryCosts, crate::PlanVariant, crate::WaitStat>,
-> {
-    let hints = app_queries_with_profile(s, profile).filter_map(|q| {
-        let plan = check_query_plan(q, Some(plans))?.wire().portable();
-        Some((q, plan))
-    });
-    portable::group_engine_built(&s.server, profile.grammar(), &s.tables, hints)
-}
-
 struct ReportLinks<'a> {
     snapshot: &'a Snapshot,
     ids: HashSet<&'a FindingId>,
@@ -77,7 +59,6 @@ pub(super) fn index_advice_with(
     let candidates = CandidateSources {
         optimizer: crate::native_spec(engine.resolved()).optimizer_candidates(source, plans, &links.ids),
         scans: scan_groups_in(s, engine, Some(plans)),
-        engine_built: engine_built(s, profile, plans),
         constraints: &s.constraints,
         catalog_for_key: foreign_key_coverage(source),
         plans,
@@ -94,23 +75,8 @@ pub(super) fn index_advice_with(
         workload: s.workload.as_ref(),
         sources: &s.sources,
         reading: diagnosis::counter_reading(s, engine),
-        rewrite_query_ids: rewrite_query_ids(s, engine, plans),
     }
     .compose(candidates, &links)
-}
-
-fn rewrite_query_ids<'a>(
-    s: &'a Snapshot,
-    engine: EngineAccess,
-    plans: culprit_model::engine_access::CheckPlans<'_>,
-) -> Vec<&'a str> {
-    app_queries_with_profile(s, engine.profile())
-        .filter(|q| !crate::analysis::query_is_history(s, q))
-        .filter_map(|q| {
-            let input = check_query_plan(q, Some(plans))?;
-            crate::analysis::queries::late_filter_rewrite_in(s, q, input, Some(engine)).map(|_| q.id.as_str())
-        })
-        .collect()
 }
 
 /// Whether a statement on the child table goes through the foreign key.
@@ -129,6 +95,26 @@ fn uses_foreign_key(engine: culprit_model::EngineId, text: &str, fk: &culprit_mo
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn advisor_plan_selection_uses_the_admitted_owners_monitoring_rules() {
+        use culprit_checks::views::advisor::application_plans;
+        use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+
+        let snapshot = crate::analysis::waits::snapshot_with(POSTGRES);
+        let mut query = snapshot.queries().iter().find(|q| q.plan.is_some()).unwrap().clone();
+        query.text = "SELECT * FROM sys.objects".into();
+        let roster = culprit_portable_roster::builtin_roster();
+        let plans = culprit_model::CheckPlans::new(&roster);
+        let application = |q: &crate::QueryStat| application_plans(std::slice::from_ref(q), plans).count();
+        assert_eq!(application(&query), 1);
+        query.plan = Some(crate::analysis::plan_fixture::for_owner(query.plan.as_ref().unwrap(), MSSQL));
+        assert_eq!(application(&query), 0);
+        query.text = "SELECT * FROM shop.orders".into();
+        assert_eq!(application(&query), 1);
+        let local = culprit_portable_roster::builtin_subset(&[POSTGRES]).unwrap();
+        assert_eq!(application_plans(&[query], culprit_model::CheckPlans::new(&local)).count(), 0);
+    }
 
     #[test]
     fn engine_built_links_require_one_matching_finding_from_the_plan_check() {
@@ -218,7 +204,29 @@ mod tests {
         assert!(!uses("SELECT count(*) FROM order_items i WHERE i.quantity = (SELECT max(o.total) FROM orders o)"));
     }
 
-    use super::{EngineAccess, HashSet, engine_built, index_advice_in};
+    use super::{EngineAccess, HashSet, index_advice_in};
+
+    fn engine_built<'a>(
+        snapshot: &'a crate::SnapshotDraft,
+        profile: &culprit_model::Profile,
+        plans: culprit_model::CheckPlans<'_>,
+    ) -> Vec<
+        culprit_checks::views::advisor::EngineBuiltGroup<
+            'a,
+            culprit_portable_roster::BuiltinPlan,
+            crate::QueryCosts,
+            crate::PlanVariant,
+            crate::WaitStat,
+        >,
+    > {
+        use culprit_checks::views::advisor::{application_plans, group_engine_built};
+        group_engine_built(
+            &snapshot.server,
+            profile.grammar(),
+            &snapshot.tables,
+            application_plans(snapshot.queries(), plans).map(|(query, plan)| (query, plan.wire())),
+        )
+    }
     use crate::Report;
     use culprit_model::reports::advice::{CandidateSource, IndexCandidate};
 
