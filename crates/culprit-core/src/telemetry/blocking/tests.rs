@@ -37,7 +37,15 @@ mod maintenance;
 pub(crate) fn fixture(
     qualified_parent: bool,
 ) -> (CollectionDescription, ActivityBlockingFocusResult, Vec<ActivityObservation>) {
-    let mut waiter = frames::request("42");
+    fixture_from(qualified_parent, frames::source(1), frames::request)
+}
+
+fn fixture_from(
+    qualified_parent: bool,
+    mut original_source: CollectionDescription,
+    request: fn(&str) -> ActivityObservation,
+) -> (CollectionDescription, ActivityBlockingFocusResult, Vec<ActivityObservation>) {
+    let mut waiter = request("42");
     waiter.statement_identity = Some(NativeIdentity::new("original-statement"));
     waiter.waiting_on_lock = Some(true);
     waiter.wait = Some(ActivityWait {
@@ -50,14 +58,13 @@ pub(crate) fn fixture(
     });
     let partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: culprit_portable_roster::engine_ids::MSSQL,
+            engine: original_source.target.engine(),
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-lineage"),
             native: NativeIdentity::new("native-member"),
         }),
         epoch: Some("original-native-epoch".into()),
     };
-    let mut original_source = frames::source(1);
     if qualified_parent {
         original_source.partition = partition.clone();
     }
@@ -75,7 +82,7 @@ pub(crate) fn fixture(
         original: waiter.clone(),
     };
     assert!(focus.is_blocking_focus());
-    let mut owner = frames::request("43");
+    let mut owner = request("43");
     owner.key.request = None;
     owner.key.transaction = Some("native-transaction-start".into());
     owner.idle = true;
