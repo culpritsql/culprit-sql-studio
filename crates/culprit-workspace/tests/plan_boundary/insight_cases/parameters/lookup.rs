@@ -504,6 +504,7 @@ fn selective_scan_needs_the_parameter_token_not_a_literal_comment_or_qualified_c
         "[customer]=1 /* [@customer] */",
         "[customer]=[orders].[@customer]",
         "[customer]=[other @customer column]",
+        "[customer]=@customeré",
         "[customer]=[@customer",
     ] {
         let plan = parameterized_scan(predicate);

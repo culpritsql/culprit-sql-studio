@@ -1,5 +1,7 @@
 use super::*;
+use crate::plan::sql::{includes_parameter, parameter_name};
 use culprit_model::plan_facts::{PlanParameter, PlanParameterComparison, PlanParameterContext};
+use culprit_model::{GrammarProfile, sql::lexer::readings_for_grammar};
 use culprit_model::{engine_access::PlanView, plan::NativePlanFacts};
 use culprit_model::{
     i18n::{Message, MessageValue},
@@ -62,12 +64,16 @@ pub fn retained_parameter_mechanism<F: NativePlanFacts>(view: PlanView<'_, F>) -
     {
         return None;
     }
-    let scan_nodes: std::collections::BTreeSet<u32> =
-        cx.nodes.iter().filter(|node| cached_selective_scan(node, context)).map(|node| node.id).collect();
+    let scan_nodes: std::collections::BTreeSet<u32> = cx
+        .nodes
+        .iter()
+        .filter(|node| cached_selective_scan(node, context, policy.grammar()))
+        .map(|node| node.id)
+        .collect();
     (!scan_nodes.is_empty()).then_some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes })
 }
 
-fn cached_selective_scan(node: &PlanNode, context: &PlanParameterContext) -> bool {
+fn cached_selective_scan(node: &PlanNode, context: &PlanParameterContext, grammar: &GrammarProfile) -> bool {
     if node.kind != NodeKind::Scan
         || !node.children.is_empty()
         || node.facts().relational_input.is_some()
@@ -78,14 +84,6 @@ fn cached_selective_scan(node: &PlanNode, context: &PlanParameterContext) -> boo
         return false;
     }
     let Some(predicate) = node.predicate.as_deref() else { return false };
-    let bound_different_integer = context.parameters.iter().any(|parameter| {
-        parameter.comparison == PlanParameterComparison::DifferentRepresentation
-            && parameter.integer_values_equal == Some(false)
-            && parameter.name.as_deref().is_some_and(|name| predicate_mentions_parameter(predicate, name))
-    });
-    if !bound_different_integer {
-        return false;
-    }
     let Some(actual_accessed) = node.facts().access_rows.and_then(|rows| rows.actual_total).filter(|v| exact_count(*v))
     else {
         return false;
@@ -95,24 +93,19 @@ fn cached_selective_scan(node: &PlanNode, context: &PlanParameterContext) -> boo
         && actual_accessed >= MISESTIMATE_FACTOR * actual_output.max(1.0)
         && node.est_rows.is_finite()
         && node.est_rows >= MISESTIMATE_FACTOR * actual_output.max(1.0)
+        && differing_input(predicate, context, grammar)
 }
 
-fn predicate_mentions_parameter(predicate: &str, parameter_name: &str) -> bool {
-    if parameter_name.is_empty() {
-        return false;
-    }
-    let bytes = predicate.as_bytes();
-    let needle = parameter_name.as_bytes();
-    predicate.match_indices(parameter_name).any(|(start, _)| {
-        let before_ok = start == 0 || !is_ident_char(bytes[start - 1]);
-        let end = start + needle.len();
-        let after_ok = end == bytes.len() || !is_ident_char(bytes[end]);
-        before_ok && after_ok
-    })
-}
-
-fn is_ident_char(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'@' | b'#' | b'$')
+fn differing_input(predicate: &str, context: &PlanParameterContext, grammar: &GrammarProfile) -> bool {
+    let Ok(readings) = readings_for_grammar(predicate, grammar) else { return false };
+    !readings.is_empty()
+        && context.parameters.iter().any(|parameter| {
+            parameter.comparison == PlanParameterComparison::DifferentRepresentation
+                && parameter.integer_values_equal == Some(false)
+                && parameter.name.as_deref().is_some_and(|name| {
+                    parameter_name(name) && readings.iter().all(|tokens| includes_parameter(tokens, name))
+                })
+        })
 }
 
 pub(super) struct ParameterAccess<'a> {
