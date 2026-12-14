@@ -1523,6 +1523,46 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
 }
 
 #[tokio::test]
+async fn an_operational_source_label_cannot_select_another_engines_storage_projection() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let postgres = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+    let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+    let pipeline = culprit_core::analysis::Pipeline::builtin();
+    let analyze = |input: &NativeProjection<'_>, owner| {
+        analyze_operational_original_in(input, &catalogs::CatalogContext::default(), &pipeline, &roster, owner)
+    };
+    let target = CollectionTarget::Database(culprit_model::DatabaseIdentity::server(
+        postgres.id(),
+        "orders",
+        "fixture.invalid",
+        5432,
+        None,
+    ));
+    for (sequence, name) in [(470, "native-storage"), (471, source_id::FILE_CAPACITY)] {
+        let mut source = snapshot_source(target.clone(), "native-operation", SnapshotDataset::Operational, 0);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+        snapshot.sources = vec![StateSourceCoverage::collected(name.into(), 0)];
+        let capture = ReadOnlyFixture::capture_selected(
+            source,
+            vec![],
+            sequence,
+            "2020-01-01T12:00:00Z",
+            &[EvidenceFamily::OperationalSamples],
+        )
+        .await;
+        let mut original = capture.verified_original().unwrap();
+        let report = analyze(&original, postgres).unwrap().report;
+        assert_eq!(report.snapshot.server.engine, postgres.id());
+        assert!(report.snapshot.source_outcome(source_id::FILE_CAPACITY).is_none());
+        assert!(report.sections.database_properties().is_none());
+
+        assert_eq!(analyze(&original, mssql).err().unwrap().detail, DeliveryProblem::Integrity.error().detail);
+        original.receipt.source_scope_id = digest(b"foreign scope");
+        assert_eq!(analyze(&original, postgres).err().unwrap().detail, DeliveryProblem::Integrity.error().detail);
+    }
+}
+
+#[tokio::test]
 async fn operational_analysis_requires_the_selected_native_scope_and_payload() {
     let (source, rows) = captures::backup_history();
     let capture = ReadOnlyFixture::capture_selected(
