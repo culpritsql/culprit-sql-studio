@@ -32,7 +32,7 @@ use culprit_protocol::{CollectionStop, SampleHistoryHeader};
 use culprit_sqlite_knowledge::evidence::SqliteFact;
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 pub use mssql::MssqlFact;
-use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact, sharing::SharedSnapshot};
+use mssql::{MssqlCaptureFact, MssqlReportFact, sharing::SharedSnapshot};
 pub use mysql::MysqlFact;
 use mysql::MysqlRecords;
 pub use postgres::PostgresFact;
@@ -1038,6 +1038,26 @@ impl EngineFact {
             Self::Postgres(fact) => fact.native_failure_buffer(),
             Self::Mssql(fact) => fact.native_failure_buffer(),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+        }
+    }
+
+    fn request_work_entry(
+        &self,
+        context: &culprit_protocol::NativeReadContext,
+        key: &str,
+    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
+        use culprit_checks::views::current_request_work::entry;
+        let invalid = || {
+            culprit_model::locate_error!(culprit_model::Error::invalid(culprit_model::t!(
+                "view.current_request_work.invalid"
+            )))
+        };
+        match self {
+            Self::Mssql(fact) => entry(context, fact.current_request_work().ok_or_else(invalid)?, key),
+            Self::Postgres(fact) => entry(context, fact.current_request_work().ok_or_else(invalid)?, key),
+            Self::Mysql(fact) => entry(context, fact.statement_event_work().ok_or_else(invalid)?, key),
+            Self::Clickhouse(fact) => entry(context, fact.current_request_work().ok_or_else(invalid)?, key),
+            Self::Yugabyte(_) | Self::Sqlite(_) => Err(invalid()),
         }
     }
 
