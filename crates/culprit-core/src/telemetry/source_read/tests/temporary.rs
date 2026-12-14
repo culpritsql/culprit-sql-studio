@@ -445,11 +445,12 @@ fn recorded_session_refusals_withdraw_only_their_exact_generation_and_keep_alloc
 #[test]
 fn full_roster_validation_rejects_wrong_receipts_missing_rows_and_native_clock_or_owner_drift() {
     let original = fixture(true);
-    for defect in ["ordinal", "payload", "missing-row", "member", "epoch", "clock"] {
+    for defect in ["ordinal", "reordered", "payload", "missing-row", "member", "epoch", "clock"] {
         let (mut source, capture, mut rows) =
             result(&original, vec![task(0), task(1)], culprit_model::coverage::SourceState::Collected);
         match defect {
             "ordinal" => rows[1].0.row_ordinal = 0,
+            "reordered" => rows.swap(0, 1),
             "payload" => rows[0].0.payload_sha256 = digest(b"forged"),
             "missing-row" => {
                 rows.pop();

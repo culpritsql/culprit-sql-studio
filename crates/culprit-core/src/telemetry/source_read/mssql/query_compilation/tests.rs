@@ -445,6 +445,26 @@ fn foreign_or_changed_native_read_owner_and_backward_bounds_cannot_answer_origin
     }
 }
 #[test]
+fn a_valid_native_row_does_not_authorize_an_altered_export_envelope() {
+    let values = originals();
+    let (reference, row) = &values.rows[0];
+    reference.validate_export(&values.source, row).unwrap();
+    for field in ["format", "representation", "capture", "batch", "record"] {
+        let mut changed = row.clone();
+        match field {
+            "format" => changed.format_version += 1,
+            "representation" => changed.representation_version += 1,
+            "capture" => changed.capture.observation_id.push_str("-other"),
+            "batch" => changed.batch_id = digest(b"other-batch"),
+            "record" => changed.record_id = Some(digest(b"other-record")),
+            _ => unreachable!(),
+        }
+        assert_eq!(changed.record, row.record);
+        assert!(reference.validate_export(&values.source, &changed).is_err(), "{field}");
+    }
+}
+
+#[test]
 fn answer_requires_original_receipts_and_cannot_drop_competing_evidence_or_relabel_counters() {
     let mut values = originals();
     values.rows[0].1.batch_id = digest(b"other-batch");
