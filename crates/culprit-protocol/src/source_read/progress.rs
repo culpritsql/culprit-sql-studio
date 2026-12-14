@@ -49,7 +49,11 @@ impl<'a, Focus: ReadFocus<Answer>, Answer, Report> ReadProgress<'a, Focus, Answe
         &self,
         question: Focus::Question,
         origin: FollowupOrigin<'a>,
-    ) -> Option<&'a DiagnosticEvidenceRef> {
+    ) -> Option<&'a DiagnosticEvidenceRef>
+    where
+        Focus: 'a,
+        Answer: 'a,
+    {
         let history = self.episode.history();
         if !question.can_start_during(history.lifecycle) || !question.accepts_engine(&history.scope.target.engine()) {
             return None;
