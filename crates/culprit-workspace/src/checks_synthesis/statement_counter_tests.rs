@@ -858,16 +858,7 @@ fn measured_counter_point(
     (source, vec![row])
 }
 
-#[tokio::test]
-async fn a_counter_projection_can_only_issue_receipts_for_the_selected_native_entry_and_windows() {
-    use culprit_core::evidence::NativeRange;
-    use culprit_evidence::original_projection::statements::CounterRoster;
-    use culprit_protocol::StatementContribution;
-
-    let (source, rows) = measured_counter_point("11:15", 35, 320., None, None);
-    let primary =
-        seal_stream(source, rows, EvidenceFamily::OperationalSamples, "2020-01-01T11:15:00Z", "2020-01-01T11:15:01Z")
-            .await;
+async fn definitions_for_two_users(primary: &EvidenceCapture) -> EvidenceCapture {
     let entry = |user, sql: &str| {
         (
             identity_for("410", user, true, "2020-01-01T08:00:00Z"),
@@ -884,9 +875,65 @@ async fn a_counter_projection_can_only_issue_receipts_for_the_selected_native_en
         "2020-01-01T10:50:01Z",
         vec![entry("41", "SELECT id FROM public.accounts"), entry("42", "SELECT id FROM public.customers")],
     );
-    let definitions =
-        seal_stream(source, rows, EvidenceFamily::ObjectDefinitions, "2020-01-01T10:50:00Z", "2020-01-01T10:50:01Z")
+    seal_stream(source, rows, EvidenceFamily::ObjectDefinitions, "2020-01-01T10:50:00Z", "2020-01-01T10:50:01Z").await
+}
+
+#[tokio::test]
+async fn statement_rosters_preserve_native_order_and_exact_user_receipts_on_reversed_delivery() {
+    use culprit_core::evidence::NativeRange;
+    use culprit_evidence::original_projection::statements::CounterRoster;
+    use culprit_model::finding::QueryRef;
+    use culprit_protocol::StatementContribution;
+
+    let (mut source, mut rows) = measured_counter_point("11:15", 35, 320., None, None);
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    let second = identity_for("410", "42", true, "2020-01-01T08:00:00Z");
+    rows.push(counter_row(second, &snapshot.observed_until, 15, 610., 30, 20, 10));
+    snapshot.records = 2;
+    snapshot.sources = vec![StateSourceCoverage::observed("pg_stat_statements".into(), 2, true)];
+    let primary =
+        seal_stream(source, rows, EvidenceFamily::OperationalSamples, "2020-01-01T11:15:00Z", "2020-01-01T11:15:01Z")
             .await;
+    let definitions = definitions_for_two_users(&primary).await;
+    let mut primary = primary.verified_original().unwrap();
+    let definitions = definitions.verified_original().unwrap();
+    let expected = [primary.reference(0).unwrap(), primary.reference(1).unwrap()];
+
+    for _ in 0..2 {
+        let counters = CounterRoster::open::<NativeRange>(&primary).unwrap();
+        let originals = [&primary, &definitions];
+        let selected = counters.definitions::<NativeRange>(&originals).unwrap().unwrap();
+        assert_eq!(counters.rows().len(), 2);
+        for (index, user) in ["41", "42"].into_iter().enumerate() {
+            let row = &counters.rows()[index];
+            assert_eq!(row.sample.identity.qualifiers["userid"], user);
+            let id = counters.entry_id(&row.sample.identity).unwrap();
+            let contribution = StatementContribution {
+                id: id.clone(),
+                definition: index,
+                counter: row.position,
+                earlier: None,
+                baseline: None,
+            };
+            let evidence = selected.bind(vec![contribution]).unwrap();
+            let finding = evidence.finding(&[QueryRef { id, plan_node: None, note: None }]).unwrap();
+            assert_eq!(finding.inputs, [expected[index].clone(), definitions.reference(index).unwrap()]);
+        }
+        primary.rows.reverse();
+    }
+}
+
+#[tokio::test]
+async fn a_counter_projection_can_only_issue_receipts_for_the_selected_native_entry_and_windows() {
+    use culprit_core::evidence::NativeRange;
+    use culprit_evidence::original_projection::statements::CounterRoster;
+    use culprit_protocol::StatementContribution;
+
+    let (source, rows) = measured_counter_point("11:15", 35, 320., None, None);
+    let primary =
+        seal_stream(source, rows, EvidenceFamily::OperationalSamples, "2020-01-01T11:15:00Z", "2020-01-01T11:15:01Z")
+            .await;
+    let definitions = definitions_for_two_users(&primary).await;
     let primary = primary.verified_original().unwrap();
     let definitions = definitions.verified_original().unwrap();
     let counters = CounterRoster::open::<NativeRange>(&primary).unwrap();
