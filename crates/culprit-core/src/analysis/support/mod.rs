@@ -109,11 +109,6 @@ pub fn apply_query_impact(f: &mut Finding, impact: &QueryImpact) {
     f.impact.set_keyed_label(key!("support.impact.share"), format::database_time_share(impact.share));
 }
 
-pub(crate) fn writes_per_day(snapshot: &Snapshot, schema: &str, table: &str) -> Option<f64> {
-    let (total, days) = crate::analysis::indexes::measured_writes(snapshot, schema, table)?;
-    culprit_check_kit::index_findings::table_writes_per_day(total, days)
-}
-
 use culprit_mssql::included_columns::LargeIncludes;
 
 /// Keep the existing observation and its table's stored allocation together.

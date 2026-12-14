@@ -1,12 +1,11 @@
 //! Admission decisions append revisions through the existing offline CAS owner, without replaying a baseline.
 
 use super::*;
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_model::{
-    error_detail::{CollectionStop, DeliveryProblem},
-    plan::digest,
-};
-use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
+#[cfg(any(test, feature = "test-support"))]
+use culprit_protocol::DiagnosticAnalysisStatus;
+use culprit_protocol::{DiagnosticEvidenceRef, capture_digest, collector_fleet::DiagnosticAnalysisIssue};
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) async fn set_analysis(
@@ -16,32 +15,25 @@ pub(crate) async fn set_analysis(
     status: DiagnosticAnalysisStatus,
     issue: Option<DiagnosticAnalysisIssue>,
 ) -> Result<()> {
-    update_analysis(outbox, parent, episode_id, AnalysisChange { status, issue, event: None, question: None }).await
+    update_analysis(outbox, parent, episode_id, AnalysisChange::Unfocused { status, issue }).await
 }
 
-pub(crate) async fn record_investigation(
-    outbox: &mut Outbox,
-    event: DiagnosticInvestigationEvent,
-    status: DiagnosticAnalysisStatus,
-    issue: Option<DiagnosticAnalysisIssue>,
-) -> Result<()> {
+pub(crate) async fn record_investigation(outbox: &mut Outbox, event: DiagnosticInvestigationEvent) -> Result<()> {
     let parent = event.intent.focus.parent().clone();
     let episode_id = event.intent.episode_id.clone();
-    update_analysis(outbox, &parent, &episode_id, AnalysisChange { status, issue, event: Some(event), question: None })
-        .await
+    update_analysis(outbox, &parent, &episode_id, AnalysisChange::Investigation(Box::new(event))).await
 }
 
-pub(crate) async fn set_question_analysis(
+pub(crate) async fn defer_question(
     outbox: &mut Outbox,
     intent: &DiagnosticInvestigationIntent,
-    status: DiagnosticAnalysisStatus,
-    issue: Option<DiagnosticAnalysisIssue>,
+    issue: DiagnosticAnalysisIssue,
 ) -> Result<()> {
     update_analysis(
         outbox,
         intent.focus.parent(),
         &intent.episode_id,
-        AnalysisChange { status, issue, event: None, question: Some(intent.focus.clone()) },
+        AnalysisChange::Deferred { question: &intent.focus, issue },
     )
     .await
 }
@@ -52,34 +44,48 @@ pub(crate) async fn set_source_read_issue(
     episode_id: &str,
     issue: DiagnosticAnalysisIssue,
 ) -> Result<()> {
-    update_analysis(
-        outbox,
-        &focus.basis,
-        episode_id,
-        AnalysisChange {
-            status: DiagnosticAnalysisStatus::Deferred,
-            issue: Some(issue),
-            event: None,
-            question: Some(DiagnosticFocus::SourceRead { focus: Box::new(focus.clone()) }),
-        },
-    )
-    .await
+    let question = DiagnosticFocus::SourceRead { focus: Box::new(focus.clone()) };
+    update_analysis(outbox, &focus.basis, episode_id, AnalysisChange::Deferred { question: &question, issue }).await
 }
 
-struct AnalysisChange {
-    status: DiagnosticAnalysisStatus,
-    issue: Option<DiagnosticAnalysisIssue>,
-    event: Option<DiagnosticInvestigationEvent>,
-    question: Option<DiagnosticFocus>,
+enum AnalysisChange<'a> {
+    Investigation(Box<DiagnosticInvestigationEvent>),
+    Deferred {
+        question: &'a DiagnosticFocus,
+        issue: DiagnosticAnalysisIssue,
+    },
+    #[cfg(any(test, feature = "test-support"))]
+    Unfocused {
+        status: DiagnosticAnalysisStatus,
+        issue: Option<DiagnosticAnalysisIssue>,
+    },
+}
+
+impl AnalysisChange<'_> {
+    fn revision(self, episode: &DiagnosticEpisode, at: &str) -> Result<Option<DiagnosticRevision>> {
+        match self {
+            Self::Investigation(event) => episode.record_investigation(*event, at),
+            Self::Deferred { question, issue } => episode.defer_question(question, issue, at),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Unfocused { status, issue } => {
+                if !episode.source_reads.is_empty() || !episode.analysis.needs_work() {
+                    return Ok(None);
+                }
+                let mut next = episode.clone();
+                next.analysis = status;
+                next.issue = issue;
+                DiagnosticRevision::between(Some(episode), next, at)
+            }
+        }
+    }
 }
 
 async fn update_analysis(
     outbox: &mut Outbox,
     parent: &DiagnosticEvidenceRef,
     episode_id: &str,
-    change: AnalysisChange,
+    change: AnalysisChange<'_>,
 ) -> Result<()> {
-    let AnalysisChange { status, issue, event, question } = change;
     let input = outbox.diagnostic_input(&parent.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await?;
     if input.parent != parent.capture_ref() {
         return Err(locate_error!(DeliveryProblem::Integrity.error()));
@@ -89,19 +95,10 @@ async fn update_analysis(
         .iter()
         .find(|row| row.reference == *parent)
         .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-    let original = match &row.row.record {
-        TelemetryRecord::Activity(original) => Some(original),
-        _ => None,
-    };
     let Some(mut checkpoint) = input.checkpoint.clone() else { return Ok(()) };
     let Some(episode) = checkpoint.episodes.iter_mut().find(|episode| episode.id == episode_id) else {
         return Ok(());
     };
-    let question = event.as_ref().map(|event| &event.intent.focus).or(question.as_ref());
-    let source_read = matches!(question, Some(DiagnosticFocus::SourceRead { .. }));
-    if !episode.analysis.needs_work() && event.is_none() && !source_read {
-        return Ok(());
-    }
     let task_question = if let Some(task) = episode.signal.task_point() {
         if task.parent != parent {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
@@ -115,83 +112,49 @@ async fn update_analysis(
     } else {
         None
     };
-    let matches_parent = match &event {
-        Some(event) => event.matches_episode(episode) && event.intent.matches_parent_record(&input.source, &row.row),
-        None if let Some(DiagnosticFocus::RecordedExecution { focus }) = question => {
-            RecordedExecutionFocus::from_record(&input.source, &row.row, parent).as_ref() == Some(focus.as_ref())
-                && question.is_some_and(|question| episode.matches_focus(question))
-        }
-        None if source_read => question.is_some_and(|question| {
-            let DiagnosticFocus::SourceRead { focus } = question else {
-                return false;
-            };
-            question.parent() == parent
-                && episode.matches_focus(question)
-                && focus.matches_original(&input.source, &row.row)
-        }),
-        None => match task_question {
-            Some(focus) => episode.matches_focus(&focus),
-            None => matches!(
-                episode.plan_focus(
-                    &input.source,
-                    original.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?,
-                    parent
-                )?,
-                DiagnosticFocusPlan::Ready(_)
-            ),
+    if task_question.as_ref().is_some_and(|focus| !episode.matches_focus(focus)) {
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+    }
+    let matches_parent = match &change {
+        AnalysisChange::Investigation(event) => event.intent.matches_parent_record(&input.source, &row.row),
+        AnalysisChange::Deferred { question, .. } => match question {
+            DiagnosticFocus::RecordedExecution { focus } => {
+                RecordedExecutionFocus::from_record(&input.source, &row.row, parent).as_ref() == Some(focus.as_ref())
+            }
+            DiagnosticFocus::SourceRead { focus } => focus.matches_original(&input.source, &row.row),
+            _ => row
+                .row
+                .record
+                .activity_observation()
+                .is_some_and(|point| question.matches_parent(&input.source, point, parent)),
         },
+        #[cfg(any(test, feature = "test-support"))]
+        AnalysisChange::Unfocused { .. } => {
+            task_question.is_some()
+                || matches!(
+                    episode.plan_focus(
+                        &input.source,
+                        row.row
+                            .record
+                            .activity_observation()
+                            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?,
+                        parent
+                    )?,
+                    DiagnosticFocusPlan::Ready(_)
+                )
+        }
     };
     if !matches_parent {
         return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
-    let previous = episode.clone();
-    if source_read {
-        let Some(DiagnosticFocus::SourceRead { focus }) = question else {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        };
-        let stage =
-            episode.source_reads.get_focus(focus).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        if stage.focus != **focus {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        }
-        if event.is_none() && matches!(stage.state, SourceReadStageState::Collecting) {
-            // A metadata decision cannot rewind an admitted owner. Its attempt/result history settles this state.
-            return Ok(());
-        }
-        let state = match &event {
-            Some(event) => match &event.outcome {
-                DiagnosticInvestigationOutcome::Admitted => SourceReadStageState::Collecting,
-                DiagnosticInvestigationOutcome::Captured { capture } => {
-                    SourceReadStageState::Captured { capture: capture.clone() }
-                }
-                DiagnosticInvestigationOutcome::Stopped { issue } => {
-                    SourceReadStageState::Stopped { issue: issue.clone() }
-                }
-            },
-            None => SourceReadStageState::Deferred {
-                issue: issue.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?,
-            },
-        };
-        *episode = episode.transition_source_read(focus, state)?;
-    } else if episode.source_reads.is_empty() && episode.analysis.needs_work() {
-        episode.analysis = status;
-        episode.issue = issue;
-    }
-    let analyzed_at = chrono::Utc::now().to_rfc3339();
-    let revision = match event {
-        Some(event) => DiagnosticRevision::with_investigation(&previous, episode.clone(), event, &analyzed_at),
-        None => DiagnosticRevision::between(Some(&previous), episode.clone(), &analyzed_at),
-    }?;
+    let revision = change.revision(episode, &chrono::Utc::now().to_rfc3339())?;
     let Some(revision) = revision else {
         return Ok(());
     };
     *episode = revision.episode.clone();
     checkpoint.input = input.parent.clone();
     checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
-    let step_id = digest(
-        &serde_json::to_vec(&("diagnostic-admission-analysis-v1", &revision.id, &input.parent))
-            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
-    );
+    let step_id = capture_digest(&("diagnostic-admission-analysis-v1", &revision.id, &input.parent))?;
     let update = DiagnosticUpdate {
         historical_episodes: vec![],
         step_id,

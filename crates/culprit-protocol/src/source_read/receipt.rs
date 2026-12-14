@@ -1,7 +1,7 @@
 //! A source read is a new acquisition. Its focused source scope includes the question key,
 //! so neither the original capture nor the original scope can be the result's receipt.
-use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext};
-use culprit_model::{EngineId, ObservationBounds};
+use crate::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity};
+use culprit_model::{EngineId, ObservationBounds, SourceState};
 
 /// Shared input for a native answer. The host authenticates the two exports and coverage.
 /// Each answer still proves its own native scope, timing and participant on construction and replay.
@@ -10,10 +10,47 @@ pub struct SnapshotReceipts {
     pub basis_context: NativeReadContext,
     pub result: DiagnosticCaptureRef,
     pub result_context: NativeReadContext,
-    pub source_state: culprit_model::SourceState,
+    pub source_state: SourceState,
+}
+
+impl DiagnosticEvidenceRef {
+    /// A single-point read has no later ordinal, even when the response is partial.
+    /// Receipt validity also binds the operational identity to the declared stream.
+    pub fn singleton_operational_key(&self, source: &str) -> Option<&str> {
+        match &self.native_key {
+            NativeRecordIdentity::Operational { source: recorded, key }
+                if recorded == source && self.row_ordinal == 0 && self.is_valid() =>
+            {
+                Some(key)
+            }
+            _ => None,
+        }
+    }
 }
 
 impl DiagnosticCaptureRef {
+    /// The original source may have stopped before or after producing its only point.
+    pub fn admits_operational_singleton(
+        &self,
+        source: &str,
+        state: SourceState,
+        observation: Option<&DiagnosticEvidenceRef>,
+    ) -> bool {
+        match observation {
+            Some(point) => {
+                matches!(state, SourceState::Collected | SourceState::Partial)
+                    && point.belongs_to(self)
+                    && point.singleton_operational_key(source).is_some()
+            }
+            None => match state {
+                SourceState::Collected => false,
+                SourceState::Partial | SourceState::Empty | SourceState::Unavailable | SourceState::NotApplicable => {
+                    true
+                }
+            },
+        }
+    }
+
     pub fn is_source_result_for(&self, basis: &DiagnosticEvidenceRef) -> bool {
         self.is_valid()
             && basis.is_valid()

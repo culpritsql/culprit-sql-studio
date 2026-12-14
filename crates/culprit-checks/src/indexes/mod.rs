@@ -29,6 +29,7 @@ pub mod unused;
 pub mod wording;
 
 use catalog::{CatalogReview, KeyLayout, SearchIndex, Usage};
+use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 use duplicate::DuplicateIndex;
 use overlap::OverlappingIndex;
 
@@ -161,13 +162,15 @@ impl<'a> AdmittedCatalog<'a> {
         }
     }
 
-    fn write_cost(&self, schema: &str, table: &str) -> Option<wording::IndexWriteCost> {
-        let (writes, days) = culprit_check_kit::index_findings::measured_table_writes(
+    fn write_cost(&self, schema: &str, table: &str) -> Option<IndexWriteCost> {
+        IndexWriteCost::measure(
+            schema,
+            table,
+            self.reading,
+            self.usage().covers_week(),
             self.base.table(schema, table),
-            self.base.indexes_on(schema, table),
-            self.base.fields().pressure.as_ref().and_then(|p| p.uptime_hours),
-        )?;
-        Some(wording::IndexWriteCost::observed(format!("{schema}.{table}"), self.reading, self.usage(), writes, days))
+            self.base.fields().indexes.iter(),
+        )
     }
 
     fn statement(&self, position: usize) -> Result<&'a culprit_model::workload::QueryStat> {

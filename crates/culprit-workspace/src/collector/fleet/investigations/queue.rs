@@ -13,9 +13,7 @@ use crate::collector::outbox::DiagnosticInputState;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_protocol::recipes::recipe_catalog_is_valid;
-use culprit_protocol::{
-    DiagnosticAnalysisStatus, DiagnosticCaptureRef, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue,
-};
+use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState, collector_fleet::DiagnosticAnalysisIssue};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, time::Duration};
 
@@ -78,11 +76,10 @@ impl Investigations {
                 }
                 FocusEnrollment::Existing { key: existing } if existing == key => {}
                 FocusEnrollment::Capacity => {
-                    crate::collector::diagnostics::set_question_analysis(
+                    crate::collector::diagnostics::defer_question(
                         storage.outbox,
                         &candidate.intent,
-                        DiagnosticAnalysisStatus::Deferred,
-                        Some(DiagnosticAnalysisIssue::Capacity),
+                        DiagnosticAnalysisIssue::Capacity,
                     )
                     .await?;
                     storage.outbox.release_investigation_parent(&key).await?;
@@ -256,32 +253,24 @@ impl Investigations {
             return Ok(());
         };
         let episode = checkpoint.episodes.iter().find(|episode| episode.id == intent.episode_id);
-        let decision = match episode {
-            None => Some((DiagnosticAnalysisIssue::PolicyChanged, None)),
-            Some(episode) if !episode.matches_focus(&intent.focus) => {
-                return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        if episode.is_some_and(|episode| !episode.matches_focus(&intent.focus)) {
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        }
+        let owed = episode.filter(|episode| episode.needs_question(&intent.focus));
+        let issue = match owed {
+            None => DiagnosticAnalysisIssue::PolicyChanged,
+            Some(episode) => {
+                let Some(issue) = self.metadata_issue(owners.backend, job, intent, episode)? else {
+                    return Ok(());
+                };
+                issue
             }
-            Some(episode) if !episode.needs_question(&intent.focus) => {
-                Some((DiagnosticAnalysisIssue::PolicyChanged, None))
-            }
-            Some(episode) => self
-                .metadata_issue(owners.backend, job, intent, episode)?
-                .map(|issue| (issue, Some(DiagnosticAnalysisStatus::Deferred))),
-        };
-        let Some((issue, status)) = decision else {
-            return Ok(());
         };
         if cancellation.is_cancelled() {
             return Ok(());
         }
-        if let Some(status) = status {
-            crate::collector::diagnostics::set_question_analysis(
-                owners.storage.outbox,
-                intent,
-                status,
-                Some(issue.clone()),
-            )
-            .await?;
+        if owed.is_some() {
+            crate::collector::diagnostics::defer_question(owners.storage.outbox, intent, issue.clone()).await?;
         }
         let update = owners.scheduler.cancel_focused(&job.key, started.elapsed(), chrono::Utc::now())?;
         owners.scheduler.persisted(owners.journal.cancel_focused(update, issue).await?)?;

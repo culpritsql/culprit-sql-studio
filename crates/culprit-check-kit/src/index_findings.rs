@@ -2,6 +2,8 @@
 
 use crate::IndexTarget;
 
+pub mod write_cost;
+
 use crate::{
     Decision, Evidence, ImpactEvidence, MetricEvidence, MetricValue, ScoreBasis, Tense, Verdict, Words,
     evidence::RateBasis,
@@ -10,6 +12,24 @@ use culprit_model::catalog::{ConstraintIssue, ConstraintKind, ForeignKey, IndexS
 use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, Online};
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::{FindingFacts, MetricKey, Profile, ServerInfo, Severity, Unit, i18n::Message};
+use culprit_model::{
+    reports::advice::AdviceQuery,
+    workload::{QueryStat, Workload},
+};
+
+pub fn advice_query<P, C, V, W>(workload: Option<&Workload<P, C, V, W>>, q: &QueryStat<P, C, V, W>) -> AdviceQuery {
+    AdviceQuery {
+        id: q.id.clone(),
+        // Keep the entire private statement through analysis. A partial relation can make a database
+        // look like a table to the disclosure scanner. Each public preview is bounded after projection.
+        text: q.text.clone(),
+        share: workload.map(|w| w.statement_share(q)),
+        runs_per_day: workload.and_then(|w| match w.scans_of(q).filter(|_| !w.cadence(q).is_burst()) {
+            Some(s) => Some(s.per_day(s.runs)),
+            None => w.runs_per_day_of(q),
+        }),
+    }
+}
 
 pub struct IndexDecision {
     subject_key: String,
@@ -120,6 +140,23 @@ pub fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {
 /// one giant query flatten everything else.
 pub fn score_for_share(share: f64) -> f64 {
     crate::share_score(share).min(100.0)
+}
+
+/// Keep the original position or row when one definition owns the complete
+/// index identity. A name alone cannot authorize an ambiguous index change.
+pub fn unique_index<'a, T>(
+    indexes: impl Iterator<Item = (T, &'a IndexStat)>,
+    schema: &str,
+    table: &str,
+    name: &str,
+) -> Option<(T, &'a IndexStat)> {
+    let mut candidates = indexes.filter(|(_, index)| {
+        index.schema.eq_ignore_ascii_case(schema)
+            && index.table.eq_ignore_ascii_case(table)
+            && index.name.eq_ignore_ascii_case(name)
+    });
+    let candidate = candidates.next()?;
+    candidates.next().is_none().then_some(candidate)
 }
 
 pub fn plan_target_in(
@@ -284,15 +321,21 @@ pub fn table_row_writes<Storage>(table: &TableStat<Storage>) -> Option<f64> {
 /// Prefer the first primary or clustered counter over the table's row totals.
 pub fn measured_table_writes<'a, Storage>(
     table: Option<&TableStat<Storage>>,
-    mut indexes: impl Iterator<Item = &'a IndexStat>,
+    indexes: impl Iterator<Item = &'a IndexStat>,
     uptime_hours: Option<f64>,
 ) -> Option<(f64, f64)> {
-    let writes = indexes
+    let days = crate::settings::counter_days_for_rate(uptime_hours)?;
+    Some((table_write_total(table, indexes)?, days))
+}
+
+fn table_write_total<'a, Storage>(
+    table: Option<&TableStat<Storage>>,
+    mut indexes: impl Iterator<Item = &'a IndexStat>,
+) -> Option<f64> {
+    indexes
         .find(|index| index.is_clustered || index.is_primary_key)
         .and_then(|index| index.writes)
-        .or_else(|| table.and_then(table_row_writes))?;
-    let days = crate::settings::counter_days_for_rate(uptime_hours)?;
-    Some((writes, days))
+        .or_else(|| table.and_then(table_row_writes))
 }
 
 /// Inserts, updates and deletes a day on a table, over at least 20 hours of counters.

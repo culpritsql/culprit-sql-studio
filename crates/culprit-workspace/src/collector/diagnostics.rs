@@ -9,7 +9,7 @@ pub(crate) mod store;
 mod transition;
 #[cfg(test)]
 pub(crate) use transition::set_analysis;
-pub(crate) use transition::{record_investigation, set_question_analysis, set_source_read_issue};
+pub(crate) use transition::{defer_question, record_investigation, set_source_read_issue};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod test_support;

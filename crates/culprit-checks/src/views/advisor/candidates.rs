@@ -1,18 +1,17 @@
 //! Only measured work, admitted native access paths and unserved catalog obligations
 //! can contribute a candidate to the consolidated index plan.
-use super::{Advisor, EngineBuiltGroup, FindingLinks, admission, advice_query, engine_built_finding_links, same_table};
+use super::{Advisor, EngineBuiltGroup, FindingLinks, admission, engine_built_finding_links, same_table};
 use crate::indexes::{
     catalog::SearchIndex,
     filter_groups::{ScanCatalog, ScanGroup, selected_queries},
     filtered_scan::{disabled_leading_index, leading_index},
     foreign_keys::{Measurements, observed_keys, parent_quiet, quiet_parent_sentence},
-    wording::IndexWriteCost,
 };
 use crate::refine::{RefinableFinding, RefineTable};
 use crate::workload_evidence::RecordedStatements;
 use culprit_check_kit::{
     IndexTarget,
-    index_findings::{lower_set, table_row_writes, table_writes_per_day},
+    index_findings::{advice_query, lower_set, write_cost::IndexWriteCost},
     workload_finding::query_impact,
 };
 use culprit_model::{
@@ -61,13 +60,15 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
     }
 
     fn writes(&self, schema: &str, table: &str) -> (Option<f64>, Option<String>) {
-        let Some(days) = self.reading.days else { return (None, None) };
-        let row_writes = self.tables.unique(schema, table).and_then(table_row_writes);
-        let Some(total) = self.catalog.indexes_on(schema, table, row_writes).total_writes else {
-            return (None, None);
-        };
-        let cost = IndexWriteCost::observed(format!("{schema}.{table}"), self.reading, self.catalog.usage, total, days);
-        (table_writes_per_day(total, days), Some(cost.for_new_index()))
+        let cost = IndexWriteCost::measure(
+            schema,
+            table,
+            self.reading,
+            self.catalog.usage.covers_week(),
+            self.tables.unique(schema, table),
+            self.catalog.rows.iter().map(|row| row.index),
+        );
+        IndexWriteCost::advice(cost.as_ref())
     }
 
     fn absorbed_by(&self, group: &ScanGroup<'_>) -> Option<&str> {

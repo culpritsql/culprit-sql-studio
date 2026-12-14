@@ -1,6 +1,6 @@
 //! A native question declares a finite read, separately from any host receipt authorizing it.
 use culprit_model::message;
-use culprit_protocol::source_read::{ReadAuthority, ReadPolicy, SnapshotQuestion, SnapshotRows};
+use culprit_protocol::source_read::{ReadAuthority, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
 
 pub use culprit_postgres_portable::capture::PostgresQuestion;
 
@@ -33,7 +33,7 @@ pub const fn definition(question: PostgresQuestion) -> SnapshotQuestion<Postgres
             policy: ReadPolicy {
                 order: 3,
                 authority: ReadAuthority::Local,
-                source: None,
+                source: ReadSource::Fixed(crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE),
                 needs_live_episode: true,
                 prompt: Some(|| message!("view.transaction_metadata.title")),
             },

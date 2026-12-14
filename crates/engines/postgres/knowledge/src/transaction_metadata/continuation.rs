@@ -1,8 +1,8 @@
 //! A later native wait can supply evidence for one more observation of the same request.
 //! The collector supplies the cooldown. Eligibility uses the native clocks of the two observations.
 use super::{
-    PostgresTransactionMetadata, TransactionMetadataAnswer, TransactionMetadataWait, answer::metadata_observation,
-    prerequisite::PostgresPrerequisite,
+    POSTGRES_TRANSACTION_METADATA_SOURCE, PostgresTransactionMetadata, TransactionMetadataAnswer,
+    TransactionMetadataWait, prerequisite::PostgresPrerequisite,
 };
 use culprit_model::{ObservationBounds, SourceState, identity::BlockingRequestState};
 use culprit_protocol::{
@@ -36,7 +36,7 @@ impl<N: RequestSession, L: ActivityLock> TransactionMetadataContinuation<Request
 
     pub fn is_valid(&self) -> bool {
         self.request.is_valid()
-            && metadata_observation(&self.previous)
+            && self.previous.singleton_operational_key(POSTGRES_TRANSACTION_METADATA_SOURCE).is_some()
             && self.request.target.engine() == crate::ID
             && self.request.database_writable.is_some()
             && self.previous.capture != self.request.parent.capture

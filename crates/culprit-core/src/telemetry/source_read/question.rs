@@ -86,7 +86,7 @@ impl SourceReadQuestion {
 
     pub const fn selector(self) -> RecipeSelector {
         let declared = self.definition();
-        match declared.policy().source {
+        match declared.policy().source.selector() {
             Some(source) => RecipeSelector::source(declared.collection(), source),
             None => RecipeSelector::Collection(declared.collection()),
         }
@@ -110,7 +110,8 @@ impl SourceReadQuestion {
         }
     }
     pub(in crate::telemetry) fn reserves_source(collection: TelemetryCollection, source: &str) -> bool {
-        Self::all().any(|question| question.collection() == collection && question.policy().source == Some(source))
+        Self::all()
+            .any(|question| question.collection() == collection && question.policy().source.selector() == Some(source))
     }
 }
 

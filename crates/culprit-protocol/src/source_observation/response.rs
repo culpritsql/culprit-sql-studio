@@ -38,6 +38,20 @@ where
         .then_some((snapshot, header))
     }
 
+    /// A native point is positive evidence only for a snapshot that declared its sole row.
+    /// Coverage is local to that source, even if the acquisition stopped partway through.
+    pub fn bound_read_point<'a>(
+        source: &'a impl CollectionSource<Observation = Self>,
+        expected: Fact::Question,
+    ) -> Option<(&'a NativeReadContext, SourceState)>
+    where
+        Self: 'a,
+    {
+        let (snapshot, header) = Self::bound_read_snapshot(source, expected)?;
+        let [coverage] = snapshot.sources.as_slice() else { return None };
+        (snapshot.records == 1 && coverage.admits_row()).then_some((header.execution.as_ref(), coverage.state))
+    }
+
     fn selected_response<'a>(
         source: &'a impl CollectionSource<Observation = Self>,
         focus: &impl SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
