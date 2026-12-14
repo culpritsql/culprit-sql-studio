@@ -306,7 +306,6 @@ fn export_engine_declarations() {
     AvailabilityGroupContext::export(&config).unwrap();
     AvailabilityReplicaContext::export(&config).unwrap();
     AvailabilityReplicaSample::export(&config).unwrap();
-    crate::replication::recovery::MssqlReadableSecondaryRecoveryPoint::<()>::export(&config).unwrap();
     MssqlRecoveryEndpoint::export(&config).unwrap();
     MssqlRedoRequest::export(&config).unwrap();
     GeoReplicationSample::export(&config).unwrap();

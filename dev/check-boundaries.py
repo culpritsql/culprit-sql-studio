@@ -1785,12 +1785,21 @@ def projects_recovery_point(root, syntax, engine, projection, mapper, frame, dat
     if not parameter:
         return False
     callback = rust_function_body(projection, mapper)
-    origin = re.search(rf"let (\w+)\s*=\s*(\w+)\(\s*{parameter[1]},", callback)
+    origin = re.search(rf"let (\w+)\s*=\s*(\w+)\(\s*{parameter[1]},\s*focus\)\?;", callback)
     if not origin:
         return False
     point, convert = origin.groups()
-    typed = re.search(rf"\bfn {convert}\(\s*\w+:\s*{frame}\b[^{{;]*?->\s*Result<(\w+)>", projection)
+    typed = re.search(
+        rf"\bfn {convert}\(\s*(\w+):\s*{frame},\s*(\w+):\s*&SourceReadFocus,?\s*\)\s*->\s*Result<(\w+)>",
+        projection,
+    )
     if not typed:
+        return False
+    read, focus, bound_point = typed.groups()
+    if not re.fullmatch(
+        rf"\s*{read}\.bind_original\({focus}\.readable_secondary_request\(\)\.ok_or_else\(invalid\)\?\)\s*",
+        rust_function_body(projection, convert),
+    ):
         return False
     receipt = re.search(
         rf"let \((\w+),\s*(\w+)\)\s*=\s*(?:\w+::)*(\w+)\({point},\s*focus\)\?;", callback
@@ -1808,7 +1817,7 @@ def projects_recovery_point(root, syntax, engine, projection, mapper, frame, dat
     source_owner = syntax(core / "telemetry" / f"{module}.rs")
     union_binding = syntax(core / "facts" / f"{engine}.rs")
     knowledge = syntax(root / "crates/engines" / engine / "knowledge/src/facts.rs")
-    point_type = rf"crate::telemetry::{typed[1]}"
+    point_type = rf"crate::telemetry::{bound_point}"
     conversion = re.search(
         rf"\bimpl From<{point_type}> for EngineFact\s*\{{\s*fn from\((\w+):\s*{point_type}\)\s*->\s*Self\s*\{{"
         rf"\s*(\w+)Fact::{dataset}\(Box::new\(\1\)\)\.into\(\)\s*\}}", union_binding

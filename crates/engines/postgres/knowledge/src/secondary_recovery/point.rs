@@ -1,14 +1,10 @@
 //! PostgreSQL recovery endpoints and the native witnesses they can establish.
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
-use culprit_model::{
-    MeasurementScope, NativeActivityIdentity, NativeIdentity, ObservationBounds, ResetMarker,
-    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
-    time::canonical_time,
-};
+use culprit_model::{MeasurementScope, NativeActivityIdentity, NativeIdentity, ResetMarker, time::canonical_time};
 use culprit_protocol::secondary_recovery::{
-    RecoveryFocus, RecoveryReaderEvidence, RecoveryReaderRole, RecoverySelection, RecoveryWindow,
+    RecoveryEndpoint, RecoveryReaderEvidence, RecoveryReaderRole, RecoveryWindow,
 };
-use culprit_protocol::{MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES, NativeReadContext};
+use culprit_protocol::{MAX_FOCUSED_LOCK_SNAPSHOT_ROWS, MAX_NATIVE_RELATION_LOCK_MODES};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -209,85 +205,31 @@ impl<Conflicts: RecoveryConflicts, Replay: RecoveryReplay> PostgresRecoveryEndpo
     }
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(
-    deny_unknown_fields,
-    bound(deserialize = "Focus: Deserialize<'de>, Conflicts: Deserialize<'de>, Replay: Deserialize<'de>")
-)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct PostgresReadableSecondaryRecoveryPoint<Focus, Conflicts, Replay> {
-    pub context: NativeReadContext,
-    pub focus: Box<Focus>,
-    pub observed_at: String,
-    pub checked_until: String,
-    pub binding: FocusedRequestBinding,
-    pub membership: FocusedRequestMembership,
-    pub request_end: BlockingRequestState,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub before: Option<Box<PostgresRecoveryEndpoint<Conflicts, Replay>>>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub after: Option<Box<PostgresRecoveryEndpoint<Conflicts, Replay>>>,
-}
-
-impl<Focus: RecoveryFocus, Conflicts: RecoveryConflicts, Replay: RecoveryReplay>
-    PostgresReadableSecondaryRecoveryPoint<Focus, Conflicts, Replay>
+impl<Conflicts: RecoveryConflicts, Replay: RecoveryReplay> RecoveryEndpoint
+    for PostgresRecoveryEndpoint<Conflicts, Replay>
 {
-    pub fn verified_window(&self) -> Option<RecoveryWindow<'_, Focus>> {
-        let window = RecoverySelection {
-            context: &self.context,
-            focus: self.focus.as_ref(),
-            observed_at: &self.observed_at,
-            checked_until: &self.checked_until,
-            binding: self.binding,
-            membership: self.membership,
-            request_end: self.request_end,
-        }
-        .bind()?;
-        if self.context.target.engine() != crate::ID {
-            return None;
-        }
-        let fits = |endpoint: &PostgresRecoveryEndpoint<Conflicts, Replay>| {
-            endpoint.is_valid()
-                && endpoint.native_epoch().as_deref() == self.context.partition.native_epoch()
-                && window.bounds().contains(&endpoint.observed_at)
-        };
-        let valid = match (window.observed(), self.before.as_deref(), self.after.as_deref()) {
-            (false, None, None) => true,
-            (true, Some(before), Some(after)) => {
-                fits(before)
-                    && fits(after)
-                    && before.database_oid == after.database_oid
-                    && ObservationBounds::new(&before.observed_at, &after.observed_at).is_some()
-            }
-            _ => false,
-        };
-        valid.then_some(window)
+    fn observed_at(&self) -> &str {
+        &self.observed_at
     }
 
-    pub fn is_valid(&self) -> bool {
-        self.verified_window().is_some()
-    }
-
-    pub fn key(&self) -> culprit_model::Result<String> {
-        self.verified_window().ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())?.key()
-    }
-
-    /// Native identity/edge witnesses at both endpoints; this does not claim uninterrupted ownership between them.
-    pub fn native_blocking_readers(&self) -> Vec<RecoveryReaderEvidence> {
-        let Some(window) = self.verified_window() else { return vec![] };
-        if self.request_end != BlockingRequestState::SameStatement {
-            return vec![];
+    fn accepts<Focus>(window: &RecoveryWindow<'_, Focus>, pair: Option<(&Self, &Self)>) -> bool {
+        let context = window.context();
+        if context.target.engine() != crate::ID {
+            return false;
         }
-        let (Some(before), Some(after)) = (&self.before, &self.after) else {
-            return vec![];
+        let Some((before, after)) = pair else { return true };
+        let fits = |endpoint: &Self| {
+            endpoint.is_valid() && endpoint.native_epoch().as_deref() == context.partition.native_epoch()
         };
-        if before.processes_limited || after.processes_limited {
+        fits(before) && fits(after) && before.database_oid == after.database_oid
+    }
+
+    fn blocking_readers(&self, after: &Self, session: &NativeActivityIdentity) -> Vec<RecoveryReaderEvidence> {
+        if self.processes_limited || after.processes_limited {
             return vec![];
         }
         let mut seen = BTreeSet::new();
-        before
-            .processes
+        self.processes
             .iter()
             .filter_map(|first| {
                 let last = after.processes.iter().find(|last| {
@@ -296,16 +238,16 @@ impl<Focus: RecoveryFocus, Conflicts: RecoveryConflicts, Replay: RecoveryReplay>
                 let edge = first
                     .relation_edges
                     .iter()
-                    .find(|edge| first.proves_relation_holder(edge, window.session(), &before.database_oid))?;
+                    .find(|edge| first.proves_relation_holder(edge, session, &self.database_oid))?;
                 let last_edge = last.relation_edges.iter().find(|other| {
                     other.resource == edge.resource
                         && other.requested_mode == edge.requested_mode
-                        && last.proves_relation_holder(other, window.session(), &after.database_oid)
+                        && last.proves_relation_holder(other, session, &after.database_oid)
                 })?;
                 Some(RecoveryReaderEvidence {
                     role: RecoveryReaderRole::GrantedRelationHolder,
                     session: last_edge.reader.clone(),
-                    observed_from: before.observed_at.clone(),
+                    observed_from: self.observed_at.clone(),
                     observed_until: after.observed_at.clone(),
                 })
             })

@@ -41,7 +41,6 @@ fn export_engine_declarations() {
     crate::timescale::jobs::recorded::TimescaleErrorIdentity::export(&config).unwrap();
     crate::timescale::jobs::recorded::TimescaleExecutionDiagnostics::export(&config).unwrap();
     use crate::secondary_recovery::*;
-    PostgresReadableSecondaryRecoveryPoint::<(), (), ()>::export(&config).unwrap();
     PostgresRecoveryEndpoint::<(), ()>::export(&config).unwrap();
     PostgresRecoveryProcess::export(&config).unwrap();
     PostgresRecoveryRelationEdge::export(&config).unwrap();

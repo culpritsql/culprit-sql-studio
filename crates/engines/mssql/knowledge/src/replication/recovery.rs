@@ -1,14 +1,10 @@
 //! SQL Server recovery rows and settled native endpoints. The host owns the original activity receipt.
 use super::samples::AvailabilityReplicaSample;
-use culprit_model::{
-    NativeActivityIdentity, ObservationBounds,
-    identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
-    time::canonical_time,
-};
+use culprit_model::{NativeActivityIdentity, ObservationBounds, time::canonical_time};
+use culprit_protocol::MAX_BLOCKING_PARTICIPANTS;
 use culprit_protocol::secondary_recovery::{
-    RecoveryFocus, RecoveryReaderEvidence, RecoveryReaderRole, RecoverySelection, RecoveryWindow,
+    RecoveryEndpoint, RecoveryReaderEvidence, RecoveryReaderRole, RecoveryWindow, SecondaryRecoveryPoint,
 };
-use culprit_protocol::{MAX_BLOCKING_PARTICIPANTS, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
@@ -100,153 +96,63 @@ impl MssqlRecoveryEndpoint {
     }
 }
 
-/// Native redo evidence requires two endpoints on the selected database and the same replica.
-/// A participant absent at the first check has no endpoints and can never identify a blocker.
-pub struct RecoveryEndpoints<'a> {
-    pair: Option<(&'a MssqlRecoveryEndpoint, &'a MssqlRecoveryEndpoint)>,
-}
+pub type RecoveryRead =
+    SecondaryRecoveryPoint<culprit_protocol::request_work::NativeRequestOrigin, MssqlRecoveryEndpoint>;
 
-impl<'a> RecoveryEndpoints<'a> {
-    pub fn bind(
-        target: &culprit_protocol::CollectionTarget,
-        statement: &culprit_model::NativeIdentity,
-        observed: bool,
-        checked: &ObservationBounds,
-        before: Option<&'a MssqlRecoveryEndpoint>,
-        after: Option<&'a MssqlRecoveryEndpoint>,
-    ) -> Option<Self> {
-        if target.engine() != crate::ID {
-            return None;
+impl RecoveryEndpoint for MssqlRecoveryEndpoint {
+    fn observed_at(&self) -> &str {
+        &self.observed_at
+    }
+
+    /// The original statement names the local database even when the reader
+    /// disappeared before the first check. Two observed endpoints must also
+    /// identify the same replica and availability group.
+    fn accepts<Focus>(window: &RecoveryWindow<'_, Focus>, pair: Option<(&Self, &Self)>) -> bool {
+        if window.context().target.engine() != crate::ID {
+            return false;
         }
-        let database = crate::request_work::decode_statement_identity(statement)?.database;
-        let fits = |endpoint: &MssqlRecoveryEndpoint| {
+        let Some(statement) = crate::request_work::decode_statement_identity(window.statement()) else {
+            return false;
+        };
+        let Some((first, last)) = pair else { return true };
+        let fits = |endpoint: &Self| {
             endpoint.is_valid()
-                && endpoint.database_id == database
-                && checked.contains(&endpoint.replica_observed_at)
-                && checked.contains(&endpoint.observed_at)
+                && endpoint.database_id == statement.database
+                && window.bounds().contains(&endpoint.replica_observed_at)
         };
-        match (observed, before, after) {
-            (false, None, None) => Some(Self { pair: None }),
-            (true, Some(first), Some(last))
-                if fits(first)
-                    && fits(last)
-                    && first.replica.group_id == last.replica.group_id
-                    && first.replica.group_database_id == last.replica.group_database_id
-                    && first.replica.replica_id == last.replica.replica_id
-                    && ObservationBounds::new(&first.observed_at, &last.observed_at).is_some() =>
-            {
-                Some(Self { pair: Some((first, last)) })
-            }
-            _ => None,
-        }
+        fits(first)
+            && fits(last)
+            && first.replica.group_id == last.replica.group_id
+            && first.replica.group_database_id == last.replica.group_database_id
+            && first.replica.replica_id == last.replica.replica_id
     }
 
-    /// The focused reader can appear against several redo tasks. Its identity and role remain
-    /// the same. A matching native edge must be present at both checks of one task generation.
-    pub fn native_blocking_window(
-        &self,
-        reader: &NativeActivityIdentity,
-        request_end: BlockingRequestState,
-    ) -> Option<(&'a str, &'a str)> {
-        let (before, after) = self.pair?;
-        if request_end != BlockingRequestState::SameStatement || before.requests_limited || after.requests_limited {
-            return None;
-        }
-        before
-            .requests
-            .iter()
-            .any(|first| {
-                first.reader_is_native_blocker(reader)
-                    && after.requests.iter().any(|last| {
-                        last.session_id == first.session_id
-                            && last.session_generation_without_offset == first.session_generation_without_offset
-                            && last.request_id == first.request_id
-                            && last.started_without_offset == first.started_without_offset
-                            && last.reader_is_native_blocker(reader)
-                    })
-            })
-            .then_some((before.observed_at.as_str(), after.observed_at.as_str()))
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct MssqlReadableSecondaryRecoveryPoint<Focus> {
-    pub context: NativeReadContext,
-    pub focus: Box<Focus>,
-    pub observed_at: String,
-    pub checked_until: String,
-    pub binding: FocusedRequestBinding,
-    pub membership: FocusedRequestMembership,
-    pub request_end: BlockingRequestState,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub before: Option<Box<MssqlRecoveryEndpoint>>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub after: Option<Box<MssqlRecoveryEndpoint>>,
-}
-
-impl<Focus: RecoveryFocus> MssqlReadableSecondaryRecoveryPoint<Focus> {
-    fn endpoints(&self) -> Option<(RecoveryWindow<'_, Focus>, RecoveryEndpoints<'_>)> {
-        let window = RecoverySelection {
-            context: &self.context,
-            focus: self.focus.as_ref(),
-            observed_at: &self.observed_at,
-            checked_until: &self.checked_until,
-            binding: self.binding,
-            membership: self.membership,
-            request_end: self.request_end,
-        }
-        .bind()?;
-        let endpoints = RecoveryEndpoints::bind(
-            &self.context.target,
-            window.statement(),
-            window.observed(),
-            window.bounds(),
-            self.before.as_deref(),
-            self.after.as_deref(),
-        )?;
-        Some((window, endpoints))
-    }
-
-    pub fn verified_window(&self) -> Option<RecoveryWindow<'_, Focus>> {
-        self.endpoints().map(|(window, _)| window)
-    }
-
-    pub fn is_valid(&self) -> bool {
-        self.verified_window().is_some()
-    }
-
-    pub fn key(&self) -> culprit_model::Result<String> {
-        self.verified_window().ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())?.key()
-    }
-
-    /// Both endpoints witness the same native blocking edge. Ownership between them remains unknown.
-    pub fn native_blocking_readers(&self) -> Vec<RecoveryReaderEvidence> {
-        let Some((window, endpoints)) = self.endpoints() else { return vec![] };
-        let session = window.session();
-        let Some((from, until)) = endpoints.native_blocking_window(session, self.request_end) else {
+    /// Several redo tasks may reference one reader. Require both observations
+    /// to witness the same native edge for a single task generation.
+    fn blocking_readers(&self, after: &Self, reader: &NativeActivityIdentity) -> Vec<RecoveryReaderEvidence> {
+        if self.requests_limited || after.requests_limited {
             return vec![];
-        };
+        }
+        let same_task = self.requests.iter().any(|first| {
+            first.reader_is_native_blocker(reader)
+                && after.requests.iter().any(|last| {
+                    last.session_id == first.session_id
+                        && last.session_generation_without_offset == first.session_generation_without_offset
+                        && last.request_id == first.request_id
+                        && last.started_without_offset == first.started_without_offset
+                        && last.reader_is_native_blocker(reader)
+                })
+        });
+        if !same_task {
+            return vec![];
+        }
         vec![RecoveryReaderEvidence {
-            session: session.clone(),
-            observed_from: from.into(),
-            observed_until: until.into(),
+            session: reader.clone(),
+            observed_from: self.observed_at.clone(),
+            observed_until: after.observed_at.clone(),
             role: RecoveryReaderRole::NativeRedoBlocker,
         }]
     }
-}
-
-pub struct RecoveryRead {
-    pub context: NativeReadContext,
-    pub observed_at: String,
-    pub checked_until: String,
-    pub binding: FocusedRequestBinding,
-    pub membership: FocusedRequestMembership,
-    pub request_end: BlockingRequestState,
-    pub before: Option<Box<MssqlRecoveryEndpoint>>,
-    pub after: Option<Box<MssqlRecoveryEndpoint>>,
 }
 
 /// Validate an admitted SQL Server activity focus for a readable-secondary recovery lookup.

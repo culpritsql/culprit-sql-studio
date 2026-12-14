@@ -37,7 +37,7 @@ mod recovery_capture;
 pub use compiler_capture::{bind_compiler_capture, compiler_request};
 pub use current_work_capture::{bind_current_work, bind_current_work_capture, current_work_request};
 pub use execution_capture::{bind_execution_capture, execution_profile_request};
-pub use recovery_capture::{bind_recovery_capture, bind_recovery_point, recovery_origin, recovery_request};
+pub use recovery_capture::{bind_recovery_capture, recovery_request};
 mod grant_capture;
 mod worker_capture;
 pub use grant_capture::{bind_grant_capture, grant_request};
