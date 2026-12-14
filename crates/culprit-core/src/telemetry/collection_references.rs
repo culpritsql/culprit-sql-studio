@@ -105,9 +105,8 @@ impl ObservationReferences {
             && checkpoint.input == description.parent
             && self.diagnostic_revisions.iter().all(|revision| {
                 revision.is_valid()
-                    && revision.controller_version == description.controller_version
-                    && revision.analyzed_at == description.analyzed_at
                     && revision.episode.scope.target == source.target
+                    && description.validate_revision(&source.target, revision).is_ok()
             })
     }
     pub fn diagnostic_checkpoint(&self) -> Option<DiagnosticCheckpoint> {

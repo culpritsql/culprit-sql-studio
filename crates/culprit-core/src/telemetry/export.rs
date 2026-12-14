@@ -218,15 +218,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
     }
     match (&source.observation, &row.body) {
         (SourceObservation::Diagnostics(description), ObservationBody::DiagnosticRevision(revision)) => {
-            require_rule(revision.controller_version == description.controller_version, || {
-                locate_error!(invalid_page(), "telemetry.export.revision_controller_matches")
-            })?;
-            require_rule(revision.episode.scope.target.telemetry_id()? == source.target.telemetry_id()?, || {
-                locate_error!(invalid_page(), "telemetry.export.revision_target_matches")
-            })?;
-            require_rule(description.accepts_scope(&revision.episode.scope), || {
-                locate_error!(invalid_page(), "telemetry.export.revision_scope_matches")
-            })?;
+            description.validate_revision(&source.target, revision)?;
         }
         (SourceObservation::Diagnostics(_), _) | (_, ObservationBody::DiagnosticRevision(_)) => {
             return Err(locate_error!(invalid_page(), "telemetry.export.diagnostic_revision_matches_source_kind"));
