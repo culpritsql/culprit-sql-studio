@@ -12,7 +12,6 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     time::SourceContinuity,
 };
-use culprit_mssql::request_work::page_waits::focus::PageActivityFrame;
 use culprit_mssql::request_work::page_waits::report::PageWaitBlockingParticipation;
 use culprit_mssql::{
     page_wait_blocking::MAX_PAGE_WAIT_BLOCKING_CONTEXTS,
@@ -604,7 +603,7 @@ fn task_recorded_context_uses_the_initial_token_and_full_native_request_generati
     let evidence = PageWaitActivityEvidence::Tasks { source: &source, frame: &frame };
     assert!(page.statement_identity.is_none());
     evidence.admit(&[&page]).unwrap();
-    let (original, receipt) = frame.page_activity().recorded_task_request(&page).unwrap();
+    let (original, receipt) = page.recorded_task_request(&frame).unwrap();
     assert_eq!(original, &fixture.rows[0]);
     assert_eq!(receipt, &fixture.references[0]);
     for field in ["missing-token", "different-token", "login", "request-generation", "negative-initial-session"] {
@@ -627,7 +626,7 @@ fn task_recorded_context_uses_the_initial_token_and_full_native_request_generati
             _ => unreachable!(),
         }
         evidence.admit(&[&changed]).unwrap();
-        assert!(frame.page_activity().recorded_task_request(&changed).is_none(), "{field}");
+        assert!(changed.recorded_task_request(&frame).is_none(), "{field}");
     }
 }
 
@@ -690,7 +689,7 @@ fn partial_original_bodies_and_negative_mars_peers_never_supply_recorded_task_sq
         let frame = ActivityFrameEvidence::new(&fixture.source, &rows, false).unwrap();
         let evidence = PageWaitActivityEvidence::Tasks { source: &source, frame: &frame };
         evidence.admit(&[&page]).unwrap();
-        assert!(frame.page_activity().recorded_task_request(&page).is_none());
+        assert!(page.recorded_task_request(&frame).is_none());
     }
     let mut peer = fixture.rows[0].clone();
     peer.key.request.as_mut().unwrap().id = "1".into();
@@ -708,5 +707,5 @@ fn partial_original_bodies_and_negative_mars_peers_never_supply_recorded_task_sq
         ActivityFrameEvidence::new(&fixture.source, &borrowed(&fixture.rows, &fixture.references), true).unwrap();
     assert!(!frame.has_session_generation_authority(&page.request.key.session));
     PageWaitActivityEvidence::Tasks { source: &source, frame: &frame }.admit(&[&page]).unwrap();
-    assert!(frame.page_activity().recorded_task_request(&page).is_none());
+    assert!(page.recorded_task_request(&frame).is_none());
 }

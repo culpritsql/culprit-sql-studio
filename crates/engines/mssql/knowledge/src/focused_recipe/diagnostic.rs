@@ -5,13 +5,15 @@ use crate::dataset::FocusedSelection;
 use crate::request_work::{
     page_waits::{
         capture::{ActivityPageRoster, ActivityRequestSelector},
-        focus::{PageActivityFrame, holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
+        focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
     },
     participant::MssqlRequestFocus,
 };
 use culprit_protocol::{
     DiagnosticEvidenceRef, NativeReadContext,
-    activity::{ActivityLock, ActivityRequestFocus, ActivityWaitFocus, RequestPoint, RequestSession},
+    activity::{
+        ActivityFrameEvidence, ActivityLock, ActivityRequestFocus, ActivityWaitFocus, RequestPoint, RequestSession,
+    },
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -92,35 +94,36 @@ impl<Row> MssqlDiagnosticFocus<Row> {
 
 impl<N: RequestSession, L: ActivityLock> MssqlDiagnosticFocus<RequestPoint<N, L>> {
     /// Only the original session census can authorize reading tasks from its member.
-    pub fn supports_page_task_population(frame: &impl PageActivityFrame<RequestPoint<N, L>>) -> bool {
-        let activity = frame.page_activity();
-        activity.context.has_qualified_local_owner()
-            && activity.context.database_writable.is_some()
-            && activity.native.scope == culprit_model::MeasurementScope::Database
-            && activity.context.target.database().is_some()
-            && activity.context.target.engine() == crate::ID
-            && activity.source == culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE
+    pub fn supports_page_task_population<Source>(
+        frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
+    ) -> bool {
+        frame.context().has_qualified_local_owner()
+            && frame.context().database_writable.is_some()
+            && frame.native().scope == culprit_model::MeasurementScope::Database
+            && frame.context().target.database().is_some()
+            && frame.context().target.engine() == crate::ID
+            && frame.source_name() == culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE
     }
 
     /// Keep every eligible request in key order. The native budget can refuse
     /// this population, but cannot quietly replace it with a prefix or the trigger.
-    pub fn page_wait_task_requests(
-        frame: &impl PageActivityFrame<RequestPoint<N, L>>,
+    pub fn page_wait_task_requests<Source>(
+        frame: &ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>,
     ) -> culprit_model::Result<Vec<ActivityRequestSelector>> {
-        let activity = frame.page_activity();
-        if !activity.read_complete || activity.context.target.engine() != crate::ID {
+        if !frame.read_complete() || frame.context().target.engine() != crate::ID {
             return Err(culprit_protocol::CollectionStop::InvalidPage.error());
         }
         let mut requests = Vec::new();
-        for observation in activity.index.by_key().values() {
-            if !activity.index.has_session_generation_authority(&observation.key.session)
+        for row in frame.rows() {
+            let observation = row.observation;
+            if !frame.has_session_generation_authority(&observation.key.session)
                 || observation.scope != culprit_model::ActivityScopeBasis::RequestDatabase
                 || observation.key.request.is_none()
             {
                 continue;
             }
             let Some(statement_identity) = &observation.statement_identity else { continue };
-            if !activity.references.contains_key(&observation.key) {
+            if row.reference.is_none() {
                 return Err(culprit_protocol::CollectionStop::InvalidPage.error());
             }
             requests.push(ActivityRequestSelector {

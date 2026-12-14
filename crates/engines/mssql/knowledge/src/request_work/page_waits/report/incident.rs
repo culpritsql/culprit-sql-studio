@@ -30,7 +30,7 @@ pub fn waiter<Q, N: culprit_protocol::activity::NativeSessionDetails, L: Activit
     source: &SourceOutcome,
     key: &str,
 ) -> Result<IncidentExplanation<Q>> {
-    let report = super::explain_observations(observations, Some(source), None)?;
+    let report = super::explain_observations::<_, _, ()>(observations, Some(source), None)?;
     let mut explanation = report
         .entries
         .iter()
