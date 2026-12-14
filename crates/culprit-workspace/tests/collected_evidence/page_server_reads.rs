@@ -184,6 +184,36 @@ async fn tied_clocks_keep_native_fragments_plan_outcome_and_replica_groups_indep
 }
 
 #[tokio::test]
+async fn runtime_history_requires_the_selected_family_and_the_original_one_based_receipt() {
+    let case = page_server_read_evidence_cases().remove(0);
+    let fixture = Fixture::new(case.source, case.records).await;
+    let capture = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
+    let analysis = collected_resources::page_server_reads(&capture, None).unwrap();
+    let read = capture.history_read(TelemetryStream::QueryRuntime).unwrap();
+    assert_eq!(analysis.report.runtime_read.as_deref(), Some(&read));
+    assert!(capture.history_read(TelemetryStream::QueryWaits).is_err());
+    assert!(capture.history_read(TelemetryStream::QueryDefinitions).is_err());
+    let original = read.bind(capture.source()).unwrap();
+    let record = &analysis.context.records[0];
+    let reference = original.analysis_reference(record).unwrap();
+    assert_eq!(reference.row_ordinal().checked_add(1), Some(record.row_ordinal));
+    assert_eq!(reference.stream(), TelemetryStream::QueryRuntime);
+
+    let mut invalid = record.clone();
+    invalid.row_ordinal = 0;
+    assert!(original.analysis_reference(&invalid).is_err());
+    let mut invalid = record.clone();
+    invalid.row_ordinal = read.captured_rows(TelemetryStream::QueryRuntime).unwrap().checked_add(1).unwrap();
+    assert!(original.analysis_reference(&invalid).is_err());
+    let mut invalid = record.clone();
+    invalid.batch_id.push('x');
+    assert!(original.analysis_reference(&invalid).is_err());
+    let mut invalid = record.clone();
+    invalid.native_payload_sha256 = "0".repeat(64);
+    assert!(original.analysis_reference(&invalid).is_err());
+}
+
+#[tokio::test]
 async fn missing_rows_or_publication_keep_the_original_selection_as_an_explicit_gap() {
     for unpublished in [false, true] {
         let case = page_server_read_evidence_cases().remove(0);

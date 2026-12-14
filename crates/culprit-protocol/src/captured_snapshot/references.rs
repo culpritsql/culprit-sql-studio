@@ -145,7 +145,29 @@ pub struct CapturedReadBinding<'a, S> {
     scope_id: String,
 }
 
+impl<Row: RetainedRecord> ExportedRecord<Row> {
+    /// Archive ordinals are one-based. Convert only after matching the stored batch and exact bytes.
+    pub fn verified_ordinal(&self, batch_id: &str, one_based: u32, payload_sha256: &str) -> Result<u32> {
+        use culprit_model::error_detail::DeliveryProblem;
+        let ordinal =
+            one_based.checked_sub(1).ok_or_else(|| culprit_model::locate_error!(DeliveryProblem::Integrity.error()))?;
+        if batch_id != self.batch_id || self.payload_sha256()? != payload_sha256 {
+            return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
+        }
+        Ok(ordinal)
+    }
+}
+
 impl<S: CapturedSource> CapturedReadBinding<'_, S> {
+    pub fn analysis_reference(
+        &self,
+        record: &crate::CollectedAnalysisRecord<ExportedRecord<S::Record>>,
+    ) -> Result<CapturedRecordReference> {
+        let ordinal =
+            record.row.verified_ordinal(&record.batch_id, record.row_ordinal, &record.native_payload_sha256)?;
+        self.reference(&record.row, ordinal)
+    }
+
     pub fn reference(&self, row: &ExportedRecord<S::Record>, row_ordinal: u32) -> Result<CapturedRecordReference> {
         let stream = row.record.stream();
         self.validate_position(stream, row_ordinal)?;

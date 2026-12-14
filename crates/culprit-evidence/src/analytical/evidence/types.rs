@@ -177,13 +177,13 @@ impl<Row: RetainedRecord> VerifiedEvidenceRecord<Row> {
     pub fn row(&self) -> &ExportedRecord<Row> {
         &self.row
     }
+    pub(crate) fn verified_ordinal(&self) -> Result<u32> {
+        self.row.verified_ordinal(&self.batch_id, self.row_ordinal, &self.native_payload_sha256)
+    }
+
     /// Structural binding of an already authenticated row. This never authenticates a caller-supplied header.
     pub fn reference(&self, source: &Row::Source, manifest_sha256: &str) -> Result<DiagnosticEvidenceRef> {
-        let ordinal =
-            self.row_ordinal.checked_sub(1).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        if self.row.batch_id != self.batch_id || self.row.payload_sha256()? != self.native_payload_sha256 {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        }
+        let ordinal = self.verified_ordinal()?;
         DiagnosticEvidenceRef::from_export(source, manifest_sha256, &self.row, ordinal)
     }
 }
