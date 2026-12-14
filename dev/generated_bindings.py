@@ -315,7 +315,12 @@ CONCRETE_SHADOWS = {
     "WarehouseArtifactRecord": {"Plan": "Plan", "WarehouseDefinitionArtifact<Plan>": "WarehouseDefinitionArtifact"},
     "WarehouseDefinitionArtifact": {"Plan": "Plan"},
     "WindowOriginal": {"Collection": "TelemetryCollection"},
-    "WindowWorkload": {"Analysis": "CollectedQueryWindowAnalysis"},
+    "WindowWorkload": {
+        "Analysis": (
+            "CollectedQueryWindowAnalysis<Workload<Plan, QueryCosts, PlanVariant<PageServerReadSummary>, "
+            "WaitStat<string>>, Finding, JobExecutionIdentity>"
+        ),
+    },
 }
 
 # The scratch tests use the same test executables that Cargo runs. Each stage gets its own fresh
