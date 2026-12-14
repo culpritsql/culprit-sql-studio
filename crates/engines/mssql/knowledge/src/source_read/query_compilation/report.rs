@@ -1,7 +1,7 @@
 //! Presentation uses the persisted answer; it never rebinds a query or infers a failed execution's cause.
 use super::{QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection};
-use crate::pressure_checks::compilation_policy::CompilationCoverage;
 use crate::query_store::compilation::report::CompilationReport;
+use crate::query_store::compilation::view::CompilationCoverage;
 use culprit_model::{Result, SourceState, locate_error};
 use culprit_model::{
     i18n::{Message, MessageValue},

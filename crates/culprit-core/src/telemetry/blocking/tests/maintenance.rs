@@ -1,6 +1,6 @@
 use super::{
     CollectionDescription, FocusedRequestBinding, FocusedRequestMembership, SourceObservation, SourcePartition,
-    StateSourceCoverage, digest, fixture,
+    StateSourceCoverage, digest, fixture_from, frames,
 };
 use crate::maintenance_blocking_report::maintenance_blocking_focus;
 use crate::telemetry::{
@@ -8,16 +8,31 @@ use crate::telemetry::{
 };
 
 fn sources(qualified: bool) -> (CollectionDescription, CollectionDescription) {
-    let (blocking, closure, _) = fixture(qualified);
+    let mut original = frames::source(1);
+    original.target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "sample",
+        "fixture.invalid",
+        5432,
+        None,
+    )
+    .into();
+    let (blocking, closure, _) = fixture_from(qualified, original, |id| {
+        let mut row = frames::request(id);
+        row.key.session.generation = "2026-11-13T09:54:01.000000Z".into();
+        row.key.request.as_mut().unwrap().id = "statement".into();
+        row.scope = culprit_model::ActivityScopeBasis::SessionDatabase;
+        row
+    });
     let mut maintenance = blocking.clone();
-    maintenance.source = "controlled-maintenance".into();
+    maintenance.source = "postgres-maintenance-progress".into();
     maintenance.observation = SourceObservation::maintenance_progress(
         StateSnapshotDescription {
             dataset: SnapshotDataset::MaintenanceProgress,
             observed_from: "2026-11-13T11:00:00Z".into(),
             observed_until: "2026-11-13T11:00:00.1Z".into(),
             records: 0,
-            sources: vec![StateSourceCoverage::observed("controlled-progress".into(), 0, false)],
+            sources: vec![StateSourceCoverage::observed("pg_stat_progress_create_index".into(), 0, false)],
         },
         Box::new(FocusedRequestResult {
             focus: Some(Box::new(closure.focus)),
@@ -60,10 +75,10 @@ fn matching_request_fields_do_not_replace_an_exact_original_receipt_or_current_n
             }
             "target" => {
                 changed.target = culprit_model::identity::DatabaseIdentity::server(
-                    culprit_portable_roster::engine_ids::MSSQL,
+                    culprit_portable_roster::engine_ids::POSTGRES,
                     "other",
                     "db",
-                    1433,
+                    5432,
                     None,
                 )
                 .into()

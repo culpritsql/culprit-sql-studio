@@ -7,7 +7,9 @@ use culprit_check_kit::{
     evidence::{RateBasis, Requirement, assesses_all_queries, complete_workload, query_stopped},
     recorded_waits::IntervalHistoryPolicy,
     statement_handle::Handle,
-    workload_finding::{number, share_words, statement_evidence, workload_at_least, workload_ran_phrase},
+    workload_finding::{
+        comparable_planning_time, number, share_words, statement_evidence, workload_at_least, workload_ran_phrase,
+    },
 };
 use culprit_model::finding::{
     Actionability, Category, Confidence, ElapsedTimeExplanation, FindingCause, FindingFacts, Subject, SubjectKind,
@@ -108,8 +110,7 @@ fn cases<'s>(
     let step = engine.spec().statement_metrics().planning;
     let mut cases: Vec<_> = queries
         .filter_map(|(q, memory)| {
-            let costs = q.costs.as_ref()?;
-            let measured = comparable_planning_time(q.executions, q.total_time_ms, costs.plan_ms, costs.plans)?;
+            let measured = comparable_planning_time(q)?;
             Some((q, memory, measured.plan_ms, measured.events, measured.share))
         })
         .map(|(q, memory, plan_ms, events, share)| {
@@ -150,34 +151,6 @@ fn cases<'s>(
     cases.sort_by(|a, b| b.1.total_cmp(&a.1));
     cases.truncate(5);
     cases.into_iter().map(|(case, _)| case).collect()
-}
-
-pub struct ComparablePlanningTime {
-    plan_ms: f64,
-    events: Option<f64>,
-    share: f64,
-}
-
-/// Share of combined planning and execution time, absent for missing or invalid work.
-pub(crate) fn planning_share(plan_ms: f64, total_time_ms: f64) -> Option<f64> {
-    let combined = plan_ms + total_time_ms;
-    (combined > 0.0 && combined.is_finite() && plan_ms >= 0.0 && total_time_ms >= 0.0).then(|| plan_ms / combined)
-}
-
-/// The same measured-work bar keeps historical policy context from replacing a qualified runtime-impact case.
-pub fn comparable_planning_time(
-    executions: f64,
-    total_time_ms: f64,
-    plan_ms: Option<f64>,
-    events: Option<f64>,
-) -> Option<ComparablePlanningTime> {
-    let plan_ms = plan_ms.filter(|ms| ms.is_finite() && *ms >= 5_000.0)?;
-    if !total_time_ms.is_finite() || total_time_ms < 0.0 || !executions.is_finite() || executions < 50.0 {
-        return None;
-    }
-    let share = planning_share(plan_ms, total_time_ms)?;
-    let events = events.filter(|events| events.is_finite() && *events >= 0.0);
-    (share >= 0.25).then_some(ComparablePlanningTime { plan_ms, events, share })
 }
 
 fn verdict(case: &PlanningTime<'_>) -> Verdict {

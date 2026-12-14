@@ -243,7 +243,7 @@ pub fn native_properties_valid(properties: &BTreeMap<String, String>) -> bool {
         && properties.iter().all(|(key, value)| valid_key(key) && valid_key(value))
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct NativeQueryIdentity {
     pub query_id: String,

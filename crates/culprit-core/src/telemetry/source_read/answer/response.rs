@@ -1,4 +1,5 @@
 //! Bind reopened native rows to the same receipt and source checks used by live reads.
+use super::SourceReadAnswer;
 use crate::telemetry::source_read::{SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, invalid};
 use crate::telemetry::{CollectionDescription, ExportedRecord, SourceObservation, TelemetryRecord};
 use culprit_model::Result;
@@ -51,6 +52,28 @@ impl SourceReadFocus {
         let (receipts, rows) =
             SourceObservation::response_records(source, self, basis_context, capture, rows, required)?;
         Ok(SourceReadResponse { receipts, rows })
+    }
+}
+
+impl SourceReadAnswer {
+    /// A response can disprove a saved answer even after the trigger expires.
+    /// Authenticate its available rows under the original header, without
+    /// granting authority to issue a fresh answer or fill a gap.
+    pub(crate) fn verify_reopened_selection(
+        &self,
+        focus: &SourceReadFocus,
+        source: &CollectionDescription,
+        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
+        complete: bool,
+    ) -> Result<()> {
+        let response = focus.response_rows(self.original().1.clone(), source, self.result(), rows, complete)?;
+        let matches = match self {
+            Self::Mssql(value) => return value.verify_reopened_selection(focus, response, complete),
+            Self::Mysql(value) => response.matches_metadata_lock(value.metadata_lock(), complete)?,
+            Self::Postgres(value) => value.matches_reopened_answer(focus, response)?,
+            Self::ReadableSecondaryRecovery(value) => value.matches_reopened_answer(focus, response)?,
+        };
+        matches.then_some(()).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }
 }
 

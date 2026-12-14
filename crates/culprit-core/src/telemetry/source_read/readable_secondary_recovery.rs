@@ -4,6 +4,7 @@ use super::{
     Result, Serialize, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, TS, TelemetryStream, invalid,
 };
 use crate::telemetry::RequestFocusPolicy;
+use crate::telemetry::source_read::answer::response::SourceReadResponse;
 use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, NativeRecordIdentity};
@@ -72,7 +73,6 @@ impl ReadableSecondaryRecoveryAnswer {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
-        let request = focus.readable_secondary_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let result = focus.read_result(
             SourceReadQuestion::ReadableSecondaryRecovery,
             original_source,
@@ -81,12 +81,28 @@ impl ReadableSecondaryRecoveryAnswer {
             capture,
             rows,
         )?;
+        Self::from_response(focus, result)
+    }
+
+    pub(in crate::telemetry::source_read) fn matches_reopened_answer(
+        &self,
+        focus: &SourceReadFocus,
+        response: SourceReadResponse<'_>,
+    ) -> Result<bool> {
+        if response.rows.missing_singleton() {
+            return Ok(self.observation.is_some());
+        }
+        Ok(Self::from_response(focus, response)? == *self)
+    }
+
+    fn from_response(focus: &SourceReadFocus, result: SourceReadResponse<'_>) -> Result<Self> {
+        let request = focus.readable_secondary_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let observation = match result.optional_point()? {
             Some((receipt, point)) => {
                 let crate::ObservationBody::Engine(fact) = &point.body else {
                     return Err(culprit_model::locate_error!(invalid()));
                 };
-                if !fact.fits_readable_secondary_recovery_request(request, source) {
+                if !fact.fits_readable_secondary_recovery_request(request, result.rows.source()) {
                     return Err(culprit_model::locate_error!(invalid()));
                 }
                 Some(receipt.clone())

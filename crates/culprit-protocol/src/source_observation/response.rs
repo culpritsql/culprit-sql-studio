@@ -4,10 +4,8 @@ use super::{CollectionSource, ReadScope, SourceObservation};
 use crate::{
     ActivityCaptureHeader, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, ExportedRecord,
     NativeDatasetRules, NativeReadContext, RequiredRows, ResponseRows, RetainedRecord, SnapshotCaptureHeader,
-    SourceReadHeader, StateSnapshotDescription,
-    collection_selection::SelectedRead,
-    invalid_page,
-    source_read::{ReadQuestion, SnapshotReceipts, SourceReadExecutionScope},
+    SourceReadHeader, StateSnapshotDescription, invalid_page,
+    source_read::{ReadQuestion, SelectedRead, SnapshotReceipts, SourceReadExecutionScope},
 };
 use culprit_model::{Result, SourceState};
 
@@ -42,13 +40,13 @@ where
 
     fn selected_response<'a>(
         source: &'a impl CollectionSource<Observation = Self>,
-        focus: &impl SelectedRead<D, Question = Fact::Question, Scope = Fact>,
+        focus: &impl SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
     ) -> Result<Option<(&'a SourceReadHeader, SourceState)>>
     where
         Self: 'a,
     {
         let observation = source.observation();
-        let question = focus.selected_question();
+        let question = focus.question();
         let (header, state) = match observation {
             Self::Activity {
                 snapshot,
@@ -70,7 +68,7 @@ where
 
     pub fn response_scope(
         source: &impl CollectionSource<Observation = Self>,
-        focus: &impl SelectedRead<D, Question = Fact::Question, Scope = Fact>,
+        focus: &impl SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
         context: &NativeReadContext,
         expected: SourceState,
     ) -> Result<Option<Execution<Fact::Question>>> {
@@ -78,7 +76,7 @@ where
         if header.execution.as_ref() != context || state != expected {
             return Ok(None);
         }
-        Ok(Execution::<Fact::Question>::from_context(focus.selected_question(), context)
+        Ok(Execution::<Fact::Question>::from_context(focus.question(), context)
             .ok()
             .filter(|scope| focus.validated_target().is_some_and(|target| scope.matches_target(target))))
     }
@@ -87,7 +85,7 @@ where
     /// receipt cannot authorize a new acquisition or prove a missing trigger.
     pub fn response_records<'a, Row: RetainedRecord<Source: CollectionSource<Observation = Self>>>(
         source: &'a Row::Source,
-        focus: &impl SelectedRead<D, Question = Fact::Question, Scope = Fact>,
+        focus: &impl SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
         basis_context: NativeReadContext,
         capture: &DiagnosticCaptureRef,
         rows: &'a [(&'a DiagnosticEvidenceRef, &'a ExportedRecord<Row>)],

@@ -5,6 +5,8 @@ use crate::{
     custody::original_receipts::OriginalReceipts,
 };
 
+use std::collections::HashSet;
+
 pub const MAX_DIAGNOSTIC_INPUTS: usize = 256;
 
 #[derive(Clone, Copy)]
@@ -26,15 +28,9 @@ impl<'a> DiagnosticInputs<'a> {
 
     /// Keep the first use of each original, including rejected receipts for callers that inspect them.
     pub fn references(self) -> impl Iterator<Item = &'a DiagnosticEvidenceRef> {
-        let mut seen = Vec::new();
-        self.roles().filter(move |reference| {
-            if seen.contains(reference) {
-                false
-            } else {
-                seen.push(*reference);
-                true
-            }
-        })
+        let mut seen = HashSet::new();
+        let single = self.prerequisite.is_none() && self.participants.is_empty() && self.context.is_empty();
+        self.roles().filter(move |reference| single || seen.insert(*reference))
     }
 
     pub fn originals_agree(self) -> bool {
@@ -43,12 +39,14 @@ impl<'a> DiagnosticInputs<'a> {
     }
 
     pub fn same_stream_participants(self) -> bool {
+        if self.participants.is_empty() {
+            return true;
+        }
+        let input = self.observation.capture_ref();
         self.participants.len() < MAX_DIAGNOSTIC_INPUTS
             && DiagnosticEvidenceRef::are_distinct(self.participants)
             && self.participants.iter().all(|peer| {
-                peer != self.observation
-                    && peer.capture_ref() == self.observation.capture_ref()
-                    && peer.stream == self.observation.stream
+                peer != self.observation && peer.belongs_to(&input) && peer.stream == self.observation.stream
             })
     }
 

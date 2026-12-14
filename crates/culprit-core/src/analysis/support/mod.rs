@@ -7,7 +7,7 @@ pub use handles::{
 };
 pub(crate) use handles::{
     app_queries_with_profile, check_monitoring_query, check_queries_touching, check_query_plan, indexed_app_queries,
-    is_monitoring_query_for_check, table_target,
+    table_target,
 };
 
 #[cfg(test)]

@@ -53,7 +53,8 @@ pub fn append(
                 roster,
             ),
             SourceReadAnswer::Postgres(value) => {
-                value.append_retained(selected.result, originals, episode, &mut followup)
+                followup = value.retained_explanation(selected.result, originals, episode)?;
+                Ok(())
             }
             SourceReadAnswer::ReadableSecondaryRecovery(value) => {
                 followup = readable_secondary_recovery::explain(selected.result, value)?;
@@ -89,12 +90,9 @@ pub(in crate::retained_synthesis::checks_synthesis) fn verify_answer(
     let Some(rows) = response_rows(result, focus)? else { return Ok(()) };
     let selected = rows.entries().collect::<Vec<_>>();
     let Some((basis, position)) = basis.filter(|_| rows.is_complete()) else {
-        if let SourceReadAnswer::Mssql(value) = answer {
-            value
-                .verify_reopened_selection(focus, result.source(), &selected, rows.is_complete())
-                .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-        }
-        return Ok(());
+        return answer
+            .verify_reopened_selection(focus, result.source(), &selected, rows.is_complete())
+            .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)));
     };
     let expected = focus
         .answer_from_originals(

@@ -14,31 +14,6 @@ use super::{
 use culprit_model::{error_detail::CollectionStop, runtime_measurement::NativeMeasurementKey, time::SourceContinuity};
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
-impl culprit_protocol::collection_selection::SelectedRead<super::NativeDataset> for SourceReadFocus {
-    type Question = super::SourceReadQuestion;
-    type Scope = crate::facts::EngineFact;
-
-    fn selected_question(&self) -> Self::Question {
-        self.question
-    }
-
-    fn basis(&self) -> &culprit_protocol::DiagnosticEvidenceRef {
-        &self.basis
-    }
-
-    fn validated_target(&self) -> Option<&CollectionTarget> {
-        self.is_valid().then_some(&self.target)
-    }
-
-    fn selection_key(&self) -> Result<String> {
-        self.key()
-    }
-
-    fn matches_activity_scope(&self, scope: &Self::Scope) -> bool {
-        scope.metadata_lock_context().is_some_and(|result| self.metadata_lock_request() == Some(&result.request.focus))
-    }
-}
-
 #[cfg(test)]
 mod acquisition_tests;
 mod bindings;

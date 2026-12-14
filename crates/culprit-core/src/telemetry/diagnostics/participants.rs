@@ -1,9 +1,6 @@
 //! A report authenticates its complete row population before the caller resolves any earlier captures.
-use super::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticReport, ReportActivityEvidence, ReportRows, Result,
-    TelemetryRecord,
-};
-use crate::telemetry::DiagnosticOriginalRow;
+use super::{CollectionDescription, DiagnosticEpisode, DiagnosticReport, ReportActivityEvidence, ReportRows, Result};
+use crate::telemetry::{ActivityObservation, DiagnosticOriginalRow};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::DiagnosticEvidenceRef;
 
@@ -39,9 +36,7 @@ impl DiagnosticReport {
                 }
                 true
             }
-            ReportRows::Blocking => {
-                self.matches_blocking_input(episode, source, select(rows, TelemetryRecord::activity_observation)?)
-            }
+            ReportRows::Blocking => self.matches_blocking_input(episode, source, blocking_rows(rows)?.into_iter()),
             ReportRows::RequestMemory => self.matches_request_memory_input(source, rows),
             ReportRows::CompilationAdmission => self.matches_compiler_admission_input(source, rows),
         };
@@ -49,11 +44,12 @@ impl DiagnosticReport {
     }
 }
 
-fn select<'a, T>(
+fn blocking_rows<'a>(
     rows: &[DiagnosticOriginalRow<'a>],
-    project: impl Fn(&'a TelemetryRecord) -> Option<&'a T>,
-) -> Result<Vec<(&'a DiagnosticEvidenceRef, &'a T)>> {
+) -> Result<Vec<(&'a DiagnosticEvidenceRef, &'a ActivityObservation)>> {
     rows.iter()
-        .map(|row| Ok((row.reference, project(row.record).ok_or_else(|| DeliveryProblem::Integrity.error())?)))
+        .map(|row| {
+            Ok((row.reference, row.record.activity_observation().ok_or_else(|| DeliveryProblem::Integrity.error())?))
+        })
         .collect()
 }

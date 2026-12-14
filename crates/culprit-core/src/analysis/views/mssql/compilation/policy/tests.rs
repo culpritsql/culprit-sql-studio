@@ -1,9 +1,10 @@
-use super::{DefinitionPayload, StatementOrigin, repeated_recompile};
 use crate::analysis::views::compilation::tests::{explain_native as explain, native, observation};
 use culprit_model::{
     coverage::{SourceOutcome, SourceState},
     plan::PayloadUnavailable,
 };
+use culprit_model::{plan::DefinitionPayload, workload::StatementOrigin};
+use culprit_mssql::query_store::compilation::view::repeated_recompile;
 
 pub(crate) fn measured_recompile() -> crate::Observation {
     let mut row = observation("12");

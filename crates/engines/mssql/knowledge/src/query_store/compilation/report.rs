@@ -4,7 +4,7 @@ use culprit_model::message;
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
-    Metric, Result, SourceOutcome, SourceState, format, key, locate_error,
+    Metric, Result, SourceOutcome, SourceState, format, locate_error,
     plan::{DefinitionPayload, PayloadUnavailable},
     t,
     time::canonical_time,
@@ -17,8 +17,8 @@ use super::{
     baseline::{CompilationBaseline, CompilationCounterPoint, MAX_QUERY_COMPILATION_OBSERVATIONS},
     compilation_namespace,
     view::{
-        RepeatedRecompile, coverage, invalid, recompile_statement, repeated_recompile,
-        repeated_recompile_with_statement, timing_metrics,
+        RepeatedRecompile, compilation_summary, coverage, invalid, metrics, recompile_statement, recompile_title,
+        repeated_recompile_with_statement,
     },
 };
 use crate::query_store::definitions::binding::{DefinitionBinding, DefinitionIndex};
@@ -43,47 +43,36 @@ pub use culprit_mssql_portable::reports::compilation::{
 pub type CompilationExplanation =
     culprit_mssql_portable::reports::compilation::CompilationExplanation<culprit_protocol::DiagnosticEvidenceRef>;
 
-pub struct CompilationRow<'a> {
-    pub source: &'a str,
-    pub key: &'a str,
-    pub native: &'a MssqlQueryCompilation,
-}
-
-pub fn check_row_limit(row_count: usize) -> Result<()> {
-    if row_count > MAX_QUERY_COMPILATION_OBSERVATIONS {
-        return Err(locate_error!(invalid()));
-    }
-    Ok(())
-}
-
-pub fn bind_cases<'a>(
-    rows: Vec<CompilationRow<'a>>,
+pub fn bind_cases<'a, Row: super::capture::CompilationSample + 'a>(
+    rows: impl ExactSizeIterator<Item = &'a Row> + Clone,
     definitions: Option<&DefinitionIndex<'a>>,
     source: Option<&SourceOutcome>,
 ) -> Result<Vec<BoundCompilationCase<'a>>> {
-    check_row_limit(rows.len())?;
-    if !consistent_source(source, rows.iter().map(|row| row.source)) {
+    if rows.len() > MAX_QUERY_COMPILATION_OBSERVATIONS
+        || !consistent_source(source, rows.clone().map(|row| row.sample_identity().source.as_str()))
+    {
         return Err(locate_error!(invalid()));
     }
     let mut keys = BTreeSet::new();
-    rows.into_iter()
-        .map(|row| {
-            if !keys.insert(row.key) {
-                return Err(locate_error!(invalid()));
-            }
-            let binding = definitions.map(|index| index.resolve(Some(&row.native.identity), None)).transpose()?;
-            if let Some(definition) = binding.as_ref().and_then(DefinitionBinding::definition) {
-                validate_bound_definition(row.native, definition.sql, definition.origin)?;
-            }
-            Ok(BoundCompilationCase {
-                observation_key: row.key,
-                native: row.native,
-                count: row.native.compilations.parse().map_err(|_| locate_error!(invalid()))?,
-                first_compile_at: row.native.first_compile_at().map_err(|_| locate_error!(invalid()))?,
-                binding,
-            })
+    rows.map(|row| {
+        let observation_key = row.sample_identity().key;
+        if !row.is_valid() || !keys.insert(observation_key) {
+            return Err(locate_error!(invalid()));
+        }
+        let native = row.compilation().ok_or_else(|| locate_error!(invalid()))?;
+        let binding = definitions.map(|index| index.resolve(Some(&native.identity), None)).transpose()?;
+        if let Some(definition) = binding.as_ref().and_then(DefinitionBinding::definition) {
+            validate_bound_definition(native, definition.sql, definition.origin)?;
+        }
+        Ok(BoundCompilationCase {
+            observation_key,
+            native,
+            count: native.compilations.parse().map_err(|_| locate_error!(invalid()))?,
+            first_compile_at: native.first_compile_at().map_err(|_| locate_error!(invalid()))?,
+            binding,
         })
-        .collect()
+    })
+    .collect()
 }
 
 pub struct BoundCompilationCase<'a> {
@@ -158,14 +147,11 @@ fn append_definition_limitations(read: &QueryStoreDefinitionRead, limitations: &
 
 fn interpret<'a>(case: BoundCompilationCase<'a>) -> InterpretedCompilation<'a> {
     let BoundCompilationCase { observation_key, native, count, first_compile_at, binding } = case;
-    let (statement, recompile) = match binding {
-        Some(binding) => {
-            let statement = interpret_statement(native, binding);
-            let recompile = repeated_recompile_with_statement(native, statement.payload, statement.origin);
-            (statement, recompile)
-        }
-        None => (captured_statement(native), repeated_recompile(native)),
+    let statement = match binding {
+        Some(binding) => interpret_statement(native, binding),
+        None => captured_statement(native),
     };
+    let recompile = repeated_recompile_with_statement(native, count, statement.payload, statement.origin);
     InterpretedCompilation { observation_key, native, count, first_compile_at, recompile, statement }
 }
 
@@ -177,10 +163,12 @@ pub fn explain_cases(
     let count = cases.len();
     let mut interpreted = cases.into_iter().map(interpret).collect::<Vec<_>>();
     interpreted.sort_by(|left, right| left.observation_key.cmp(right.observation_key));
-    let natives = interpreted.iter().map(|case| case.native).collect::<Vec<_>>();
-    let mut limitations =
-        coverage(&natives, source, interpreted.iter().any(|case| !case.statement.payload.is_available()))
-            .limitations(interpreted.iter().any(|case| case.recompile.is_some()));
+    let mut limitations = coverage(
+        interpreted.iter().map(|case| case.native),
+        source,
+        interpreted.iter().any(|case| !case.statement.payload.is_available()),
+    )
+    .limitations(interpreted.iter().any(|case| case.recompile.is_some()));
     if let Some(read) = &definition_read {
         append_definition_limitations(read, &mut limitations);
     }
@@ -202,50 +190,21 @@ pub fn explain_cases(
 
 fn render_entry(case: InterpretedCompilation<'_>) -> CompilationExplanation {
     let row = case.native;
-    let count = format::digits(row.compilations.clone());
-    let explanation = crate::pressure_checks::compilation_policy::compilation_summary(
+    let explanation = compilation_summary(
         case.count,
         &row.compilations,
         case.recompile.as_ref().map(|reason| reason.total_milliseconds),
         row.memory.is_none(),
     );
-    let mut metrics = vec![
-        Metric::said_text(key!("view.compilation.metric.count"), count),
-        Metric::said_text(key!("view.compilation.metric.first"), case.first_compile_at),
-        Metric::said_text(key!("view.compilation.metric.last"), row.last_compile_at.clone()),
-        Metric::said_text(
-            key!("view.compilation.metric.average_duration"),
-            t!("common.duration.us", n = format::digits(row.average_duration_us.to_string())),
-        ),
-    ];
-    metrics.extend(timing_metrics(row));
-    if let Some(recompile) = case.recompile {
-        metrics.push(Metric::said_text(
-            key!("view.compilation.metric.lifetime_duration"),
-            format::duration(recompile.total_milliseconds),
-        ));
-    }
-    if let Some(memory) = row.memory {
-        for (label, value) in [
-            (key!("common.metric.compile_memory_average"), memory.average_kb),
-            (key!("common.metric.compile_memory_last"), memory.last_kb),
-            (key!("common.metric.compile_memory_maximum"), memory.maximum_kb),
-        ] {
-            if let Some(value) = value {
-                metrics.push(Metric::said_text(label, t!("common.bytes.kib", n = format::digits(value.to_string()))));
-            }
-        }
-    }
+    let metrics = metrics(row, &case.first_compile_at, case.recompile)
+        .into_iter()
+        .map(|(key, value)| Metric::said_text(key, value.word().unwrap_or_else(|| value.raw())))
+        .collect();
     CompilationExplanation {
         observation_key: case.observation_key.to_owned(),
         identity: row.identity.clone(),
         title: if let Some(recompile) = case.recompile {
-            const TITLE_CHARACTERS: usize = 160;
-            let mut statement: String = recompile.statement.chars().take(TITLE_CHARACTERS).collect();
-            if recompile.statement.chars().count() > TITLE_CHARACTERS {
-                statement.push('…');
-            }
-            t!("view.compilation.entry.recompile_title", statement = statement)
+            recompile_title(recompile.statement)
         } else {
             t!("view.compilation.entry.title", query = &row.identity.query_id)
         },
