@@ -51,6 +51,32 @@ python3 -B dev/architecture_metrics.py \
 
 The report requires successful builds, matching compiler targets, profiles and features, zero baseline rebuilds, and a rebuild of the edited owner. `rebuilt_packages` lists the actual dirty workspace packages. `possible_consumers_including_optional_targets` is the wider reverse manifest graph, including desktop and optional features. A rebuild outside that graph fails the measurement.
 
+### Isolating a driver change
+
+Repeat the workspace measurement with a separate receipt directory. Change only the private
+`BUSY_WAIT` in `crates/engines/sqlite/provider/src/read.rs` from 20 to 19 milliseconds for the
+edited run. Restore the original and use `--rebuild culprit-sqlite-provider` for the report.
+The busy wait concerns access to the open file. The metadata limit above also constrains the
+published read budget. Keeping the two probes separate shows which consumers depend on each.
+
+For quick compiler feedback while editing SQLite, use the same command for both the warm and
+edited runs, with separate receipts from the workspace experiment.
+
+```sh
+cargo check --message-format=json --locked -p culprit-sqlite-knowledge -p culprit-sqlite-provider --lib \
+  > "$receipts/sqlite-warm.jsonl"
+```
+
+With a fresh baseline, repeat the metadata edit, redirect to `sqlite-edited.jsonl`, restore the
+source and compare those two files with `--rebuild culprit-sqlite-knowledge`. Run the relevant
+behavioral tests when the change is ready. A focused check cannot measure workspace isolation.
+
+On `13f5a4923`, the first focused check rebuilt 20 artifacts across 19 packages in 33 seconds.
+The next check reused all 96 artifacts. Changing the metadata limit rechecked the two SQLite packages in 0.56 seconds.
+A warm workspace check of that edit rechecked seven packages in 8.01 seconds. The driver change
+alone rechecked four in 4.79 seconds. These are individual local observations. Compare package
+sets across changes and measure timing on the machine used for development.
+
 ## External dependency atlas
 
 Capture the exact revision with its locked graph. The optional HTML comparison uses the existing standalone atlas as the template. Preserve its measured staging baseline and write a separate preview.
