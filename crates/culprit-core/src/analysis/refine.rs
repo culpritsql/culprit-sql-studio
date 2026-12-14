@@ -64,24 +64,10 @@ impl RefinableFinding for Finding {
 }
 
 impl RefineTable for crate::TableStat {
-    fn schema(&self) -> &str {
-        &self.schema
-    }
+    type Storage = crate::signals::TableStorage;
 
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn rows(&self) -> Option<f64> {
-        self.rows
-    }
-
-    fn dead_rows(&self) -> Option<f64> {
-        self.dead_rows
-    }
-
-    fn updates(&self) -> Option<f64> {
-        self.updates
+    fn table_stat(&self) -> &culprit_model::catalog::TableStat<Self::Storage> {
+        &self.base
     }
 
     fn hot_updates(&self) -> Option<f64> {

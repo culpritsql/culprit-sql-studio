@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use crate::SnapshotDraft as Snapshot;
 use culprit_checks::views::advisor::{
-    self as portable, Advisor, CandidateSources, EngineBuiltGroup, tables::TableActivity,
+    self as portable, Advisor, CandidateSources, EngineBuiltGroup, tables::ObservedTables,
 };
 use culprit_model::Profile;
 use culprit_model::reports::advice::IndexAdvice;
@@ -82,25 +82,7 @@ pub(super) fn index_advice_with(
         foreign_keys: foreign_key_measurements(source, plans),
     };
     let catalog = diagnosis::catalog_review(s, profile);
-    let tables = s
-        .tables
-        .iter()
-        .map(|table| TableActivity {
-            table,
-            partition: table.partition_of.is_some(),
-            kind: table.kind.as_deref(),
-            seq_scans: table.seq_scans,
-            seq_rows_read: table.seq_rows_read,
-            is_heap: table.is_heap,
-            forwarded_fetches: table.forwarded_fetches,
-            deletes: table.deletes,
-            row_writes: culprit_check_kit::index_findings::table_row_writes(
-                table.inserts,
-                table.updates,
-                table.deletes,
-            ),
-        })
-        .collect();
+    let tables = ObservedTables::new(&s.tables);
     Advisor {
         catalog: &catalog,
         connection: &s.connection,
