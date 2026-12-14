@@ -5,7 +5,7 @@ use crate::collector::{
     capture::SourceFactory,
     outbox::{NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationSource},
 };
-use crate::fixture_admission::recorded::{qualification, replica_activity_original};
+use crate::fixture_admission::recorded::{qualification, query_compilation_evidence, replica_activity_original};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
@@ -55,7 +55,10 @@ struct FixtureState {
 }
 impl QualificationFixture {
     pub fn new(case: QualificationFixtureCase) -> Self {
-        let (mut source, record, receipt) = qualification();
+        // The controlled receipt supplies the observer's costs only. The source and
+        // its compilation row must be an admitted pair before native assessment.
+        let (_, _, receipt) = qualification();
+        let (mut source, records) = query_compilation_evidence();
         let CollectionTarget::Database(database) = &mut source.target else { panic!() };
         database.incarnation = Some("controlled-qualification-database-incarnation".into());
         let scope = NativeSourceReadScope {
@@ -64,11 +67,6 @@ impl QualificationFixture {
             database_writable: true,
         };
         assert!(scope.is_valid());
-        let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut source.observation
-        else {
-            panic!()
-        };
-        header.dataset = SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation));
         Self {
             recipe: RecipeDescriptor {
                 id: "fixture.native-compilation".into(),
@@ -83,7 +81,7 @@ impl QualificationFixture {
             component: receipt.component,
             scope,
             case,
-            records: vec![record],
+            records,
             metrics: receipt.read_metrics,
             state: Arc::new(FixtureState::default()),
         }

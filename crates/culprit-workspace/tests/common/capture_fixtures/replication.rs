@@ -798,6 +798,7 @@ mod tests {
         let expected = include_str!("replication_receipts.sha256").lines().collect::<Vec<_>>();
         assert_eq!(expected.len(), ReplicationCase::ALL.len());
         let catalog = culprit_evidence::analytical::catalog::LogicalCatalog::new().unwrap();
+        let mut actual = Vec::new();
         for (sequence, case) in ReplicationCase::ALL.iter().copied().enumerate() {
             let (source, records) = replication_evidence(case);
             let recovery = Recovery::capture(
@@ -814,9 +815,10 @@ mod tests {
             for (index, receipt) in batch.rows.iter().enumerate() {
                 assert_eq!(receipt.key.row_ordinal, u32::try_from(index + 1).unwrap(), "{case:?}");
             }
-            let actual = digest(&serde_json::to_vec(&batch.rows).unwrap());
-            assert_eq!(format!("{case:?} {actual}"), expected[sequence]);
+            let receipt = digest(&serde_json::to_vec(&batch.rows).unwrap());
+            actual.push(format!("{case:?} {receipt}"));
         }
+        assert_eq!(actual, expected);
     }
 
     #[test]
