@@ -3,7 +3,7 @@ use super::{
     TelemetryRecord, invalid,
 };
 use culprit_model::locate_error;
-use culprit_mssql::plan_cache::runtime::read::RuntimeSample;
+use culprit_mssql::plan_cache::runtime::read::runtime_point;
 use culprit_protocol::DiagnosticEvidenceRef;
 
 /// The storage owner authenticates the original. Keep its exact row for canonical receipt checks.
@@ -57,7 +57,7 @@ impl<'a> CompletedSpillRecord<'a> {
                 }
             }
             (Original::Native(row), CompletedSpillReference::NativeRead { observation_key, .. })
-                if row.is_valid() && *observation_key == self.original.native_key()? =>
+                if *observation_key == self.original.native_key()? =>
             {
                 Ok((row.source.as_str(), &row.key))
             }
@@ -66,12 +66,12 @@ impl<'a> CompletedSpillRecord<'a> {
     }
 
     pub(super) fn runtime(&self, source: &CollectionDescription) -> Result<(&str, &str, CompletedSpillRuntimeRow<'_>)> {
-        let (source, key) = self.verified_key(source)?;
+        let (name, key) = self.verified_key(source)?;
         let (Original::Native(row) | Original::Captured(TelemetryRecord::Operational(row))) = self.original else {
             return Err(locate_error!(invalid()));
         };
-        let sample = row.cached_runtime().ok_or_else(|| locate_error!(invalid()))?;
-        Ok((source, key, CompletedSpillRuntimeRow { reference: &self.reference, sample }))
+        let sample = runtime_point(source, row).ok_or_else(|| locate_error!(invalid()))?;
+        Ok((name, key, CompletedSpillRuntimeRow { reference: &self.reference, sample }))
     }
 
     pub(super) fn definition(
