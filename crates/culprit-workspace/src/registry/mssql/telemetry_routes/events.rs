@@ -289,6 +289,9 @@ async fn revoked_approval_precedes_cursor_validation_and_blocks_buffered_events(
         let error = source.read_page(TelemetryStream::DeadlockEvents, Some(next)).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     }
+    active.store(true, Ordering::Release);
+    let error = source.read_page(TelemetryStream::DeadlockEvents, Some(&cursor)).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), queries);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

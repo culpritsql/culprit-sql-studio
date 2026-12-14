@@ -93,8 +93,9 @@ where
         self.native.read_metrics().map(Into::into)
     }
     async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<CollectionRead> {
+        // A retired approval must not reveal whether the caller supplied a live cursor.
+        self.native.check_lifetime().inspect_err(|_| self.progress.close())?;
         let pending = self.progress.reading(stream, cursor)?;
-        self.native.check_lifetime()?;
         let result = self.native.read_page(stream, cursor).await.map(|page| match page {
             CollectionReadFields::Page { records, next_cursor } => {
                 CollectionRead::Page { records: records.into_iter().map(self.row).collect(), next_cursor }
