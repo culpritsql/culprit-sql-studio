@@ -244,7 +244,7 @@ fn final_header_verification_rejects_clock_member_source_byte_hash_and_count_tam
                 let TelemetryRecord::Operational(row) = &mut rows[0].record else { panic!() };
                 let culprit_core::ObservationBody::StatementCounters(point) = &mut row.body else { panic!() };
                 match change {
-                    "clock" => point.observed_at = "2020-01-01T12:00:02Z".into(),
+                    "clock" => point.observed_at = culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap(),
                     "member" => {
                         point.member =
                             culprit_yugabyte_knowledge::statements::node_member("11111111111111111111111111111111")
