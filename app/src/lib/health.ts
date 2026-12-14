@@ -21,6 +21,8 @@ export function worstFinding(report: Report, matches: (f: Finding) => boolean): 
 }
 
 export function tableSignalWarning(report: Report, table: TableStat, matches: (finding: Finding) => boolean): boolean {
+  const tables = report.snapshot?.tables;
+  if (tables && tables.filter((t) => t.schema === table.schema && t.name === table.name).length !== 1) return false;
   const status = findingStatus(worstFinding(report, (f) => matches(f) && concernsTable(f, table)));
   return status === "watch" || status === "bad";
 }

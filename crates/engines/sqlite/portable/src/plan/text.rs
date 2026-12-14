@@ -8,7 +8,10 @@ use std::collections::{HashMap, HashSet};
 use culprit_model::dialect::{
     GrammarProfile, catalog_identifier_parts_for_grammar, statement_identifier_prefix_for_grammar,
 };
-use culprit_model::plan::{NodeKind, PlanAutomaticIndex, PlanFacts, PlanKind, PlanNode, PortablePlan};
+use culprit_model::plan::{
+    NodeKind, PlanAutomaticIndex, PlanFacts, PlanKind, PlanNode, PortablePlan, is_valid_decoded_plan_ident,
+};
+use culprit_model::sql::{StatementRelation, StatementTableRefs, statement_table_refs_for_grammar};
 use culprit_model::{PlanJoinKind, PlanRelationName, PlanTemporaryTableUse, Result, SqlIdent};
 
 use super::shape::{text_rows, validate_rows};
@@ -40,14 +43,20 @@ pub fn plan_from_rows_for_grammar(
 fn from_rows(statement: Option<&str>, rows: &[(i64, i64, String)], grammar: &GrammarProfile) -> Result<PortablePlan> {
     let children_by_parent = validate_rows(rows)?;
     let raw = rows.iter().map(|(_, _, d)| d.as_str()).collect::<Vec<_>>().join("\n");
+    let refs =
+        statement.filter(|sql| !sql.trim().is_empty()).and_then(|sql| statement_table_refs_for_grammar(sql, grammar));
+    let known = refs.as_ref().map(known_statement_names).unwrap_or_default();
     let mut root = node(0, "QUERY PLAN", NodeKind::Other);
-    root.children = children(0, rows, &children_by_parent, grammar);
-    // SQLite names a table by the alias the statement gave it (`SCAN o`): put the table back, keep the alias.
-    if let Some(statement) = statement {
-        let aliases = culprit_model::sql::table_aliases_for_grammar(statement, grammar);
-        resolve_aliases(&mut root, &aliases);
+    root.children = children(0, rows, &children_by_parent, grammar, &known);
+    let temporary = temporary_relations(rows, grammar, &known);
+    // SQLite names a table by its alias (`SCAN o`), bare leaf (`SCAN orders`), or unquoted `schema.table`
+    // (`SCAN aux.orders`). Restore proven table/schema identities from the statement while leaving
+    // ambiguous aliases, structural collisions, and CTEs unlinked.
+    if let Some(refs) = &refs {
+        let empty = HashSet::new();
+        resolve_statement_relations(&mut root, refs, temporary.as_ref().unwrap_or(&empty));
     }
-    bind_automatic_indexes(&mut root, rows, grammar);
+    bind_automatic_indexes(&mut root, temporary.as_ref());
     Ok(PortablePlan {
         facts: PlanFacts { estimated_cost_unavailable: true, ..Default::default() },
         view: None,
@@ -64,31 +73,187 @@ fn from_rows(statement: Option<&str>, rows: &[(i64, i64, String)], grammar: &Gra
     })
 }
 
-fn resolve_aliases(n: &mut PlanNode, aliases: &[(String, String)]) {
-    if let Some(object) = n.object.clone()
-        && let Some((_, table)) = aliases.iter().find(|(alias, _)| alias.eq_ignore_ascii_case(&object))
-    {
-        n.facts_mut().table_alias = Some(object.clone());
-        // The SQL inspector supplies a display string for a qualified table. Its component boundaries
-        // are not recoverable here, so only an unqualified alias target becomes a typed name.
-        if n.names.relation.is_some() && n.names.alias.is_none() {
-            n.names.alias = SqlIdent::new(object.as_str()).ok();
-            let unique =
-                aliases.iter().all(|(alias, candidate)| !alias.eq_ignore_ascii_case(&object) || candidate == table);
-            n.names.relation =
-                if unique && !table.contains('.') { SqlIdent::new(table.as_str()).ok().map(unqualified) } else { None };
+fn resolve_statement_relations(n: &mut PlanNode, refs: &StatementTableRefs, temporary: &HashSet<String>) {
+    let ctes: HashSet<String> = refs.ctes.iter().map(|cte| cte.to_ascii_lowercase()).collect();
+    resolve_node_relation(n, refs, &ctes, temporary);
+}
+
+fn resolve_node_relation(
+    n: &mut PlanNode,
+    refs: &StatementTableRefs,
+    ctes: &HashSet<String>,
+    temporary: &HashSet<String>,
+) {
+    if let Some(current) = n.names.relation.as_ref() {
+        let spoken = current.relation.as_str().to_owned();
+        let explicit_schema = current.schema.as_ref().map(|s| s.as_str().to_owned());
+        let is_temp_step = explicit_schema.is_none() && temporary.contains(&spoken.to_ascii_lowercase());
+        if !is_temp_step {
+            if let Some(step_schema) = explicit_schema {
+                let explicit_alias = n.names.alias.as_ref().map(|alias| alias.as_str().to_owned());
+                let matched: Vec<_> = refs
+                    .tables
+                    .iter()
+                    .filter(|entry| {
+                        let alias_ok = match explicit_alias.as_deref() {
+                            Some(exp) => entry.alias.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(exp)),
+                            None => entry.alias.is_none(),
+                        };
+                        alias_ok
+                            && entry.target.as_ref().is_some_and(|t| {
+                                t.schema.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(&step_schema))
+                                    && t.relation.eq_ignore_ascii_case(&spoken)
+                            })
+                    })
+                    .collect();
+                if !matched.is_empty() {
+                    let resolved = unanimous_relation(&matched, ctes);
+                    if let Some(rel) = &resolved {
+                        n.object = Some(rel.relation.as_str().to_owned());
+                    }
+                    n.names.relation = resolved;
+                }
+            } else if let Some(explicit_alias) = n.names.alias.as_ref().map(|alias| alias.as_str().to_owned()) {
+                let matched: Vec<_> = refs
+                    .tables
+                    .iter()
+                    .filter(|entry| entry.alias.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(&explicit_alias)))
+                    .collect();
+                if !matched.is_empty() {
+                    n.names.relation = unanimous_relation(&matched, ctes)
+                        .filter(|rel| rel.relation.as_str().eq_ignore_ascii_case(&spoken));
+                }
+            } else {
+                let aliased: Vec<_> = refs
+                    .tables
+                    .iter()
+                    .filter(|entry| entry.alias.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(&spoken)))
+                    .collect();
+                let unaliased: Vec<_> = refs
+                    .tables
+                    .iter()
+                    .filter(|entry| {
+                        entry.alias.is_none()
+                            && entry.target.as_ref().is_some_and(|t| t.relation.eq_ignore_ascii_case(&spoken))
+                    })
+                    .collect();
+                let bare_cte = ctes.contains(&spoken.to_ascii_lowercase());
+                if !aliased.is_empty() || !unaliased.is_empty() || bare_cte {
+                    let pure_alias = !aliased.is_empty() && unaliased.is_empty() && !bare_cte;
+                    if pure_alias {
+                        n.facts_mut().table_alias = Some(spoken.clone());
+                        n.names.alias = SqlIdent::new(spoken.as_str()).ok();
+                        n.props.insert("Alias".into(), spoken.clone());
+                    }
+                    let all: Vec<_> = aliased.into_iter().chain(unaliased).collect();
+                    if bare_cte || all.is_empty() {
+                        n.names.relation = None;
+                    } else {
+                        let resolved = unanimous_relation(&all, ctes);
+                        if pure_alias && let Some(rel) = &resolved {
+                            n.object = Some(rel.relation.as_str().to_owned());
+                        }
+                        n.names.relation = resolved;
+                    }
+                }
+            }
         }
-        n.props.insert("Alias".into(), object);
-        n.object = Some(table.clone());
     }
     for child in &mut n.children {
-        resolve_aliases(child, aliases);
+        resolve_node_relation(child, refs, ctes, temporary);
     }
+}
+
+fn unanimous_relation(
+    entries: &[&culprit_model::sql::StatementTableRef],
+    ctes: &HashSet<String>,
+) -> Option<PlanRelationName> {
+    let mut targets = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let target: &StatementRelation = entry.target.as_ref()?;
+        // SQLite has no 3-part catalog.schema.table syntax, and an unqualified CTE is not a catalog table.
+        if target.catalog.is_some() || (target.schema.is_none() && ctes.contains(&target.relation.to_ascii_lowercase()))
+        {
+            return None;
+        }
+        targets.push(target);
+    }
+    let first = *targets.first()?;
+    let first_schema_fold = first.schema.as_deref().map(str::to_ascii_lowercase);
+    let first_rel_fold = first.relation.to_ascii_lowercase();
+    if !targets.iter().all(|t| {
+        t.schema.as_deref().map(str::to_ascii_lowercase) == first_schema_fold
+            && t.relation.to_ascii_lowercase() == first_rel_fold
+    }) {
+        return None;
+    }
+    let relation_str =
+        if targets.iter().all(|t| t.relation == first.relation) { first.relation.clone() } else { first_rel_fold };
+    let schema = match &first.schema {
+        Some(first_schema) => {
+            let schema_str = if targets.iter().all(|t| t.schema.as_deref() == Some(first_schema.as_str())) {
+                first_schema.clone()
+            } else {
+                first_schema.to_ascii_lowercase()
+            };
+            is_valid_decoded_plan_ident(&schema_str).then(|| SqlIdent::new(schema_str).ok()).flatten()?.into()
+        }
+        None => None,
+    };
+    let relation = is_valid_decoded_plan_ident(&relation_str).then(|| SqlIdent::new(relation_str).ok()).flatten()?;
+    Some(PlanRelationName { catalog: None, schema, relation })
+}
+
+#[derive(Clone, Copy, Debug)]
+enum KnownStepKind<'a> {
+    Single(&'a str),
+    Qualified { schema: &'a str, relation: &'a str },
+}
+
+struct KnownStepName<'a> {
+    printed: String,
+    kind: KnownStepKind<'a>,
+}
+
+fn known_statement_names<'a>(refs: &'a StatementTableRefs) -> Vec<KnownStepName<'a>> {
+    let mut out = Vec::new();
+    let push_single = |out: &mut Vec<KnownStepName<'a>>, ident: &'a str| {
+        if is_valid_decoded_plan_ident(ident) {
+            out.push(KnownStepName { printed: ident.to_owned(), kind: KnownStepKind::Single(ident) });
+        }
+    };
+    for cte in &refs.ctes {
+        push_single(&mut out, cte);
+    }
+    for entry in &refs.tables {
+        if let Some(alias) = entry.alias.as_deref() {
+            push_single(&mut out, alias);
+        }
+        if let Some(target) = entry.target.as_ref()
+            && target.catalog.is_none()
+        {
+            push_single(&mut out, &target.relation);
+            if let Some(schema) = target.schema.as_deref()
+                && is_valid_decoded_plan_ident(schema)
+                && is_valid_decoded_plan_ident(&target.relation)
+            {
+                out.push(KnownStepName {
+                    printed: format!("{schema}.{}", target.relation),
+                    kind: KnownStepKind::Qualified { schema, relation: &target.relation },
+                });
+            }
+        }
+    }
+    out
 }
 
 /// Only the native description distinguishes materialized and coroutine results
 /// from physical tables. Record that distinction before discarding the text.
-fn bind_automatic_indexes(root: &mut PlanNode, rows: &[(i64, i64, String)], grammar: &GrammarProfile) {
+fn temporary_relations(
+    rows: &[(i64, i64, String)],
+    grammar: &GrammarProfile,
+    known: &[KnownStepName<'_>],
+) -> Option<HashSet<String>> {
     let mut temporary = HashSet::new();
     for (_, _, detail) in rows {
         let text = detail.trim();
@@ -100,19 +265,25 @@ fn bind_automatic_indexes(root: &mut PlanNode, rows: &[(i64, i64, String)], gram
             // Generated subquery labels cannot be parsed as catalog identifiers.
             continue;
         }
-        let Some((name, tail)) = identifier_prefix(rest, grammar) else { return };
+        let (name, tail) = single_identifier_or_known_prefix(rest, grammar, known, |tail| tail.is_empty())?;
         if !tail.trim().is_empty() {
-            return;
+            return None;
         }
         temporary.insert(name.as_str().to_ascii_lowercase());
     }
+    Some(temporary)
+}
+
+fn bind_automatic_indexes(root: &mut PlanNode, temporary: Option<&HashSet<String>>) {
+    let Some(temporary) = temporary else { return };
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         if let Some(index) = &mut node.facts.automatic_index
             && let Some(relation) = &node.names.relation
         {
             let name = relation.relation.as_str().to_ascii_lowercase();
-            index.on_catalog_table = !name.starts_with("sqlite_") && !temporary.contains(&name);
+            index.on_catalog_table =
+                !name.starts_with("sqlite_") && !(relation.schema.is_none() && temporary.contains(&name));
         }
         pending.extend(&mut node.children);
     }
@@ -123,6 +294,7 @@ fn children(
     rows: &[(i64, i64, String)],
     parents: &HashMap<i64, Vec<usize>>,
     grammar: &GrammarProfile,
+    known: &[KnownStepName<'_>],
 ) -> Vec<PlanNode> {
     parents
         .get(&parent)
@@ -130,8 +302,8 @@ fn children(
         .flatten()
         .map(|&at| {
             let (id, _, detail) = &rows[at];
-            let mut n = step(*id, detail, grammar);
-            n.children = children(*id, rows, parents, grammar);
+            let mut n = step(*id, detail, grammar, known);
+            n.children = children(*id, rows, parents, grammar, known);
             n
         })
         .collect()
@@ -166,16 +338,16 @@ fn node(id: i64, op: &str, kind: NodeKind) -> PlanNode {
 }
 
 /// One `EXPLAIN QUERY PLAN` line as a step.
-fn step(id: i64, detail: &str, grammar: &GrammarProfile) -> PlanNode {
+fn step(id: i64, detail: &str, grammar: &GrammarProfile, known: &[KnownStepName<'_>]) -> PlanNode {
     let text = detail.trim();
     let upper = text.to_ascii_uppercase();
     let mut n = if let Some(rest) = strip_word(text, &upper, "SCAN") {
         let mut n = node(id, "Scan", NodeKind::Scan);
-        access(&mut n, rest, grammar);
+        access(&mut n, rest, grammar, known);
         n
     } else if let Some(rest) = strip_word(text, &upper, "SEARCH") {
         let mut n = node(id, "Search", NodeKind::Seek);
-        access(&mut n, rest, grammar);
+        access(&mut n, rest, grammar, known);
         n
     } else if upper.starts_with("USE TEMP B-TREE") {
         let mut n = node(id, "Temp B-Tree", NodeKind::Sort);
@@ -191,9 +363,8 @@ fn step(id: i64, detail: &str, grammar: &GrammarProfile) -> PlanNode {
     } else if let Some(rest) = strip_word(text, &upper, "BLOOM FILTER ON") {
         // `BLOOM FILTER ON i (product_id=?)`: a quick membership test before each probe of the table.
         let mut n = node(id, "Bloom Filter", NodeKind::Other);
-        n.names.relation = identifier_prefix(rest, grammar)
-            .filter(|(_, tail)| tail.trim_start().starts_with('('))
-            .map(|(name, _)| unqualified(name));
+        n.names.relation =
+            relation_or_known_prefix(rest, grammar, known, |tail| tail.starts_with('(')).map(|(rel, _)| rel);
         n.object = n.names.relation.as_ref().map(|r| r.relation.as_str().to_string());
         n
     } else if upper.starts_with("AUTOMATIC") {
@@ -201,11 +372,9 @@ fn step(id: i64, detail: &str, grammar: &GrammarProfile) -> PlanNode {
         let mut n = node(id, "Automatic Index", NodeKind::Other);
         if let Some(at) = upper.find(" ON ") {
             let on = text[at + 4..].trim();
-            if let Some((name, tail)) = identifier_prefix(on, grammar)
-                && tail.trim_start().starts_with('(')
-            {
-                n.object = Some(name.as_str().to_owned());
-                n.names.relation = Some(unqualified(name));
+            if let Some((rel, tail)) = relation_or_known_prefix(on, grammar, known, |tail| tail.starts_with('(')) {
+                n.object = Some(rel.relation.as_str().to_owned());
+                n.names.relation = Some(rel);
                 let (columns, _) = parenthesized(tail);
                 n.facts_mut().automatic_index = Some(automatic_index(columns.as_deref(), ",", grammar));
             }
@@ -279,20 +448,124 @@ fn unqualified(relation: SqlIdent) -> PlanRelationName {
     PlanRelationName { catalog: None, schema: None, relation }
 }
 
+/// Match a single identifier prefix or a unique single-component name already decoded from `statement`.
+fn single_identifier_or_known_prefix<'a>(
+    text: &'a str,
+    grammar: &GrammarProfile,
+    known: &[KnownStepName<'_>],
+    valid_trimmed_tail: impl Fn(&str) -> bool,
+) -> Option<(SqlIdent, &'a str)> {
+    if let Some((ident, tail)) = identifier_prefix(text, grammar)
+        && valid_trimmed_tail(tail.trim_start())
+    {
+        return Some((ident, tail));
+    }
+    let mut matched: Option<usize> = None;
+    for candidate in known {
+        let KnownStepKind::Single(single) = candidate.kind else { continue };
+        if text.get(..single.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(single)) {
+            let tail = &text[single.len()..];
+            if (tail.is_empty() || tail.starts_with(char::is_whitespace) || tail.starts_with('('))
+                && valid_trimmed_tail(tail.trim_start())
+            {
+                if matched.is_some_and(|prev| prev != single.len()) {
+                    return None;
+                }
+                matched = Some(single.len());
+            }
+        }
+    }
+    let len = matched?;
+    let raw = &text[..len];
+    is_valid_decoded_plan_ident(raw).then(|| SqlIdent::new(raw).ok()).flatten().map(|id| (id, &text[len..]))
+}
+
+/// Match a regular/quoted relation prefix or, when SQLite printed an unquoted dotted identifier or
+/// `schema.table` in `EXPLAIN QUERY PLAN`, a structurally unique relation/alias corroborated by `statement`.
+fn relation_or_known_prefix<'a>(
+    text: &'a str,
+    grammar: &GrammarProfile,
+    known: &[KnownStepName<'_>],
+    valid_trimmed_tail: impl Fn(&str) -> bool,
+) -> Option<(PlanRelationName, &'a str)> {
+    if let Some((ident, tail)) = identifier_prefix(text, grammar)
+        && valid_trimmed_tail(tail.trim_start())
+    {
+        return Some((unqualified(ident), tail));
+    }
+    let mut matched_len: Option<usize> = None;
+    let mut matched_key: Option<(Option<String>, String)> = None;
+    let mut matched_kind: Option<KnownStepKind<'_>> = None;
+    for candidate in known {
+        let len = candidate.printed.len();
+        if !text.get(..len).is_some_and(|prefix| prefix.eq_ignore_ascii_case(&candidate.printed)) {
+            continue;
+        }
+        let tail = &text[len..];
+        if !(tail.is_empty() || tail.starts_with(char::is_whitespace) || tail.starts_with('('))
+            || !valid_trimmed_tail(tail.trim_start())
+        {
+            continue;
+        }
+        let key = match candidate.kind {
+            KnownStepKind::Single(rel) => (None, rel.to_ascii_lowercase()),
+            KnownStepKind::Qualified { schema, relation } => {
+                (Some(schema.to_ascii_lowercase()), relation.to_ascii_lowercase())
+            }
+        };
+        if matched_len.is_some_and(|prev| prev != len) || matched_key.as_ref().is_some_and(|prev| prev != &key) {
+            return None;
+        }
+        matched_len = Some(len);
+        matched_key = Some(key);
+        matched_kind = Some(candidate.kind);
+    }
+    let len = matched_len?;
+    let rel = match matched_kind? {
+        KnownStepKind::Single(_) => {
+            let raw = &text[..len];
+            is_valid_decoded_plan_ident(raw).then(|| SqlIdent::new(raw).ok()).flatten().map(unqualified)?
+        }
+        KnownStepKind::Qualified { schema, relation } => {
+            let schema_id = is_valid_decoded_plan_ident(schema).then(|| SqlIdent::new(schema).ok()).flatten()?;
+            let rel_id = is_valid_decoded_plan_ident(relation).then(|| SqlIdent::new(relation).ok()).flatten()?;
+            PlanRelationName { catalog: None, schema: Some(schema_id), relation: rel_id }
+        }
+    };
+    Some((rel, &text[len..]))
+}
+
+fn valid_scan_tail(trimmed: &str) -> bool {
+    trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("LEFT-JOIN")
+        || strip_keyword(trimmed, "AS ").is_some()
+        || strip_keyword(trimmed, "USING ").is_some()
+}
+
+fn valid_after_alias_tail(trimmed: &str) -> bool {
+    trimmed.is_empty() || trimmed.eq_ignore_ascii_case("LEFT-JOIN") || strip_keyword(trimmed, "USING ").is_some()
+}
+
 /// Recognize the native name and optional explicit alias before inspecting its access clause.
-fn scan_names<'a>(n: &mut PlanNode, text: &'a str, grammar: &GrammarProfile) -> Option<&'a str> {
-    let (relation, rest) = identifier_prefix(text, grammar)?;
+fn scan_names<'a>(
+    n: &mut PlanNode,
+    text: &'a str,
+    grammar: &GrammarProfile,
+    known: &[KnownStepName<'_>],
+) -> Option<&'a str> {
+    let (relation, rest) = relation_or_known_prefix(text, grammar, known, valid_scan_tail)?;
     let rest = rest.trim_start();
     let (alias, rest) = if let Some(after_as) = strip_keyword(rest, "AS ") {
-        let (alias, tail) = identifier_prefix(after_as.trim_start(), grammar)?;
+        let (alias, tail) =
+            single_identifier_or_known_prefix(after_as.trim_start(), grammar, known, valid_after_alias_tail)?;
         (Some(alias), tail.trim_start())
     } else {
         (None, rest)
     };
-    if !rest.is_empty() && !rest.eq_ignore_ascii_case("LEFT-JOIN") && strip_keyword(rest, "USING ").is_none() {
+    if !valid_after_alias_tail(rest) {
         return None;
     }
-    n.names.relation = Some(unqualified(relation));
+    n.names.relation = Some(relation);
     n.names.alias = alias;
     Some(rest)
 }
@@ -328,8 +601,8 @@ fn automatic_index(columns: Option<&str>, separator: &str, grammar: &GrammarProf
 }
 
 /// `orders USING INDEX ix (customer_id=?)` → the table, the index and what it searches by.
-fn access(n: &mut PlanNode, rest: &str, grammar: &GrammarProfile) {
-    let parsed = scan_names(n, rest, grammar);
+fn access(n: &mut PlanNode, rest: &str, grammar: &GrammarProfile, known: &[KnownStepName<'_>]) {
+    let parsed = scan_names(n, rest, grammar, known);
     // Only populate `n.object` from the validated Class-2 `names.relation`; never fall back to raw
     // whitespace-splitting unvalidated text.
     n.object = n.names.relation.as_ref().map(|name| name.relation.as_str().to_string());
@@ -693,5 +966,134 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.root.children[1].children[0].object.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn statement_relations_preserve_quoted_dots_schemas_and_reject_ambiguous_or_cte_targets() {
+        // Quoted names with embedded dots and doubled quotes keep exact decoded components across aliases.
+        let dotted = from_fixture_rows(
+            r#"SELECT * FROM "orders.archive" AS "o.1" JOIN [items."2026"] [i""1] ON [i""1].id = "o.1".id"#,
+            &rows(&[(1, 0, r#"SCAN "o.1""#), (2, 0, r#"SEARCH [i""1] USING AUTOMATIC COVERING INDEX (id=?)"#)]),
+        )
+        .unwrap();
+        assert_eq!(
+            dotted.root.children[0].names.relation.as_ref().unwrap(),
+            &PlanRelationName { catalog: None, schema: None, relation: SqlIdent::new("orders.archive").unwrap() }
+        );
+        assert_eq!(dotted.root.children[0].names.alias.as_ref().unwrap().as_str(), "o.1");
+        assert_eq!(
+            dotted.root.children[1].names.relation.as_ref().unwrap(),
+            &PlanRelationName { catalog: None, schema: None, relation: SqlIdent::new(r#"items."2026""#).unwrap() }
+        );
+
+        // Explicit schema qualifiers survive on both aliased and unaliased SQLite steps, including INDEXED BY / NOT INDEXED.
+        let qualified = from_fixture_rows(
+            r#"SELECT * FROM archive."orders.v2" INDEXED BY ix_v2 JOIN `temp`.`Events` AS e NOT INDEXED ON e.id = "orders.v2".id"#,
+            &rows(&[(1, 0, r#"SEARCH "orders.v2" USING INDEX ix_v2 (id=?)"#), (2, 0, "SCAN e")]),
+        )
+        .unwrap();
+        assert_eq!(
+            qualified.root.children[0].names.relation.as_ref().unwrap(),
+            &PlanRelationName {
+                catalog: None,
+                schema: Some(SqlIdent::new("archive").unwrap()),
+                relation: SqlIdent::new("orders.v2").unwrap(),
+            }
+        );
+        assert!(qualified.root.children[0].names.alias.is_none());
+        assert_eq!(
+            qualified.root.children[1].names.relation.as_ref().unwrap(),
+            &PlanRelationName {
+                catalog: None,
+                schema: Some(SqlIdent::new("temp").unwrap()),
+                relation: SqlIdent::new("Events").unwrap(),
+            }
+        );
+
+        // Case-differing self-unions resolve deterministically regardless of branch order.
+        let forward_case = from_fixture_rows(
+            "SELECT id FROM Main.Orders o UNION ALL SELECT id FROM main.orders o",
+            &rows(&[(1, 0, "SCAN o")]),
+        )
+        .unwrap();
+        let reverse_case = from_fixture_rows(
+            "SELECT id FROM main.orders o UNION ALL SELECT id FROM Main.Orders o",
+            &rows(&[(1, 0, "SCAN o")]),
+        )
+        .unwrap();
+        assert_eq!(forward_case.root.children[0].names.relation, reverse_case.root.children[0].names.relation);
+        assert_eq!(
+            forward_case.root.children[0].names.relation.as_ref().unwrap(),
+            &PlanRelationName {
+                catalog: None,
+                schema: Some(SqlIdent::new("main").unwrap()),
+                relation: SqlIdent::new("orders").unwrap(),
+            }
+        );
+
+        // Multi-table duplicate aliases and duplicate schemas without distinct aliases remain unlinked in either order.
+        for sql in [
+            "SELECT (SELECT count(*) FROM orders o), (SELECT count(*) FROM items o)",
+            "SELECT (SELECT count(*) FROM items o), (SELECT count(*) FROM orders o)",
+            "SELECT * FROM main.orders JOIN archive.orders",
+            "SELECT * FROM archive.orders JOIN main.orders",
+            "SELECT * FROM orders JOIN archive.orders",
+            "SELECT * FROM archive.orders JOIN orders",
+        ] {
+            let plan = from_fixture_rows(sql, &rows(&[(1, 0, "SCAN o"), (2, 0, "SCAN orders")])).unwrap();
+            if sql.contains("items") {
+                assert!(plan.root.children[0].names.relation.is_none(), "{sql}");
+                assert_eq!(plan.root.children[0].object.as_deref(), Some("o"), "{sql}");
+            } else {
+                assert!(plan.root.children[1].names.relation.is_none(), "{sql}");
+            }
+        }
+
+        // CTE names and CTE aliases never resolve to catalog relations or automatic-index advice.
+        for (sql, detail) in [
+            (
+                "WITH orders AS (SELECT 1 AS id) SELECT * FROM orders",
+                "SEARCH orders USING AUTOMATIC COVERING INDEX (id=?)",
+            ),
+            (
+                "WITH recent AS (SELECT 1 AS id) SELECT * FROM recent AS r",
+                "SEARCH r USING AUTOMATIC COVERING INDEX (id=?)",
+            ),
+        ] {
+            let plan = from_fixture_rows(sql, &rows(&[(1, 0, detail)])).unwrap();
+            assert!(plan.root.children[0].names.relation.is_none(), "{sql}");
+            assert!(plan.root.children[0].automatic_index_target().is_none(), "{sql}");
+        }
+
+        // Native SQLite unquoted `schema.table` steps resolve when corroborated by the statement,
+        // while structural collisions (`"aux.orders"` vs `aux.orders`) stay unlinked in either join order.
+        let native_qualified = from_fixture_rows(
+            r#"SELECT * FROM main.orders UNION ALL SELECT * FROM aux."ORDERS.2026""#,
+            &rows(&[(1, 0, "SCAN main.orders"), (2, 0, "SCAN aux.ORDERS.2026")]),
+        )
+        .unwrap();
+        assert_eq!(
+            native_qualified.root.children[0].names.relation.as_ref().unwrap(),
+            &PlanRelationName {
+                catalog: None,
+                schema: Some(SqlIdent::new("main").unwrap()),
+                relation: SqlIdent::new("orders").unwrap(),
+            }
+        );
+        assert_eq!(
+            native_qualified.root.children[1].names.relation.as_ref().unwrap(),
+            &PlanRelationName {
+                catalog: None,
+                schema: Some(SqlIdent::new("aux").unwrap()),
+                relation: SqlIdent::new("ORDERS.2026").unwrap(),
+            }
+        );
+        for collision_sql in
+            [r#"SELECT * FROM "aux.orders" JOIN aux.orders"#, r#"SELECT * FROM aux.orders JOIN "aux.orders""#]
+        {
+            let collided = from_fixture_rows(collision_sql, &rows(&[(1, 0, "SCAN aux.orders")])).unwrap();
+            assert!(collided.root.children[0].names.relation.is_none(), "{collision_sql}");
+            assert!(collided.root.children[0].object.is_none(), "{collision_sql}");
+        }
     }
 }

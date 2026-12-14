@@ -886,8 +886,8 @@ fn slow_run_tables<'a, P, C, V, W>(input: &BriefInput<'a, P, C, V, W>, app: &[&'
                 if !matches!(first_verb(main_statement(&query.text)), Some((0, "insert"))) {
                     continue;
                 }
-                for key in input.foreign_keys.iter().filter(|key| key.table == target.relation.as_str()) {
-                    if (input.table_target)(&key.schema, &key.table).matches_relation(&target) {
+                for key in input.foreign_keys {
+                    if (input.table_target)(&key.schema, &key.table).matches_relation_for_grammar(&target, grammar) {
                         let schema = culprit_model::plan::format_plan_ident_for_grammar(&key.ref_schema, grammar);
                         let table = culprit_model::plan::format_plan_ident_for_grammar(&key.ref_table, grammar);
                         record(&mut referenced, format!("{schema}.{table}"));

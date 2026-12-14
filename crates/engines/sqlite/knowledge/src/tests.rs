@@ -327,3 +327,198 @@ fn selected_table_and_trigger_reads_declare_the_executed_catalog_queries() {
     assert_eq!(reads::selected_read(FileDataset::Tables).unwrap().statements(), [catalog::tables_with_keys()]);
     assert_eq!(reads::selected_read(FileDataset::Triggers).unwrap().statements(), [catalog::SCHEMA]);
 }
+
+#[test]
+fn live_plan_catalog_binding_canonicalizes_unique_matches_and_leaves_ambiguities_unlinked() {
+    use culprit_model::plan::{NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeNames, PortablePlan};
+    use culprit_model::{PlanRelationName, SqlIdent};
+    use culprit_sqlite_portable::PLAN_POLICY;
+
+    let grammar = PLAN_POLICY.grammar();
+    let step = |id: u32, detail: &str, schema: Option<&str>, relation: Option<&str>, index: Option<&str>| PlanNode {
+        names: PlanNodeNames {
+            relation: relation.map(|rel| PlanRelationName {
+                catalog: None,
+                schema: schema.map(|s| SqlIdent::new(s).unwrap()),
+                relation: SqlIdent::new(rel).unwrap(),
+            }),
+            index: index.map(|idx| SqlIdent::new(idx).unwrap()),
+            ..Default::default()
+        },
+        facts: Default::default(),
+        id,
+        op: "Scan".into(),
+        kind: NodeKind::Scan,
+        detail: Some(detail.into()),
+        object: relation.map(str::to_owned),
+        index: index.map(str::to_owned),
+        seek_predicate: None,
+        predicate: None,
+        est_rows: 0.0,
+        est_executions: 1.0,
+        act_rows: None,
+        act_executions: None,
+        rows_read: None,
+        table_rows: None,
+        subtree_cost: 0.0,
+        self_cost: 0.0,
+        act_time_ms: None,
+        runtime: None,
+        warnings: Vec::new(),
+        props: Default::default(),
+        children: Vec::new(),
+    };
+    let make_plan = |children: Vec<PlanNode>| PortablePlan {
+        facts: PlanFacts::default(),
+        view: None,
+        engine: ID,
+        kind: PlanKind::Estimated,
+        statement: None,
+        total_cost: 0.0,
+        root: PlanNode { children, ..step(0, "QUERY PLAN", None, None, None) },
+        warnings: Vec::new(),
+        index_hints: Vec::new(),
+        props: Default::default(),
+        raw: None,
+        insights: None,
+    };
+
+    // Case differences and quoted names with embedded dots bind to exact canonical catalog identities.
+    let mut plan = make_plan(vec![step(
+        1,
+        r#"SEARCH "ORDERS.ARCHIVE" USING INDEX "IX_ORDERS.STATUS" (status=?)"#,
+        None,
+        Some("ORDERS.ARCHIVE"),
+        Some("IX_ORDERS.STATUS"),
+    )]);
+    file::bind_catalog_names(
+        &mut plan,
+        grammar,
+        &[("main", "Orders.Archive")],
+        &[("main", "Orders.Archive", "ix_Orders.Status")],
+    );
+    let node = &plan.root.children[0];
+    assert_eq!(
+        node.names.relation.as_ref().unwrap(),
+        &PlanRelationName {
+            catalog: None,
+            schema: Some(SqlIdent::new("main").unwrap()),
+            relation: SqlIdent::new("Orders.Archive").unwrap(),
+        }
+    );
+    assert_eq!(node.names.index.as_ref().unwrap().as_str(), "ix_Orders.Status");
+
+    // Duplicate schemas (`main` + `aux` / `temp`) keep unqualified references unlinked in either catalog order,
+    // while explicit schema qualification binds to the unique schema regardless of order.
+    let dual = [("main", "Orders"), ("aux", "orders")];
+    let dual_rev = [("aux", "orders"), ("main", "Orders")];
+    for catalog_rows in [&dual[..], &dual_rev[..]] {
+        let mut unqualified = make_plan(vec![step(1, "SCAN ORDERS", None, Some("ORDERS"), None)]);
+        file::bind_catalog_names(&mut unqualified, grammar, catalog_rows, &[]);
+        assert_eq!(unqualified.root.children[0].names.relation.as_ref().unwrap().schema, None);
+
+        let mut qualified = make_plan(vec![step(1, "SCAN ORDERS", Some("AUX"), Some("ORDERS"), None)]);
+        file::bind_catalog_names(&mut qualified, grammar, catalog_rows, &[]);
+        assert_eq!(
+            qualified.root.children[0].names.relation.as_ref().unwrap(),
+            &PlanRelationName {
+                catalog: None,
+                schema: Some(SqlIdent::new("aux").unwrap()),
+                relation: SqlIdent::new("orders").unwrap(),
+            }
+        );
+    }
+
+    // Missing catalog context and materialized intermediate steps never invent a schema binding.
+    let mut missing = make_plan(vec![step(1, "SCAN orders", None, Some("orders"), None)]);
+    file::bind_catalog_names(&mut missing, grammar, &[], &[]);
+    assert_eq!(missing.root.children[0].names.relation.as_ref().unwrap().schema, None);
+
+    let mut materialized = make_plan(vec![
+        step(1, "MATERIALIZE orders", None, None, None),
+        step(2, "SCAN orders", None, Some("orders"), None),
+    ]);
+    file::bind_catalog_names(&mut materialized, grammar, &[("main", "orders")], &[]);
+    assert_eq!(materialized.root.children[1].names.relation.as_ref().unwrap().schema, None);
+}
+
+#[test]
+fn index_statistics_config_decisions_record_canonical_catalog_refs_and_skip_colliding_tables() {
+    let mut table = crate::scan::table(
+        &catalog::SchemaRow {
+            kind: catalog::ObjectKind::Table,
+            name: "Orders.Archive".into(),
+            table: "Orders.Archive".into(),
+            root_page: Some(Counter::new(2)),
+            without_rowid: Some(false),
+            virtual_table: false,
+            definition: None,
+        },
+        Some(50_000.0),
+        None,
+        0.0,
+        true,
+    );
+    let mut index = crate::scan::project_index(
+        catalog::IndexRow {
+            table: "ORDERS.ARCHIVE".into(),
+            name: "ix_Orders_Status".into(),
+            unique: false,
+            origin: catalog::IndexOrigin::Create,
+            partial: false,
+            keys: vec![catalog::IndexKey {
+                ordinal: 0,
+                column: Some("status".into()),
+                column_id: 0,
+                descending: false,
+                collation: None,
+            }],
+        },
+        false,
+        None,
+        None,
+    );
+    index.has_statistics = Some(false);
+
+    let single = [table.clone()];
+    let indexes = [index];
+    let cases = checks::decide_config(&checks::ConfigInput {
+        has_statistics: true,
+        tables: &single,
+        indexes: &indexes,
+        pages: None,
+        free_pages: None,
+        page_size: None,
+        auto_vacuum: None,
+        foreign_keys: 0,
+        foreign_keys_enabled: None,
+    });
+    assert_eq!(cases.len(), 1);
+    match &cases[0] {
+        checks::ConfigCase::IndexStatistics { table: owner, missing } => {
+            assert_eq!((owner.schema.as_str(), owner.name.as_str()), ("main", "Orders.Archive"));
+            assert_eq!(missing.len(), 1);
+            assert_eq!(missing[0].name, "ix_Orders_Status");
+        }
+        _ => panic!("expected IndexStatistics case"),
+    }
+
+    // Colliding case-distinct synthetic table entries in the same schema remain unlinked in either row order.
+    let mut colliding = table.clone();
+    colliding.name = "orders.archive".into();
+    table.rows = Some(50_000.0);
+    for pair in [[table.clone(), colliding.clone()], [colliding, table]] {
+        let cases = checks::decide_config(&checks::ConfigInput {
+            has_statistics: true,
+            tables: &pair,
+            indexes: &indexes,
+            pages: None,
+            free_pages: None,
+            page_size: None,
+            auto_vacuum: None,
+            foreign_keys: 0,
+            foreign_keys_enabled: None,
+        });
+        assert!(cases.is_empty());
+    }
+}

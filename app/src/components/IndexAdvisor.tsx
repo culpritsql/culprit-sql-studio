@@ -13,7 +13,7 @@ import { api, errorMessage, type ApiError } from "../lib/api";
 import { ago, bytes, count, percent, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { language as selectedLanguage, t, useLanguage } from "../lib/i18n";
-import { tableKey } from "../lib/schema-model";
+import { catalogTableKey, tableKey } from "../lib/schema-model";
 import { setState } from "../lib/store";
 import { Sql } from "@culpritsql/plan-viewer";
 import { copyAndTell } from "../lib/clipboard";
@@ -80,6 +80,11 @@ function adviceOf(item: Item): IndexCandidate | IndexCleanup | TableAdvice {
 export function advisorTableKey(item: Item): string {
   const { schema, table } = adviceOf(item);
   return tableKey({ schema, name: table });
+}
+
+function advisorCatalogTableKey(tables: Report["snapshot"]["tables"] | undefined, item: Item): string | null {
+  const { schema, table } = adviceOf(item);
+  return catalogTableKey(tables, schema, table);
 }
 
 /**
@@ -160,7 +165,10 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
     Enter: () => current && toggle(current.key),
     c: () => current && void copy(adviceOf(current).sql),
     o: () => current && openFinding(adviceOf(current).finding_id),
-    t: () => current && onOpenTable(advisorTableKey(current)),
+    t: () => {
+      const target = current ? advisorCatalogTableKey(report.snapshot.tables, current) : null;
+      if (target) onOpenTable(target);
+    },
   });
 
   useEffect(() => {
@@ -253,6 +261,7 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
               </h3>
               {list.map((item) => {
                 const index = items.indexOf(item);
+                const targetKey = advisorCatalogTableKey(report.snapshot.tables, item);
                 const props = {
                   focused: index === focus,
                   onFocus: () => setFocus(index),
@@ -260,7 +269,7 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
                   onToggle: () => (toggle(item.key), setFocus(index)),
                   onCopy: () => void copy(adviceOf(item).sql),
                   onFinding: () => openFinding(adviceOf(item).finding_id),
-                  onTable: () => onOpenTable(advisorTableKey(item)),
+                  onTable: targetKey ? () => onOpenTable(targetKey) : null,
                   queryLink,
                 };
                 if (item.kind === "add") return <CandidateRow key={item.key} c={item.candidate} rank={item.rank} {...props} />;
@@ -312,7 +321,7 @@ type RowProps = {
   onToggle: () => void;
   onCopy: () => void;
   onFinding: () => void;
-  onTable: () => void;
+  onTable: (() => void) | null;
   queryLink: QueryLink;
 };
 
@@ -387,7 +396,8 @@ function Verify({ steps }: { steps: string[] }) {
   );
 }
 
-function Links({ onFinding, hasFinding, onTable }: { onFinding: () => void; hasFinding: boolean; onTable: () => void }) {
+function Links({ onFinding, hasFinding, onTable }: { onFinding: () => void; hasFinding: boolean; onTable: (() => void) | null }) {
+  if (!hasFinding && !onTable) return null;
   return (
     <div className="ia-links">
       {hasFinding && (
@@ -395,9 +405,11 @@ function Links({ onFinding, hasFinding, onTable }: { onFinding: () => void; hasF
           {t("ui.index_advisor.open_finding")} <span className="kbd">o</span>
         </button>
       )}
-      <button type="button" className="btn ghost" onClick={onTable}>
-        {t("ui.index_advisor.open_table")} <span className="kbd">t</span>
-      </button>
+      {onTable && (
+        <button type="button" className="btn ghost" onClick={onTable}>
+          {t("ui.index_advisor.open_table")} <span className="kbd">t</span>
+        </button>
+      )}
     </div>
   );
 }

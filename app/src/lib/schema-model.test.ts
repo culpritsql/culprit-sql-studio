@@ -4,7 +4,7 @@ import type { Report } from "../gen/Report";
 import type { Snapshot } from "../gen/Snapshot";
 import type { TableDdl } from "../gen/TableDdl";
 import type { TableStat } from "../gen/TableStat";
-import { nextColumnSort, referenceOf, relations, tableDdl, tableFindings, tableKey, tableLabel } from "./schema-model";
+import { catalogTableKey, nextColumnSort, referenceOf, relations, tableDdl, tableFindings, tableKey, tableLabel } from "./schema-model";
 import nativeSnapshot from "../../../fixtures/yugabyte-demo.json";
 import { t } from "./i18n";
 import { tableSignalWarning } from "./health";
@@ -135,4 +135,96 @@ test("schema findings and warnings require one exact catalog owner independently
   finding.subject.kind = "query";
   expectLinked(false);
   expect(report.findings).toEqual([finding]);
+});
+
+test("foreign-key findings link to their proven child table even with a supporting parent ref and in reversed order", () => {
+  const child = partial<TableStat>({ schema: "main", name: 'orders."2026"' });
+  const parent = partial<TableStat>({ schema: "main", name: "Customers" });
+  const facts = partial<NonNullable<Finding["facts"]>>({
+    refine_role: "unindexed-foreign-key",
+    catalog_refs: [
+      { kind: "table", schema: child.schema, table: child.name },
+      { kind: "foreign-key", schema: child.schema, table: child.name, name: "orders_fk_0" },
+      { kind: "column", schema: child.schema, table: child.name, column: "customer_id" },
+      { kind: "table", schema: parent.schema, table: parent.name },
+    ],
+  });
+  const finding = partial<Finding>({
+    subject: { kind: "table", name: "renamed.display.ignored" },
+    actionability: "needs-attention",
+    severity: "high",
+    facts,
+  });
+  const report = partial<Report>({
+    snapshot: { tables: [child, parent] },
+    findings: [finding],
+  });
+
+  for (const order of ["forward", "reverse"] as const) {
+    if (order === "reverse") {
+      facts.catalog_refs!.reverse();
+      report.snapshot.tables.reverse();
+    }
+    expect(tableFindings(report, child)).toEqual([finding]);
+    expect(tableSignalWarning(report, child, () => true)).toBe(true);
+    expect(tableFindings(report, parent)).toEqual([]);
+    expect(tableSignalWarning(report, parent, () => true)).toBe(false);
+  }
+
+  // Two foreign-key refs or missing child table ref cannot claim a single child owner.
+  facts.catalog_refs = [
+    { kind: "table", schema: child.schema, table: child.name },
+    { kind: "foreign-key", schema: child.schema, table: child.name, name: "fk_a" },
+    { kind: "foreign-key", schema: parent.schema, table: parent.name, name: "fk_b" },
+  ];
+  expect(tableFindings(report, child)).toEqual([]);
+  facts.catalog_refs.reverse();
+  expect(tableFindings(report, child)).toEqual([]);
+
+  // Missing catalog context or duplicate catalog table entries withhold links in either order.
+  facts.catalog_refs = [{ kind: "table", schema: child.schema, table: child.name }];
+  report.snapshot.tables = [];
+  expect(tableFindings(report, child)).toEqual([]);
+  expect(tableSignalWarning(report, child, () => true)).toBe(false);
+  report.snapshot.tables = [child, { ...child }];
+  expect(tableFindings(report, child)).toEqual([]);
+  expect(tableSignalWarning(report, child, () => true)).toBe(false);
+});
+
+test("catalogTableKey, referenceOf, relations and tableDdl reject missing, multi-table and duplicate rows regardless of order", () => {
+  const mainOrders = partial<TableStat>({ schema: "main", name: 'orders."2026"', definition: "CREATE TABLE fallback (id int)" });
+  const tempOrders = partial<TableStat>({ schema: "temp", name: 'orders."2026"' });
+
+  // Unique table across duplicate schemas resolves exact schema; missing or colliding entries return null.
+  for (const tables of [[mainOrders, tempOrders], [tempOrders, mainOrders]]) {
+    expect(catalogTableKey(tables, "main", 'orders."2026"')).toBe(tableKey(mainOrders));
+    expect(catalogTableKey(tables, "temp", 'orders."2026"')).toBe(tableKey(tempOrders));
+    expect(catalogTableKey(tables, "main", 'ORDERS."2026"')).toBeNull();
+    expect(catalogTableKey(tables, "aux", 'orders."2026"')).toBeNull();
+  }
+  expect(catalogTableKey([], "main", 'orders."2026"')).toBeNull();
+  expect(catalogTableKey([mainOrders, { ...mainOrders }], "main", 'orders."2026"')).toBeNull();
+
+  // A column participating in multiple single-column foreign keys (multi-table reference) stays unlinked in either order.
+  const fkA = { schema: "main", table: "items", name: "fk_a", columns: ["ref_id"], ref_schema: "main", ref_table: "parent_a", ref_columns: ["id"] };
+  const fkB = { schema: "main", table: "items", name: "fk_b", columns: ["ref_id"], ref_schema: "main", ref_table: "parent_b", ref_columns: ["id"] };
+  expect(referenceOf([{ fk: fkA, indexed: true }, { fk: fkB, indexed: true }], "ref_id")).toBeNull();
+  expect(referenceOf([{ fk: fkB, indexed: true }, { fk: fkA, indexed: true }], "ref_id")).toBeNull();
+
+  // Conflicting duplicate DDL or foreign-key index verdicts never depend on first-match-wins.
+  const ddlA: TableDdl = { schema: mainOrders.schema, table: mainOrders.name, original: true, items: [{ sql: "CREATE TABLE a (id int);" }] };
+  const ddlB: TableDdl = { schema: mainOrders.schema, table: mainOrders.name, original: true, items: [{ sql: "CREATE TABLE b (id int);" }] };
+  expect(tableDdl(partial<Report>({ summary: { table_ddls: [ddlA, ddlB] } }), mainOrders)).toBe("CREATE TABLE fallback (id int);");
+  expect(tableDdl(partial<Report>({ summary: { table_ddls: [ddlB, ddlA] } }), mainOrders)).toBe("CREATE TABLE fallback (id int);");
+
+  const items = partial<TableStat>({ schema: "main", name: "items" });
+  const verdictA = { schema: "main", table: "items", name: "fk_a", indexed: true };
+  const verdictB = { schema: "main", table: "items", name: "fk_a", indexed: false };
+  for (const verdicts of [[verdictA, verdictB], [verdictB, verdictA]]) {
+    const rels = relations(
+      partial<Report>({ snapshot: { foreign_keys: [fkA] }, summary: { foreign_key_indexes: verdicts } }),
+      items,
+    );
+    expect(rels.outgoing[0]!.indexed).toBeNull();
+  }
 });

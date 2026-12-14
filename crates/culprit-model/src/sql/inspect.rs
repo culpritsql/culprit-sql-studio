@@ -16,6 +16,7 @@ const NOT_NAMES: &[&str] = &[
     "full",
     "group",
     "having",
+    "indexed",
     "inner",
     "intersect",
     "join",
@@ -23,6 +24,7 @@ const NOT_NAMES: &[&str] = &[
     "left",
     "limit",
     "natural",
+    "not",
     "offset",
     "on",
     "only",
@@ -65,6 +67,113 @@ pub fn identifier_without_escapes<'a>(token: &Token<'a>, grammar: &GrammarProfil
         }
         _ => None,
     }
+}
+
+fn decoded_identifier(token: &Token<'_>, grammar: &GrammarProfile) -> Option<String> {
+    match token {
+        Token::Word(name) => Some(if grammar.lowercase_bare_catalog_identifiers {
+            name.to_ascii_lowercase()
+        } else {
+            (*name).to_owned()
+        }),
+        Token::Quoted(name, close) => {
+            let backslash_escapes = match *close {
+                b'"' => grammar.double_quoted_identifier_backslash_escapes,
+                b'`' => grammar.backtick_identifier_backslash_escapes,
+                _ => false,
+            };
+            if (backslash_escapes || grammar.reject_identifier_backslashes_for_catalog_lookup) && name.contains('\\') {
+                return None;
+            }
+            let delimiter = char::from(*close);
+            let doubled: String = [delimiter, delimiter].into_iter().collect();
+            Some(name.replace(&doubled, &delimiter.to_string()))
+        }
+        _ => None,
+    }
+}
+
+/// Decoded catalog/schema/relation components observed in a statement's table clause.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatementRelation {
+    pub catalog: Option<String>,
+    pub schema: Option<String>,
+    pub relation: String,
+}
+
+/// One table clause entry: its decoded target (or `None` when undecodable/out-of-range) and optional alias.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatementTableRef {
+    pub target: Option<StatementRelation>,
+    pub alias: Option<String>,
+}
+
+/// Decoded table references and common-table-expression names agreed across every valid lexical reading.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatementTableRefs {
+    pub tables: Vec<StatementTableRef>,
+    pub ctes: Vec<String>,
+}
+
+fn identifier_readings_for_grammar<'a>(text: &'a str, grammar: &GrammarProfile) -> Option<Vec<Vec<Token<'a>>>> {
+    let all = readings_for_grammar(text, grammar).ok()?;
+    if !grammar.unambiguous_double_quoted_identifiers {
+        return Some(all);
+    }
+    let mut out = Vec::new();
+    for &mode in grammar.modes.iter().filter(|mode| mode.double_quote == super::lexer::DoubleQuote::Identifier) {
+        if let Ok(tokens) = lex_for_grammar(text, grammar, mode) {
+            out.push(tokens);
+        }
+    }
+    Some(if out.is_empty() { all } else { out })
+}
+
+/// Extract decoded table references, aliases and CTE names when every valid reading of `text` agrees.
+pub fn statement_table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<StatementTableRefs> {
+    let readings = identifier_readings_for_grammar(text, grammar)?;
+    let first = statement_table_refs_for_reading(readings.first()?, grammar)?;
+    readings[1..]
+        .iter()
+        .all(|tokens| statement_table_refs_for_reading(tokens, grammar).as_ref() == Some(&first))
+        .then_some(first)
+}
+
+fn statement_table_refs_for_reading(tokens: &[Token<'_>], grammar: &GrammarProfile) -> Option<StatementTableRefs> {
+    let mut ctes = Vec::new();
+    for statement in tokens.split(|token| matches!(token, Token::Semicolon(_))) {
+        collect_cte_names(statement, grammar, &mut ctes)?;
+    }
+    let mut tables = Vec::new();
+    let mut unambiguous = true;
+    visit_table_ref_tokens(tokens, |name, alias_token| {
+        let alias = match alias_token {
+            Some(token) => match decoded_identifier(token, grammar) {
+                Some(decoded) => Some(decoded),
+                None => {
+                    unambiguous = false;
+                    return;
+                }
+            },
+            None => None,
+        };
+        let parts: Option<Vec<String>> =
+            name.iter().step_by(2).map(|token| decoded_identifier(token, grammar)).collect();
+        let target = match parts.as_deref() {
+            Some([relation]) => Some(StatementRelation { catalog: None, schema: None, relation: relation.clone() }),
+            Some([schema, relation]) => {
+                Some(StatementRelation { catalog: None, schema: Some(schema.clone()), relation: relation.clone() })
+            }
+            Some([catalog, schema, relation]) => Some(StatementRelation {
+                catalog: Some(catalog.clone()),
+                schema: Some(schema.clone()),
+                relation: relation.clone(),
+            }),
+            _ => None,
+        };
+        tables.push(StatementTableRef { target, alias });
+    });
+    unambiguous.then_some(StatementTableRefs { tables, ctes })
 }
 
 pub fn tables_in_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<String> {
@@ -143,7 +252,7 @@ pub fn references_table_for_grammar(
     table: &str,
     unambiguous: bool,
 ) -> bool {
-    let Ok(readings) = readings_for_grammar(text, grammar) else { return false };
+    let Some(readings) = identifier_readings_for_grammar(text, grammar) else { return false };
     let names = |token: &Token<'_>, name: &str| catalog_spelling_matches(token, name, grammar);
     readings.iter().all(|tokens| {
         tokens.split(|token| matches!(token, Token::Semicolon(_))).any(|statement| {
@@ -163,11 +272,44 @@ pub fn references_table_for_grammar(
 }
 
 fn catalog_spelling_matches(token: &Token<'_>, target: &str, grammar: &GrammarProfile) -> bool {
-    let Some(name) = identifier_without_escapes(token, grammar) else { return false };
+    let Some(name) = decoded_identifier(token, grammar) else { return false };
     if grammar.lowercase_bare_catalog_identifiers && matches!(token, Token::Word(_)) {
-        return name.to_ascii_lowercase() == target;
+        return name == target;
     }
     name == target || (grammar.catalog_identifier_case_may_be_ambiguous && name.eq_ignore_ascii_case(target))
+}
+
+fn collect_cte_names(tokens: &[Token<'_>], grammar: &GrammarProfile, out: &mut Vec<String>) -> Option<()> {
+    let word =
+        |i: usize, expected: &str| matches!(tokens.get(i), Some(Token::Word(w)) if w.eq_ignore_ascii_case(expected));
+    let Some(first) = (0..tokens.len()).find(|&i| word(i, "with")) else { return Some(()) };
+    for i in first..tokens.len() {
+        let start = if word(i, "with") {
+            i + 1 + usize::from(word(i + 1, "recursive"))
+        } else if tokens[i] == Token::Punct(',') {
+            i + 1
+        } else {
+            continue;
+        };
+        let mut at = crate::dialect::maintenance::group_end(tokens, start + 1).unwrap_or(start + 1);
+        if !word(at, "as") {
+            continue;
+        }
+        at += 1;
+        if word(at, "not") {
+            at += 1;
+        }
+        if word(at, "materialized") {
+            at += 1;
+        }
+        if tokens.get(at) == Some(&Token::Punct('(')) {
+            let name = decoded_identifier(tokens.get(start)?, grammar)?;
+            if !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    Some(())
 }
 
 /// A bare reference may resolve to a named common table expression in this statement.
@@ -207,6 +349,12 @@ pub(super) fn visit_table_refs<'a>(
     grammar: &GrammarProfile,
     mut visit: impl FnMut(&[Token<'a>], Option<&'a str>),
 ) {
+    visit_table_ref_tokens(tokens, |name, alias| {
+        visit(name, alias.and_then(|token| identifier_without_escapes(token, grammar)));
+    });
+}
+
+fn visit_table_ref_tokens<'a>(tokens: &[Token<'a>], mut visit: impl FnMut(&[Token<'a>], Option<&Token<'a>>)) {
     let word = |i: usize| match tokens.get(i) {
         Some(Token::Word(w)) => Some((*w, false)),
         Some(Token::Quoted(w, _)) => Some((*w, true)),
@@ -259,9 +407,9 @@ pub(super) fn visit_table_refs<'a>(
             let alias = if let Some((a, quoted)) = word(i)
                 && (quoted || !NOT_NAMES.iter().any(|k| a.eq_ignore_ascii_case(k)))
             {
-                let alias = identifier_without_escapes(&tokens[i], grammar);
+                let token = &tokens[i];
                 i += 1;
-                alias
+                Some(token)
             } else {
                 None
             };

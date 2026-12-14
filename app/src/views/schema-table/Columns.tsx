@@ -3,7 +3,7 @@ import type { IndexStat } from "../../gen/IndexStat";
 import type { Report } from "../../gen/Report";
 import type { TableStat } from "../../gen/TableStat";
 import { t } from "../../lib/i18n";
-import { columnMembership, referenceOf, tableKey, tableLabel, type TableRelations } from "../../lib/schema-model";
+import { catalogTableKey, columnMembership, referenceOf, tableLabel, type TableRelations } from "../../lib/schema-model";
 
 /** Each column with its type, the indexes it is a key of, and the foreign key it references. */
 export function Columns({
@@ -49,6 +49,8 @@ export function Columns({
             const member = columnMembership(indexes, c.name);
             const pk = member.some((m) => m.index.is_primary_key && m.position != null);
             const ref = referenceOf(links.outgoing, c.name);
+            const refLabel = ref ? (ref.ref_columns[0] ? `${ref.ref_table}.${ref.ref_columns[0]}` : ref.ref_table) : null;
+            const refKey = ref ? catalogTableKey(report.snapshot.tables, ref.ref_schema, ref.ref_table) : null;
             const chips = member.filter((m) => !m.index.is_primary_key);
             return (
               <tr key={c.name} className="row">
@@ -61,11 +63,18 @@ export function Columns({
                     </span>
                     {c.generated && <span className="tag">{t("ui.columns.generated")}</span>}
                   </span>
-                  {ref && (
-                    <button type="button" className="fk-link" title={t("ui.columns.foreign_key", { target: `${ref.ref_table}.${ref.ref_columns[0]}`, name: ref.name })} onClick={() => onOpenTable(tableKey({ schema: ref.ref_schema, name: ref.ref_table }))}>
-                      <Link2 size={11} />
-                      <span>{ref.ref_table}.{ref.ref_columns[0]}</span>
-                    </button>
+                  {ref && refLabel && (
+                    refKey ? (
+                      <button type="button" className="fk-link" title={t("ui.columns.foreign_key", { target: refLabel, name: ref.name })} onClick={() => onOpenTable(refKey)}>
+                        <Link2 size={11} />
+                        <span>{refLabel}</span>
+                      </button>
+                    ) : (
+                      <span className="fk-link muted" title={t("ui.columns.foreign_key", { target: refLabel, name: ref.name })}>
+                        <Link2 size={11} />
+                        <span>{refLabel}</span>
+                      </span>
+                    )
                   )}
                 </td>
                 <td className="type-col" title={c.default ? `${c.data_type} DEFAULT ${c.default}` : c.data_type}>

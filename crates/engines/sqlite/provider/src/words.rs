@@ -201,3 +201,79 @@ fn plans() {
         "The SQLite plan exceeds 10000 steps"
     );
 }
+
+#[test]
+fn live_catalog_and_explain_canonicalize_sqlite_identities_conservatively() {
+    use crate::collect;
+    use crate::plan::explain;
+    use std::time::Instant;
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        r#"
+        CREATE TABLE "Customers" ("Id" INTEGER PRIMARY KEY, "Email" TEXT);
+        CREATE TABLE "Regions" ("Zone" TEXT NOT NULL, "Country" TEXT NOT NULL, PRIMARY KEY ("Country", "Zone"));
+        CREATE TABLE "orders.2026" (
+            "Id" INTEGER PRIMARY KEY,
+            "Customer_Id" INTEGER,
+            "Country_Code" TEXT,
+            "Zone_Code" TEXT,
+            "Ghost_Id" INTEGER REFERENCES "missing.parent"("id"),
+            FOREIGN KEY ("CUSTOMER_ID") REFERENCES "customers"("id") ON DELETE CASCADE,
+            FOREIGN KEY ("Country_Code", "Zone_Code") REFERENCES "REGIONS"
+        );
+        CREATE INDEX "ix_Orders.Customer" ON "orders.2026" ("Customer_Id");
+        CREATE TRIGGER "trg_orders" AFTER INSERT ON "ORDERS.2026" BEGIN SELECT 1; END;
+        ANALYZE;
+        "#,
+    )
+    .unwrap();
+
+    let snapshot = collect::snapshot(
+        &mut conn,
+        std::path::Path::new("links.sqlite"),
+        "links",
+        culprit_model::Environment::Local,
+        Instant::now(),
+    )
+    .unwrap();
+    let fields = snapshot.fields();
+    let orders = fields.tables.iter().find(|t| t.name == "orders.2026").unwrap();
+    assert!(
+        orders.storage.as_ref().is_some_and(|s| s.options.iter().any(|opt| opt.contains("trg_orders"))),
+        "trigger on differently cased table name must attach to canonical main table"
+    );
+
+    let customer_fk = fields.foreign_keys.iter().find(|fk| fk.columns == ["Customer_Id"]).unwrap();
+    assert_eq!((customer_fk.ref_schema.as_str(), customer_fk.ref_table.as_str()), ("main", "Customers"));
+    assert_eq!(customer_fk.ref_columns, ["Id"]);
+
+    let region_fk = fields.foreign_keys.iter().find(|fk| fk.columns == ["Country_Code", "Zone_Code"]).unwrap();
+    assert_eq!((region_fk.ref_schema.as_str(), region_fk.ref_table.as_str()), ("main", "Regions"));
+    assert_eq!(region_fk.ref_columns, ["Country", "Zone"]);
+
+    let dangling_fk = fields.foreign_keys.iter().find(|fk| fk.columns == ["Ghost_Id"]).unwrap();
+    assert_eq!(dangling_fk.ref_table, "missing.parent");
+    assert_eq!(dangling_fk.ref_columns, ["id"]);
+
+    let grammar = crate::DRIVER.owner().grammar();
+    let plan =
+        explain(&conn, r#"SELECT * FROM "ORDERS.2026" AS "o.1" WHERE "o.1"."customer_id" = ?"#, grammar).unwrap();
+    let step = &plan.root.children[0];
+    let rel = step.names.relation.as_ref().unwrap();
+    assert_eq!(rel.schema.as_ref().map(|s| s.as_str()), Some("main"));
+    assert_eq!(rel.relation.as_str(), "orders.2026");
+    assert_eq!(step.names.index.as_ref().map(|i| i.as_str()), Some("ix_Orders.Customer"));
+
+    // Attaching a second schema with the same table name makes unqualified references ambiguous,
+    // while explicitly schema-qualified references still resolve canonically.
+    conn.execute_batch(r#"ATTACH ':memory:' AS aux; CREATE TABLE aux."orders.2026" ("Id" INTEGER PRIMARY KEY);"#)
+        .unwrap();
+    let ambiguous = explain(&conn, r#"SELECT * FROM "orders.2026""#, grammar).unwrap();
+    assert_eq!(ambiguous.root.children[0].names.relation.as_ref().unwrap().schema, None);
+
+    let qualified = explain(&conn, r#"SELECT * FROM aux."ORDERS.2026""#, grammar).unwrap();
+    let aux_rel = qualified.root.children[0].names.relation.as_ref().unwrap();
+    assert_eq!(aux_rel.schema.as_ref().map(|s| s.as_str()), Some("aux"));
+    assert_eq!(aux_rel.relation.as_str(), "orders.2026");
+}

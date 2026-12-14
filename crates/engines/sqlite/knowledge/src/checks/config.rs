@@ -84,11 +84,13 @@ const VERDICT: Verdict = Verdict {
 };
 
 fn evidence<'s>(case: ConfigCase<'s>, database: &str) -> Decision<ConfigCase<'s>> {
-    let (key, subject, metrics) = match &case {
+    use culprit_model::finding::CatalogObjectRef;
+    let (key, subject, metrics, catalog_refs) = match &case {
         ConfigCase::NoStatistics { secondary, .. } => (
             "sqlite-statistics".into(),
             subject(SubjectKind::Database, database),
             vec![numeric("check.config.sqlite_statistics.metric.secondary", *secondary as f64, Unit::Count)],
+            Vec::new(),
         ),
         ConfigCase::FreePages { free_bytes, share, .. } => (
             "sqlite-free-pages".into(),
@@ -97,20 +99,31 @@ fn evidence<'s>(case: ConfigCase<'s>, database: &str) -> Decision<ConfigCase<'s>
                 numeric("check.config.sqlite_free_pages.metric.free_pages", *free_bytes, Unit::Bytes),
                 numeric("check.config.sqlite_free_pages.metric.share", *share, Unit::Ratio),
             ],
+            Vec::new(),
         ),
         ConfigCase::ForeignKeysOff { count } => (
             "sqlite-foreign-keys".into(),
             subject(SubjectKind::Database, database),
             vec![numeric("check.config.sqlite_foreign_keys.metric.foreign_keys", *count as f64, Unit::Count)],
+            Vec::new(),
         ),
-        ConfigCase::IndexStatistics { table, missing } => (
-            format!("sqlite-statistics:{}", table.qualified()),
-            subject(SubjectKind::Table, table.qualified()),
-            vec![text(
-                "check.config.sqlite_index_statistics.metric.indexes",
-                missing.iter().map(|index| index.name.as_str()).collect::<Vec<_>>().join(", "),
-            )],
-        ),
+        ConfigCase::IndexStatistics { table, missing } => {
+            let mut refs = vec![CatalogObjectRef::Table { schema: table.schema.clone(), table: table.name.clone() }];
+            refs.extend(missing.iter().map(|index| CatalogObjectRef::Index {
+                schema: table.schema.clone(),
+                table: table.name.clone(),
+                index: index.name.clone(),
+            }));
+            (
+                format!("sqlite-statistics:{}", table.qualified()),
+                subject(SubjectKind::Table, table.qualified()),
+                vec![text(
+                    "check.config.sqlite_index_statistics.metric.indexes",
+                    missing.iter().map(|index| index.name.as_str()).collect::<Vec<_>>().join(", "),
+                )],
+                refs,
+            )
+        }
     };
     let upkeep = matches!(case, ConfigCase::NoStatistics { .. });
     let mut decision = Decision {
@@ -122,6 +135,7 @@ fn evidence<'s>(case: ConfigCase<'s>, database: &str) -> Decision<ConfigCase<'s>
         rate_basis: Default::default(),
         tense: Tense::Current,
     };
+    decision.facts.catalog_refs = catalog_refs;
     decision.facts.advice.upkeep_on_connection_close = upkeep;
     decision.evidence.metrics = metrics;
     decision
