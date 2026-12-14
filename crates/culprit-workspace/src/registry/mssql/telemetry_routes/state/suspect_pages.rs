@@ -10,7 +10,10 @@ use culprit_model::{
 use culprit_mssql::suspect_pages;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_provider::native_test_support::suspect_pages_scan;
-use culprit_protocol::{CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, SourceShutdown, TelemetryStream,
+    captured_snapshot::CapturedPopulation,
+};
 
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -48,6 +51,12 @@ async fn selected_suspect_pages_compose_retained_view_and_refuse_changed_generat
     let [TelemetryRecord::Operational(row)] = rows.as_slice() else { panic!() };
     let point = suspect_page_sample(row).unwrap();
     assert_eq!((point.row.active_rows.get(), point.row.retained_rows.get()), (0, 3));
+    description.validate_population([row], true).unwrap();
+    let mut foreign = point.row.clone();
+    foreign.database = "foreign".into();
+    let other = suspect_page_observation(suspect_pages::sample(foreign, point.observed_at.clone()).unwrap());
+    assert!(other.is_valid());
+    assert!(description.validate_population([&other], true).is_err());
     assert_eq!(
         retained_suspect_pages(&description, &[row], true).unwrap().rows.as_slice(),
         std::slice::from_ref(point)

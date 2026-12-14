@@ -1,13 +1,15 @@
 //! Positive activity facts create durable episodes; only qualified absence can resolve one.
 use super::{
     ActivityEvidence, ActivityFrameEvidence, ActivityObservation, CollectionDescription, DiagnosticCheckpoint,
-    DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticRecoveryProof, DiagnosticRevision,
-    DiagnosticScope, DiagnosticSignal, Error, ReferencedObservation, Result, TelemetryRecord,
+    DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticRecoveryProof, DiagnosticSignal, Error,
+    ReferencedObservation, Result, TelemetryRecord,
 };
+#[cfg(test)]
+use crate::telemetry::DiagnosticRevision;
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, waits::WaitMechanism};
 use culprit_protocol::diagnostic_revision::RevisionSignal;
 use culprit_protocol::{
-    ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticLifecycle,
+    ActivityBlockingStatus, ActivityCondition, DiagnosticAnalysisStatus, DiagnosticCaptureRef,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 mod mssql;
@@ -30,43 +32,13 @@ impl DiagnosticActivityRow<'_> {
     }
 }
 
-pub struct DiagnosticObservationUpdate {
-    pub revisions: Vec<DiagnosticRevision>,
-    pub checkpoint: DiagnosticCheckpoint,
-    pub focuses: Vec<(String, DiagnosticFocus)>,
-}
+pub type DiagnosticObservationUpdate = culprit_protocol::diagnostic_revision::DiagnosticCommit<
+    DiagnosticEpisode,
+    crate::telemetry::DiagnosticInvestigationIntent,
+    Vec<(String, DiagnosticFocus)>,
+>;
 
 type Baseline<'a> = culprit_protocol::diagnostic_revision::ObservationBatch<'a, DiagnosticEpisode>;
-
-impl DiagnosticObservationUpdate {
-    fn finish(batch: Baseline<'_>, focuses: Vec<(String, DiagnosticFocus)>) -> Result<Self> {
-        let commit = batch.finish()?;
-        Ok(Self { revisions: commit.revisions, checkpoint: commit.checkpoint, focuses })
-    }
-}
-
-impl DiagnosticEpisode {
-    fn observed(
-        previous: Option<&Self>,
-        scope: &DiagnosticScope,
-        signal: &DiagnosticSignal,
-        at: &culprit_model::UtcInstant,
-        reference: &culprit_protocol::DiagnosticEvidenceRef,
-    ) -> Result<Self> {
-        let Some(previous) = previous else {
-            return Self::start(scope.clone(), signal.clone(), at.clone(), reference.clone());
-        };
-        let mut next = previous.clone();
-        next.observe(at, reference)?;
-        Ok(next)
-    }
-
-    fn unobserved(&self, recovery: Option<DiagnosticRecoveryProof>) -> Result<Self> {
-        let mut next = self.clone();
-        next.mark_absent(recovery)?;
-        if next.lifecycle == DiagnosticLifecycle::Resolved { next.into_recovered_source_reads() } else { Ok(next) }
-    }
-}
 
 /// Detection records symptoms and a bounded question. It establishes neither a latch owner nor a causal fix.
 pub fn observe_diagnostic_activity(
@@ -100,38 +72,38 @@ pub fn observe_diagnostic_activity(
             policy,
             source.target.engine(),
         ) {
-            let before = batch.active(&signal.key()?);
-            let mut episode = DiagnosticEpisode::observed(before, &scope, &signal, &at, row.reference)?;
-            match episode.plan_focus(source, row.observation, row.reference)? {
-                DiagnosticFocusPlan::Ready(focus) => focuses.push((episode.id.clone(), *focus)),
-                DiagnosticFocusPlan::Unavailable(issue) if before.is_none() => {
-                    episode.analysis = DiagnosticAnalysisStatus::Unresolved;
-                    episode.issue = Some(issue);
+            batch.observe(&signal, &at, row.reference, |episode, before| {
+                match episode.plan_focus(source, row.observation, row.reference)? {
+                    DiagnosticFocusPlan::Ready(focus) => focuses.push((episode.id.clone(), *focus)),
+                    DiagnosticFocusPlan::Unavailable(issue) if before.is_none() => {
+                        episode.analysis = DiagnosticAnalysisStatus::Unresolved;
+                        episode.issue = Some(issue);
+                    }
+                    // A later incomplete token cannot revoke an already owed question about the pinned original.
+                    // The eventual native reader still verifies its original participant and current ownership.
+                    DiagnosticFocusPlan::Unavailable(_) => (),
+                    DiagnosticFocusPlan::NotRequired => (),
                 }
-                // A later incomplete token cannot revoke an already owed question about the pinned original.
-                // The eventual native reader still verifies its original participant and current ownership.
-                DiagnosticFocusPlan::Unavailable(_) => (),
-                DiagnosticFocusPlan::NotRequired => (),
-            }
-            batch.record(episode)?;
+                Ok(())
+            })?;
         }
     }
-    for episode in batch.unobserved() {
+    batch.review_absences(|episode| {
         if !scope.partition.is_qualified() || episode.signal.is_capture_point() || !episode.scope.same_member(&scope) {
-            continue;
+            return None;
         }
         // Only a missing actor in a complete native inventory can prove recovery.
         let gone = episode.scope.same_scope(&scope)
             && episode.signal.activity_key().is_some_and(|key| frame.proves_absence(key));
-        let mut next =
-            episode.unobserved(gone.then(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }))?;
-        if !gone && matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy)
-        {
-            next.issue = Some(DiagnosticAnalysisIssue::PolicyChanged);
-        }
-        batch.record(next)?;
-    }
-    DiagnosticObservationUpdate::finish(batch, focuses)
+        let issue = (!gone
+            && matches!(&episode.signal, DiagnosticSignal::Activity { policy: original, .. } if original != policy))
+        .then_some(DiagnosticAnalysisIssue::PolicyChanged);
+        Some(culprit_protocol::diagnostic_revision::Absence {
+            recovery: gone.then(|| DiagnosticRecoveryProof::CompleteScope { capture: input.clone() }),
+            issue,
+        })
+    })?;
+    Ok(batch.finish()?.with_focuses(focuses))
 }
 
 fn signals(

@@ -1,16 +1,17 @@
 //! Closed positive source conditions feed the existing journal. They never authorize a new native question.
 use super::{
     Baseline, CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
-    DiagnosticLifecycle, DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticScope, DiagnosticSignal,
-    ReplicationPressureFrame, Result, TelemetryRecord, invalid,
+    DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal, ReplicationPressureFrame, Result,
+    TelemetryRecord, invalid,
 };
+use crate::telemetry::DiagnosticScope;
 use crate::telemetry::diagnostics::{OriginalAcquisition, OriginalCaptureClassifier};
 use crate::telemetry::{
     CounterIncidentFrame, DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticReport, DiagnosticSourceKind,
     OriginalObservationVerdict, ProviderIncident,
 };
 use culprit_protocol::diagnostic_revision::OriginalGroups;
-use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticOriginals, NativeRecordIdentity};
+use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticOriginals, NativeRecordIdentity};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -249,22 +250,7 @@ impl DiagnosticOriginalEvidence {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let at = self.acquisition.observed_at().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        self.groups.check_history(historical, &self.scope)?;
-        let mut batch = Baseline::admit(previous, historical, &self.scope, &self.parent, analyzed_at)?;
-        for (key, signal, report) in self.groups.reports() {
-            let mut episode =
-                DiagnosticEpisode::observed(batch.active(key), &self.scope, signal, at, report.evidence())?;
-            episode.report = Some(report);
-            // A new episode owes one planning pass. A later observation cannot reopen a settled question.
-            batch.record(episode)?;
-        }
-        for episode in batch.unobserved() {
-            if matches!(episode.signal, DiagnosticSignal::OriginalObservation { .. })
-                && episode.scope.same_scope(&self.scope)
-            {
-                batch.record(episode.unobserved(self.recovery_proof(episode))?)?;
-            }
-        }
-        DiagnosticObservationUpdate::finish(batch, vec![])
+        let batch = Baseline::admit(previous, historical, &self.scope, &self.parent, analyzed_at)?;
+        Ok(batch.originals(&self.groups, at, |episode| self.recovery_proof(episode))?.with_focuses(Vec::new()))
     }
 }

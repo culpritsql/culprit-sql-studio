@@ -48,7 +48,9 @@ impl CapturedPopulation<crate::Observation> for CollectionDescription {
             if !row.is_valid() {
                 return Err(culprit_model::locate_error!(invalid()));
             }
-            if let Some(scope) = retained_scope {
+            if matches!(row.body, crate::ObservationBody::DeclaredSample(_)) {
+                row.require_declared_sample(self)?;
+            } else if let Some(scope) = retained_scope {
                 super::export::validate_scoped_operational(self, header, scope, row)?;
             }
             Ok((row.source.as_str(), row.key.as_str()))
