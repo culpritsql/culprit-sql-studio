@@ -367,9 +367,7 @@ pub fn bind_mysql_current_request(
 }
 
 fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Result<FrozenObservation> {
-    use crate::telemetry::{
-        ActivityBlockingFocusResult, ActivityFrameEvidence, ActivityFrameRow, MetadataLockContextDescription,
-    };
+    use crate::telemetry::MetadataLockContextDescription;
     let (focus, metadata_focus) = match (&request.selection, read.detail) {
         (CollectionSelection::Activity { focus: Some(focus) }, BlockingDetail::Blocking) => (focus.as_ref(), None),
         (CollectionSelection::SourceRead { focus, .. }, BlockingDetail::MetadataLocks) => {
@@ -377,19 +375,13 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
         }
         _ => return Err(CollectionStop::SourceChanged.error()),
     };
-    let culprit_protocol::activity::ActivityFrame { context, snapshot, rows } = read.activity;
+    let result = read.receipt(focus.clone());
+    let culprit_protocol::activity::ActivityFrame { context, snapshot, rows } = read.frame;
     if request.budget.max_snapshot_rows != read.closure.max_participants
         || snapshot.epoch.as_deref() != Some(focus.epoch.as_str())
     {
         return Err(CollectionStop::SourceChanged.error());
     }
-    let result = ActivityBlockingFocusResult {
-        focus: focus.clone(),
-        binding: read.binding,
-        membership: read.membership,
-        request_end: read.request_end,
-        closure: read.closure,
-    };
     let observation = match metadata_focus {
         None => SourceObservation::focused_blocking(snapshot, Box::new(result), None),
         Some(focus) => crate::facts::mysql::metadata_lock_context_observation(
@@ -402,24 +394,14 @@ fn bind_mysql_blocking(read: BlockingCapture, request: &CollectionRequest) -> Re
             }),
         ),
     };
-    let description = CollectionDescription {
-        target: context.target,
-        partition: context.partition,
-        source: read.detail.source().into(),
-        continuity: SourceContinuity::Unverified,
+    FrozenObservation::blocking(
+        request,
+        context,
+        culprit_mysql_knowledge::ID,
+        read.detail.source(),
         observation,
-    };
-    description
-        .matches_request(request)
-        .map_err(|mismatch| CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch))?;
-    let participants = rows.into_iter().map(bind_mysql_activity_point).collect::<Vec<_>>();
-    let rows =
-        participants.iter().map(|row| ActivityFrameRow { observation: row, reference: None }).collect::<Vec<_>>();
-    let frame = ActivityFrameEvidence::new(&description, &rows, true)?;
-    if !description.accepts_blocking_frame(&frame) {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    Ok(FrozenObservation { description, records: participants.into_iter().map(TelemetryRecord::from).collect() })
+        rows.into_iter().map(bind_mysql_activity_point),
+    )
 }
 
 pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) -> Result<FrozenObservation> {

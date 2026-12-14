@@ -252,13 +252,10 @@ impl LiveSessions {
 }
 
 pub const BLOCKING_SOURCE: &str = "postgres-blocking";
-pub struct BlockingRead {
-    pub frame: culprit_protocol::activity::ActivityFrame<BackendPoint>,
-    pub outcome: culprit_protocol::request_work::FocusedRequestOutcome,
-    pub request_end: culprit_model::identity::BlockingRequestState,
-    pub closure: culprit_protocol::activity::BlockingClosureDescription,
-    pub maintenance: Option<Box<crate::maintenance_progress::PostgresMaintenanceProgressObservation>>,
-}
+pub type BlockingRead = culprit_protocol::activity::NativeBlockingRead<
+    BackendPoint,
+    Option<Box<crate::maintenance_progress::PostgresMaintenanceProgressObservation>>,
+>;
 
 pub fn blocking_edges_sql() -> String {
     format!(

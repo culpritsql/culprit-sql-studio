@@ -1,8 +1,6 @@
 //! Held native participants and lock evidence before the host attaches the original receipt.
 
 use crate::activity::MysqlActivityPoint;
-use culprit_model::identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership};
-use culprit_protocol::activity::{ActivityFrame, BlockingClosureDescription};
 
 pub const SOURCE: &str = "mysql-blocking";
 pub(crate) const MAX_NATIVE_DEPTH: u32 = 1;
@@ -22,14 +20,7 @@ impl BlockingDetail {
     }
 }
 
-pub struct BlockingCapture {
-    pub detail: BlockingDetail,
-    pub activity: ActivityFrame<MysqlActivityPoint>,
-    pub binding: FocusedRequestBinding,
-    pub membership: FocusedRequestMembership,
-    pub request_end: BlockingRequestState,
-    pub closure: BlockingClosureDescription,
-}
+pub type BlockingCapture = culprit_protocol::activity::NativeBlockingRead<MysqlActivityPoint, BlockingDetail>;
 
 #[cfg(test)]
 mod tests {

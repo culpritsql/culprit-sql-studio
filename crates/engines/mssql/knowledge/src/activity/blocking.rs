@@ -1,10 +1,9 @@
 //! Native coordinates selected from a blocking parent and the completed bounded follow-up.
 use super::MssqlActivityPoint;
-use culprit_model::{NativeActivityIdentity, Result, identity::BlockingRequestState};
+use culprit_model::{NativeActivityIdentity, Result};
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, SourcePartition,
-    activity::{ACTIVITY_SESSIONS_SOURCE, ActivityFrame, BlockingClosureDescription},
-    request_work::{FocusedRequestOutcome, NativeRequestOrigin},
+    CollectionStop, CollectionTarget, SourcePartition, activity::ACTIVITY_SESSIONS_SOURCE,
+    request_work::NativeRequestOrigin,
 };
 
 pub const SOURCE: &str = "mssql-blocking";
@@ -37,12 +36,7 @@ pub struct BlockingLookup {
     pub owner_sessions: Vec<NativeActivityIdentity>,
 }
 
-pub struct BlockingRead {
-    pub frame: ActivityFrame<MssqlActivityPoint>,
-    pub outcome: FocusedRequestOutcome,
-    pub request_end: BlockingRequestState,
-    pub closure: BlockingClosureDescription,
-}
+pub type BlockingRead = culprit_protocol::activity::NativeBlockingRead<MssqlActivityPoint>;
 
 #[cfg(test)]
 mod tests {

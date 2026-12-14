@@ -7,7 +7,11 @@ use culprit_mssql::activity::live::{LiveReading, LiveSessionInput, project_valid
 pub fn bind_live(read: LiveReading) -> Result<LiveState> {
     let frame = read.census;
     let taken_at = frame.snapshot.at.clone();
-    let description = CollectionDescription::plain_activity(&frame.context, crate::source_id::SESSIONS, frame.snapshot);
+    let description = CollectionDescription::held_activity(
+        &frame.context,
+        crate::source_id::SESSIONS,
+        SourceObservation::plain_activity(frame.snapshot),
+    );
     let (observations, statements): (Vec<_>, Vec<_>) =
         frame.rows.into_iter().map(|row| (super::bind_activity_point(row.point), row.sql)).unzip();
     let activity_census = ActivityCensusRead { source: description, observations, read_complete: true };
