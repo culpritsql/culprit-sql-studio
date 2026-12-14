@@ -10,6 +10,8 @@ use ts_rs::TS;
 pub(crate) mod canonical;
 pub use canonical::DiagnosticOriginalRow;
 pub(super) mod original_receipts;
+mod response;
+pub use response::{RequiredRows, ResponseRows};
 
 pub const EXPORT_FORMAT_VERSION: u32 = 96;
 pub const REPRESENTATION_VERSION: u32 = 8;

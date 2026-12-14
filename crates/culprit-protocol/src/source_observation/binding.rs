@@ -8,6 +8,8 @@ use culprit_model::{EngineId, Result, SourceState};
 
 /// A request and its response share a named source, subject and native partition.
 pub trait CollectionSource {
+    type Observation;
+    fn observation(&self) -> &Self::Observation;
     fn source_name(&self) -> &str;
     fn continuity(&self) -> &culprit_model::SourceContinuity;
     fn target_partition(&self) -> (&crate::CollectionTarget, &SourcePartition);

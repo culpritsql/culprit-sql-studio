@@ -6,14 +6,13 @@ pub type MssqlWorkerRequest = culprit_mssql::request_work::workers::MssqlWorkerR
 pub type MssqlWorkerStarvationPoint =
     culprit_mssql::request_work::workers::MssqlWorkerStarvationPoint<ActivityObservation>;
 pub fn worker_point_fits_source(point: &MssqlWorkerStarvationPoint, source: &CollectionDescription) -> bool {
-    source.bound_read_snapshot(SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation)).is_some_and(
-        |(snapshot, header)| {
-            snapshot.records == 1
-                && source.source == crate::source_id::WORKER_QUEUE
-                && header.execution.as_ref() == &point.context
-                && point.is_valid()
-        },
+    crate::telemetry::SourceObservation::bound_read_snapshot(
+        source,
+        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation),
     )
+    .is_some_and(|(snapshot, header)| {
+        snapshot.records == 1 && header.execution.as_ref() == &point.context && point.is_valid()
+    })
 }
 
 impl crate::Observation {

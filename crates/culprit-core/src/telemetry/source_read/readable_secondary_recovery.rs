@@ -73,7 +73,7 @@ impl ReadableSecondaryRecoveryAnswer {
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<Self> {
         let request = focus.readable_secondary_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let result = focus.snapshot_result(
+        let result = focus.read_result(
             SourceReadQuestion::ReadableSecondaryRecovery,
             original_source,
             original,

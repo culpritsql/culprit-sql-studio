@@ -119,10 +119,19 @@ impl DiagnosticEvidenceRef {
     /// The caller supplied an envelope as well as a record. Compare both against
     /// the same native reconstruction without serializing the supplied row again.
     pub fn validate_export<Row: RetainedRecord>(&self, source: &Row::Source, row: &ExportedRecord<Row>) -> Result<()> {
+        self.validate_export_in_scope(source, &Row::receipt_scope_id(source)?, row)
+    }
+
+    pub(super) fn validate_export_in_scope<Row: RetainedRecord>(
+        &self,
+        source: &Row::Source,
+        scope_id: &str,
+        row: &ExportedRecord<Row>,
+    ) -> Result<()> {
         if row.capture != self.capture || !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        self.validate_reference(source, CanonicalRecord::from_export(source, row)?)
+        self.validate_reference(source, scope_id, CanonicalRecord::from_export(source, row)?)
     }
 
     /// Check the canonical binding without repairing the caller's record. Authentication
@@ -131,17 +140,21 @@ impl DiagnosticEvidenceRef {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        self.validate_reference(source, CanonicalRecord::reconstruct(source, &self.capture, record)?)
+        self.validate_reference(
+            source,
+            &Row::receipt_scope_id(source)?,
+            CanonicalRecord::reconstruct(source, &self.capture, record)?,
+        )
     }
 
     fn validate_reference<Row: RetainedRecord>(
         &self,
         source: &Row::Source,
+        scope_id: &str,
         canonical: CanonicalRecord<Row>,
     ) -> Result<()> {
         if canonical.payload_sha256() != self.payload_sha256
-            || canonical.reference(source, &Row::receipt_scope_id(source)?, &self.manifest_sha256, self.row_ordinal)?
-                != *self
+            || canonical.reference(source, scope_id, &self.manifest_sha256, self.row_ordinal)? != *self
         {
             return Err(culprit_model::locate_error!(invalid()));
         }

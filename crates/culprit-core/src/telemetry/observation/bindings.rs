@@ -44,6 +44,10 @@ impl RequestReceipt<SnapshotDataset, CurrentRequestWorkProfile> for FocusedReque
 }
 
 impl culprit_protocol::source_observation::CollectionSource for super::CollectionDescription {
+    type Observation = super::SourceObservation;
+    fn observation(&self) -> &Self::Observation {
+        &self.observation
+    }
     fn source_name(&self) -> &str {
         &self.source
     }

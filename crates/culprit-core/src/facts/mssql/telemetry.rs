@@ -208,9 +208,11 @@ impl MssqlCaptureFact for MssqlFact {
             (
                 SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory)),
                 Self::ExecutionGrant(grant),
-            ) => source
-                .bound_read_snapshot(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention))
-                .is_some_and(|(_, header)| grant.fits_output_read(&header.execution, &source.target)),
+            ) => crate::telemetry::SourceObservation::bound_read_snapshot(
+                source,
+                SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
+            )
+            .is_some_and(|(_, header)| grant.fits_output_read(&header.execution, &source.target)),
             (SnapshotDataset::ReadableSecondaryRecovery, Self::ReadableSecondaryRecovery(point)) => {
                 point.verified_window().is_some_and(|window| source.matches_recovery(&window))
             }

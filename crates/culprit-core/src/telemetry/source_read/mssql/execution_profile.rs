@@ -1,7 +1,7 @@
 //! One shared current-execution acquisition can answer parallel-worker questions and later TVP interpretation.
 //! It never turns a newly observed cache into the historical victim's plan or claims complete profiling.
 use super::{CurrentExecutionPrerequisite, MssqlPrerequisite};
-use crate::telemetry::source_read::{answer::snapshot::SourceReadSnapshot, invalid};
+use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, ExportedRecord, SourceReadFocus, SourceReadPrerequisite,
     SourceReadQuestion,
@@ -20,7 +20,7 @@ impl SourceReadFocus {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<CurrentExecutionProfileAnswer> {
-        let result = self.snapshot_result(
+        let result = self.read_result(
             SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
             original_source,
             original,
@@ -32,7 +32,7 @@ impl SourceReadFocus {
     }
 }
 
-impl SourceReadSnapshot<'_> {
+impl SourceReadResponse<'_> {
     pub(super) fn current_execution_profile(self, focus: &SourceReadFocus) -> Result<CurrentExecutionProfileAnswer> {
         let proof = focus.execution_prerequisite().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
         let (reference, observation) = self.single_point()?;
