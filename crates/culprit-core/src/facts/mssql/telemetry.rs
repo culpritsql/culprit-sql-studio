@@ -132,6 +132,8 @@ impl MssqlCaptureFact for MssqlFact {
             | Self::MssqlCacheEntryMemory(_)
             | Self::MssqlCdc(_)
             | Self::MssqlChangeFeed(_)
+            | Self::ExecutionGrant(_)
+            | Self::TaskSpace(_)
             | Self::CurrentRequestWork(_) => false,
             Self::ReadableSecondaryRecovery(point) => {
                 point.verified_window().is_some_and(|window| source.matches_recovery(&window))
@@ -148,7 +150,6 @@ impl MssqlCaptureFact for MssqlFact {
             Self::MssqlDatabaseFile(point) => database_file_fits_source(point, source),
             Self::MssqlInstanceResources(point) => source.accepts_current_point(point.as_ref()),
             Self::PageWait(page) => crate::telemetry::page_wait_fits_source(page, source),
-            Self::ExecutionGrant(point) => crate::telemetry::request_grant_fits_source(point, source),
             _ => true,
         }
     }

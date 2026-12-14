@@ -1,7 +1,7 @@
 //! Normalize exported rows and enforce the source's admission rules.
 use super::{
     CollectionDescription, DiagnosticCheckpointPart, FocusedSnapshotHeader, Observation, ObservationBody,
-    PagedCaptureHeader, PagedSnapshotDescription, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    PagedCaptureHeader, PagedSnapshotDescription, Result, SnapshotCaptureHeader, SourceObservation,
     StateSnapshotDescription, TelemetryRecord, invalid_page, require_rule, unscoped_operational_row_fits,
 };
 use crate::telemetry::WaitCounterBinding;
@@ -179,7 +179,7 @@ fn validate_checkpoint(row: &DiagnosticCheckpointPart, source: &CollectionDescri
     Ok(())
 }
 
-fn validate_operational(row: &Observation, source: &CollectionDescription) -> Result<()> {
+pub(super) fn validate_operational(row: &Observation, source: &CollectionDescription) -> Result<()> {
     require_rule(source.observation.accepts_snapshot_record(row.stream(), &row.source), || {
         locate_error!(invalid_page(), "telemetry.export.operational_stream_and_source_match")
     })?;
@@ -282,17 +282,6 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
             require_rule(!source.requires_operational_scope(), || {
                 locate_error!(invalid_page(), "telemetry.export.unscoped_operational_excludes_pool")
             })?;
-            if let SourceObservation::Snapshot {
-                snapshot: StateSnapshotDescription { dataset: SnapshotDataset::Native(dataset), .. },
-                header: None,
-                scope: None,
-            } = &source.observation
-                && let Some(valid) = dataset.unscoped_row_verdict(row, source)?
-            {
-                return require_rule(valid, || {
-                    locate_error!(invalid_page(), "telemetry.export.mssql_operational_row_matches_dataset")
-                });
-            }
             let accepted = unscoped_operational_row_fits(row, source)?;
             require_rule(accepted, || {
                 locate_error!(invalid_page(), "telemetry.export.unscoped_operational_row_matches")
@@ -307,7 +296,7 @@ mod tests;
 
 /// A retained operational population has the same typed scope as the live export.
 /// Population counts and native row keys do not establish which payload was measured.
-pub(super) fn validate_scoped_operational(
+fn validate_scoped_operational(
     source: &CollectionDescription,
     snapshot: &StateSnapshotDescription,
     scope: &crate::facts::EngineFact,

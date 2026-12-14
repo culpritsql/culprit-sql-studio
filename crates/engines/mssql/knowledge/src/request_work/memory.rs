@@ -1,14 +1,14 @@
 //! Current execution reservations are distinct from allocation classes, retained plan bytes and historical peaks.
 //! A generation-checked request is an observed participant. Its current statement is context, not proof of which
 //! statement acquired the reservation, and a waiting participant is affected rather than a memory owner.
-use super::participant::RequestObservation;
+use super::participant::{RequestCapture, RequestObservation};
 use culprit_model::{
     ActivityScopeBasis, Counter, MeasurementScope, NativeIdentity, Result,
     dialect::GrammarProfile,
     identity::native_properties_valid,
     ids::valid_evidence_key as valid_key,
     plan::digest,
-    time::{ObservationBounds, canonical_time, valid_local_time},
+    time::{canonical_time, valid_local_time},
 };
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
@@ -50,19 +50,16 @@ impl<Request: RequestObservation> RequestMemorySnapshot<Request> {
 
     pub fn is_valid(&self) -> bool {
         let Ok(at) = canonical_time(&self.observed_at) else { return false };
-        let Some(database) = self.context.target.database() else { return false };
+        let Some(capture) = RequestCapture::new(&self.context) else { return false };
         let mut keys = BTreeSet::new();
-        self.context.is_valid()
-            && matches!(self.context.partition, SourcePartition::InstanceLocal { .. })
-            && ObservationBounds::new(&self.context.observed_from, &self.context.observed_until)
-                .is_some_and(|bounds| bounds.contains(&self.observed_at))
+        matches!(self.context.partition, SourcePartition::InstanceLocal { .. })
+            && capture.bounds.contains(&self.observed_at)
             && valid_key(&self.source)
             && self.observations.len() <= MAX_REQUEST_MEMORY_OBSERVATIONS
             && self.observations.iter().all(|row| {
                 row.is_valid()
-                    && row.fits_context(&self.context)
+                    && row.matches_capture(&capture)
                     && row.source == self.source
-                    && row.fits_database_capture(&database.database)
                     && canonical_time(&row.observed_at).is_ok_and(|observed| observed == at)
                     && row.key().is_ok_and(|key| keys.insert(key))
             })
@@ -344,22 +341,20 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
     /// Every output follow-up has its own point clock and database boundary, even when the
     /// optional workload-group observation was unavailable.
     pub fn fits_output_read(&self, execution: &NativeReadContext, target: &CollectionTarget) -> bool {
-        execution.target.engine() == crate::ID
-            && execution.has_qualified_local_owner()
+        execution.has_qualified_local_owner()
             && execution.database_writable.is_some()
             && execution.target.same_resource(target)
             && target.database().is_some_and(|database| self.fits_database_capture(&database.database))
-            && ObservationBounds::new(&execution.observed_from, &execution.observed_until)
-                .is_some_and(|bounds| bounds.contains(&self.observed_at))
             && self.fits_context(execution)
     }
 
     pub fn fits_context(&self, context: &NativeReadContext) -> bool {
-        self.workload_group_tempdb.as_ref().is_none_or(|group| {
-            group.matches_context(context)
-                && context.target.database().is_some_and(|database| self.fits_database_capture(&database.database))
-                && ObservationBounds::new(&context.observed_from, &context.observed_until)
-                    .is_some_and(|bounds| bounds.contains(&self.observed_at))
-        })
+        RequestCapture::new(context).is_some_and(|capture| self.matches_capture(&capture))
+    }
+
+    fn matches_capture(&self, capture: &RequestCapture<'_>) -> bool {
+        capture.bounds.contains(&self.observed_at)
+            && self.fits_database_capture(capture.database)
+            && self.workload_group_tempdb.as_ref().is_none_or(|group| group.matches_context(capture.context))
     }
 }

@@ -22,11 +22,6 @@ pub fn request_memory_acquisition_context(source: &CollectionDescription) -> Res
     }
 }
 
-pub(crate) fn request_grant_fits_source(grant: &ExecutionGrantObservation, source: &CollectionDescription) -> bool {
-    grant.workload_group_tempdb.is_none()
-        || request_memory_acquisition_context(source).is_ok_and(|context| grant.fits_context(&context))
-}
-
 #[cfg(test)]
 pub(in crate::telemetry) mod tests;
 #[cfg(test)]

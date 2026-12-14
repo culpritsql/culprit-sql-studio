@@ -1,5 +1,5 @@
 //! Admit the operational sample stream and delegate original membership to Protocol.
-use super::{CollectionDescription, Result, SourceObservation, TelemetryRecord, valid_key};
+use super::{CollectionDescription, Result, TelemetryRecord, valid_key};
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{
     CollectionBudget, NativeReadContext, TelemetryStream,
@@ -40,18 +40,14 @@ impl CapturedPopulation<crate::Observation> for CollectionDescription {
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let retained_scope = match &self.observation {
-            SourceObservation::Snapshot { header: None, scope, .. } => scope.as_ref(),
-            _ => None,
-        };
         let rows = observations.into_iter().map(|row| {
             if !row.is_valid() {
                 return Err(culprit_model::locate_error!(invalid()));
             }
             if matches!(row.body, crate::ObservationBody::DeclaredSample(_)) {
                 row.require_declared_sample(self)?;
-            } else if let Some(scope) = retained_scope {
-                super::export::validate_scoped_operational(self, header, scope, row)?;
+            } else {
+                super::export::validate_operational(row, self)?;
             }
             Ok((row.source.as_str(), row.key.as_str()))
         });

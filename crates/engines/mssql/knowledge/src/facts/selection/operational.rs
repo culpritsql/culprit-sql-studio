@@ -10,7 +10,7 @@ use crate::{
 };
 use culprit_model::{ObservationBounds, Result};
 use culprit_protocol::{
-    DatasetFields, StateSnapshotDescription,
+    DatasetFields, NativeReadContext, StateSnapshotDescription,
     activity::{ActivityFocusSource, ActivityLock, RequestPoint, RequestSession},
     captured_snapshot::OperationalSource,
     source_observation::CollectionSource,
@@ -18,6 +18,15 @@ use culprit_protocol::{
 use serde::Serialize;
 
 impl<N: RequestSession, L: ActivityLock, Source, Row, Session> MssqlFact<RequestPoint<N, L>, Source, Row, Session> {
+    /// The same request may have reservations and allocations. Each belongs to its own capture.
+    pub fn matches_request_measurement(&self, dataset: MssqlDataset, context: &NativeReadContext) -> bool {
+        match (dataset, self) {
+            (MssqlDataset::CurrentRequestMemory, Self::ExecutionGrant(grant)) => grant.fits_context(context),
+            (MssqlDataset::TaskSpace, Self::TaskSpace(task)) => task.fits_context(context),
+            _ => false,
+        }
+    }
+
     pub fn database_counter_read<'a, D: From<MssqlDataset> + PartialEq>(
         &'a self,
         snapshot: &'a StateSnapshotDescription<DatasetFields<D>>,
@@ -53,8 +62,7 @@ where
                 let Some(Self::ExecutionGrant(grant)) = row.native_fact() else { return Ok(false) };
                 result.focus.matches_capture_scope(source)
                     && result.accepts_observation(grant)
-                    && (grant.workload_group_tempdb.is_none()
-                        || source.operational_context().is_ok_and(|context| grant.fits_context(&context)))
+                    && source.operational_context().is_ok_and(|context| grant.fits_context(&context))
             }
             Self::PageWaitTargetsScope { .. } | Self::FocusedPageWaitScope { .. } => {
                 let Some(Self::PageWait(page)) = row.native_fact() else { return Ok(false) };
