@@ -146,10 +146,7 @@ fn tempdb_allocations() -> StorageRead {
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     header.records = 1;
     header.sources = vec![StateSourceCoverage::collected(crate::source_id::TEMP_CAPACITY.into(), 1)];
-    let mut row = rows().remove(0);
-    row.source = crate::source_id::TEMP_CAPACITY.into();
-    row.key = "shared-tempdb".into();
-    let crate::ObservationBody::OperationalSpace(space) = &mut row.body else { panic!() };
+    let crate::ObservationBody::OperationalSpace(mut space) = rows().remove(0).body else { panic!() };
     space.kind = FileKind::Temp;
     space.scope = culprit_model::resources::FileScope::Server;
     space.population = StoragePopulation::SharedTempdbDataFiles;
@@ -160,6 +157,12 @@ fn tempdb_allocations() -> StorageRead {
         SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some("0".into()) },
         SpaceAllocation { kind: SpaceAllocationKind::VersionStore, bytes: None },
     ];
+    let row = crate::Observation::sample(
+        crate::source_id::TEMP_CAPACITY,
+        "shared-tempdb",
+        crate::ObservationBody::OperationalSpace(space),
+    );
+    assert_eq!(row.scope, culprit_model::MeasurementScope::Server);
     StorageRead::from_source(&source, vec![row], true).unwrap()
 }
 
