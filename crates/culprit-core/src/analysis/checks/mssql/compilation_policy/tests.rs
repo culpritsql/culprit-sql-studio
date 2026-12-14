@@ -126,7 +126,8 @@ fn comparable_material_compilation_keeps_its_supported_severity_and_impact_inste
     snapshot.workload = Some(workload);
     assert!(crate::analysis::checks::test_kit_run(&CompilationPolicyCheck, &snapshot).is_empty());
     let finding =
-        crate::analysis::checks::test_kit_run(&crate::analysis::signals::PlanningTimeCheck, &snapshot).remove(0);
+        crate::analysis::checks::test_kit_run(&crate::analysis::checks::signals::PlanningTimeCheck, &snapshot)
+            .remove(0);
     assert_eq!(finding.severity, Severity::Medium);
     assert!(finding.metrics.iter().any(|metric| metric.unit == Unit::Ratio && metric.value > 0.9));
     assert!(finding.fix.as_ref().unwrap().summary.contains("keep the hint if"));

@@ -582,7 +582,7 @@ fn sqlite_foreign_keys_off_when_declared_and_recorded() {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../../fixtures/sqlite-demo.json")).unwrap();
     let check = |draft: &Snapshot| {
         use culprit_check_kit::Check as _;
-        let owner = crate::analysis::signals::test_access(draft).resolved();
+        let owner = crate::analysis::checks::signals::test_access(draft).resolved();
         let snapshot = crate::Snapshot::try_from(draft.clone()).unwrap();
         let contributions = culprit_check_kit::Contributions::default();
         let scan = culprit_check_kit::Scan::open(snapshot.base(), owner, &contributions).unwrap();
