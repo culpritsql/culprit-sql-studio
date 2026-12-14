@@ -755,8 +755,8 @@ Indexes Info Indexes: 3 new indexes are worth a look; 2 indexes can go (13.6 MB)
   metric Space back: 13.6 MB
   metric Tables to look at: 2
   item orders (customer_id): -
-  item order_items (product_id): -
   item order_items (order_id): -
+  item order_items (product_id): -
   item orders_status_idx on orders: 13.3 MB
   item products_sku_idx on products: 328 KB
 Indexes Watch Indexes: One new index would help queries that take 23% of database time; 2 indexes can go (13.6 MB).
@@ -775,8 +775,8 @@ Indexes Info Indexes: 3 new indexes are worth a look; 1 index can go (13.3 MB).
   metric Space back: 13.3 MB
   metric Tables to look at: 2
   item orders (customer_id): -
-  item order_items (product_id): -
   item order_items (order_id): -
+  item order_items (product_id): -
   item orders_status_idx on orders: 13.3 MB
 Indexes Info Indexes: No query history to suggest new indexes from; 2 existing indexes can go (10.9 MB).
   detail: MySQL doesn't record missing-index requests. Candidates come from captured plans, foreign keys, and rows read without an index (performance_schema).
