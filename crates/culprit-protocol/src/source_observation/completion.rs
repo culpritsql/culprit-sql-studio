@@ -7,7 +7,7 @@ use crate::{
     source_read::{ReadQuestion, SourceReadExecutionScope},
     subject::same_time,
 };
-use culprit_model::{Result, time::ObservationBounds};
+use culprit_model::Result;
 
 impl<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
     SourceObservation<Dataset, Settings, Profile, Request, Blocking, Scope, Fact>
@@ -33,15 +33,38 @@ where
     Fact: ReadScope,
     Fact::Question: ReadQuestion<Dataset = DatasetFields<D>>,
 {
-    /// Pair an admitted page with its final header. The caller authenticates the
-    /// resulting observation in the same source namespace before publishing.
+    /// Only the provisional header can select which evidence the native recheck supplies.
+    pub fn recheck_header(
+        &self,
+        execution: Option<Box<crate::NativeReadContext>>,
+        settings: Option<Settings>,
+    ) -> Result<Option<SnapshotCompletionHeader<Settings>>> {
+        let Self::PagedSnapshot { header, scope, snapshot } = self else { return Err(invalid_page()) };
+        let header = match (header, scope, execution, settings) {
+            (None, None, None, None) => return Ok(None),
+            (None, None, Some(execution), None) => SnapshotCompletionHeader::LocalResource { execution },
+            (Some(PagedCaptureHeader::Acquisition { .. }), None, Some(execution), settings_context)
+                if settings_context.is_none() || snapshot.dataset == DatasetFields::Settings =>
+            {
+                SnapshotCompletionHeader::Acquisition { execution, settings_context }
+            }
+            (Some(PagedCaptureHeader::SourceRead(_)), Some(_), Some(execution), None) => {
+                SnapshotCompletionHeader::SourceRead { execution }
+            }
+            _ => return Err(invalid_page()),
+        };
+        Ok(Some(header))
+    }
+
+    /// A changed native owner retires the live read without a result. A claimed
+    /// final snapshot must retain the original owner and bind in the same namespace.
     pub fn completed_snapshot(
         &self,
         target: &CollectionTarget,
         partition: &SourcePartition,
         snapshot: StateSnapshotDescription<DatasetFields<D>>,
         header: Option<SnapshotCompletionHeader<Settings>>,
-    ) -> Result<Self> {
+    ) -> Result<Option<Self>> {
         let Self::PagedSnapshot { snapshot: declared, header: provisional, scope } = self else {
             return Err(invalid_page());
         };
@@ -49,7 +72,7 @@ where
             return Err(invalid_page());
         }
         match (provisional, scope, header) {
-            (None, None, None) => Ok(Self::plain_snapshot(snapshot)),
+            (None, None, None) => Ok(Some(Self::plain_snapshot(snapshot))),
             (None, None, Some(SnapshotCompletionHeader::LocalResource { execution })) => {
                 if !execution.has_qualified_local_owner()
                     || execution.target != *target
@@ -60,14 +83,20 @@ where
                 {
                     return Err(invalid_page());
                 }
-                Ok(Self::local_resource(snapshot, execution.database_writable.ok_or_else(invalid_page)?))
+                Ok(Some(Self::local_resource(snapshot, execution.database_writable.ok_or_else(invalid_page)?)))
             }
             (
                 Some(PagedCaptureHeader::Acquisition { execution: initial, settings_context: initial_settings }),
                 None,
                 Some(SnapshotCompletionHeader::Acquisition { execution, settings_context }),
-            ) if initial_settings == &settings_context && execution.completes_read(initial) => {
-                Ok(Self::snapshot_acquisition(snapshot, execution, settings_context))
+            ) => {
+                if !execution.completes_read(initial) {
+                    return Ok(None);
+                }
+                if initial_settings != &settings_context {
+                    return Err(invalid_page());
+                }
+                Ok(Some(Self::snapshot_acquisition(snapshot, execution, settings_context)))
             }
             (
                 Some(PagedCaptureHeader::SourceRead(initial)),
@@ -80,14 +109,16 @@ where
                         question,
                         &initial.execution,
                     )?;
-                if !question.accepts_dataset(snapshot.dataset)
-                    || !owner.matches_context(&execution)
-                    || !same_time(&initial.execution.observed_from, &execution.observed_from)
-                    || ObservationBounds::new(&initial.execution.observed_until, &execution.observed_until).is_none()
-                {
+                if !question.accepts_dataset(snapshot.dataset) {
                     return Err(invalid_page());
                 }
-                Ok(Self::source_read(snapshot, question, initial.focus_key.clone(), execution))
+                if !owner.matches_context(&execution) {
+                    return Ok(None);
+                }
+                if !execution.preserves_read_window(&initial.execution) {
+                    return Err(invalid_page());
+                }
+                Ok(Some(Self::source_read(snapshot, question, initial.focus_key.clone(), execution)))
             }
             _ => Err(invalid_page()),
         }

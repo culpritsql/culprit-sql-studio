@@ -318,8 +318,12 @@ impl NativeReadContext {
     /// Confirm one already-acquired read owner while preserving its original start. This is neither data
     /// namespace qualification nor permission to run a source question on that member.
     pub fn completes_read(&self, original: &Self) -> bool {
-        self.same_qualified_owner(original)
-            && same_time(&self.observed_from, &original.observed_from)
+        self.same_qualified_owner(original) && self.preserves_read_window(original)
+    }
+
+    /// The caller checks owner continuity under its own logical, local or shared authority.
+    pub(crate) fn preserves_read_window(&self, original: &Self) -> bool {
+        same_time(&self.observed_from, &original.observed_from)
             && ordered_bounds(&original.observed_until, &self.observed_until)
     }
 
@@ -438,7 +442,7 @@ fn collector_time(value: SystemTime) -> Result<String> {
 }
 
 fn ordered_bounds(from: &str, until: &str) -> bool {
-    matches!((parse_utc_instant(from), parse_utc_instant(until)), (Ok(from), Ok(until)) if from <= until)
+    culprit_model::time::ObservationBounds::new(from, until).is_some()
 }
 
 pub(crate) fn same_time(first: &str, second: &str) -> bool {
