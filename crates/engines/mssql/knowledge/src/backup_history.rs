@@ -493,6 +493,31 @@ fn native_decimal(value: &str, max_digits: usize) -> bool {
 pub type BackupHistoryReport =
     culprit_mssql_portable::reports::backup::BackupHistoryReport<culprit_protocol::NativeReadContext>;
 
+/// A complete read of retained backup metadata is still a bounded history.
+pub fn source_outcome(report: &BackupHistoryReport) -> Result<culprit_model::SourceOutcome> {
+    let coverage = &report.source;
+    let reason = if report.source_state.has_read_gap(report.read_complete) {
+        culprit_model::message!("view.backup_history.limit.partial")
+    } else if let Some(reason) = coverage.failure_message(|code| match code {
+        ErrorCode::PermissionDenied => culprit_model::message!("view.backup_history.limit.permission"),
+        _ if report.source_state == SourceState::Partial => {
+            culprit_model::message!("view.backup_history.limit.partial")
+        }
+        _ => culprit_model::message!("view.backup_history.summary.unavailable"),
+    }) {
+        reason
+    } else if report.source_state == SourceState::Unavailable {
+        culprit_model::message!("view.backup_history.summary.unavailable")
+    } else {
+        culprit_model::message!("view.backup_history.limit.retained")
+    };
+    Ok(culprit_model::SourceOutcome {
+        source: coverage.source_id()?,
+        state: report.source_state,
+        reason: Some(reason.into()),
+    })
+}
+
 /// Backup age and the exact native entry that supplied it. With an exhaustive empty
 /// history, database age supplies the lower bound without inventing a backup row.
 #[derive(Clone, Copy, Debug, PartialEq)]

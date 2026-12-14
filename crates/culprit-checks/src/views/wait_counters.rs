@@ -135,9 +135,8 @@ fn scope(scope: MeasurementScope) -> String {
     }
 }
 fn outcome(source: &StateSourceCoverage, read_complete: bool) -> Result<SourceOutcome> {
-    let readable = matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
     // The checked population proves source cardinality whenever all original bodies are present.
-    let missing = readable && !read_complete;
+    let missing = source.state.has_read_gap(read_complete);
     let reason = if missing {
         Some(culprit_model::message!("view.wait_counters.limit.read"))
     } else {

@@ -5,8 +5,8 @@ use crate::evidence::{NativeProjection, NativeRange};
 use culprit_evidence::original_projection::state::CapturedRows;
 mod mssql;
 use super::{
-    AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, SourceState, catalogs, finish_retained_report,
-    invalid, source_id,
+    AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
+    source_id,
 };
 use crate::{Pressure, Report, telemetry::*};
 use culprit_evidence::original_projection::analysis::report_limitations;
@@ -152,24 +152,10 @@ fn populate_deadlocks(
     });
     let complete = original.is_read_complete();
     snapshot.deadlocks = history.report(events, complete, measured)?;
-    let state = match &snapshot.deadlocks {
-        None => SourceState::Unavailable,
-        Some(report) if report.deadlocks.is_empty() => SourceState::Empty,
-        Some(_) => SourceState::Collected,
-    };
-    set_source_state(snapshot, culprit_model::coverage::sources::DEADLOCKS, state, complete);
+    let outcome = culprit_evidence::original_projection::deadlocks::History::source_outcome(
+        snapshot.deadlocks.as_ref(),
+        complete,
+    )?;
+    super::RetainedCoverage::record(&mut snapshot.sources, outcome);
     Ok(())
-}
-
-fn set_source_state(snapshot: &mut Snapshot, name: &str, state: SourceState, complete: bool) {
-    if let Some(outcome) = snapshot.sources.iter_mut().find(|entry| entry.source == name) {
-        outcome.state = if !complete && matches!(state, SourceState::Collected | SourceState::Empty) {
-            SourceState::Partial
-        } else {
-            state
-        };
-        if matches!(outcome.state, SourceState::Collected | SourceState::Empty) {
-            outcome.reason = None;
-        }
-    }
 }
