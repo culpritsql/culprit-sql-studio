@@ -87,6 +87,15 @@ fn mysql_error_sample_does_not_publish_its_free_form_message() {
 }
 
 #[test]
+fn a_server_failure_cannot_be_relabelled_as_database_evidence_for_sharing() {
+    let row = error_sample();
+    assert_eq!(row.scope, MeasurementScope::Server);
+    let relabelled = row.with_scope(MeasurementScope::Database);
+    assert!(!relabelled.is_valid_sample());
+    assert_private_sample_is_withdrawn(relabelled);
+}
+
+#[test]
 fn a_malformed_sample_cannot_bypass_the_sharing_policy_by_failing_validation() {
     let mut row = error_sample();
     row.key.clear();

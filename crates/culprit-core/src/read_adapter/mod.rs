@@ -19,7 +19,7 @@ pub use mysql::{
     bind_mysql_progress, mysql_instance_discovery_budget, mysql_profile_selectors, mysql_read_catalog,
     prepare_mysql_capture, prepare_mysql_profile,
 };
-pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
+pub use profile::GuardedTelemetrySource;
 pub use snapshot::{PageBinding, SnapshotRecheck, SnapshotRecord, SnapshotSource};
 
 mod postgres;

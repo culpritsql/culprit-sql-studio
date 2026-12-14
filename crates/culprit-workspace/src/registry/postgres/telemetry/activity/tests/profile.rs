@@ -1,7 +1,6 @@
 use super::*;
 use crate::capture_fixtures::baseline_profile::baseline_profile_expectation;
 use culprit_core::TelemetryProvider;
-use culprit_core::read_adapter::SourceProfileGuard;
 use culprit_model::{
     error::{Error, ErrorCode, Result},
     error_detail::CollectionStop,
@@ -17,7 +16,7 @@ use std::sync::{
 };
 struct ProfiledRead {
     original: Read,
-    profile: SourceProfileGuard,
+    profile: culprit_read::NativeProfileGuard,
     active: Arc<AtomicBool>,
     retire_after: Option<usize>,
     generation: u64,
@@ -79,15 +78,15 @@ async fn context(writable: bool) -> NativeReadContext {
     let capture = capture(&mut native(writable), "fixture.invalid", 5432, &request()).await.unwrap();
     capture.description.activity_read_context().unwrap()
 }
-fn profiled(expected: &NativeReadContext, writable: bool) -> (ProfiledRead, SourceProfileGuard, Arc<AtomicBool>) {
+fn profiled(expected: &NativeReadContext, writable: bool) -> (ProfiledRead, ReadProfile, Arc<AtomicBool>) {
     let active = Arc::new(AtomicBool::new(true));
     let flag = active.clone();
     let admission = baseline_profile_expectation(&request(), expected, move || flag.load(Ordering::Acquire));
-    let profile = SourceProfileGuard::new(&request(), &admission).unwrap();
+    let profile = ReadProfile::bind(&request(), &admission).unwrap();
     (
         ProfiledRead {
             original: native(writable),
-            profile: profile.clone(),
+            profile: profile.guard.clone(),
             active: active.clone(),
             retire_after: None,
             generation: 1,
@@ -156,7 +155,7 @@ async fn retirement_between_the_five_original_reads_or_final_check_has_no_reacti
         assert_eq!(CollectionStop::from_error(&failure), CollectionStop::SourceChanged);
         assert_eq!(reader.original.calls.len(), retire_after);
         active.store(true, Ordering::Release);
-        assert!(profile.ensure_active().is_err());
+        assert!(profile.guard.ensure_active().is_err());
     }
 }
 #[tokio::test]
@@ -239,7 +238,7 @@ async fn native_route_retirement_cannot_authenticate_or_send_the_pending_setup_b
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }
 
-fn builtin_profiled(writable: bool) -> (ProfiledRead, SourceProfileGuard, SourceProfileAdmission) {
+fn builtin_profiled(writable: bool) -> (ProfiledRead, ReadProfile, SourceProfileAdmission) {
     let recipe = crate::registry::postgres::recipes::declarations()
         .into_iter()
         .find(|recipe| recipe.id == "postgres.activity")
@@ -253,11 +252,11 @@ fn builtin_profiled(writable: bool) -> (ProfiledRead, SourceProfileGuard, Source
         })
         .unwrap();
     assert!(admission.qualification().is_none());
-    let profile = SourceProfileGuard::new(&request(), &admission).unwrap();
+    let profile = ReadProfile::bind(&request(), &admission).unwrap();
     (
         ProfiledRead {
             original: native(writable),
-            profile: profile.clone(),
+            profile: profile.guard.clone(),
             active,
             retire_after: None,
             generation: 1,
@@ -290,7 +289,7 @@ async fn builtin_activity_retires_at_every_existing_dispatch_and_never_heals_unk
         assert!(capture_with_profile(&mut reader, "fixture.invalid", 5432, &request(), Some(&profile)).await.is_err());
         assert_eq!(reader.original.calls.len(), retire_after);
         reader.active.store(true, Ordering::Release);
-        assert!(profile.ensure_active().is_err());
+        assert!(profile.guard.ensure_active().is_err());
     }
     for missing in [true, false] {
         let (mut reader, profile, _) = builtin_profiled(true);

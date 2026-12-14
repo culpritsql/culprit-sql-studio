@@ -4,68 +4,16 @@ use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{NativeReadContext, SourceShutdown, TelemetryStream};
-use culprit_read::{NativeProfileApproval, NativeProfileGuard};
-use std::sync::Arc;
-
-impl NativeProfileApproval for SourceProfileAdmission {
-    fn approval_is_active(&self) -> bool {
-        SourceProfileAdmission::approval_is_active(self)
-    }
-    fn matches_native_context(&self, context: &NativeReadContext) -> bool {
-        SourceProfileAdmission::matches_native_context(self, context)
-    }
-}
-
-#[derive(Clone)]
-pub struct SourceProfileGuard {
-    admission: Arc<SourceProfileAdmission>,
-    native: NativeProfileGuard,
-}
-
-impl SourceProfileGuard {
-    pub fn new(request: &CollectionRequest, admission: &SourceProfileAdmission) -> Result<Self> {
-        if !admission.matches_request(request) {
-            return Err(changed());
-        }
-        let admission = Arc::new(admission.clone());
-        let native = NativeProfileGuard::new(admission.clone());
-        Ok(Self { admission, native })
-    }
-
-    pub fn builtin_policy(&self) -> Option<&BuiltinRecipeSafety> {
-        self.admission.builtin_policy()
-    }
-
-    /// Shares the original approval, native binding and refusal with the held driver session.
-    pub fn native_guard(&self) -> NativeProfileGuard {
-        self.native.clone()
-    }
-
-    pub fn observed_generation(&self) -> Option<u64> {
-        self.native.observed_generation()
-    }
-    pub fn ensure_active(&self) -> Result<()> {
-        self.native.ensure_active()
-    }
-    pub fn bind_native(&self, context: &NativeReadContext, generation: Option<u64>) -> Result<()> {
-        self.native.bind_native(context, generation)
-    }
-    pub fn check_connection(&self, generation: Option<u64>) -> Result<()> {
-        self.native.check_connection(generation)
-    }
-    pub fn verify_final(&self, context: &NativeReadContext, generation: Option<u64>) -> Result<()> {
-        self.native.verify_final(context, generation)
-    }
-}
+use culprit_read::NativeProfileGuard;
 
 pub struct GuardedTelemetrySource<S> {
     inner: S,
-    guard: SourceProfileGuard,
+    guard: NativeProfileGuard,
     initial: Option<NativeReadContext>,
 }
 
 impl<S: TelemetrySource> GuardedTelemetrySource<S> {
-    pub fn new(inner: S, guard: SourceProfileGuard) -> Self {
+    pub fn new(inner: S, guard: NativeProfileGuard) -> Self {
         Self { inner, guard, initial: None }
     }
 }

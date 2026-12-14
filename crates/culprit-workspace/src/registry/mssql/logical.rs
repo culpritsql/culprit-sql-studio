@@ -3,7 +3,7 @@ use super::{MssqlBinding, builtin_guard};
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::{
     facts::mssql::LogicalBinding,
-    read_adapter::{GuardedTelemetrySource, SourceProfileGuard},
+    read_adapter::GuardedTelemetrySource,
     telemetry::{CollectionRequest, SourceProfileAdmission, TelemetrySource},
 };
 use culprit_model::error::Result;
@@ -18,8 +18,7 @@ impl MssqlBinding {
     ) -> Result<Box<dyn TelemetrySource>> {
         let guard = builtin_guard(request, profile)?;
         let (binding, focus) = LogicalBinding::admit(request, read)?;
-        let native =
-            self.0.open_logical(read, &request.budget, focus, guard.as_ref().map(SourceProfileGuard::native_guard))?;
+        let native = self.0.open_logical(read, &request.budget, focus, guard.clone())?;
         let source = binding.bind(native, request)?;
         match guard {
             Some(guard) => Ok(Box::new(GuardedTelemetrySource::new(source, guard))),

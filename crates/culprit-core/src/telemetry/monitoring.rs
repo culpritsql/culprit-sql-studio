@@ -1,149 +1,27 @@
-//! Standard enrollment is policy; only a selected registration and authenticated native evidence grant admission.
+//! The closed selection binds native targets and execution questions. Read owns the original approval.
 use super::{
-    BuiltinRecipeSafety, CollectionRequest, CollectionSelection, RecipeCostReceipt, RecipeCostScope, RecipeDescriptor,
-    RecipeSelector, Result,
+    CollectionRequest, CollectionSelection, DiagnosticSourceKind, RecipeCostScope, RecipeSelector, SnapshotInput,
+    SourceReadQuestion,
 };
-use crate::telemetry::SnapshotInput;
-use culprit_model::{error_detail::CollectionStop, identity::SharedResourceKind, valid_digest};
-use culprit_protocol::RecipePurpose;
-use culprit_protocol::{CollectionBudget, CollectionSubject, CollectionTarget, NativeReadContext, SourcePartition};
+use culprit_protocol::{CollectionBudget, RecipePurpose};
 
-/// A structural request for one approved source profile, independent of any episode or affected request.
-/// It is deliberately not serializable or constructible by deserializing configuration. The selected provider
-/// registration still authenticates the installed original approval before native construction and must bind
-/// this expectation inside the existing native reader before its source work, including the final recheck.
-#[derive(Clone)]
-pub struct SourceProfileAdmission {
-    route_revision: String,
-    approval: SourceProfileApproval,
-    budget: CollectionBudget,
-    approval_is_active: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
-    retired: std::sync::Arc<std::sync::atomic::AtomicBool>,
-}
-#[derive(Clone)]
-enum SourceProfileApproval {
-    Measured(Box<RecipeCostReceipt>),
-    Builtin { policy: Box<BuiltinRecipeSafety>, scope: Option<Box<RecipeCostScope>> },
-}
-impl SourceProfileAdmission {
-    pub fn new(
-        route_revision: String,
-        qualification: RecipeCostReceipt,
-        budget: CollectionBudget,
-        approval_is_active: impl Fn() -> bool + Send + Sync + 'static,
-    ) -> Result<Self> {
-        budget.validate()?;
-        if !valid_digest(&route_revision)
-            || !qualification.is_valid()
-            || qualification.purpose != RecipePurpose::Baseline
-            || budget.intersection(&qualification.tested_budget) != budget
-        {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        Ok(Self {
-            route_revision,
-            approval: SourceProfileApproval::Measured(Box::new(qualification)),
-            budget,
-            approval_is_active: std::sync::Arc::new(approval_is_active),
-            retired: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        })
+pub type SourceProfileAdmission = culprit_read::SourceProfileAdmission<RecipeSelector>;
+
+impl culprit_read::ProfileSelection for RecipeSelector {
+    type Diagnostic = DiagnosticSourceKind;
+    type Shared = <SourceReadQuestion as culprit_protocol::source_read::ReadQuestion>::SharedAuthority;
+
+    fn validated_budget(request: &CollectionRequest) -> Option<&CollectionBudget> {
+        request.validate().ok()?;
+        Some(&request.budget)
     }
-    /// Observed retirement is permanent for this original profile and all its clones. A later approval needs a
-    /// new admitted profile; a callback returning true cannot revive a retired source lifetime.
-    /// Liveness is necessary, not authority. Only the selected registration plus authenticated issued original
-    /// may supply this check; a caller-created callback or structurally valid receipt grants no permission.
-    pub fn approval_is_active(&self) -> bool {
-        use std::sync::atomic::Ordering;
-        if self.retired.load(Ordering::Acquire) {
-            return false;
-        }
-        if !(self.approval_is_active)() {
-            self.retired.store(true, Ordering::Release);
-        }
-        !self.retired.load(Ordering::Acquire)
-    }
-    pub fn route_revision(&self) -> &str {
-        &self.route_revision
-    }
-    pub fn for_builtin(
-        route_revision: String,
-        policy: BuiltinRecipeSafety,
-        scope: Option<RecipeCostScope>,
-        budget: CollectionBudget,
-        approval_is_active: impl Fn() -> bool + Send + Sync + 'static,
-    ) -> Result<Self> {
-        budget.validate()?;
-        if !valid_digest(&route_revision)
-            || !policy.is_valid()
-            || budget.intersection(&policy.budget) != budget
-            || match policy.purpose {
-                RecipePurpose::Baseline => scope.is_some(),
-                RecipePurpose::Investigation => {
-                    !scope.as_ref().is_some_and(|scope| policy.matches_execution_scope(scope))
-                }
-            }
-        {
-            return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        Ok(Self {
-            route_revision,
-            approval: SourceProfileApproval::Builtin { policy: Box::new(policy), scope: scope.map(Box::new) },
-            budget,
-            approval_is_active: std::sync::Arc::new(approval_is_active),
-            retired: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        })
-    }
-    pub fn qualification(&self) -> Option<&RecipeCostReceipt> {
-        match &self.approval {
-            SourceProfileApproval::Measured(receipt) => Some(receipt),
-            _ => None,
-        }
-    }
-    pub fn builtin_policy(&self) -> Option<&BuiltinRecipeSafety> {
-        match &self.approval {
-            SourceProfileApproval::Builtin { policy, .. } => Some(policy),
-            _ => None,
-        }
-    }
-    pub fn scope(&self) -> Option<&RecipeCostScope> {
-        match &self.approval {
-            SourceProfileApproval::Measured(receipt) => Some(&receipt.scope),
-            SourceProfileApproval::Builtin { scope, .. } => scope.as_deref(),
-        }
-    }
-    pub fn selector(&self) -> RecipeSelector {
-        match &self.approval {
-            SourceProfileApproval::Measured(receipt) => receipt.selector.clone(),
-            SourceProfileApproval::Builtin { policy, .. } => policy.selector.clone(),
-        }
-    }
-    pub fn matches_recipe(&self, recipe: &RecipeDescriptor) -> bool {
-        self.budget.intersection(&recipe.budget) == self.budget
-            && match &self.approval {
-                SourceProfileApproval::Measured(receipt) => recipe.admits_measured(receipt),
-                SourceProfileApproval::Builtin { policy, .. } => recipe.admits_builtin(policy),
-            }
-    }
-    pub fn matches_request(&self, request: &CollectionRequest) -> bool {
-        self.approval_is_active()
-            && request.validate().is_ok()
-            && self.budget == request.budget
-            && self.selector().matches(request)
-            && self.matches_native_selection(request)
-            && match &self.approval {
-                SourceProfileApproval::Measured(receipt) => receipt.scope.subject() == request.subject,
-                SourceProfileApproval::Builtin { scope: Some(scope), .. } => scope.subject() == request.subject,
-                SourceProfileApproval::Builtin { scope: None, .. } => {
-                    matches!(request.subject, CollectionSubject::Database | CollectionSubject::Shared { .. })
-                }
-            }
-    }
-    fn matches_native_selection(&self, request: &CollectionRequest) -> bool {
-        let purpose = match &self.approval {
-            SourceProfileApproval::Measured(receipt) => receipt.purpose,
-            SourceProfileApproval::Builtin { policy, .. } => policy.purpose,
-        };
-        match (&request.selection, purpose, self.scope()) {
+
+    fn accepts_native_selection(
+        request: &CollectionRequest,
+        purpose: RecipePurpose,
+        scope: Option<&RecipeCostScope>,
+    ) -> bool {
+        match (&request.selection, purpose, scope) {
             (
                 CollectionSelection::SourceRead { focus, execution },
                 RecipePurpose::Investigation,
@@ -170,65 +48,6 @@ impl SourceProfileAdmission {
             | (_, RecipePurpose::Investigation, Some(RecipeCostScope::NativeRead(_))) => false,
             _ => true,
         }
-    }
-    /// The first actual local member/role is frozen by SourceProfileGuard. A policy supplies no native incarnation.
-    pub fn matches_native_context(&self, context: &NativeReadContext) -> bool {
-        if !self.approval_is_active() || !context.is_valid() || !context.partition.is_qualified() {
-            return false;
-        }
-        match &self.approval {
-            SourceProfileApproval::Measured(receipt) => match &receipt.scope {
-                RecipeCostScope::NativeRead(scope) => scope.matches_context(context),
-                RecipeCostScope::SharedResource { target, partition, .. } => {
-                    context.target == CollectionTarget::Shared(target.clone()) && context.partition == *partition
-                }
-                RecipeCostScope::Activity(_) | RecipeCostScope::RecordedExecution(_) => false,
-            },
-            SourceProfileApproval::Builtin { scope, .. } => match scope.as_deref() {
-                Some(RecipeCostScope::RecordedExecution(_)) => false,
-                Some(RecipeCostScope::Activity(scope)) => {
-                    context.has_qualified_local_owner()
-                        && context.database_writable.is_some()
-                        && context.target == scope.target
-                        && context.partition == scope.partition
-                        && context.partition.native_epoch() == scope.native_epoch.as_deref()
-                }
-                Some(RecipeCostScope::NativeRead(scope)) => scope.matches_context(context),
-                Some(RecipeCostScope::SharedResource { target, partition, .. }) => {
-                    context.has_qualified_local_owner()
-                        && context.database_writable.is_none()
-                        && context.target == CollectionTarget::Shared(target.clone())
-                        && context.partition == *partition
-                }
-                None => match &context.target {
-                    CollectionTarget::Database(database) => {
-                        (context.has_qualified_local_owner() && context.database_writable.is_some())
-                            || (context.partition == SourcePartition::Target
-                                && context.database_writable == Some(true)
-                                && database.incarnation.is_some())
-                    }
-                    CollectionTarget::Shared(owner) => {
-                        context.database_writable.is_none()
-                            && match owner.kind {
-                                SharedResourceKind::Instance => context.partition.epoch_for_member(owner).is_some(),
-                                SharedResourceKind::Pool => context.partition == SourcePartition::Target,
-                                _ => false,
-                            }
-                    }
-                    CollectionTarget::ConfiguredConnection(_) => false,
-                },
-            },
-        }
-    }
-}
-
-impl std::fmt::Debug for SourceProfileAdmission {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("SourceProfileAdmission")
-            .field("selector", &self.selector())
-            .field("retired", &self.retired.load(std::sync::atomic::Ordering::Acquire))
-            .finish_non_exhaustive()
     }
 }
 
