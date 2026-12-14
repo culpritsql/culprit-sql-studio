@@ -87,6 +87,10 @@ enum NativeSlot {
 /// Typed setters must identify their engine even when the input is a clear.
 trait NativeFact: Into<EngineFact> {
     const ENGINE: culprit_model::EngineId;
+
+    fn native_engine(&self) -> culprit_model::EngineId {
+        Self::ENGINE
+    }
 }
 
 impl NativeFact for MssqlFact {
@@ -274,12 +278,12 @@ impl EngineFact {
 
     pub fn engine(&self) -> culprit_model::EngineId {
         match self {
-            Self::Mssql(_) => MssqlFact::ENGINE,
-            Self::Postgres(_) => PostgresFact::ENGINE,
-            Self::Mysql(_) => MysqlFact::ENGINE,
-            Self::Yugabyte(_) => YugabyteFact::<crate::telemetry::MaintenanceProgressSnapshot>::ENGINE,
-            Self::Clickhouse(_) => ClickhouseFact::ENGINE,
-            Self::Sqlite(_) => SqliteFact::ENGINE,
+            Self::Mssql(fact) => fact.native_engine(),
+            Self::Postgres(fact) => fact.native_engine(),
+            Self::Mysql(fact) => fact.native_engine(),
+            Self::Yugabyte(fact) => fact.native_engine(),
+            Self::Clickhouse(fact) => fact.native_engine(),
+            Self::Sqlite(fact) => fact.native_engine(),
         }
     }
 
