@@ -725,8 +725,7 @@ impl Reports<'_> {
             Error::not_found(t!("engine.reporting.no_report_yet", name = name))
                 .with_hint(t!("engine.reporting.no_report_yet_hint"))
         })?;
-        let (engine, _) = self.view_scope(&report)?;
-        Ok(culprit_core::analysis::waits::explain_in(&report.snapshot, engine))
+        Ok(resolve_snapshot(&report.snapshot, self.roster)?.waits())
     }
 }
 

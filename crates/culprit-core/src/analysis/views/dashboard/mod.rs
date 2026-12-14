@@ -82,7 +82,7 @@ fn dashboard_with_plans(
         portable_db_time::db_time(&queries),
         portable_findings::findings(s.workload.as_ref(), report.findings.iter().map(|finding| &finding.base)),
         portable_top_queries::top_queries(&queries),
-        waits::waits(s, owner, profile),
+        waits::waits(source.snapshot()),
         portable_now::not_read(profile),
         health_tile,
         deadlocks::deadlocks(s, &findings, profile, &|ability| engine.refused(ability)),

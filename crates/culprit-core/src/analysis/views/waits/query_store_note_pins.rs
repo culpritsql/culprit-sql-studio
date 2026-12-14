@@ -31,22 +31,7 @@ fn query_store_notes_use_the_first_saved_source_refusal_before_version_or_settin
             })
             .collect();
 
-        let last_note = |snapshot: &_| {
-            {
-                let snapshot: &crate::SnapshotDraft = snapshot;
-                let roster =
-                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-                let owner = roster.require(&snapshot.server.engine).unwrap();
-                crate::analysis::views::waits::explain_in(
-                    snapshot,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                )
-            }
-            .unwrap()
-            .notes
-            .pop()
-            .unwrap()
-        };
+        let last_note = |snapshot: &_| super::observations(snapshot).unwrap().notes.pop().unwrap();
         assert_eq!(
             last_note(&snapshot),
             "These are server totals since startup and can't be tied to queries. Recorded refusal."

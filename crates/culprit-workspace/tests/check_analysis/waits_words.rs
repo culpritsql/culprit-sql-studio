@@ -10,6 +10,11 @@ use culprit_model::{
     waits::{SignalScope, WaitsReport},
 };
 
+fn observations(snapshot: &Snapshot) -> Option<WaitsReport> {
+    let roster = culprit_portable_roster::builtin_roster();
+    culprit_workspace::resolve_snapshot(snapshot, &roster).unwrap().waits()
+}
+
 fn snapshot(name: &str) -> Snapshot {
     let text =
         std::fs::read_to_string(format!("{}/../../fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).expect("fixture");
@@ -70,19 +75,7 @@ fn sql_server_categories_say_what_their_queries_did() {
         vec![wait("Network", 100.0), wait("Lock", 750.0), wait("Buffer IO", 700.0), wait("Parallelism", 500.0)];
     w.queries[2].waits = vec![wait("Memory", 800.0), wait("Compilation", 400.0), wait("Latch", 300.0)];
     same(
-        &said(
-            &{
-                let snapshot: &culprit_core::SnapshotDraft = &s;
-                let roster =
-                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-                let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_core::analysis::waits::explain_in(
-                    snapshot,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                )
-            }
-            .unwrap(),
-        ),
+        &said(&observations(&s).unwrap()),
         r#"source: Query Store, last 5 hours
 note: Recorded totals may accumulate across parallel workers; their per-execution averages are not elapsed run durations.
 note: Category totals and per-query totals may cover different populations; they are not compared as percentages.
@@ -111,19 +104,7 @@ fn sql_server_categories_say_what_else_their_numbers_show() {
     w.queries[3].physical_reads = Some(0.0);
     w.queries[3].waits = vec![wait("Buffer IO", 700.0)];
     same(
-        &said(
-            &{
-                let snapshot: &culprit_core::SnapshotDraft = &s;
-                let roster =
-                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-                let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_core::analysis::waits::explain_in(
-                    snapshot,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                )
-            }
-            .unwrap(),
-        ),
+        &said(&observations(&s).unwrap()),
         r#"source: Query Store, last 5 hours
 note: Recorded totals may accumulate across parallel workers; their per-execution averages are not elapsed run durations.
 note: Category totals and per-query totals may cover different populations; they are not compared as percentages.
@@ -149,19 +130,7 @@ compilation: Inspect compilation counts, plan reuse and native cache evidence be
         q.waits = vec![wait("Network", 500.0)];
     }
     same(
-        &said(
-            &{
-                let snapshot: &culprit_core::SnapshotDraft = &s;
-                let roster =
-                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-                let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_core::analysis::waits::explain_in(
-                    snapshot,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                )
-            }
-            .unwrap(),
-        ),
+        &said(&observations(&s).unwrap()),
         r#"source: Query Store, last 5 hours
 note: Recorded totals may accumulate across parallel workers; their per-execution averages are not elapsed run durations.
 note: Category totals and per-query totals may cover different populations; they are not compared as percentages.
@@ -176,21 +145,7 @@ memory: 3 queries were waiting for memory when the scan ran."#,
 fn sql_server_totals_say_why_they_are_not_per_query() {
     let mut s = snapshot("mssql-demo.json");
     s.waits = vec![wait("CPU", 100.0)];
-    let note = |s: &Snapshot| {
-        said(
-            &{
-                let snapshot: &culprit_core::SnapshotDraft = s;
-                let roster =
-                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-                let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_core::analysis::waits::explain_in(
-                    snapshot,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                )
-            }
-            .unwrap(),
-        )
-    };
+    let note = |s: &Snapshot| said(&observations(s).unwrap());
     let mut out = vec![note(&s)];
     s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(300.0);
     set(&mut s, "query_store_options.wait_stats_capture_mode_desc", "OFF");
@@ -251,17 +206,7 @@ fn sql_server_totals_report_unknown_query_store_state_without_enable_advice() {
             })
             .into();
         let saved = serde_json::to_string(&s).unwrap();
-        let report = {
-            let snapshot: &culprit_core::SnapshotDraft = &serde_json::from_str(&saved).unwrap();
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::waits::explain_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .unwrap();
+        let report = observations(&serde_json::from_str(&saved).unwrap()).unwrap();
         assert_eq!(
             report.notes.last().unwrap(),
             &format!("These are server totals since startup and can't be tied to queries. {expected}")
@@ -304,20 +249,7 @@ fn sql_server_totals_require_observed_capture_off_before_giving_configuration_ad
                 reason: reason.map(Into::into),
             }];
             assert_eq!(
-                {
-                    let snapshot: &culprit_core::SnapshotDraft = &s;
-                    let roster =
-                        culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-                    let owner = roster.require(&snapshot.server.engine).unwrap();
-                    culprit_core::analysis::waits::explain_in(
-                        snapshot,
-                        culprit_model::engine_access::EngineAccess::admitted(owner),
-                    )
-                }
-                .unwrap()
-                .notes
-                .last()
-                .unwrap(),
+                observations(&s).unwrap().notes.last().unwrap(),
                 &format!("These are server totals since startup and can't be tied to queries. {expected}"),
                 "{mode} with {state:?} settings"
             );
@@ -343,23 +275,7 @@ fn sql_server_totals_require_query_wait_coverage_before_reporting_no_waits() {
         reason: None,
     }];
     let totals = "These are server totals since startup and can't be tied to queries.";
-    assert_eq!(
-        {
-            let snapshot: &culprit_core::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::waits::explain_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .unwrap()
-        .notes
-        .last()
-        .unwrap(),
-        totals
-    );
+    assert_eq!(observations(&s).unwrap().notes.last().unwrap(), totals);
     for state in [SourceState::Unavailable, SourceState::Partial, SourceState::NotApplicable, SourceState::Empty] {
         let (reason, expected) = match state {
             SourceState::Unavailable | SourceState::Partial => (
@@ -377,24 +293,7 @@ fn sql_server_totals_require_query_wait_coverage_before_reporting_no_waits() {
             state,
             reason,
         });
-        assert_eq!(
-            {
-                let snapshot: &culprit_core::SnapshotDraft = &s;
-                let roster =
-                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-                let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_core::analysis::waits::explain_in(
-                    snapshot,
-                    culprit_model::engine_access::EngineAccess::admitted(owner),
-                )
-            }
-            .unwrap()
-            .notes
-            .last()
-            .unwrap(),
-            &expected,
-            "{state:?} waits"
-        );
+        assert_eq!(observations(&s).unwrap().notes.last().unwrap(), &expected, "{state:?} waits");
         s.sources.pop();
     }
 }
@@ -404,66 +303,18 @@ fn postgres_says_where_its_timing_comes_from() {
     let mut s = snapshot("postgres-demo.json");
     // Recorded native I/O survives a current timing setting change; no elapsed-minus-I/O residual is invented.
     s.waits = vec![wait("IO", 1000.0)];
-    let mut out = vec![said(
-        &{
-            let snapshot: &culprit_core::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::waits::explain_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .unwrap(),
-    )];
+    let mut out = vec![said(&observations(&s).unwrap())];
     set(&mut s, "track_io_timing", "off");
-    out.push(said(
-        &{
-            let snapshot: &culprit_core::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::waits::explain_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .unwrap(),
-    ));
+    out.push(said(&observations(&s).unwrap()));
     {
         let server = &mut s.server;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(Platform::AmazonRds), owner).unwrap()
     };
-    out.push(said(
-        &{
-            let snapshot: &culprit_core::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::waits::explain_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .unwrap(),
-    ));
+    out.push(said(&observations(&s).unwrap()));
     s.workload = None;
-    out.push(said(
-        &{
-            let snapshot: &culprit_core::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::waits::explain_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .unwrap(),
-    ));
+    out.push(said(&observations(&s).unwrap()));
     same(
         &out.join("\n--\n"),
         r#"source: Statement timing from pg_stat_statements, the 5 hours since statistics were reset
@@ -495,47 +346,11 @@ io: -"#,
 fn mysql_says_what_performance_schema_counts() {
     let mut s = snapshot("mysql-demo.json");
     s.waits = vec![wait("Table IO", 900.0), wait("Lock", 100.0)];
-    let mut out = vec![said(
-        &{
-            let snapshot: &culprit_core::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::waits::explain_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .unwrap(),
-    )];
+    let mut out = vec![said(&observations(&s).unwrap())];
     s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(5.0);
-    out.push(said(
-        &{
-            let snapshot: &culprit_core::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::waits::explain_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .unwrap(),
-    ));
+    out.push(said(&observations(&s).unwrap()));
     s.server.capabilities.retain(|c| *c != Capability::PerformanceSchema);
-    out.push(said(
-        &{
-            let snapshot: &culprit_core::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::waits::explain_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .unwrap(),
-    ));
+    out.push(said(&observations(&s).unwrap()));
     same(
         &out.join("\n--\n"),
         r#"source: performance_schema totals since MySQL started
@@ -562,35 +377,11 @@ lock: -"#,
 fn yugabyte_and_sqlite_say_what_they_keep() {
     let mut s = snapshot("yugabyte-demo.json");
     s.waits = vec![wait("RPC", 100.0)];
-    let mut out = vec![said(
-        &{
-            let snapshot: &culprit_core::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::waits::explain_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .unwrap(),
-    )];
+    let mut out = vec![said(&observations(&s).unwrap())];
     let mut s = snapshot("postgres-demo.json");
     s.server.engine = culprit_portable_roster::engine_ids::SQLITE;
     s.waits = vec![wait("Other", 100.0)];
-    out.push(said(
-        &{
-            let snapshot: &culprit_core::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::waits::explain_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .unwrap(),
-    ));
+    out.push(said(&observations(&s).unwrap()));
     same(
         &out.join("\n--\n"),
         r#"source: YSQL native metrics in their recorded node/cluster scope
@@ -635,37 +426,13 @@ fn sampled_activity_says_what_it_retained() {
         &mut s,
         Some(culprit_model::waits::ActivityHistory { period: period.clone(), events: vec![event.clone()] }),
     );
-    let mut out = vec![said(
-        &{
-            let snapshot: &culprit_core::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::waits::explain_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .unwrap(),
-    )];
+    let mut out = vec![said(&observations(&s).unwrap())];
     (period.first_sample, period.last_sample) = (None, None);
     culprit_core::facts::yugabyte::set_activity_history(
         &mut s,
         Some(culprit_model::waits::ActivityHistory { period, events: vec![event] }),
     );
-    out.push(said(
-        &{
-            let snapshot: &culprit_core::SnapshotDraft = &s;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_core::analysis::waits::explain_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .unwrap(),
-    ));
+    out.push(said(&observations(&s).unwrap()));
     same(
         &out.join("\n--\n"),
         r#"source: Native recorded activity; retained observations 2026-10-07T00:00:00Z to 2026-10-08T00:00:00Z

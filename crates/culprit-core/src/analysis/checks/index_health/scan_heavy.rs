@@ -129,6 +129,41 @@ mod tests {
     }
 
     #[test]
+    fn full_scan_diagnosis_refuses_a_same_origin_statement_substitution_at_the_final_position() {
+        let mut snapshot = frequent_table_scans();
+        let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+        queries.truncate(2);
+        assert_eq!(queries.len(), 2);
+        for query in &mut *queries {
+            query.plan = None;
+            query.text = "SELECT * FROM public.orders WHERE amount > 0".into();
+        }
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+        let contributions = culprit_check_kit::Contributions::default();
+        let scan = inputs.scan(&contributions).unwrap();
+        let run = |snapshot: &super::Snapshot| {
+            let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+            super::run(source, &scan)
+        };
+        assert!(run(&snapshot).is_ok());
+
+        let mut changed = snapshot.clone();
+        let queries = &mut changed.workload.as_mut().unwrap().queries;
+        queries[1].id.push_str("-other");
+        assert!(run(&changed).is_err());
+        let mut shortened = snapshot.clone();
+        shortened.workload.as_mut().unwrap().queries.pop();
+        assert!(run(&shortened).is_err());
+        let mut longer = snapshot.clone();
+        let mut foreign = snapshot.queries()[1].clone();
+        foreign.id.push_str("-foreign");
+        longer.workload.as_mut().unwrap().queries.push(foreign);
+        assert!(run(&longer).is_err());
+    }
+
+    #[test]
     fn a_registered_check_refuses_an_excluded_plan_but_accepts_absent_plan_evidence() {
         // An ordinary source table shares a qualified name with a different engine's catalog.
         check_excluded_plan(

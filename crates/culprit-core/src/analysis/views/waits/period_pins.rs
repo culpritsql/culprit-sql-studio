@@ -25,17 +25,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
             snapshot.waits = vec![wait.clone()];
             let mut workload = snapshot.workload.take().unwrap();
             let assert_source = |snapshot: &_, scope, source: &str| {
-                let report = {
-                    let snapshot: &crate::SnapshotDraft = snapshot;
-                    let roster =
-                        culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-                    let owner = roster.require(&snapshot.server.engine).unwrap();
-                    crate::analysis::views::waits::explain_in(
-                        snapshot,
-                        culprit_model::engine_access::EngineAccess::admitted(owner),
-                    )
-                }
-                .unwrap();
+                let report = super::observations(snapshot).unwrap();
                 assert_eq!((report.scope, report.source.as_str()), (scope, source), "{engine:?}");
             };
 
