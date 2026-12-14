@@ -1,5 +1,6 @@
 //! Bind the selected PostgreSQL reading to the original investigation or independent Live request.
 
+use crate::read_adapter::{FrozenObservation, request_work::bind_maintenance_read};
 use crate::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
@@ -32,9 +33,9 @@ pub fn bind_postgres_progress(
 ) -> Result<PostgresProgressRead> {
     let focus = original.cloned().map(Box::new);
     let progress = match read.progress {
-        PostgresProgressFrame::Maintenance(frame) => BoundPostgresProgress::Maintenance(
-            super::request_work::bind_maintenance_read(frame, focus, bind_postgres_maintenance)?,
-        ),
+        PostgresProgressFrame::Maintenance(frame) => {
+            BoundPostgresProgress::Maintenance(bind_maintenance_read(frame, focus, bind_postgres_maintenance)?)
+        }
         PostgresProgressFrame::CurrentWork(frame) => {
             BoundPostgresProgress::CurrentWork(CurrentRequestWorkSnapshot::from_read(
                 CurrentRequestWorkProfile::PostgresCopy,
@@ -65,17 +66,12 @@ pub fn postgres_progress_focus(request: &CollectionRequest) -> Result<(FocusedPr
     Ok((mode, focus))
 }
 
-pub fn bind_postgres_focused_frame(
-    read: ProgressRead,
-    request: &CollectionRequest,
-) -> Result<super::FrozenObservation> {
+pub fn bind_postgres_focused_frame(read: ProgressRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let (_, focus) = postgres_progress_focus(request)?;
     let captured = bind_postgres_progress(read, Some(focus))?.progress;
     let frame = match captured {
-        BoundPostgresProgress::Maintenance(snapshot) => {
-            super::FrozenObservation::maintenance(MAINTENANCE_SOURCE, snapshot)
-        }
-        BoundPostgresProgress::CurrentWork(snapshot) => super::FrozenObservation::current_work(snapshot),
+        BoundPostgresProgress::Maintenance(snapshot) => FrozenObservation::maintenance(MAINTENANCE_SOURCE, snapshot),
+        BoundPostgresProgress::CurrentWork(snapshot) => FrozenObservation::current_work(snapshot),
     };
     frame.for_request(request)
 }
