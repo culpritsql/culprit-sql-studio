@@ -201,7 +201,7 @@ pub(crate) enum IndexFinding {
     Invalid,
 }
 
-pub fn finding_links(findings: &[impl crate::refine::RefinableFinding]) -> CatalogLinks<'_> {
+pub(crate) fn finding_links(findings: &[impl crate::refine::RefinableFinding]) -> CatalogLinks<'_> {
     CatalogLinks::new(findings.iter().map(|finding| (&finding.finding().id, finding.facts())))
 }
 
