@@ -1,9 +1,5 @@
 //! Native PostgreSQL maintenance progress populations retain their own units and command semantics.
 use culprit_model::error::Result;
-
-mod wait;
-pub(crate) use wait::maintenance_matches_waiter;
-
 use culprit_postgres_knowledge::maintenance_progress::PostgresMaintenanceProgressObservation;
 
 pub fn bind_postgres_maintenance(

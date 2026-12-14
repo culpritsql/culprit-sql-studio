@@ -10,6 +10,14 @@ mod sample;
 pub use frame::{PostgresErrorReadings, PostgresErrorRow};
 pub use interval::{PostgresErrorInterval, PostgresErrorReading};
 pub use sample::ReplicationErrorSample;
+
+impl culprit_protocol::counter_history::AdjacentCounterReadings for PostgresErrorReadings {
+    type Change = PostgresErrorInterval;
+
+    fn changes_since(&self, prior: &Self) -> Vec<Self::Change> {
+        Self::changes_since(self, prior)
+    }
+}
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 #[derive(culprit_model::EngineOwners)]

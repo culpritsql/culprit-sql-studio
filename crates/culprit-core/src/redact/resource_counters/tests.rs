@@ -24,7 +24,13 @@ fn process_cpu_sharing_withdraws_native_identity_and_clock_qualification_without
     let mut wrap = snapshot(vec![sample.clone()]);
     crate::redact::stamp_snapshot_for_test(&mut wrap);
     let stamps = wrap.redaction_stamps.unwrap();
-    let shared = super::redact(vec![sample], None, &stamps.lookup()).unwrap();
+    let shared = culprit_model::redact::redact_resource_counters(
+        vec![sample],
+        culprit_mssql::resources::performance::PERFORMANCE_COUNTER_WITHHELD_PROPERTY,
+        |_| Ok(false),
+        &stamps.lookup(),
+    )
+    .unwrap();
     assert_eq!(shared[0].counters.iter().map(|value| value.value.clone()).collect::<Vec<_>>(), values);
     assert!(MssqlProcessCpuPoint::from_sample(&shared[0]).is_err());
     assert!(!serde_json::to_string(&shared).unwrap().contains("2020-01-01T12:00:00.5Z"));
@@ -153,4 +159,34 @@ fn malformed_clerk_keys_are_withheld_before_masking_without_poisoning_unrelated_
         !shared.sources.iter().any(|source| source.source == crate::source_id::PERFORMANCE_COUNTERS
             && source.state == SourceState::Unavailable)
     );
+}
+
+#[test]
+fn foreign_engines_do_not_partition_mssql_memory_clerks_or_withhold_mssql_topology_sources() {
+    use crate::telemetry::ReplicationSnapshot;
+    use culprit_model::coverage::StateSourceCoverage;
+    use culprit_mssql::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE;
+    use culprit_protocol::ObservationReadContext;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut pg: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
+    pg.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![clerk(), other()]);
+    pg.pressure.as_mut().unwrap().native.replication = Some(Box::new(ReplicationSnapshot {
+        context: ObservationReadContext::Collector {
+            observed_from: "2026-01-01T00:00:00Z".into(),
+            observed_until: "2026-01-01T00:00:01Z".into(),
+        }
+        .into(),
+        sources: vec![StateSourceCoverage::not_applicable(MSSQL_HYPERSCALE_REPLICAS_SOURCE.into())],
+        observations: vec![],
+    }));
+    crate::redact::stamp_snapshot_for_test(&mut pg);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &pg)).unwrap();
+    // PostgreSQL must NOT strip the clerk-shaped NativeCounterSet or record an MSSQL memory-clerks gap.
+    assert_eq!(shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap().len(), 2);
+    assert!(!shared.sources.iter().any(|s| s.source == crate::source_id::MEMORY_CLERKS));
+    // PostgreSQL must NOT rewrite a source named like an MSSQL topology source to Unavailable.
+    let repl = shared.pressure.as_ref().unwrap().native.replication.as_ref().unwrap();
+    assert_eq!(repl.sources[0].state, SourceState::NotApplicable);
+    assert_ne!(repl.sources[0].source, MSSQL_HYPERSCALE_REPLICAS_SOURCE);
 }

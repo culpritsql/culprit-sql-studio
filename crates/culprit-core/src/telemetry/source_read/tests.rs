@@ -652,6 +652,11 @@ fn finite_source_admission_is_question_specific_and_requires_exact_native_cost_s
         assert!(!receipt.is_valid(), "no generic snapshot or Activity approval follows from this NativeRead scope");
     }
     let mut owner = crate::telemetry::DiagnosticInvestigationLineage::from_intent(&intent).unwrap();
+    let mssql_roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let postgres_roster =
+        culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
+    assert!(mssql_roster.admit_value(&owner).is_ok());
+    assert!(postgres_roster.admit_value(&owner).is_err());
     let changed = &mut owner.intent;
     let receipt = changed.qualification.measured_mut().unwrap();
     let RecipeCostScope::NativeRead(SourceReadExecutionScope::Logical(execution)) = &mut receipt.scope else {

@@ -18,6 +18,9 @@ pub trait ActivityFrameSource<Row>: CapturedSource + ActivityFocusSource {
     fn validate_activity_row(&self, row: &Row) -> Result<()>;
     fn focused_blocking(&self) -> Option<&ActivityBlockingFocusResult<Row>>;
     fn observed_blocking(&self) -> Option<&ActivityBlockingFocusResult<Row>>;
+    fn has_qualified_instance_activity(&self) -> bool {
+        false
+    }
 }
 
 pub struct ActivityFrameRow<'a, Row> {

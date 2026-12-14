@@ -1,7 +1,5 @@
 //! Target representation only: native recovery records remain unchanged and own every full payload.
 
-use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
-
 use culprit_evidence::analytical::{
     payloads::PreparedPayloads,
     schema::{ProjectedRow, cell, facts},
@@ -10,8 +8,8 @@ mod mssql;
 pub(crate) use mssql::MssqlPreparedFact;
 mod postgres;
 use crate::telemetry::{
-    MssqlCurrentExecutionProfilePoint, MssqlWorkerStarvationPoint, SourceReadExecutionScope, SourceReadQuestion,
-    TelemetryRecord,
+    CollectionDescription, MssqlCurrentExecutionProfilePoint, MssqlWorkerStarvationPoint, SourceReadExecutionScope,
+    SourceReadQuestion, TelemetryRecord,
 };
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -47,6 +45,7 @@ impl PreparedNative {
 pub(super) fn operational(
     native: &mut PreparedNative,
     row: &crate::Observation,
+    source: &CollectionDescription,
     output: &mut ProjectedRow,
 ) -> Result<()> {
     use crate::ObservationBody;
@@ -54,19 +53,7 @@ pub(super) fn operational(
         fact.prepare_publication(native)?;
     }
     let input = &mut native.document;
-    if let ObservationBody::CounterSet(sample) = &row.body
-        && culprit_mssql::publication_references::uses_database_performance_identity(
-            sample.properties.get(PERFORMANCE_COUNTER_PROFILE_PROPERTY).map(String::as_str),
-        )
-    {
-        *input
-            .pointer_mut("/record/data/body/data/identity")
-            .ok_or_else(|| locate_error!(invalid(), "evidence.operational_projection.counter_identity"))? =
-            culprit_mssql::publication_references::database_reference(
-                &sample.identity,
-                crate::telemetry::catalog::local_time,
-            )?;
-    }
+    crate::engines::native_spec_for_id(&source.target.engine()).prepare_operational_publication(row, input)?;
     if let ObservationBody::DiagnosticRevision(revision) = &row.body {
         // The authenticated recovery description owns every original native scope. This opaque reference also
         // preserves older replica epochs without duplicating private database or compute-member identity.

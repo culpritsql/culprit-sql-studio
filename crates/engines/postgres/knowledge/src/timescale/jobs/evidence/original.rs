@@ -76,4 +76,8 @@ impl TimescaleOriginal<'_> {
         let TimescaleJobPoint::Aggregate(point) = self.accepted(row)? else { return None };
         point.objective().is_some().then_some(point)
     }
+
+    pub fn observes_healthy(&self, row: &impl SchedulerRow) -> bool {
+        self.freshness(row).and_then(|point| point.behind_objective()) == Some(false)
+    }
 }

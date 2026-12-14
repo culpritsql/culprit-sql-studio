@@ -23,7 +23,7 @@ chrono.workspace = true
 culprit-check-kit.workspace = true
 culprit-model.workspace = true
 culprit-protocol.workspace = true
-culprit-mssql-portable = { path = "../portable", default-features = false }
+culprit-mssql-portable = { path = "../portable", default-features = false, features = ["native-profile"] }
 roxmltree = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

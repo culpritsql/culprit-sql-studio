@@ -1,13 +1,13 @@
 //! A native recovery question preserves the affected original and a separately acquired local-secondary point.
+
 use super::{
-    ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticEvidenceRef, ExportedRecord, NativeReadContext,
-    Result, Serialize, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, TS, TelemetryStream, invalid,
+    ActivityRequestFocus, CollectionDescription, DiagnosticEvidenceRef, ExportedRecord, Result, SourceReadFocus,
+    SourceReadPrerequisite, SourceReadQuestion, invalid,
 };
 use crate::telemetry::DiagnosticEpisode;
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::source_read::answer::response::SourceReadResponse;
-use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::NativeRecordIdentity;
+pub use culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryAnswer;
 
 impl SourceReadFocus {
     pub(super) fn from_readable_secondary(
@@ -39,47 +39,49 @@ impl SourceReadFocus {
         }
     }
 }
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(culprit_model::EngineOwners)]
-pub struct ReadableSecondaryRecoveryAnswer {
-    pub basis: DiagnosticEvidenceRef,
-    pub basis_context: NativeReadContext,
-    pub result: DiagnosticCaptureRef,
-    pub result_context: NativeReadContext,
-    pub source_state: culprit_model::coverage::SourceState,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub observation: Option<DiagnosticEvidenceRef>,
+
+pub(crate) fn recovery_answer_is_valid(answer: &ReadableSecondaryRecoveryAnswer) -> bool {
+    answer.is_valid_for(crate::telemetry::supports_readable_secondary_recovery)
 }
-impl ReadableSecondaryRecoveryAnswer {
-    pub(in crate::telemetry::source_read) fn matches_reopened_answer(
-        &self,
+
+pub(crate) fn recovery_answer_matches_observation(
+    answer: &ReadableSecondaryRecoveryAnswer,
+    row: &crate::Observation,
+) -> bool {
+    row.body.engine_fact().is_some_and(|fact| fact.matches_readable_secondary_recovery_answer(answer))
+}
+
+impl SourceReadResponse<'_> {
+    pub(in crate::telemetry::source_read) fn matches_readable_secondary_recovery(
+        self,
+        answer: &ReadableSecondaryRecoveryAnswer,
         focus: &SourceReadFocus,
-        response: SourceReadResponse<'_>,
     ) -> Result<bool> {
-        if response.rows.missing_singleton() {
-            return Ok(self.observation.is_some());
+        if self.rows.missing_singleton() {
+            return Ok(answer.observation.is_some());
         }
-        Ok(Self::from_response(focus, response)? == *self)
+        Ok(self.readable_secondary_recovery_answer(focus)? == *answer)
     }
 
-    pub(super) fn from_response(focus: &SourceReadFocus, result: SourceReadResponse<'_>) -> Result<Self> {
+    pub(in crate::telemetry::source_read) fn readable_secondary_recovery_answer(
+        self,
+        focus: &SourceReadFocus,
+    ) -> Result<ReadableSecondaryRecoveryAnswer> {
         let request = focus.readable_secondary_request().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let observation = match result.optional_point()? {
+        let observation = match self.optional_point()? {
             Some((receipt, point)) => {
                 let crate::ObservationBody::Engine(fact) = &point.body else {
                     return Err(culprit_model::locate_error!(invalid()));
                 };
-                if !fact.fits_readable_secondary_recovery_request(request, result.rows.source()) {
+                if !fact.fits_readable_secondary_recovery_request(request, self.rows.source()) {
                     return Err(culprit_model::locate_error!(invalid()));
                 }
                 Some(receipt.clone())
             }
             None => None,
         };
-        let read = result.receipts;
-        let answer = Self {
+        let read = self.receipts;
+        let answer = ReadableSecondaryRecoveryAnswer {
             basis: read.basis,
             basis_context: read.basis_context,
             result: read.result,
@@ -87,49 +89,9 @@ impl ReadableSecondaryRecoveryAnswer {
             source_state: read.source_state,
             observation,
         };
-        if !answer.is_valid() {
+        if !recovery_answer_is_valid(&answer) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(answer)
-    }
-    pub fn is_valid(&self) -> bool {
-        self.result.follows_local_read(
-            self.basis_context.target.engine(),
-            &self.basis,
-            &self.basis_context,
-            &self.result_context,
-        ) && self.basis.stream == TelemetryStream::ActivityObservations
-            && self.basis_context.database_writable == Some(false)
-            && self.result_context.database_writable == Some(false)
-            && crate::telemetry::supports_readable_secondary_recovery(self.result_context.target.engine())
-            && self.result.admits_operational_singleton(
-                culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
-                self.source_state,
-                self.observation.as_ref(),
-            )
-    }
-    pub(crate) fn matches_window(
-        &self,
-        window: &culprit_protocol::secondary_recovery::RecoveryWindow<'_, ActivityRequestFocus>,
-    ) -> bool {
-        self.is_valid()
-            && window.context() == &self.result_context
-            && window.focus().parent == self.basis
-            && self.observation.as_ref().is_some_and(|r| {
-                window.key().is_ok_and(|key| {
-                    r.native_key
-                        == NativeRecordIdentity::Operational {
-                            source: culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE.into(),
-                            key,
-                        }
-                })
-            })
-    }
-
-    pub fn matches_observation(&self, row: &crate::Observation) -> bool {
-        row.body.engine_fact().is_some_and(|fact| fact.matches_readable_secondary_recovery_answer(self))
-    }
-    pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        std::iter::once(&self.basis).chain(self.observation.iter())
     }
 }

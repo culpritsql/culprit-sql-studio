@@ -48,6 +48,7 @@ pub(crate) const PROVIDER_ACQUISITION: &str = "provider-acquisition";
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
+#[engine_owners(validate = Self::validate_owner)]
 pub struct Observation {
     #[ts(as = "culprit_model::SourceId")]
     pub source: SourceId,
@@ -199,6 +200,19 @@ impl Observation {
         }
     }
 
+    fn validate_owner(
+        &self,
+        visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
+    ) -> culprit_model::OwnerWalkResult {
+        if let ObservationBody::CounterSet(counters) = &self.body
+            && let Some(owner) =
+                <dyn crate::engines::NativeEngineSpec>::claimed_counter_set_owner(counters, &self.source)
+        {
+            visitor.claim(&owner)?;
+        }
+        Ok(())
+    }
+
     pub fn is_valid_sample(&self) -> bool {
         let sample = self.observed_sample();
         match &self.body {
@@ -210,6 +224,36 @@ impl Observation {
                     && point.coordinates() == (self.source.as_str(), self.key.as_str())
             }
             body => sample.is_valid() && self.scope == body.sample_scope() && body.accepts_portable_sample(&sample),
+        }
+    }
+
+    pub fn is_valid_sample_for(&self, engine: &culprit_model::EngineId) -> bool {
+        let mut matches_engine = true;
+        if culprit_model::OwnerVisitor::walk(self, &mut |owner| {
+            matches_engine &= owner == engine;
+            matches_engine
+        })
+        .is_err()
+            || !matches_engine
+        {
+            return false;
+        }
+        let sample = self.observed_sample();
+        match &self.body {
+            ObservationBody::StatementCounters(_) => self.statement_point().is_some(),
+            ObservationBody::Engine(fact) => {
+                fact.engine() == *engine && fact.sample_payload().is_some_and(|owner| sample.matches_payload(owner))
+            }
+            ObservationBody::DeclaredSample(point) => {
+                sample.is_plain_at(MeasurementScope::Database)
+                    && point.is_valid()
+                    && point.coordinates() == (self.source.as_str(), self.key.as_str())
+            }
+            body => {
+                sample.is_valid()
+                    && self.scope == body.sample_scope()
+                    && body.accepts_portable_sample_for(engine, &sample)
+            }
         }
     }
 }
@@ -335,8 +379,7 @@ impl ObservationBody {
             Self::RuntimeDistribution(point) => point.distribution.source == source && same_key(point.key()),
             Self::DiagnosticRevision(revision) => revision.id == sample.key && revision.is_valid(),
             Self::CounterSet(counters) => {
-                culprit_mssql::resources::counter_samples::CounterReadBinding::from_observation(counters, sample)
-                    .is_some()
+                <dyn crate::engines::NativeEngineSpec>::portable_counter_set_is_valid(counters, sample)
             }
             Self::CatalogCounters(point) => point.is_valid() && same_key(point.catalog.key()),
             Self::StatementCounters(_)
@@ -351,6 +394,25 @@ impl ObservationBody {
             | Self::SourceAcquisition(_)
             | Self::ProviderAcquisition(_) => false,
         }
+    }
+
+    pub(crate) fn accepts_portable_sample_for(
+        &self,
+        engine: &culprit_model::EngineId,
+        sample: &culprit_protocol::ObservedSample<'_>,
+    ) -> bool {
+        if matches!(self, Self::OperationalSpace(_))
+            && !crate::engines::native_spec_for_id(engine).accepts_operational_space_sample()
+        {
+            return false;
+        }
+        if let Self::CounterSet(counters) = self
+            && <dyn crate::engines::NativeEngineSpec>::claimed_counter_set_owner(counters, sample.source)
+                .is_some_and(|owner| owner != *engine)
+        {
+            return false;
+        }
+        self.accepts_portable_sample(sample)
     }
 
     /// These samples use a provider-supplied key rather than a key derived from their payload.

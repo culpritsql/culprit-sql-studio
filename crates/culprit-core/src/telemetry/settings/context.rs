@@ -1,8 +1,6 @@
 //! Source-declared native Settings interpretation; public labels never establish its private read owner.
 use super::{Deserialize, Serialize, TS};
 use culprit_model::{EngineId, ServerInfo, catalog::Setting};
-use culprit_mssql::catalog::settings::LocalSettingsFormat;
-use culprit_postgres_knowledge::settings::cohort;
 use culprit_protocol::settings::SettingObservation;
 
 const MAX_NATIVE_VERSION_BYTES: usize = 128;
@@ -42,15 +40,9 @@ impl NativeSettingsContext {
         if !self.is_valid() {
             return None;
         }
-        match self.format {
-            NativeSettingsFormat::PostgresSettings => cohort::project(observation),
-            NativeSettingsFormat::MysqlGlobalVariables | NativeSettingsFormat::MariaDbGlobalVariables => {
-                culprit_mysql_knowledge::settings::project(self.format.mysql_flavor()?, observation)
-            }
-            NativeSettingsFormat::MssqlSettings | NativeSettingsFormat::AzureSqlManagedInstanceSettings => {
-                culprit_mssql::catalog::settings::project_observation(observation)
-            }
-        }
+        <dyn crate::NativeEngineSpec>::with_engine(&self.format.engine(), |spec| {
+            spec.project_settings_format(self.format, observation)
+        })
     }
 
     pub fn apply_server_metadata_in(&self, server: &mut ServerInfo, engine: culprit_model::ResolvedEngine) -> bool {
@@ -61,13 +53,7 @@ impl NativeSettingsContext {
         let Some(product) = engine.spec().products().iter().find(|product| product.id == id) else {
             return false;
         };
-        server.product = match self.format.deployment().and_then(|host| host.hosted_product()) {
-            Some(label) => label.into(),
-            None if self.format.mysql_flavor().is_some() => {
-                culprit_mysql_portable::version::product_label(product, &version)
-            }
-            None => format!("{} {version}", product.label),
-        };
+        server.product = crate::native_spec(engine).settings_format_product_label(self.format, product, &version);
         server.version = version;
         true
     }
@@ -77,37 +63,15 @@ impl NativeSettingsContext {
         if self.version.is_empty() || self.version.len() > MAX_NATIVE_VERSION_BYTES || !self.version.is_ascii() {
             return None;
         }
-        Some(match self.format {
-            NativeSettingsFormat::PostgresSettings => (
-                culprit_postgres_portable::PRIMARY_PRODUCT.id,
-                culprit_postgres_knowledge::settings::normalize_version(&self.version)?,
-            ),
-            NativeSettingsFormat::MysqlGlobalVariables | NativeSettingsFormat::MariaDbGlobalVariables => {
-                culprit_mysql_knowledge::settings::product_version(self.format.mysql_flavor()?, &self.version)?
-            }
-            NativeSettingsFormat::MssqlSettings | NativeSettingsFormat::AzureSqlManagedInstanceSettings => (
-                culprit_mssql_portable::PRIMARY_PRODUCT.id,
-                self.format.mssql_format()?.normalize_version(&self.version)?,
-            ),
+        <dyn crate::NativeEngineSpec>::with_engine(&self.format.engine(), |spec| {
+            spec.settings_format_product_version(self.format, &self.version)
         })
     }
 }
 
 impl NativeSettingsFormat {
-    fn mssql_format(self) -> Option<LocalSettingsFormat> {
-        match self {
-            Self::MssqlSettings => Some(LocalSettingsFormat::Server),
-            Self::AzureSqlManagedInstanceSettings => Some(LocalSettingsFormat::ManagedInstance),
-            Self::PostgresSettings | Self::MysqlGlobalVariables | Self::MariaDbGlobalVariables => None,
-        }
-    }
-
-    fn deployment(self) -> Option<culprit_mssql::platform::Deployment> {
-        self.mssql_format()?.deployment()
-    }
-
     pub(crate) fn recorded_platform(self) -> Option<culprit_model::Platform> {
-        self.deployment()?.display_platform()
+        self.mssql_format()?.deployment()?.display_platform()
     }
 
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {

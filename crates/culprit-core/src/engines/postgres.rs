@@ -7,32 +7,7 @@ use culprit_postgres_portable as portable;
 
 pub(super) struct Postgres;
 
-static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
-    culprit_check_kit::engine_policy::PlanAnalysisPolicy {
-        insight_rules: culprit_postgres_knowledge::plan_labels::PLAN_RULES,
-        hypertable_chunk_table_kind: Some(portable::CHUNK_TABLE_KIND),
-        preserved_table_kinds: portable::PRESERVED_TABLE_KINDS,
-        ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
-    };
-
-pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
-    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
-        id: &portable::ID,
-        statements: culprit_postgres_knowledge::settings::STATEMENT_POLICY,
-        large_value_advice: Some(&culprit_postgres_knowledge::json_columns::ADVICE),
-        assess_statistics: culprit_postgres_knowledge::stale_statistics::assess,
-        foreign_key_words: culprit_postgres_knowledge::index_advice::FOREIGN_KEYS,
-        new_index_cost: None,
-        modify_existing_index: culprit_postgres_knowledge::index_advice::modify_existing_index,
-        plan: &PLAN_ANALYSIS_POLICY,
-        brief_rules: &portable::BRIEF_RULES,
-        non_config_settings: &["datfrozenxid_age"],
-        short_plan_rule_labels: culprit_postgres_knowledge::family::plan_labels::SHORT_PLAN_RULE_LABELS,
-        connection_detail_signals: &[
-            culprit_model::resources::signal_id::SESSION_LENGTH,
-            culprit_model::resources::signal_id::SESSIONS_ABANDONED,
-        ],
-    };
+pub(crate) use culprit_postgres_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Postgres {
     fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
@@ -55,14 +30,7 @@ impl NativeEngineSpec for Postgres {
     }
 
     fn transaction_states(&self) -> &'static [&'static str] {
-        &[
-            "active",
-            "idle",
-            "idle in transaction",
-            "idle in transaction (aborted)",
-            "fastpath function call",
-            "disabled",
-        ]
+        culprit_postgres_knowledge::redact::TRANSACTION_STATES
     }
 
     fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {
@@ -74,11 +42,7 @@ impl NativeEngineSpec for Postgres {
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_check_kit::evidence::requirements::EvidencePolicy {
-            settings_sources: &[culprit_postgres_knowledge::scan_sources::ADVICE_SETTINGS.name],
-            operational_sources: culprit_postgres_knowledge::scan_sources::OPERATIONAL_COUNTER_SOURCES,
-            per_node_index_usage_source: None,
-        }
+        culprit_postgres_knowledge::analysis_policy::EVIDENCE_POLICY
     }
 
     fn configuration_applicability_problem(&self, snapshot: &crate::SnapshotDraft) -> Option<String> {
@@ -204,5 +168,40 @@ impl NativeEngineSpec for Postgres {
             source.is_unique,
             &source.key_names(),
         )
+    }
+
+    fn owns_database_replication(&self) -> bool {
+        true
+    }
+
+    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
+        matches!(target, culprit_protocol::CollectionTarget::Shared(_))
+    }
+
+    fn claims_replication_view(&self, source: &str) -> bool {
+        culprit_postgres_knowledge::replication::view_owner(source).is_some()
+    }
+
+    fn project_settings_format(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        observation: &culprit_protocol::settings::SettingObservation,
+    ) -> Option<culprit_model::catalog::Setting> {
+        (format == crate::telemetry::NativeSettingsFormat::PostgresSettings)
+            .then(|| culprit_postgres_knowledge::settings::cohort::project(observation))
+            .flatten()
+    }
+
+    fn settings_format_product_version(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        version: &str,
+    ) -> Option<(&'static str, String)> {
+        (format == crate::telemetry::NativeSettingsFormat::PostgresSettings).then(|| {
+            Some((
+                culprit_postgres_portable::PRIMARY_PRODUCT.id,
+                culprit_postgres_knowledge::settings::normalize_version(version)?,
+            ))
+        })?
     }
 }

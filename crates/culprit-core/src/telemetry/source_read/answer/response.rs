@@ -70,7 +70,7 @@ impl SourceReadAnswer {
             Self::Mssql(value) => return value.verify_reopened_selection(focus, response, complete),
             Self::Mysql(value) => response.matches_metadata_lock(value.metadata_lock(), complete)?,
             Self::Postgres(value) => value.matches_reopened_answer(focus, response)?,
-            Self::ReadableSecondaryRecovery(value) => value.matches_reopened_answer(focus, response)?,
+            Self::ReadableSecondaryRecovery(value) => response.matches_readable_secondary_recovery(value, focus)?,
         };
         matches.then_some(()).ok_or_else(|| culprit_model::locate_error!(invalid()))
     }

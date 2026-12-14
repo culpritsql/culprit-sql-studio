@@ -1,11 +1,13 @@
 //! SQL Server page-wait writer and task-holder focus planning.
 use super::{
-    ActivityObservation, ActivityScopeBasis, CollectionDescription, DiagnosticAnalysisIssue, DiagnosticEpisode,
-    DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, Result, invalid,
+    ActivityObservation, ActivityRequestFocus, ActivityScopeBasis, CollectionDescription, DiagnosticAnalysisIssue,
+    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal,
+    PageWaitFocusPlan, Result, invalid,
 };
 use crate::telemetry::{
-    ActivityFrameEvidence, ActivityWaitFocus, DiagnosticReport, MssqlDiagnosticFocus, MssqlDiagnosticSignal,
-    NativeDiagnosticReport, PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus, TelemetryRecord,
+    ActivityFrameEvidence, ActivityWaitFocus, DiagnosticActivityRow, DiagnosticReport, MssqlDiagnosticFocus,
+    MssqlDiagnosticSignal, NativeDiagnosticReport, PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus,
+    TelemetryRecord,
 };
 
 /// Receipt consistency over the exact canonical page row. Its caller authenticates the manifest/storage;
@@ -66,6 +68,44 @@ impl DiagnosticEpisode {
             return Err(culprit_model::locate_error!(invalid()));
         }
         Ok(DiagnosticFocusPlan::Ready(Box::new(question)))
+    }
+
+    /// Reconstruct a question from an original baseline row authenticated by the caller's outbox/recovery owner.
+    /// Receipt derivation checks consistency here; it cannot prove manifest membership or authenticate storage.
+    /// Native visibility may be partial, and a resolved episode may still owe analysis of its original evidence.
+    pub fn plan_page_wait_focus(
+        &self,
+        source: &CollectionDescription,
+        original: &ActivityObservation,
+        reference: &DiagnosticEvidenceRef,
+    ) -> Result<PageWaitFocusPlan> {
+        if !self.is_valid() {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let DiagnosticSignal::Mssql(signal @ MssqlDiagnosticSignal::PageWait { .. }) = &self.signal else {
+            return Ok(PageWaitFocusPlan::NotRequired);
+        };
+        if !self.owes_primary_analysis() {
+            return Ok(PageWaitFocusPlan::NotRequired);
+        }
+        DiagnosticActivityRow { reference, observation: original }.verify(source, &reference.capture_ref())?;
+        let scope = self.activity_scope_for_trigger(source, original)?;
+        if scope.source != self.scope.source
+            || scope.target.telemetry_id()? != self.scope.target.telemetry_id()?
+            || scope.population != self.scope.population
+            || scope.measurement_scope != self.scope.measurement_scope
+            || scope.partition != self.scope.partition
+        {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        let participant = ActivityRequestFocus::from_original(source, original, reference)?;
+        let plan = signal.plan_page_wait(self.scope.native_epoch.is_some(), participant, original);
+        if let PageWaitFocusPlan::Ready(focus) = &plan
+            && !self.matches_page_wait_focus(focus)
+        {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        Ok(plan)
     }
 }
 

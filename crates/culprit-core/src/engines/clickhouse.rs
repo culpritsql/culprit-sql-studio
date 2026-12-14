@@ -15,23 +15,12 @@ pub(crate) const CLICKHOUSE_OPERATIONAL_READ: CaptureRegistration = CaptureRegis
     plain_records: false,
 };
 
-pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
-    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
-        id: &culprit_clickhouse_portable::ID,
-        statements: culprit_check_kit::query_health::StatementPolicy::EMPTY,
-        large_value_advice: None,
-        assess_statistics: |_| Default::default(),
-        foreign_key_words: culprit_check_kit::engine_policy::ForeignKeyWords::NONE,
-        new_index_cost: None,
-        modify_existing_index: culprit_clickhouse_knowledge::guidance::modify_existing_index,
-        plan: &culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT,
-        brief_rules: &culprit_clickhouse_portable::BRIEF_RULES,
-        non_config_settings: &[],
-        short_plan_rule_labels: &[],
-        connection_detail_signals: &[],
-    };
+pub(crate) use culprit_clickhouse_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for ClickHouse {
+    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_clickhouse_knowledge::analysis_policy::EVIDENCE_POLICY
+    }
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_clickhouse_knowledge::sql_lint::CONTRIBUTION
     }
@@ -81,5 +70,18 @@ impl NativeEngineSpec for ClickHouse {
         _primary_key: Option<&crate::IndexStat>,
     ) -> culprit_model::catalog::TableDdlSource {
         guidance::table_ddl_source()
+    }
+
+    fn qualifies_operational_diagnostic_source(
+        &self,
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+        source: &str,
+    ) -> Option<std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility>> {
+        health::original::owns_operational_source(&target.engine(), source).then(|| {
+            health::original::qualifies_diagnostic_target(target, partition, source)
+                .then_some(())
+                .ok_or(culprit_protocol::DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
+        })
     }
 }

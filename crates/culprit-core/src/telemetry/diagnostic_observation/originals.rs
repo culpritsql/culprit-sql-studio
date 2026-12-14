@@ -83,7 +83,7 @@ impl DiagnosticOriginalEvidence {
             }
         }
         let preceding = frame.preceding(predecessors)?;
-        let member_incidents = frame.member_incidents(preceding.first().copied());
+        let member_incidents = super::replication_pressure::member_incidents(frame, preceding.first().copied());
         for trigger in frame.confirmed_from(&preceding)? {
             let reference = trigger.confirmation.reference.clone();
             let condition = DiagnosticOriginalCondition::Provider {

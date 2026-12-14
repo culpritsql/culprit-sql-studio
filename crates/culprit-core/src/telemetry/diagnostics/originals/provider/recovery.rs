@@ -18,11 +18,7 @@ impl ProviderIncidentSource {
                     .and_then(|snapshot| row.recorded_thread_group(snapshot))
                     .is_some_and(|point| point.accepting_work()),
                 (Self::Postgres(PostgresIncidentFamily::TimescaleJobs), _) => {
-                    header
-                        .timescale_original()
-                        .and_then(|original| original.freshness(row))
-                        .and_then(|point| point.behind_objective())
-                        == Some(false)
+                    header.timescale_original().is_some_and(|original| original.observes_healthy(row))
                 }
                 (Self::Mysql(family @ (MysqlIncidentFamily::Galera | MysqlIncidentFamily::Group)), _) => {
                     header
@@ -35,13 +31,11 @@ impl ProviderIncidentSource {
             },
             TelemetryRecord::Replication(row) if row.fits_source(header) => match (self, &row.fact) {
                 (Self::Mysql(MysqlIncidentFamily::Channels), ReplicationFact::Native(point)) => {
-                    row.source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
-                        && culprit_mysql_knowledge::incidents::channel_is_running(&point.measurements)
+                    culprit_mysql_knowledge::incidents::channel_running_from_sample(&row.source, point)
                 }
-                (Self::Mssql(MssqlIncidentFamily::AvailabilityGroups), ReplicationFact::Engine(_)) => matches!(
-                    row.fact.owner_sample().and_then(|sample| sample.availability_movement(&row.source)),
-                    Some(culprit_mssql::replication::samples::AvailabilityMovement::Running)
-                ),
+                (Self::Mssql(MssqlIncidentFamily::AvailabilityGroups), ReplicationFact::Engine(_)) => {
+                    row.fact.owner_sample().is_some_and(|sample| sample.is_running_availability_movement(&row.source))
+                }
                 _ => false,
             },
             _ => false,

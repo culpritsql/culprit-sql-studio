@@ -106,6 +106,19 @@ impl OutputLock for PostgresLockPoint {
 }
 
 impl PostgresLockPoint {
+    pub fn fits_focused_blocking_capture(
+        &self,
+        engine: &culprit_model::EngineId,
+        has_focused_blocking: bool,
+        observed_from: &str,
+        observed_until: &str,
+    ) -> bool {
+        *engine == crate::ID
+            && has_focused_blocking
+            && culprit_model::time::ObservationBounds::new(observed_from, observed_until)
+                .is_some_and(|bounds| bounds.contains(&self.observed_at))
+    }
+
     pub fn queue_point<Resource: From<PostgresRelationLockTag>>(
         &self,
     ) -> culprit_protocol::blocking::queue::QueuePoint<Resource> {

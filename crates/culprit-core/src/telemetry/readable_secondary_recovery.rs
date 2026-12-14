@@ -43,7 +43,8 @@ impl EngineFact {
     }
 
     pub(crate) fn matches_readable_secondary_recovery_answer(&self, answer: &ReadableSecondaryRecoveryAnswer) -> bool {
-        self.recovery_window().is_some_and(|window| answer.matches_window(&window))
+        self.recovery_window()
+            .is_some_and(|window| answer.matches_window(&window, supports_readable_secondary_recovery))
     }
 }
 

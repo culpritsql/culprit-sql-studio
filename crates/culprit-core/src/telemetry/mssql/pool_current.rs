@@ -27,26 +27,20 @@ pub fn mssql_pool_current_authority(source: &CollectionDescription) -> Result<Op
     }
     Ok(Some(authority))
 }
-impl crate::telemetry::WaitCounterBinding for WaitCounterObservation {
-    fn is_valid_for(&self, engine: culprit_model::EngineId) -> bool {
-        self.is_valid() && self.matches_mechanism(crate::engines::native_spec_for_id(&engine).wait_rules())
+pub(crate) fn mssql_wait_counter_fits_source(row: &WaitCounterObservation, source: &CollectionDescription) -> bool {
+    if source.target.engine() != culprit_mssql::ID || source.wait_counter_header().is_none() {
+        return false;
     }
-
-    fn fits_source(&self, source: &CollectionDescription) -> bool {
-        if source.wait_counter_header().is_none() {
-            return false;
+    let authority = match mssql_pool_current_authority(source) {
+        Ok(Some(authority)) => authority,
+        Ok(None) => {
+            return !(is_mssql_pool_shared_target(&source.target)
+                || requires_pool_wait_authority(&source.target.engine(), row.scope));
         }
-        let authority = match mssql_pool_current_authority(source) {
-            Ok(Some(authority)) => authority,
-            Ok(None) => {
-                return !(is_mssql_pool_shared_target(&source.target)
-                    || requires_pool_wait_authority(&source.target.engine(), self.scope));
-            }
-            Err(_) => return false,
-        };
-        authority.accepts_wait_counter(&self.source, self.scope, &self.reset)
-            && self.is_valid_for(culprit_portable_roster::engine_ids::MSSQL)
-    }
+        Err(_) => return false,
+    };
+    authority.accepts_wait_counter(&row.source, row.scope, &row.reset)
+        && crate::telemetry::WaitCounterBinding::is_valid_for(row, culprit_mssql::ID)
 }
 
 #[cfg(test)]

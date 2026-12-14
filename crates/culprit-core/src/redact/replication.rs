@@ -22,7 +22,7 @@ pub(super) fn redact(
         ReplicationFact::Native(_) => true,
     });
     for source in &mut read.sources {
-        if culprit_mssql::replication::samples::is_topology_source(&source.source) {
+        if sources.withholds_replication_topology_source(&source.source) {
             *source = StateSourceCoverage::unavailable(
                 source.source.clone(),
                 culprit_model::error::ErrorCode::Unsupported,

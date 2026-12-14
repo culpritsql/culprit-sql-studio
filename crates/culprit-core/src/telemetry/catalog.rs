@@ -9,7 +9,7 @@ use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::query_definitions::{NativeRetainedPlan, QueryDefinition, VersionedDefinition};
 pub type ObjectDefinitionRecord = culprit_protocol::query_definitions::ObjectDefinitionRecord<ObjectDefinitionFact>;
 mod mssql;
-pub(in crate::telemetry) use super::primitives::valid_local_time as local_time;
+pub(crate) use super::primitives::valid_local_time as local_time;
 
 use culprit_model::catalog::{CatalogEvidence, NativeCatalogDefinition};
 

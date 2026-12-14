@@ -794,6 +794,211 @@ fn interval(value: &str) -> bool {
         && scalar.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b':' | b'.' | b' ' | b'-' | b'+'))
 }
 
+pub type MeasuredResourceSample<Role> =
+    crate::resources::ResourceSample<Option<Box<crate::resources::ResourceMeasurement<Role>>>>;
+
+pub fn redact_resource_samples<Role>(
+    mut samples: Vec<MeasuredResourceSample<Role>>,
+    lookup: &StampLookup<'_>,
+) -> Result<Vec<MeasuredResourceSample<Role>>> {
+    if samples.iter().any(|sample| !sample.has_consistent_measurement()) {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    for sample in &mut samples {
+        if let Some(measurement) = &mut sample.measurement {
+            redact_resource_measurement_fields(&mut measurement.replica_id, &mut measurement.metrics, lookup);
+        }
+    }
+    samples
+        .iter()
+        .all(crate::resources::ResourceSample::has_consistent_measurement)
+        .then_some(samples)
+        .ok_or_else(|| CollectionStop::InvalidPage.error())
+}
+
+pub fn redact_space_usage(space: &mut crate::resources::SpaceUsage, lookup: &StampLookup<'_>) {
+    space.origin = None;
+    if space.name.contains(['/', '\\']) {
+        space.name = if let Some(token) = &space.name_token {
+            token.as_str().to_owned()
+        } else {
+            lookup.mask(SensitiveKind::FilePath, &space.name)
+        };
+    }
+    for part in &mut space.parts {
+        if part.name.contains(['/', '\\']) {
+            part.name = if let Some(token) = &part.name_token {
+                token.as_str().to_owned()
+            } else {
+                lookup.mask(SensitiveKind::FilePath, &part.name)
+            };
+        }
+    }
+}
+
+pub fn visit_space_usage(space: &crate::resources::SpaceUsage, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    visit_if_path(&space.name, visit);
+    for part in &space.parts {
+        visit_if_path(&part.name, visit);
+    }
+}
+
+pub fn redact_deadlock_report(
+    report: &mut crate::deadlock::DeadlockReport,
+    profile: &crate::Profile,
+    omitted_note: impl FnOnce() -> String,
+) {
+    report.source = crate::plan::deadlock::disclosure::source(&report.source).to_owned();
+    report.counted_since = report.counted_since.take().filter(|at| is_valid_timestamp(at));
+    for deadlock in &mut report.deadlocks {
+        crate::deadlock::redact_in(deadlock, profile);
+    }
+    if report.note.is_some() {
+        report.note = Some(profile.deadlock_limitation().unwrap_or_else(omitted_note));
+    }
+}
+
+pub fn redact_pressure_signal_with(
+    signal: &mut crate::resources::Signal,
+    profile: &crate::Profile,
+    lookup: &StampLookup<'_>,
+    render_explain: impl Fn(crate::i18n::CatalogKey<'static>) -> String,
+) {
+    signal.redact_label(lookup, |key, scope| profile.scoped_signal_label(key, scope));
+    redact_signal_health(signal, profile, render_explain);
+}
+
+fn redact_signal_health(
+    signal: &mut crate::resources::Signal,
+    profile: &crate::Profile,
+    render_explain: impl Fn(crate::i18n::CatalogKey<'static>) -> String,
+) {
+    if signal.healthy_message.take().is_some() || signal.healthy.as_ref().is_some_and(|text| !text.is_empty()) {
+        let explanation = profile.signal_rule(&signal.key).and_then(|rule| rule.explain);
+        signal.healthy = Some(explanation.map_or_else(|| "…".into(), render_explain));
+    }
+}
+
+pub fn redact_replica_status(
+    replica: &mut crate::resources::Replica,
+    names: ReplicaStatuses,
+    replication_omitted: impl FnOnce() -> String,
+) {
+    keep_declared(&mut replica.state, names.states);
+    keep_declared(&mut replica.sync, names.sync_modes);
+    keep_declared(&mut replica.wal_status, names.wal_states);
+    if let Some(error) = &mut replica.error
+        && !error.is_empty()
+    {
+        *error = replication_omitted();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn redact_pressure_base<'a, 's>(
+    p: &mut crate::resources::Pressure,
+    selected: &'a str,
+    profile: &crate::Profile,
+    lookup: &'a StampLookup<'s>,
+    transaction_states: &[&str],
+    replica_statuses: impl Fn(crate::resources::ReplicaRole) -> ReplicaStatuses,
+    render_explain: impl Fn(crate::i18n::CatalogKey<'static>) -> String,
+    replication_omitted: impl Fn() -> String,
+) -> PressureLabels<'a, 's> {
+    let labels = p.redact_labels(selected, lookup, |key, scope| profile.scoped_signal_label(key, scope));
+    if let Some(transaction) = &mut p.oldest_transaction {
+        keep_declared(&mut transaction.state, transaction_states);
+    }
+    for signal in &mut p.signals {
+        redact_signal_health(signal, profile, &render_explain);
+    }
+    for replica in &mut p.replicas {
+        redact_replica_status(replica, replica_statuses(replica.role), &replication_omitted);
+    }
+    labels
+}
+
+pub fn redact_catalog_schema_names<'a>(
+    grammar: &crate::dialect::grammar::GrammarProfile,
+    lookup: &StampLookup<'_>,
+    schemas: impl IntoIterator<Item = &'a mut String>,
+) {
+    if !grammar.two_part_relation_leads_with_database {
+        return;
+    }
+    for schema in schemas {
+        if !schema.is_empty()
+            && !grammar.redact_two_part_builtin_qualifiers.iter().any(|name| name.eq_ignore_ascii_case(schema))
+        {
+            *schema = lookup.mask(SensitiveKind::DatabaseName, schema);
+        }
+    }
+}
+
+pub fn redact_catalog_settings(
+    settings: &mut Vec<crate::catalog::Setting>,
+    profile: &crate::Profile,
+    recognizes_public_setting: impl Fn(&str, &str) -> bool,
+) {
+    if settings.is_empty() {
+        return;
+    }
+    let catalog = profile.catalog;
+    let public = |value: &str| {
+        value.is_empty()
+            || value.eq_ignore_ascii_case("on")
+            || value.eq_ignore_ascii_case("off")
+            || crate::plan::is_measurement(value.strip_prefix('-').unwrap_or(value))
+            || catalog.public_setting_states.iter().any(|state| value.eq_ignore_ascii_case(state))
+    };
+    settings.retain_mut(|setting| {
+        let server_default =
+            setting.scope == "server" && catalog.default_setting_values.iter().any(|(name, _)| *name == setting.name);
+        if !server_default && !recognizes_public_setting(&setting.scope, &setting.name) {
+            return false;
+        }
+        if setting.default_value.as_deref().is_some_and(|value| !public(value)) {
+            setting.default_value = None;
+        }
+        public(&setting.value)
+    });
+}
+
+pub fn redact_partition_parent(partition_of: &mut Option<String>, grammar: &crate::dialect::grammar::GrammarProfile) {
+    if let Some(parent) = partition_of {
+        *parent = crate::sql::redact_identifier_chain_for_grammar(parent, grammar).unwrap_or_else(|| "…".into());
+    }
+}
+
+pub fn sanitize_partition_expiry(
+    facts: &crate::catalog::PartitionExpiryFacts,
+    grammar: &crate::dialect::grammar::GrammarProfile,
+) -> Option<crate::catalog::PartitionExpiryFacts> {
+    if !facts.is_valid() {
+        return None;
+    }
+    let parent = crate::sql::redact_identifier_chain_for_grammar(&facts.parent, grammar)?;
+    let last_part = crate::sql::redact_identifier_chain_for_grammar(&facts.last_part, grammar)?;
+    let sanitized = crate::catalog::PartitionExpiryFacts {
+        parent,
+        parts: facts.parts,
+        last_part,
+        ends_on: facts.ends_on.clone(),
+        days_remaining: facts.days_remaining,
+    };
+    sanitized.is_valid().then_some(sanitized)
+}
+
+pub fn redact_table_storage_partitions(
+    storage: &mut crate::catalog::TableStorage,
+    grammar: &crate::dialect::grammar::GrammarProfile,
+) {
+    storage.partition_expiry = None;
+    crate::catalog::options::rewrite_partition_bounds(&mut storage.options, |bound| {
+        crate::sql::redact_partition_bound_for_grammar(bound, grammar)
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -191,6 +191,56 @@ pub fn retained_wal(point: &NativeCounterSet) -> Option<crate::file::SqliteFileH
     Some(crate::file::SqliteFileHealth { wal_bytes: Some(gauge.value.integer()? as f64), before: None })
 }
 
+pub enum RetainedSqliteRecord<'a> {
+    Setting(&'a SettingObservation),
+    ObjectDefinition { source: &'a str, object_type: Option<&'a str> },
+    CatalogCounters { source: &'a str, scope: MeasurementScope, object_type: &'a str, counter_count: usize },
+    CounterSet { source: &'a str, scope: MeasurementScope, counters: &'a NativeCounterSet },
+    Other,
+}
+
+pub fn validate_retained_record(
+    dataset: FileDataset,
+    expected_source: &str,
+    record: RetainedSqliteRecord<'_>,
+) -> Result<()> {
+    let accepted = match record {
+        RetainedSqliteRecord::Setting(row) => {
+            dataset == FileDataset::Settings && project_retained_setting(row, true).is_ok()
+        }
+        RetainedSqliteRecord::ObjectDefinition { source, object_type } => {
+            source == expected_source && object_type.is_some_and(|kind| accepts_catalog_kind(dataset, kind))
+        }
+        RetainedSqliteRecord::CatalogCounters { source, scope, object_type, counter_count } => {
+            source == expected_source
+                && scope == MeasurementScope::Database
+                && accepts_catalog_counters(dataset, object_type, counter_count)
+        }
+        RetainedSqliteRecord::CounterSet { source, scope, counters } => {
+            source == expected_source && scope == MeasurementScope::Database && accepts_counter_set(dataset, counters)
+        }
+        RetainedSqliteRecord::Other => false,
+    };
+    accepted.then_some(()).ok_or_else(invalid)
+}
+
+/// Extract at most one WAL health measurement for the matching SQLite file target.
+pub fn extract_single_wal_health<'a>(
+    snapshot_database: Option<&DatabaseIdentity>,
+    read_database: Option<&DatabaseIdentity>,
+    counter_sets: impl IntoIterator<Item = &'a NativeCounterSet>,
+) -> Result<Option<crate::file::SqliteFileHealth>> {
+    if snapshot_database != read_database {
+        return Err(invalid());
+    }
+    let mut measurements = counter_sets.into_iter().filter_map(retained_wal);
+    let health = measurements.next();
+    if measurements.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(health)
+}
+
 /// Admission to a registered selected dataset. Scan-only declarations cannot be captured here.
 pub struct SelectedRead {
     declaration: &'static reads::Read,

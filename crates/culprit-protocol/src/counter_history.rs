@@ -1,8 +1,12 @@
 //! Continuity of native counter readings across distinct captures of the same scoped record.
-use crate::{CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription};
+use crate::{
+    CollectionStop, DiagnosticEvidenceRef, NativeRecordIdentity, StateSnapshotDescription,
+    diagnostic_scope::DiagnosticScope,
+};
 use chrono::{DateTime, Utc};
 use culprit_model::{Counter, ObservationBounds};
 use culprit_model::{Result, locate_error, parse_utc_instant};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Maximum separation of observations admitted to the same counter history.
@@ -160,6 +164,90 @@ impl CounterEndpoint<'_> {
             return None;
         }
         self.value.get().checked_sub(earlier.value.get()).filter(|delta| *delta > 0)
+    }
+}
+
+pub trait CounterHistoryFamily: Copy + Eq {
+    fn depth(self) -> u32;
+}
+
+pub trait CounterHistoryCapture {
+    type Dataset;
+    type Family: CounterHistoryFamily;
+
+    fn counter_history_family(&self) -> Option<Self::Family>;
+    fn counter_history_database_series(&self) -> Option<Self::Family>;
+    fn counter_history_snapshot(&self) -> Option<&StateSnapshotDescription<Self::Dataset>>;
+    fn same_counter_history_origin(&self, other: &Self) -> bool;
+    fn same_counter_history_partition(&self, other: &Self) -> bool;
+}
+
+/// Bind the nearest originals by native clock. A capture with a changed or unknown owner interrupts continuity.
+pub fn counter_history_predecessors<'a, Source: CounterHistoryCapture + 'a>(
+    current: &Source,
+    candidates: impl IntoIterator<Item = (usize, &'a Source)>,
+) -> Result<Vec<usize>> {
+    let Some(family) = current.counter_history_family() else { return Ok(vec![]) };
+    let header =
+        current.counter_history_snapshot().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+    let mut times = Vec::new();
+    for (index, source) in candidates {
+        if !current.same_counter_history_origin(source) {
+            continue;
+        }
+        let admitted =
+            current.same_counter_history_partition(source) && source.counter_history_family() == Some(family);
+        let interruption = if admitted {
+            None
+        } else if source.counter_history_database_series() == Some(family) {
+            // A closer raw capture must block comparisons, even when its physical owner was lost.
+            Some(HistoryBoundary::UnqualifiedCapture)
+        } else {
+            continue;
+        };
+        let prior =
+            source.counter_history_snapshot().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+        times.push(HistoryWindow::snapshot(index, prior, interruption)?);
+    }
+    Ok(CounterHistory::before(&header.observed_from, times, family.depth())?.preceding)
+}
+
+pub trait AdjacentCounterReadings {
+    type Change;
+
+    fn changes_since(&self, prior: &Self) -> Vec<Self::Change>;
+}
+
+/// Bound at the original capture. The diagnostic scope already owns the target, partition and
+/// source. A pair needs only these coordinates and the two acquisition clocks to prove continuity.
+#[derive(Clone, Debug)]
+pub struct AdjacentCounters<ScopeSource, T> {
+    scope: Arc<DiagnosticScope<ScopeSource>>,
+    bounds: ObservationBounds,
+    readings: T,
+}
+
+impl<ScopeSource, T> AdjacentCounters<ScopeSource, T> {
+    pub fn new(scope: &Arc<DiagnosticScope<ScopeSource>>, bounds: ObservationBounds, readings: T) -> Self {
+        Self { scope: Arc::clone(scope), bounds, readings }
+    }
+
+    pub fn readings(&self) -> &T {
+        &self.readings
+    }
+
+    pub fn previous<'a>(&self, before: &'a Self) -> Option<&'a T> {
+        (self.scope.source == before.scope.source
+            && self.scope.target == before.scope.target
+            && self.scope.partition == before.scope.partition
+            && CounterHistory::continuous(before.bounds, self.bounds))
+        .then_some(&before.readings)
+    }
+}
+
+impl<ScopeSource, T: AdjacentCounterReadings> AdjacentCounters<ScopeSource, T> {
+    pub fn changes_since(&self, before: &Self) -> Vec<T::Change> {
+        self.previous(before).map_or_else(Vec::new, |prior| self.readings.changes_since(prior))
     }
 }
 

@@ -29,7 +29,7 @@ pub fn restore(details: &mut Value, source: &CollectionDescription) -> Result<()
 }
 
 impl CollectionDescription {
-    pub(in crate::telemetry::publication) fn restore_page_target_reference(&self, details: &mut Value) -> Result<()> {
+    pub(crate) fn restore_page_target_reference(&self, details: &mut Value) -> Result<()> {
         let Some(scope) = details.pointer_mut("/target/scope") else { return Ok(()) };
         match scope.get("kind").and_then(Value::as_str) {
             Some("request-database") => return Ok(()),

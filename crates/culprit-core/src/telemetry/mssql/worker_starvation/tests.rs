@@ -258,17 +258,17 @@ fn a_worker_queue_cannot_be_exported_as_grants_or_as_the_answer_to_an_unasked_qu
 #[test]
 fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
     let row = worker_queue();
-    assert!(row.has_positive_worker_queue());
+    assert!(row.mssql_has_positive_worker_queue());
     let mut wrong = row.clone();
     wrong.source = crate::source_id::PENDING_GRANTS.into();
-    assert!(!wrong.has_positive_worker_queue());
+    assert!(!wrong.mssql_has_positive_worker_queue());
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) =
         &mut wrong.body
     else {
         panic!()
     };
     queue.kind = QueueKind::MemoryGrants;
-    assert!(!wrong.has_positive_worker_queue());
+    assert!(!wrong.mssql_has_positive_worker_queue());
     let mut zero = row;
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) =
         &mut zero.body
@@ -277,7 +277,7 @@ fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
     };
     queue.count = "0".into();
     queue.longest_wait_ms = None;
-    assert!(!zero.has_positive_worker_queue());
+    assert!(!zero.mssql_has_positive_worker_queue());
 }
 
 #[test]

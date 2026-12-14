@@ -3,9 +3,9 @@
 use crate::telemetry::NativeDataset;
 use crate::{RecipeQualificationAssessment, telemetry::*};
 use culprit_model::error::Result;
-use culprit_mssql::resources::session_read::NativeSessionIntervalSummary;
-use culprit_mssql::resources::session_read::qualification::accounting::SessionBinding;
-use culprit_mssql::resources::session_read::qualification::{measurement_interval, qualification_gaps};
+use culprit_mssql::resources::session_read::qualification::{
+    accounting::SessionBinding, assess_captured_qualification,
+};
 
 pub fn assess_recipe_qualification(
     manifest: &CollectionManifest,
@@ -15,45 +15,21 @@ pub fn assess_recipe_qualification(
         SnapshotDataset::Native(NativeDataset::Mssql(dataset)) => Some(dataset),
         _ => None,
     });
-    let measured = captured_measurement(manifest, source);
-    let paid_window = manifest.read_metrics.as_ref().is_some_and(|metrics| {
-        metrics
-            .native_session_work
-            .as_deref()
-            .and_then(NativeSessionReadWork::as_mssql)
-            .and_then(|work| work.qualification_work.as_ref())
-            .is_some_and(|paid| {
-                paid.aggregate_budget == manifest.request.budget && paid.covers_source(metrics, manifest.source_queries)
-            })
-    });
-    Ok(RecipeQualificationAssessment::Refuse(qualification_gaps(
+    let metrics = manifest.read_metrics.as_ref();
+    let work = metrics.and_then(|m| m.native_session_work.as_deref()).and_then(NativeSessionReadWork::as_mssql);
+    let summary_work = metrics.and_then(|m| m.summary(Some(source)).ok()?.native_session_work).map(|b| *b);
+    let bounds = source.observation.snapshot().map(|s| (s.observed_from.as_str(), s.observed_until.as_str()));
+    let gaps = assess_captured_qualification(
         dataset,
-        measured.as_deref(),
-        paid_window,
+        manifest.description.as_ref() == Some(source),
+        metrics.is_none_or(ReadWorkMetrics::has_unconfirmed_work),
+        work,
+        summary_work,
+        source.target.database(),
+        bounds,
+        &manifest.request.budget,
         manifest.source_queries,
-    )))
-}
-
-fn captured_measurement(
-    manifest: &CollectionManifest,
-    source: &CollectionDescription,
-) -> Option<Box<NativeSessionIntervalSummary>> {
-    if manifest.description.as_ref() != Some(source) {
-        return None;
-    }
-    let metrics = manifest.read_metrics.as_ref()?;
-    if metrics.has_unconfirmed_work() {
-        return None;
-    }
-    let work = metrics.native_session_work.as_deref()?.as_mssql()?;
-    let measured = work.interval.as_ref()?.context.target.database()?;
-    let captured = source.observation.snapshot()?;
-    let summary = metrics.summary(Some(source)).ok()?.native_session_work?;
-    measurement_interval(
-        *summary,
-        measured,
-        source.target.database()?,
-        &captured.observed_from,
-        &captured.observed_until,
-    )
+        |paid| metrics.is_some_and(|m| paid.covers_source(m, manifest.source_queries)),
+    );
+    Ok(RecipeQualificationAssessment::Refuse(gaps))
 }

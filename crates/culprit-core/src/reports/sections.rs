@@ -157,6 +157,7 @@ impl SectionSet {
 
     pub(crate) fn is_bound_to(&self, snapshot: &SnapshotDraft) -> bool {
         let mut ids = std::collections::BTreeSet::new();
+        let owner = crate::engines::native_spec_for_id(&snapshot.server.engine);
         self.0.iter().all(|section| {
             let header = section.header();
             let origin = &header.provenance;
@@ -166,8 +167,7 @@ impl SectionSet {
                 && origin.scan_id.as_deref() == Some(snapshot.id.as_str())
                 && origin.taken_at.as_str() == snapshot.taken_at
                 && origin.database == snapshot.identity
-                && (header.id != culprit_mssql::suspect_pages::SOURCE
-                    || snapshot.server.engine == culprit_portable_roster::engine_ids::MSSQL)
+                && owner.permits_generic_section(&header.id)
         })
     }
 }

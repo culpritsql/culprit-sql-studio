@@ -61,14 +61,14 @@ impl NativeLockEvidence {
             Self::MssqlBlockingSession(point) => {
                 mssql_focus(source).is_some_and(|(_, bounds)| point.observed_within(&bounds))
             }
-            Self::Postgres(point) => {
-                source.target.engine() == culprit_portable_roster::engine_ids::POSTGRES
-                    && source.observation.focused_blocking_result().is_some()
-                    && source.observation.activity().is_some_and(|snapshot| {
-                        ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
-                            .is_some_and(|bounds| bounds.contains(&point.observed_at))
-                    })
-            }
+            Self::Postgres(point) => source.observation.activity().is_some_and(|snapshot| {
+                point.fits_focused_blocking_capture(
+                    &source.target.engine(),
+                    source.observation.focused_blocking_result().is_some(),
+                    &snapshot.observed_from,
+                    &snapshot.observed_until,
+                )
+            }),
         }
     }
 }

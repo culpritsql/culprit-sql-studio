@@ -28,6 +28,7 @@ pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::Ca
             culprit_model::catalog_key!("view.mysql_events.sharing_withheld"),
         ],
         SESSION_MEMORY_SOURCE => &[culprit_model::catalog_key!("view.session_memory.invalid_capture")],
+        culprit_model::coverage::sources::REPLICATION => &[culprit_model::catalog_key!("view.replication.invalid")],
         _ => &[],
     }
 }

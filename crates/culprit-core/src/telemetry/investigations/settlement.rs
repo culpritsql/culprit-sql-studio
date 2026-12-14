@@ -4,10 +4,10 @@ use super::{DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent, R
 use crate::telemetry::{
     DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome as Outcome, DiagnosticRevision, SourceReadStageState,
 };
-use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{
     DiagnosticAnalysisStatus as Status, SourceWorkState,
     collector_fleet::{DiagnosticAnalysisIssue as Issue, DiagnosticAttemptReceipt},
+    diagnostic_revision::{primary_investigation_progress, record_investigation_attempt},
 };
 
 impl DiagnosticInvestigationIntent {
@@ -18,17 +18,13 @@ impl DiagnosticInvestigationIntent {
         source_work: SourceWorkState,
         outcome: Outcome,
     ) -> Result<DiagnosticInvestigationEvent> {
-        let outcome = match (&self.focus, outcome) {
-            (
-                DiagnosticFocus::RecordedExecution { .. },
-                Outcome::Stopped {
-                    issue: Issue::SourceUnavailable { stopped: Some(CollectionStop::RetentionGap), .. },
-                },
-            ) => Outcome::Stopped { issue: Issue::NativeContextGone },
-            (_, outcome) => outcome,
-        };
-        let event = DiagnosticInvestigationEvent { intent: Box::new(self.clone()), attempt, source_work, outcome };
-        event.is_valid().then_some(event).ok_or_else(|| culprit_model::locate_error!(invalid()))
+        record_investigation_attempt(
+            self,
+            matches!(self.focus, DiagnosticFocus::RecordedExecution { .. }),
+            attempt,
+            source_work,
+            outcome,
+        )
     }
 }
 
@@ -46,7 +42,10 @@ impl DiagnosticEpisode {
             focus => {
                 let mut next = self.clone();
                 if self.source_reads.is_empty() && self.analysis.needs_work() {
-                    (next.analysis, next.issue) = primary_progress(focus, &event.outcome);
+                    (next.analysis, next.issue) = primary_investigation_progress(
+                        matches!(focus, DiagnosticFocus::RecordedExecution { .. }),
+                        &event.outcome,
+                    );
                 }
                 next
             }
@@ -79,17 +78,5 @@ impl DiagnosticEpisode {
             next
         };
         DiagnosticRevision::between(Some(self), next, at)
-    }
-}
-
-/// A retained execution is itself the answer. Other captures still need analysis of their original rows.
-fn primary_progress(focus: &DiagnosticFocus, outcome: &Outcome) -> (Status, Option<Issue>) {
-    match (focus, outcome) {
-        (DiagnosticFocus::RecordedExecution { .. }, Outcome::Stopped { issue: Issue::NativeContextGone }) => {
-            (Status::Unresolved, Some(Issue::NativeContextGone))
-        }
-        (DiagnosticFocus::RecordedExecution { .. }, Outcome::Captured { .. }) => (Status::Analyzed, None),
-        (_, Outcome::Stopped { issue }) => (Status::Deferred, Some(issue.clone())),
-        (_, Outcome::Admitted | Outcome::Captured { .. }) => (Status::Collecting, None),
     }
 }

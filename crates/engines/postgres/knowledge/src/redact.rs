@@ -12,6 +12,9 @@ use crate::timescale::jobs::evidence::{
     TimescaleJobProcedure, TimescaleJobRun, TimescaleJobState, TimescaleJobsSnapshot, TimescaleReportedJobState,
 };
 
+pub const TRANSACTION_STATES: &[&str] =
+    &["active", "idle", "idle in transaction", "idle in transaction (aborted)", "fastpath function call", "disabled"];
+
 pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
     match role {
         ReplicaRole::Slot => ReplicaStatuses {
@@ -41,6 +44,7 @@ pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::Ca
     match source {
         TIMESCALE_JOBS_SOURCE => &[culprit_model::catalog_key!("view.jobs.invalid")],
         crate::retention::RetentionCoverage::SOURCE => &[culprit_model::catalog_key!("view.cleanup.invalid")],
+        culprit_model::coverage::sources::REPLICATION => &[culprit_model::catalog_key!("view.replication.invalid")],
         _ => &[],
     }
 }

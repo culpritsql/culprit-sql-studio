@@ -82,7 +82,9 @@ impl SourceReadAnswer {
 
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::ReadableSecondaryRecovery(value) => value.is_valid(),
+            Self::ReadableSecondaryRecovery(value) => {
+                super::readable_secondary_recovery::recovery_answer_is_valid(value)
+            }
             Self::Mssql(answer) => answer.is_valid(),
             Self::Postgres(answer) => answer.is_valid(),
             Self::Mysql(answer) => answer.metadata_lock().is_valid(),
@@ -240,7 +242,7 @@ impl SourceReadFocus {
                 SourceReadAnswer::Postgres(PostgresAnswer::from_originals(question, originals)?)
             }
             SourceReadQuestion::ReadableSecondaryRecovery => SourceReadAnswer::ReadableSecondaryRecovery(Box::new(
-                ReadableSecondaryRecoveryAnswer::from_response(self, originals.response)?,
+                originals.response.readable_secondary_recovery_answer(self)?,
             )),
         })
     }

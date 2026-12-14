@@ -1,9 +1,6 @@
 //! SQL Server native facts (`MssqlFact`).
 
-use culprit_mssql::{
-    operations::transactions::MssqlCleanupHorizon, request_work::task_space::TaskRequestContext,
-    resources::files::MssqlDatabaseFile,
-};
+use culprit_mssql::{operations::transactions::MssqlCleanupHorizon, resources::files::MssqlDatabaseFile};
 
 use culprit_mssql::native_failures::extended_events::MssqlExtendedEventsSnapshot;
 
@@ -217,27 +214,7 @@ impl crate::ObservationBody {
         &self,
         owner: &culprit_model::EngineId,
     ) -> Option<(&ActivityKey, &NativeIdentity)> {
-        use culprit_mssql::operations::task_incidents::{RetainedTaskAllocation, TaskRequest};
-
-        let task = self.task_allocation()?;
-        let request = task.request.as_ref()?;
-        RetainedTaskAllocation {
-            user_allocated: task.user_allocated_pages.as_deref(),
-            user_released: task.user_deallocated_pages.as_deref(),
-            internal_allocated: task.internal_allocated_pages.as_deref(),
-            internal_released: task.internal_deallocated_pages.as_deref(),
-            checked_at_both_bounds: task.request_context() == TaskRequestContext::CheckedAtBounds,
-            statement: task.statement_identity.as_ref(),
-        }
-        .retaining_request(
-            owner,
-            TaskRequest {
-                key: &request.key,
-                statement: request.statement_identity.as_ref(),
-                session_generation_known: request
-                    .has_session_generation_authority_for_profile(crate::engines::native_policy::mssql()),
-            },
-        )
+        self.task_allocation()?.retaining_task_request(owner)
     }
 
     pub(crate) fn database_file(&self) -> Option<&MssqlDatabaseFile> {
@@ -278,22 +255,7 @@ pub fn bind_catalog_change(change: culprit_mssql::catalog::changes::CatalogChang
 pub fn bind_progress(
     read: culprit_mssql::request_work::progress::MssqlProgress,
 ) -> culprit_model::error::Result<crate::QueryProgress> {
-    use culprit_mssql::request_work::progress::CommandCompletion;
-    let mut progress = crate::QueryProgress::unobserved(&read.session, culprit_mssql::ID, read.taken_at);
-    progress.running = read.running;
-    progress.state = read.state;
-    progress.wait = read.wait;
-    progress.wait_ms = read.wait_ms;
-    progress.elapsed_ms = read.elapsed_ms;
-    progress.cpu_ms = read.cpu_ms;
-    progress.logical_reads = read.logical_reads;
-    progress.page_server_reads = read.page_server_reads;
-    progress.statement = read.statement;
-    progress.plan = read.plan.map(bind_plan).transpose()?;
-    progress.nodes = read.nodes;
-    progress.note = read.note;
-    progress.estimate = read.command_completion.map(CommandCompletion::estimate);
-    Ok(progress)
+    read.into_query_progress(bind_plan)
 }
 
 pub fn bind_query_compilation(

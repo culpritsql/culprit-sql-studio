@@ -1,10 +1,12 @@
 //! Immutable owner events describe admission and attempt history; they never approve native source work.
 use super::FocusIntent;
 use crate::{
-    DiagnosticCaptureRef, SourceWorkState,
+    CollectionTarget, DiagnosticAnalysisStatus, DiagnosticCaptureRef, SourceWorkState, capture_digest,
     collector_fleet::{DiagnosticAnalysisIssue, DiagnosticAttemptReceipt},
+    invalid_page,
+    source_read::ObservationOrdinal,
 };
-use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_model::{Result, error_detail::CollectionStop, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -84,5 +86,89 @@ impl<Intent: FocusIntent> DiagnosticInvestigationEvent<Intent> {
     /// The caller independently authenticates the original row and the selected source's cost artifact.
     pub fn matches_episode(&self, episode: &Intent::Episode) -> bool {
         self.is_valid() && self.intent.accepts_episode(episode)
+    }
+}
+
+pub enum QuestionStage<Selector, Question> {
+    Native(Selector),
+    SourceRead { question: Question, observation: ObservationOrdinal },
+}
+
+pub fn question_stage_key<Selector: Serialize, Question: Serialize>(
+    episode_id: &str,
+    question: QuestionStage<Selector, Question>,
+    target: &CollectionTarget,
+) -> Result<String> {
+    if !valid_digest(episode_id) {
+        return Err(culprit_model::locate_error!(invalid_page()));
+    }
+    match question {
+        QuestionStage::Native(selector) => {
+            capture_digest(&("diagnostic-question-stage-v3", episode_id, selector, target.telemetry_id()?))
+        }
+        QuestionStage::SourceRead { question, observation } => match observation {
+            ObservationOrdinal::Initial => {
+                capture_digest(&("diagnostic-source-question-stage-v1", episode_id, question, target.telemetry_id()?))
+            }
+            ObservationOrdinal::Continuation => capture_digest(&(
+                "diagnostic-source-question-continuation-v1",
+                episode_id,
+                question,
+                target.telemetry_id()?,
+            )),
+        },
+    }
+}
+
+/// The exact original capture and execution target identify the stage across revisions and restarts.
+pub fn population_stage_key<Selector: Serialize>(
+    selector: &Selector,
+    requires_original_population: bool,
+    original: &DiagnosticCaptureRef,
+    execution_target: &CollectionTarget,
+) -> Result<String> {
+    if !requires_original_population || !original.is_valid() {
+        return Err(culprit_model::locate_error!(invalid_page()));
+    }
+    capture_digest(&("diagnostic-activity-population-stage-v1", original, selector, execution_target.telemetry_id()?))
+}
+
+/// A recorded execution that has aged out cannot be collected again by retrying the same question.
+pub fn record_investigation_attempt<Intent: FocusIntent + Clone>(
+    intent: &Intent,
+    is_recorded_execution: bool,
+    attempt: Option<DiagnosticAttemptReceipt>,
+    source_work: SourceWorkState,
+    outcome: DiagnosticInvestigationOutcome,
+) -> Result<DiagnosticInvestigationEvent<Intent>> {
+    let outcome = match (is_recorded_execution, outcome) {
+        (
+            true,
+            DiagnosticInvestigationOutcome::Stopped {
+                issue: DiagnosticAnalysisIssue::SourceUnavailable { stopped: Some(CollectionStop::RetentionGap), .. },
+            },
+        ) => DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::NativeContextGone },
+        (_, outcome) => outcome,
+    };
+    let event = DiagnosticInvestigationEvent { intent: Box::new(intent.clone()), attempt, source_work, outcome };
+    event.is_valid().then_some(event).ok_or_else(|| culprit_model::locate_error!(invalid_page()))
+}
+
+/// A retained execution is itself the answer. Other captures still need analysis of their original rows.
+pub fn primary_investigation_progress(
+    is_recorded_execution: bool,
+    outcome: &DiagnosticInvestigationOutcome,
+) -> (DiagnosticAnalysisStatus, Option<DiagnosticAnalysisIssue>) {
+    match (is_recorded_execution, outcome) {
+        (true, DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::NativeContextGone }) => {
+            (DiagnosticAnalysisStatus::Unresolved, Some(DiagnosticAnalysisIssue::NativeContextGone))
+        }
+        (true, DiagnosticInvestigationOutcome::Captured { .. }) => (DiagnosticAnalysisStatus::Analyzed, None),
+        (_, DiagnosticInvestigationOutcome::Stopped { issue }) => {
+            (DiagnosticAnalysisStatus::Deferred, Some(issue.clone()))
+        }
+        (_, DiagnosticInvestigationOutcome::Admitted | DiagnosticInvestigationOutcome::Captured { .. }) => {
+            (DiagnosticAnalysisStatus::Collecting, None)
+        }
     }
 }

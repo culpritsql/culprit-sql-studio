@@ -169,6 +169,21 @@ impl ReplicationMemberReading {
             && self.counters.valid_for(&self.member)
             && ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
     }
+
+    pub fn intervals_since(&self, before: &Self) -> Vec<ReplicationMemberInterval> {
+        ReplicationMemberCondition::ALL
+            .into_iter()
+            .filter_map(|condition| ReplicationMemberInterval::between(condition, before, self))
+            .collect()
+    }
+
+    pub fn contains_interval(&self, interval: &ReplicationMemberInterval) -> bool {
+        interval.is_valid() && self == &interval.after
+    }
+
+    pub fn matches_interval(&self, before: &Self, interval: &ReplicationMemberInterval) -> bool {
+        ReplicationMemberInterval::between(interval.condition, before, self).as_ref() == Some(interval)
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

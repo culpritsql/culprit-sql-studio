@@ -99,6 +99,7 @@ pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::Ca
         (activity::TASK_SPACE.id, &[catalog_key!("view.task_space.invalid_capture")]),
         (culprit_model::Source::CURRENT_REQUEST_MEMORY.name, &[catalog_key!("view.request_memory.invalid_capture")]),
         (query_store::QUERY_STORE.id, &[catalog_key!("view.page_server_reads.invalid")]),
+        (crate::read_sources::replication::REPLICATION.id, &[catalog_key!("view.replication.invalid")]),
     ];
     ISSUES.iter().find_map(|&(id, keys)| (id == source).then_some(keys)).unwrap_or_default()
 }
@@ -229,6 +230,71 @@ pub fn redact_page_server_read_summary(summary: &mut PageServerReadSummary) -> R
         *native = None;
     }
     Ok(())
+}
+
+/// Partition memory-clerk candidates from MSSQL performance-counter sets and mask remaining counters.
+pub fn redact_mssql_resource_counters(
+    samples: Vec<culprit_model::native_counters::NativeCounterSet>,
+    profile: &culprit_model::Profile,
+    lookup: &StampLookup<'_>,
+) -> (bool, Result<Vec<culprit_model::native_counters::NativeCounterSet>>) {
+    let (clerks, counters): (Vec<_>, Vec<_>) =
+        samples.into_iter().partition(crate::resources::memory_clerks::memory_clerk_candidate);
+    let perf_profile = crate::resources::performance::profile_for_owner(profile);
+    let redacted = culprit_model::redact::redact_resource_counters(
+        counters,
+        crate::resources::performance::PERFORMANCE_COUNTER_WITHHELD_PROPERTY,
+        |sample| match perf_profile.filter(|profile| profile.matches(sample)) {
+            Some(profile) => {
+                profile.validate(sample)?;
+                Ok(true)
+            }
+            None => Ok(false),
+        },
+        lookup,
+    );
+    (!clerks.is_empty(), redacted)
+}
+
+pub fn redact_tuning_advice(
+    tuning: &mut crate::workload_advice::TuningAdvice,
+    grammar: &culprit_model::dialect::grammar::GrammarProfile,
+    failure_omitted: impl Fn() -> String,
+    recommendation_reason_omitted: impl Fn() -> String,
+) {
+    for option in &mut tuning.automatic_tuning {
+        option.reason = option.reason.as_deref().map(|reason| {
+            match crate::workload_advice::AutomaticTuningReason::classify(reason) {
+                crate::workload_advice::AutomaticTuningReason::Code(code) => code.as_str().into(),
+                crate::workload_advice::AutomaticTuningReason::Other(_) => failure_omitted(),
+            }
+        });
+    }
+    for recommendation in &mut tuning.recommendations {
+        recommendation.script =
+            recommendation.script.as_deref().map(|sql| culprit_model::sql::redact_sql_for_grammar(sql, grammar));
+        recommendation.reason = recommendation
+            .reason
+            .as_deref()
+            .map(|reason| if reason.is_empty() { String::new() } else { recommendation_reason_omitted() });
+    }
+    for forced in &mut tuning.forced_plans {
+        forced.last_failure_reason = forced.last_failure_reason.as_deref().map(|reason| {
+            match crate::workload_advice::FailureReason::classify(reason) {
+                crate::workload_advice::FailureReason::Code(code) => code.as_str().into(),
+                crate::workload_advice::FailureReason::Other(_) => failure_omitted(),
+            }
+        });
+    }
+    for hint in &mut tuning.hints {
+        hint.hint = culprit_model::sql::redact_expression_for_grammar(&hint.hint, grammar);
+        hint.last_failure_reason = hint.last_failure_reason.as_deref().map(|reason| {
+            match crate::workload_advice::FailureReason::classify(reason) {
+                crate::workload_advice::FailureReason::Code(code) => code.as_str().into(),
+                crate::workload_advice::FailureReason::Other(_) => failure_omitted(),
+            }
+        });
+    }
 }
 
 pub fn redact_configured_log_rates(read: &mut ConfiguredLogRateRead, lookup: &StampLookup<'_>) -> Result<()> {

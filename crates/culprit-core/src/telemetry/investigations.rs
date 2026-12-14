@@ -5,7 +5,7 @@ export_bindings!(DiagnosticInvestigationIntent, DiagnosticInvestigationLineage,)
 use super::{
     CollectionDescription, CollectionRequest, Deserialize, DiagnosticEpisode, DiagnosticFocus, Error,
     FocusedRecipeKind, RecipeDescriptor, RecipeExecutionAdmission, RecipeSelector, Result, Serialize,
-    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TS, source_read,
+    SourceReadExecutionScope, SourceReadFocus, SourceReadQuestion, TS,
 };
 use culprit_model::{ComponentVersion, Digest};
 use culprit_model::{error_detail::CollectionStop, valid_digest};
@@ -38,7 +38,7 @@ pub struct DiagnosticInvestigationIntent {
 /// Owner-written provenance retained before source authentication or description. The complete admitted question
 /// stays available even when the request/native header carries only its original capture association.
 /// It records structural provenance, never permission to dispatch or a replacement for the source's verifier.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
 pub struct DiagnosticInvestigationLineage {
     pub intent_key: Digest,
@@ -91,41 +91,9 @@ impl DiagnosticInvestigationIntent {
     }
 }
 
-pub(super) enum QuestionStage {
-    Native(RecipeSelector),
-    SourceRead { question: SourceReadQuestion, observation: source_read::ObservationOrdinal },
-}
-pub(super) fn question_stage_key(
-    episode_id: &str,
-    question: QuestionStage,
-    target: &CollectionTarget,
-) -> Result<String> {
-    if !valid_digest(episode_id) {
-        return Err(culprit_model::locate_error!(invalid()));
-    }
-    match question {
-        QuestionStage::Native(selector) => culprit_protocol::capture_digest(&(
-            "diagnostic-question-stage-v3",
-            episode_id,
-            selector,
-            target.telemetry_id()?,
-        )),
-        QuestionStage::SourceRead { question, observation } => match observation {
-            source_read::ObservationOrdinal::Initial => culprit_protocol::capture_digest(&(
-                "diagnostic-source-question-stage-v1",
-                episode_id,
-                question,
-                target.telemetry_id()?,
-            )),
-            source_read::ObservationOrdinal::Continuation => culprit_protocol::capture_digest(&(
-                "diagnostic-source-question-continuation-v1",
-                episode_id,
-                question,
-                target.telemetry_id()?,
-            )),
-        },
-    }
-}
+pub(super) type QuestionStage =
+    culprit_protocol::diagnostic_revision::QuestionStage<RecipeSelector, SourceReadQuestion>;
+pub(super) use culprit_protocol::diagnostic_revision::question_stage_key;
 
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
@@ -141,14 +109,24 @@ impl RecipeSelector {
         original: &DiagnosticCaptureRef,
         execution_target: &CollectionTarget,
     ) -> Result<String> {
-        if !self.requires_original_population() || !original.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        culprit_protocol::capture_digest(&(
-            "diagnostic-activity-population-stage-v1",
-            original,
+        culprit_protocol::diagnostic_revision::population_stage_key(
             self,
-            execution_target.telemetry_id()?,
-        ))
+            self.requires_original_population(),
+            original,
+            execution_target,
+        )
+    }
+}
+
+#[cfg(test)]
+mod owner_tests {
+    use culprit_model::EngineOwners;
+
+    #[test]
+    fn hyperscale_log_component_read_declares_mssql_fixed_owner() {
+        assert_eq!(
+            <crate::telemetry::HyperscaleLogComponentRead as EngineOwners<culprit_model::EngineId>>::FIXED_OWNER,
+            Some(culprit_portable_roster::engine_ids::MSSQL)
+        );
     }
 }

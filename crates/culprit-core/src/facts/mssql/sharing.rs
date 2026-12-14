@@ -7,7 +7,7 @@ use crate::telemetry::{ActivityObservation, CachedRuntimeRead, SourceObservation
 use crate::{Observation, ObservationBody};
 use culprit_model::{GrammarProfile, Result, SensitiveKind, StampLookup};
 use culprit_mssql::redact::snapshot;
-use culprit_protocol::{CollectionStop, redact::FactShareDisposition};
+use culprit_protocol::redact::FactShareDisposition;
 
 pub(in crate::facts) trait SharedSnapshot {
     fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str));
@@ -73,25 +73,23 @@ fn project_cache(
     labels: &mut SourceLabels<'_, '_>,
     lookup: &StampLookup<'_>,
 ) -> Result<()> {
-    // Captured reads are indivisible. A new source or key must never acquire
-    // the original receipt, nor repair an invalid uncaptured payload.
-    if !read.is_valid() || read.is_captured() {
-        return Err(CollectionStop::InvalidPage.error());
-    }
-    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut read.description.observation
-    else {
-        return Err(CollectionStop::InvalidPage.error());
-    };
-    snapshot::CacheRead {
-        target: &mut read.description.target,
-        partition: &mut read.description.partition,
-        source: &mut read.description.source,
-        sources: &mut header.sources,
-        observations: &mut read.observations,
-    }
-    .redact(labels, lookup, |row| match &mut row.body {
-        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(runtime))) => Some(runtime.as_mut()),
-        _ => None,
-    })?;
-    read.is_valid().then_some(()).ok_or_else(|| CollectionStop::InvalidPage.error())
+    read.redact_uncaptured(
+        labels,
+        lookup,
+        |description| match &mut description.observation {
+            SourceObservation::Snapshot { snapshot: header, header: None, scope: None } => Some((
+                &mut description.target,
+                &mut description.partition,
+                &mut description.source,
+                header.sources.as_mut_slice(),
+            )),
+            _ => None,
+        },
+        |row| match &mut row.body {
+            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlCachedRuntime(runtime))) => {
+                Some(runtime.as_mut())
+            }
+            _ => None,
+        },
+    )
 }

@@ -5,7 +5,6 @@ use super::{
 };
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
-use culprit_postgres_knowledge::transaction_metadata::MAX_TRANSACTION_METADATA_OBSERVATIONS;
 use culprit_protocol::{CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, TelemetryStream};
 
 mod question;
@@ -13,14 +12,12 @@ mod question;
 mod answer;
 pub use answer::SourceReadAnswer;
 mod stage;
+pub use culprit_protocol::source_read::MAX_SOURCE_READ_STAGES;
 pub(in crate::telemetry) use culprit_protocol::source_read::ObservationOrdinal;
 
 pub type SourceReadStageState = culprit_protocol::source_read::SourceReadStageState<SourceReadAnswer>;
 pub type SourceReadStage = culprit_protocol::source_read::SourceReadStage<SourceReadFocus, SourceReadAnswer>;
 pub type SourceReadStages = culprit_protocol::source_read::SourceReadStages<SourceReadFocus, SourceReadAnswer>;
-
-/// The initial stage for each question is already counted once.
-pub const MAX_SOURCE_READ_STAGES: usize = SourceReadQuestion::COUNT + MAX_TRANSACTION_METADATA_OBSERVATIONS - 1;
 
 mod followup;
 mod lifecycle;
@@ -37,6 +34,7 @@ pub use mssql::{CurrentExecutionPrerequisite, MssqlAnswer, MssqlPrerequisite};
 pub use mysql::{MetadataLockContextAnswer, MysqlAnswer, MysqlPrerequisite};
 pub use postgres::{PostgresAnswer, PostgresPrerequisite, TransactionMetadataContinuation};
 pub use readable_secondary_recovery::ReadableSecondaryRecoveryAnswer;
+pub(crate) use readable_secondary_recovery::{recovery_answer_is_valid, recovery_answer_matches_observation};
 
 pub use question::SourceReadQuestion;
 /// Only compilation history requires a prior gateway answer. A native log-governance wait is itself the
@@ -317,6 +315,14 @@ impl SourceReadFocus {
         }
     }
 }
+
+#[cfg(test)]
+const _: () = assert!(
+    MAX_SOURCE_READ_STAGES
+        == SourceReadQuestion::COUNT
+            + culprit_postgres_knowledge::transaction_metadata::MAX_TRANSACTION_METADATA_OBSERVATIONS
+            - 1
+);
 
 #[cfg(test)]
 pub(super) mod tests;

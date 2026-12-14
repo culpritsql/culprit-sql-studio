@@ -23,24 +23,25 @@ pub fn incidents(report: &IncidentReadReport) -> String {
     }
     append(&mut output, t!("incident.cli.caller_qualification"));
     for incident in &report.incidents {
+        let engine = culprit_core::telemetry::SessionNativeContext::incident_engine(incident);
         output.push_str("\n\n");
         output.push_str(&t!("incident.cli.victim", victim = preview(&incident.victim_summary)));
         if let Some(caller) = &incident.caller
             && !incident.affected_queries.iter().any(|query| query.caller.as_ref() == Some(caller))
         {
-            append_caller(&mut output, Some(caller));
+            append_caller(&mut output, engine.as_ref(), Some(caller));
         }
         for query in &incident.affected_queries {
-            append_query(&mut output, t!("incident.cli.affected", query = query_text(query)), query);
+            append_query(&mut output, engine.as_ref(), t!("incident.cli.affected", query = query_text(query)), query);
         }
         for query in &incident.culprit_queries {
-            append_query(&mut output, t!("incident.cli.culprit", query = query_text(query)), query);
+            append_query(&mut output, engine.as_ref(), t!("incident.cli.culprit", query = query_text(query)), query);
         }
         if incident.culprit_queries.is_empty() {
             append(&mut output, t!("incident.cli.culprit_unknown"));
         }
         for query in &incident.candidate_queries {
-            append_query(&mut output, t!("incident.cli.candidate", query = query_text(query)), query);
+            append_query(&mut output, engine.as_ref(), t!("incident.cli.candidate", query = query_text(query)), query);
         }
         append(
             &mut output,
@@ -69,7 +70,12 @@ fn query_text(query: &DerivedIncidentQuery) -> String {
     }
 }
 
-fn append_query(output: &mut String, label: String, query: &DerivedIncidentQuery) {
+fn append_query(
+    output: &mut String,
+    engine: Option<&culprit_model::EngineId>,
+    label: String,
+    query: &DerivedIncidentQuery,
+) {
     append(output, label);
     if let Some(scope) = query.identity.as_ref().and_then(culprit_core::DerivedQueryIdentity::shared_scope_label) {
         append(output, preview(&scope));
@@ -77,15 +83,17 @@ fn append_query(output: &mut String, label: String, query: &DerivedIncidentQuery
     if let Some(role) = &query.causal_role {
         append(output, t!("incident.cli.causal_role", explanation = preview(&role.explanation.message().render())));
     }
-    append_caller(output, query.caller.as_ref());
+    append_caller(output, engine, query.caller.as_ref());
 }
-fn append_caller(output: &mut String, caller: Option<&DerivedCaller>) {
+fn append_caller(output: &mut String, engine: Option<&culprit_model::EngineId>, caller: Option<&DerivedCaller>) {
     let Some(caller) = caller else {
         append(output, t!("incident.cli.caller_unavailable"));
         return;
     };
     append(output, request_labels::client(caller.client.as_ref()));
-    if let Some(step) = culprit_core::telemetry::SessionNativeContext::reported_agent_step(caller) {
+    if let Some(step) =
+        engine.and_then(|engine| culprit_core::telemetry::SessionNativeContext::reported_agent_step(engine, caller))
+    {
         append(
             output,
             t!("incident.cli.caller_agent_step", job = preview(&step.job_id), step = preview(&step.step_id)),
@@ -136,7 +144,7 @@ mod tests {
             evidence: vec![],
         };
         let mut output = String::new();
-        append_query(&mut output, "query".into(), &query);
+        append_query(&mut output, Some(&culprit_portable_roster::engine_ids::MSSQL), "query".into(), &query);
         assert!(output.contains("foreign"));
         assert!(!output.contains('\u{1b}'));
         assert!(output.len() < 1400);
@@ -145,12 +153,20 @@ mod tests {
         };
         *database = None;
         let mut output = String::new();
-        append_query(&mut output, "query".into(), &query);
+        append_query(&mut output, Some(&culprit_portable_roster::engine_ids::MSSQL), "query".into(), &query);
         assert!(output.contains(&t!("view.synthesis.shared_database_unknown")));
     }
 
     #[test]
-    fn sql_agent_tsql_step_caller_renders_qualified_step_label_only_when_reported() {
+    fn sql_agent_tsql_step_caller_renders_qualified_step_label_only_when_reported_by_mssql() {
+        use culprit_core::DerivedIncident;
+        use culprit_model::derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext};
+        use culprit_postgres_knowledge::family::activity_point::BackendSample;
+        use culprit_protocol::{
+            CollectedEvidenceMetrics, IncidentDatabaseSelector, activity::ActivitySessionContext,
+            reports::incident_history_report::IncidentHistoryReport,
+        };
+
         let actor = ActivityKey {
             session: NativeActivityIdentity { id: "55".into(), generation: "native-login".into() },
             request: Some(NativeActivityIdentity { id: "0".into(), generation: "native-request".into() }),
@@ -181,17 +197,115 @@ mod tests {
                     host: None,
                 }),
                 session_context: None,
-                evidence,
+                evidence: evidence.clone(),
             }),
-            evidence: vec![],
+            evidence: vec![evidence.clone()],
         };
         let mut output = String::new();
-        append_query(&mut output, "culprit".into(), &query);
+        append_query(&mut output, Some(&culprit_portable_roster::engine_ids::MSSQL), "culprit".into(), &query);
         assert!(output.contains("10111213-2021-3031-4041-505152535455"), "{output}");
         assert!(output.contains("step 3"), "{output}");
+
+        for foreign in [
+            culprit_portable_roster::engine_ids::POSTGRES,
+            culprit_portable_roster::engine_ids::MYSQL,
+            culprit_portable_roster::engine_ids::SQLITE,
+        ] {
+            let mut foreign_output = String::new();
+            append_query(&mut foreign_output, Some(&foreign), "culprit".into(), &query);
+            assert!(
+                !foreign_output.contains("10111213-2021-3031-4041-505152535455"),
+                "non-MSSQL report must not attribute SQL Agent step: {foreign_output}"
+            );
+            assert!(
+                culprit_core::telemetry::SessionNativeContext::reported_agent_step(
+                    &foreign,
+                    query.caller.as_ref().unwrap(),
+                )
+                .is_none()
+            );
+        }
+
+        // Full IncidentReadReport check: non-MSSQL or unattributed reports never render an SQL Agent step.
+        let samples: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../../fixtures/incident-history.sample.json")).unwrap();
+        let history: IncidentHistoryReport = serde_json::from_value(samples["ongoing"].clone()).unwrap();
+        let messages: culprit_protocol::derived_diagnosis::messages::DerivedIncidentMessages =
+            serde_json::from_str(include_str!("../../../../../fixtures/incident-history.sample.messages.json"))
+                .unwrap();
+        let mut entry = history.entries[0].clone();
+        entry.followup_recipe = Some("postgres.blocking".into());
+        let mut incident = DerivedIncident {
+            analysis_id: digest(b"incident-agent-step-test"),
+            database: Some(IncidentDatabaseSelector::from_key(&digest(b"route")).unwrap()),
+            display: DerivedDisplayContext { connection_alias: "alias".into(), environment: None, database_name: None },
+            entry,
+            original_interval: None,
+            revision_reference: evidence,
+            victim_summary: messages.victim_summary.render(),
+            affected_queries: vec![],
+            culprit_queries: vec![query.clone()],
+            candidate_queries: vec![],
+            attribution_status: DerivedAttributionStatus::Established,
+            mechanism: None,
+            developer_action: messages.developer_action.render(),
+            verification: messages.verification.render(),
+            caller: None,
+            messages,
+        };
+        let mut report = IncidentReadReport {
+            database: incident.database.clone().unwrap(),
+            from: "2020-01-01T12:00:00Z".into(),
+            until: "2020-01-01T12:10:00Z".into(),
+            recorded_before: "2020-01-01T13:00:00Z".into(),
+            discovery_complete: true,
+            incidents: vec![incident.clone()],
+            analyses: vec![],
+            history,
+            relationships: vec![],
+            gaps: vec![],
+            archive_work: CollectedEvidenceMetrics {
+                selected_rows: 0,
+                queries: 0,
+                pages: 0,
+                returned_rows: 0,
+                response_bytes: 0,
+                proof_bytes: 0,
+                recovery_objects: 0,
+                recovery_bytes: 0,
+            },
+            candidate_rows: 0,
+        };
+        let pg_rendered = incidents(&report);
+        assert!(
+            !pg_rendered.contains("10111213-2021-3031-4041-505152535455"),
+            "PostgreSQL incident report must not attribute SQL Agent step: {pg_rendered}"
+        );
+
+        // Even if followup_recipe is MSSQL, a Postgres BackendSample on the caller rejects MSSQL attribution.
+        incident.entry.followup_recipe = Some("mssql.blocking".into());
+        let mssql_rendered = incidents(&IncidentReadReport { incidents: vec![incident.clone()], ..report.clone() });
+        assert!(mssql_rendered.contains("10111213-2021-3031-4041-505152535455"), "{mssql_rendered}");
+
+        incident.culprit_queries[0].caller.as_mut().unwrap().session_context = Some(Box::new(ActivitySessionContext {
+            lifecycle: BackendSample::lifecycle(false),
+            login_age_ms: None,
+            last_request_end_age_ms: None,
+            client_library: None,
+            client_process_id: None,
+            native: Some(Box::new(culprit_core::telemetry::SessionNativeContext::Postgres(BackendSample {
+                database_oid: Some("1".into()),
+                database_name: Some("shop".into()),
+                backend_type: Some("client backend".into()),
+            }))),
+        }));
+        report.incidents = vec![incident];
+        let mismatched_rendered = incidents(&report);
+        assert!(!mismatched_rendered.contains("10111213-2021-3031-4041-505152535455"), "{mismatched_rendered}");
+
         query.caller.as_mut().unwrap().client.as_mut().unwrap().application = Some("app-worker".into());
         let mut ordinary = String::new();
-        append_query(&mut ordinary, "culprit".into(), &query);
+        append_query(&mut ordinary, Some(&culprit_portable_roster::engine_ids::MSSQL), "culprit".into(), &query);
         assert!(!ordinary.contains("10111213-2021-3031-4041-505152535455"));
     }
 }

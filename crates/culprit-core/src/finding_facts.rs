@@ -21,6 +21,10 @@ impl FindingFacts {
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
     }
+
+    pub fn native_evidence_owners(&self) -> culprit_model::OwnerWalkResult<Vec<culprit_model::EngineId>> {
+        culprit_model::OwnerVisitor::collect(self).map(|claims| claims.owners().to_vec())
+    }
 }
 
 impl culprit_model::finding::RecordedFindingMessages for FindingFacts {

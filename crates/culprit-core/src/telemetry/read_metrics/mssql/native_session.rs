@@ -19,8 +19,10 @@ mod qualification {
     mod tests;
 }
 
-use culprit_mssql::resources::session_read::{MAX_NATIVE_SESSION_WORK_BYTES, SessionReadSource};
-use culprit_mssql::resources::session_read::{NativeReadSettlement, NativeSessionReadSummary};
+use culprit_mssql::resources::session_read::{
+    MAX_NATIVE_SESSION_WORK_BYTES, NativeSessionReadSummary, SessionReadSource,
+};
+use culprit_protocol::read_metrics::NativeReadSettlement;
 
 /// Concrete accounting is recursive through the host's read-metrics and observation union.
 pub type MssqlSessionReadWork =

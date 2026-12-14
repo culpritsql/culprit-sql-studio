@@ -733,6 +733,8 @@ fn export_protocol_declarations() {
     CollectionResource::<()>::export(&config).unwrap();
     OutboxEntry::<()>::export(&config).unwrap();
     OutboxStatus::<()>::export(&config).unwrap();
+    secondary_recovery::ReadableSecondaryRecoveryAnswer::export(&config).unwrap();
+    read_metrics::NativeReadSettlement::export(&config).unwrap();
 }
 
 #[test]

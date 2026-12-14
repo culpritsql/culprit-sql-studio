@@ -295,6 +295,14 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     RecordedProviderAcquisition ProviderAcquisitionReport ObservedProbeAttempt ObservedScanAttempt
     DiagnosticReport
     HeadKind
+    ConnectionSecurity ConnectionSecurityInfo
+    SaveWarehouseConnection WarehouseAnalysisLimitations WarehouseAwsProfile WarehouseAzureProfile
+    WarehouseConnectionInfo WarehouseConnectionRef WarehouseConnectionSettings WarehouseEndpoint WarehouseRecovery
+    WindowJobsPoint WindowMemoryGrantKind WindowMemoryGrantPoint WindowReplicationPoint
+    RecipeQualificationState SessionActionRequest SessionActionRoute ResourceDiscoveryRequest
+    ReadableSecondaryRecoveryAnswer NativeReadSettlement
+    protocol/CollectionResourceFields protocol/OutboxEntryFields protocol/OutboxStatusFields
+    protocol/RecipeQualificationSummaryFields protocol/WarehouseIncidentViewFields
 """.split())
 
 
@@ -303,11 +311,14 @@ WORKSPACE = frozenset(name + ".ts" for name in """
     Catalog CatalogColumn CatalogTable ConnectionInfo ConnectionSaveWarning ConnectionSettings
     DeviceCodePrompt EventLog EventsRequest ImportCandidate ImportSelection ImportSkipReason ImportSource
     Mark NewConnection ParsedConnection PopulationReports ReportSummary SaveQuery SavedQuery SignInEvent SkippedImport
+    ImportedNativeEvents NativeLogAnalysis NativeLogArtifact NativeLogFormat
 """.split())
 CLOUD = frozenset({"Cloud.ts", "DiscoveredDatabase.ts", "DiscoveryResult.ts", "discovery.json"})
 CORE_REPLIES = frozenset({
     "PublishedDatabaseResource.ts", "PublishedResources.ts", "WarehouseArtifactReport.ts", "WarehouseWindowReport.ts",
     "FleetInventory.ts", "FleetSchedule.ts", "FleetTarget.ts", "ScheduledCollection.ts",
+    "WarehouseIncidentView.ts", "RecipeQualificationSummary.ts", "CollectionResource.ts",
+    "OutboxEntry.ts", "OutboxStatus.ts",
 })
 
 # Concrete Rust reply instantiations reached by recursive Core exports. Protocol owns the public
@@ -352,7 +363,7 @@ WRITERS = {
     "mssql-knowledge": ("culprit-mssql", ("bindings::export_engine_declarations",)),
     "mysql-knowledge": ("culprit-mysql-knowledge", ("bindings::export_engine_declarations",)),
     "sqlite-knowledge": ("culprit-sqlite-knowledge", ("bindings::export_engine_declarations",)),
-    "core": ("culprit-core", ("export_bindings_", "export_source_catalog", "export_clickhouse_observation_sources")),
+    "core": ("culprit-core", ("export_bindings_", "export_source_catalog")),
     "core-replies": ("culprit-core", ("export_composed_reply_types",)),
     "workspace": ("culprit-workspace", ("::export_types",)),
     "cloud": ("culprit-cloud", ("export_discovery_bindings",)),
@@ -413,7 +424,7 @@ def binding_owners():
             DocdbIndex DocdbTable DocdbStatementMetrics StatementRetryCounts YsqlIndexBuildProgress YsqlMaintenanceProgressObservation
             YsqlStorageOperation YugabyteDiagnosticIncident YsqlStorageRequest YsqlTerminationObservation YugabyteFact
         """.split()),
-        "clickhouse-knowledge": frozenset(name + ".ts" for name in """
+        "clickhouse-knowledge": frozenset({"clickhouse-observation-sources.json"} | {name + ".ts" for name in """
             ClickHouseActivityMinute ClickHouseAsyncInsert ClickHouseCurrentRequestWorkObservation
             ClickHouseDiskSpace ClickHouseDistributedQueue ClickHouseDistributedRegression
             ClickHouseExecution ClickHouseExecutionPressure ClickHouseFailure ClickHouseIncident
@@ -425,8 +436,9 @@ def binding_owners():
             ClickHouseReplica ClickHouseReplicationTask ClickHouseRequestIdentity ClickHouseViewEvent
             ClickHouseWorkerExecution ClickHouseWorkerPoolMinute ClickHouseWorkerPoolWindow ClickhouseFact
             ClickHouseOriginalCondition WindowClickHouseCapture
-        """.split()),
+        """.split()}),
         "mssql-knowledge": frozenset(name + ".ts" for name in """
+            CollectedPageServerReadsAnalysis
             MssqlRecoveryEndpoint MssqlRedoRequest
 
             RetainedPlanProvenance MssqlCachedDefinition MssqlCachedPayload MssqlModuleParameters MssqlParameterContextProof MssqlRelationalInputBinding MssqlRelationalInputProof MssqlRetainedPlanDefinition
@@ -450,7 +462,7 @@ def binding_owners():
             MssqlReadableResourceHistory MssqlReadableResourceLimitation MssqlResourceReplicaRole
             MssqlCurrentPlanUnavailable MssqlCurrentRequestPlan MssqlCurrentRequestWork MssqlCurrentRequestWorkObservation
             MssqlSessionReadWork
-            MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadSettlement NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
+            MssqlSessionReadInterval MssqlSessionReadPoint NativeReadOwnerBinding NativeReadWorkIssue NativeReadWorkState NativeSessionIntervalSummary NativeSessionReadSummary
             MssqlAgentJobActivity MssqlAgentJob MssqlAgentStep ReportedMssqlAgentStep MssqlAgentHistory MssqlAgentContextBound MssqlAgentSession MssqlAgentService MssqlAgentContext MssqlAgentObject MssqlAgentAccess MssqlAgentCapability MssqlAgentAvailability MssqlAgentVisibility MssqlAgentMetadataRecheck MssqlAgentJobsMetadata
             AgentHistoryIdentity AgentActiveIdentity AgentActiveTime AgentHistoryTime AgentExecutionDiagnostics
             CompileHistory MssqlCompilationStage MssqlCompilationTimings MssqlQueryCompilation

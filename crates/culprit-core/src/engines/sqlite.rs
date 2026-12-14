@@ -6,7 +6,6 @@ use super::{NativeEngineSpec, OperationalDashboard};
 use crate::facts::sqlite::selected;
 use crate::retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection};
 use culprit_sqlite_knowledge::guidance;
-use culprit_sqlite_portable as portable;
 
 pub(super) struct Sqlite;
 
@@ -28,29 +27,12 @@ pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
     ..SQLITE_FILE_READ
 };
 
-static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolicy =
-    culprit_check_kit::engine_policy::PlanAnalysisPolicy {
-        insight_rules: culprit_sqlite_knowledge::plan_labels::PLAN_RULES,
-        ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT
-    };
-
-pub(crate) static ANALYSIS_POLICY: culprit_check_kit::engine_policy::EngineAnalysisPolicy =
-    culprit_check_kit::engine_policy::EngineAnalysisPolicy {
-        id: &portable::ID,
-        statements: culprit_check_kit::query_health::StatementPolicy::EMPTY,
-        large_value_advice: None,
-        assess_statistics: |_| Default::default(),
-        foreign_key_words: culprit_sqlite_knowledge::foreign_key_words::FOREIGN_KEYS,
-        new_index_cost: None,
-        modify_existing_index: culprit_sqlite_knowledge::guidance::modify_existing_index,
-        plan: &PLAN_ANALYSIS_POLICY,
-        brief_rules: &portable::BRIEF_RULES,
-        non_config_settings: &[],
-        short_plan_rule_labels: &[],
-        connection_detail_signals: &[],
-    };
+pub(crate) use culprit_sqlite_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Sqlite {
+    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_sqlite_knowledge::analysis_policy::EVIDENCE_POLICY
+    }
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_sqlite_knowledge::sql_lint::CONTRIBUTION
     }

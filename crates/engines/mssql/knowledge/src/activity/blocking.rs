@@ -36,6 +36,39 @@ pub struct BlockingLookup {
     pub owner_sessions: Vec<NativeActivityIdentity>,
 }
 
+impl BlockingLookup {
+    pub fn from_focus<SessionCtx, Lock>(
+        focus: &culprit_protocol::activity::ActivityRequestFocus<
+            culprit_protocol::activity::RequestPoint<SessionCtx, Lock>,
+        >,
+    ) -> Result<Self>
+    where
+        SessionCtx: culprit_protocol::activity::RequestSession,
+        Lock: culprit_protocol::activity::ActivityLock,
+    {
+        validate_blocking_focus(
+            focus.is_blocking_focus(),
+            &focus.source,
+            &focus.target,
+            focus.original.has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE),
+            focus.database_writable,
+            &focus.partition,
+        )?;
+        let owners = focus
+            .original
+            .wait
+            .iter()
+            .flat_map(|wait| &wait.owners)
+            .filter_map(culprit_protocol::ActivityWaitOwner::session);
+        Ok(Self {
+            origin: focus.request_origin().into_owned(),
+            epoch: focus.epoch.clone(),
+            query_hash: focus.original.query_hash.clone(),
+            owner_sessions: owners.collect(),
+        })
+    }
+}
+
 pub type BlockingRead = culprit_protocol::activity::NativeBlockingRead<MssqlActivityPoint>;
 
 #[cfg(test)]

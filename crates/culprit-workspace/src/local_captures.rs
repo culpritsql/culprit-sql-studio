@@ -302,6 +302,7 @@ pub(crate) fn denied_capture_scope(name: &str) -> culprit_model::error::Error {
 /// Private construction keeps the raw read/projection boundary inside the original-capture owner.
 #[derive(Debug)]
 pub struct LocalPageServerReads {
+    pub(crate) engine: culprit_model::EngineId,
     report: Box<PageServerReadReport>,
     history_from: String,
     history_until: String,

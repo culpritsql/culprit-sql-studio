@@ -47,6 +47,18 @@ pub type PageServerReadReport<Ref, Read> = culprit_mssql_portable::reports::page
     ReferenceCoverage,
 >;
 
+pub type CapturedPageServerReadEntryIdentity = PageServerReadEntryIdentity<CapturedRecordReference>;
+pub type CapturedPageServerReadEntry = PageServerReadEntry<CapturedRecordReference, DiagnosticEvidenceRef>;
+pub type CapturedPageServerReadReport = PageServerReadReport<CapturedRecordReference, CapturedReadRef>;
+
+#[derive(serde::Serialize, ts_rs::TS, Clone, Debug)]
+pub struct CollectedPageServerReadsAnalysis<Context> {
+    pub context: Context,
+    /// Original definition source, complete native rows, receipts, gaps and archive acquisition bounds.
+    pub definition_context: Option<Box<Context>>,
+    pub report: CapturedPageServerReadReport,
+}
+
 pub struct ArchiveRead<'a, S> {
     pub source: &'a S,
     pub read: &'a CapturedReadRef,

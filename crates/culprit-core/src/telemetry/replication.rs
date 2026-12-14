@@ -47,9 +47,7 @@ pub fn mysql_channel_observation(measurements: NativeCounterSet) -> Result<Repli
 
 /// The same covered view qualifies an empty read, a retained row and its exported owner.
 pub(super) fn view_owner(source: &str) -> Option<EngineId> {
-    culprit_postgres_knowledge::replication::view_owner(source)
-        .or_else(|| culprit_mysql_knowledge::replication::view_owner(source))
-        .or_else(|| culprit_mssql::replication::samples::view_owner(source))
+    <dyn crate::NativeEngineSpec>::claimed_replication_view_owner(source)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
@@ -73,7 +71,7 @@ impl ReplicationObservation {
                             .admission_owner()
                             .is_none_or(|engine| culprit_protocol::require_capture_owner(&self.fact, &engine).is_ok())
                 }
-                None => culprit_mssql::replication::samples::view_owner(&self.source).is_none(),
+                None => !<dyn crate::NativeEngineSpec>::any_engine_requires_replication_fact(&self.source),
             }
     }
 

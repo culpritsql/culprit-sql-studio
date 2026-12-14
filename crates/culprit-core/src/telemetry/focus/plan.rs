@@ -4,7 +4,7 @@ use super::{
     CollectionStop, DiagnosticEvidenceRef, DiagnosticFocus, ObservationBounds, Result,
 };
 use crate::telemetry::{DiagnosticActivityRow, DiagnosticEpisode, DiagnosticScope, DiagnosticSignal};
-use crate::telemetry::{ExportedRecord, MssqlDiagnosticSignal, TelemetryRecord};
+use crate::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_model::error::Error;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 mod mssql;
@@ -72,7 +72,7 @@ impl DiagnosticEpisode {
         ActivityRequestFocus::from_original(source, original, reference)
     }
 
-    fn activity_scope_for_trigger(
+    pub(super) fn activity_scope_for_trigger(
         &self,
         source: &CollectionDescription,
         original: &ActivityObservation,
@@ -89,53 +89,6 @@ impl DiagnosticEpisode {
             return Err(culprit_model::locate_error!(invalid()));
         }
         source.diagnostic_scope()
-    }
-
-    /// Reconstruct a question from an original baseline row authenticated by the caller's outbox/recovery owner.
-    /// Receipt derivation checks consistency here; it cannot prove manifest membership or authenticate storage.
-    /// Native visibility may be partial, and a resolved episode may still owe analysis of its original evidence.
-    pub fn plan_page_wait_focus(
-        &self,
-        source: &CollectionDescription,
-        original: &ActivityObservation,
-        reference: &DiagnosticEvidenceRef,
-    ) -> Result<PageWaitFocusPlan> {
-        if !self.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { statement_identity, resource, .. }) =
-            &self.signal
-        else {
-            return Ok(PageWaitFocusPlan::NotRequired);
-        };
-        if !self.owes_primary_analysis() {
-            return Ok(PageWaitFocusPlan::NotRequired);
-        }
-        DiagnosticActivityRow { reference, observation: original }.verify(source, &reference.capture_ref())?;
-        let scope = self.activity_scope_for_trigger(source, original)?;
-        if scope.source != self.scope.source
-            || scope.target.telemetry_id()? != self.scope.target.telemetry_id()?
-            || scope.population != self.scope.population
-            || scope.measurement_scope != self.scope.measurement_scope
-            || scope.partition != self.scope.partition
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let Some(participant) = ActivityRequestFocus::from_original(source, original, reference)? else {
-            return Ok(PageWaitFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
-        };
-        if self.scope.native_epoch.is_none()
-            || statement_identity.is_none()
-            || original.scope != ActivityScopeBasis::RequestDatabase
-            || original.wait.as_ref().and_then(|wait| wait.native_type.as_ref()).is_none()
-        {
-            return Ok(PageWaitFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
-        }
-        let focus = ActivityWaitFocus { participant, resource: resource.clone() };
-        if !self.matches_page_wait_focus(&focus) {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        Ok(PageWaitFocusPlan::Ready(Box::new(focus)))
     }
 }
 

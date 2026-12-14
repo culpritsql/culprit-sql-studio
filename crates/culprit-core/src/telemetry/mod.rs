@@ -95,7 +95,10 @@ pub use mssql::{
     suspect_page_sample, table_memory_context, table_memory_from_capture, table_memory_from_original,
     validate_change_capture, worker_point_fits_source,
 };
-pub(crate) use mssql::{component_read, retained_suspect_pages_from_captured, selected_suspect_pages_description};
+pub(crate) use mssql::{
+    component_read, mssql_wait_counter_fits_source, retained_suspect_pages_from_captured,
+    selected_suspect_pages_description,
+};
 pub use mssql::{full_text_point_fits_source, instance_resource_read, table_memory_point_fits_source};
 pub use mysql::MetadataLockContextReceipt;
 pub use mysql::{
@@ -144,7 +147,7 @@ mod runtime;
 mod runtime_distributions;
 mod settings;
 mod source_partition;
-mod source_read;
+pub(crate) mod source_read;
 pub use source_read::{
     CurrentExecutionPrerequisite, MAX_SOURCE_READ_STAGES, MetadataLockContextAnswer, MssqlAnswer, MssqlPrerequisite,
     MysqlAnswer, MysqlPrerequisite, PostgresAnswer, PostgresPrerequisite, ReadableSecondaryRecoveryAnswer,
@@ -233,7 +236,6 @@ pub(crate) use jobs::{
     agent_metadata_matches_source, timescale_metadata_accepts, timescale_metadata_matches_snapshot,
     timescale_metadata_matches_source,
 };
-pub(crate) use maintenance_progress::maintenance_matches_waiter;
 pub use maintenance_progress::{MaintenanceProgressSnapshot, bind_postgres_maintenance, bind_yugabyte_maintenance};
 pub use observation::{
     ActivityCaptureHeader, CollectionDescription, CollectionSelection, DiagnosticCaptureDescription,
@@ -266,6 +268,7 @@ pub use settings::{
     CapturedPoolSettingsRead, NativeSettingsContext, NativeSettingsFormat, RecordedPoolSettingsRead,
     mssql_pool_settings_membership, validate_mssql_pool_settings_read,
 };
+pub(crate) use state::mssql_local_resource_accepts_partition;
 pub use state::{NativeDataset, PagedSnapshotDescription, SnapshotDataset, StateSnapshotDescription};
 pub use statement_counters::StatementCounterSnapshot;
 pub type CollectionResource = culprit_protocol::CollectionResource<TelemetryCollection>;
@@ -328,7 +331,7 @@ pub type CollectionRequest = culprit_protocol::CollectionRequestFields<Collectio
 
 impl culprit_protocol::collection_selection::SnapshotAdmission<ActivityObservation> for NativeDataset {
     fn permits_settings_source(source: &str, subject: &CollectionSubject) -> bool {
-        culprit_mssql::resources::pool::settings::permits_pool_source(source, subject)
+        <dyn crate::engines::NativeEngineSpec>::permits_any_settings_source(source, subject)
     }
 
     fn validate_focus(
@@ -521,21 +524,18 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
         })?;
         return Ok(true);
     }
-    if let Some(accepted) = source.mysql_sample_verdict(row) {
+    if let Some(accepted) =
+        crate::engines::native_spec_for_id(&source.target.engine()).unscoped_operational_sample_verdict(source, row)?
+    {
         return Ok(accepted);
     }
     Ok(match &row.body {
         ObservationBody::CounterSet(sample) => {
-            let native_source = row.source.as_str();
-            source.accepts_unscoped_counter_set(sample, &row.observed_sample())?
-                && culprit_mysql_knowledge::reads::native::operational::counter_set_fits(
-                    &source.target,
-                    source.observation.collection(),
-                    native_source,
-                    sample,
-                )
+            sample.is_valid()
+                && <dyn crate::engines::NativeEngineSpec>::claimed_counter_set_owner(sample, row.source.as_str())
+                    .is_none_or(|owner| owner == source.target.engine())
         }
-        ObservationBody::OperationalSpace(point) => point.fits_source(source),
+        ObservationBody::OperationalSpace(_) => false,
         ObservationBody::Sequence(_) => {
             matches!(dataset, Some(SnapshotDataset::Operational | SnapshotDataset::Sequences))
         }

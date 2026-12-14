@@ -259,6 +259,261 @@ fn redact_connection_source(source: &mut String, known_sources: &BTreeSet<String
     }
 }
 
+/// Engine-declared source naming, error, and counter vocabulary hooks for [`SourceLabels`].
+pub trait SourceLabelPolicy {
+    fn is_registered_source(&self, source: &str) -> bool;
+    fn is_public_evidence_issue(&self, source: &str, key: &str) -> bool;
+    fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String>;
+    fn transaction_states(&self) -> &'static [&'static str];
+    fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool;
+}
+
+/// The same mapping covers the native header, row and attached coverage.
+pub trait SourceLabelProjector {
+    type Row;
+    fn name(&mut self, raw: &str) -> String;
+    fn observation(&mut self, row: &mut Self::Row);
+    /// Publish all labels of one read together, or release them all on refusal.
+    fn try_read<T>(&mut self, project: impl FnOnce(&mut Self) -> Result<T>) -> Result<T>;
+}
+
+pub struct SourceLabels<'a, 's, P> {
+    policy: P,
+    lookup: &'a StampLookup<'s>,
+    detached: culprit_model::redact::DetachedLabels,
+}
+
+impl<'a, 's, P: SourceLabelPolicy> SourceLabels<'a, 's, P> {
+    pub fn new(policy: P, lookup: &'a StampLookup<'s>) -> Self {
+        Self { policy, lookup, detached: culprit_model::redact::DetachedLabels::default() }
+    }
+
+    pub fn policy(&self) -> &P {
+        &self.policy
+    }
+
+    pub fn try_read<T>(&mut self, project: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let start = self.detached.checkpoint();
+        let result = project(self);
+        if result.is_err() {
+            self.detached.rollback(start);
+        }
+        result
+    }
+
+    pub fn statement_error(&self, profile: &culprit_model::Profile, error: &str) -> String {
+        self.policy.public_statement_error(profile, error).unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into())
+    }
+
+    pub fn transaction_states(&self) -> &'static [&'static str] {
+        self.policy.transaction_states()
+    }
+
+    pub fn project_replication(
+        &mut self,
+        sample: &mut culprit_model::replication::NativeReplicationSample,
+    ) -> Result<()> {
+        let lookup = self.lookup;
+        let mut names = Vec::new();
+        for counter in &sample.measurements.counters {
+            names.push((counter.key.clone(), counter.native_name.clone()));
+        }
+        for gap in &sample.measurements.ratio_gaps {
+            names.push((gap.key.clone(), gap.native_name.clone()));
+        }
+        let declared: BTreeSet<(String, String)> =
+            names.into_iter().filter(|(key, name)| self.policy.declares_replication_counter(key, name)).collect();
+        culprit_model::redact::redact_native_replication_with_labels(
+            sample,
+            lookup,
+            |kind, value| self.project(kind, value),
+            |key, name| declared.contains(&(key.to_owned(), name.to_owned())),
+        )
+    }
+
+    pub fn name(&mut self, source: &str) -> String {
+        if self.policy.is_registered_source(source) {
+            return source.to_owned();
+        }
+        self.detached.distinct(SensitiveKind::SourceName, source, self.lookup)
+    }
+
+    pub fn project(&mut self, kind: SensitiveKind, value: &str) -> String {
+        match kind {
+            SensitiveKind::SourceName => self.name(value),
+            _ => self.detached.distinct(kind, value, self.lookup),
+        }
+    }
+
+    pub fn public_evidence_issue(&self, source: &str, message: Option<&culprit_model::i18n::Message>) -> bool {
+        let Some(culprit_model::i18n::Message::Catalog { key, arguments }) = message else { return false };
+        arguments.is_empty() && self.policy.is_public_evidence_issue(source, key.as_str())
+    }
+
+    pub fn note(
+        &mut self,
+        note: &mut culprit_model::CollectorNote,
+        grammar: &culprit_model::dialect::grammar::GrammarProfile,
+        omitted: impl FnOnce() -> culprit_model::i18n::Message,
+    ) {
+        if note.table.is_none() && self.public_evidence_issue(&note.collector, note.message.source()) {
+            note.refresh_language();
+        } else {
+            note.message.set(omitted());
+        }
+        note.collector = self.name(&note.collector);
+        note.table = note
+            .table
+            .as_deref()
+            .and_then(|table| culprit_model::sql::redact_identifier_chain_for_grammar(table, grammar));
+    }
+
+    pub fn outcome(
+        &mut self,
+        source: &mut culprit_model::coverage::SourceOutcome,
+        omitted: impl FnOnce() -> culprit_model::i18n::Message,
+    ) {
+        if self.public_evidence_issue(
+            &source.source,
+            source.reason.as_ref().and_then(culprit_model::LocalizedText::source),
+        ) {
+            source.refresh_language();
+        } else if let Some(reason) = &mut source.reason {
+            reason.set(omitted());
+        }
+        source.source = culprit_model::SourceId::try_from(self.name(&source.source))
+            .expect("a valid source ID or a bounded public label");
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn redact_observation_envelope(
+        &mut self,
+        is_valid_sample: bool,
+        has_provider_sample_key: bool,
+        key: &mut String,
+        window: &mut Option<culprit_model::ObservationWindow>,
+        identity: &mut Option<culprit_model::NativeIdentity>,
+        source: &mut crate::ObservedSourceId,
+        coverage: &mut Option<culprit_model::coverage::SourceOutcome>,
+        omitted: impl FnOnce() -> culprit_model::i18n::Message,
+    ) {
+        if !is_valid_sample {
+            key.clear();
+            *window = None;
+        } else if has_provider_sample_key {
+            *key = self.project(SensitiveKind::ObservationId, key);
+        }
+        *identity = None;
+        *source = self.name(source).into();
+        if let Some(coverage) = coverage {
+            self.outcome(coverage, omitted);
+        }
+    }
+}
+
+pub fn redact_wait_stat(
+    wait: &mut culprit_model::waits::NamedWait,
+    wait_rules: &crate::wait_semantics::WaitRules,
+    matches_display_label: impl Fn(&str) -> bool,
+) {
+    if culprit_model::wait_categories::known_category_class(&wait.category).is_none() {
+        wait.category = culprit_model::REDACTED_PLACEHOLDER.into();
+    }
+    if let Some(name) = &wait.wait_type
+        && culprit_model::wait_categories::known_category_class(name).is_none()
+        && wait_rules.mechanism(name).is_none()
+        && !matches_display_label(name)
+    {
+        wait.wait_type = None;
+    }
+}
+
+pub fn redact_wait_counters<Authority: crate::wait_semantics::snapshot::WaitCounterAuthority>(
+    mut read: Box<crate::wait_semantics::snapshot::WaitCounterSnapshot<Authority>>,
+    engine: &culprit_model::EngineId,
+    wait_rules: &crate::wait_semantics::WaitRules,
+    lookup: &StampLookup<'_>,
+    mut rename_source: impl FnMut(&str) -> String,
+) -> Result<Box<crate::wait_semantics::snapshot::WaitCounterSnapshot<Authority>>> {
+    if read.checked_for(engine, wait_rules).is_none() || read.pool_current.is_some() {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    if let Some(ObservationReadContext::Native { context }) = &mut read.context {
+        redact_read_context(context, lookup);
+    }
+    for source in &mut read.sources {
+        source.source = rename_source(&source.source);
+    }
+    for row in &mut read.observations {
+        row.source = rename_source(&row.source);
+        if wait_rules.mechanism(&row.wait_type).is_none() {
+            row.wait_type = lookup.mask(SensitiveKind::WaitType, &row.wait_type);
+        }
+        if let culprit_model::ResetMarker::Generation(generation) = &mut row.reset {
+            *generation = lookup.mask(SensitiveKind::ResetGeneration, generation);
+        }
+    }
+    read.checked_for(engine, wait_rules).ok_or_else(|| CollectionStop::InvalidPage.error())?;
+    Ok(read)
+}
+
+pub fn visit_wait_counters<Authority>(
+    read: &crate::wait_semantics::snapshot::WaitCounterSnapshot<Authority>,
+    visit: &mut dyn FnMut(SensitiveKind, &str),
+) {
+    if let Some(ObservationReadContext::Native { context }) = &read.context {
+        visit_read_context(context, visit);
+    }
+    for source in &read.sources {
+        visit(SensitiveKind::SourceName, &source.source);
+    }
+    for row in &read.observations {
+        visit(SensitiveKind::SourceName, &row.source);
+        visit(SensitiveKind::WaitType, &row.wait_type);
+        if let culprit_model::ResetMarker::Generation(generation) = &row.reset {
+            visit(SensitiveKind::ResetGeneration, generation);
+        }
+    }
+}
+
+pub fn redact_statement_work<Row: crate::StatementObservation>(
+    mut read: Box<crate::StatementCounterSnapshot<Row>>,
+    lookup: &StampLookup<'_>,
+    sources: &mut impl SourceLabelProjector<Row = Row>,
+    mut sample_mut: impl FnMut(&mut Row) -> Option<(&mut String, &mut StatementCounterSample)>,
+) -> Result<Box<crate::StatementCounterSnapshot<Row>>> {
+    if !read.is_valid_read(false) {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    if let Some(context) = &mut read.context {
+        redact_read_context(context, lookup);
+    }
+    read.source = sources.name(&read.source);
+    read.coverage.source.clone_from(&read.source);
+    for row in &mut read.observations {
+        sources.observation(row);
+        let Some((key, sample)) = sample_mut(row) else {
+            return Err(CollectionStop::InvalidPage.error());
+        };
+        *key = redact_statement_counter_sample(sample, lookup)?;
+    }
+    read.is_valid_read(false).then_some(read).ok_or_else(|| CollectionStop::InvalidPage.error())
+}
+
+pub fn visit_statement_work<Row>(
+    read: &crate::StatementCounterSnapshot<Row>,
+    visit_row: impl Fn(&Row, &mut dyn FnMut(SensitiveKind, &str)),
+    visit: &mut dyn FnMut(SensitiveKind, &str),
+) {
+    visit(SensitiveKind::SourceName, &read.source);
+    if let Some(context) = &read.context {
+        visit_read_context(context, visit);
+    }
+    for row in &read.observations {
+        visit_row(row, visit);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

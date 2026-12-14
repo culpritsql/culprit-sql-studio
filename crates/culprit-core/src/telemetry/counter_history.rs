@@ -5,7 +5,6 @@ use super::{
     TelemetryRecord, diagnostic_original_source_kind,
 };
 use crate::telemetry::replication_trends::ReplicationMemberReceipt;
-use culprit_model::ObservationBounds;
 use culprit_model::error_detail::CollectionStop;
 use culprit_mysql_knowledge::diagnostic_incident::MysqlDiagnosticIncident;
 use culprit_mysql_knowledge::incidents::MysqlIncidentFamily;
@@ -15,20 +14,18 @@ use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
 use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 use culprit_postgres_knowledge::replication_errors::PostgresErrorInterval;
 use culprit_postgres_knowledge::replication_errors::PostgresErrorReadings;
-use culprit_protocol::{
-    DiagnosticOriginals, capture_digest,
-    counter_history::{CounterEvidence, CounterHistory},
-};
+use culprit_protocol::{DiagnosticOriginals, capture_digest, counter_history::CounterEvidence};
 use std::sync::Arc;
 mod history;
 mod mysql;
 use culprit_mysql_knowledge::digest_history::MysqlDigestFrame;
 use culprit_mysql_knowledge::digest_history::MysqlDigestRegression;
-pub use history::counter_history_predecessors;
+pub use culprit_protocol::counter_history::counter_history_predecessors;
+pub type AdjacentCounters<T> = culprit_protocol::counter_history::AdjacentCounters<DiagnosticSourceKind, T>;
 pub type PostgresErrorFrame = AdjacentCounters<PostgresErrorReadings>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum CounterHistorySource {
+pub enum CounterHistorySource {
     PostgresStatistics,
     MysqlOperational,
     MysqlDigests,
@@ -164,7 +161,9 @@ impl<'a> CounterIncidentInterval<'a> {
                 Ok(end.authenticates(start, middle, regression))
             }
             Self::ReplicationMember(interval) => match later.replication_frame().zip(earlier.replication_frame()) {
-                Some((after, before)) => after.authenticates_interval(before, interval),
+                Some((after, before)) => {
+                    super::diagnostic_observation::authenticates_member_interval(after, before, interval)
+                }
                 None => Ok(false),
             },
             _ => match later.counter_frame().zip(earlier.counter_frame()) {
@@ -176,9 +175,9 @@ impl<'a> CounterIncidentInterval<'a> {
 
     pub(in crate::telemetry) fn matches_frame(self, capture: &DiagnosticOriginalEvidence) -> bool {
         match self {
-            Self::ReplicationMember(interval) => {
-                capture.replication_frame().is_some_and(|frame| frame.contains_interval(interval))
-            }
+            Self::ReplicationMember(interval) => capture
+                .replication_frame()
+                .is_some_and(|frame| super::diagnostic_observation::contains_member_interval(frame, interval)),
             _ => capture.counter_frame().is_some_and(|frame| frame.contains_after(self)),
         }
     }
@@ -197,35 +196,6 @@ impl<'a> CounterIncidentInterval<'a> {
                 qualified(CounterHistorySource::MysqlDigests) && source.confirms_digest(regression, row)
             }
         }
-    }
-}
-
-/// Bound at the original capture. The diagnostic scope already owns the target, partition and
-/// source. A pair needs only these coordinates and the two acquisition clocks to prove continuity.
-#[derive(Clone, Debug)]
-pub struct AdjacentCounters<T> {
-    scope: Arc<DiagnosticScope>,
-    bounds: ObservationBounds,
-    readings: T,
-}
-
-impl<T> AdjacentCounters<T> {
-    fn new(scope: &Arc<DiagnosticScope>, bounds: ObservationBounds, readings: T) -> Self {
-        Self { scope: Arc::clone(scope), bounds, readings }
-    }
-
-    fn previous<'a>(&self, before: &'a Self) -> Option<&'a T> {
-        (self.scope.source == before.scope.source
-            && self.scope.target == before.scope.target
-            && self.scope.partition == before.scope.partition
-            && CounterHistory::continuous(before.bounds, self.bounds))
-        .then_some(&before.readings)
-    }
-}
-
-impl AdjacentCounters<PostgresErrorReadings> {
-    pub fn changes_since(&self, before: &Self) -> Vec<PostgresErrorInterval> {
-        self.previous(before).map_or_else(Vec::new, |prior| self.readings.changes_since(prior))
     }
 }
 
@@ -279,7 +249,7 @@ impl CounterIncidentFrame {
             }
             (Self::MysqlOperational(after), [Self::MysqlOperational(before)]) => {
                 let Some(prior) = after.previous(before) else { return Vec::new() };
-                after.readings.changes_since(prior).into_iter().map(ProviderIncident::Mysql).collect()
+                after.readings().changes_since(prior).into_iter().map(ProviderIncident::Mysql).collect()
             }
             _ => Vec::new(),
         }
@@ -288,21 +258,21 @@ impl CounterIncidentFrame {
     fn authenticates(&self, before: &Self, interval: CounterIncidentInterval<'_>) -> bool {
         match (self, before, interval) {
             (Self::Postgres(after), Self::Postgres(before), CounterIncidentInterval::Postgres(i)) => {
-                after.previous(before).is_some_and(|prior| after.readings.matches_endpoints(prior, i))
+                after.previous(before).is_some_and(|prior| after.readings().matches_endpoints(prior, i))
             }
             (
                 Self::MysqlOperational(after),
                 Self::MysqlOperational(before),
                 CounterIncidentInterval::MysqlOperational(i),
-            ) => after.previous(before).is_some_and(|prior| after.readings.matches_endpoints(prior, i)),
+            ) => after.previous(before).is_some_and(|prior| after.readings().matches_endpoints(prior, i)),
             _ => false,
         }
     }
     fn contains_after(&self, interval: CounterIncidentInterval<'_>) -> bool {
         match (self, interval) {
-            (Self::Postgres(frame), CounterIncidentInterval::Postgres(i)) => frame.readings.contains_after(i),
+            (Self::Postgres(frame), CounterIncidentInterval::Postgres(i)) => frame.readings().contains_after(i),
             (Self::MysqlOperational(frame), CounterIncidentInterval::MysqlOperational(i)) => {
-                frame.readings.contains_after(i)
+                frame.readings().contains_after(i)
             }
             (Self::MysqlDigests(frame), CounterIncidentInterval::MysqlDigest(i)) => frame.contains_after(i),
             _ => false,

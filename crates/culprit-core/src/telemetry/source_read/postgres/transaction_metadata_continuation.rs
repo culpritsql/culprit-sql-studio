@@ -24,9 +24,7 @@ impl SourceReadFocus {
         proof: &PostgresPrerequisite,
         stages: &SourceReadStages,
     ) -> bool {
-        proof.continuation().is_none_or(|continuation| {
-            initial_answer(stages).is_some_and(|(original, answer)| continuation.follows(original, answer))
-        })
+        proof.follows_initial(initial_answer(stages))
     }
 
     pub(in crate::telemetry::source_read) fn matches_metadata_input(
@@ -107,10 +105,9 @@ fn initial_answer(stages: &SourceReadStages) -> Option<(&PostgresPrerequisite, &
 impl SourceReadFocus {
     pub fn continuation_due(&self, episode: &DiagnosticEpisode, cooldown_seconds: u32) -> bool {
         match &self.prerequisite {
-            SourceReadPrerequisite::Postgres(proof) => proof.continuation().is_none_or(|continuation| {
-                initial_answer(&episode.source_reads)
-                    .is_some_and(|(original, answer)| continuation.due(original, answer, cooldown_seconds))
-            }),
+            SourceReadPrerequisite::Postgres(proof) => {
+                proof.due_after(initial_answer(&episode.source_reads), cooldown_seconds)
+            }
             _ => true,
         }
     }

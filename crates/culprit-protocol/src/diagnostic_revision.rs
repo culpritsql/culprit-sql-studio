@@ -16,7 +16,10 @@ pub use receipts::{DiagnosticReferences, RevisionEvidence};
 mod number;
 pub use number::EpisodeRevision;
 mod investigations;
-pub use investigations::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome};
+pub use investigations::{
+    DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, QuestionStage, population_stage_key,
+    primary_investigation_progress, question_stage_key, record_investigation_attempt,
+};
 mod incident;
 pub use incident::{IncidentRecovery, NativeIncident};
 mod original;

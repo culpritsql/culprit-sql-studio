@@ -246,7 +246,7 @@ impl DiagnosticOriginalCondition {
                 })
             }
             (DiagnosticSourceKind::WorkerQueues, TelemetryRecord::Operational(row))
-                if row.has_positive_worker_queue() =>
+                if crate::engines::native_spec_for_id(&source.target.engine()).has_positive_worker_queue(row) =>
             {
                 Self::Mssql(MssqlOriginalCondition::WorkerQueue)
             }

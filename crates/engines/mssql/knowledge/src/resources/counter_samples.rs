@@ -17,8 +17,37 @@ pub enum CounterReadBinding<'a> {
     NumaNode,
     DatabasePerformance,
     ResourceGovernor,
+    InstancePerformance,
     ProcessCpu(MssqlProcessCpuPoint<'a>),
     Portable,
+}
+
+pub fn claims_mssql_counter_set(sample: &NativeCounterSet, source: &str) -> bool {
+    let mssql_source = source == MSSQL_CPU_POOLS_SOURCE
+        || source == MSSQL_CPU_HISTORY_SOURCE
+        || source == PROCESSOR_TOPOLOGY_SOURCE
+        || MssqlNumaNodeKind::ALL.into_iter().any(|kind| source == kind.source())
+        || source == crate::read_sources::resources::PERFORMANCE_COUNTERS.id
+        || source == crate::read_sources::resources::MEMORY_CLERKS.id
+        || source == crate::read_sources::resources::SCHEDULERS.id
+        || source == crate::read_sources::resources::TEMPDB_METADATA_MEMORY.id
+        || source == crate::read_sources::query_store::COMPILATION_GATEWAYS.id;
+    let mssql_object = sample.identity.id.starts_with("sys.dm_")
+        || sample.identity.qualifiers.get("native_object").is_some_and(|obj| obj.starts_with("sys.dm_"))
+        || sample.counters.iter().any(|counter| {
+            counter.native_object.starts_with("sys.dm_")
+                || counter.native_object.starts_with("SQLServer:")
+                || counter.native_object.starts_with("MSSQL$")
+        });
+    mssql_source
+        || mssql_object
+        || cpu_pool_candidate(sample)
+        || cpu_history_candidate(sample)
+        || process_cpu_candidate(sample)
+        || numa_node_candidate(sample)
+        || database_performance_candidate(sample)
+        || resource_governor_candidate(sample)
+        || super::performance::PROFILE.candidate(sample)
 }
 
 impl<'a> CounterReadBinding<'a> {
@@ -46,7 +75,10 @@ impl<'a> CounterReadBinding<'a> {
         let database = database_performance_candidate(sample);
         let governor = resource_governor_candidate(sample);
 
-        let performance = database || governor;
+        let performance = source == crate::read_sources::resources::PERFORMANCE_COUNTERS.id
+            || database
+            || governor
+            || super::performance::PROFILE.candidate(sample);
         // A performance row can include a Governor request. Other native
         // populations cannot share one original.
         let claims = [pool, history, process, node, performance];
@@ -71,7 +103,13 @@ impl<'a> CounterReadBinding<'a> {
         }
         if performance {
             super::performance::PROFILE.validate(sample).ok()?;
-            let family = if database { Self::DatabasePerformance } else { Self::ResourceGovernor };
+            let family = if database {
+                Self::DatabasePerformance
+            } else if governor {
+                Self::ResourceGovernor
+            } else {
+                Self::InstancePerformance
+            };
             return (source == crate::read_sources::resources::PERFORMANCE_COUNTERS.id).then_some(family);
         }
         sample.is_valid().then_some(Self::Portable)

@@ -28,6 +28,59 @@ pub struct ProjectedLive {
     pub waits: Vec<CurrentWait>,
 }
 
+impl ProjectedLive {
+    pub fn into_live_parts(self) -> (Vec<Session>, Vec<SessionAction>, Vec<culprit_model::waits::NamedWait>) {
+        let waits = self
+            .waits
+            .into_iter()
+            .map(|wait| culprit_model::waits::NamedWait {
+                mechanism: wait.mechanism,
+                category: wait.category.into(),
+                wait_type: Some(wait.wait_type),
+                wait_ms: Some(wait.wait_ms),
+                tasks: Some(wait.tasks),
+            })
+            .collect();
+        (self.sessions, self.session_actions, waits)
+    }
+}
+
+impl<'a, Lock> LiveSessionInput<'a, Lock> {
+    pub fn from_activity_point<SessionCtx>(
+        row: &'a culprit_protocol::activity::RequestPoint<SessionCtx, Lock>,
+        sql: Option<String>,
+        frame_session_authoritative: bool,
+    ) -> Self
+    where
+        SessionCtx: culprit_protocol::activity::NativeSessionDetails,
+        Lock: culprit_protocol::activity::ActivityLock,
+    {
+        Self {
+            key: &row.key,
+            counters: row.counters(),
+            client: row.client.as_ref(),
+            wait: row.wait.as_ref(),
+            database: row.database.as_deref(),
+            state: &row.state,
+            command: row.command.as_deref(),
+            waiting_on_lock: row.waiting_on_lock,
+            elapsed_ms: row.elapsed_ms.as_deref(),
+            transaction_age_ms: row.transaction_age_ms.as_deref(),
+            statement_identity: row.statement_identity.as_ref(),
+            has_session_generation_authority: row
+                .has_session_generation_authority_for_profile(&culprit_mssql_portable::PROFILE),
+            sql,
+            maintenance: (!row.idle
+                && row.key.request.is_some()
+                && row.statement_identity.is_some()
+                && row.statement.is_available())
+            .then(|| row.statement_maintenance.and_then(culprit_model::StatementMaintenance::maintenance_kind))
+            .flatten(),
+            frame_session_authoritative,
+        }
+    }
+}
+
 pub struct LiveSessionInput<'a, Lock> {
     pub key: &'a ActivityKey,
     pub counters: &'a ActivityCounters,

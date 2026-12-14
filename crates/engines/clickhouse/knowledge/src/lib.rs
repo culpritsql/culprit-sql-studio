@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod bindings;
 
+pub mod analysis_policy;
 pub mod evidence;
 pub mod guidance;
 pub mod health;

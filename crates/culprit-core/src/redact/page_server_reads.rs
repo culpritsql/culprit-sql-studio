@@ -1,20 +1,3 @@
-//! Shared scan statistics retain their numeric meaning without native lookup authority.
-use crate::SnapshotDraft;
-
-pub(super) fn redact(snapshot: &mut SnapshotDraft) -> culprit_model::error::Result<()> {
-    let mut malformed = false;
-    if let Some(workload) = &mut snapshot.workload {
-        for plan in workload.queries.iter_mut().flat_map(|query| &mut query.plans) {
-            let Some(summary) = &mut plan.page_server_reads else { continue };
-            if culprit_mssql::redact::redact_page_server_read_summary(summary).is_err() {
-                plan.page_server_reads = None;
-                malformed = true;
-            }
-        }
-    }
-    if malformed { Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()) } else { Ok(()) }
-}
-
 #[cfg(test)]
 mod tests {
     use crate::SnapshotDraft;

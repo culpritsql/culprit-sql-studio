@@ -16,7 +16,7 @@ pub fn worker_point_fits_source(point: &MssqlWorkerStarvationPoint, source: &Col
 impl crate::Observation {
     /// Closed native descriptor validation precedes the positive condition. Counter names, totals on another
     /// population, missing/NULL fields and a task count cannot become worker queue pressure.
-    pub(in crate::telemetry) fn has_positive_worker_queue(&self) -> bool {
+    pub(crate) fn mssql_has_positive_worker_queue(&self) -> bool {
         if !self.is_valid() {
             return false;
         }

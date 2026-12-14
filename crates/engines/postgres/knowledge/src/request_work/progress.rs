@@ -41,6 +41,51 @@ pub fn fallback_note(phase: Option<&str>, note: Option<String>) -> Option<String
     if phase.is_none() && note.is_none() { Some(no_operator_progress()) } else { note }
 }
 
+pub enum CapturedPostgresPhase<'a, Work> {
+    Maintenance { source: &'a str, point: Option<&'a PostgresMaintenanceProgressObservation> },
+    CurrentWork { point: Option<(&'a str, &'a PostgresCopyProgress)>, snapshot: Box<Work> },
+}
+
+pub type PostgresProgressActor = (bool, bool, String, Option<String>, Option<String>, Option<String>);
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_query_progress<Plan, Work, Page>(
+    session: &str,
+    observed_until: String,
+    request_key: Option<String>,
+    actor_info: Option<PostgresProgressActor>,
+    phase_input: CapturedPostgresPhase<'_, Work>,
+) -> culprit_protocol::query_progress::QueryProgress<Plan, Work, Page> {
+    let mut progress = culprit_protocol::query_progress::QueryProgress::unobserved(session, crate::ID, observed_until);
+    progress.request_key = request_key;
+    if let Some((has_request, idle, state, sql, elapsed_raw, wait)) = actor_info {
+        progress.running = actor_running(has_request, idle);
+        progress.state = Some(state);
+        progress.statement = sql;
+        progress.elapsed_ms = actor_elapsed_ms(elapsed_raw.as_deref());
+        progress.wait = wait;
+    }
+    match phase_input {
+        CapturedPostgresPhase::Maintenance { source, point } => {
+            if let Some(point) = point {
+                let (label, fraction, basis) = maintenance_phase(point, source);
+                progress.phase = Some(label);
+                progress.phase_percent = fraction;
+                progress.phase_percent_basis = basis;
+            }
+        }
+        CapturedPostgresPhase::CurrentWork { point, snapshot } => {
+            if let Some((observed_at, copy)) = point {
+                progress.taken_at = observed_at.to_owned();
+                progress.note = Some(copy_text(copy));
+            }
+            progress.current_work = Some(snapshot);
+        }
+    }
+    progress.note = fallback_note(progress.phase.as_deref(), progress.note);
+    progress
+}
+
 fn ratio(done: Option<f64>, total: Option<f64>) -> Option<f64> {
     match (done, total) {
         (Some(d), Some(t)) if t > 0.0 => Some((d / t).clamp(0.0, 1.0)),
