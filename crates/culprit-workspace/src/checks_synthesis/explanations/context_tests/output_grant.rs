@@ -656,10 +656,27 @@ fn exchange_reservation_roles(episode: &mut DiagnosticEpisode) {
     let [stage] = stages.as_mut_slice() else { panic!() };
     let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!() };
     let SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(answer)) = answer.as_mut() else { panic!() };
+    exchange_answer_roles(answer);
+    episode.source_reads = SourceReadStages::from_stages(stages).unwrap();
+}
+
+fn exchange_answer_roles(answer: &mut OutputGrantRetentionAnswer) {
     std::mem::swap(answer.subject.as_mut().unwrap(), &mut answer.peers[0]);
     answer.observed_output_wait_ms = None;
     assert!(answer.is_valid());
-    episode.source_reads = SourceReadStages::from_stages(stages).unwrap();
+}
+
+#[tokio::test]
+async fn standalone_output_reports_require_the_original_reservation_subject_even_with_genuine_receipts() {
+    let (_, result, _, mut answer) = scenario(Case::Peer, 922_972).await;
+    let read = CapturedRows::<culprit_core::Observation>::reconstruct(&result.verified_original().unwrap()).unwrap();
+    let engine = culprit_model::engine_access::EngineAccess::admitted(
+        culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
+    );
+    let report = |saved| culprit_core::analysis::output_grant_retention::explain(saved, &read, None, engine);
+    assert_eq!(report(&answer).unwrap().status, OutputGrantRetentionStatus::Observed);
+    exchange_answer_roles(&mut answer);
+    assert!(report(&answer).is_err(), "a genuine peer receipt was accepted as the subject");
 }
 
 #[tokio::test]
