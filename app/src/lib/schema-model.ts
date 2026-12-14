@@ -9,6 +9,9 @@ import { t } from "./i18n";
 
 type TableName = Pick<TableStat, "schema" | "name">;
 
+// Catalog rows carry resolved identifiers. Case folding is for the search box only.
+const matchesTable = (table: TableName, schema: string, name: string) => table.schema === schema && table.name === name;
+
 export const tableLabel = (t: TableName) => `${t.schema}.${t.name}`;
 
 // List keys also serve as DOM ids. Escape each component before inserting the separator.
@@ -94,12 +97,11 @@ export type Relation = { fk: ForeignKey; indexed: boolean | null };
 /** Foreign keys from this table (with whether an index serves each, as the checks decide) and to it. */
 export function relations(report: Report, table: TableStat): { outgoing: Relation[]; incoming: ForeignKey[] } {
   const { foreign_keys } = report.snapshot;
-  const same = (schema: string, name: string) => schema.toLowerCase() === table.schema.toLowerCase() && name.toLowerCase() === table.name.toLowerCase();
   // Whether an index serves the key is the unindexed-foreign-key check's verdict (Summary.foreign_key_indexes).
   const verdict = (fk: ForeignKey) =>
     report.summary.foreign_key_indexes.find((v) => v.schema === fk.schema && v.table === fk.table && v.name === fk.name)?.indexed ?? null;
-  const outgoing = foreign_keys.filter((fk) => same(fk.schema, fk.table)).map((fk) => ({ fk, indexed: verdict(fk) }));
-  const incoming = foreign_keys.filter((fk) => same(fk.ref_schema, fk.ref_table));
+  const outgoing = foreign_keys.filter((fk) => matchesTable(table, fk.schema, fk.table)).map((fk) => ({ fk, indexed: verdict(fk) }));
+  const incoming = foreign_keys.filter((fk) => matchesTable(table, fk.ref_schema, fk.ref_table));
   return { outgoing, incoming };
 }
 
@@ -108,8 +110,7 @@ export type TableRelations = ReturnType<typeof relations>;
 
 /** Column name → the table it references through a single-column foreign key. */
 export function referenceOf(outgoing: Relation[], column: string): ForeignKey | null {
-  const name = column.toLowerCase();
-  return outgoing.find((r) => r.fk.columns.length === 1 && bare(r.fk.columns[0] ?? "") === name)?.fk ?? null;
+  return outgoing.find(({ fk }) => fk.columns.length === 1 && fk.columns[0] === column)?.fk ?? null;
 }
 
 
@@ -140,9 +141,7 @@ function renderMessage(msg: Message): string {
 
 /** Rebuilt or captured DDL for `table`, produced by the Rust dialect (`Summary.table_ddls`). */
 export function tableDdl(report: Report, table: Pick<TableStat, "schema" | "name" | "definition">): string {
-  const entry = report.summary.table_ddls?.find(
-    (d) => d.schema.toLowerCase() === table.schema.toLowerCase() && d.table.toLowerCase() === table.name.toLowerCase(),
-  );
+  const entry = report.summary.table_ddls?.find((d) => matchesTable(table, d.schema, d.table));
   if (!entry) return table.definition ? `${table.definition.trimEnd().replace(/;$/, "")};` : "";
   return entry.items
     .map((item) => (item.sql != null ? item.sql : item.note ? sqlNote(renderMessage(item.note)) : ""))

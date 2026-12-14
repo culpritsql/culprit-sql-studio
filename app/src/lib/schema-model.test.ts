@@ -82,8 +82,8 @@ test("DDL uses the exact catalog table even when a case sibling appears first", 
 
 test("foreign keys and their column links stay on the exact catalog endpoint", () => {
   const selected = partial<TableStat>({ schema: "sales", name: "orders" });
-  const key = { schema: "sales", table: "orders", name: "buyer_fk", columns: ["Buyer"], ref_schema: "crm", ref_table: "customers" };
-  const incoming = { schema: "sales", table: "items", name: "order_fk", ref_schema: "sales", ref_table: "orders" };
+  const key = { schema: "sales", table: "orders", name: "buyer_fk", columns: ["Buyer"], ref_schema: "crm", ref_table: "customers", ref_columns: ["id"] };
+  const incoming = { schema: "sales", table: "items", name: "order_fk", columns: ["order_id"], ref_schema: "sales", ref_table: "orders", ref_columns: ["id"] };
   const report = partial<Report>({
     snapshot: {
       foreign_keys: [
