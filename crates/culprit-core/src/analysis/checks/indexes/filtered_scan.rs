@@ -84,10 +84,6 @@ pub(crate) fn disabled_leading_index<'a>(
     Some((position, &snapshot.indexes[position]))
 }
 
-pub(crate) fn filtered_scan_finding_id(group: &ScanGroup<'_>) -> Option<culprit_model::FindingId> {
-    portable::filtered_scan_finding_id(group)
-}
-
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     context.evaluate(&bind_filtered(context.source, context.scans()?))
 }

@@ -2,6 +2,7 @@
 
 use crate::IndexTarget;
 
+pub mod links;
 pub mod write_cost;
 
 use crate::{

@@ -3,11 +3,7 @@
 //! cleanups, table advice, and advisor notes.
 
 use crate::heavy_query::RewriteCatalog;
-use crate::indexes::{
-    catalog::{CatalogReview, IndexFinding},
-    filter_groups::ScanGroup,
-    foreign_keys::FK_OWN_FINDING_ROWS,
-};
+use crate::indexes::{catalog::CatalogReview, filter_groups::ScanGroup, foreign_keys::FK_OWN_FINDING_ROWS};
 use crate::refine::{RefinableFinding, RefinePlan, RefineTable};
 use crate::table_catalog::TableCatalogIndex;
 use crate::workload_evidence::RecordedStatements;
@@ -16,7 +12,7 @@ use culprit_model::{Capability, ServerInfo, SourceOutcome};
 use culprit_plans::insights::PlanInput;
 
 use culprit_check_kit::counter_period::CounterWindow;
-use culprit_check_kit::index_findings::lower_set;
+use culprit_check_kit::index_findings::{links::CatalogLinks, lower_set};
 use culprit_model::catalog::{ConstraintIssue, ForeignKey};
 use culprit_model::plan::PortablePlan;
 use culprit_model::{
@@ -135,13 +131,6 @@ pub struct CandidateSources<'a, Covered> {
     pub plans: culprit_model::CheckPlans<'a>,
 }
 
-/// Bound finding identifiers are supplied by the registered checks.
-pub trait FindingLinks {
-    fn filtered_scan(&self, group: &ScanGroup<'_>) -> Option<String>;
-    fn foreign_key(&self, key: &ForeignKey) -> Option<String>;
-    fn cleanup(&self, position: usize, finding: IndexFinding) -> Option<String>;
-}
-
 /// A single catalog and workload observation window underpin every action in this report.
 pub struct Advisor<'a, F, P, C, V, W, T: RefineTable> {
     pub catalog: &'a CatalogReview<'a>,
@@ -159,7 +148,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
     pub fn compose(
         self,
         sources: CandidateSources<'a, impl Fn(&ForeignKey) -> bool>,
-        links: &impl FindingLinks,
+        links: &CatalogLinks<'_>,
     ) -> IndexAdvice
     where
         P: RefinePlan,
@@ -214,7 +203,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             &since,
             &candidates,
             |schema, table| observed.unique(schema, table).and_then(|row| row.kind.as_deref()),
-            |position, kind| links.cleanup(position, kind),
+            links,
         );
         cleanups.retain(|row| !observed.ambiguous(&row.schema, &row.table));
         let tables =

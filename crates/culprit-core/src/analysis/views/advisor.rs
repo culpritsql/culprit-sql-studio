@@ -1,43 +1,13 @@
 //! The index advisor: one consolidated plan per database, built from a report with the same logic as the index checks
 //! (so the advisor and the findings never disagree).
 
-use std::collections::HashSet;
-
 use crate::SnapshotDraft as Snapshot;
 use culprit_checks::views::advisor::{self as portable, Advisor, CandidateSources, tables::ObservedTables};
-use culprit_model::FindingId;
 #[cfg(test)]
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::reports::advice::IndexAdvice;
 
-use crate::analysis::indexes::{
-    diagnosis, filtered_scan_finding_id, foreign_key_coverage, scan_groups_in, unindexed_fk_finding_id,
-};
-struct ReportLinks<'a> {
-    snapshot: &'a Snapshot,
-    ids: HashSet<&'a FindingId>,
-}
-
-impl ReportLinks<'_> {
-    fn link(&self, id: Option<FindingId>) -> Option<String> {
-        let id = id?;
-        self.ids.contains(&id).then(|| id.into_string())
-    }
-}
-
-impl portable::FindingLinks for ReportLinks<'_> {
-    fn filtered_scan(&self, group: &culprit_checks::indexes::filter_groups::ScanGroup<'_>) -> Option<String> {
-        self.link(filtered_scan_finding_id(group))
-    }
-
-    fn foreign_key(&self, key: &culprit_model::catalog::ForeignKey) -> Option<String> {
-        self.link(unindexed_fk_finding_id(key))
-    }
-
-    fn cleanup(&self, position: usize, finding: culprit_checks::indexes::catalog::IndexFinding) -> Option<String> {
-        self.link(diagnosis::catalog_finding_id(self.snapshot.indexes.get(position)?, finding))
-    }
-}
+use crate::analysis::indexes::{diagnosis, foreign_key_coverage, scan_groups_in};
 
 pub fn index_advice_in(report: &crate::ResolvedReport<'_>) -> IndexAdvice {
     index_advice_with(report, report.snapshot().plans())
@@ -55,9 +25,9 @@ pub(super) fn index_advice_with(
     if let Some(reason) = crate::analysis::evidence::index_catalog_in(s, engine) {
         return portable::catalog_incomplete(s.connection.clone(), s.server.engine.clone(), s.taken_at.clone(), reason);
     }
-    let links = ReportLinks { snapshot: s, ids: report.findings.iter().map(|finding| &finding.id).collect() };
+    let links = culprit_checks::indexes::catalog::finding_links(&report.findings);
     let candidates = CandidateSources {
-        optimizer: crate::native_spec(engine.resolved()).optimizer_candidates(source, plans, &links.ids),
+        optimizer: crate::native_spec(engine.resolved()).optimizer_candidates(source, plans, &links),
         scans: scan_groups_in(s, engine, Some(plans)),
         constraints: &s.constraints,
         catalog_for_key: foreign_key_coverage(source),
@@ -204,7 +174,8 @@ mod tests {
         assert!(!uses("SELECT count(*) FROM order_items i WHERE i.quantity = (SELECT max(o.total) FROM orders o)"));
     }
 
-    use super::{EngineAccess, HashSet, index_advice_in};
+    use super::{EngineAccess, index_advice_in};
+    use std::collections::HashSet;
 
     fn engine_built<'a>(
         snapshot: &'a crate::SnapshotDraft,
@@ -361,12 +332,8 @@ mod tests {
         r.snapshot.foreign_keys.push(long.clone());
         for _ in 0..2 {
             let findings = crate::analysis::indexes::unindexed_fk(&r.snapshot);
-            assert!(
-                findings
-                    .iter()
-                    .any(|finding| Some(&finding.id)
-                        == crate::analysis::indexes::unindexed_fk_finding_id(&long).as_ref())
-            );
+            assert!(findings.iter().any(|finding| Some(&finding.id)
+                == culprit_checks::indexes::foreign_keys::unindexed_fk_finding_id(&long).as_ref()));
             assert_eq!(keys(&r), [long.columns.clone()]);
             r.snapshot.foreign_keys.reverse();
         }

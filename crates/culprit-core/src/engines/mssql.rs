@@ -166,7 +166,7 @@ impl NativeEngineSpec for Mssql {
         &self,
         source: crate::ResolvedSnapshot<'_>,
         plans: culprit_model::engine_access::CheckPlans<'_>,
-        findings: &std::collections::HashSet<&culprit_model::FindingId>,
+        findings: &culprit_check_kit::index_findings::links::CatalogLinks<'_>,
     ) -> Vec<culprit_model::reports::advice::IndexCandidate> {
         crate::analysis::checks::mssql::missing_index::advisor::candidates(source, plans, findings)
     }

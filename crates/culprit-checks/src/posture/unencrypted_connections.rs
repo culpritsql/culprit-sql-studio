@@ -2,7 +2,12 @@
 
 use super::*;
 
-posture_rule!(network_posture, decide);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
+    applicability: Applicability::Where(network_posture),
+    ..CheckDecl::new(CheckId::parse("unencrypted-connections").expect("declared check ID"), Category::Posture)
+});
+
+posture_rule!(decide);
 
 pub struct Case {
     production: bool,
@@ -10,7 +15,7 @@ pub struct Case {
     min_tls_version: Option<String>,
 }
 
-fn decide(scan: &Scan<'_>, evidence: &Measurements) -> Option<Case> {
+fn decide(scan: &Scan<'_>, evidence: &PostureSnapshot) -> Option<Case> {
     if !scan.engine().abilities().sessions {
         return None;
     }

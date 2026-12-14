@@ -14,8 +14,9 @@ pub fn index_notes(
     catalog: &CatalogReview<'_>,
     since: &str,
     required_foreign_key_note: Option<CatalogKey<'static>>,
-    link: impl Fn(usize, IndexFinding) -> Option<FindingId>,
+    findings: &[impl crate::refine::RefinableFinding],
 ) -> Vec<IndexNote> {
+    let links = super::catalog::finding_links(findings);
     let mut unused = vec![false; catalog.rows.len()];
     for position in catalog.unused() {
         unused[position] = true;
@@ -50,7 +51,7 @@ pub fn index_notes(
                 covered[position].is_some(),
             )
         {
-            let finding = if unused[position] { link(position, IndexFinding::Unused) } else { None };
+            let finding = if unused[position] { IndexFinding::Unused.link(&links, row.index) } else { None };
             note(tone, text, finding);
         }
         if let Some(other) = covered[position] {
@@ -59,7 +60,7 @@ pub fn index_notes(
             } else {
                 t!("view.index_notes.covered", other = other.index.name.as_str())
             };
-            note(Severity::Medium, text, link(position, IndexFinding::Duplicate));
+            note(Severity::Medium, text, IndexFinding::Duplicate.link(&links, row.index));
         }
     }
     out

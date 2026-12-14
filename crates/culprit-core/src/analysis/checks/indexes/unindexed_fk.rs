@@ -44,10 +44,6 @@ pub(crate) fn foreign_key_coverage<'a>(
     }
 }
 
-pub(crate) fn unindexed_fk_finding_id(key: &ForeignKey) -> Option<culprit_model::FindingId> {
-    portable::unindexed_fk_finding_id(key)
-}
-
 /// The unindexed-fk findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn unindexed_fk(snapshot: &Snapshot) -> Vec<Finding> {
@@ -86,7 +82,8 @@ fn through_foreign_key_in<'a>(
 
 #[cfg(test)]
 mod admitted_policy_tests {
-    use super::{EngineId, Snapshot, portable, through_foreign_key_in, unindexed_fk, unindexed_fk_finding_id};
+    use super::{EngineId, Snapshot, portable, through_foreign_key_in, unindexed_fk};
+    use culprit_checks::indexes::foreign_keys::unindexed_fk_finding_id;
     use culprit_model::engine_access::EngineAccess;
 
     fn access(engine: EngineId) -> EngineAccess {

@@ -2,7 +2,12 @@
 
 use super::*;
 
-posture_rule!(server_posture, decide, |_| Some(FindingCause::IntegrityCheckAge));
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
+    applicability: Applicability::Where(server_posture),
+    ..CheckDecl::new(CheckId::parse("integrity-check-overdue").expect("declared check ID"), Category::Posture)
+});
+
+posture_rule!(decide, |_| Some(FindingCause::IntegrityCheckAge));
 
 const MAX_INTEGRITY_AGE_DAYS: f64 = 14.0;
 
@@ -11,7 +16,7 @@ pub struct Case {
     days_since_check: f64,
 }
 
-fn decide(scan: &Scan<'_>, evidence: &Measurements) -> Option<Case> {
+fn decide(scan: &Scan<'_>, evidence: &PostureSnapshot) -> Option<Case> {
     let days_since_check =
         evidence.last_integrity_check_days.filter(|days| days.is_finite() && *days > MAX_INTEGRITY_AGE_DAYS)?;
     Some(Case { production: scan.environment().is_production(), days_since_check })
