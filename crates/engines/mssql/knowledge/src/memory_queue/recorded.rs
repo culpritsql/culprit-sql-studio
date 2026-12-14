@@ -1,73 +1,128 @@
 //! Decide which requests share a qualified memory-admission resource in one native point.
 
 use super::*;
+use crate::request_work::{
+    memory::{
+        ExecutionGrantState, RequestMemorySnapshot,
+        participants::{Participant, qualified_participants},
+    },
+    participant::RequestObservation,
+};
 use culprit_model::finding::{Actionability, WorkloadDependency};
 use culprit_model::{
-    EngineOwners, SourceState,
-    identity::{ActivityKey, NativeIdentity},
-    plan::DefinitionPayload,
+    EngineOwners, SourceOutcome, SourceState,
+    engine_access::EngineAccess,
+    identity::ActivityKey,
+    plan::{DefinitionPayload, digest},
+    reports::memory_participants::MemoryParticipantMechanism,
 };
-
-#[derive(Clone, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct QueuePoint {
-    pub key: String,
-    pub source_state: SourceState,
-    pub observed_at: String,
-    pub database: String,
-    pub participants: Vec<QueueParticipant>,
-}
-
-#[derive(Clone, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub struct QueueParticipant {
-    pub key: String,
-    pub request: ActivityKey,
-    pub statement: Option<DefinitionPayload>,
-    pub resource: Option<NativeIdentity>,
-    pub waiting: bool,
-    pub granted: bool,
-    pub requested_kibibytes: Option<String>,
-    pub granted_kibibytes: Option<String>,
-    pub output_reservation: bool,
-}
-
-pub(super) fn decide(point: &QueuePoint) -> Option<RecordedQueue> {
-    let waiting: Vec<_> = point
-        .participants
-        .iter()
-        .enumerate()
-        .filter_map(|(index, participant)| participant.waiting.then_some(index))
-        .collect();
-    if waiting.is_empty() {
-        return None;
-    }
-    let mut reservations = shared_reservations(&point.participants, &waiting);
-    reservations.sort_by_key(|reservation| {
-        (reservation.role != ContextRole::OutputReservation, &point.participants[reservation.index].key)
-    });
-    let investigation = investigation(&point.participants, &reservations);
-    Some(RecordedQueue { point: point.clone(), waiting, reservations, investigation })
-}
+use culprit_protocol::activity::{ActivityLock, NativeSessionDetails, RequestPoint};
 
 const MAX_AFFECTED_REQUESTS: usize = 3;
 pub const MAX_DISPLAYED_CONTEXTS: usize = 5;
 pub const MAX_STATEMENT_CHARACTERS: usize = 512;
 const MIN_CONCURRENT_RESERVATIONS: usize = 2;
 
-pub(super) struct RecordedQueue {
-    point: QueuePoint,
-    waiting: Vec<usize>,
-    reservations: Vec<Reservation>,
+/// Counts come from every qualified participant at this point. Only the bounded
+/// display selection needs to carry a copy of the statement into the diagnosis.
+#[derive(Clone, EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct QueuePoint {
+    key: String,
+    source_state: SourceState,
+    observed_at: String,
+    database: String,
+    waiting: usize,
+    reservations: usize,
+    has_ordinary_reservation: bool,
     investigation: QueueInvestigation,
+    contexts: Vec<QueueParticipant>,
 }
 
-struct Reservation {
-    index: usize,
+#[derive(Clone, EngineOwners)]
+#[engine_owners(api = culprit_model)]
+struct QueueParticipant {
+    key: String,
+    request: ActivityKey,
+    statement: Option<DefinitionPayload>,
     role: ContextRole,
+    kibibytes: Option<String>,
 }
 
-#[derive(Clone, Copy)]
+impl QueueParticipant {
+    fn selected<Request: RequestObservation>(
+        participant: &Participant<'_, Request>,
+        role: ContextRole,
+    ) -> Option<Self> {
+        let observation = participant.observation();
+        let kibibytes = match role {
+            ContextRole::Waiting => &observation.requested_kibibytes,
+            ContextRole::Reservation | ContextRole::OutputReservation => &observation.granted_kibibytes,
+        };
+        Some(Self {
+            key: participant.key().to_owned(),
+            request: participant.qualified_request()?.clone(),
+            statement: participant.current_statement().cloned(),
+            role,
+            kibibytes: kibibytes.clone(),
+        })
+    }
+}
+
+impl QueuePoint {
+    pub fn from_recorded<N: NativeSessionDetails, L: ActivityLock>(
+        captured: &RequestMemorySnapshot<RequestPoint<N, L>>,
+        sources: &[SourceOutcome],
+        access: EngineAccess,
+    ) -> Option<Self> {
+        access.require_owner(captured.context.target.engine()).ok()?;
+        if !captured.is_valid() || !captured.context.has_qualified_local_owner() {
+            return None;
+        }
+        let database = captured.context.target.database()?;
+        let mut sources = sources.iter().filter(|source| *source.source == *captured.source);
+        let source = sources.next()?;
+        if sources.next().is_some() || !matches!(source.state, SourceState::Collected | SourceState::Partial) {
+            return None;
+        }
+        let observations = captured.observations.iter().collect::<Vec<_>>();
+        let mut participants = qualified_participants(&captured.context, &observations, Some(source)).ok()?;
+        participants.retain(|row| row.qualified_request().is_some());
+        participants.sort_by(|left, right| left.key().cmp(right.key()));
+        let waiting = participants
+            .iter()
+            .filter(|row| row.observation().state == ExecutionGrantState::Waiting)
+            .collect::<Vec<_>>();
+        let reservations = shared_reservations(&participants, &waiting);
+        let contexts = waiting
+            .iter()
+            .map(|&row| (row, ContextRole::Waiting))
+            .take(MAX_AFFECTED_REQUESTS)
+            .chain(reservations.iter().copied())
+            .take(MAX_DISPLAYED_CONTEXTS)
+            .map(|(row, role)| QueueParticipant::selected(row, role))
+            .collect::<Option<Vec<_>>>()?;
+        let identity = serde_json::to_vec(&(&captured.context, &captured.source, &captured.observed_at)).ok()?;
+        Some(Self {
+            key: format!("recorded:{}", digest(&identity)),
+            source_state: source.state,
+            observed_at: captured.observed_at.clone(),
+            database: database.database.clone(),
+            waiting: waiting.len(),
+            reservations: reservations.len(),
+            has_ordinary_reservation: reservations.iter().any(|(_, role)| *role == ContextRole::Reservation),
+            investigation: investigation(&reservations),
+            contexts,
+        })
+    }
+}
+
+pub(super) fn decide(point: &QueuePoint) -> Option<QueuePoint> {
+    (point.waiting != 0).then(|| point.clone())
+}
+
+#[derive(Clone, Copy, EngineOwners)]
+#[engine_owners(api = culprit_model)]
 enum QueueInvestigation {
     Waiting,
     Concurrency,
@@ -75,44 +130,45 @@ enum QueueInvestigation {
     ConcurrencyAndOutput,
 }
 
-fn shared_reservations(participants: &[QueueParticipant], waiting: &[usize]) -> Vec<Reservation> {
-    participants
+fn shared_reservations<'a, 'r, Request>(
+    participants: &'a [Participant<'r, Request>],
+    waiting: &[&Participant<'_, Request>],
+) -> Vec<(&'a Participant<'r, Request>, ContextRole)> {
+    let mut waiters = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
+    for row in waiting {
+        if let (Some(resource), Some(request)) = (row.resource(), row.qualified_request()) {
+            waiters.entry(resource).or_default().insert(request);
+        }
+    }
+    let mut shared = participants
         .iter()
-        .enumerate()
-        .filter(|(_, candidate)| {
-            candidate.granted
-                && candidate
-                    .granted_kibibytes
-                    .as_deref()
-                    .is_some_and(|count| count.parse::<u64>().is_ok_and(|count| count > 0))
-                && candidate.resource.as_ref().is_some_and(|resource| {
-                    waiting.iter().any(|waiter| {
-                        let waiter = &participants[*waiter];
-                        waiter.resource.as_ref() == Some(resource) && waiter.request != candidate.request
-                    })
-                })
+        .filter_map(|row| {
+            let others = waiters.get(row.resource()?)?;
+            let request = row.qualified_request()?;
+            if !row.observation().has_positive_reservation() || others.len() == 1 && others.contains(request) {
+                return None;
+            }
+            let role = match row.mechanism() {
+                Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait) => ContextRole::OutputReservation,
+                None => ContextRole::Reservation,
+            };
+            Some((row, role))
         })
-        .map(|(index, participant)| Reservation {
-            index,
-            role: if participant.output_reservation {
-                ContextRole::OutputReservation
-            } else {
-                ContextRole::Reservation
-            },
-        })
-        .collect()
+        .collect::<Vec<_>>();
+    // Preserve native key order within each role.
+    shared.sort_by_key(|(_, role)| *role != ContextRole::OutputReservation);
+    shared
 }
 
-fn investigation(participants: &[QueueParticipant], reservations: &[Reservation]) -> QueueInvestigation {
+fn investigation<Request>(reservations: &[(&Participant<'_, Request>, ContextRole)]) -> QueueInvestigation {
     let mut resources = std::collections::BTreeMap::<_, std::collections::BTreeSet<_>>::new();
-    for reservation in reservations {
-        let participant = &participants[reservation.index];
-        let resource = participant.resource.as_ref().expect("a shared reservation has a qualified native resource");
-        let request = &participant.request;
-        resources.entry(resource).or_default().insert(request);
+    for (participant, _) in reservations {
+        if let (Some(resource), Some(request)) = (participant.resource(), participant.qualified_request()) {
+            resources.entry(resource).or_default().insert(request);
+        }
     }
     let concurrent = resources.values().any(|requests| requests.len() >= MIN_CONCURRENT_RESERVATIONS);
-    let output = reservations.iter().any(|reservation| reservation.role == ContextRole::OutputReservation);
+    let output = reservations.iter().any(|(_, role)| *role == ContextRole::OutputReservation);
     match (concurrent, output) {
         (false, false) => QueueInvestigation::Waiting,
         (true, false) => QueueInvestigation::Concurrency,
@@ -128,48 +184,33 @@ pub(super) fn verdict() -> Verdict {
     }
 }
 
-pub(super) fn decision(case: &RecordedQueue) -> Decision<()> {
-    let mut decided = kit::decision((), &case.point.key, SubjectKind::Database, &case.point.database);
+pub(super) fn decision(case: &QueuePoint) -> Decision<()> {
+    let mut decided = kit::decision((), &case.key, SubjectKind::Database, &case.database);
     decided.facts.workload_dependency = Some(WorkloadDependency::Independent);
-    for (participant, role) in contexts(case) {
-        decided.evidence.metrics.extend(context_metrics(participant, role));
+    for participant in &case.contexts {
+        decided.evidence.metrics.extend(context_metrics(participant));
     }
     decided
 }
 
-fn contexts(case: &RecordedQueue) -> Vec<(&QueueParticipant, ContextRole)> {
-    case.waiting
-        .iter()
-        .take(MAX_AFFECTED_REQUESTS)
-        .map(|index| (*index, ContextRole::Waiting))
-        .chain(case.reservations.iter().map(|reservation| (reservation.index, reservation.role)))
-        .take(MAX_DISPLAYED_CONTEXTS)
-        .map(|(index, role)| (&case.point.participants[index], role))
-        .collect()
-}
-
-pub(super) fn words(case: &RecordedQueue, grammar: &culprit_model::GrammarProfile) -> Words {
+pub(super) fn words(case: &QueuePoint, grammar: &culprit_model::GrammarProfile) -> Words {
     let mut finding = Words { title: t!("check.memory_queue.recorded.title"), ..Words::default() };
-    finding.summary = if case.point.source_state == SourceState::Partial {
+    finding.summary = if case.source_state == SourceState::Partial {
         t!(
             "check.memory_queue.recorded.summary.partial",
-            at = &case.point.observed_at,
-            n = case.waiting.len(),
-            count = format::count(case.waiting.len() as f64)
+            at = &case.observed_at,
+            n = case.waiting,
+            count = format::count(case.waiting as f64)
         )
     } else {
-        t!(
-            "check.memory_queue.recorded.summary",
-            at = &case.point.observed_at,
-            count = format::count(case.waiting.len() as f64)
-        )
+        t!("check.memory_queue.recorded.summary", at = &case.observed_at, count = format::count(case.waiting as f64))
     };
-    if case.reservations.iter().any(|reservation| reservation.role == ContextRole::Reservation) {
+    if case.has_ordinary_reservation {
         finding.summary.push(' ');
         finding.summary.push_str(&t!(
             "check.memory_queue.recorded.reservations",
-            n = case.reservations.len(),
-            count = format::count(case.reservations.len() as f64)
+            n = case.reservations,
+            count = format::count(case.reservations as f64)
         ));
     }
     if matches!(case.investigation, QueueInvestigation::Concurrency | QueueInvestigation::ConcurrencyAndOutput) {
@@ -182,11 +223,10 @@ pub(super) fn words(case: &RecordedQueue, grammar: &culprit_model::GrammarProfil
     }
     finding.impact_label_key = key!("check.memory_queue.recorded.impact").into();
     finding.impact_label = t!("check.memory_queue.recorded.impact");
-    let display = contexts(case);
-    for &(participant, role) in &display {
-        word_context(&mut finding, participant, role, grammar);
+    for participant in &case.contexts {
+        word_context(&mut finding, participant, grammar);
     }
-    let omitted = case.waiting.len() + case.reservations.len() - display.len();
+    let omitted = case.waiting + case.reservations - case.contexts.len();
     if omitted > 0 {
         finding.caveats.push(t!("check.memory_queue.recorded.omitted", count = format::count(omitted as f64)));
     }
@@ -195,7 +235,7 @@ pub(super) fn words(case: &RecordedQueue, grammar: &culprit_model::GrammarProfil
         t!("view.request_memory.limit.population"),
         t!("view.request_memory.limit.measurements"),
     ]);
-    if case.point.source_state == SourceState::Partial {
+    if case.source_state == SourceState::Partial {
         finding.caveats.push(t!("view.memory_participants.limit.source_partial"));
     }
     let (fix, verify) = match case.investigation {
@@ -222,37 +262,29 @@ pub(super) fn words(case: &RecordedQueue, grammar: &culprit_model::GrammarProfil
     finding
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, EngineOwners)]
+#[engine_owners(api = culprit_model)]
 enum ContextRole {
     Waiting,
     Reservation,
     OutputReservation,
 }
-fn context_metrics(participant: &QueueParticipant, role: ContextRole) -> Vec<culprit_check_kit::MetricEvidence> {
+fn context_metrics(participant: &QueueParticipant) -> Vec<culprit_check_kit::MetricEvidence> {
     let request = &participant.request;
     let native = request.request.as_ref().expect("an admitted request has its native identity");
     // Word supplies the bounded, grammar-masked preview, or the localized unavailable value.
     let mut metrics = vec![text_metric(&format!("request-context:{}", participant.key), String::new())];
-    let memory = match role {
-        ContextRole::Waiting => &participant.requested_kibibytes,
-        ContextRole::Reservation | ContextRole::OutputReservation => &participant.granted_kibibytes,
-    };
-    if let Some(memory) = memory {
+    if let Some(memory) = &participant.kibibytes {
         metrics.push(text_metric(&format!("request-memory:{}", participant.key), memory));
     }
     metrics.push(text_metric(&format!("request-identity:{}", participant.key), &native.id));
     metrics
 }
 
-fn word_context(
-    finding: &mut Words,
-    participant: &QueueParticipant,
-    role: ContextRole,
-    grammar: &culprit_model::GrammarProfile,
-) {
+fn word_context(finding: &mut Words, participant: &QueueParticipant, grammar: &culprit_model::GrammarProfile) {
     let request = &participant.request;
     let native = request.request.as_ref().expect("an admitted grant request has its original request identity");
-    let label = match role {
+    let label = match participant.role {
         ContextRole::Waiting => {
             t!("check.memory_queue.recorded.waiter", session = &request.session.id, request = &native.id)
         }
@@ -265,13 +297,11 @@ fn word_context(
     };
     finding.metric_labels.push(label);
     finding.metric_texts.push(Some(statement_preview(participant.statement.as_ref(), grammar)));
-    let (memory, label) = match role {
-        ContextRole::Waiting => (&participant.requested_kibibytes, t!("check.memory_queue.recorded.requested")),
-        ContextRole::Reservation | ContextRole::OutputReservation => {
-            (&participant.granted_kibibytes, t!("check.memory_queue.recorded.granted"))
-        }
-    };
-    if let Some(memory) = memory {
+    if let Some(memory) = &participant.kibibytes {
+        let label = match participant.role {
+            ContextRole::Waiting => t!("check.memory_queue.recorded.requested"),
+            ContextRole::Reservation | ContextRole::OutputReservation => t!("check.memory_queue.recorded.granted"),
+        };
         finding.metric_labels.push(label);
         finding.metric_texts.push(Some(format::digits(memory.clone())));
     }

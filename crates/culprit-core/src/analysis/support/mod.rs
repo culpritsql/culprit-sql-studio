@@ -1,6 +1,4 @@
 mod handles;
-pub(crate) mod mssql;
-pub(crate) use mssql::request_memory;
 #[cfg(test)]
 pub(crate) mod tests;
 

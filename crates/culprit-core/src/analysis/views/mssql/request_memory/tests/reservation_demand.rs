@@ -1,5 +1,5 @@
 use super::{associated, context, observation};
-use crate::analysis::views::request_memory::{RequestMemoryEvidence, explain_in};
+use crate::analysis::views::request_memory::RequestMemoryEvidence;
 use crate::telemetry::*;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::identity::{NativeIdentity, SessionLifecycle, SharedResourceKind};
@@ -52,12 +52,9 @@ fn outcome(state: SourceState) -> SourceOutcome {
 }
 
 fn report(rows: &[ExecutionGrantObservation], state: SourceState) -> MemoryParticipantsReport {
-    explain_in(
-        RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
-        Some(&outcome(state)),
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-    )
-    .unwrap()
+    RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() }
+        .explain_in(Some(&outcome(state)), crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+        .unwrap()
 }
 
 fn has_demand(report: &MemoryParticipantsReport) -> bool {
@@ -220,12 +217,12 @@ fn unknown_owner_other_resource_or_unqualified_request_cannot_supply_size_contex
             "statement" => rows[1].request.as_mut().unwrap().statement_identity = None,
             _ => unreachable!(),
         }
-        let report = explain_in(
-            RequestMemoryEvidence { context: &native, observations: &rows.iter().collect::<Vec<_>>() },
-            Some(&outcome(SourceState::Partial)),
-            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-        )
-        .unwrap();
+        let report = RequestMemoryEvidence { context: &native, observations: &rows.iter().collect::<Vec<_>>() }
+            .explain_in(
+                Some(&outcome(SourceState::Partial)),
+                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+            )
+            .unwrap();
         assert!(!has_demand(&report), "{missing}");
         assert_eq!(report.entries.len(), 2);
     }
@@ -247,12 +244,9 @@ fn foreign_source_database_and_native_point_cannot_be_borrowed_for_a_reservation
             _ => unreachable!(),
         }
         assert!(
-            explain_in(
-                RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
-                Some(&source),
-                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
-            )
-            .is_err(),
+            RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() }
+                .explain_in(Some(&source), crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+                .is_err(),
             "{changed}"
         );
     }
@@ -261,12 +255,9 @@ fn foreign_source_database_and_native_point_cannot_be_borrowed_for_a_reservation
 #[test]
 fn unreported_population_and_no_waiter_do_not_create_a_healthy_or_complete_resource_conclusion() {
     let mut rows = rows(&[12288], 16384, 4);
-    let report = explain_in(
-        RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() },
-        None,
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-    )
-    .unwrap();
+    let report = RequestMemoryEvidence { context: &native_context(), observations: &rows.iter().collect::<Vec<_>>() }
+        .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+        .unwrap();
     assert!(!has_demand(&report));
     rows.remove(0);
     assert!(!has_demand(&self::report(&rows, SourceState::Collected)));

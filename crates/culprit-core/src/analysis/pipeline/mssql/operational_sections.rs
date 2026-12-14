@@ -224,11 +224,8 @@ fn explained_request_memory(
     let source = snapshot.sources.iter().find(|source| *source.source == *captured.source);
     let result = if captured.is_valid_for_database(&snapshot.server.database) {
         let rows: Vec<_> = captured.observations.iter().collect();
-        crate::analysis::request_memory::explain_in(
-            crate::analysis::request_memory::RequestMemoryEvidence { context: &captured.context, observations: &rows },
-            source,
-            access,
-        )
+        crate::analysis::request_memory::RequestMemoryEvidence { context: &captured.context, observations: &rows }
+            .explain_in(source, access)
     } else {
         Err(culprit_model::error::Error::invalid(culprit_model::t!("view.request_memory.invalid_capture")))
     };

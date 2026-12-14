@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 use super::pressure_checks as kit;
 
 mod recorded;
-pub use recorded::{MAX_DISPLAYED_CONTEXTS, MAX_STATEMENT_CHARACTERS, QueueParticipant, QueuePoint};
+pub use recorded::{MAX_DISPLAYED_CONTEXTS, MAX_STATEMENT_CHARACTERS, QueuePoint};
 
 const MINUTE_MS: f64 = 60_000.0;
 
@@ -103,7 +103,7 @@ pub struct MemoryQueue<'s> {
 }
 enum QueueBasis {
     Aggregate(AggregateQueue),
-    Recorded(recorded::RecordedQueue),
+    Recorded(QueuePoint),
 }
 struct AggregateQueue {
     /// Memory waits' share of all waiting, and their time an hour.

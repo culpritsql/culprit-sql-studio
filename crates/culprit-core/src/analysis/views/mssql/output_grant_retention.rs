@@ -55,11 +55,9 @@ pub fn explain(
         return Err(locate_error!(invalid()));
     }
     let source = source.or(Some(&fallback));
-    let memory = super::request_memory::explain_in(
-        super::request_memory::RequestMemoryEvidence { context: &answer.result_context, observations: &grants },
-        source,
-        engine,
-    )?;
+    let memory =
+        super::request_memory::RequestMemoryEvidence { context: &answer.result_context, observations: &grants }
+            .explain_in(source, engine)?;
     let subject = answer.subject.as_ref().and_then(|subject| {
         let NativeRecordIdentity::Operational { key, .. } = &subject.native_key else { return None };
         read.observations.iter().zip(grants).find(|(row, _)| &row.key == key)

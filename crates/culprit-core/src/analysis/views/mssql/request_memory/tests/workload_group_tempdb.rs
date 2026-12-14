@@ -44,17 +44,17 @@ fn context() -> NativeReadContext {
     context
 }
 fn report(rows: &[&ExecutionGrantObservation]) -> MemoryParticipantsReport {
-    super::super::explain_in(
-        RequestMemoryEvidence { context: &context(), observations: rows },
-        Some(&SourceOutcome {
-            source: culprit_model::SourceId::parse(crate::source_id::CURRENT_REQUEST_MEMORY)
-                .expect("a valid source identifier"),
-            state: SourceState::Partial,
-            reason: None,
-        }),
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-    )
-    .unwrap()
+    RequestMemoryEvidence { context: &context(), observations: rows }
+        .explain_in(
+            Some(&SourceOutcome {
+                source: culprit_model::SourceId::parse(crate::source_id::CURRENT_REQUEST_MEMORY)
+                    .expect("a valid source identifier"),
+                state: SourceState::Partial,
+                reason: None,
+            }),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+        )
+        .unwrap()
 }
 
 #[test]

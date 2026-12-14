@@ -145,12 +145,9 @@ fn missing_request_binding_or_native_scope_withholds_the_mechanism_without_inven
             _ => unreachable!(),
         }
         let rows = [&holder];
-        let report = super::super::explain_in(
-            RequestMemoryEvidence { context: &native_context, observations: &rows },
-            None,
-            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-        )
-        .unwrap();
+        let report = RequestMemoryEvidence { context: &native_context, observations: &rows }
+            .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            .unwrap();
         assert_eq!(report.entries[0].mechanism, None, "{missing}");
         assert_eq!(report.entries[0].qualified_request, None, "{missing}");
         assert!(report.entries[0].explanation.contains(&t!("view.request_memory.request.unqualified")));
@@ -274,12 +271,7 @@ fn the_same_native_spelling_cannot_borrow_another_engines_wait_meaning() {
         let holder = output_wait_holder("holder");
         let rows = [&holder];
         assert!(
-            super::super::explain_in(
-                RequestMemoryEvidence { context: &native_context, observations: &rows },
-                None,
-                access
-            )
-            .is_err(),
+            RequestMemoryEvidence { context: &native_context, observations: &rows }.explain_in(None, access).is_err(),
             "{engine:?}"
         );
     }

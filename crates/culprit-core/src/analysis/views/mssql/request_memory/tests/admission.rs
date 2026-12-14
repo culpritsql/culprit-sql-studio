@@ -44,11 +44,8 @@ fn explain_resource_read(
     rows: &[&ExecutionGrantObservation],
     source: Option<&SourceOutcome>,
 ) -> Result<MemoryParticipantsReport> {
-    super::super::explain_in(
-        RequestMemoryEvidence { context: &admission_context(), observations: rows },
-        source,
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-    )
+    RequestMemoryEvidence { context: &admission_context(), observations: rows }
+        .explain_in(source, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
 }
 
 fn entry<'a>(
@@ -190,12 +187,9 @@ fn resource_values_cannot_repair_missing_owner_statement_or_request_authority() 
             _ => unreachable!(),
         }
         let rows = [&row];
-        let report = super::super::explain_in(
-            RequestMemoryEvidence { context: &native, observations: &rows },
-            None,
-            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-        )
-        .unwrap();
+        let report = RequestMemoryEvidence { context: &native, observations: &rows }
+            .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+            .unwrap();
         assert!(!report.entries[0].explanation.contains(&t!("view.request_memory.resource.limit")), "{missing}");
         assert!(report.entries[0].qualified_request.is_none());
         assert!(row.resource_observation.is_some(), "native positives are retained");
@@ -269,12 +263,9 @@ fn tenant_node_scope_and_zero_identifiers_do_not_upgrade_a_shared_resource_obser
     row.resource = Some(NativeIdentity::new("0").qualified("resource_semaphore_id", "0"));
     let native = context();
     let rows = [&row];
-    let report = super::super::explain_in(
-        RequestMemoryEvidence { context: &native, observations: &rows },
-        None,
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-    )
-    .unwrap();
+    let report = RequestMemoryEvidence { context: &native, observations: &rows }
+        .explain_in(None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+        .unwrap();
     assert!(report.entries[0].qualified_request.is_some(), "original request context is preserved");
     assert!(!report.entries[0].explanation.contains(&t!("view.request_memory.resource.limit")));
     assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.request_memory.resource.unqualified")));

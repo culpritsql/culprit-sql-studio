@@ -41,11 +41,11 @@ fn request_report(source: &CollectionDescription, rows: &[TelemetryRecord]) -> M
             grant.as_ref()
         })
         .collect::<Vec<_>>();
-    culprit_core::analysis::request_memory::explain_in(
-        culprit_core::analysis::request_memory::RequestMemoryEvidence {
-            context: &source.snapshot_read_context().unwrap(),
-            observations: &observations,
-        },
+    culprit_core::analysis::request_memory::RequestMemoryEvidence {
+        context: &source.snapshot_read_context().unwrap(),
+        observations: &observations,
+    }
+    .explain_in(
         Some(&source_outcome(source)),
         culprit_model::engine_access::EngineAccess::admitted(
             culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
