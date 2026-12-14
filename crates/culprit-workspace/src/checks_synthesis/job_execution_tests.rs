@@ -351,7 +351,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
     let database = read.jobs_context().unwrap().target.database().unwrap().clone();
-    snapshot.server.engine = database.engine.clone();
+    assert_eq!(snapshot.server.engine, database.engine);
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database);
     snapshot.taken_at = "2026-11-15T12:01:00Z".into();
@@ -386,8 +386,17 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     assert_eq!(serde_json::to_value(unknown.jobs_fact().unwrap()).unwrap(), original_scope);
     let shared = read_case(Case::AgentSummaryAndRetries).await;
     let original = shared.verified_original().unwrap();
-    snapshot.set_jobs_fact(Some(crate::collected_resources::jobs::from_original(&original).unwrap())).unwrap();
-    assert!(culprit_core::analysis::jobs::execution_events_snapshot(&snapshot).unwrap().is_empty());
+    let agent = crate::collected_resources::jobs::from_original(&original).unwrap();
+    let before = snapshot.jobs_fact().unwrap().cloned();
+    assert!(snapshot.set_jobs_fact(Some(agent.clone())).is_err());
+    assert_eq!(snapshot.jobs_fact().unwrap(), before.as_ref());
+    assert_eq!(culprit_core::analysis::jobs::execution_events_snapshot(&snapshot).unwrap(), expected);
+
+    let mut sql: Box<SnapshotDraft> =
+        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+            .unwrap();
+    sql.set_jobs_fact(Some(agent)).unwrap();
+    assert!(culprit_core::analysis::jobs::execution_events_snapshot(&sql).unwrap().is_empty());
 }
 
 #[tokio::test]
