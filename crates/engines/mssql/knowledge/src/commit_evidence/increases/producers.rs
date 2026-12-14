@@ -1,13 +1,14 @@
 //! Bind a producer only to a single original, idle actor on the native transaction's observation bracket.
-use culprit_model::{Result, SourceState, time::ObservationBounds};
+use culprit_model::{Result, SourceState, locate_error, time::ObservationBounds};
 use culprit_protocol::reports::commit_pipeline::{CommitPipelineIncrease, CommitPipelineProducerActor};
 use culprit_protocol::{
-    ActivitySnapshotDescription, DiagnosticEvidenceRef, NativeReadContext, activity::ActivityPoint,
+    CollectionStop, DiagnosticEvidenceRef, NativeReadContext,
+    activity::{ActivityFrameEvidence, ActivityLock, ActivityPoint, ActivitySession},
 };
 
 use super::{Pair, Transaction};
 
-pub struct LogIncreases<'a> {
+pub(super) struct LogIncreases<'a> {
     primary: &'a NativeReadContext,
     transactions: Vec<PendingTransaction<'a>>,
     pub(super) allocation: Option<CommitPipelineIncrease>,
@@ -45,35 +46,40 @@ impl<'a> LogIncreases<'a> {
         });
     }
 
-    /// Validate each relevant frame once even when several generations gained log bytes.
-    pub fn activity<'s>(
-        &'s mut self,
-        snapshot: &'s ActivitySnapshotDescription,
-        read_complete: bool,
-        context: impl FnOnce() -> Result<NativeReadContext>,
-    ) -> Result<Option<ProducerFrame<'s, 'a>>> {
-        if !read_complete
+    /// A producer is eligible only inside the measured bracket on the same
+    /// complete primary frame. An ambiguous transaction has no producer.
+    pub(super) fn observe<S: ActivitySession, L: ActivityLock, Source>(
+        &mut self,
+        frame: &ActivityFrameEvidence<'_, ActivityPoint<S, L>, Source>,
+    ) -> Result<()> {
+        let snapshot = frame.native();
+        let context = frame.context();
+        if !frame.read_complete()
             || !snapshot.coverage.complete_scope
             || snapshot.coverage.state != SourceState::Collected
             || !self.transactions.iter().any(|change| change.window.contains(&snapshot.at))
-        {
-            return Ok(None);
-        }
-        let context = context()?;
-        if context.target != self.primary.target
+            || context.target != self.primary.target
             || context.partition != self.primary.partition
             || context.database_writable != self.primary.database_writable
+            || snapshot.database_writable != context.database_writable
         {
-            return Ok(None);
+            return Ok(());
         }
-        Ok(Some(ProducerFrame {
-            transactions: &mut self.transactions,
-            at: &snapshot.at,
-            role_matches: snapshot.database_writable == context.database_writable,
-        }))
+        for row in frame.rows() {
+            let reference = row.reference.ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
+            let actor = row.observation;
+            if !actor.idle || actor.key.request.is_some() || !frame.has_session_generation_authority(&actor.key.session)
+            {
+                continue;
+            }
+            for change in &mut self.transactions {
+                change.observe(actor, reference, &snapshot.at);
+            }
+        }
+        Ok(())
     }
 
-    pub fn finish(mut self) -> impl Iterator<Item = CommitPipelineIncrease> {
+    pub(super) fn finish(mut self) -> impl Iterator<Item = CommitPipelineIncrease> {
         // Preserve the supplied after-point order, independently of native identity ordering.
         self.transactions.sort_unstable_by_key(|point| point.position);
         self.transactions
@@ -96,38 +102,22 @@ impl<'a> LogIncreases<'a> {
     }
 }
 
-pub struct ProducerFrame<'s, 'a> {
-    transactions: &'s mut [PendingTransaction<'a>],
-    at: &'s str,
-    role_matches: bool,
-}
-
-impl ProducerFrame<'_, '_> {
-    pub fn observe<Session, Lock>(
-        &mut self,
-        actor: &ActivityPoint<Session, Lock>,
-        reference: &DiagnosticEvidenceRef,
-        generation_qualified: bool,
-    ) {
-        if !self.role_matches || !generation_qualified || !actor.idle || actor.key.request.is_some() {
+impl PendingTransaction<'_> {
+    fn observe<S, L>(&mut self, actor: &ActivityPoint<S, L>, reference: &DiagnosticEvidenceRef, at: &str) {
+        let tx = self.after.transaction;
+        if actor.key.session != tx.session
+            || actor.key.transaction.as_deref() != Some(tx.transaction.id.as_str())
+            || !self.window.contains(at)
+        {
             return;
         }
-        for change in &mut *self.transactions {
-            let tx = change.after.transaction;
-            if actor.key.session != tx.session
-                || actor.key.transaction.as_deref() != Some(tx.transaction.id.as_str())
-                || !change.window.contains(self.at)
-            {
-                continue;
-            }
-            change.candidate = if matches!(change.candidate, Candidate::Absent) {
-                Candidate::One(Box::new(CommitPipelineProducerActor {
-                    actor: actor.key.clone(),
-                    reference: reference.clone(),
-                }))
-            } else {
-                Candidate::Ambiguous
-            };
-        }
+        self.candidate = if matches!(self.candidate, Candidate::Absent) {
+            Candidate::One(Box::new(CommitPipelineProducerActor {
+                actor: actor.key.clone(),
+                reference: reference.clone(),
+            }))
+        } else {
+            Candidate::Ambiguous
+        };
     }
 }

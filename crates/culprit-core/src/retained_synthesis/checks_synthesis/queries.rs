@@ -51,7 +51,7 @@ pub fn from_record(original: &NativeProjection<'_>, position: usize) -> Result<O
     let record = original.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
     match &record.row().record {
         TelemetryRecord::Activity(observation) => {
-            crate::retained_synthesis::activity::recorded(original)?.incident_query(&observation.key)
+            crate::retained_synthesis::activity::recorded(original)?.frame()?.incident_query(&observation.key)
         }
         TelemetryRecord::Operational(crate::Observation {
             key,

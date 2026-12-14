@@ -1,7 +1,7 @@
 //! Bind measured cleanup, file and idle activity samples to their own original receipts.
-use super::{ActivityFrameEvidence, CommitPipelineReport, NativeProjection, SnapshotDataset, StorageRead, invalid};
+use super::{NativeProjection, SnapshotDataset, StorageRead, invalid};
 use culprit_model::{Result, locate_error};
-use culprit_mssql::commit_evidence::increases::{LogCapture, LogSamples};
+use culprit_mssql::commit_evidence::increases::LogCapture;
 use culprit_protocol::DiagnosticEvidenceRef;
 
 pub(super) fn record<'a>(
@@ -36,26 +36,5 @@ pub(super) fn record<'a>(
         }
         _ => {}
     }
-    Ok(())
-}
-
-pub(super) fn append(
-    frame: &ActivityFrameEvidence<'_>,
-    report: &mut CommitPipelineReport,
-    samples: &LogSamples<'_>,
-) -> Result<()> {
-    let mut increases = samples.increases();
-    if let Some(mut pending) =
-        increases.activity(frame.native(), frame.read_complete(), || Ok(frame.context().clone()))?
-    {
-        for row in frame.rows() {
-            pending.observe(
-                row.observation,
-                row.reference.ok_or_else(|| locate_error!(invalid()))?,
-                frame.has_session_generation_authority(&row.observation.key.session),
-            );
-        }
-    }
-    culprit_checks::views::commit_pipeline::record_increases(report, increases.finish());
     Ok(())
 }
