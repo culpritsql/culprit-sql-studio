@@ -1,9 +1,8 @@
 use super::{
-    CollectionDescription, DiagnosticCheckpointPart, PagedSnapshotDescription, SnapshotDataset, SourceObservation,
-    TelemetryRecord,
+    CollectionDescription, DiagnosticCheckpointPart, PagedSnapshotDescription, SourceObservation, TelemetryRecord,
 };
 use crate::Finding;
-use crate::telemetry::DIAGNOSTIC_CONTROLLER_VERSION;
+use crate::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset};
 use crate::{DerivedChange, DerivedFinding};
 use culprit_model::SourceContinuity;
 use culprit_model::events::{EventKind, EventSource};
