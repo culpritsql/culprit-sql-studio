@@ -1,4 +1,4 @@
-use super::{DiagnosticEpisode, SourceReadFocus};
+use super::DiagnosticEpisode;
 use crate::telemetry::{ActivityRequestFocus, DiagnosticSignal};
 use culprit_mysql_knowledge::source_question::MysqlMetadataLockFocus;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
@@ -8,7 +8,6 @@ pub type MysqlPrerequisite = culprit_mysql_knowledge::source_question::MysqlPrer
 pub(in crate::telemetry::source_read) trait MysqlPrerequisiteReceipts {
     fn is_valid_for(&self, question: MysqlQuestion) -> bool;
     fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool;
-    fn matches_capture_scope(&self, focus: &SourceReadFocus, scope: &crate::facts::EngineFact) -> bool;
 }
 
 impl MysqlPrerequisiteReceipts for MysqlPrerequisite {
@@ -29,9 +28,5 @@ impl MysqlPrerequisiteReceipts for MysqlPrerequisite {
             }
             _ => false,
         }
-    }
-
-    fn matches_capture_scope(&self, focus: &SourceReadFocus, scope: &crate::facts::EngineFact) -> bool {
-        scope.metadata_lock_context().is_some_and(|result| focus.metadata_lock_request() == Some(&result.request.focus))
     }
 }

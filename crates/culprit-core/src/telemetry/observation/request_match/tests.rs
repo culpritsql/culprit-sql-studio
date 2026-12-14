@@ -1,11 +1,10 @@
 use super::{
-    ActivitySnapshotDescription, CaptureIdentity, CollectionDescription, CollectionRequest, CollectionSelection,
-    FocusedSnapshotHeader, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourcePartition,
-    SourceReadExecutionScope, SourceReadQuestion,
+    CaptureIdentity, CollectionDescription, CollectionRequest, CollectionSelection, FocusedSnapshotHeader, Result,
+    SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
 };
 use crate::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, PagedSnapshotDescription,
-    StateSnapshotDescription,
+    SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription,
 };
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
@@ -13,7 +12,8 @@ use culprit_model::{CaptureRevision, SourceContinuity, StateSourceCoverage, Tele
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_protocol::connection_control::CollectorConnectionDescription;
 use culprit_protocol::{
-    ActivityPopulation, EventHistoryDescription, QueryHistoryDescription, QueryHistoryPopulationBinding,
+    ActivityPopulation, ActivitySnapshotDescription, EventHistoryDescription, QueryHistoryDescription,
+    QueryHistoryPopulationBinding, SourcePartition,
 };
 use culprit_protocol::{
     CollectionStop, CollectionSubject, CollectionTarget, DiagnosticCaptureRef, SampleHistoryDescription,
@@ -326,7 +326,7 @@ fn assert_rule(result: Result<()>, expected: &str) {
 #[test]
 fn source_read_snapshot_defenses_identify_the_qualified_shape_and_binding() {
     let (completed, request) = crate::telemetry::source_read::tests::snapshot_request_fixture();
-    let CollectionSelection::SourceRead { focus, execution } = &request.selection else { unreachable!() };
+    let CollectionSelection::SourceRead { focus, .. } = &request.selection else { unreachable!() };
     let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } =
         &completed.observation
     else {
@@ -337,7 +337,7 @@ fn source_read_snapshot_defenses_identify_the_qualified_shape_and_binding() {
     let SourceObservation::Snapshot { snapshot: broken, .. } = &mut wrong_completed.observation else { unreachable!() };
     broken.observed_until.clear();
     assert_rule(
-        wrong_completed.matches_source_read_request(&request, focus, execution),
+        wrong_completed.observation.matches_source_read_request(&wrong_completed, &request),
         "telemetry.request.completed_snapshot_read_covers_request",
     );
 
@@ -357,13 +357,13 @@ fn source_read_snapshot_defenses_identify_the_qualified_shape_and_binding() {
     let SourceObservation::PagedSnapshot { snapshot, .. } = &mut wrong_page.observation else { unreachable!() };
     snapshot.dataset = SnapshotDataset::Settings;
     assert_rule(
-        wrong_page.matches_source_read_request(&request, focus, execution),
+        wrong_page.observation.matches_source_read_request(&wrong_page, &request),
         "telemetry.request.snapshot_read_dataset_matches",
     );
     let SourceObservation::PagedSnapshot { snapshot, .. } = &mut wrong_page.observation else { unreachable!() };
     snapshot.sources.clear();
     assert_rule(
-        wrong_page.matches_source_read_request(&request, focus, execution),
+        wrong_page.observation.matches_source_read_request(&wrong_page, &request),
         "telemetry.request.paged_snapshot_read_valid",
     );
 
@@ -371,13 +371,16 @@ fn source_read_snapshot_defenses_identify_the_qualified_shape_and_binding() {
     local_context.database_writable = Some(false);
     let local =
         SourceReadExecutionScope::from_context(SourceReadQuestion::ReadableSecondaryRecovery, &local_context).unwrap();
+    let mut wrong_execution = request.clone();
+    let CollectionSelection::SourceRead { execution, .. } = &mut wrong_execution.selection else { unreachable!() };
+    **execution = local;
     assert_rule(
-        completed.matches_source_read_request(&request, focus, &local),
+        completed.observation.matches_source_read_request(&completed, &wrong_execution),
         "telemetry.request.snapshot_read_execution_question_matches",
     );
     paged.partition = header.execution.partition.clone();
     assert_rule(
-        paged.matches_source_read_request(&request, focus, execution),
+        paged.observation.matches_source_read_request(&paged, &request),
         "telemetry.request.snapshot_read_target_partition",
     );
 }
@@ -393,21 +396,21 @@ fn activity_source_read_defenses_refuse_bad_scope_coverage_and_execution_questio
     let snapshot = activity.observation.activity().unwrap().clone();
     let unsupported_scope = EngineFact::Postgres(PostgresFact::ReadableSecondaryRecoveryScope);
     activity.observation = SourceObservation::activity_source_read(
-        snapshot.clone(),
+        snapshot,
         header.focus_key.clone(),
         header.execution.clone(),
-        unsupported_scope.clone(),
+        unsupported_scope,
     );
     assert_rule(
-        activity.validate_activity_read_source(&snapshot, &unsupported_scope),
+        activity.observation.validate_activity_read_source(&activity),
         "telemetry.request.activity_read_source_valid",
     );
-    assert_rule(activity.validate_activity_read_coverage(), "telemetry.request.activity_read_covers_request");
     assert_rule(
-        CollectionDescription::validate_activity_read_question(
-            execution,
-            SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext),
-        ),
+        activity.observation.validate_activity_read_coverage(),
+        "telemetry.request.activity_read_covers_request",
+    );
+    assert_rule(
+        execution.validate_activity_read_question(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext)),
         "telemetry.request.activity_read_execution_question_matches",
     );
 }

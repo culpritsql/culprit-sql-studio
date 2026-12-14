@@ -5,7 +5,9 @@ use crate::{
     CollectionRequestFields, CollectionSubject, DatasetFields, NativeDatasetRules, RequestBinding, SourcePartition,
     TelemetryCollection,
     activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession, SnapshotSelectionFocus},
-    history_bounds, invalid_page, valid_key,
+    history_bounds, invalid_page,
+    source_read::{ReadQuestion, SharedReadAuthority, SourceReadExecutionScope},
+    valid_key,
 };
 use chrono::{DateTime, Utc};
 use culprit_model::{Error, Result, identity::SharedResourceKind, locate_error, t, valid_digest};
@@ -32,7 +34,7 @@ impl<D, Row, Target, Focus, Execution> CollectionRequestFields<CollectionSelecti
     pub fn collection(&self) -> TelemetryCollection<DatasetFields<D>>
     where
         D: Copy,
-        Focus: SelectedRead<D, Execution = Execution>,
+        Focus: SelectedRead<D>,
     {
         self.selection.collection()
     }
@@ -47,14 +49,15 @@ impl<D, Row, Target, Focus, Execution> CollectionRequestFields<CollectionSelecti
     }
 }
 
-impl<D, N, L, Target, Focus, Execution>
-    CollectionRequestFields<CollectionSelection<D, RequestPoint<N, L>, Target, Focus, Execution>>
+impl<D, N, L, Target, Focus, Shared>
+    CollectionRequestFields<CollectionSelection<D, RequestPoint<N, L>, Target, Focus, SourceReadExecutionScope<Shared>>>
 where
     N: RequestSession,
     L: ActivityLock,
     D: SnapshotAdmission<RequestPoint<N, L>>,
     Target: SelectionTarget<RequestPoint<N, L>, Dataset = D>,
-    Focus: SelectedRead<D, Execution = Execution>,
+    Focus: SelectedRead<D, Question: ReadQuestion<SharedAuthority = Shared>>,
+    Shared: SharedReadAuthority,
 {
     /// Establish request and target ownership before any family-specific check runs.
     pub fn validate_source(&self, source: &impl crate::source_observation::CollectionSource) -> Result<()> {
@@ -80,7 +83,11 @@ where
         let valid = match &self.selection {
             CollectionSelection::CollectorConnection { attempt } => attempt.is_valid(),
             CollectionSelection::SourceRead { focus, execution } => {
-                if !focus.matches_execution(&self.subject, execution) {
+                if self.subject != execution.subject()
+                    || !focus.validated_target().is_some_and(|target| {
+                        execution.accepts_question(focus.selected_question()) && execution.matches_target(target)
+                    })
+                {
                     return Err(locate_error!(invalid_page(), "telemetry.request.source_read_binding"));
                 }
                 true

@@ -316,14 +316,6 @@ fn invalid() -> Error {
 }
 
 impl SourceReadFocus {
-    pub(in crate::telemetry) fn matches_activity_capture_scope(&self, scope: &crate::facts::EngineFact) -> bool {
-        match &self.prerequisite {
-            SourceReadPrerequisite::Mysql(proof) => proof.matches_capture_scope(self, scope),
-            SourceReadPrerequisite::Mssql(_)
-            | SourceReadPrerequisite::Postgres(_)
-            | SourceReadPrerequisite::ObservedReadableSecondaryReader { .. } => false,
-        }
-    }
     pub fn requires_original_for_enrollment(&self) -> bool {
         match &self.prerequisite {
             SourceReadPrerequisite::Mssql(proof) => proof.requires_latest_original(),
