@@ -1,7 +1,7 @@
 //! Positive provider verdicts from a sealed source. Classification never opens a connection.
 use super::{
-    CollectionDescription, CounterIncidentInterval, Deserialize, NativeRecordIdentity, ObservationBounds,
-    ReplicationPressureTrigger, Serialize, TS, TelemetryRecord,
+    CollectionDescription, CounterIncidentInterval, Deserialize, NativeRecordIdentity, ReplicationPressureTrigger,
+    Serialize, TS, TelemetryRecord,
 };
 use crate::telemetry::StorageWaitObservation;
 use culprit_model::MeasurementScope;

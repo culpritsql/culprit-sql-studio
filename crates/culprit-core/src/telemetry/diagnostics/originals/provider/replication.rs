@@ -1,9 +1,10 @@
 //! A current failure requires the native verdict and the identity of the resource that reported it.
-use super::{CollectionDescription, Deserialize, ObservationBounds, ProviderIncidentSource, Serialize, TS};
+use super::{CollectionDescription, Deserialize, ProviderIncidentSource, Serialize, TS};
 #[cfg(test)]
 use super::{ProviderIncident, TelemetryRecord};
 use crate::telemetry::valid_key;
 use crate::telemetry::{ReplicationFact, ReplicationObservation};
+use culprit_model::ObservationBounds;
 use culprit_model::i18n::Message;
 #[cfg(test)]
 use culprit_model::{
