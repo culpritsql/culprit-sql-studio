@@ -1939,3 +1939,24 @@ async fn a_column_cannot_be_exported_or_reopened_under_another_definition_datase
     assert!(column.record.validate_retained_native_row(&other).is_err());
     assert!(ExportedRecord::new_in(&other, &capture, row, engine).is_err());
 }
+
+#[tokio::test]
+async fn measured_catalog_rows_cannot_claim_a_different_operational_dataset() {
+    use culprit_core::telemetry::ExportedRecord;
+    let query = query().await;
+    let primary = query.verified_original().unwrap();
+    let (source, mut rows) = table_rows(&primary, "2020-01-01T10:02:00Z", false);
+    let row = rows.pop().unwrap();
+    let capture = culprit_model::CaptureIdentity { observation_id: "catalog-measurement".into(), revision: None };
+    let engine = crate::fixture_admission::fixture_engine(source.target.engine());
+
+    let table = ExportedRecord::new_in(&source, &capture, row.clone(), engine).unwrap();
+    table.record.validate_retained_native_row(&source).unwrap();
+    let mut other = source;
+    let SourceObservation::Snapshot { snapshot, .. } = &mut other.observation else { panic!("catalog snapshot") };
+    snapshot.dataset = SnapshotDataset::Indexes;
+    assert!(snapshot.accepts(row.stream(), culprit_model::coverage::sources::TABLES));
+    assert!(other.partition_is_consistent());
+    assert!(ExportedRecord::new_in(&other, &capture, row, engine).is_err());
+    assert!(table.record.validate_retained_native_row(&other).is_err());
+}
