@@ -1,5 +1,6 @@
 //! Synthetic native inputs use the existing manifest writer and actual recovery commit/EOF verification.
 
+use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::request_work::mssql_request_statement_identity;
@@ -155,11 +156,7 @@ impl ManualArchive {
         else {
             panic!()
         };
-        let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus }) =
-            *question
-        else {
-            panic!()
-        };
+        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageTaskHolders { focus }) = *question else { panic!() };
         Self {
             root,
             store,
@@ -238,10 +235,8 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
                 let original = load_diagnostic_input(&fixture.store, &fixture.original.range_id).await.unwrap();
                 let rows = super::super::input_rows(&original).unwrap();
                 let activity = super::super::activity_rows(&rows).unwrap();
-                ActivityFrameEvidence::new(&fixture.original.source, &activity, true)
-                    .unwrap()
-                    .page_wait_task_requests()
-                    .unwrap()
+                let frame = ActivityFrameEvidence::new(&fixture.original.source, &activity, true).unwrap();
+                MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap()
             },
         )),
         None,
@@ -306,7 +301,7 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
         .await
         .unwrap();
     assert!(authenticated.contains(&intent.key().unwrap()));
-    let expected_requests = frame.page_wait_task_requests().unwrap();
+    let expected_requests = MssqlDiagnosticFocus::page_wait_task_requests(&frame).unwrap();
     let selection_bytes = serde_json::to_vec(&intent.selection().unwrap()).unwrap();
     let lineage: DiagnosticInvestigationLineage = serde_json::from_slice(
         &serde_json::to_vec(&DiagnosticInvestigationLineage::from_intent(&intent).unwrap()).unwrap(),
@@ -318,10 +313,7 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
     );
     for change in ["omitted", "injected", "token"] {
         let mut changed = intent.clone();
-        let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
-            original_requests,
-            ..
-        }) = &mut changed.focus
+        let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_requests, .. }) = &mut changed.focus
         else {
             panic!()
         };
@@ -352,9 +344,7 @@ async fn cold_paired_question_authenticates_the_full_original_frame_and_rejects_
         );
     }
     let mut changed = intent;
-    let DiagnosticFocus::Mssql(culprit_core::telemetry::MssqlDiagnosticFocus::PageWaitTasks {
-        original_context, ..
-    }) = &mut changed.focus
+    let DiagnosticFocus::Mssql(MssqlDiagnosticFocus::PageWaitTasks { original_context, .. }) = &mut changed.focus
     else {
         panic!()
     };

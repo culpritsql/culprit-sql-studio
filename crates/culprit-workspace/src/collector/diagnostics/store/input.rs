@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::MssqlDiagnosticFocus;
 use culprit_model::locate_error;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
@@ -350,13 +351,13 @@ impl CaptureStore {
             return Err(locate_error!(integrity()));
         }
         let frame = original.activity_frame()?;
-        if !frame.supports_page_task_population(&original.source) {
+        if !MssqlDiagnosticFocus::supports_page_task_population(&frame) {
             return Err(locate_error!(culprit_model::Error::new(
                 culprit_model::ErrorCode::Unsupported,
                 culprit_model::message!("collection.unsupported"),
             )));
         }
-        let requests = frame.page_wait_task_requests()?;
+        let requests = MssqlDiagnosticFocus::page_wait_task_requests(&frame)?;
         let context = frame.context().clone();
         Ok((original, context, requests))
     }

@@ -1,7 +1,7 @@
 //! SQL Server diagnostic state, recovery proof, and report input checks.
 use super::{
-    ActivityRequestFocus, ActivityRequestSelector, CollectionDescription, DiagnosticEpisode, DiagnosticFocus,
-    DiagnosticInvestigationIntent, DiagnosticSignal, NativeReadContext, Result, SourceObservation,
+    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticSignal, Result,
+    SourceObservation,
 };
 use crate::telemetry::{ActivityFrameEvidence, FocusedRecipeKind, MssqlDiagnosticFocus, RecipeSelector};
 use culprit_model::error_detail::DeliveryProblem;
@@ -51,34 +51,17 @@ impl DiagnosticFocus {
             _ => return None,
         })
     }
-}
-
-impl ActivityFrameEvidence<'_> {
-    pub fn supports_page_task_population(&self, source: &CollectionDescription) -> bool {
-        self.context().has_qualified_local_owner()
-            && self.native().database_writable.is_some()
-            && self.native().scope == culprit_model::MeasurementScope::Database
-            && source.target.database().is_some()
-            && source.target.engine() == culprit_portable_roster::engine_ids::MSSQL
-            && source.source == crate::source_id::SESSIONS
-    }
-}
-
-impl ActivityFrameEvidence<'_> {
-    /// The recovered population must match the complete original activity frame and the admitted trigger.
-    pub fn verify_page_population_frame(
-        &self,
-        focus: &ActivityRequestFocus,
-        context: &NativeReadContext,
-        requests: &[ActivityRequestSelector],
-        intent: &DiagnosticInvestigationIntent,
-    ) -> Result<()> {
-        let source = self.source();
+    /// The complete original population and the trigger must belong to this same admitted focus.
+    pub fn verify_page_population_frame(&self, frame: &ActivityFrameEvidence<'_>) -> Result<()> {
+        let Some(PagePrerequisite::Tasks { activity, context, requests }) = self.page_prerequisite() else {
+            return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
+        };
+        let source = frame.source();
         if !matches!(source.observation, SourceObservation::Activity { header: None, scope: None, .. })
-            || self.context() != context
-            || self.page_wait_task_requests()?.as_slice() != requests
-            || !self.row(&focus.original.key).is_some_and(|row| {
-                row.reference.is_some_and(|reference| intent.focus.matches_parent(source, row.observation, reference))
+            || frame.context() != context
+            || MssqlDiagnosticFocus::page_wait_task_requests(frame)?.as_slice() != requests
+            || !frame.row(&activity.original.key).is_some_and(|row| {
+                row.reference.is_some_and(|reference| self.matches_parent(source, row.observation, reference))
             })
         {
             return Err(culprit_model::locate_error!(

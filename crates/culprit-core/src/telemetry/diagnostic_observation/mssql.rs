@@ -10,7 +10,7 @@ use crate::telemetry::{
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     CollectionStop, DiagnosticAnalysisStatus, DiagnosticCaptureRef, MAX_DIAGNOSTIC_EPISODES, MAX_DIAGNOSTIC_INPUTS,
-    PagePrerequisite, collector_fleet::DiagnosticAnalysisIssue,
+    collector_fleet::DiagnosticAnalysisIssue,
 };
 use std::collections::BTreeMap;
 
@@ -93,13 +93,10 @@ fn check_population(
         return Err(locate_error!(invalid()));
     }
     if let Some(intent) = intent {
-        let Some(PagePrerequisite::Tasks { activity, context, requests }) = intent.focus.page_prerequisite() else {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        };
         if !intent.matches_result_source(source) {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
-        original.verify_page_population_frame(activity, context, requests, intent)?;
+        intent.focus.verify_page_population_frame(original)?;
     }
     Ok(())
 }
