@@ -96,7 +96,7 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
     fn event_is_consistent(&self) -> bool {
         match self.investigation.as_deref() {
             Some(event) => {
-                event.matches_episode(&self.episode)
+                event.recorded_on(&self.episode)
                     && event.key().is_ok_and(|key| self.episode.history().event_key == Some(key.as_str()))
             }
             None => self.previous_revision.is_some() || self.episode.history().event_key.is_none(),
@@ -157,7 +157,7 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
         event: DiagnosticInvestigationEvent<Intent>,
         at: &str,
     ) -> Result<Option<Self>> {
-        if !event.matches_episode(before) || !event.matches_episode(&next) {
+        if !event.matches_episode(before) || !event.recorded_on(&next) {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
         let key = event.key()?;

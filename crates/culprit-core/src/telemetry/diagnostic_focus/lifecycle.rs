@@ -2,7 +2,8 @@
 //! resource may supply evidence only under that separately admitted owner.
 use super::{DiagnosticCheckpoint, invalid};
 use crate::telemetry::{
-    CollectionDescription, DiagnosticEpisode, DiagnosticInvestigationIntent, DiagnosticReport, NativeDiagnosticReport,
+    CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticInvestigationIntent,
+    DiagnosticInvestigationOutcome, DiagnosticReport, NativeDiagnosticReport,
 };
 use culprit_model::Result;
 use culprit_protocol::{
@@ -38,6 +39,15 @@ impl FocusIntent for DiagnosticInvestigationIntent {
 
     fn accepts_episode(&self, episode: &DiagnosticEpisode) -> bool {
         self.matches_episode(episode)
+    }
+
+    fn accepts_outcome(&self, episode: &DiagnosticEpisode, outcome: &DiagnosticInvestigationOutcome) -> bool {
+        match &self.focus {
+            DiagnosticFocus::SourceRead { focus } => {
+                episode.source_reads.get_focus(focus).is_some_and(|stage| stage.records_outcome(outcome))
+            }
+            _ => true,
+        }
     }
 
     fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef> {

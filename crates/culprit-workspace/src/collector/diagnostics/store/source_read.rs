@@ -99,27 +99,11 @@ impl CaptureStore {
                     return Err(locate_error!(integrity()));
                 }
             }
-            SourceReadStageState::Collecting => {
-                let event = stage_event(revision, stage)?;
-                if !matches!(event.outcome, DiagnosticInvestigationOutcome::Admitted) {
-                    return Err(locate_error!(integrity()));
-                }
+            SourceReadStageState::Collecting | SourceReadStageState::Stopped { .. } => {
+                stage_event(revision, stage)?;
                 let expected = before
                     .ok_or_else(|| locate_error!(integrity()))?
-                    .transition_source_read(&stage.focus, SourceReadStageState::Collecting)?;
-                if expected.source_reads != revision.episode.source_reads {
-                    return Err(locate_error!(integrity()));
-                }
-            }
-            SourceReadStageState::Stopped { issue } => {
-                let event = stage_event(revision, stage)?;
-                if !matches!(&event.outcome, DiagnosticInvestigationOutcome::Stopped { issue: actual } if actual == issue)
-                {
-                    return Err(locate_error!(integrity()));
-                }
-                let expected = before
-                    .ok_or_else(|| locate_error!(integrity()))?
-                    .transition_source_read(&stage.focus, SourceReadStageState::Stopped { issue: issue.clone() })?;
+                    .transition_source_read(&stage.focus, stage.state.clone())?;
                 if expected.source_reads != revision.episode.source_reads {
                     return Err(locate_error!(integrity()));
                 }
@@ -164,7 +148,9 @@ fn stage_event<'a>(
 ) -> Result<&'a DiagnosticInvestigationEvent> {
     let event = revision.investigation.as_ref().ok_or_else(|| locate_error!(integrity()))?;
     match &event.intent.focus {
-        DiagnosticFocus::SourceRead { focus } if **focus == stage.focus => Ok(event),
+        DiagnosticFocus::SourceRead { focus } if **focus == stage.focus && stage.records_outcome(&event.outcome) => {
+            Ok(event)
+        }
         _ => Err(locate_error!(integrity())),
     }
 }

@@ -27,6 +27,7 @@ pub trait FocusIntent: serde::Serialize {
     type Episode;
     fn is_valid(&self) -> bool;
     fn accepts_episode(&self, episode: &Self::Episode) -> bool;
+    fn accepts_outcome(&self, episode: &Self::Episode, outcome: &super::DiagnosticInvestigationOutcome) -> bool;
     fn shared_owner(&self) -> Option<&DiagnosticEvidenceRef>;
 }
 
