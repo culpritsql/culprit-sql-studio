@@ -168,14 +168,3 @@ fn snapshot_checks<'a>(
     result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, scan, catalog.clone())?);
     Ok(result)
 }
-
-/// Grade a portable dashboard after the final finding order is known.
-pub fn grade_portable_dashboard(
-    pressure: &mut culprit_model::resources::Pressure,
-    findings: &[Finding],
-    checks: &[&culprit_check_kit::CheckDecl],
-) {
-    let declarations =
-        checks::pressure::graded_declarations().into_iter().chain(checks.iter().copied()).collect::<Vec<_>>();
-    culprit_checks::health::grade_portable_findings(pressure, findings, &declarations);
-}

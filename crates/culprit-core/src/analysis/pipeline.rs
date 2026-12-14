@@ -438,7 +438,7 @@ impl Pipeline {
             refinement.extend(decisions);
         }
         finalize_and_rank_findings(&mut findings, |f| &mut f.base, |f| &f.base);
-        crate::analysis::pressure::grade_findings(&mut snapshot, &findings);
+        crate::analysis::pressure::grade_findings(&mut snapshot, &findings, engine);
         let summary = crate::analysis::summary::summarize_in(&snapshot, &findings, engine);
         crate::analysis::plan_advice::annotate_admitted_plans_with_policies(
             &mut snapshot,
