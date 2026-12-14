@@ -50,29 +50,6 @@ pub(crate) enum BoundPlan<'a> {
 }
 
 impl ObjectDefinitionFact {
-    pub(crate) fn bind_plan(&self, source: &CollectionDescription) -> Result<BoundPlan<'_>> {
-        match self {
-            Self::Statement(statement) => {
-                require_rule(statement.matches_source(source)?, || {
-                    locate_error!(invalid_page(), "telemetry.export.object_statement_matches_source")
-                })?;
-                Ok(BoundPlan::Unsupported)
-            }
-            Self::RetainedPlan(plan) => {
-                require_rule(source.observation.snapshot_dataset() == Some(SnapshotDataset::RetainedPlans), || {
-                    locate_error!(invalid_page(), "telemetry.export.retained_plan_dataset_matches")
-                })?;
-                plan.definition.require_source(source)?;
-                Ok(BoundPlan::Retained(plan))
-            }
-            Self::Engine(_) => self
-                .stored_mssql_statement(source)
-                .map(|statement| statement.map_or(BoundPlan::Unsupported, BoundPlan::Statement))
-                .map_err(|_| locate_error!(invalid_page(), "telemetry.export.object_native_plan_proofs_match")),
-            Self::NativeCatalog(_) => Ok(BoundPlan::Unsupported),
-        }
-    }
-
     pub fn key(&self) -> Result<String> {
         match self {
             Self::NativeCatalog(catalog) => catalog.key(),
@@ -118,18 +95,38 @@ pub struct ObjectDefinitionRecord {
 }
 impl ObjectDefinitionRecord {
     /// Live pages and reopened snapshots authenticate the same source, catalog family and plan.
-    pub(super) fn require_source(&self, source: &CollectionDescription) -> Result<()> {
+    pub(crate) fn bind_source(&self, source: &CollectionDescription) -> Result<BoundPlan<'_>> {
         require_rule(
             source
                 .observation
                 .accepts_snapshot_record(culprit_protocol::TelemetryStream::ObjectDefinitions, &self.source),
             || locate_error!(invalid_page(), "telemetry.export.object_stream_and_source_match"),
         )?;
-        self.fact.bind_plan(source)?;
-        if let ObjectDefinitionFact::Engine(fact) = &self.fact {
-            fact.require_catalog_dataset(source.observation.snapshot_dataset())?;
+        match &self.fact {
+            ObjectDefinitionFact::Statement(statement) => {
+                require_rule(statement.matches_source(source)?, || {
+                    locate_error!(invalid_page(), "telemetry.export.object_statement_matches_source")
+                })?;
+                Ok(BoundPlan::Unsupported)
+            }
+            ObjectDefinitionFact::RetainedPlan(plan) => {
+                require_rule(source.observation.snapshot_dataset() == Some(SnapshotDataset::RetainedPlans), || {
+                    locate_error!(invalid_page(), "telemetry.export.retained_plan_dataset_matches")
+                })?;
+                plan.definition.require_source(source)?;
+                Ok(BoundPlan::Retained(plan))
+            }
+            ObjectDefinitionFact::Engine(fact) => {
+                let statement = self
+                    .fact
+                    .stored_mssql_statement(source)
+                    .map(|statement| statement.map_or(BoundPlan::Unsupported, BoundPlan::Statement))
+                    .map_err(|_| locate_error!(invalid_page(), "telemetry.export.object_native_plan_proofs_match"))?;
+                fact.require_catalog_dataset(source.observation.snapshot_dataset())?;
+                Ok(statement)
+            }
+            ObjectDefinitionFact::NativeCatalog(_) => Ok(BoundPlan::Unsupported),
         }
-        Ok(())
     }
 
     /// The caller owns the row and discards it on failure. Verify the original
