@@ -20,8 +20,8 @@ pub struct SlowStorageDiagnosis(CheckDecl);
 
 impl SlowStorageDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("slow-storage").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Configuration);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("slow-storage").expect("declared check ID"), Category::Configuration);
         declaration.dashboard_slot = Some(DashboardSignalSlot::SlowStorage);
         declaration.requires = &[
             Requirement::Source("file latency"),

@@ -2771,6 +2771,44 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
             BOUNDARIES.verify_ceilings(self.root)
 
+    def test_only_the_registered_constructor_argument_can_parse_a_declared_check_id(self):
+        self.write("crates/culprit-checks/Cargo.toml", '[package]\nname = "culprit-checks"\n')
+        owner = self.write("crates/culprit-checks/src/lib.rs", """
+            pub mod rates {
+                const ID: &str = "portable-churn";
+                pub struct Churn;
+                impl Churn {
+                    pub fn declaration() -> CheckDecl {
+                        let mut policy = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), category);
+                        policy.requires = &[Requirement::Rates];
+                        policy
+                    }
+                }
+            }
+        """)
+        self.write("crates/culprit-core/src/analysis/checks/rates.rs", """
+            use culprit_checks::rates::Churn;
+            fn portable_info() -> CheckInfo { Churn::declaration().info(roster, title, words) }
+            check!(PortableCheck: portable_info, kit = run, evidence = &[]);
+        """)
+        original = owner.read_text()
+        BOUNDARIES.verify_ceilings(self.root)
+        for operand in ('ID', '"portable-churn"'):
+            for operation in (
+                f'fn choose() {{ CheckId::parse({operand}); }}',
+                f'fn other() -> CheckDecl {{ CheckDecl::new(CheckId::parse({operand}).unwrap(), category) }}',
+                f'fn choose() {{ finding.id == {operand}; }}',
+            ):
+                with self.subTest(operation=operation):
+                    owner.write_text(original.replace("pub struct Churn;", f"pub struct Churn; {operation}"))
+                    with self.assertRaisesRegex(RuntimeError, r"1 other check-ID or rule operation"):
+                        BOUNDARIES.verify_ceilings(self.root)
+        for expression in ("other", "CheckDecl::new_with_extra_rule"):
+            with self.subTest(expression=expression):
+                owner.write_text(original.replace("CheckDecl::new", expression))
+                with self.assertRaisesRegex(RuntimeError, r"1 other check-ID or rule operation"):
+                    BOUNDARIES.verify_ceilings(self.root)
+
     def test_check_registration_follows_only_the_imported_portable_or_native_declaration(self):
         checks = "crates/culprit-checks"
         native = "crates/engines/testdb/knowledge"

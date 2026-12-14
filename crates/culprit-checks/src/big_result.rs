@@ -28,8 +28,8 @@ pub struct BigResultDiagnosis {
 
 impl BigResultDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("big-result").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Queries);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("big-result").expect("declared check ID"), Category::Queries);
         declaration.applicability =
             Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
         declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

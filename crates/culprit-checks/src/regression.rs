@@ -248,9 +248,9 @@ pub struct RegressionDiagnosis {
 
 impl RegressionDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("regression").expect("declared check ID");
         use culprit_check_kit::evidence::Requirement;
-        let mut declaration = CheckDecl::new(id, Category::Queries);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("regression").expect("declared check ID"), Category::Queries);
         declaration.applicability =
             Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
         declaration.refine_role = Some(FindingRole::Regression);

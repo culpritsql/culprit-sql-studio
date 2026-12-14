@@ -122,8 +122,7 @@ pub struct PlanWarningsDiagnosis {
 
 impl PlanWarningsDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("plan-warnings").expect("declared check ID");
-        let mut decl = CheckDecl::new(id, Category::Queries);
+        let mut decl = CheckDecl::new(CheckId::parse("plan-warnings").expect("declared check ID"), Category::Queries);
         decl.applicability = Applicability::Where(|owner| owner.spec().check_support().query_plans_or_regression);
         decl.capabilities = &[Capability::QueryPlans];
         decl.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);

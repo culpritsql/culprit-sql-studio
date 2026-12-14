@@ -30,8 +30,8 @@ pub struct SequenceCapacityDiagnosis {
 
 impl SequenceCapacityDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("sequence-capacity").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Maintenance);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("sequence-capacity").expect("declared check ID"), Category::Maintenance);
         declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
         declaration
     }

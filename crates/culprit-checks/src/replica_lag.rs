@@ -28,8 +28,8 @@ pub struct ReplicaLagDiagnosis {
 
 impl ReplicaLagDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("replica-lag").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Configuration);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("replica-lag").expect("declared check ID"), Category::Configuration);
         declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().operational_signals);
         declaration.refine_role = Some(FindingRole::ReplicaLag);
         declaration.dashboard_slot = Some(DashboardSignalSlot::ReplicaLag);

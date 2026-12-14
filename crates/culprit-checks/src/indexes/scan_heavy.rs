@@ -26,8 +26,8 @@ pub struct ScanHeavyCheck<'a> {
 
 impl<'a> ScanHeavyCheck<'a> {
     pub fn declaration() -> CheckDecl {
-        let id = culprit_model::CheckId::parse("scan-heavy").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Indexes);
+        let mut declaration =
+            CheckDecl::new(culprit_model::CheckId::parse("scan-heavy").expect("declared check ID"), Category::Indexes);
         declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().scan_heavy);
         declaration.capabilities = &[Capability::TableStats];
         declaration.requires = &[culprit_check_kit::evidence::Requirement::Observed(has_table_scans)];

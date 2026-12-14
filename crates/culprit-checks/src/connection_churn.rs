@@ -21,8 +21,8 @@ pub struct ConnectionChurnDiagnosis {
 
 impl ConnectionChurnDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("connection-churn").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Configuration);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("connection-churn").expect("declared check ID"), Category::Configuration);
         declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
         declaration.dashboard_slot = Some(DashboardSignalSlot::ConnectionChurn);
         declaration.requires = &[Requirement::Observed(|_| false)];

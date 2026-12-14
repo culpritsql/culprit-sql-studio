@@ -37,8 +37,8 @@ pub struct LogVolumeDiagnosis<'a> {
 
 impl<'a> LogVolumeDiagnosis<'a> {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("log-volume").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Queries);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("log-volume").expect("declared check ID"), Category::Queries);
         declaration.applicability =
             Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
         declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

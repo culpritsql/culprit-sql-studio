@@ -45,8 +45,8 @@ pub struct LargeRowsDiagnosis<'a> {
 
 impl<'a> LargeRowsDiagnosis<'a> {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("large-rows").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Maintenance);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("large-rows").expect("declared check ID"), Category::Maintenance);
         declaration.applicability =
             Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
         declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

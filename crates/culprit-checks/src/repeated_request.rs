@@ -26,8 +26,8 @@ pub struct RepeatedRequestDiagnosis(CheckDecl);
 
 impl RepeatedRequestDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("repeated-request").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Queries);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("repeated-request").expect("declared check ID"), Category::Queries);
         declaration.applicability = Applicability::Where(supported);
         declaration.capabilities = &[Capability::QueryLog];
         declaration.requires = &[Requirement::Observed(has_request_counts)];
