@@ -4,8 +4,8 @@ use super::super::{
     managed_instance::MssqlManagedInstanceResourceHistory, readable_history::MssqlReadableResourceHistory,
 };
 use crate::publication::PublishedHistory;
-use culprit_model::{SourceContinuity, SourceState};
-use culprit_protocol::{CollectionTarget, SampleHistoryHeader, SourcePartition};
+use culprit_model::SourceState;
+use culprit_protocol::{SampleHistoryHeader, SourcePartition, source_observation::CollectionSource};
 
 #[derive(Clone, Copy)]
 pub enum ScopedHistory<'a> {
@@ -31,23 +31,6 @@ impl<'a> ScopedHistory<'a> {
         matches!(self, Self::Readable(_))
     }
 
-    pub fn matches_source(
-        self,
-        target: &CollectionTarget,
-        partition: &SourcePartition,
-        continuity: &SourceContinuity,
-        source: &str,
-    ) -> bool {
-        match self {
-            Self::Readable(history) => history.matches_source(target, partition, continuity, source),
-            Self::Managed(history) => {
-                source == crate::read_sources::resources::MANAGED_INSTANCE_RESOURCES.id
-                    && *partition == SourcePartition::Target
-                    && history.matches_target(target)
-            }
-        }
-    }
-
     pub(crate) fn published(self) -> PublishedHistory<'a> {
         match self {
             Self::Readable(value) => PublishedHistory::MssqlReadableResourcesContext {
@@ -69,6 +52,19 @@ impl<'a> ScopedHistory<'a> {
 }
 
 impl culprit_protocol::source_observation::SampleProof for ScopedHistory<'_> {
+    fn matches_source(&self, declared: &impl CollectionSource) -> bool {
+        let (target, partition) = declared.target_partition();
+        let source = declared.source_name();
+        match self {
+            Self::Readable(history) => history.matches_source(target, partition, declared.continuity(), source),
+            Self::Managed(history) => {
+                source == crate::read_sources::resources::MANAGED_INSTANCE_RESOURCES.id
+                    && *partition == SourcePartition::Target
+                    && history.matches_target(target)
+            }
+        }
+    }
+
     fn is_valid(self) -> bool {
         match self {
             Self::Readable(history) => history.is_valid(),

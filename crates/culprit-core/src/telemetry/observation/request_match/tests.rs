@@ -302,8 +302,14 @@ fn history_reports_invalid_native_windows_and_retains_defensive_source_checks() 
     for (result, expected) in [
         (bad_events.matches_request(&deadlock_request), "telemetry.request.deadlock_history_valid"),
         (bad_samples.matches_request(&resource_request), "telemetry.request.retained_resource_history_valid"),
-        (unnamed.matches_history_request(&resource_request), "telemetry.request.history_source_named"),
-        (target_missing_database.matches_history_request(&resource_request), "telemetry.request.history_target_valid"),
+        (
+            unnamed.observation.matches_history_request(&unnamed, &resource_request),
+            "telemetry.request.history_source_named",
+        ),
+        (
+            target_missing_database.observation.matches_history_request(&target_missing_database, &resource_request),
+            "telemetry.request.history_target_valid",
+        ),
     ] {
         let error = result.unwrap_err();
         let rule = error.diagnostic().unwrap().locator().unwrap();
@@ -510,7 +516,10 @@ fn local_headers_and_scoped_history_keep_their_defensive_admission_rules() {
         EngineFact::Postgres(PostgresFact::ReadableSecondaryRecoveryScope),
     ));
     let selected = request(CollectionSelection::ResourceHistory { from: FROM.into(), until: UNTIL.into() });
-    assert_rule(source.matches_history_request(&selected), "telemetry.request.scoped_resource_history_valid");
+    assert_rule(
+        source.observation.matches_history_request(&source, &selected),
+        "telemetry.request.scoped_resource_history_valid",
+    );
 
     let attempt = CaptureIdentity { observation_id: "fixture".into(), revision: None };
     let control = CollectorConnectionDescription {
