@@ -2,7 +2,7 @@ fn fixture_route(id: &str) -> crate::LocalCaptureRoute<'_> {
     crate::LocalCaptureRoute { id, generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION }
 }
 use super::*;
-use crate::capture_fixtures::queries::query_wait_fragment_evidence;
+use crate::capture_fixtures::queries::{query_runtime_fragments_for, query_wait_fragments_for};
 use crate::collector::analytical::test_support::LocalCaptureFixture;
 use crate::collector::outbox::CompletedCaptureBudget;
 use crate::{
@@ -44,8 +44,8 @@ const RUNTIME_HISTORY: RegisteredRead<CapturedQueryHistoryRead> = RegisteredRead
     },
 };
 
-async fn original() -> Box<CapturedQueryHistoryRead> {
-    let (source, rows) = query_wait_fragment_evidence();
+async fn original(engine: culprit_model::EngineId) -> Box<CapturedQueryHistoryRead> {
+    let (source, rows) = query_wait_fragments_for(engine);
     let fixture = LocalCaptureFixture::query_history(source, rows).await;
     let reader = OutboxCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
@@ -72,15 +72,27 @@ fn snapshot() -> Snapshot {
 }
 
 fn replay_roster() -> Roster {
-    // The SQL Server snapshot retains a separately acquired PostgreSQL history fixture.
+    // Admitting both engines must not allow a capture from one to enter the other’s saved scan.
     culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL, engine_ids::POSTGRES]).unwrap()
+}
+
+#[tokio::test]
+async fn a_saved_sql_server_scan_rejects_an_independently_admitted_postgres_wait_history() {
+    let roster = replay_roster();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
+    let mut draft = snapshot();
+    let foreign = original(engine_ids::POSTGRES).await;
+    assert!(foreign.is_valid());
+    WAIT_HISTORY.admit(owner, foreign).unwrap().attach(&mut draft).unwrap();
+    assert!(ResolvedSnapshot::open(&draft, &roster, owner).is_err());
+    assert!(serde_json::from_slice::<Snapshot>(&serde_json::to_vec(&draft).unwrap()).is_err());
 }
 
 #[tokio::test]
 async fn saved_wait_original_replays_with_original_database_interval_and_fragments_after_route_drift() {
     let roster = replay_roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    let read = original().await;
+    let read = original(engine_ids::MSSQL).await;
     let expected = read.description.clone();
     let mut snapshot = snapshot();
     snapshot.identity = None;
@@ -110,10 +122,10 @@ async fn saved_wait_original_replays_with_original_database_interval_and_fragmen
 async fn conflicting_selected_originals_refuse_and_sharing_withdraws_native_history_as_one_indivisible_input() {
     let roster = replay_roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    let read = original().await;
+    let read = original(engine_ids::MSSQL).await;
     let mut snapshot = snapshot();
     WAIT_HISTORY.admit(owner, read.clone()).unwrap().attach(&mut snapshot).unwrap();
-    let second = original().await;
+    let second = original(engine_ids::MSSQL).await;
     assert_ne!(read.read.capture, second.read.capture);
     assert!(WAIT_HISTORY.admit(owner, second).unwrap().attach(&mut snapshot).is_err());
     let shared =
@@ -141,7 +153,7 @@ async fn conflicting_selected_originals_refuse_and_sharing_withdraws_native_hist
 }
 
 async fn runtime_original() -> Box<CapturedQueryHistoryRead> {
-    let (source, rows) = crate::capture_fixtures::queries::query_runtime_fragment_evidence(true);
+    let (source, rows) = query_runtime_fragments_for(engine_ids::MSSQL, true);
     let fixture = LocalCaptureFixture::query_history(source, rows).await;
     let reader = OutboxCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
@@ -168,7 +180,7 @@ async fn saved_runtime_and_wait_originals_coexist_with_independent_capture_clock
     let roster = replay_roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let runtime = runtime_original().await;
-    let waits = original().await;
+    let waits = original(engine_ids::MSSQL).await;
     assert_ne!(runtime.read.capture, waits.read.capture);
     let runtime_source = runtime.description.clone();
     let wait_source = waits.description.clone();
