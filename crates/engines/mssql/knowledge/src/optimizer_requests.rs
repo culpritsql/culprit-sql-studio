@@ -254,6 +254,28 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_hint_can_permute_equality_columns_but_must_preserve_range_order() {
+        let ident = |column: &str| SqlIdent::new(column).unwrap();
+        let mut request = request();
+        request.inequality.push("shipped".into());
+        let candidate = merge_candidates([&request]).pop().unwrap();
+        let mut hint = PlanIndexHint {
+            target: Some(culprit_model::PlanRelationName {
+                catalog: None,
+                schema: Some(ident("sales")),
+                relation: ident("invoice"),
+            }),
+            equality: vec![ident("status"), ident("tenant")],
+            inequality: vec![ident("due"), ident("shipped")],
+            include: Vec::new(),
+            impact_pct: 50.0,
+        };
+        assert!(candidate.matches_hint(&hint));
+        hint.inequality.reverse();
+        assert!(!candidate.matches_hint(&hint));
+    }
+
+    #[test]
     fn unreadable_source_overrides_an_apparently_matching_table() {
         use culprit_model::{SourceId, SourceOutcome, SourceState};
         let permits = |sources: &[SourceOutcome]| {
