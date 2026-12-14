@@ -158,30 +158,32 @@ fn dashboard_replication<'a>(
     DashboardTile { status, headline, detail: outcome.and_then(|item| item.reason.as_ref()).map(ToString::to_string) }
 }
 
-pub fn word_request_work(row: &CurrentRequestWork) -> RequestWorkDetails {
-    use culprit_model::catalog_key;
-    let work = &row.work;
-    let metrics = [
-        (catalog_key!("view.current_request_work.clickhouse.memory"), work.memory_bytes),
-        (catalog_key!("view.current_request_work.clickhouse.cpu"), work.cpu_us),
-        (catalog_key!("view.current_request_work.clickhouse.read_rows"), Some(work.read_rows)),
-        (catalog_key!("view.current_request_work.clickhouse.read_bytes"), Some(work.read_bytes)),
-        (catalog_key!("view.current_request_work.clickhouse.written_rows"), Some(work.written_rows)),
-        (catalog_key!("view.current_request_work.clickhouse.written_bytes"), Some(work.written_bytes)),
-        (catalog_key!("view.current_request_work.clickhouse.elapsed"), Some(work.elapsed_us)),
-    ]
-    .into_iter()
-    .filter_map(|(key, value)| value.map(|value| Metric::said_text(key, format::digits(value.get().to_string()))))
-    .collect();
-    RequestWorkDetails {
-        title: row
-            .actor
-            .request
-            .as_ref()
-            .map(|request| t!("view.current_request_work.clickhouse.query", request = &request.id)),
-        explanation: ReportText::from(message!("view.current_request_work.clickhouse.observed")),
-        metrics,
-        investigation: ReportText::from(message!("view.current_request_work.clickhouse.investigate")),
-        verify: ReportText::from(message!("view.current_request_work.clickhouse.verify")),
+impl culprit_check_kit::request_work::ExplainRequestWork for CurrentRequestWork {
+    fn explain_request_work(&self) -> RequestWorkDetails {
+        use culprit_model::catalog_key;
+        let work = &self.work;
+        let metrics = [
+            (catalog_key!("view.current_request_work.clickhouse.memory"), work.memory_bytes),
+            (catalog_key!("view.current_request_work.clickhouse.cpu"), work.cpu_us),
+            (catalog_key!("view.current_request_work.clickhouse.read_rows"), Some(work.read_rows)),
+            (catalog_key!("view.current_request_work.clickhouse.read_bytes"), Some(work.read_bytes)),
+            (catalog_key!("view.current_request_work.clickhouse.written_rows"), Some(work.written_rows)),
+            (catalog_key!("view.current_request_work.clickhouse.written_bytes"), Some(work.written_bytes)),
+            (catalog_key!("view.current_request_work.clickhouse.elapsed"), Some(work.elapsed_us)),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| Metric::said_text(key, format::digits(value.get().to_string()))))
+        .collect();
+        RequestWorkDetails {
+            title: self
+                .actor
+                .request
+                .as_ref()
+                .map(|request| t!("view.current_request_work.clickhouse.query", request = &request.id)),
+            explanation: ReportText::from(message!("view.current_request_work.clickhouse.observed")),
+            metrics,
+            investigation: ReportText::from(message!("view.current_request_work.clickhouse.investigate")),
+            verify: ReportText::from(message!("view.current_request_work.clickhouse.verify")),
+        }
     }
 }

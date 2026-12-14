@@ -80,10 +80,6 @@ pub(super) trait PostgresRecords {
     ) -> culprit_model::Result<crate::MaintenanceProgressEntry>;
     fn matches_selection_scope(&self, source: &CollectionDescription, snapshot: &StateSnapshotDescription) -> bool;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
-    fn request_work_entry(
-        &self,
-        context: &culprit_protocol::NativeReadContext,
-    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn scope_database_writable(&self) -> Option<bool>;
     fn scope_partition_is_consistent(
         &self,
@@ -202,23 +198,6 @@ impl PostgresRecords for PostgresFact {
             PostgresFact::TimescaleJobs { snapshot, read_complete } => Some((snapshot.as_ref(), *read_complete)),
             _ => None,
         }
-    }
-
-    fn request_work_entry(
-        &self,
-        context: &culprit_protocol::NativeReadContext,
-    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
-        let PostgresFact::CurrentRequestWork(row) = self else {
-            return Err(culprit_model::locate_error!(culprit_model::Error::invalid(culprit_model::t!(
-                "view.current_request_work.invalid"
-            ))));
-        };
-        culprit_checks::views::current_request_work::entry(
-            context,
-            row.as_ref(),
-            row.key()?,
-            culprit_postgres_knowledge::request_work::details(&row.progress),
-        )
     }
 
     fn scope_database_writable(&self) -> Option<bool> {

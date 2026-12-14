@@ -1,6 +1,6 @@
 //! One original request and its native measurements. No later statement may supply missing SQL.
 use super::focused_request::Status;
-use culprit_check_kit::request_work::{RequestWorkDetails, RequestWorkGuidance};
+use culprit_check_kit::request_work::{ExplainRequestWork, RequestWorkGuidance};
 use culprit_model::{Error, Result, locate_error, t};
 use culprit_model::{i18n::ReportText, message, plan::DefinitionPayload};
 use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
@@ -15,16 +15,16 @@ use culprit_protocol::{
 
 pub fn entry(
     context: &NativeReadContext,
-    work: &impl RequestWorkEvidence,
-    observation_key: String,
-    details: RequestWorkDetails,
+    work: &(impl RequestWorkEvidence + ExplainRequestWork),
+    observation_key: &str,
 ) -> Result<CurrentRequestWorkEntry> {
     let point = RequestWorkPoint::for_database(context, work)
         .ok_or_else(|| locate_error!(Error::invalid(t!("view.current_request_work.invalid"))))?;
+    let details = work.explain_request_work();
     let title =
         details.title.unwrap_or_else(|| t!("view.current_request_work.entry.title", session = &point.actor.session.id));
     Ok(CurrentRequestWorkEntry {
-        observation_key,
+        observation_key: observation_key.to_owned(),
         observed_at: point.observed_at.to_owned(),
         actor: point.actor.clone(),
         database: point.database.to_owned(),

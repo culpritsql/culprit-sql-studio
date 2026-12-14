@@ -3,10 +3,6 @@ use super::MssqlFact;
 use culprit_model::i18n::ReportText;
 
 pub(crate) trait MssqlReportFact {
-    fn request_work_entry(
-        &self,
-        context: &culprit_protocol::NativeReadContext,
-    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry>;
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)>;
     fn cleanup_observation(&self) -> Option<crate::facts::CleanupObservation<'_>>;
     fn commit_observation(
@@ -18,23 +14,6 @@ pub(crate) trait MssqlReportFact {
 }
 
 impl MssqlReportFact for MssqlFact {
-    fn request_work_entry(
-        &self,
-        context: &culprit_protocol::NativeReadContext,
-    ) -> culprit_model::Result<culprit_protocol::reports::current_request_work_report::CurrentRequestWorkEntry> {
-        let Self::CurrentRequestWork(row) = self else {
-            return Err(culprit_model::locate_error!(culprit_model::Error::invalid(culprit_model::t!(
-                "view.current_request_work.invalid"
-            ))));
-        };
-        culprit_checks::views::current_request_work::entry(
-            context,
-            row.as_ref(),
-            row.key()?,
-            culprit_mssql::request_work::details(&row.work),
-        )
-    }
-
     fn native_schedule(&self) -> Option<(&dyn crate::analysis::jobs::NativeSchedule, bool)> {
         match self {
             Self::AgentJobs { snapshot, read_complete } => Some((snapshot.as_ref(), *read_complete)),

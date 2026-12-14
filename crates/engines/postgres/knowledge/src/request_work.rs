@@ -122,37 +122,40 @@ pub fn guidance() -> RequestWorkGuidance {
     guidance
 }
 
-pub fn details(progress: &PostgresCopyProgress) -> RequestWorkDetails {
-    let mut metrics = vec![
-        Metric::said_text(key!("view.current_request_work.copy.metric.command"), progress.command.as_native()),
-        Metric::said_text(key!("view.current_request_work.copy.metric.io"), progress.io_type.as_native()),
-        Metric::said_text(
-            key!("view.current_request_work.copy.metric.database_oid"),
-            format::digits(progress.database_oid.clone()),
-        ),
-        Metric::said_text(
-            key!("view.current_request_work.copy.metric.relation_oid"),
-            format::digits(progress.relation_oid.clone()),
-        ),
-    ];
-    metrics.extend(counter_metrics([
-        (key!("view.current_request_work.copy.metric.bytes_processed"), &progress.bytes_processed),
-        (key!("view.current_request_work.copy.metric.bytes_total"), &progress.bytes_total),
-        (key!("view.current_request_work.copy.metric.tuples_processed"), &progress.tuples_processed),
-        (key!("view.current_request_work.copy.metric.tuples_excluded"), &progress.tuples_excluded),
-        (key!("view.current_request_work.copy.metric.tuples_skipped"), &progress.tuples_skipped),
-    ]));
-    let explanation = if progress.relation_oid == "0" {
-        ReportText::from(message!("view.current_request_work.copy.entry.query"))
-    } else {
-        ReportText::from(message!("view.current_request_work.copy.entry.table"))
-    };
-    RequestWorkDetails {
-        title: None,
-        explanation,
-        metrics,
-        investigation: ReportText::from(message!("view.current_request_work.copy.investigate")),
-        verify: ReportText::from(message!("view.current_request_work.copy.verify")),
+impl culprit_check_kit::request_work::ExplainRequestWork for copy::PostgresCopyWorkObservation {
+    fn explain_request_work(&self) -> RequestWorkDetails {
+        let progress = &self.progress;
+        let mut metrics = vec![
+            Metric::said_text(key!("view.current_request_work.copy.metric.command"), progress.command.as_native()),
+            Metric::said_text(key!("view.current_request_work.copy.metric.io"), progress.io_type.as_native()),
+            Metric::said_text(
+                key!("view.current_request_work.copy.metric.database_oid"),
+                format::digits(progress.database_oid.clone()),
+            ),
+            Metric::said_text(
+                key!("view.current_request_work.copy.metric.relation_oid"),
+                format::digits(progress.relation_oid.clone()),
+            ),
+        ];
+        metrics.extend(counter_metrics([
+            (key!("view.current_request_work.copy.metric.bytes_processed"), &progress.bytes_processed),
+            (key!("view.current_request_work.copy.metric.bytes_total"), &progress.bytes_total),
+            (key!("view.current_request_work.copy.metric.tuples_processed"), &progress.tuples_processed),
+            (key!("view.current_request_work.copy.metric.tuples_excluded"), &progress.tuples_excluded),
+            (key!("view.current_request_work.copy.metric.tuples_skipped"), &progress.tuples_skipped),
+        ]));
+        let explanation = if progress.relation_oid == "0" {
+            ReportText::from(message!("view.current_request_work.copy.entry.query"))
+        } else {
+            ReportText::from(message!("view.current_request_work.copy.entry.table"))
+        };
+        RequestWorkDetails {
+            title: None,
+            explanation,
+            metrics,
+            investigation: ReportText::from(message!("view.current_request_work.copy.investigate")),
+            verify: ReportText::from(message!("view.current_request_work.copy.verify")),
+        }
     }
 }
 
