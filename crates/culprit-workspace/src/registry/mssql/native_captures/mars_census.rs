@@ -40,12 +40,11 @@ impl CensusArchive for WorkspaceArchive {
     type Original = Captured;
 
     fn validate_frame(frame: &ActivityFrame<MssqlActivityPoint>) -> Result<()> {
-        use culprit_core::facts::mssql::{bind_activity_point, bind_census_description};
-        let _ = culprit_core::telemetry::ActivityCensusRead::new(
-            bind_census_description(&frame.context, frame.snapshot.clone()),
-            frame.rows.iter().cloned().map(bind_activity_point).collect(),
-            true,
-        )?;
+        culprit_core::facts::mssql::bind_census(ActivityFrame {
+            context: frame.context.clone(),
+            snapshot: frame.snapshot.clone(),
+            rows: frame.rows.clone(),
+        })?;
         Ok(())
     }
 

@@ -193,11 +193,20 @@ pub fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHous
     }
 }
 
-pub fn bind_focused_activity(
+pub fn bind_activity(
     frame: culprit_clickhouse_knowledge::reads::ActivityFrame,
-    focus: &ActivityRequestFocus,
+    focus: Option<&ActivityRequestFocus>,
 ) -> culprit_model::Result<crate::read_adapter::FrozenObservation> {
+    use culprit_clickhouse_knowledge::evidence::CURRENT_REQUEST_WORK;
     use culprit_model::error_detail::CollectionStop;
+    let Some(focus) = focus else {
+        return crate::read_adapter::FrozenObservation::activity(
+            frame.activity(),
+            CURRENT_REQUEST_WORK.owner(),
+            CURRENT_REQUEST_WORK.source(),
+            std::convert::identity,
+        );
+    };
     if !focus.matches_original_scope(frame.context()) {
         return Err(CollectionStop::SourceChanged.error());
     }

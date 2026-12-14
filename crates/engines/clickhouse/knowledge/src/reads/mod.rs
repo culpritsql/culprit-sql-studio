@@ -18,9 +18,7 @@ mod rows;
 mod scan;
 pub mod source_id;
 mod validation;
-pub use capture::{
-    ActivityFocus, ActivityFrame, ActivitySamples, Capture, CaptureReader, CaptureSelection, OperationalCapture,
-};
+pub use capture::{ActivityFocus, ActivityFrame, Capture, CaptureReader, CaptureSelection, OperationalCapture};
 pub use health::{CapturedRows, WorkerPoolRead};
 pub use identity::server_version;
 pub use live::{LiveProcess, LiveProcessesRead};

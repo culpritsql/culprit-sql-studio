@@ -265,6 +265,47 @@ impl CurrentRequestWork {
             })
     }
 
+    pub(crate) fn into_activity_row<Session, Lock>(self) -> culprit_protocol::activity::RequestPoint<Session, Lock> {
+        use culprit_protocol::activity::{
+            ActivityBlockingStatus, ActivityCounters, RequestPoint, RequestResourceCounters,
+        };
+        let work = self.work;
+        RequestPoint {
+            key: self.actor,
+            statement_identity: Some(self.statement_identity),
+            session_context: None,
+            scope: self.scope.into(),
+            state: "running".into(),
+            database: Some(self.database),
+            blocking_status: ActivityBlockingStatus::Unknown,
+            waiting_on_lock: None,
+            idle: false,
+            command: None,
+            last_request_age_ms: None,
+            open_transactions: None,
+            transaction_age_ms: None,
+            elapsed_ms: Some((work.elapsed_us.get() / 1000).to_string()),
+            session_counters: ActivityCounters::default(),
+            request_counters: Some(ActivityCounters {
+                resources: Some(Box::new(RequestResourceCounters {
+                    elapsed_us: work.elapsed_us.into(),
+                    read_rows: work.read_rows.into(),
+                    read_bytes: work.read_bytes.into(),
+                    written_rows: work.written_rows.into(),
+                    written_bytes: work.written_bytes.into(),
+                    memory_bytes: work.memory_bytes.map(Into::into),
+                    cpu_us: work.cpu_us.map(Into::into),
+                })),
+                ..Default::default()
+            }),
+            wait: None,
+            query_hash: None,
+            client: None,
+            statement: self.statement,
+            statement_maintenance: None,
+        }
+    }
+
     pub fn key(&self) -> Result<String> {
         request_work_key(self.is_valid(), &self.actor, &self.statement_identity, &self.database, self.scope.into())
     }

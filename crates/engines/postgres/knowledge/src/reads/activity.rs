@@ -17,6 +17,8 @@ use culprit_protocol::{
     activity::{ActivityBlockingStatus, ActivityFrame, ActivityPopulation, ActivitySnapshotDescription},
 };
 
+pub const SOURCE: &str = "pg_stat_activity";
+
 const MAX_BASELINE_ROWS: u32 = 500;
 const MAX_BASELINE_QUERIES: u32 = 6; // Owned setup, two database/member bounds and one Activity projection.
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
@@ -77,9 +79,8 @@ pub async fn capture<R: QueryRead>(
             wait.class = native_wait_class(wait.native_type.as_deref()).or(wait.class);
         }
     }
-    let source = "pg_stat_activity";
     let mut coverage =
-        StateSourceCoverage::observed(source.into(), observations.len() as u32, visible && qualified && !read.limited);
+        StateSourceCoverage::observed(SOURCE.into(), observations.len() as u32, visible && qualified && !read.limited);
     if !completion.full_visibility {
         coverage.error_code = Some(ErrorCode::PermissionDenied);
     }
