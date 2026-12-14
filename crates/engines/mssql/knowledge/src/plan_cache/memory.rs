@@ -13,7 +13,7 @@ use culprit_model::{
     plan::{DefinitionPayload, digest},
     time::{ObservationBounds, canonical_time},
 };
-use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext};
+use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -31,7 +31,7 @@ pub const MAX_CACHE_KEY_VALUE_BYTES: usize = 512;
 pub struct CacheEntryFrame {
     pub focus: CacheEntryMemoryFocus,
     pub target: CollectionTarget,
-    pub partition: culprit_protocol::SourcePartition,
+    pub partition: SourcePartition,
     pub at: String,
     pub entries: Vec<MssqlCacheEntryMemory>,
 }
@@ -103,12 +103,26 @@ impl CacheEntryMemoryFocus {
             .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
+    pub(crate) fn matches_capture(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        observed_from: &str,
+    ) -> bool {
+        *target == self.context.target
+            && *partition == self.context.partition
+            && ObservationBounds::new(&self.context.observed_until, observed_from).is_some()
+    }
+
     /// The enclosing source must separately bind this focus's target/member/epoch. Within that source, only
     /// exact original statement incarnations are admissible. Newly measured text availability/provenance and a
     /// previously unknown query hash are current observations; they never rewrite this retained original focus.
     pub fn accepts_entry(&self, entry: &MssqlCacheEntryMemory) -> bool {
-        self.is_valid()
-            && entry.is_valid()
+        self.is_valid() && self.matches_entry(entry)
+    }
+
+    fn matches_entry(&self, entry: &MssqlCacheEntryMemory) -> bool {
+        entry.is_valid()
             && ObservationBounds::new(&self.context.observed_until, &entry.observed_at).is_some()
             && entry.statements.iter().all(|current| {
                 self.statements.iter().any(|original| {

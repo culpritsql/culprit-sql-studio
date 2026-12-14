@@ -1,4 +1,4 @@
-use super::super::{CacheEntryMemoryEvidence, compare};
+use super::super::{CacheEntryPopulation, unpack};
 use super::{NativeReadContext, SourceOutcome, SourceState, context, native, observation, t};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_mssql::plan_cache::memory::CacheEntryMemoryReport;
@@ -36,24 +36,14 @@ impl Frame {
             complete: true,
         }
     }
+    fn population(&self) -> CacheEntryPopulation<'_> {
+        let observations = self.rows.iter().collect::<Vec<_>>();
+        let rows = unpack(&observations).unwrap();
+        CacheEntryPopulation::observed(self.context.clone(), &rows, Some(self.source.clone()), self.complete).unwrap()
+    }
+
     fn run(&self, previous: &Self) -> CacheEntryMemoryReport {
-        let before = previous.rows.iter().collect::<Vec<_>>();
-        let after = self.rows.iter().collect::<Vec<_>>();
-        compare(
-            CacheEntryMemoryEvidence {
-                context: &previous.context,
-                observations: &before,
-                source: Some(&previous.source),
-                read_complete: previous.complete,
-            },
-            CacheEntryMemoryEvidence {
-                context: &self.context,
-                observations: &after,
-                source: Some(&self.source),
-                read_complete: self.complete,
-            },
-        )
-        .unwrap()
+        self.population().explain(Some(&previous.population())).unwrap()
     }
 }
 

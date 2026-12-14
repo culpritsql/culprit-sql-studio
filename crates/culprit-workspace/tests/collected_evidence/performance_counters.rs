@@ -267,6 +267,28 @@ async fn authenticated_counter_sets_with_contradictory_native_semantics_are_refu
             }
         }
         assert!(set.is_valid());
+        if cause == "scope" {
+            // The writer rejects a database sample under a server envelope before
+            // the SQL Server interpreter can judge the claimed native population.
+            let error = crate::capture_fixtures::Recovery::try_capture(
+                "fixture:offline-analysis",
+                &culprit_model::plan::digest(b"counter-scope-mismatch"),
+                source.clone(),
+                records.clone(),
+                100_000,
+            )
+            .err()
+            .expect("counter and envelope scope must agree before publication");
+            assert_eq!(
+                error.diagnostic().unwrap().locator(),
+                Some("telemetry.export.unscoped_operational_row_matches")
+            );
+
+            // A coherent database envelope still cannot authorize a server-only counter.
+            let TelemetryRecord::Operational(observation) = &mut records[0] else { panic!() };
+            observation.scope = MeasurementScope::Database;
+            assert!(observation.is_valid());
+        }
         let fixture = Fixture::new(source, records).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
