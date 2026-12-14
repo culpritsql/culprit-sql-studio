@@ -87,6 +87,20 @@ pub enum PostgresMaintenanceWork {
 }
 
 impl PostgresMaintenanceWork {
+    /// A named native read, unlike a detached display label, asserts which view observed the command.
+    pub fn matches_source(&self, source: &str) -> bool {
+        !SOURCES.recognizes(source) || source == self.source()
+    }
+
+    fn source(&self) -> &'static str {
+        match self {
+            Self::IndexBuild { .. } => INDEX_PROGRESS_SOURCE,
+            Self::Vacuum { .. } => VACUUM_PROGRESS_SOURCE,
+            Self::Analyze { .. } => ANALYZE_PROGRESS_SOURCE,
+            Self::Cluster { .. } => CLUSTER_PROGRESS_SOURCE,
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Self::IndexBuild { .. } => "postgres-index-build",
@@ -407,6 +421,14 @@ impl PostgresMaintenanceProgressObservation {
         })
     }
 }
+
+pub const SOURCES: crate::family::maintenance_progress::ProgressSources =
+    crate::family::maintenance_progress::ProgressSources {
+        owner: crate::ID,
+        route: crate::request_work::acquisition::MAINTENANCE_SOURCE,
+        views: &[INDEX_PROGRESS_SOURCE, VACUUM_PROGRESS_SOURCE, ANALYZE_PROGRESS_SOURCE, CLUSTER_PROGRESS_SOURCE],
+        empty: crate::request_work::acquisition::MAINTENANCE_SOURCE,
+    };
 
 pub const INDEX_PROGRESS_SOURCE: &str = "pg_stat_progress_create_index";
 pub const VACUUM_PROGRESS_SOURCE: &str = "pg_stat_progress_vacuum";

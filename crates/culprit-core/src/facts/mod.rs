@@ -653,6 +653,7 @@ impl EngineFact {
     pub(crate) fn matches_request_point(
         &self,
         context: &culprit_protocol::NativeReadContext,
+        source: &str,
         profile: Option<crate::telemetry::CurrentRequestWorkProfile>,
         result: &crate::telemetry::FocusedRequestResult,
     ) -> bool {
@@ -674,7 +675,8 @@ impl EngineFact {
                 fact.current_request_work().is_some_and(|point| result.matches_work(context, point))
             }
             (None, Self::Postgres(fact)) => fact.maintenance_point().is_some_and(|point| {
-                result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)
+                point.work.matches_source(source)
+                    && result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)
             }),
             (None, Self::Yugabyte(fact)) => fact.maintenance_point().is_some_and(|point| {
                 result.matches_point(context, &point.actor, point.statement.as_ref(), &point.observed_at)

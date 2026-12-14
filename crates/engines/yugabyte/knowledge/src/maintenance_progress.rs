@@ -114,6 +114,14 @@ use crate::{
 use culprit_model::{NativeActivityIdentity, time::canonical_time};
 use culprit_protocol::{CollectionStop, NativeRow};
 
+pub const SOURCES: crate::family::maintenance_progress::ProgressSources =
+    crate::family::maintenance_progress::ProgressSources {
+        owner: culprit_yugabyte_portable::ID,
+        route: crate::reads::progress::SOURCE,
+        views: &[INDEX_PROGRESS_SOURCE],
+        empty: INDEX_PROGRESS_SOURCE,
+    };
+
 pub const INDEX_PROGRESS_SOURCE: &str = "pg_stat_progress_create_index";
 
 /// Strictly validated scalars (`database > 0`, `pid > 0`, 32-hex `node`, canonical timestamps).
