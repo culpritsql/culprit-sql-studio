@@ -1,4 +1,5 @@
 use super::*;
+use crate::execution::{MAX_LIVE_QUERIES, live_budget, query_progress_from};
 use crate::rows::Value;
 use crate::{read::test_support::Read, rows::Rec};
 use culprit_model::{Error, ErrorCode, SourceState, plan::DefinitionPayload};
@@ -222,6 +223,7 @@ async fn retained_construction_is_lazy_and_profile_budget_never_widens_a_caller_
     };
     strict.validate().unwrap();
     assert_eq!(bounded_budget(&strict), strict);
+    assert_eq!(live_budget(&strict), strict);
     let mut io = reader(after(), Ok(vec![stage(&[])]), statement(&[])).with_query_budget(22, 7);
     assert_eq!(
         CollectionStop::from_error(&collect(&mut io, Some(&original_focus())).await.err().unwrap()),
@@ -332,15 +334,9 @@ async fn mysql_native_live_plan_is_inside_the_same_event_bracket_and_has_twenty_
         replies.push(Ok(vec![statement(if changed { &changed_event } else { &[] })]));
         replies.extend(after());
         let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7);
-        let live = query_progress_from(
-            &mut io,
-            &connector(),
-            7,
-            &bounded(&CollectionBudget::default(), MAX_LIVE_QUERIES),
-            true,
-        )
-        .await
-        .unwrap();
+        let live = query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), true)
+            .await
+            .unwrap();
         assert_eq!(io.query_count(), 25);
         assert_eq!(io.closed, 1);
         assert_eq!(io.explains, ["EXPLAIN FORMAT=JSON FOR CONNECTION 7"]);
@@ -366,15 +362,9 @@ async fn mariadb_native_live_plan_keeps_operator_points_but_never_sums_stage_com
         replies.push(Ok(vec![statement(&changes)]));
         replies.extend(bound(AFTER, "11.8.9-MariaDB", Some(UID), false, 100, true));
         let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7);
-        let live = query_progress_from(
-            &mut io,
-            &connector(),
-            7,
-            &bounded(&CollectionBudget::default(), MAX_LIVE_QUERIES),
-            with_plan,
-        )
-        .await
-        .unwrap();
+        let live = query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), with_plan)
+            .await
+            .unwrap();
         assert_eq!(io.query_count(), 25);
         assert_eq!(io.explains, ["SHOW ANALYZE FORMAT=JSON FOR 7"]);
         assert_eq!(live.running, (!changed).then_some(true));
@@ -392,7 +382,7 @@ async fn an_oversized_native_live_plan_stops_once_and_closes_without_followup_or
     replies.push(Ok(vec![stage(&[])]));
     replies.push(Ok(vec![Rec::from_values(vec![("EXPLAIN", "native plan exceeds caller limit".into())])]));
     let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7);
-    let budget = CollectionBudget { max_plan_bytes: 1, ..bounded(&CollectionBudget::default(), MAX_LIVE_QUERIES) };
+    let budget = CollectionBudget { max_plan_bytes: 1, ..live_budget(&CollectionBudget::default()) };
     let error = query_progress_from(&mut io, &connector(), 7, &budget, true).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::ByteLimit);
     assert_eq!(io.closed, 1);
@@ -412,9 +402,7 @@ async fn a_malformed_live_plan_reports_where_without_repeating_the_document() {
     replies.extend(after());
     let mut io = Read::with(replies).with_native_phases().with_query_budget(MAX_LIVE_QUERIES, 7);
     let live =
-        query_progress_from(&mut io, &connector(), 7, &bounded(&CollectionBudget::default(), MAX_LIVE_QUERIES), true)
-            .await
-            .unwrap();
+        query_progress_from(&mut io, &connector(), 7, &live_budget(&CollectionBudget::default()), true).await.unwrap();
     assert_eq!(io.explains, ["EXPLAIN FORMAT=JSON FOR CONNECTION 7"]);
     assert_eq!(live.running, Some(true));
     assert!(live.plan.is_none());

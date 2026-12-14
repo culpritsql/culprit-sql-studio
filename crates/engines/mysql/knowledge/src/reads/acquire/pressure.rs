@@ -85,6 +85,10 @@ pub async fn collect(conn: &mut impl crate::reads::session::QueryRead) -> (Press
     (project_pressure(r), coverage)
 }
 
+pub async fn observed_at(conn: &mut impl crate::reads::session::QueryRead) -> Result<String> {
+    Ok(query_one(conn, NOW_SQL).await?.and_then(|row| row.text("now")).unwrap_or_default())
+}
+
 /// Readings of performance_schema's wait totals `seconds` apart, with the process list sampled once a second in
 /// between.
 pub async fn sample<F: std::future::Future<Output = ()>>(
@@ -93,7 +97,7 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
     sleep: impl Fn(Duration) -> F,
 ) -> Result<WaitSample<WaitReading>> {
     let started = Instant::now();
-    let taken_at = query_one(conn, NOW_SQL).await?.and_then(|r| r.text("now")).unwrap_or_default();
+    let taken_at = observed_at(conn).await?;
     let instruments_on = query_one(conn, PERFORMANCE_SCHEMA_SQL).await.ok().flatten().is_some_and(|r| r.flag("ps"));
     let first = if instruments_on { wait_totals(conn).await.ok() } else { None };
     let status_before = status(conn).await.unwrap_or_default();

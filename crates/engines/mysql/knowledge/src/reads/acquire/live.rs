@@ -1,5 +1,5 @@
 //! Process-list reads and native action authority share the same held database identity.
-use super::deadlocks::{self, BlockingEvidence};
+use super::deadlocks::BlockingEvidence;
 use crate::reads::{
     Flavor,
     native::{
@@ -7,7 +7,7 @@ use crate::reads::{
         local_context::{self as context, Context},
         locks::LiveLockWait,
     },
-    session::{QueryRead, Rec, SessionHost, TAG, Target, Value, query_one},
+    session::{QueryRead, Rec, TAG, Target, Value},
 };
 use culprit_model::{Error, GrammarProfile, Result, SessionAction, format, session_number, t, time::canonical_time};
 use culprit_protocol::{NativeReadContext, Session, SessionActionTarget};
@@ -21,14 +21,6 @@ pub struct LiveReply {
     pub session_actions: Vec<SessionAction>,
 }
 
-pub async fn acquire(reader: &mut impl QueryRead, host: &impl SessionHost, production: bool) -> Result<LiveReply> {
-    let now = query_one(reader, crate::scan::pressure::NOW_SQL).await?.map(|row| row.string("now")).unwrap_or_default();
-    let rows = live_rows(reader, host.target(), production, host.flavor()).await?;
-    let blocking = deadlocks::blocking_evidence(reader).await;
-    let owner = host.owner();
-    let last_statements = deadlocks::last_statements(reader, owner.grammar()).await;
-    Ok(rows.project(now, blocking, last_statements, owner.grammar()))
-}
 pub struct LiveRows {
     pub rows: Vec<Rec>,
     context: Option<NativeReadContext>,
@@ -151,7 +143,7 @@ struct ProjectedSession {
     unresolved_metadata: bool,
 }
 impl LiveRows {
-    fn project(
+    pub fn project(
         &self,
         taken_at: String,
         mut blocking: BlockingEvidence,

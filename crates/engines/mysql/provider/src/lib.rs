@@ -6,6 +6,7 @@ mod safety;
 use culprit_mysql_knowledge::reads::acquire::collect;
 pub use safety::compiled_read_signature;
 mod connect;
+mod execution;
 use culprit_mysql_knowledge::reads::acquire::deadlocks;
 pub use culprit_mysql_knowledge::reads::acquire::fingerprint;
 #[cfg(test)]
@@ -372,18 +373,11 @@ impl MysqlProvider {
         session: &str,
         with_plan: bool,
     ) -> Result<culprit_mysql_knowledge::request_work::MysqlProgress> {
-        progress::query_progress(&self.connector, session, with_plan).await
+        execution::query_progress(&self.connector, session, with_plan).await
     }
 
     pub async fn live(&self) -> Result<LiveReply> {
-        let mut conn = crate::read::ReadSession::application(self.connector.clone(), Scope::Server);
-        let result = culprit_mysql_knowledge::reads::acquire::live::acquire(
-            &mut conn,
-            self.connector.as_ref(),
-            self.environment.is_production(),
-        )
-        .await;
-        conn.finish(result).await
+        execution::live(&self.connector, self.environment.is_production()).await
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
