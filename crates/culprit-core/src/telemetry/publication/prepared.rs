@@ -10,8 +10,8 @@ mod mssql;
 pub(crate) use mssql::MssqlPreparedFact;
 mod postgres;
 use crate::telemetry::{
-    MssqlCurrentExecutionProfilePoint, MssqlReadableSecondaryRecoveryPoint, MssqlWorkerStarvationPoint,
-    PostgresReadableSecondaryRecoveryPoint, SourceReadExecutionScope, SourceReadQuestion, TelemetryRecord,
+    MssqlCurrentExecutionProfilePoint, MssqlWorkerStarvationPoint, SourceReadExecutionScope, SourceReadQuestion,
+    TelemetryRecord,
 };
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;

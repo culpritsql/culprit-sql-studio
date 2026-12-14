@@ -1,9 +1,9 @@
 use super::{
-    MssqlCurrentExecutionProfilePoint, MssqlReadableSecondaryRecoveryPoint, MssqlWorkerStarvationPoint, Result,
-    SourceReadExecutionScope, SourceReadQuestion, Value, invalid, json,
+    MssqlCurrentExecutionProfilePoint, MssqlWorkerStarvationPoint, Result, SourceReadExecutionScope,
+    SourceReadQuestion, Value, invalid, json,
 };
 use crate::facts::MssqlFact;
-use crate::telemetry::publication::mssql::page_target_contexts;
+use crate::telemetry::publication::{mssql::page_target_contexts, worker_contexts};
 use culprit_model::locate_error;
 use culprit_mssql::request_work::page_waits::PageTargetScope;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -14,12 +14,12 @@ pub(crate) trait MssqlPreparedFact {
 impl MssqlPreparedFact for MssqlFact {
     fn prepare_publication(&self, input: &mut super::PreparedNative) -> Result<()> {
         match self {
-            MssqlFact::ReadableSecondaryRecovery(point) => project_mssql_recovery(input, point)?,
+            MssqlFact::ReadableSecondaryRecovery(point) => worker_contexts::project_recovery(input, point)?,
             MssqlFact::MssqlCurrentExecutionProfile(point) => project_execution_profile(input, point)?,
             MssqlFact::MssqlWorkerStarvation(point) => project(
                 input
                     .document
-                    .pointer_mut("/record/data/body/data/fact/data")
+                    .pointer_mut(worker_contexts::FACT_DETAILS)
                     .ok_or_else(|| locate_error!(invalid(), "evidence.mssql_preparation.worker_details"))?,
                 point,
             )?,
@@ -64,25 +64,9 @@ fn project_execution_profile(
     if !point.is_valid() {
         return Err(locate_error!(invalid(), "evidence.mssql_preparation.execution_profile"));
     }
-    crate::telemetry::publication::worker_contexts::project_request(
+    worker_contexts::project_request(
         input,
-        "/record/data/body/data/fact/data",
         SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile),
-        &point.context,
-        &point.focus,
-    )
-}
-fn project_mssql_recovery(
-    input: &mut super::PreparedNative,
-    point: &MssqlReadableSecondaryRecoveryPoint,
-) -> Result<()> {
-    if !point.is_valid() {
-        return Err(locate_error!(invalid(), "evidence.mssql_preparation.secondary_recovery"));
-    }
-    crate::telemetry::publication::worker_contexts::project_request(
-        input,
-        "/record/data/body/data/fact/data",
-        SourceReadQuestion::ReadableSecondaryRecovery,
         &point.context,
         &point.focus,
     )
