@@ -621,8 +621,14 @@ mod evidence {
         let scan = culprit_checks::open_scan(&seventh, &base, &contributions).unwrap();
         assert!(culprit_checks::open_scan(&other, &base, &contributions).is_err());
 
-        let measured =
-            MeasuredAccessCheck(CheckDecl::new(CheckId::parse("fixture-measured-access").unwrap(), Category::Queries, || culprit_check_kit::CheckText { title: "Measured access".into(), description: "Reports evidence from the extra registered owner.".into() }));
+        let measured = MeasuredAccessCheck(CheckDecl::new(
+            CheckId::parse("fixture-measured-access").unwrap(),
+            Category::Queries,
+            || culprit_check_kit::CheckText {
+                title: "Measured access".into(),
+                description: "Reports evidence from the extra registered owner.".into(),
+            },
+        ));
         let duplicate_slot = MeasuredAccessCheck(measured.0.clone());
         let repeated = RepeatedRequestDiagnosis;
         let checks: [&dyn Check; 3] = [&measured, &duplicate_slot, &repeated];
