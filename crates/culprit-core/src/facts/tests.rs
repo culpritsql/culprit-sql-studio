@@ -2,13 +2,14 @@ use culprit_protocol::source_observation::ReadScope;
 use std::collections::BTreeSet;
 
 use super::{
-    EngineFact, IndexUsageScope, MssqlFact, MysqlFact, Observation, ObservationBody, OperationalCounter, PostgresFact,
+    EngineFact, IndexUsageScope, MssqlFact, MysqlFact, ObservationBody, OperationalCounter, PostgresFact,
     SequenceCapacity, SpaceUsage,
 };
 use culprit_clickhouse_knowledge::evidence::ClickhouseFact;
 use culprit_sqlite_knowledge::evidence::SqliteFact;
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 
+use crate::Observation;
 use crate::telemetry::RecordedOperationalRead;
 use culprit_model::resources::OperationalCounterKind;
 use culprit_model::workload::LoggedFailure;

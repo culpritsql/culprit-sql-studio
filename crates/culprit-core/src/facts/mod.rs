@@ -49,7 +49,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::operations::{IndexUsageScope, SpaceUsage};
-use crate::{Observation, ObservationBody, SnapshotDraft as Snapshot};
+use crate::{ObservationBody, SnapshotDraft as Snapshot};
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
 use culprit_model::workload::LoggedFailure;
 use culprit_mysql_knowledge::galera::ClusterHealth;
