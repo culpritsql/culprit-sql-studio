@@ -26,11 +26,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = kit::declaration(
         culprit_model::CheckId::parse("memory-queue").expect("declared check ID"),
         Category::Configuration,
-        &[Requirement::Pressure {
-            signal: Some(culprit_model::resources::signal_id::MEMORY_GRANTS_PENDING),
-            timed_files: false,
-            complete: true,
-        }],
+        &[Requirement::CurrentDatabaseQueue(signal_id::MEMORY_GRANTS_PENDING)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.memory_queue.info.title"),
             description: culprit_model::t!("check.memory_queue.info.description"),

@@ -432,6 +432,38 @@ fn snapshot_base_reports_missing_workload_and_partial_population_catalog() {
 }
 
 #[test]
+fn queue_evidence_uses_the_measured_count_before_and_after_grading() {
+    let owner = EngineAccess::admitted(profile::engine());
+    let requirement = [Requirement::CurrentDatabaseQueue("waiting")];
+    let assess = |signals| {
+        let mut f = fields();
+        f.pressure = Some(Pressure { signals, ..Pressure::default() });
+        assess_in(&requirement, &assemble(f), owner)
+    };
+    let mut reading = Signal::new("waiting", "Waiting", 0.0, SignalUnit::Count, SignalScope::Now);
+    reading.measurement_scope = Some(MeasurementScope::Database);
+    for grade in [SignalStatus::Info, SignalStatus::Good, SignalStatus::Watch] {
+        reading.status = grade;
+        assert!(matches!(assess(vec![reading.clone()]), CheckEvidence::Available));
+    }
+    let missing = assemble(fields());
+    assert!(matches!(assess_in(&requirement, &missing, owner), CheckEvidence::Unavailable(_)));
+    assert!(matches!(assess(Vec::new()), CheckEvidence::Insufficient(_)));
+    assert!(matches!(assess(vec![reading.clone(), reading.clone()]), CheckEvidence::Insufficient(_)));
+    reading.status = SignalStatus::Good;
+    for invalid in [
+        Signal { measurement_scope: Some(MeasurementScope::Server), ..reading.clone() },
+        Signal { measurement_scope: None, ..reading.clone() },
+        Signal { scope: SignalScope::Cumulative, ..reading.clone() },
+        Signal { unit: SignalUnit::Milliseconds, ..reading.clone() },
+        Signal { value: -1.0, ..reading.clone() },
+        Signal { value: 0.5, ..reading.clone() },
+    ] {
+        assert!(matches!(assess(vec![invalid]), CheckEvidence::Insufficient(_)));
+    }
+}
+
+#[test]
 fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadlocks_and_sources() {
     let engine = profile::engine();
     let access = EngineAccess::admitted(engine);

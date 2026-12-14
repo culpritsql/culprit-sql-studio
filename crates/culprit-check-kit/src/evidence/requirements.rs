@@ -7,7 +7,7 @@ use culprit_model::coverage::{source_outcome, source_problem, sources};
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::plan::{DeadlockReport, PortablePlan};
 use culprit_model::posture::{POSTURE_SOURCE, PostureSnapshot};
-use culprit_model::resources::{FileIo, Pressure, SignalStatus};
+use culprit_model::resources::{FileIo, Pressure, Signal, SignalStatus};
 use culprit_model::waits::{RecordedWait, WaitClass, WaitStat};
 use culprit_model::workload::{
     PlanVariant, QueryCosts, QueryTrend, Spread, StatementTemporaryWork, Timeline, Workload,
@@ -138,6 +138,8 @@ pub enum Requirement<'a> {
     Tables(TableMeasure),
     Posture(PostureMeasure),
     Statistics,
+    /// A unique, current count for this database can establish an empty queue before display grading.
+    CurrentDatabaseQueue(&'a str),
     Pressure {
         signal: Option<&'a str>,
         timed_files: bool,
@@ -595,17 +597,27 @@ impl Requirement<'_> {
                 }
                 if s.has_statistics_evidence() { Available } else { insufficient(t!("evidence.statistics_incomplete")) }
             }
+            Self::CurrentDatabaseQueue(key) => {
+                let Some(pressure) = s.pressure() else {
+                    return Unavailable(t!("evidence.pressure_missing"));
+                };
+                match pressure_signal(pressure, key) {
+                    None => insufficient(t!("evidence.pressure_signal_missing")),
+                    Some(signal) if signal.current_database_queue().is_some() => Available,
+                    Some(_) => insufficient(t!("evidence.pressure_scope")),
+                }
+            }
             Self::Pressure { signal, timed_files, complete } => {
                 let Some(p) = s.pressure() else {
                     return Unavailable(t!("evidence.pressure_missing"));
                 };
-                let lookup = |key: &str| culprit_model::MetricKey::parse(key).ok().and_then(|key| p.signal(&key));
-                if signal.is_some_and(|key| lookup(key).is_none()) {
-                    return insufficient(t!("evidence.pressure_signal_missing"));
-                }
-                if signal.and_then(lookup).is_some_and(|sig| !sig.value.is_finite() || sig.status == SignalStatus::Info)
-                {
-                    return insufficient(t!("evidence.pressure_scope"));
+                if let Some(key) = signal {
+                    let Some(reading) = pressure_signal(p, key) else {
+                        return insufficient(t!("evidence.pressure_signal_missing"));
+                    };
+                    if !reading.value.is_finite() || reading.status == SignalStatus::Info {
+                        return insufficient(t!("evidence.pressure_scope"));
+                    }
                 }
                 if *timed_files {
                     let assessed = storage_evidence(s, &p.files);
@@ -643,6 +655,10 @@ impl Requirement<'_> {
             Self::Incomplete(key) => insufficient(i18n::t(key, &[])),
         }
     }
+}
+
+fn pressure_signal<'a>(pressure: &'a Pressure, key: &str) -> Option<&'a Signal> {
+    pressure.signal(&culprit_model::MetricKey::parse(key).ok()?)
 }
 
 fn assess_observed<S: ScanEvidenceSource + ?Sized>(s: &S, known: bool, names: &[&str]) -> CheckEvidence {
