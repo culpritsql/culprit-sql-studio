@@ -169,6 +169,30 @@ mod tests {
     }
 
     #[test]
+    fn replay_uses_identifier_components_for_query_changes_even_when_dotted_labels_collide() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let at = "2026-10-11T12:15:00Z";
+        let events = [dropped(EventTable::new("a.b", "c"), at), dropped(EventTable::new("a", "b.c"), at)];
+        assert_ne!(events[0].id, events[1].id);
+        let wire = serde_json::to_vec(&events).unwrap();
+        let reopened: Vec<ChangeEvent> = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(events.as_slice(), reopened);
+        let mut report = changes(vec![
+            query("schema", r#"SELECT id FROM "a.b"."c""#, Some(stats(100.0, 2.0)), Some(stats(100.0, 80.0))),
+            query("table", r#"SELECT id FROM "a"."b.c""#, Some(stats(100.0, 2.0)), Some(stats(100.0, 80.0))),
+            query("other", r#"SELECT id FROM "a"."c""#, Some(stats(100.0, 2.0)), Some(stats(100.0, 80.0))),
+        ]);
+        let owner = roster.require(&report.engine).unwrap();
+        correlate_in(&mut report, reopened, owner).unwrap();
+        let links = |id| &report.queries.iter().find(|row| row.query_id == id).unwrap().context;
+        for (id, event) in ["schema", "table"].into_iter().zip(&events) {
+            assert_eq!(links(id).len(), 1);
+            assert_eq!(links(id)[0].event, event.id);
+        }
+        assert!(links("other").is_empty());
+    }
+
+    #[test]
     fn an_index_dropped_from_the_table_a_query_reads_explains_it() {
         let roster = culprit_portable_roster::builtin_roster();
         let mut c = changes(vec![
