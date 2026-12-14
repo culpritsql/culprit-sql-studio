@@ -1514,6 +1514,63 @@ fn finding_prose_keeps_only_the_linked_projected_object_as_a_complete_name() {
 }
 
 #[test]
+fn finding_prose_requires_the_exact_local_typed_plan_relation_and_unique_catalog_row() {
+    use culprit_model::{
+        PlanRelationName, SqlIdent,
+        finding::{Subject, SubjectKind},
+    };
+    const OBJECT: &str = "shop73.orders82";
+    let (mut snapshot, mut finding) = finding_with_current_plan();
+    let roster = culprit_portable_roster::builtin_roster();
+    let id = finding.queries[0].id.clone();
+    finding.facts = Default::default();
+    finding.subject = Subject { kind: SubjectKind::Query, name: id.clone() };
+    finding.title = format!("Read {OBJECT} after 948 rows");
+    snapshot.tables[0].schema = "shop73".into();
+    snapshot.tables[0].name = "orders82".into();
+    let local = PlanRelationName {
+        catalog: Some(SqlIdent::new(&snapshot.server.database).unwrap()),
+        schema: Some(SqlIdent::new("shop73").unwrap()),
+        relation: SqlIdent::new("orders82").unwrap(),
+    };
+    let check = |snapshot: &mut SnapshotDraft, relation: Option<PlanRelationName>, display: Option<&str>, allowed| {
+        let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == id).unwrap();
+        query.object_name = None;
+        let plan = query.plan.as_mut().unwrap();
+        let mut linked = finding.clone();
+        linked.queries[0].plan_node = Some(plan.root.id);
+        plan.edit_portable(|plan| {
+            plan.root.object = display.map(str::to_owned);
+            plan.root.names.relation = relation;
+            Ok(())
+        })
+        .unwrap();
+        let admitted = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        let shared = redact_finding_in(&linked, &admitted).unwrap();
+        assert_eq!(shared.title.contains(OBJECT), allowed, "{}", shared.title);
+        assert!(!shared.title.contains("948"));
+        if allowed {
+            let mut other_step = linked.queries[0].clone();
+            other_step.plan_node = Some(u32::MAX);
+            linked.queries.push(other_step);
+            assert!(!redact_finding_in(&linked, &admitted).unwrap().title.contains(OBJECT));
+        }
+    };
+    check(&mut snapshot, Some(local.clone()), None, true);
+    check(&mut snapshot, Some(PlanRelationName { catalog: None, ..local.clone() }), Some(OBJECT), true);
+    check(&mut snapshot, None, Some(OBJECT), false);
+    for catalog in ["outside", "…"] {
+        let foreign = PlanRelationName { catalog: Some(SqlIdent::new(catalog).unwrap()), ..local.clone() };
+        check(&mut snapshot, Some(foreign), Some(OBJECT), false);
+    }
+    check(&mut snapshot, Some(PlanRelationName { schema: None, ..local.clone() }), Some(OBJECT), false);
+    let mut duplicate = snapshot.tables[0].clone();
+    duplicate.schema = "SHOP73".into();
+    snapshot.tables.push(duplicate);
+    check(&mut snapshot, Some(local), Some(OBJECT), false);
+}
+
+#[test]
 fn report_display_and_prose_use_the_admitted_relations_qualifier_policy() {
     let roster = culprit_portable_roster::builtin_roster();
     let (_, mut finding) = finding_with_current_plan();

@@ -203,6 +203,27 @@ fn public_native_gaps_replay_only_for_the_admitted_source_owner_and_argument_fre
 }
 
 #[test]
+fn retention_coverage_gap_wording_is_bound_to_the_postgresql_owner() {
+    let source = culprit_postgres_knowledge::retention::RetentionCoverage::SOURCE;
+    let reason = culprit_model::message!("view.cleanup.invalid");
+    let omitted = culprit_model::message!("core.redact.collection_omitted");
+    let lookup = StampLookup::unstamped();
+    for owner in culprit_portable_roster::builtin_roster().engines() {
+        let profile = owner.spec();
+        let mut labels = SourceLabels::new(profile.id, &lookup);
+        let mut read = outcome(source);
+        read.reason = Some(LocalizedText::new(reason.clone()));
+        let mut note = CollectorNote::recorded(source, reason.clone());
+        labels.outcome(&mut read);
+        labels.note(&mut note, profile.grammar());
+        let expected = if owner.id() == culprit_portable_roster::engine_ids::POSTGRES { &reason } else { &omitted };
+        assert_eq!(read.reason.as_ref().unwrap().source(), Some(expected), "{}", owner.id());
+        assert_eq!(note.message.source(), Some(expected), "{}", owner.id());
+        assert_eq!(read.source.as_str(), note.collector);
+    }
+}
+
+#[test]
 fn refused_reads_release_only_their_own_source_labels_for_every_builtin_owner() {
     let lookup = StampLookup::unstamped();
     for owner in culprit_portable_roster::builtin_roster().engines() {

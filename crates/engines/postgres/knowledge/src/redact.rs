@@ -14,6 +14,7 @@ use crate::timescale::jobs::evidence::{
 pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
     match source {
         TIMESCALE_JOBS_SOURCE => &[culprit_model::catalog_key!("view.jobs.invalid")],
+        crate::retention::RetentionCoverage::SOURCE => &[culprit_model::catalog_key!("view.cleanup.invalid")],
         _ => &[],
     }
 }
