@@ -1,6 +1,6 @@
 //! Authenticated original selections own independent native cache points and their shared comparison.
 use super::super::{
-    CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, SourceObservation, SourceOutcome, invalid,
+    CapturedState, EvidenceCapture, Result, SnapshotDataset, SourceObservation, SourceOutcome, invalid,
 };
 use crate::collected_resource_analysis::CollectedCacheEntryMemoryAnalysis;
 use crate::telemetry::NativeDataset;
@@ -13,9 +13,7 @@ pub fn cache_entry_memory(
     capture: &EvidenceCapture,
     baseline: Option<&EvidenceCapture>,
 ) -> Result<CollectedCacheEntryMemoryAnalysis> {
-    if baseline.is_some_and(|baseline| baseline.range_id() == capture.range_id()) {
-        return Err(DeliveryProblem::InvalidContract.error());
-    }
+    capture.require_independent_inputs(&[baseline])?;
     let current = CapturedEntries::new(capture)?;
     let report = if let Some(baseline) = baseline {
         let previous = CapturedEntries::new(baseline)?;
