@@ -22,6 +22,11 @@ use culprit_protocol::{
 
 const PARENT_SEQUENCE: u64 = 910_001;
 const PAGE_SEQUENCE: u64 = 910_002;
+const OWNER_LOGIN: &str = "2020-01-01T10:00:00.1533333";
+
+fn reported_owner(login_time: &str) -> ActivityWaitOwner {
+    ActivityWaitOwner::Session { id: "57".into(), generation: Some(login_time.into()) }
+}
 
 struct Investigation {
     parent_fixture: Fixture,
@@ -33,22 +38,29 @@ struct Investigation {
 
 impl Investigation {
     async fn new() -> Self {
-        Self::with_owner(ActivityWaitOwner::Session {
-            id: "57".into(),
-            generation: Some("original-owner-login".into()),
-        })
+        Self::with_owner(reported_owner(OWNER_LOGIN), OWNER_LOGIN).await
+    }
+
+    async fn with_owner(owner: ActivityWaitOwner, observed_login: &str) -> Self {
+        Self::with_context(
+            owner,
+            observed_login,
+            DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            false,
+        )
         .await
     }
 
-    async fn with_owner(owner: ActivityWaitOwner) -> Self {
-        Self::with_statement(owner, DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected }).await
-    }
-
     async fn with_statement(owner: ActivityWaitOwner, statement: DefinitionPayload) -> Self {
-        Self::with_context(owner, statement, false).await
+        Self::with_context(owner, OWNER_LOGIN, statement, false).await
     }
 
-    async fn with_context(owner: ActivityWaitOwner, statement: DefinitionPayload, earlier_lock: bool) -> Self {
+    async fn with_context(
+        owner: ActivityWaitOwner,
+        observed_login: &str,
+        statement: DefinitionPayload,
+        earlier_lock: bool,
+    ) -> Self {
         let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
         let (mut page_source, records) = page_wait_evidence_cases().remove(0);
@@ -66,8 +78,10 @@ impl Investigation {
                 native: NativeIdentity::new("earlier-original-lock"),
             }];
         }
-        let parent_rows =
-            std::iter::once(waiter).chain((0..2).map(owner_context)).map(TelemetryRecord::from).collect::<Vec<_>>();
+        let parent_rows = std::iter::once(waiter)
+            .chain((0..2).map(|index| owner_context(index, observed_login)))
+            .map(TelemetryRecord::from)
+            .collect::<Vec<_>>();
         let (mut parent_source, _) = activity_evidence_cases().remove(0);
         parent_source.target = page_source.target.clone();
         parent_source.partition = local_partition();
@@ -142,14 +156,14 @@ fn local_partition() -> SourcePartition {
     }
 }
 
-fn owner_context(index: u32) -> ActivityObservation {
+fn owner_context(index: u32, observed_login: &str) -> ActivityObservation {
     let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     let mut owner = crate::capture_fixtures::activity::activity_observation(DefinitionPayload::sql_with_grammar(
         "UPDATE dbo.original_owner_context_canary SET field = 17 WHERE field = 19",
         mssql_payload_owner.grammar(),
     ));
-    owner.key.session = NativeActivityIdentity { id: "57".into(), generation: "original-owner-login".into() };
+    owner.key.session = NativeActivityIdentity { id: "57".into(), generation: observed_login.into() };
     owner.key.request =
         Some(NativeActivityIdentity { id: index.to_string(), generation: format!("original-owner-request-{index}") });
     owner.state = "running".into();
@@ -423,21 +437,26 @@ async fn a_later_native_frame_with_the_same_ids_and_new_sql_cannot_substitute_fo
 
 #[tokio::test]
 async fn unknown_or_recycled_reported_owner_generations_do_not_attach_visible_current_session_contexts() {
-    for (owner, issue) in [
+    for (owner, observed_login, issue) in [
         (
             ActivityWaitOwner::Session { id: "57".into(), generation: None },
+            OWNER_LOGIN,
+            PageWaitBlockingIssue::OwnerGenerationUnavailable,
+        ),
+        (reported_owner("2019-12-31T23:59:59"), OWNER_LOGIN, PageWaitBlockingIssue::OwnerContextUnavailable),
+        // Matching labels cannot establish that the SQL Server session had logged in.
+        (
+            reported_owner("original-owner-login"),
+            "original-owner-login",
             PageWaitBlockingIssue::OwnerGenerationUnavailable,
         ),
         (
-            ActivityWaitOwner::Session { id: "57".into(), generation: Some("previous-owner-login".into()) },
-            PageWaitBlockingIssue::OwnerContextUnavailable,
-        ),
-        (
             ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::UntrackedLatch },
+            OWNER_LOGIN,
             PageWaitBlockingIssue::WaitOwnerUnavailable,
         ),
     ] {
-        let investigation = Investigation::with_owner(owner.clone()).await;
+        let investigation = Investigation::with_owner(owner.clone(), observed_login).await;
         let (_, page) = investigation.page_capture().await;
         let analysis = collected_resources::page_waits_in(
             &page,
@@ -448,6 +467,7 @@ async fn unknown_or_recycled_reported_owner_generations_do_not_attach_visible_cu
         let blocking = &analysis.report.entries[0].blocking;
         assert_eq!(analysis.activity_context.as_ref().unwrap().records.len(), 3);
         assert_eq!(blocking.reported_owners, [owner]);
+        assert_eq!(blocking.context_count, 0);
         assert!(blocking.contexts.is_empty());
         assert_eq!(blocking.references().count(), 0);
         assert!(blocking.issues.contains(&issue));
@@ -661,7 +681,8 @@ async fn task_investigation() -> Investigation {
     let mssql_payload_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let mssql_payload_owner = mssql_payload_roster.require(&engine_ids::MSSQL).unwrap();
     let mut investigation = Investigation::with_context(
-        ActivityWaitOwner::Session { id: "57".into(), generation: Some("original-owner-login".into()) },
+        reported_owner(OWNER_LOGIN),
+        OWNER_LOGIN,
         DefinitionPayload::sql_with_grammar(
             "SELECT original_task_request WHERE customer=9264",
             mssql_payload_owner.grammar(),
