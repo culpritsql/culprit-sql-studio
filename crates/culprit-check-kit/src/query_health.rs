@@ -105,6 +105,8 @@ pub struct StatementPolicy {
     pub failures: Option<FailureSource>,
     pub image_compression: fn(&[Setting]) -> Option<ImageCompression>,
     pub read_versioning_disabled: fn(&[Setting]) -> bool,
+    /// The current threshold qualifies recorded log samples, never their historical coverage.
+    pub slow_log_threshold_ms: fn(&[Setting]) -> Option<f64>,
     pub inflated_lock_time: fn(ResolvedServer<'_>, &[Setting]) -> Option<InflatedLockTime>,
 }
 
@@ -114,6 +116,7 @@ impl StatementPolicy {
         failures: None,
         image_compression: |_| None,
         read_versioning_disabled: |_| false,
+        slow_log_threshold_ms: |_| None,
         inflated_lock_time: |_, _| None,
     };
 }

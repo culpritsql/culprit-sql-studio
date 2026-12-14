@@ -7,6 +7,7 @@ use culprit_mysql_portable::advice_fragments as sql;
 
 pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy {
     failures: Some(FailureSource::NativeCodes { classify, advise: word }),
+    slow_log_threshold_ms: crate::settings::slow_log_threshold_ms,
     inflated_lock_time: crate::lock_capture::inflated_lock_time,
     ..StatementPolicy::EMPTY
 };

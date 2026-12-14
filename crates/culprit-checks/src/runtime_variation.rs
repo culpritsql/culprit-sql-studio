@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
     ScoreBasis, Verdict, Wording, Words,
+    engine_policy::AnalysisPolicies,
     evidence::requirements::{QueryMeasure, Requirement},
     share_score,
     statement_handle::Handle,
@@ -157,17 +158,17 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 
 pub struct ParameterSensitiveDiagnosis<'a> {
     base: &'a SnapshotBase,
-    log_threshold_ms: Option<f64>,
+    policies: &'a AnalysisPolicies,
     parameters: Box<CompilationParameters<'a>>,
 }
 
 impl<'a> ParameterSensitiveDiagnosis<'a> {
     pub fn bind(
         base: &'a SnapshotBase,
-        log_threshold_ms: Option<f64>,
+        policies: &'a AnalysisPolicies,
         parameters: impl Fn(usize) -> Result<Option<String>> + Send + Sync + 'a,
     ) -> Self {
-        Self { base, log_threshold_ms, parameters: Box::new(parameters) }
+        Self { base, policies, parameters: Box::new(parameters) }
     }
 }
 
@@ -182,8 +183,15 @@ impl Diagnosis for ParameterSensitiveDiagnosis<'_> {
         if !std::ptr::eq(self.base, scan.base()) {
             return Err(EngineRefusal::InvalidSource.into());
         }
-        let Some(workload) = scan.base().fields().workload.as_ref() else { return Ok(Vec::new()) };
-        selected_cases(workload, scan.application_queries(), self.log_threshold_ms, &self.parameters)?
+        let fields = scan.base().fields();
+        let Some(workload) = fields.workload.as_ref() else { return Ok(Vec::new()) };
+        let samples = if workload.kind() == Some(culprit_model::WorkloadKind::SlowLog) {
+            let policy = self.policies.statements_for(scan.engine());
+            TailSource::SlowLog((policy.slow_log_threshold_ms)(&fields.settings))
+        } else {
+            TailSource::Samples
+        };
+        selected_cases(workload, scan.application_queries(), samples, &self.parameters)?
             .into_iter()
             .map(|case| {
                 Ok(Decision {
@@ -231,10 +239,9 @@ culprit_check_kit::diagnose!(ParameterSensitiveDiagnosis<'_>);
 fn selected_cases<'s>(
     workload: &'s Workload,
     candidates: impl Iterator<Item = (usize, &'s QueryStat)>,
-    log_threshold_ms: Option<f64>,
+    samples: TailSource,
     compilation_parameters: impl Fn(usize) -> Result<Option<String>>,
 ) -> Result<Vec<ParameterSensitive<'s>>> {
-    let slow_log = workload.kind() == Some(culprit_model::WorkloadKind::SlowLog);
     let mut cases = Vec::new();
     for (position, query) in candidates {
         let Some(shape) = plans_shape(query).or_else(|| tail_shape(query)) else { continue };
@@ -248,8 +255,7 @@ fn selected_cases<'s>(
             {
                 TailSource::NativeCounters
             }
-            _ if slow_log => TailSource::SlowLog(log_threshold_ms),
-            _ => TailSource::Samples,
+            _ => samples,
         };
         let compilation = match &shape {
             Shape::Plans { faster, slower } => {
