@@ -1,6 +1,6 @@
 //! Interactive PostgreSQL reads owned by Knowledge (recorded changes, session signals).
 use crate::family::iso_seconds;
-use crate::row_helpers::{flag, opt_text, string};
+use crate::row_helpers::{flag, opt_text, text};
 use crate::scan::CatalogChange;
 use culprit_model::{events::EventTable, period::epoch};
 use culprit_protocol::NativeRow;
@@ -47,8 +47,8 @@ pub fn recorded_indexes_sql() -> String {
 
 pub fn decode_index_created(row: &impl NativeRow) -> Option<CatalogChange> {
     let at = opt_text(row, "at")?;
-    let table = EventTable::new(string(row, "schema"), string(row, "table_name"));
-    let index = string(row, "index_name");
+    let table = EventTable::new(text(row, "schema").ok()?, text(row, "table_name").ok()?);
+    let index = text(row, "index_name").ok()?;
     Some(CatalogChange::IndexCreated { at, table, index })
 }
 
@@ -85,4 +85,27 @@ pub fn signal_backend_parameters(
         params.push(request.generation.clone());
     }
     Ok(params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::scripted::row;
+
+    #[test]
+    fn dated_index_requires_every_original_identifier() {
+        let change = |schema, table, index| {
+            decode_index_created(&row(&[
+                ("schema", schema),
+                ("table_name", table),
+                ("index_name", index),
+                ("at", Some("2026-01-01T00:00:00Z")),
+            ]))
+        };
+
+        assert!(change(Some("public"), Some("orders"), Some("idx")).is_some());
+        assert!(change(None, Some("orders"), Some("idx")).is_none());
+        assert!(change(Some("public"), Some(""), Some("idx")).is_none());
+        assert!(change(Some("public"), Some("orders"), None).is_none());
+    }
 }
