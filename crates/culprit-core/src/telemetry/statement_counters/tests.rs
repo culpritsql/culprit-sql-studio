@@ -168,9 +168,21 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
     context.partition =
         SourcePartition::InstanceLocal { member: Some(member), epoch: Some("private-process-canary".into()) };
     assert!(input.is_valid());
-    let mut data: Box<crate::SnapshotDraft> =
+    let mut foreign: Box<crate::SnapshotDraft> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
             .unwrap();
+    foreign.set_statement_work(Some(Box::new(input.clone())));
+    assert!(
+        matches!(crate::ResolvedSnapshot::resolve(&foreign, &roster), Err(culprit_model::EngineRefusal::InvalidSource)),
+        "the node belongs to a different engine"
+    );
+
+    let mut data: Box<crate::SnapshotDraft> =
+        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/yugabyte-demo.json")))
+            .unwrap();
+    let target = input.context.as_ref().unwrap().target.database().unwrap();
+    data.server.database.clone_from(&target.database);
+    data.identity = Some(target.clone());
     data.set_statement_work(Some(Box::new(input)));
     crate::redact::stamp_snapshot_for_test(&mut data);
     let database_token = data

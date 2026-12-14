@@ -271,33 +271,30 @@ fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failu
     assert!(!row.is_valid());
     row.key = changed_key;
     assert!(row.is_valid());
-    row.source = "embedding-native-memory-source".into();
-    assert!(row.is_valid(), "source names are not native fact semantics");
     let capture = CaptureIdentity { observation_id: "embedded-memory-capture".into(), revision: None };
-    let record = TelemetryRecord::Operational(row.clone());
+    let declared = source(1);
+    let engine = crate::test_support::engine(&roster, &declared.target.engine());
+    let original = TelemetryRecord::Operational(row.clone());
+    let exported = ExportedRecord::new_in(&declared, &capture, original.clone(), engine).unwrap();
+    assert_eq!(exported.record, original, "the exact declared native source and changed key are preserved");
+
+    let substitute = "embedding-native-memory-source";
+    row.source = substitute.into();
+    assert!(row.is_valid(), "source names are not native fact semantics");
+    let record = TelemetryRecord::Operational(row);
     assert!(
-        ExportedRecord::new_in(
-            &source(1),
-            &capture,
-            record.clone(),
-            crate::test_support::engine(&roster, &source(1).target.engine())
-        )
-        .is_err(),
+        ExportedRecord::new_in(&declared, &capture, record.clone(), engine).is_err(),
         "the source was not declared"
     );
-    let mut declared = source(1);
-    let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut declared.observation else {
+
+    let mut substituted = declared;
+    let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut substituted.observation else {
         panic!()
     };
-    snapshot.sources[0].source = row.source.to_string();
-    let exported = ExportedRecord::new_in(
-        &declared,
-        &capture,
-        record.clone(),
-        crate::test_support::engine(&roster, &declared.target.engine()),
-    )
-    .unwrap();
-    assert_eq!(exported.record, record, "the exact declared native source is preserved");
+    snapshot.sources[0].source = substitute.into();
+    let error = ExportedRecord::new_in(&substituted, &capture, record, engine)
+        .expect_err("substituting both the row and its coverage cannot change the native source of this dataset");
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.mssql_operational_row_matches_dataset"));
 }
 
 #[test]
