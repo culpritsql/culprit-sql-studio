@@ -2,7 +2,7 @@ use super::super::{MssqlPrerequisite, TelemetryRecord};
 use crate::telemetry::MssqlAnswer;
 use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, CurrentRequestWorkProfile, DIAGNOSTIC_CONTROLLER_VERSION,
-    DiagnosticCheckpoint, DiagnosticCurrentRequestWorkRow, DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticReport,
+    DiagnosticCheckpoint, DiagnosticEpisode, DiagnosticFocusPlan, DiagnosticOriginalRow, DiagnosticReport,
     DiagnosticRevision, DiagnosticSignal, ExportedRecord, FocusedRequestResult, FocusedSnapshotHeader,
     ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
     SourceReadAnswer, SourceReadExecutionScope, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
@@ -593,7 +593,6 @@ fn readonly_long_running_primary_completion_preserves_its_exact_independent_chil
     };
     assert!(before.needs_question(&primary));
     assert_eq!(primary.activity_participant().unwrap().database_writable, Some(false));
-    let TelemetryRecord::Operational(work) = &f.work.record else { panic!() };
     let checkpoint = DiagnosticCheckpoint {
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: f.basis_source.target.clone(),
@@ -603,7 +602,7 @@ fn readonly_long_running_primary_completion_preserves_its_exact_independent_chil
     let update = analyze_diagnostic_current_request_work(
         &f.work_source,
         &f.work_ref.capture_ref(),
-        &[DiagnosticCurrentRequestWorkRow { reference: &f.work_ref, observation: work }],
+        &[DiagnosticOriginalRow { reference: &f.work_ref, record: &f.work.record }],
         &checkpoint,
         "2020-01-01T12:00:02Z",
         None,
@@ -661,7 +660,6 @@ fn readonly_original_can_nominate_recovery_context_before_any_primary_result_wit
         panic!("a source question cannot hide the unperformed native primary")
     };
     assert!(enrolled.needs_question(&primary));
-    let TelemetryRecord::Operational(work) = &f.work.record else { panic!() };
     let checkpoint = DiagnosticCheckpoint {
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         target: f.basis_source.target.clone(),
@@ -671,7 +669,7 @@ fn readonly_original_can_nominate_recovery_context_before_any_primary_result_wit
     let update = analyze_diagnostic_current_request_work(
         &f.work_source,
         &f.work_ref.capture_ref(),
-        &[DiagnosticCurrentRequestWorkRow { reference: &f.work_ref, observation: work }],
+        &[DiagnosticOriginalRow { reference: &f.work_ref, record: &f.work.record }],
         &checkpoint,
         "2020-01-01T12:00:02Z",
         None,

@@ -16,6 +16,10 @@ use culprit_model::{Result, locate_error};
 
 type Execution<Q> = SourceReadExecutionScope<<Q as ReadQuestion>::SharedAuthority>;
 
+fn invalid_read_shape() -> culprit_model::Error {
+    locate_error!(invalid_page(), "telemetry.request.snapshot_read_shape")
+}
+
 impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
     SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
 where
@@ -35,7 +39,7 @@ where
         Focus: SelectedRead<D, Question = Fact::Question, Scope = Fact>,
     {
         let CollectionSelection::SourceRead { focus, execution } = &request.selection else {
-            return Err(locate_error!(invalid_page(), "telemetry.request.snapshot_read_shape"));
+            return Err(invalid_read_shape());
         };
         match self {
             Self::Activity { .. } => self.matches_activity_read(source, focus.as_ref(), execution, &request.budget),
@@ -60,7 +64,7 @@ where
                 }
                 Ok((snapshot.dataset, None, header))
             }
-            _ => Err(locate_error!(invalid_page(), "telemetry.request.snapshot_read_shape")),
+            _ => Err(invalid_read_shape()),
         }
     }
 
@@ -111,7 +115,7 @@ where
         let Self::Activity { snapshot, header: Some(ActivityCaptureHeader::SourceRead(header)), scope: Some(scope) } =
             self
         else {
-            return Err(locate_error!(invalid_page(), "telemetry.request.snapshot_read_shape"));
+            return Err(invalid_read_shape());
         };
         let question = focus.selected_question();
         if self.source_read_question() != Some(question) {

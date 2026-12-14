@@ -7,13 +7,37 @@ use culprit_model::ObservationBounds;
 use culprit_protocol::activity::{
     ActivityLock, ActivityRequestFocus, NativeSessionDetails, RequestPoint, RequestSession,
 };
-use culprit_protocol::{ActivityWaitClass, NativeReadContext};
+use culprit_protocol::derived_diagnosis::{
+    CachedStatementEvidence, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity,
+};
+use culprit_protocol::{ActivityWaitClass, DiagnosticEvidenceRef, NativeReadContext};
 
 /// A current statement and a native relationship are separate facts. The latter
 /// identifies a request at this point, never the SQL that acquired the resource.
 pub enum RequestParticipant<'a, Request> {
     Statement { request: &'a Request, sql: DefinitionPayload },
     Actor { request: &'a Request, role: culprit_model::derived_diagnosis::DerivedCausalRoleKind },
+}
+
+impl<N: Clone, L> RequestParticipant<'_, RequestPoint<N, L>> {
+    /// Bind an already qualified relationship to its enclosing native observation.
+    /// No current request text is attributed to the act of acquiring a resource.
+    pub fn bind<Cached: CachedStatementEvidence>(
+        self,
+        receipt: &DiagnosticEvidenceRef,
+    ) -> culprit_model::Result<DerivedIncidentQuery<N, Cached>> {
+        match self {
+            Self::Statement { request, sql } => {
+                Ok(DerivedIncidentQuery::from_qualified_statement(request, sql, receipt.clone()))
+            }
+            Self::Actor { request, role } => DerivedIncidentQuery::actor(
+                vec![receipt.clone()],
+                DerivedQueryIdentity::Activity { actor: request.key.clone(), statement: None },
+                role,
+                DerivedCaller::from_qualified_request(request, receipt),
+            ),
+        }
+    }
 }
 
 pub trait RequestObservation {

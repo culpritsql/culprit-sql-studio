@@ -4,7 +4,7 @@ use super::prerequisite::CurrentExecutionPrerequisite;
 use crate::plan_cache::runtime::CachedStatementContext;
 use crate::request_work::execution_profile::{
     CURRENT_EXECUTION_PROFILE_SOURCE, CurrentExecutionProfileEvidence, ExecutionFocus, ExecutionProfileAvailability,
-    MssqlCurrentExecutionProfilePoint, ParallelOperatorContext, profile_point_key,
+    MssqlCurrentExecutionProfilePoint, ParallelOperatorContext, profile_point_key, report::ExecutionProfileExplanation,
 };
 use culprit_model::{
     ObservationBounds, Result,
@@ -12,7 +12,11 @@ use culprit_model::{
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     locate_error,
 };
-use culprit_protocol::activity::ActivityRequestFocus;
+use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
+use culprit_protocol::derived_diagnosis::{
+    CachedStatementEvidence, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity,
+    explanation::IncidentExplanation,
+};
 use culprit_protocol::source_read::SnapshotReceipts;
 use culprit_protocol::{
     CollectionStop, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
@@ -159,14 +163,54 @@ impl CurrentExecutionProfileAnswer {
         &self,
         point: &MssqlCurrentExecutionProfilePoint<Focus>,
     ) -> Result<CurrentExecutionProfileReport> {
-        Ok(self.explain_recorded(point)?.0)
+        let explanation = self.observed_explanation(point)?;
+        Ok(CurrentExecutionProfileReport {
+            context: point.context.clone(),
+            source_state: self.source_state,
+            evidence: self.evidence.clone(),
+            parallel_context: explanation.parallel_context,
+            summary: explanation.summary.render(),
+            mechanisms: explanation.mechanisms.iter().map(Message::render).collect(),
+            investigation: explanation.investigation,
+            verify: explanation.verify,
+            limitations: explanation.limitations.into_iter().map(ReportText::from).collect(),
+        })
     }
 
-    /// The report and the original catalog paragraph that renders its summary and mechanisms.
-    pub fn explain_recorded<Focus: ExecutionFocus>(
+    /// The original request supplies the caller at its own clock. A later
+    /// matched profile supplies work context but cannot establish a culprit.
+    pub fn retained_explanation<N: RequestSession + Clone, L: ActivityLock, Cached: CachedStatementEvidence>(
+        &self,
+        point: &MssqlCurrentExecutionProfilePoint<ActivityRequestFocus<RequestPoint<N, L>>>,
+    ) -> Result<IncidentExplanation<DerivedIncidentQuery<N, Cached>>> {
+        let detail = self.observed_explanation(point)?;
+        let mut incident = IncidentExplanation::from_messages(
+            Message::paragraph(std::iter::once(detail.summary).chain(detail.mechanisms).collect()),
+            detail.investigation.into_message(),
+            detail.verify.into_message(),
+        );
+        incident.limitations = detail.limitations;
+        if point.binding == FocusedRequestBinding::Matched && point.membership == FocusedRequestMembership::Observed {
+            let candidate = DerivedIncidentQuery {
+                causal_role: None,
+                identity: Some(DerivedQueryIdentity::Activity {
+                    actor: point.focus.original.key.clone(),
+                    statement: Some(point.focus.statement_identity.clone()),
+                }),
+                sql: point.statement.clone(),
+                caller: DerivedCaller::from_qualified_request(&point.focus.original, &self.basis),
+                evidence: vec![self.basis.clone(), self.observation.clone()],
+            };
+            incident.affected.push(candidate.clone());
+            incident.candidates.push(candidate);
+        }
+        Ok(incident)
+    }
+
+    fn observed_explanation<Focus: ExecutionFocus>(
         &self,
         point: &MssqlCurrentExecutionProfilePoint<Focus>,
-    ) -> Result<(CurrentExecutionProfileReport, Message)> {
+    ) -> Result<ExecutionProfileExplanation> {
         if !self.is_valid()
             || !self.matches_request(point.focus.as_ref())
             || point.context != self.result_context
@@ -178,20 +222,6 @@ impl CurrentExecutionProfileAnswer {
         {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let explanation = self.evidence.explain(point, self.source_state)?;
-        let report = CurrentExecutionProfileReport {
-            context: point.context.clone(),
-            source_state: self.source_state,
-            evidence: self.evidence.clone(),
-            parallel_context: explanation.parallel_context,
-            summary: explanation.summary.render(),
-            mechanisms: explanation.mechanisms.iter().map(Message::render).collect(),
-            investigation: explanation.investigation,
-            verify: explanation.verify,
-            limitations: explanation.limitations.into_iter().map(ReportText::from).collect(),
-        };
-        let paragraph =
-            Message::paragraph(std::iter::once(explanation.summary).chain(explanation.mechanisms).collect());
-        Ok((report, paragraph))
+        self.evidence.explain(point, self.source_state)
     }
 }

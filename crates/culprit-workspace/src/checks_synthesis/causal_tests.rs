@@ -121,6 +121,15 @@ async fn canonical_same_resource_reservation_is_an_explicit_contributor_and_unre
             assert!(culprit.is_valid());
             assert!(!culprit.sql.is_available());
             assert_ne!(culprit.evidence, vec![original.reference(waiter).unwrap()]);
+            let Some(DerivedQueryIdentity::Activity { actor, statement: None }) = &culprit.identity else {
+                panic!("a reservation contribution identifies an authenticated request, not the acquiring SQL")
+            };
+            let [receipt] = culprit.evidence.as_slice() else { panic!("one contributing reservation") };
+            let position = original.records().iter().position(|row| row.row_ordinal() == receipt.row_ordinal).unwrap();
+            assert_eq!(receipt, &original.reference(position).unwrap());
+            let point = original.records()[position].row().record.operational().unwrap();
+            let grant = point.body.execution_grant().unwrap();
+            assert_eq!(actor, &grant.request.as_ref().unwrap().key);
         }
         assert!(explanation.candidates.iter().all(|query| query.causal_role.is_none()));
         assert!(!explanation.limitations.is_empty());

@@ -136,23 +136,7 @@ impl WriterInvestigation {
         }
         let contexts = files.page_writer_contexts(&focus).unwrap();
         assert_eq!(contexts.len(), 2, "all original MARS contexts are retained, including candidate overlap");
-        let page_rows = page_input
-            .rows
-            .iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(culprit_core::Observation {
-                    body:
-                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::PageWait(observation),
-                        )),
-                    ..
-                }) = &row.row.record
-                else {
-                    unreachable!()
-                };
-                DiagnosticFocusRow { reference: &row.reference, observation }
-            })
-            .collect::<Vec<_>>();
+        let page_rows = page_input.original_rows();
         let mut explained = analyze_diagnostic_page_wait(
             &page_input.source,
             &page_input.parent,
@@ -252,14 +236,7 @@ impl WriterInvestigation {
     }
 
     fn proposal(&self, input: &DiagnosticInput) -> DiagnosticUpdate {
-        let rows = input
-            .rows
-            .iter()
-            .map(|row| {
-                let TelemetryRecord::Operational(observation) = &row.row.record else { unreachable!() };
-                DiagnosticPageWriterRow { reference: &row.reference, observation }
-            })
-            .collect::<Vec<_>>();
+        let rows = input.original_rows();
         let analyzed = analyze_diagnostic_page_writers(
             &input.source,
             &input.parent,

@@ -92,6 +92,5 @@ pub fn positive_worker_queue(sample: &NativeCounterSet) -> bool {
         |name| MSSQL_SCHEDULER_FIELDS.iter().find(|field| field.name == name).and_then(|field| point.field(field).ok());
     matches!(value("status"), Some(MssqlNativeFieldValue::Observed("VISIBLE ONLINE")))
         && matches!(value("is_online"), Some(MssqlNativeFieldValue::Observed("1")))
-        && matches!(value("work_queue_count"), Some(MssqlNativeFieldValue::Observed(count))
-            if count.parse::<u64>().is_ok_and(|count| count > 0))
+        && matches!(value("work_queue_count"), Some(MssqlNativeFieldValue::Counter(count)) if count > 0)
 }

@@ -1,19 +1,17 @@
 //! Current native work explains the original request without resolving its symptom or assigning its cause.
-use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, ReferencedObservation, focused_checkpoint, invalid};
+use super::{DiagnosticCheckpoint, DiagnosticFocusUpdate, focused_checkpoint, invalid};
 use crate::telemetry::RequestFocusPolicy;
-use crate::telemetry::{CollectionDescription, DiagnosticInvestigationIntent, DiagnosticReport, TelemetryRecord};
+use crate::telemetry::{CollectionDescription, DiagnosticInvestigationIntent, DiagnosticOriginalRow, DiagnosticReport};
 use culprit_model::error::Result;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
+use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 use culprit_protocol::diagnostic_revision::FocusResult;
-use culprit_protocol::{DiagnosticCaptureRef, MAX_FOCUSED_REQUEST_OBSERVATIONS};
-
-pub type DiagnosticCurrentRequestWorkRow<'a> = ReferencedObservation<'a, crate::Observation>;
 
 pub fn analyze_diagnostic_current_request_work(
     source: &CollectionDescription,
     input: &DiagnosticCaptureRef,
-    rows: &[DiagnosticCurrentRequestWorkRow<'_>],
+    rows: &[DiagnosticOriginalRow<'_>],
     previous: &DiagnosticCheckpoint,
     analyzed_at: &str,
     intent: Option<&DiagnosticInvestigationIntent>,
@@ -27,21 +25,14 @@ pub fn analyze_diagnostic_current_request_work(
         .as_deref()
         .filter(|focus| focus.is_current_request_work_focus())
         .ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-    if !source.observation.covers_request()
-        || !result.is_valid_source(source, snapshot)
-        || rows.len() != snapshot.records as usize
-        || rows.len() > MAX_FOCUSED_REQUEST_OBSERVATIONS
-    {
+    if !result.is_valid_source(source, snapshot) {
         return Err(culprit_model::locate_error!(invalid()));
     }
-    for row in rows {
-        if row.reference.capture_ref() != *input
-            || !row.observation.is_valid()
-            || !matches!(&row.observation.body, crate::ObservationBody::Engine(fact) if fact.fits_current_request_work_source(source))
-        {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        row.reference.validate_canonical_record(source, &TelemetryRecord::Operational(row.observation.clone()))?;
+    let point = source.focused_point(input, rows)?;
+    if let Some(row) = &point
+        && !matches!(&row.observation.body, crate::ObservationBody::Engine(fact) if fact.fits_current_request_work_source(source))
+    {
+        return Err(culprit_model::locate_error!(invalid()));
     }
     checkpoint.apply(
         [&focus.parent],
@@ -49,7 +40,7 @@ pub fn analyze_diagnostic_current_request_work(
         |_| {
             if result.binding == FocusedRequestBinding::Matched
                 && result.membership == FocusedRequestMembership::Observed
-                && let Some(row) = rows.first()
+                && let Some(row) = &point
             {
                 let report = DiagnosticReport::CurrentRequestWork { observation: row.reference.clone() };
                 if snapshot.coverage_state().is_ok_and(|state| state == culprit_model::coverage::SourceState::Collected)

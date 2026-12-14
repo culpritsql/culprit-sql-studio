@@ -5,7 +5,7 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
     DiagnosticActivityRow, DiagnosticCheckpoint, DiagnosticFocus, DiagnosticFocusRow, DiagnosticObservationUpdate,
-    DiagnosticPageTaskHolderRow, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord,
+    DiagnosticOriginalRow, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal, ExportedRecord,
     SourceObservation, StateSnapshotDescription, TelemetryRecord, analyze_diagnostic_page_task_holders,
     observe_diagnostic_activity, observe_diagnostic_page_tasks,
 };
@@ -459,14 +459,13 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
         let reference =
             DiagnosticEvidenceRef::from_export(&source, &digest(b"actual controlled result manifest"), &exported, 0)
                 .unwrap();
-        let TelemetryRecord::Operational(row) = &exported.record else { panic!() };
         let mut nonzero = reference.clone();
         nonzero.row_ordinal = 1;
         assert!(
             analyze_diagnostic_page_task_holders(
                 &source,
                 &nonzero.capture_ref(),
-                &[DiagnosticPageTaskHolderRow { reference: &nonzero, observation: row }],
+                &[DiagnosticOriginalRow { reference: &nonzero, record: &exported.record }],
                 &admitted.checkpoint,
                 "2026-11-13T10:02:00Z",
                 None,
@@ -477,7 +476,7 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
         let update = analyze_diagnostic_page_task_holders(
             &source,
             &reference.capture_ref(),
-            &[DiagnosticPageTaskHolderRow { reference: &reference, observation: row }],
+            &[DiagnosticOriginalRow { reference: &reference, record: &exported.record }],
             &admitted.checkpoint,
             "2026-11-13T10:02:00Z",
             None,

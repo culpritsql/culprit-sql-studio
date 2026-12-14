@@ -9,12 +9,11 @@ mod blocking;
 mod current_request_work;
 mod mssql;
 pub use blocking::analyze_diagnostic_blocking;
-pub use current_request_work::{DiagnosticCurrentRequestWorkRow, analyze_diagnostic_current_request_work};
+pub use current_request_work::analyze_diagnostic_current_request_work;
 pub(crate) use mssql::MssqlFocusFact;
 pub use mssql::{
-    DiagnosticCompilerRow, DiagnosticFocusRow, DiagnosticPageTaskHolderRow, DiagnosticPageWriterRow,
-    analyze_diagnostic_compilation_admission, analyze_diagnostic_memory, analyze_diagnostic_page_task_holders,
-    analyze_diagnostic_page_wait, analyze_diagnostic_page_writers,
+    DiagnosticCompilerRow, DiagnosticFocusRow, analyze_diagnostic_compilation_admission, analyze_diagnostic_memory,
+    analyze_diagnostic_page_task_holders, analyze_diagnostic_page_wait, analyze_diagnostic_page_writers,
 };
 
 pub type DiagnosticFocusUpdate = culprit_protocol::diagnostic_revision::DiagnosticCommit<
