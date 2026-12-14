@@ -59,6 +59,8 @@ const RECOVERY_NAMESPACE_ID: &str = "115b0ffaac2f6cedf03639eddc53fcd7bca966e4bfb
 #[derive(Clone, Copy, Debug)]
 pub enum OriginalRefusal {
     ForeignOwner,
+    /// A sibling from a different owner also fails the native source check after normalization.
+    ForeignUnscopedSample,
     UnscopedSample,
     MssqlDataset,
     CachedSample,
@@ -67,7 +69,7 @@ pub enum OriginalRefusal {
 impl OriginalRefusal {
     pub fn check(self, refusal: &culprit_model::Error) {
         let locator = match self {
-            Self::ForeignOwner => "telemetry.export.owner_matches_capture",
+            Self::ForeignOwner | Self::ForeignUnscopedSample => "telemetry.export.owner_matches_capture",
             Self::UnscopedSample => "telemetry.export.unscoped_operational_row_matches",
             Self::MssqlDataset => "telemetry.export.mssql_operational_row_matches_dataset",
             Self::CachedSample => "telemetry.export.cached_sample_matches",

@@ -132,7 +132,8 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
             foreign.body.clone(),
         ));
         use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
-        let refusal = if replace_selected { OriginalRefusal::UnscopedSample } else { OriginalRefusal::ForeignOwner };
+        let refusal =
+            if replace_selected { OriginalRefusal::UnscopedSample } else { OriginalRefusal::ForeignUnscopedSample };
         let capture = ReadOnlyFixture::capture_selected_for_refusal(
             source.clone(),
             malformed,

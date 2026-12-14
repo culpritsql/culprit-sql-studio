@@ -25,17 +25,16 @@ impl culprit_evidence::analytical::test_support::retained::FixtureBinding for Na
         };
         expected.check(&refusal);
         let profile = TelemetryRecord::original_profile(source)?;
-        match expected {
-            OriginalRefusal::ForeignOwner => TelemetryRecord::encode(source, capture, record, profile),
-            OriginalRefusal::UnscopedSample | OriginalRefusal::MssqlDataset | OriginalRefusal::CachedSample => {
-                let refusal = record
-                    .normalize_for_source(source, profile)
-                    .expect_err("the normalized sample must still fail admission");
-                expected.check(&refusal);
-                assert!(record.is_valid());
-                TelemetryRecord::encode_normalized(source, capture, record)
-            }
-        }
+        let normalization_refusal = match expected {
+            OriginalRefusal::ForeignOwner => return TelemetryRecord::encode(source, capture, record, profile),
+            OriginalRefusal::ForeignUnscopedSample => OriginalRefusal::UnscopedSample,
+            OriginalRefusal::UnscopedSample | OriginalRefusal::MssqlDataset | OriginalRefusal::CachedSample => expected,
+        };
+        let refusal =
+            record.normalize_for_source(source, profile).expect_err("the normalized sample must still fail admission");
+        normalization_refusal.check(&refusal);
+        assert!(record.is_valid());
+        TelemetryRecord::encode_normalized(source, capture, record)
     }
 
     fn references(source: &CollectionDescription, records: &[TelemetryRecord]) -> ReferenceCoverage {
