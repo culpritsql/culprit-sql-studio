@@ -6,6 +6,7 @@ import type { Changes } from "../lib/report-events";
 import type { ChangeStatus } from "../gen/ChangeStatus";
 import type { PeriodStats } from "../gen/PeriodStats";
 import type { QueryChange } from "../gen/QueryChange";
+import { queryLookup, type QueryStat } from "../lib/report-workload";
 import type { Report } from "../gen/Report";
 import { api, errorMessage, type ApiError } from "../lib/api";
 import { OpenQueryInEditor } from "./OpenQueryInEditor";
@@ -171,7 +172,7 @@ export default function WhatChanged({ report, request, onClose, jobComparison }:
     if (!values.length) return [0.01, 1000];
     return [Math.max(Math.min(...values) / 1.6, 0.005), Math.max(...values) * 1.6];
   }, [rows]);
-  const known = useMemo(() => new Set(report.snapshot.workload?.queries.map((q) => q.id) ?? []), [report]);
+  const byId = useMemo(() => queryLookup(report.snapshot.workload?.queries), [report]);
 
   useHotkeys({
     j: () => setCursor((c) => Math.min(rows.length - 1, c + 1)),
@@ -332,7 +333,7 @@ export default function WhatChanged({ report, request, onClose, jobComparison }:
                         </span>
                         <Context q={q} changes={changes} />
                       </button>
-                      {expanded && <Detail q={q} changes={changes} report={report} inReport={known.has(q.query_id)} />}
+                      {expanded && <Detail q={q} changes={changes} report={report} stat={byId(q.query_id)} />}
                     </div>
                   );
                 })}
@@ -416,8 +417,7 @@ export function ChangesSummary({ changes }: { changes: Changes }) {
   );
 }
 
-function Detail({ q, changes, report, inReport }: { q: QueryChange; changes: Changes; report: Report; inReport: boolean }) {
-  const stat = report.snapshot.workload?.queries.find((x) => x.id === q.query_id);
+function Detail({ q, changes, report, stat }: { q: QueryChange; changes: Changes; report: Report; stat: QueryStat | undefined }) {
   const engine = report.snapshot.server.engine;
   const row = (label: string, pick: (s: PeriodStats) => string) => (
     <tr>
@@ -478,7 +478,7 @@ function Detail({ q, changes, report, inReport }: { q: QueryChange; changes: Cha
       <div className="wc-actions">
         <span className="muted">{t("ui.what_changed.query_id", { id: q.query_id })}</span>
         <span className="spacer" />
-        {inReport && (
+        {stat && (
           <button type="button" className="btn small" onClick={() => setState({ view: "queries", query: q.query_id })}>
             {t("ui.common.open_in_queries")}
           </button>

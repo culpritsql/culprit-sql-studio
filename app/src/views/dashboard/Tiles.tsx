@@ -1,6 +1,6 @@
 import { databaseDeadlockGraphCount } from "../../lib/deadlock-scope";
 import { ChevronRight, Copy, FileText, RefreshCw } from "lucide-react";
-import type { MouseEvent, ReactNode } from "react";
+import { useMemo, type MouseEvent, type ReactNode } from "react";
 import type { Report } from "../../gen/Report";
 import type { Tile } from "../../gen/Tile";
 import type { TileItem } from "../../gen/TileItem";
@@ -11,6 +11,7 @@ import { OpenFixInEditor } from "../../components/OpenFixInEditor";
 import { dateLocale, percent, when } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { keys } from "../../lib/keys";
+import { queryLookup, type QueryStat } from "../../lib/report-workload";
 import { querySummary } from "../../lib/query-summary";
 import { currentReport, getState, scan, setState } from "../../lib/store";
 import { openDeadlockGraphs } from "../Live";
@@ -21,13 +22,13 @@ import { queryHistoryEmptyState } from "../../lib/query-history";
 
 /** Open a query in Queries, on one of its tabs. */
 export function openQuery(id: string, tab?: "summary" | "plan" | "history"): void {
+  const report = currentReport(getState());
+  const query = queryLookup(report?.snapshot.workload?.queries)(id);
+  if (!report || !query) return;
   if (tab) rememberQueryTab(tab);
   setState({ view: "queries", query: id });
-  if (tab === "plan") {
-    const report = currentReport(getState());
-    const query = report?.snapshot.workload?.queries.find((value) => value.id === id);
-    if (report && query) askForPlanRead([report.snapshot.connection, report.snapshot.id, id, initialQueryPlanId(query), "plan"]);
-  }
+  // Changing the active view retires any previous one-use plan request.
+  if (tab === "plan") askForPlanRead([report.snapshot.connection, report.snapshot.id, id, initialQueryPlanId(query), "plan"]);
 }
 
 export function openFinding(id: string): void {
@@ -117,8 +118,7 @@ export function severityOf(status: TileStatus | null): "high" | "medium" | "low"
   return status === "bad" ? "high" : status === "watch" ? "medium" : "low";
 }
 
-export function queryLabel(item: TileItem, report: Report): ReactNode {
-  const q = item.query_id ? report.snapshot.workload?.queries.find((x) => x.id === item.query_id) : undefined;
+export function queryLabel(item: TileItem, q: QueryStat | undefined): ReactNode {
   if (!q) return item.label;
   const s = querySummary(q.text, q.object_name, q.resolved_write_target);
   return (
@@ -174,6 +174,7 @@ export function SignalsTile({
   onRow?: (item: TileItem) => void;
   report?: Report;
 }) {
+  const byId = useMemo(() => queryLookup(report?.snapshot.workload?.queries), [report]);
   if (tile.status === "unavailable") return <Frame tile={tile} />;
   return (
     <Frame tile={tile} action={action} onOpen={onOpen}>
@@ -193,7 +194,7 @@ export function SignalsTile({
             <li key={i.id}>
               <button type="button" className="dash-row" onClick={() => (onRow ? onRow(i) : onOpen())}>
                 <i className={`sig-dot ${i.status ?? "info"}`} aria-hidden />
-                <span className="dash-row-label">{report ? queryLabel(i, report) : i.label}</span>
+                <span className="dash-row-label">{queryLabel(i, byId(i.query_id))}</span>
                 <span className="dash-row-value">{i.value}</span>
               </button>
             </li>
@@ -291,6 +292,7 @@ export function IndexesTile({ tile }: { tile: Tile }) {
 }
 
 export function PlansTile({ tile, report }: { tile: Tile; report: Report }) {
+  const byId = useMemo(() => queryLookup(report.snapshot.workload?.queries), [report]);
   if (!report.snapshot.workload || tile.status === "unavailable") return <QueryHistoryFrame tile={tile} report={report} />;
   const captured = metricValue(tile, "captured");
   const flagged = metricValue(tile, "flagged");
@@ -306,7 +308,7 @@ export function PlansTile({ tile, report }: { tile: Tile; report: Report }) {
         <ul className="dash-rows compact">
           {tile.items.slice(0, 2).map((i) => (
             <li key={i.id}>
-              <button type="button" className="dash-row" onClick={() => i.query_id && openQuery(i.query_id, "plan")} title={t("ui.dashboard.plans.open", { share: percent(i.share) })}>
+              <button type="button" className="dash-row" disabled={!byId(i.query_id)} onClick={() => i.query_id && openQuery(i.query_id, "plan")} title={t("ui.dashboard.plans.open", { share: percent(i.share) })}>
                 <span className={`sev ${severityOf(i.status)}`} aria-hidden />
                 <span className="dash-row-label">{i.label}</span>
                 <span className="dash-row-value">{i.value}</span>

@@ -4,7 +4,7 @@ import { chartEvents } from "../components/ChangeTimeline";
 import { DashboardSkeleton, DEADLOCKS_TILE } from "../components/DashboardSkeleton";
 import { MarkButton } from "../components/MarkButton";
 import { planFlags, Sparkline, trendNote, WorkloadTrend } from "../components/Trends";
-import type { QueryStat } from "../lib/report-workload";
+import { queryLookup, type QueryStat } from "../lib/report-workload";
 import type { WaitsTab } from "../components/Waits";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import type { Report } from "../gen/Report";
@@ -207,6 +207,7 @@ function nextTile(all: HTMLElement[], from: HTMLElement | null, key: string): HT
 
 function DbTimeTile({ tile, report }: { tile: Tile; report: Report }) {
   const w = report.snapshot.workload;
+  const byId = useMemo(() => queryLookup(w?.queries), [w]);
   const compare = () => setState({ view: "overview", changes: changeRequest() });
   // The same change lane as Findings' chart: marks, schema and settings changes, restarts, cloud throttling.
   const end = w?.timeline ? Date.parse(w.timeline.end) : Date.now();
@@ -278,10 +279,10 @@ function DbTimeTile({ tile, report }: { tile: Tile; report: Report }) {
         <ul className="dash-rows compact">
           {tile.items.slice(0, 2).map((item) => (
             <li key={item.id + item.query_id}>
-              <button type="button" className="dash-row" onClick={() => item.query_id && openQuery(item.query_id, "history")} title={t("ui.dashboard.db_time.plan_history")}>
+              <button type="button" className="dash-row" disabled={!byId(item.query_id)} onClick={() => item.query_id && openQuery(item.query_id, "history")} title={t("ui.dashboard.db_time.plan_history")}>
                 <i className="dash-flag" aria-hidden />
                 <span className="dash-row-label">
-                  {queryLabel(item, report)} <span className="muted">{item.at ? t("ui.dashboard.db_time.switched_ago", { ago: ago(item.at) }) : t("ui.dashboard.db_time.switched")}</span>
+                  {queryLabel(item, byId(item.query_id))} <span className="muted">{item.at ? t("ui.dashboard.db_time.switched_ago", { ago: ago(item.at) }) : t("ui.dashboard.db_time.switched")}</span>
                 </span>
                 <span className="dash-row-value">{item.value}</span>
               </button>
@@ -362,18 +363,18 @@ function perRun(report: Report, q: QueryStat): string {
 
 function TopQueriesTile({ tile, report }: { tile: Tile; report: Report }) {
   const w = report.snapshot.workload;
+  const byId = useMemo(() => queryLookup(w?.queries), [w]);
   if (!w || tile.status === "unavailable") return <QueryHistoryFrame tile={tile} report={report} />;
-  const byId = new Map<string, QueryStat>(w.queries.map((q) => [q.id, q]));
   const top = tile.items[0]?.query_id;
   return (
     <Frame tile={tile} action={t("ui.dashboard.action.all_queries")} onOpen={() => (top ? openQuery(top) : setState({ view: "queries" }))}>
       <ul className="dash-rows">
         {tile.items.map((item) => {
-          const q = item.query_id ? byId.get(item.query_id) : undefined;
+          const q = byId(item.query_id);
           return (
             <li key={item.id}>
-              <button type="button" className="dash-row query" onClick={() => item.query_id && openQuery(item.query_id)} title={q?.text.slice(0, 400)}>
-                <span className="dash-row-label">{queryLabel(item, report)}</span>
+              <button type="button" className="dash-row query" disabled={!q} onClick={() => q && openQuery(q.id)} title={q?.text.slice(0, 400)}>
+                <span className="dash-row-label">{queryLabel(item, q)}</span>
                 {q && w.timeline && <Sparkline query={q} timeline={w.timeline} />}
                 <span className="dash-share" aria-hidden>
                   <span style={{ width: `${Math.max(3, (item.share ?? 0) * 100)}%` }} />
