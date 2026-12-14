@@ -12,29 +12,33 @@ use culprit_model::finding::{
 };
 use culprit_model::snapshot::SnapshotBaseFields;
 use culprit_model::{Fix, Result, Severity, Unit, format, key, t};
+use std::sync::LazyLock;
 
 const MB: f64 = 1024.0 * 1024.0;
 const GB: f64 = 1024.0 * MB;
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(culprit_check_kit::partition_tail::TABLE_CAPACITY_FAMILY.clone(), Category::Maintenance);
+    declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
+    declaration.refine_role = Some(FindingRole::TableBloat);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        scan.base()
+            .fields()
+            .tables
+            .iter()
+            .any(|table| table.storage.as_ref().is_some_and(|storage| storage.bloat_bytes.is_some()))
+    })];
+    declaration
+});
+
 pub struct TableBloatDiagnosis {
-    declaration: CheckDecl,
     partitions: Contributed<Vec<ExpiringPartition>>,
 }
 
 impl TableBloatDiagnosis {
     pub fn bind(partitions: Contributed<Vec<ExpiringPartition>>) -> Self {
-        let mut declaration =
-            CheckDecl::new(culprit_check_kit::partition_tail::table_capacity_family(), Category::Maintenance);
-        declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
-        declaration.refine_role = Some(FindingRole::TableBloat);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            scan.base()
-                .fields()
-                .tables
-                .iter()
-                .any(|table| table.storage.as_ref().is_some_and(|storage| storage.bloat_bytes.is_some()))
-        })];
-        Self { declaration, partitions }
+        Self { partitions }
     }
 }
 
@@ -42,7 +46,7 @@ impl Diagnosis for TableBloatDiagnosis {
     type Case<'s> = TableBloat<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
