@@ -9,7 +9,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     DiagnosticCapturePolicy, DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, ExportedRecord, RetainedRecord,
-    TelemetryStream,
+    TelemetryStream, captured_snapshot::CapturedStreamRows,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -431,6 +431,33 @@ pub struct ReferencedRows<'a, T> {
 }
 
 impl<'a, T> ReferencedRows<'a, T> {
+    /// A journal can supply detached exports from one original batch, including
+    /// sparse rows in transport order. Authenticate their owner even for an empty read.
+    pub fn from_exports<Row: RetainedRecord + 'a>(
+        source: &Row::Source,
+        original: &DiagnosticCaptureRef,
+        population: CapturedStreamRows,
+        rows: &[(&'a ExportedRecord<Row>, u32)],
+        read_complete: bool,
+        project: impl Fn(&'a ExportedRecord<Row>) -> Result<&'a T>,
+    ) -> Result<Self> {
+        Self::require_original::<Row>(source, original, &population, rows.is_empty())?;
+        if rows.len() > population.rows as usize || (read_complete && rows.len() != population.rows as usize) {
+            return Err(locate_error!(invalid()));
+        }
+        let mut entries = Vec::with_capacity(rows.len());
+        for &(row, ordinal) in rows {
+            if row.capture != original.capture || ordinal >= population.rows || row.record.stream() != population.stream
+            {
+                return Err(locate_error!(invalid()));
+            }
+            let receipt = DiagnosticEvidenceRef::from_export(source, &original.manifest_sha256, row, ordinal)?;
+            entries.push((project(row)?, receipt));
+        }
+        entries.sort_unstable_by_key(|(_, receipt)| receipt.row_ordinal);
+        Self::selected(entries, read_complete)
+    }
+
     pub fn bind<Row: RetainedRecord + 'a>(
         original: &'a dyn OriginalProjection<ExportProjection<Row>>,
         stream: TelemetryStream,
@@ -443,12 +470,43 @@ impl<'a, T> ReferencedRows<'a, T> {
             return Err(locate_error!(invalid()));
         }
         let rows = ordered_positions(original, stream)?;
+        Self::require_original::<Row>(
+            original.source(),
+            original.original(),
+            &CapturedStreamRows { stream, rows: declared_rows },
+            rows.is_empty(),
+        )?;
         let mut entries = Vec::with_capacity(rows.len());
         for (_, row) in rows {
             let receipt = ExportProjection::<Row>::reference(original.source(), original.original(), row)?;
             entries.push((project(row.row())?, receipt));
         }
-        Ok(Self { entries, read_complete: original.is_read_complete() })
+        Self::selected(entries, original.is_read_complete())
+    }
+
+    fn require_original<Row: RetainedRecord>(
+        source: &Row::Source,
+        original: &DiagnosticCaptureRef,
+        population: &CapturedStreamRows,
+        empty: bool,
+    ) -> Result<()> {
+        if !original.is_valid()
+            || Row::receipt_scope_id(source)? != original.source_scope_id
+            || Row::declared_population(source).as_ref().is_some_and(|declared| declared != population)
+        {
+            return Err(locate_error!(invalid()));
+        }
+        if empty {
+            culprit_protocol::require_capture_owner(source, &Row::source_owner(source))?;
+        }
+        Ok(())
+    }
+
+    fn selected(entries: Vec<(&'a T, DiagnosticEvidenceRef)>, read_complete: bool) -> Result<Self> {
+        if !DiagnosticEvidenceRef::are_distinct(entries.iter().map(|(_, receipt)| receipt)) {
+            return Err(locate_error!(invalid()));
+        }
+        Ok(Self { entries, read_complete })
     }
 
     pub fn entries(&self) -> &[(&'a T, DiagnosticEvidenceRef)] {
