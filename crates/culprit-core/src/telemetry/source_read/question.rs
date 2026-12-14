@@ -7,7 +7,7 @@ use culprit_model::i18n::Message;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_postgres_portable::capture::PostgresQuestion;
-use culprit_protocol::source_read::{QuestionDefinition, ReadPolicy, ReadQuestion, SnapshotRows};
+use culprit_protocol::source_read::{QuestionDefinition, ReadQuestion, SnapshotRows};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -24,12 +24,8 @@ impl ReadQuestion for SourceReadQuestion {
     type Dataset = SnapshotDataset;
     type SharedAuthority = culprit_mssql::source_read::SharedResourceReadScope;
 
-    fn accepts_dataset(self, dataset: SnapshotDataset) -> bool {
-        self.dataset() == Some(dataset)
-    }
-
-    fn policy(self) -> ReadPolicy {
-        self.definition().policy()
+    fn contract(self) -> QuestionDefinition<SnapshotDataset> {
+        self.definition()
     }
 
     fn admit_before(self) -> Option<Self> {

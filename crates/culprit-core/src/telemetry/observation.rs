@@ -33,10 +33,6 @@ impl culprit_protocol::collection_selection::SelectedRead<super::NativeDataset> 
     fn matches_activity_scope(&self, scope: &Self::Scope) -> bool {
         scope.metadata_lock_context().is_some_and(|result| self.metadata_lock_request() == Some(&result.request.focus))
     }
-
-    fn collection(&self) -> TelemetryCollection {
-        self.question.collection()
-    }
 }
 
 #[cfg(test)]

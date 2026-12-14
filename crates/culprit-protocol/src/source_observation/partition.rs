@@ -64,7 +64,8 @@ where
 {
     /// Paged and completed source reads must match the same target, request and
     /// native start time. Only the completed snapshot carries a final timestamp.
-    pub fn snapshot_read_partition(&self, target: &CollectionTarget, partition: &SourcePartition) -> Option<bool> {
+    pub fn snapshot_read_partition(&self, source: &impl super::CollectionSource) -> Option<bool> {
+        let (target, partition) = source.target_partition();
         let (header, covered) = match self {
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } => {
                 (header, self.covers_snapshot_read(snapshot, header))
@@ -72,11 +73,27 @@ where
             Self::PagedSnapshot { snapshot, header: Some(PagedCaptureHeader::SourceRead(header)), .. } => (
                 header,
                 snapshot.is_valid()
-                    && self.matches_execution(header, Some(snapshot.dataset), &snapshot.observed_from, None),
+                    && self.matches_execution(
+                        header,
+                        Some(snapshot.dataset),
+                        snapshot.sources.iter().map(String::as_str),
+                        &snapshot.observed_from,
+                        None,
+                    ),
             ),
             _ => return None,
         };
-        Some(covered && *partition == SourcePartition::Target && header.execution.target.same_resource(target))
+        Some(
+            covered
+                && *partition == SourcePartition::Target
+                && header.execution.target.same_resource(target)
+                && self.matches_read_source(source),
+        )
+    }
+
+    pub(super) fn matches_read_source(&self, source: &impl super::CollectionSource) -> bool {
+        self.source_read_question()
+            .is_some_and(|question| question.policy().accepts_sources(std::iter::once(source.source_name())))
     }
 }
 
