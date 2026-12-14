@@ -39,7 +39,7 @@ pub(crate) static LOGGED_ERRORS_CHECK: DeclaredScanCheck = DeclaredScanCheck {
 };
 
 pub(crate) const SQLITE_FILE_READ: CaptureRegistration = CaptureRegistration {
-    claims: selected::claims,
+    claims: culprit_sqlite_knowledge::reads::claims,
     meaning: ReadProjection::Catalog {
         project: crate::retained_synthesis::collected_evidence::catalogs::project_sqlite_catalog,
         section: selected::catalog_section,
@@ -51,7 +51,7 @@ pub(crate) const SQLITE_FILE_READ: CaptureRegistration = CaptureRegistration {
 };
 
 pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
-    claims: selected::claims_operational,
+    claims: culprit_sqlite_knowledge::reads::claims_operational,
     meaning: ReadProjection::Operational(&selected::WalProjection),
     ..SQLITE_FILE_READ
 };

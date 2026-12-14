@@ -3,7 +3,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionDescriptionFields, CollectionSubject, DatasetFields, ObservationFrame,
-    Sample, SelectionFields, SourcePartition,
+    Sample, SourcePartition,
 };
 
 use crate::{
@@ -48,25 +48,36 @@ fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
         reads::SOURCES.iter().map(|source| source.name).collect::<Vec<_>>(),
         ["catalog", "statistics", "sizes", "settings", "query log", "wal_file"]
     );
-    assert_eq!(reads::RECIPES.len(), 10);
-    assert_eq!(reads::READS.len(), 14);
-    for (dataset, _) in reads::RECIPES {
-        assert!(reads::READS.iter().any(|read| read.dataset == *dataset));
-    }
+    type Selection = culprit_protocol::collection_selection::CollectionSelection<
+        culprit_protocol::DeclaredDataset<FileDataset>,
+        (),
+        FileScope,
+        (),
+        (),
+    >;
+    type Recipe = reads::FileRecipe<culprit_protocol::DeclaredDataset<FileDataset>>;
     let subject = CollectionSubject::Database;
-    let snapshot = |dataset| SelectionFields::Snapshot { dataset, target: None };
-    assert_eq!(reads::capture_dataset(&subject, &snapshot(DatasetFields::Indexes)).unwrap(), FileDataset::Indexes);
+    assert_eq!(Recipe::ALL.len(), 10);
+    assert_eq!(reads::READS.len(), 14);
+    for recipe in Recipe::ALL {
+        let dataset = recipe.read.dataset;
+        assert!(reads::READS.iter().any(|read| read.dataset == dataset));
+        assert_eq!(Recipe::from_native(dataset).unwrap().dataset, recipe.dataset);
+        let selection = Selection::plain_snapshot(recipe.dataset);
+        assert_eq!(Recipe::select(&subject, &selection).unwrap().read.dataset, dataset);
+    }
+    let snapshot = Selection::plain_snapshot;
+    assert_eq!(Recipe::select(&subject, &snapshot(DatasetFields::Indexes)).unwrap().read.dataset, FileDataset::Indexes);
     for unsupported in [
         snapshot(DatasetFields::StatementCounters),
         snapshot(DatasetFields::Replication),
         snapshot(DatasetFields::Jobs),
         snapshot(DatasetFields::declared(FileDataset::QueryLog)),
-        SelectionFields::ResourceHistory {
-            from: UtcInstant::parse(AT).unwrap(),
-            until: UtcInstant::parse("2026-03-01T10:00:01Z").unwrap(),
-        },
+        Selection::source_snapshot(DatasetFields::Settings, reads::FILE_SOURCE),
+        Selection::ResourceHistory { from: AT.into(), until: "2026-03-01T10:00:01Z".into() },
     ] {
-        assert_eq!(reads::capture_dataset(&subject, &unsupported).unwrap_err().code, ErrorCode::Unsupported);
+        let error = Recipe::select(&subject, &unsupported).err().expect("unregistered file request");
+        assert_eq!(error.code, ErrorCode::Unsupported);
     }
     let file = FileFeatures::default();
     assert_eq!(reads::Tables::READ.availability(file), Availability::Available);

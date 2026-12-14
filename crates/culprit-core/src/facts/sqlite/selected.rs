@@ -2,32 +2,14 @@
 use crate::{
     Observation, ObservationBody,
     telemetry::{
-        CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceObservation,
-        TelemetryRecord,
+        CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SourceObservation, TelemetryRecord,
     },
 };
 use culprit_model::{MeasurementScope, error::Result, error_detail::CollectionStop, native_counters::NativeCounterSet};
-use culprit_protocol::MeaningKey;
 use culprit_sqlite_knowledge::{
-    reads::{self, FileDataset},
+    reads::{self, FileDataset, FileRecipe},
     selected::{self, SelectedRow},
 };
-
-pub fn snapshot_dataset(dataset: FileDataset) -> Option<SnapshotDataset> {
-    Some(match dataset {
-        FileDataset::Settings => SnapshotDataset::Settings,
-        FileDataset::Operational => SnapshotDataset::Operational,
-        FileDataset::Tables => SnapshotDataset::Tables,
-        FileDataset::Indexes => SnapshotDataset::Indexes,
-        FileDataset::Columns => SnapshotDataset::Columns,
-        FileDataset::ForeignKeys => SnapshotDataset::ForeignKeys,
-        FileDataset::Objects => SnapshotDataset::Objects,
-        FileDataset::Triggers => SnapshotDataset::Triggers,
-        FileDataset::Statistics => SnapshotDataset::Statistics,
-        FileDataset::Sequences => SnapshotDataset::Sequences,
-        FileDataset::Sizes | FileDataset::QueryLog | FileDataset::Integrity | FileDataset::WalFile => return None,
-    })
-}
 
 /// A file snapshot has one source. The selected native declaration supplies its name and dataset together.
 pub struct SelectedPageBinding;
@@ -41,7 +23,7 @@ where
         >,
 {
     fn description(&self, header: &selected::SelectedHeader) -> Result<CollectionDescription> {
-        let dataset = snapshot_dataset(header.read.dataset).ok_or_else(invalid)?;
+        let dataset = FileRecipe::from_native(header.read.dataset).ok_or_else(invalid)?.dataset;
         Ok(CollectionDescription {
             partition: culprit_protocol::SourcePartition::Target,
             target: header.database.clone().into(),
@@ -85,16 +67,6 @@ fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 
-pub(crate) use culprit_sqlite_knowledge::reads::claims;
-
-pub(crate) fn claims_operational(key: &MeaningKey) -> Result<bool> {
-    let read = reads::selected_read(FileDataset::Operational).ok_or_else(invalid)?;
-    if key.source.as_str() != read.source || key.dataset != SnapshotDataset::Operational.qualified_name()? {
-        return Ok(false);
-    }
-    claims(key)
-}
-
 fn dataset(source: &CollectionDescription) -> Result<FileDataset> {
     let (wire, names) = match &source.observation {
         SourceObservation::PagedSnapshot { snapshot, header: None, scope: None } if snapshot.is_valid() => {
@@ -105,11 +77,7 @@ fn dataset(source: &CollectionDescription) -> Result<FileDataset> {
         }
         _ => return Err(invalid()),
     };
-    let dataset = reads::RECIPES
-        .iter()
-        .map(|(dataset, _)| *dataset)
-        .find(|dataset| snapshot_dataset(*dataset) == Some(wire))
-        .ok_or_else(invalid)?;
+    let dataset = FileRecipe::from_snapshot(&wire).ok_or_else(invalid)?.read.dataset;
     reads::validate_selected_scope(dataset, &source.target, &source.partition, &source.source, &names)?;
     Ok(dataset)
 }
