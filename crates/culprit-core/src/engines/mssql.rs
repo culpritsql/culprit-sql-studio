@@ -14,8 +14,13 @@ static PLAN_ANALYSIS_POLICY: culprit_check_kit::engine_policy::PlanAnalysisPolic
         insight_rules: culprit_mssql::plan_labels::PLAN_RULES,
         advice_downgrade_rules: portable::plan::ADVICE_DOWNGRADE_RULES,
         synthetic_column_prefixes: portable::plan::SYNTHETIC_COLUMN_PREFIXES,
-        statistics_maintenance_operation: |statement| {
-            portable::mssql_statistics_target(statement).map(|_| portable::plan::STATISTICS_MAINTENANCE_OPERATION)
+        statistics_maintenance: |statement| {
+            portable::mssql_statistics_target(statement).map(|target| {
+                culprit_check_kit::engine_policy::StatisticsMaintenance {
+                    operation: portable::plan::STATISTICS_MAINTENANCE_OPERATION,
+                    target,
+                }
+            })
         },
         checks_changed_columns: true,
         ..culprit_check_kit::engine_policy::PlanAnalysisPolicy::DEFAULT

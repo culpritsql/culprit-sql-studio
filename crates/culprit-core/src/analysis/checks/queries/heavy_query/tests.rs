@@ -3957,7 +3957,7 @@ fn a_statistics_refresh_label_requires_the_statement_owners_maintenance_rule() {
         query.resolved_write_target = None;
         with_context(&snapshot, &query, |context, _, _, statement, proof| {
             assert_eq!(proof.statistics_maintenance, refresh);
-            let label = (context.handle)(statement);
+            let label = context.handle(statement);
             assert_eq!(matches!(label, Handle::StatisticsRefresh(ref name) if name == "orders"), refresh);
         });
     }

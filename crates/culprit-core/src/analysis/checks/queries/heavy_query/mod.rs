@@ -2,7 +2,7 @@
 
 use super::{
     Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, heavy_share,
-    query_handle, query_handle_of, t,
+    query_handle, t,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
@@ -54,7 +54,6 @@ pub(crate) fn bind<'a>(
         plans,
         catalog,
         Box::new(Readings { snapshot: source.wire(), access: source.access(), plans, policies: source.policies() }),
-        query_handle_of,
         super::recorded_waits::wait_source_label,
         crate::native_spec(source.engine()).waits().history,
     ))

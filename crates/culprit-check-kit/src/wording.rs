@@ -28,6 +28,7 @@ pub struct Wording<'s> {
     environment: Environment,
     taken_at: &'s UtcInstant,
     engine: Engine,
+    plan_rules: &'static crate::engine_policy::PlanAnalysisPolicy,
     rate_basis: RateBasis,
     tense: Tense,
 }
@@ -45,6 +46,7 @@ impl<'s> Wording<'s> {
             environment: scan.environment(),
             taken_at: scan.taken_at(),
             engine: scan.engine(),
+            plan_rules: scan.plan_rules(),
             rate_basis,
             tense,
         }
@@ -68,6 +70,14 @@ impl<'s> Wording<'s> {
 
     pub fn profile(&self) -> &'static culprit_model::Profile {
         self.engine.spec()
+    }
+
+    /// Describe only the statement supplied by the diagnosis, under its admitted owner.
+    pub fn query_handle_of<P, C, V, W>(
+        &self,
+        query: &culprit_model::workload::QueryStat<P, C, V, W>,
+    ) -> crate::statement_handle::Handle {
+        self.plan_rules.query_handle_of(query)
     }
 
     pub fn quote_identifier(&self, name: &str) -> String {
