@@ -137,6 +137,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::RedactionToken::export(&config)?;
     crate::SensitiveValue::export(&config)?;
     crate::resources::FileIo::export(&config)?;
+    crate::catalog::IndexUsageScope::export(&config)?;
     crate::resources::StoragePointRef::export(&config)?;
     crate::resources::FileReference::export(&config)?;
     crate::resources::FileScope::export(&config)?;

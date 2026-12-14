@@ -25,8 +25,19 @@ pub struct ScanHeavyCheck<'a> {
 }
 
 impl<'a> ScanHeavyCheck<'a> {
-    pub fn bind(scans: &'a PreparedScans<'a>, id: culprit_model::CheckId) -> Self {
-        Self { scans, declaration: declaration(id) }
+    pub fn declaration() -> CheckDecl {
+        let mut declaration =
+            CheckDecl::new(culprit_model::CheckId::parse("scan-heavy").expect("declared check ID"), Category::Indexes);
+        declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().scan_heavy);
+        declaration.capabilities = &[Capability::TableStats];
+        declaration.requires = &[culprit_check_kit::evidence::Requirement::Observed(has_table_scans)];
+        declaration.refine_role = Some(FindingRole::ScanHeavy);
+        declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+        declaration
+    }
+
+    pub fn bind(scans: &'a PreparedScans<'a>) -> Self {
+        Self { scans, declaration: Self::declaration() }
     }
 }
 
@@ -277,16 +288,6 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
         });
     }
     out
-}
-
-pub fn declaration(id: culprit_model::CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Indexes);
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().scan_heavy);
-    declaration.capabilities = &[Capability::TableStats];
-    declaration.requires = &[culprit_check_kit::evidence::Requirement::Observed(has_table_scans)];
-    declaration.refine_role = Some(FindingRole::ScanHeavy);
-    declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-    declaration
 }
 
 fn decide<'s>(s: ScanHeavy<'s>) -> Decision<IndexCase<ScanHeavy<'s>>> {

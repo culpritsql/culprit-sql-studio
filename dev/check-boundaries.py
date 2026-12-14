@@ -2323,7 +2323,7 @@ CHECK_DECLARATION_ID = re.compile(r'\bid\s*:\s*(\w+)\.id\.clone\(\)')
 CHECK_DECLARATION = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckDecl\s*>")
 
 
-def check_info_identity(body, syntax, start, end, qualified_constants=None, owner_methods=None):
+def check_info_identity(body, syntax, start, end, qualified_constants=None, owner_methods=None, declaration_sites=None):
     if literal := CHECK_INFO_ID.search(body, start, end):
         return literal[1]
     constants = {name: value for first, last, name, value in string_constants(body, syntax)
@@ -2343,7 +2343,13 @@ def check_info_identity(body, syntax, start, end, qualified_constants=None, owne
     elif associated := re.search(rf"\b({PATH.pattern})\s*\(\s*\)\s*\.\s*info\s*\(", info):
         parts = path_parts(associated[1])
         if len(parts) > 1:
-            return (owner_methods or {}).get(parts)
+            resolved = (owner_methods or {}).get(parts)
+            if not resolved:
+                return None
+            identity, path, site = resolved
+            if declaration_sites is not None and site is not None:
+                declaration_sites.add((path, site))
+            return identity
         declarations = list(re.finditer(
             rf"\bfn\s+{parts[0]}\s*\(\s*\)\s*->\s*CheckDecl\s*\{{", syntax,
         ))
@@ -2413,6 +2419,14 @@ INHERENT_IMPL = re.compile(
 CHECK_DECLARATION_FUNCTION = re.compile(r"\bfn\s+(\w+)\s*\(\s*\)\s*->\s*(?:\w+::)*CheckDecl\s*\{")
 
 
+# Only an ID immediately consumed by the declaration itself is a construction site.
+# Keep the registration path as the owner of all other ID operations.
+DECLARED_ID_ARGUMENT = re.compile(
+    r"\bCheckDecl\s*::\s*new\s*\(\s*(?:\w+::)*(?P<parse>CheckId::parse)\(\s*\w*\s*\)"
+    r"\s*\.\s*(?:expect|unwrap)\s*\(\s*\)\s*,"
+)
+
+
 def check_declaration_scopes(module):
     """Only module-level or inherent constructors can declare a shipped diagnosis."""
     yield (), 0, module.surface
@@ -2447,7 +2461,9 @@ def check_declarations(crates, rust):
                         end = after_balanced(module.syntax, body, BRACES, "{")
                         identity = declared_check_id(module.body[body:end], constants.get)
                         key = (package, *module.name, *owner, method[1])
-                        methods[key] = identity if key not in methods else None
+                        constructor = DECLARED_ID_ARGUMENT.search(module.syntax, body, end)
+                        site = module.offset + constructor.start("parse") if constructor else None
+                        methods[key] = (identity, path, site) if key not in methods and identity else None
     return constants_by_path, methods
 
 
@@ -2465,7 +2481,7 @@ def imported_check_values(module, values):
     return resolved
 
 
-def check_owners(crates, rust):
+def check_owners(crates, rust, declaration_sites=None):
     owners = {}
     declared_constants, methods = check_declarations(crates, rust)
     for source in analysis_sources(crates):
@@ -2494,7 +2510,9 @@ def check_owners(crates, rust):
                         constants = qualified_constants | imported_check_values(module, declared_constants)
                     else:
                         owner_methods = imported_check_values(module, methods)
-                identity = check_info_identity(body, syntax, info.end(), end, constants, owner_methods)
+                identity = check_info_identity(
+                    body, syntax, info.end(), end, constants, owner_methods, declaration_sites,
+                )
                 if not identity:
                     raise RuntimeError(location(path, body, info.start(), f"cannot identify the CheckInfo id of {info[1]}"))
                 owners.setdefault(identity, set()).add(path)
@@ -2660,13 +2678,16 @@ def legacy_switch_sites(root, rust):
 def check_id_ceilings(root, rust):
     # ID registrations and operations only in files reached through include! escape this module walk.
     crates = root / "crates"
-    owners = check_owners(crates, rust)
+    declaration_sites = set()
+    owners = check_owners(crates, rust, declaration_sites)
     for scope, (comparison_ceiling, operation_ceiling) in CHECK_ID_CEILINGS.items():
         comparisons, operations = [], []
         directories = analysis_sources(crates) if scope == "culprit-checks" else (crates / scope,)
         for directory in directories:
             for path, body in rust.under(directory):
                 for field, offset, excerpt in check_id_operations(body, owners, path):
+                    if field == "check_id" and (path, offset) in declaration_sites:
+                        continue
                     site = location(path.relative_to(root), body, offset, excerpt)
                     if field == "comparison":
                         comparisons.append(site)

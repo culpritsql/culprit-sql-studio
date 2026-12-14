@@ -6,39 +6,22 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::deadlocks::DeadlocksDiagnosis;
-use culprit_model::{
-    CheckId,
-    finding::{Category, CheckInfo},
-    t,
-};
-
-const ID: &str = "deadlocks";
-
-fn declared_id() -> CheckId {
-    CheckId::parse(ID).expect("declared check ID")
-}
-
-pub(crate) fn bind() -> DeadlocksDiagnosis {
-    DeadlocksDiagnosis::new(declared_id())
-}
+use culprit_model::{finding::CheckInfo, t};
 
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&DeadlocksCheck];
 
 pub fn deadlocks_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.deadlocks.info.title"),
-        category: Category::Queries,
-        engines: engines.where_supported(|support| support.deadlocks),
-        requires: vec![],
-        description: t!("check.deadlocks.info.description"),
-    }
+    DeadlocksDiagnosis::declaration().info(
+        engines.roster().engines(),
+        t!("check.deadlocks.info.title"),
+        t!("check.deadlocks.info.description"),
+    )
 }
 
 check!(DeadlocksCheck: deadlocks_info, kit = run, evidence = &[Evidence::Deadlocks]);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&bind())
+    context.evaluate(&DeadlocksDiagnosis::bind())
 }
 
 /// The findings the check makes of `snapshot`.

@@ -1,6 +1,6 @@
 //! Supply admitted statement and timing facts to the portable table scan diagnosis.
 
-use super::{Capability, Category, CheckInfo, Finding};
+use super::{CheckInfo, Finding};
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
@@ -8,19 +8,12 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::scan_heavy as portable;
 use culprit_model::t;
 
-const ID: &str = "scan-heavy";
-
 pub fn scan_heavy_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    let crate::CheckEngines::Admitted(roster) = engines;
-    let declaration = portable::declaration(culprit_model::CheckId::parse(ID).expect("declared check ID"));
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.scan_heavy.info.title"),
-        category: Category::Indexes,
-        engines: roster.engines().filter(|engine| declaration.applies(*engine)).map(|engine| engine.id()).collect(),
-        requires: vec![Capability::TableStats],
-        description: t!("check.scan_heavy.info.description"),
-    }
+    portable::ScanHeavyCheck::declaration().info(
+        engines.roster().engines(),
+        t!("check.scan_heavy.info.title"),
+        t!("check.scan_heavy.info.description"),
+    )
 }
 
 check!(
@@ -30,18 +23,12 @@ check!(
 );
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&bind(context.scans()?))
-}
-
-pub(crate) fn bind<'a>(
-    scans: &'a culprit_checks::indexes::filter_groups::PreparedScans<'a>,
-) -> portable::ScanHeavyCheck<'a> {
-    portable::ScanHeavyCheck::bind(scans, culprit_model::CheckId::parse(ID).expect("declared check ID"))
+    context.evaluate(&portable::ScanHeavyCheck::bind(context.scans()?))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ID;
+    use super::portable::ScanHeavyCheck;
     use crate::CheckEngines;
     use culprit_model::{engine_access::EngineAccess, plan::NodeKind};
 
@@ -73,7 +60,7 @@ mod tests {
         let scans = context.scans().unwrap();
         let statement_count = scan.base().queries().len();
         assert!(statement_count >= 2);
-        let check = super::bind(scans);
+        let check = ScanHeavyCheck::bind(scans);
         assert!(check.run(&scan).is_ok());
 
         // A missing final observation cannot borrow the prepared reads of the longer scan.
@@ -174,7 +161,7 @@ mod tests {
         let plans = CheckEngines::Admitted(&roster).plans();
         let check = crate::analysis::all()
             .into_iter()
-            .find(|check| check.info_in(CheckEngines::Admitted(&roster)).id == ID)
+            .find(|check| check.info_in(CheckEngines::Admitted(&roster)).id == "scan-heavy")
             .unwrap();
         assert!(!access.profile().is_monitoring_text(sql));
         assert!(check.run_in(&snapshot, access, plans).is_err());

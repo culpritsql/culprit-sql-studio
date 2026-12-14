@@ -24,15 +24,8 @@ fn guidance(engine: Engine) -> Option<&'static ConstraintGuidance> {
     profile.reporting.native_readings?.constraints
 }
 
-pub fn applies(engine: Engine) -> bool {
+fn applies(engine: Engine) -> bool {
     guidance(engine).is_some()
-}
-
-fn declaration(id: CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Maintenance);
-    declaration.applicability = Applicability::Where(applies);
-    declaration.requires = &[Requirement::Source("constraints")];
-    declaration
 }
 
 pub struct UntrustedConstraintDiagnosis {
@@ -41,8 +34,16 @@ pub struct UntrustedConstraintDiagnosis {
 }
 
 impl UntrustedConstraintDiagnosis {
-    pub fn bind(id: CheckId, exclusion_on: Contributed<bool>) -> Self {
-        Self { declaration: declaration(id), exclusion_on }
+    pub fn declaration() -> CheckDecl {
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("untrusted-constraint").expect("declared check ID"), Category::Maintenance);
+        declaration.applicability = Applicability::Where(applies);
+        declaration.requires = &[Requirement::Source("constraints")];
+        declaration
+    }
+
+    pub fn bind(exclusion_on: Contributed<bool>) -> Self {
+        Self { declaration: Self::declaration(), exclusion_on }
     }
 }
 

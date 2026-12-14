@@ -41,8 +41,7 @@ pub struct UnstableDiagnosis {
 
 impl UnstableDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("unstable-query").expect("declared check ID");
-        let mut decl = CheckDecl::new(id, Category::Queries);
+        let mut decl = CheckDecl::new(CheckId::parse("unstable-query").expect("declared check ID"), Category::Queries);
         decl.refine_role = Some(FindingRole::UnstableQuery);
         decl.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.stddev_time_ms.is_some() && query.max_time_ms.is_some())

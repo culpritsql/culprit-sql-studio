@@ -1,4 +1,5 @@
 //! Settled native input to a MySQL or MariaDB scan. The host binds the original to its saved envelope.
+use culprit_model::catalog::IndexUsageScope;
 use culprit_model::{
     DatabaseLocation, Result, SnapshotBase, StateSourceCoverage,
     native_counters::NativeCounterSet,
@@ -116,6 +117,9 @@ pub struct MysqlAcquisition {
 }
 
 impl MysqlAcquisition {
+    /// Index counters describe the connected member, even when other members serve reads.
+    pub const INDEX_USAGE_SCOPE: IndexUsageScope = IndexUsageScope::ConnectedMember;
+
     pub fn new(
         base: SnapshotBase,
         originals: ScanOriginals,

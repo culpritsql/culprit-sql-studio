@@ -79,14 +79,24 @@ pub struct StaleStatsDiagnosis<'a> {
 }
 
 impl<'a> StaleStatsDiagnosis<'a> {
+    pub fn declaration() -> CheckDecl {
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("stale-stats").expect("declared check ID"), Category::Maintenance);
+        declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().stale_stats);
+        declaration.capabilities = &[Capability::Statistics];
+        // No complete native statistics source is present in the portable scan.
+        declaration.requires = &[Requirement::Observed(|_| false)];
+        declaration.refine_role = Some(FindingRole::StaleStats);
+        declaration
+    }
+
     pub fn bind(
-        id: CheckId,
         catalog: AdmittedCatalog<'a>,
         plans: CheckPlans<'a>,
         policies: &'a AnalysisPolicies,
         captured: Contributed<CapturedStatistics<'a>>,
     ) -> Self {
-        Self { declaration: declaration(id), catalog, plans, policies, captured }
+        Self { declaration: Self::declaration(), catalog, plans, policies, captured }
     }
 
     /// The original compilation establishes a reference only. It cannot prove
@@ -128,16 +138,6 @@ impl<'a> StaleStatsDiagnosis<'a> {
             target.access(&query.text, plan, scan.engine().grammar()).is_some()
         })
     }
-}
-
-pub fn declaration(id: CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Maintenance);
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().stale_stats);
-    declaration.capabilities = &[Capability::Statistics];
-    // No complete native statistics source is present in the portable scan.
-    declaration.requires = &[Requirement::Observed(|_| false)];
-    declaration.refine_role = Some(FindingRole::StaleStats);
-    declaration
 }
 
 fn change_ratio(statistic: &StaleStatistics) -> f64 {

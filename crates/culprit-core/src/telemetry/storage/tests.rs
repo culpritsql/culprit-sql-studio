@@ -175,6 +175,33 @@ fn retained_tempdb_charts_keep_allocation_labels_and_zero_but_skip_unmeasured_pa
 }
 
 #[test]
+fn a_native_storage_read_requires_its_owner_even_without_a_database_file() {
+    let mut source = snapshot_source();
+    let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
+    header.records = 1;
+    header.sources = vec![StateSourceCoverage::collected(crate::source_id::FILE_CAPACITY.into(), 1)];
+    let row = rows().remove(0);
+    let mut read = StorageRead::from_source(&source, vec![row.clone()], true).unwrap();
+    assert!(read.is_valid());
+
+    source.target = culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "sample",
+        "fixture.invalid",
+        1433,
+        None,
+    )
+    .into();
+    assert!(source.partition_is_consistent());
+    assert!(StorageRead::from_source(&source, vec![row], true).is_err());
+    read.target = source.target;
+    let ObservationReadContext::Native { context } = &mut read.context else { panic!() };
+    context.target = read.target.clone();
+    assert!(read.context.is_valid());
+    assert!(!read.is_valid());
+}
+
+#[test]
 fn a_retained_native_file_stays_bound_to_the_database_that_exposed_it() {
     let source = snapshot_source();
     let original = StorageRead::from_source(&source, rows(), true).unwrap();

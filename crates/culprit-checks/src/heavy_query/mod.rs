@@ -160,8 +160,7 @@ pub struct HeavyDiagnosis<'a> {
 
 impl<'a> HeavyDiagnosis<'a> {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse(ID).expect("declared check ID");
-        let mut decl = CheckDecl::new(id, Category::Queries);
+        let mut decl = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Queries);
         decl.refine_role = Some(FindingRole::HeavyQuery);
         decl.requires = &[Requirement::Observed(|scan| {
             assesses_all_queries(scan, None, |query| query.total_time_ms.is_finite() && query.total_time_ms >= 0.0)

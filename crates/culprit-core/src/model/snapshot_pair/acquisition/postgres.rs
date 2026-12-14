@@ -7,7 +7,6 @@ use crate::model::{scan_request::RecordedScanRequest, snapshot_pair::workload_ro
 use crate::{
     Observation, ObservationBody, Snapshot, SnapshotNative, TableNative,
     facts::{EngineFact, PostgresFact},
-    operations::IndexUsageScope,
     source_id,
     telemetry::TimescaleJobsSnapshot,
     waits::PressureNative,
@@ -140,7 +139,7 @@ impl PostgresPending {
         }
         native.observations.push(Observation::database(
             culprit_model::coverage::sources::INDEXES,
-            ObservationBody::IndexUsageScope(IndexUsageScope::ConnectedMember),
+            ObservationBody::IndexUsageScope(PostgresAcquisition::INDEX_USAGE_SCOPE),
         ));
         let ScanOperations { freeze_ages, counters, sequences, timescale_filtered } = operations;
         let freeze =

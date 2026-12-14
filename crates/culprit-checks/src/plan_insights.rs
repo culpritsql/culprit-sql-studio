@@ -118,8 +118,8 @@ pub struct PlanInsightsDiagnosis {
 
 impl PlanInsightsDiagnosis {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("plan-insights").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Queries);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("plan-insights").expect("declared check ID"), Category::Queries);
         declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().btree_duplicate_or_fk);
         declaration.capabilities = &[Capability::QueryPlans];
         declaration.refine_role = Some(FindingRole::PlanInsights);

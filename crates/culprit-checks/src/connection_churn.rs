@@ -13,14 +13,6 @@ use culprit_model::{
 
 const RATE: &str = key!("check.connection_churn.metric.rate");
 
-fn declaration(id: CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Configuration);
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
-    declaration.dashboard_slot = Some(DashboardSignalSlot::ConnectionChurn);
-    declaration.requires = &[Requirement::Observed(|_| false)];
-    declaration
-}
-
 pub struct ConnectionChurnDiagnosis {
     declaration: CheckDecl,
     /// An owner-qualified period, including a represented read without a usable rate.
@@ -28,8 +20,17 @@ pub struct ConnectionChurnDiagnosis {
 }
 
 impl ConnectionChurnDiagnosis {
-    pub fn bind(id: CheckId, period: Option<Contributed<Option<ConnectionOutcomeRate>>>) -> Self {
-        Self { declaration: declaration(id), period }
+    pub fn declaration() -> CheckDecl {
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("connection-churn").expect("declared check ID"), Category::Configuration);
+        declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
+        declaration.dashboard_slot = Some(DashboardSignalSlot::ConnectionChurn);
+        declaration.requires = &[Requirement::Observed(|_| false)];
+        declaration
+    }
+
+    pub fn bind(period: Option<Contributed<Option<ConnectionOutcomeRate>>>) -> Self {
+        Self { declaration: Self::declaration(), period }
     }
 }
 

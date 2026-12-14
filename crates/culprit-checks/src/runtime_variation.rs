@@ -150,8 +150,8 @@ pub struct ParameterSensitiveDiagnosis<'a> {
 
 impl<'a> ParameterSensitiveDiagnosis<'a> {
     pub fn declaration() -> CheckDecl {
-        let id = CheckId::parse("parameter-sensitive").expect("declared check ID");
-        let mut declaration = CheckDecl::new(id, Category::Queries);
+        let mut declaration =
+            CheckDecl::new(CheckId::parse("parameter-sensitive").expect("declared check ID"), Category::Queries);
         declaration.requires = &[Requirement::Observed(has_runtime_evidence)];
         declaration
     }

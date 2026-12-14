@@ -1,5 +1,6 @@
 use super::*;
 use crate::scan_sources as sources;
+use culprit_model::catalog::IndexUsageScope;
 use culprit_protocol::text_query::QueryRead;
 use culprit_protocol::text_query::Row;
 use std::collections::VecDeque;
@@ -88,6 +89,7 @@ async fn a_complete_current_population_preserves_positive_totals_without_proving
     assert_eq!(reader.calls, 5);
     assert!(reader.replies.is_empty());
     assert_eq!(population, IndexPopulation::ObservedMembers);
+    assert_eq!(population.usage_scope(), Some(IndexUsageScope::ObservedMembers));
     assert_eq!(indexes[0].reads, Some(9264.0));
     assert_eq!(indexes[0].counters_since.as_deref(), Some("2026-10-01T00:00:00Z"));
     assert!(
@@ -171,6 +173,7 @@ async fn a_local_projection_does_not_inherit_global_scope_from_an_old_snapshot_o
     let (population, _) = read(&mut reader, &probe(false), &mut indexes, &mut coverage).await;
     assert_eq!(reader.calls, 0);
     assert_eq!(population, IndexPopulation::LocalMember);
+    assert_eq!(population.usage_scope(), Some(IndexUsageScope::ConnectedMember));
     assert_eq!(indexes[0].reads, original_reads);
     assert!(
         coverage
@@ -190,6 +193,7 @@ async fn a_duplicate_database_epoch_cannot_qualify_index_totals() {
     let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut coverage).await;
     assert_eq!(reader.calls, 5);
     assert_eq!(population, IndexPopulation::Unqualified);
+    assert_eq!(population.usage_scope(), None);
     assert!(
         coverage
             .outcomes()

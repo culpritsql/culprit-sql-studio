@@ -1,13 +1,10 @@
 //! Compose position-bound DocDB facts and the separately owned workload plans.
 use culprit_model::SnapshotBase;
-use culprit_yugabyte_knowledge::scan::{IndexPopulation, ScanFacts, YugabyteAcquisition, YugabyteWorkload};
+use culprit_yugabyte_knowledge::scan::{ScanFacts, YugabyteAcquisition, YugabyteWorkload};
 
 use super::{Acquisition, SnapshotAcquisition, require_source_ownership};
 use crate::model::{scan_request::RecordedScanRequest, snapshot_pair::workload_rows};
-use crate::{
-    IndexNative, Observation, ObservationBody, Snapshot, SnapshotNative, TableNative, facts::EngineFact,
-    operations::IndexUsageScope,
-};
+use crate::{IndexNative, Observation, ObservationBody, Snapshot, SnapshotNative, TableNative, facts::EngineFact};
 use culprit_model::{error::Result, snapshot_options::SnapshotOptions};
 use culprit_portable_roster::engine_ids;
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
@@ -68,12 +65,7 @@ impl YugabytePending {
                 },
             );
         }
-        let usage_scope = match index_population {
-            IndexPopulation::LocalMember => Some(IndexUsageScope::ConnectedMember),
-            IndexPopulation::Unqualified => None,
-            IndexPopulation::ObservedMembers => Some(IndexUsageScope::ObservedMembers),
-        };
-        if let Some(scope) = usage_scope {
+        if let Some(scope) = index_population.usage_scope() {
             native.observations.push(Observation::database(
                 culprit_model::coverage::sources::INDEXES,
                 ObservationBody::IndexUsageScope(scope),

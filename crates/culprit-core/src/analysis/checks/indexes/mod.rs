@@ -190,7 +190,7 @@ fn is_unused(snapshot: &Snapshot, index: &IndexStat) -> bool {
 
 /// Local zero or low counts cannot establish that other read-serving members do not use an index.
 pub(crate) fn index_usage_covers_all_read_members(snapshot: &Snapshot) -> bool {
-    snapshot.index_usage_scope() == Some(crate::operations::IndexUsageScope::AllReadMembers)
+    snapshot.index_usage_scope() == Some(culprit_model::catalog::IndexUsageScope::AllReadMembers)
 }
 
 /// The week must come from the counter source when it can reset independently of server uptime.
