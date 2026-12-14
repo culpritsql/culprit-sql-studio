@@ -98,21 +98,23 @@ fn the_chart_alone_cannot_issue_an_original_allocation_receipt() {
 #[test]
 fn exact_shared_tempdb_occupancy_remains_information_for_the_shared_population() {
     let mut snapshot = snapshot(1000, 999);
-    let projected = &mut (*snapshot.spaces_mut().next().unwrap());
-    projected.kind = FileKind::Temp;
-    projected.scope = FileScope::Server;
-    projected.origin =
-        Some(StoragePointRef { source: crate::source_id::TEMP_CAPACITY.into(), key: "shared-tempdb".into() });
     let read = crate::facts::mssql::storage_read_mut(&mut snapshot).unwrap();
     read.sources[0].source = crate::source_id::TEMP_CAPACITY.into();
-    let row = &mut read.observations[0];
-    row.source = crate::source_id::TEMP_CAPACITY.into();
-    row.key = "shared-tempdb".into();
-    let crate::ObservationBody::OperationalSpace(native) = &mut row.body else { panic!() };
+    let crate::ObservationBody::OperationalSpace(mut native) = read.observations.remove(0).body else { panic!() };
     native.kind = FileKind::Temp;
     native.scope = FileScope::Server;
     native.population = StoragePopulation::SharedTempdbDataFiles;
     native.database = None;
+    native.native_name = None;
+    native.growth_enabled = None;
+    read.observations.push(crate::Observation::sample(
+        crate::source_id::TEMP_CAPACITY,
+        "shared-tempdb",
+        crate::ObservationBody::OperationalSpace(native),
+    ));
+    assert!(read.is_valid());
+    let projected = read.projected_spaces().collect();
+    snapshot.set_spaces(projected);
     let findings = findings(&snapshot);
     assert_eq!(findings.len(), 1);
     assert!(findings[0].summary.contains(&t!("check.storage_capacity.summary.shared")));

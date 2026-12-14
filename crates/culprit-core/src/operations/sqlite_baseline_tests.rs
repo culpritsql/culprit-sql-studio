@@ -5,7 +5,7 @@ use culprit_model::identity::{BaselinePurpose, DatabaseIdentity, DatabaseLocatio
 use culprit_sqlite_knowledge::file::SqliteFileHealth;
 
 #[test]
-fn sqlite_baselines_keep_the_first_wal_read_and_clear_it_when_the_next_input_is_unknown() {
+fn sqlite_baselines_require_one_unambiguous_measured_wal_read() {
     let at = "2026-01-01T00:00:00Z";
     let mut previous: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     let identity = DatabaseIdentity {
@@ -19,16 +19,6 @@ fn sqlite_baselines_keep_the_first_wal_read_and_clear_it_when_the_next_input_is_
     previous.taken_at = at.into();
     previous.id = "prior-wal-scan".into();
     set_file_health(&mut previous, Some(SqliteFileHealth { wal_bytes: Some(11.0), before: None })).unwrap();
-    let mut duplicate = previous.observations.last().unwrap().clone();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Sqlite(
-        culprit_sqlite_knowledge::evidence::SqliteFact::FileHealth(health),
-    )) = &mut duplicate.body
-    else {
-        panic!("set_file_health must add a SQLite health observation");
-    };
-    health.wal_bytes = Some(22.0);
-    previous.observations.push(duplicate);
-
     let mut current = previous.clone();
     current.taken_at = "2026-01-01T00:01:00Z".into();
     current.id = "current-wal-scan".into();
@@ -41,6 +31,18 @@ fn sqlite_baselines_keep_the_first_wal_read_and_clear_it_when_the_next_input_is_
     let reference = references.iter().find(|reference| reference.purpose == BaselinePurpose::Operations).unwrap();
     assert_eq!(reference.scan.id.as_deref(), Some("prior-wal-scan"));
     assert_eq!(reference.scan.database.as_ref(), Some(&identity));
+
+    let mut ambiguous = previous.clone();
+    ambiguous.observations.push(current.observations.last().unwrap().clone());
+    for _ in 0..2 {
+        let mut compared = current.clone();
+        compare(&ambiguous, &mut compared);
+        assert!(file_health(&compared).unwrap().before.is_none());
+        assert!(
+            !compared.baseline_references().iter().any(|reference| reference.purpose == BaselinePurpose::Operations)
+        );
+        ambiguous.observations.reverse();
+    }
 
     set_file_health(&mut previous, Some(SqliteFileHealth { wal_bytes: None, before: None })).unwrap();
     compare(&previous, &mut current);
