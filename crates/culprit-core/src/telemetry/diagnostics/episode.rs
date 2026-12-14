@@ -8,7 +8,7 @@ use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::ReplicationGauge;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::diagnostic_revision::{
-    EpisodeHistory, RecoveryBasis, RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal,
+    EpisodeHistory, RecoveryBasis, ReportOrigin, RevisionEpisode, RevisionEvidence, RevisionReport, RevisionSignal,
 };
 
 impl RevisionSignal for DiagnosticSignal {
@@ -21,9 +21,31 @@ impl RevisionSignal for DiagnosticSignal {
     }
 }
 
-impl RevisionReport for DiagnosticReport {
+impl RevisionReport<DiagnosticSignal> for DiagnosticReport {
     fn evidence(&self) -> &DiagnosticEvidenceRef {
         Self::evidence(self)
+    }
+
+    fn origin_for(&self, signal: &DiagnosticSignal) -> Option<ReportOrigin> {
+        if !self.is_valid() {
+            return None;
+        }
+        match (signal, self) {
+            (DiagnosticSignal::OriginalObservation { .. }, Self::OriginalObservation { verdict, .. })
+                if verdict.is_none_or(|verdict| verdict.applies_to(signal)) =>
+            {
+                Some(ReportOrigin::Original)
+            }
+            (DiagnosticSignal::Mssql(signal), Self::Native(answer)) if answer.answers(signal) => {
+                Some(ReportOrigin::Analysis)
+            }
+            (DiagnosticSignal::LockWait { .. }, Self::Blocking { .. })
+            | (
+                DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
+                Self::CurrentRequestWork { .. },
+            ) => Some(ReportOrigin::Analysis),
+            _ => None,
+        }
     }
 }
 
@@ -56,27 +78,6 @@ impl DiagnosticEpisode {
             && self.original_point_is_consistent()
             && self.analysis_is_consistent()
             && self.history().recovery_is_consistent(self.signal.recovery_basis())
-    }
-
-    fn analysis_is_consistent(&self) -> bool {
-        self.has_analysis_evidence()
-            && self.report.as_ref().is_none_or(|report| {
-                report.is_valid()
-                    && report.original_verdict().is_none_or(|verdict| verdict.applies_to(&self.signal))
-                    && match (&self.signal, report) {
-                        (DiagnosticSignal::Mssql(signal), DiagnosticReport::Native(answer)) => answer.answers(signal),
-                        (
-                            DiagnosticSignal::OriginalObservation { .. },
-                            DiagnosticReport::OriginalObservation { .. },
-                        )
-                        | (DiagnosticSignal::LockWait { .. }, DiagnosticReport::Blocking { .. })
-                        | (
-                            DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. },
-                            DiagnosticReport::CurrentRequestWork { .. },
-                        ) => true,
-                        _ => false,
-                    }
-            })
     }
 
     /// The saved episode and a reopened source must agree on what can end this incident.

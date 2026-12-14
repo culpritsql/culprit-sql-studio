@@ -2,8 +2,8 @@
 //! select the question, while recovery and revision rules apply to every eligible read.
 use super::{ObservationOrdinal, ReadEpisode, ReadFocus, ReadQuestion, SourceReadStage, SourceReadStageState};
 use crate::{
-    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
-    diagnostic_revision::RevisionEpisode,
+    DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    diagnostic_revision::{ReportOrigin, RevisionEpisode},
 };
 
 /// Work justified by the signal before a source stage is enrolled.
@@ -24,21 +24,12 @@ pub enum FollowupOrigin<'a> {
     Continuation,
 }
 
-#[derive(PartialEq)]
-pub enum StoredReport<'a, Report> {
-    Original(&'a Report),
-    Analysis(&'a Report),
-}
-
-pub struct ReadProgress<'a, Focus: ReadFocus<Answer>, Answer, Report> {
+pub struct ReadProgress<'a, Focus: ReadFocus<Answer>, Answer> {
     pub question: EpisodeQuestion<Focus::Question>,
     pub episode: &'a Focus::Episode,
-    pub analysis: DiagnosticAnalysisStatus,
-    pub issue: Option<&'a DiagnosticAnalysisIssue>,
-    pub report: Option<StoredReport<'a, Report>>,
 }
 
-impl<'a, Focus: ReadFocus<Answer>, Answer, Report> ReadProgress<'a, Focus, Answer, Report> {
+impl<'a, Focus: ReadFocus<Answer>, Answer> ReadProgress<'a, Focus, Answer> {
     fn lifecycle(&self) -> DiagnosticLifecycle {
         self.episode.history().lifecycle
     }
@@ -95,11 +86,12 @@ impl<'a, Focus: ReadFocus<Answer>, Answer, Report> ReadProgress<'a, Focus, Answe
     }
 
     pub fn owes_primary_analysis(&self) -> bool {
+        let history = self.episode.history();
         matches!(self.question, EpisodeQuestion::Primary)
-            && self.analysis.needs_work()
-            && !(self.lifecycle() == DiagnosticLifecycle::Resolved
-                && self.analysis == DiagnosticAnalysisStatus::Partial
-                && self.report.is_some())
+            && history.analysis.needs_work()
+            && !(history.lifecycle == DiagnosticLifecycle::Resolved
+                && history.analysis == DiagnosticAnalysisStatus::Partial
+                && history.report.is_some())
     }
 
     pub fn has_owed_question(&self) -> bool {
@@ -107,7 +99,7 @@ impl<'a, Focus: ReadFocus<Answer>, Answer, Report> ReadProgress<'a, Focus, Answe
             return true;
         }
         if self.episode.read_stages().is_empty() {
-            return self.analysis.needs_work()
+            return self.episode.history().analysis.needs_work()
                 && match self.question {
                     EpisodeQuestion::Followup(question) => question.can_start_during(self.lifecycle()),
                     EpisodeQuestion::Observation => true,
@@ -118,7 +110,7 @@ impl<'a, Focus: ReadFocus<Answer>, Answer, Report> ReadProgress<'a, Focus, Answe
     }
 }
 
-impl<Focus: ReadFocus<Answer>, Answer: PartialEq, Report: PartialEq> ReadProgress<'_, Focus, Answer, Report> {
+impl<Focus: ReadFocus<Answer>, Answer: PartialEq> ReadProgress<'_, Focus, Answer> {
     pub fn accepts_transition(&self, next: &Self) -> bool {
         let current = self.episode.read_stages();
         let proposed = next.episode.read_stages();
@@ -137,23 +129,32 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq, Report: PartialEq> ReadProgres
         {
             return true;
         }
+        let before = self.episode.history();
+        let after = next.episode.history();
         if current.is_empty() {
             return proposed.is_empty()
-                || self.report.is_none()
-                || self.report == next.report && self.analysis == next.analysis && self.issue == next.issue;
+                || before.report.is_none()
+                || before.report == after.report && before.analysis == after.analysis && before.issue == after.issue;
         }
-        self.analysis == next.analysis
-            && match (&self.report, &next.report) {
-                // A new native observation may update the original report without settling an owed analysis.
-                (Some(StoredReport::Original(_)), Some(StoredReport::Original(_))) => self.issue == next.issue,
-                _ => self.report == next.report,
-            }
+        if before.analysis != after.analysis {
+            return false;
+        }
+        // A new native observation may update the original report without settling an owed analysis.
+        if before.report_origin() == Some(ReportOrigin::Original)
+            && after.report_origin() == Some(ReportOrigin::Original)
+        {
+            before.issue == after.issue
+        } else {
+            before.report == after.report
+        }
     }
 
     fn is_admission_refresh(&self, next: &Self) -> bool {
-        matches!(self.analysis, DiagnosticAnalysisStatus::Pending | DiagnosticAnalysisStatus::Deferred)
-            && next.analysis == DiagnosticAnalysisStatus::Deferred
-            && self.report == next.report
-            && self.episode.read_stages().is_admission_refresh(next.episode.read_stages())
+        let before = self.episode.history();
+        let after = next.episode.history();
+        matches!(before.analysis, DiagnosticAnalysisStatus::Pending | DiagnosticAnalysisStatus::Deferred)
+            && after.analysis == DiagnosticAnalysisStatus::Deferred
+            && before.report == after.report
+            && before.source_reads.is_admission_refresh(&after.source_reads)
     }
 }

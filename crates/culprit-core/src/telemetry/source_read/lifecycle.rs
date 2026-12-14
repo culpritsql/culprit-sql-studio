@@ -4,11 +4,11 @@ use super::{
     SourceReadQuestion, SourceReadStage, SourceReadStageState, invalid,
 };
 use crate::telemetry::{
-    DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticReport,
-    DiagnosticSignal, SnapshotCaptureHeader, SourceObservation,
+    DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticInvestigationIntent, DiagnosticSignal,
+    SnapshotCaptureHeader, SourceObservation,
 };
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress, StoredReport};
+use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress};
 use culprit_protocol::{ActivityCondition, collector_fleet::DiagnosticAnalysisIssue};
 
 impl DiagnosticEpisode {
@@ -40,7 +40,7 @@ impl DiagnosticEpisode {
         }
     }
 
-    pub(super) fn read_progress(&self) -> ReadProgress<'_, SourceReadFocus, SourceReadAnswer, DiagnosticReport> {
+    pub(super) fn read_progress(&self) -> ReadProgress<'_, SourceReadFocus, SourceReadAnswer> {
         let question = match &self.signal {
             signal if signal.has_primary_question() => EpisodeQuestion::Primary,
             DiagnosticSignal::ClientResultOutput { .. } => {
@@ -53,13 +53,7 @@ impl DiagnosticEpisode {
             }
             _ => EpisodeQuestion::Observation,
         };
-        let report = self.report.as_ref().map(|report| match (&self.signal, report) {
-            (DiagnosticSignal::OriginalObservation { .. }, DiagnosticReport::OriginalObservation { .. }) => {
-                StoredReport::Original(report)
-            }
-            _ => StoredReport::Analysis(report),
-        });
-        ReadProgress { question, episode: self, analysis: self.analysis, issue: self.issue.as_ref(), report }
+        ReadProgress { question, episode: self }
     }
 
     pub(in crate::telemetry) fn owes_primary_analysis(&self) -> bool {

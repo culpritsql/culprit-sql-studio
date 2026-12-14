@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod progress;
-pub use progress::{EpisodeQuestion, FollowupOrigin, ReadProgress, StoredReport};
+pub use progress::{EpisodeQuestion, FollowupOrigin, ReadProgress};
 mod policy;
 mod receipt;
 pub use policy::{QuestionDefinition, ReadPolicy, ReadSource, SnapshotQuestion, SnapshotRows};
