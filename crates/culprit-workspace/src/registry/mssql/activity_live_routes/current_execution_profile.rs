@@ -1051,3 +1051,25 @@ async fn unknown_original_role_scope_and_foreign_question_refuse_before_any_nati
         assert_eq!(trace.close_count(), 0);
     }
 }
+
+#[tokio::test]
+async fn profile_disagrees_with_a_different_execution_role_or_native_epoch_before_opening_a_reader() {
+    let selected = execution_profile_request(true, 0).await;
+    culprit_core::facts::mssql::execution_profile_request(&selected).unwrap();
+    for change_role in [true, false] {
+        let mut request = selected.clone();
+        let CollectionSelection::SourceRead { execution, .. } = &mut request.selection else { panic!() };
+        let SourceReadExecutionScope::Local(scope) = execution.as_mut() else { panic!() };
+        if change_role {
+            scope.database_writable = !scope.database_writable;
+        } else {
+            let SourcePartition::InstanceLocal { epoch, .. } = &mut scope.partition else { panic!() };
+            *epoch = Some(digest(b"another engine start"));
+        }
+        assert!(scope.is_valid());
+        let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), vec![]).unwrap();
+        assert!(MssqlBinding(driver).telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).is_err());
+        assert!(trace.calls().is_empty());
+        assert_eq!(trace.close_count(), 0);
+    }
+}
