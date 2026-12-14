@@ -5,14 +5,34 @@ use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     ExportedRecord,
-    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead},
+    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead, CapturedSource},
     collected_analysis::CollectedResourceAnalysis,
 };
+
+/// A malformed native row is a receipt inconsistency, not a missing source.
+pub fn invalid_receipt(cause: culprit_model::Error) -> culprit_model::Error {
+    super::super::remap_integrity(&cause, |error| locate_error!(error))
+}
 
 pub struct SnapshotEvidence<'a, Source, Row> {
     pub source: &'a Source,
     pub observations: &'a [&'a Row],
     pub read_complete: bool,
+}
+
+impl<'a, S: CapturedSource + SnapshotEnvelope, T: SnapshotRow<S::Record>> SnapshotEvidence<'a, S, T> {
+    /// A shared capture can carry many sources. The declared coverage and rows
+    /// must come from the same source, even if its entire body is missing.
+    pub fn selected(&self, name: &str) -> Result<CapturedRows<'a, T>> {
+        let header = self.source.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+        let coverage = header
+            .sources
+            .iter()
+            .find(|source| source.source == name)
+            .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
+        let rows = self.observations.iter().copied().filter(|row| row.source_name() == name).collect();
+        Ok(CapturedRows::at_snapshot(self.source.target(), header, coverage, rows, self.read_complete))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -33,7 +53,7 @@ impl SnapshotSources {
     pub fn interpret_local<S, T, Report>(
         self,
         read: &CapturedSnapshotRead<S, T>,
-        interpret: fn(SnapshotEvidence<'_, S, T>) -> Result<Report>,
+        interpret: impl FnOnce(SnapshotEvidence<'_, S, T>) -> Result<Report>,
     ) -> Result<Report>
     where
         S: SnapshotEnvelope + CapturedPopulation<T>,
@@ -59,7 +79,7 @@ where
         &self,
         datasets: &[<D::Source as SnapshotEnvelope>::Dataset],
         sources: SnapshotSources,
-        interpret: fn(SnapshotEvidence<'_, D::Source, T>) -> Result<Report>,
+        interpret: impl FnOnce(SnapshotEvidence<'_, D::Source, T>) -> Result<Report>,
     ) -> Result<CollectedResourceAnalysis<D::Source, ExportedRecord<D::Row>, Box<Report>>>
     where
         D::Source: CapturedPopulation<T, Record = D::Row>,
@@ -73,16 +93,13 @@ where
             .filter(|dataset| datasets.contains(dataset))
             .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
         let mut selected = CapturedRows::<T>::sources(self, dataset)?;
-        culprit_protocol::require_capture_owner(source, &source.target().engine())
-            .map_err(|_| locate_error!(invalid()))?;
+        culprit_protocol::require_capture_owner(source, &source.target().engine()).map_err(invalid_receipt)?;
         sources.check(selected.len())?;
         let rows = match selected.as_mut_slice() {
             [single] => std::mem::take(&mut single.rows),
             _ => selected.into_iter().flat_map(CapturedRows::into_rows).collect(),
         };
-        source
-            .validate_population(rows.iter().copied(), self.is_read_complete())
-            .map_err(|_| locate_error!(invalid()))?;
+        source.validate_population(rows.iter().copied(), self.is_read_complete()).map_err(invalid_receipt)?;
         let report =
             interpret(SnapshotEvidence { source, observations: &rows, read_complete: self.is_read_complete() })?;
         Ok(self.with_report(Box::new(report)))

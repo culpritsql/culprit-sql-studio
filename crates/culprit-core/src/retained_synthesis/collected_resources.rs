@@ -18,8 +18,9 @@ use super::activity;
 use state::CapturedState;
 mod blocking;
 pub use crate::local_capture_analysis::mssql::{
-    backup_history, cdc, change_feed, columnstore_rowgroups, full_text_populations, index_configuration, indexed_views,
-    table_full_text, table_memory, table_temporal,
+    backup_history, cdc, change_feed, columnstore_rowgroups, configured_log_rates, database_properties_in,
+    full_text_populations, index_configuration, indexed_views, performance_counters_in, table_full_text, table_memory,
+    table_temporal, tempdb_metadata_memory,
 };
 pub use crate::local_capture_analysis::mysql::{galera, group_replication};
 pub use blocking::blocking_in;
@@ -34,12 +35,9 @@ pub use mssql::suspect_pages::suspect_pages;
 pub use mssql::tuning::tuning;
 mod memory_clerks;
 pub use memory_clerks::memory_clerks;
-pub use mssql::database_properties::database_properties_in;
-pub use mssql::tempdb_metadata_memory::tempdb_metadata_memory;
 mod counter_ratios;
 pub use counter_ratios::counter_ratios;
 pub use mssql::compiler_admission::compiler_admission;
-pub use mssql::performance_counters::performance_counters_in;
 pub use mssql::wait_counters::{wait_counters, wait_counters_in};
 mod maintenance_progress;
 pub use maintenance_progress::maintenance_progress;
@@ -54,7 +52,6 @@ pub use replication::explain_read as explain_replication_read;
 pub use replication::{replication, replication_in};
 mod connection_outcomes;
 pub use connection_outcomes::connection_outcomes;
-pub use mssql::configured_log_rates::configured_log_rates;
 pub use mssql::hyperscale_log_components::hyperscale_log_components;
 mod maintenance;
 pub use maintenance::maintenance;

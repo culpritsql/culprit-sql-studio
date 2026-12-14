@@ -47,6 +47,41 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
 }
 
 #[tokio::test]
+async fn registered_configuration_reports_keep_unrelated_rows_but_cannot_select_an_absent_neighbor() {
+    use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
+    use culprit_core::{LocalCaptureAnalysisKind, LocalSnapshotReport};
+    use culprit_workspace::collected_resources;
+
+    let roster = culprit_portable_roster::builtin_roster();
+    for (source, rows) in configured_log_rate_evidence_cases() {
+        let header = source.observation.snapshot().unwrap();
+        assert_eq!(header.sources.len(), 2);
+        let fixture = Fixture::new(source, rows.clone()).await;
+        let capture = fixture.read_families(FAMILIES).await;
+        let read = |kind| {
+            collected_resources::explain_operational_in(
+                &capture,
+                LocalCaptureAnalysisKind::Mssql(kind),
+                &roster,
+                &Default::default(),
+            )
+        };
+        let (context, report) = read(MssqlCaptureAnalysis::ConfiguredLogRates).unwrap();
+        let LocalSnapshotReport::Mssql(MssqlSnapshotReport::ConfiguredLogRates(registered)) = report else {
+            panic!("expected configured log rates");
+        };
+        let direct = collected_resources::configured_log_rates(&capture).unwrap();
+        assert_eq!(context.records.len(), rows.len());
+        assert_eq!(serde_json::to_value(registered).unwrap(), serde_json::to_value(direct.report).unwrap());
+        assert_eq!(serde_json::to_value(context).unwrap(), serde_json::to_value(direct.context).unwrap());
+        assert!(read(MssqlCaptureAnalysis::DatabaseProperties).is_err());
+        assert!(collected_resources::database_properties_in(&capture, &roster).is_err());
+        assert!(read(MssqlCaptureAnalysis::TempdbMetadataMemory).is_err());
+        assert!(collected_resources::tempdb_metadata_memory(&capture).is_err());
+    }
+}
+
+#[tokio::test]
 async fn missing_configuration_body_retains_original_source_counts_and_never_becomes_healthy_emptiness() {
     let (source, rows) = configured_log_rate_evidence_cases().remove(0);
     let fixture = Fixture::new(source.clone(), rows).await;

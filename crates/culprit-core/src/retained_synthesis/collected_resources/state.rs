@@ -27,9 +27,13 @@ macro_rules! snapshot_row {
         impl SnapshotRow<TelemetryRecord> for $row {
             const FAMILY: EvidenceFamily = EvidenceFamily::$family;
 
-            fn read<'a>(_: &CollectionDescription, record: &'a TelemetryRecord) -> Option<(&'a str, &'a Self)> {
+            fn source_name(&self) -> &str {
+                &self.source
+            }
+
+            fn member<'a>(_: &CollectionDescription, record: &'a TelemetryRecord) -> Option<&'a Self> {
                 let TelemetryRecord::$variant(row) = record else { return None };
-                row.is_valid().then_some((&row.source, row))
+                row.is_valid().then_some(row)
             }
         }
     };
@@ -44,8 +48,12 @@ snapshot_row!(TuningObservation, Tuning, TuningObservations);
 impl SnapshotRow<TelemetryRecord> for WaitCounterObservation {
     const FAMILY: EvidenceFamily = EvidenceFamily::WaitCounterSamples;
 
-    fn read<'a>(source: &CollectionDescription, record: &'a TelemetryRecord) -> Option<(&'a str, &'a Self)> {
+    fn source_name(&self) -> &str {
+        &self.source
+    }
+
+    fn member<'a>(source: &CollectionDescription, record: &'a TelemetryRecord) -> Option<&'a Self> {
         let TelemetryRecord::WaitCounter(row) = record else { return None };
-        (row.is_valid_for(source.target.engine()) && row.fits_source(source)).then_some((&row.source, row))
+        (row.is_valid_for(source.target.engine()) && row.fits_source(source)).then_some(row)
     }
 }
