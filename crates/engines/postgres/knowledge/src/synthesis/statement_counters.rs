@@ -1,8 +1,8 @@
 //! PostgreSQL `pg_stat_statements` retained counter guards, deltas, and page/I/O projections.
 mod projection;
 mod window;
-pub use projection::{Population, project_population};
-pub use window::{CounterPoint, Definitions, DeltaWindow, StatementWindows};
+pub use projection::Population;
+pub use window::CounterPoint;
 
 use std::collections::BTreeMap;
 

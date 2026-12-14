@@ -11,10 +11,10 @@ use crate::{
         state::{SnapshotEnvelope, complete_catalog},
     },
 };
-use culprit_model::{NativeQueryIdentity, Result, locate_error};
+use culprit_model::{NativeQueryIdentity, Result, derived_diagnosis::CollectedAnalysisLimit, locate_error};
 use culprit_protocol::{
     DatasetFields, DiagnosticEvidenceRef, ExportedRecord, NativeReadContext, RetainedRecord, StatementContribution,
-    StatementCounterRead, StatementCounterRow, TelemetryStream,
+    StatementCounterRead, StatementCounterRow, StatementQueryMetrics, TelemetryStream,
     derived_diagnosis::DerivedQuery,
     query_definitions::{DefinitionSource, QueryDefinition},
 };
@@ -82,6 +82,14 @@ where
         &self.rows
     }
 
+    /// Keep unavailable native measurements explicit even without definition evidence.
+    /// Coverage and first-observed limitation order come from this same original.
+    pub fn counter_only_limits(&self) -> Result<Vec<CollectedAnalysisLimit>> {
+        self.read.validate_measurements()?;
+        let complete = self.read.read_complete() && self.read.coverage().complete_scope;
+        StatementQueryMetrics::counter_only_limits(self.rows.iter().map(|row| row.sample), complete)
+    }
+
     pub fn qualified_acquisition(&self) -> Option<&'a NativeReadContext> {
         if !self.read.read_complete() || !self.read.coverage().complete_scope {
             return None;
@@ -107,7 +115,10 @@ where
     where
         D: EvidenceDomain<Row = Row, Source = Row::Source>,
     {
-        Companion::PrecedingCounters.select(self.original, originals)?.map(Self::open::<D>).transpose()
+        Companion::PrecedingCounters
+            .select(self.original, &self.read.coverage().source, originals)?
+            .map(Self::open::<D>)
+            .transpose()
     }
 
     pub fn definitions<'read, D>(
@@ -117,7 +128,10 @@ where
     where
         D: EvidenceDomain<Row = Row, Source = Row::Source>,
     {
-        let Some(original) = Companion::Definitions.select(self.original, originals)? else { return Ok(None) };
+        let Some(original) = Companion::Definitions.select(self.original, &self.read.coverage().source, originals)?
+        else {
+            return Ok(None);
+        };
         verified_range::<D>(original)?;
         if !complete_catalog(original) {
             return Err(locate_error!(invalid()));
