@@ -15,7 +15,7 @@ use culprit_model::{Profile, Severity, WaitClass, catalog::Setting, waits::Recor
 
 use crate::failing_query::{client_timeout, every_run};
 use crate::health::finding_status;
-use crate::planning_time::planning_share;
+use culprit_check_kit::workload_finding::planning_share;
 
 const PLAN_EACH_RUN: f64 = 0.9;
 const JIT_DOMINATES: f64 = 0.5;

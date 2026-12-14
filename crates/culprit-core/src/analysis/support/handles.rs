@@ -44,14 +44,6 @@ pub(crate) fn check_query_plan<'a>(q: &'a QueryStat, plans: Option<CheckPlans<'_
     culprit_check_kit::statement_handle::check_query_plan_view(q, plans).map(PlanInput::from_view)
 }
 
-pub(crate) fn is_monitoring_query_for_check(
-    q: &QueryStat,
-    plans: CheckPlans<'_>,
-    owner: &culprit_model::Profile,
-) -> bool {
-    check_monitoring_query(q, check_query_plan(q, Some(plans)), owner)
-}
-
 pub(crate) fn check_monitoring_query(
     q: &QueryStat,
     plan: Option<PlanInput<'_>>,

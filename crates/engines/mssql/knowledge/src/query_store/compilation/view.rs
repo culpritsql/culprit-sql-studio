@@ -1,50 +1,88 @@
 //! Pure qualification, policy, coverage and timing presentation over SQL Server compilation observations.
-use std::collections::BTreeSet;
-
 use culprit_model::{
-    Error, Metric, Result, SourceOutcome,
-    coverage::consistent_source,
-    format, key, locate_error,
+    EngineOwners, Error, SourceOutcome, SourceState, format,
+    i18n::{Message, MessageValue, ReportText},
+    key, message,
     plan::DefinitionPayload,
     t,
-    workload::{QueryStat, StatementOrigin},
+    workload::StatementOrigin,
 };
 
 use super::MssqlQueryCompilation;
-use super::baseline::MAX_QUERY_COMPILATION_OBSERVATIONS;
-use crate::pressure_checks::compilation_policy::{CompilationCoverage, has_material_compile_cost};
 
-#[derive(Clone, Copy)]
+const MIN_RECORDED_COMPILATIONS: u64 = 2;
+const MIN_AVERAGE_COMPILE_MICROSECONDS: f64 = 500_000.0;
+const MIN_TOTAL_COMPILE_MILLISECONDS: f64 = 5_000.0;
+
+pub(super) fn has_material_compile_cost(count: u64, average_microseconds: f64, total_milliseconds: f64) -> bool {
+    count >= MIN_RECORDED_COMPILATIONS
+        && average_microseconds >= MIN_AVERAGE_COMPILE_MICROSECONDS
+        && total_milliseconds.is_finite()
+        && total_milliseconds >= MIN_TOTAL_COMPILE_MILLISECONDS
+}
+
+#[derive(Clone, Copy, EngineOwners)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub(crate) struct CompilationCoverage {
+    source: Option<SourceState>,
+    clock_regression: bool,
+    statement_unavailable: bool,
+}
+
+impl CompilationCoverage {
+    pub(crate) fn source_limitation(source: Option<SourceState>) -> Option<Message> {
+        match source {
+            None => Some(message!("view.compilation.limit.source_unknown")),
+            Some(SourceState::Partial) => Some(message!("view.compilation.limit.source_partial")),
+            Some(SourceState::Unavailable | SourceState::NotApplicable) => {
+                Some(message!("view.compilation.limit.source_unavailable"))
+            }
+            Some(SourceState::Collected | SourceState::Empty) => None,
+        }
+    }
+
+    pub(crate) fn limitations(self, explicit_policy: bool) -> Vec<ReportText> {
+        let mut limitations = vec![
+            ReportText::from(message!("view.compilation.limit.lifetime")),
+            ReportText::from(message!("view.compilation.limit.population")),
+            if explicit_policy {
+                ReportText::from(message!("view.compilation.limit.policy"))
+            } else {
+                ReportText::from(message!("view.compilation.limit.causes"))
+            },
+            ReportText::from(message!("check.planning_time.caveat.compile_memory")),
+            ReportText::from(message!("view.compilation.limit.admission")),
+            ReportText::from(message!("view.compilation.limit.stage_timings")),
+        ];
+        if self.clock_regression {
+            limitations.push(ReportText::from(message!("view.compilation.limit.clock")));
+        }
+        if self.statement_unavailable {
+            limitations.push(ReportText::from(message!("view.compilation.limit.statement")));
+        }
+        limitations.extend(Self::source_limitation(self.source).map(ReportText::from));
+        limitations
+    }
+}
+
+#[derive(Clone, Copy, EngineOwners)]
+#[engine_owners(api = culprit_model)]
 pub struct RepeatedRecompile<'a> {
     pub total_milliseconds: f64,
     pub statement: &'a str,
 }
 
-pub struct CompilationObservation<'a> {
-    pub source: &'a str,
-    pub key: &'a str,
-    pub native: &'a MssqlQueryCompilation,
-}
-
-pub struct QualifiedCompilationCase<'a> {
-    pub key: &'a str,
-    pub native: &'a MssqlQueryCompilation,
-    pub count: u64,
-    pub first_compile_at: String,
-    pub recompile: Option<RepeatedRecompile<'a>>,
-}
-
 pub fn repeated_recompile<'a>(native: &'a MssqlQueryCompilation) -> Option<RepeatedRecompile<'a>> {
-    repeated_recompile_with_statement(native, &native.statement, native.origin)
+    repeated_recompile_with_statement(native, native.compilations.parse().ok()?, &native.statement, native.origin)
 }
 
-pub fn repeated_recompile_with_statement<'a>(
+pub(crate) fn repeated_recompile_with_statement<'a>(
     native: &'a MssqlQueryCompilation,
+    count: u64,
     statement: &'a DefinitionPayload,
     origin: StatementOrigin,
 ) -> Option<RepeatedRecompile<'a>> {
     let statement = recompile_statement(native, statement, origin)?;
-    let count = native.compilations.parse::<u64>().ok()?;
     let total_milliseconds = native.average_duration_us / 1_000.0 * count as f64;
     has_material_compile_cost(count, native.average_duration_us, total_milliseconds)
         .then_some(RepeatedRecompile { total_milliseconds, statement })
@@ -64,84 +102,125 @@ pub fn recompile_statement<'a>(
     Some(text)
 }
 
-pub fn qualify_cases<'a>(
-    observations: &[CompilationObservation<'a>],
-    source: Option<&SourceOutcome>,
-) -> Result<Vec<QualifiedCompilationCase<'a>>> {
-    if observations.len() > MAX_QUERY_COMPILATION_OBSERVATIONS
-        || !consistent_source(source, observations.iter().map(|row| row.source))
-    {
-        return Err(locate_error!(invalid()));
-    }
-    let mut keys = BTreeSet::new();
-    observations
-        .iter()
-        .map(|row| {
-            if !keys.insert(row.key) {
-                return Err(locate_error!(invalid()));
-            }
-            let count = row.native.compilations.parse().map_err(|_| locate_error!(invalid()))?;
-            let first_compile_at = row.native.first_compile_at().map_err(|_| locate_error!(invalid()))?;
-            let recompile = repeated_recompile(row.native);
-            Ok(QualifiedCompilationCase { key: row.key, native: row.native, count, first_compile_at, recompile })
-        })
-        .collect()
-}
-
-pub fn coverage(
-    observations: &[&MssqlQueryCompilation],
+pub(crate) fn coverage<'a>(
+    mut observations: impl Iterator<Item = &'a MssqlQueryCompilation>,
     source: Option<&SourceOutcome>,
     statement_unavailable: bool,
 ) -> CompilationCoverage {
-    let clock_regression = observations.iter().any(|native| native.seconds_since_first_compile < 0);
+    let clock_regression = observations.any(|native| native.seconds_since_first_compile < 0);
     CompilationCoverage { source: source.map(|source| source.state), clock_regression, statement_unavailable }
 }
 
-pub fn workload_query_for<'q, P, C, V, W>(
-    queries: &'q [QueryStat<P, C, V, W>],
-    native: &MssqlQueryCompilation,
-) -> Option<&'q QueryStat<P, C, V, W>> {
-    let mut matches = queries.iter().filter(|query| query.native_identity.as_ref() == Some(&native.identity));
-    let query = matches.next()?;
-    matches.next().is_none().then_some(query)
+pub(crate) fn compilation_summary(
+    count: u64,
+    digits: &str,
+    recompile_ms: Option<f64>,
+    memory_unknown: bool,
+) -> Message {
+    let mut clauses = vec![match count {
+        0 => message!("view.compilation.entry.zero"),
+        1 => message!("view.compilation.entry.single"),
+        _ => message!("view.compilation.entry.multiple", count = MessageValue::Digits(digits.to_owned())),
+    }];
+    if let Some(total) = recompile_ms {
+        clauses.push(message!("view.compilation.entry.recompile", total = MessageValue::Duration(total)));
+    }
+    if memory_unknown {
+        clauses.push(message!("view.compilation.entry.memory_unknown"));
+    }
+    Message::paragraph(clauses)
 }
 
-/// Display native phase facts independently; no totals, rates or stage-to-pressure inference.
-pub fn timing_metrics(row: &MssqlQueryCompilation) -> Vec<Metric> {
+pub(crate) fn recompile_title(statement: &str) -> String {
+    const TITLE_CHARACTERS: usize = 160;
+    let mut characters = statement.chars();
+    let mut clipped: String = characters.by_ref().take(TITLE_CHARACTERS).collect();
+    if characters.next().is_some() {
+        clipped.push('…');
+    }
+    t!("view.compilation.entry.recompile_title", statement = clipped)
+}
+
+pub(crate) enum CompilationValue {
+    Clock(String),
+    Count(String),
+    Micros(Option<String>),
+    Millis(f64),
+    Kibibytes(String),
+}
+
+impl CompilationValue {
+    pub(crate) fn raw(&self) -> String {
+        match self {
+            Self::Clock(value) | Self::Count(value) | Self::Kibibytes(value) => value.clone(),
+            Self::Micros(value) => value.clone().unwrap_or_default(),
+            Self::Millis(value) => value.to_string(),
+        }
+    }
+
+    pub(crate) fn word(&self) -> Option<String> {
+        match self {
+            Self::Clock(_) => None,
+            Self::Count(value) => Some(format::digits(value.clone())),
+            Self::Micros(Some(value)) => Some(t!("common.duration.us", n = format::digits(value.clone()))),
+            Self::Micros(None) => Some(t!("view.compilation.timing_unknown")),
+            Self::Millis(value) => Some(format::duration(*value)),
+            Self::Kibibytes(value) => Some(t!("common.bytes.kib", n = format::digits(value.clone()))),
+        }
+    }
+}
+
+/// The original phase observations are independent measurements. Only the explicit
+/// recompile case warrants a lifetime total, never an inferred CPU or wait total.
+pub(crate) fn metrics(
+    row: &MssqlQueryCompilation,
+    first_compile_at: &str,
+    recompile: Option<RepeatedRecompile<'_>>,
+) -> Vec<(&'static str, CompilationValue)> {
+    use CompilationValue::*;
     let native = &row.timings;
-    [
-        (key!("view.compilation.metric.last_duration"), native.last_duration_us.clone()),
+    let mut metrics = vec![
+        (key!("view.compilation.metric.count"), Count(row.compilations.clone())),
+        (key!("view.compilation.metric.first"), Clock(first_compile_at.to_owned())),
+        (key!("view.compilation.metric.last"), Clock(row.last_compile_at.clone())),
+        (key!("view.compilation.metric.average_duration"), Micros(Some(row.average_duration_us.to_string()))),
+        (key!("view.compilation.metric.last_duration"), Micros(native.last_duration_us.clone())),
         (
             key!("view.compilation.metric.average_bind_duration"),
-            native.binding.average_duration_us.map(|value| value.to_string()),
+            Micros(native.binding.average_duration_us.map(|value| value.to_string())),
         ),
-        (key!("view.compilation.metric.last_bind_duration"), native.binding.last_duration_us.clone()),
+        (key!("view.compilation.metric.last_bind_duration"), Micros(native.binding.last_duration_us.clone())),
         (
             key!("view.compilation.metric.average_bind_cpu"),
-            native.binding.average_cpu_us.map(|value| value.to_string()),
+            Micros(native.binding.average_cpu_us.map(|value| value.to_string())),
         ),
-        (key!("view.compilation.metric.last_bind_cpu"), native.binding.last_cpu_us.clone()),
+        (key!("view.compilation.metric.last_bind_cpu"), Micros(native.binding.last_cpu_us.clone())),
         (
             key!("view.compilation.metric.average_optimize_duration"),
-            native.optimization.average_duration_us.map(|value| value.to_string()),
+            Micros(native.optimization.average_duration_us.map(|value| value.to_string())),
         ),
-        (key!("view.compilation.metric.last_optimize_duration"), native.optimization.last_duration_us.clone()),
+        (key!("view.compilation.metric.last_optimize_duration"), Micros(native.optimization.last_duration_us.clone())),
         (
             key!("view.compilation.metric.average_optimize_cpu"),
-            native.optimization.average_cpu_us.map(|value| value.to_string()),
+            Micros(native.optimization.average_cpu_us.map(|value| value.to_string())),
         ),
-        (key!("view.compilation.metric.last_optimize_cpu"), native.optimization.last_cpu_us.clone()),
-    ]
-    .into_iter()
-    .map(|(key, value)| {
-        Metric::said_text(
-            key,
-            value
-                .map(|value| t!("common.duration.us", n = format::digits(value)))
-                .unwrap_or_else(|| t!("view.compilation.timing_unknown")),
-        )
-    })
-    .collect()
+        (key!("view.compilation.metric.last_optimize_cpu"), Micros(native.optimization.last_cpu_us.clone())),
+    ];
+    if let Some(recompile) = recompile {
+        metrics.push((key!("view.compilation.metric.lifetime_duration"), Millis(recompile.total_milliseconds)));
+    }
+    if let Some(memory) = row.memory {
+        metrics.extend(
+            [
+                (key!("common.metric.compile_memory_average"), memory.average_kb),
+                (key!("common.metric.compile_memory_last"), memory.last_kb),
+                (key!("common.metric.compile_memory_maximum"), memory.maximum_kb),
+            ]
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|value| (key, Kibibytes(value.to_string())))),
+        );
+    }
+    metrics
 }
 
 pub fn invalid() -> Error {

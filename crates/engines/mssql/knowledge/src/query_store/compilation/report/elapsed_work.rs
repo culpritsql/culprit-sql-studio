@@ -59,7 +59,7 @@ pub(super) fn from_endpoints(
         microseconds,
         bracket_seconds,
         rate,
-        material: crate::pressure_checks::compilation_policy::has_material_compile_cost(
+        material: crate::query_store::compilation::view::has_material_compile_cost(
             delta,
             microseconds / delta as f64,
             microseconds / 1000.0,

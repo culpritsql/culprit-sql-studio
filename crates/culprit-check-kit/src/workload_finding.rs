@@ -9,6 +9,34 @@ use culprit_model::span::{SpanLength, last_span, last_span_message, span_length,
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{Profile, Severity, WorkloadKind, format, message, t};
 
+const MATERIAL_PLANNING_MS: f64 = 5_000.0;
+const MIN_EXECUTIONS_FOR_PLANNING_SHARE: f64 = 50.0;
+const MATERIAL_PLANNING_SHARE: f64 = 0.25;
+
+pub struct ComparablePlanningTime {
+    pub plan_ms: f64,
+    pub events: Option<f64>,
+    pub share: f64,
+}
+
+/// Share of combined planning and execution time, absent for missing or invalid work.
+pub fn planning_share(plan_ms: f64, total_time_ms: f64) -> Option<f64> {
+    let combined = plan_ms + total_time_ms;
+    (combined > 0.0 && combined.is_finite() && plan_ms >= 0.0 && total_time_ms >= 0.0).then(|| plan_ms / combined)
+}
+
+/// The same measured-work bar keeps historical policy context from replacing a qualified runtime-impact case.
+pub fn comparable_planning_time(query: &QueryStat) -> Option<ComparablePlanningTime> {
+    let costs = query.costs.as_ref()?;
+    let plan_ms = costs.plan_ms.filter(|ms| ms.is_finite() && *ms >= MATERIAL_PLANNING_MS)?;
+    if !query.executions.is_finite() || query.executions < MIN_EXECUTIONS_FOR_PLANNING_SHARE {
+        return None;
+    }
+    let share = planning_share(plan_ms, query.total_time_ms)?;
+    let events = costs.plans.filter(|events| events.is_finite() && *events >= 0.0);
+    (share >= MATERIAL_PLANNING_SHARE).then_some(ComparablePlanningTime { plan_ms, events, share })
+}
+
 fn workload_window_phrase<P, C, V, W>(workload: Option<&culprit_model::workload::Workload<P, C, V, W>>) -> String {
     if let Some(workload) = workload {
         if workload.log.is_some() {
