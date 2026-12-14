@@ -1665,6 +1665,33 @@ mod tests {
     }
 
     #[test]
+    fn published_index_usage_keeps_the_query_and_withholds_identity_and_operator_text() {
+        let mut report: Report = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/mssql-demo.report.json"
+        )))
+        .unwrap();
+        report.snapshot.redaction_stamps = None;
+        let usage = &mut report.summary.index_usage[0];
+        let query_id = usage.query_id.clone();
+        usage.schema = "private.schema".into();
+        usage.table = "private.table".into();
+        usage.index = "private.index".into();
+        usage.ops = vec!["private.operation".into(), "private.other".into()];
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let admitted = crate::resolve_report(&report, &roster).unwrap();
+        let published = super::report(&admitted).unwrap();
+        let masked = &published.summary.index_usage[0];
+        assert_eq!(masked.schema, culprit_model::REDACTED_PLACEHOLDER);
+        assert_eq!(masked.table, culprit_model::REDACTED_PLACEHOLDER);
+        assert_eq!(masked.index, culprit_model::REDACTED_PLACEHOLDER);
+        assert_eq!(masked.ops, ["…", "…"]);
+        assert_eq!(masked.query_id, query_id);
+        assert_eq!(report.summary.index_usage[0].ops[0], "private.operation");
+    }
+
+    #[test]
     fn index_note_with_unparseable_masked_finding_id_becomes_none() {
         let mut report: Report = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),

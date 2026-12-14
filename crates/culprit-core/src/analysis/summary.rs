@@ -38,6 +38,9 @@ pub fn summarize_in(snapshot: &Snapshot, findings: &[Finding], engine: culprit_m
 }
 
 #[cfg(test)]
+mod index_usage_tests;
+
+#[cfg(test)]
 mod window_tests {
 
     use crate::analysis::waits::snapshot_with;
