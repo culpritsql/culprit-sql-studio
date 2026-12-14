@@ -20,7 +20,12 @@ fn metric(key: &str, value: MetricValue) -> MetricEvidence {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("operational-errors").expect("declared check ID"), Category::Maintenance);
+        CheckDecl::new(CheckId::parse("operational-errors").expect("declared check ID"), Category::Maintenance, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.operational_errors.info.title"),
+                description: culprit_model::t!("check.operational_errors.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
     declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
     // Receipt coverage remains an upper evidence gate until it is in the portable scan.

@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use crate::{Applicability, CheckDecl, Decision, Evidence, ScoreBasis, Tense, Words, severity_score};
 use culprit_model::{
     AdviceSql, CheckId, Fix, Profile, ResetMarker, ServerInfo, SettingChange, SettingValue, Severity, SourceOutcome,
@@ -11,12 +13,17 @@ use culprit_model::{
 
 /// All configuration checks share a catalog slot. Each native evaluator
 /// further restricts it to the owner and the settings source it actually reads.
-pub fn configuration() -> CheckDecl {
+pub static CONFIGURATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("config").expect("registered check id"), Category::Configuration);
+        CheckDecl::new(CheckId::parse("config").expect("registered check id"), Category::Configuration, || {
+            crate::CheckText {
+                title: culprit_model::t!("check.config.info.title"),
+                description: culprit_model::t!("check.config.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().config);
     declaration
-}
+});
 
 pub fn setting_change(server: &ServerInfo, name: &str, value: &SettingValue<'_>, profile: &Profile) -> SettingChange {
     // A managed service changes server settings in its own control, not with SQL (`Platform::settings_control`).

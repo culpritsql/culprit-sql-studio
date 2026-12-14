@@ -5,15 +5,11 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Contributed;
 use culprit_checks::untrusted_constraint::UntrustedConstraintDiagnosis;
+use culprit_model::SnapshotBase;
 use culprit_model::finding::CheckInfo;
-use culprit_model::{SnapshotBase, t};
 
 pub fn untrusted_constraint_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::untrusted_constraint::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.untrusted_constraint.info.title"),
-        t!("check.untrusted_constraint.info.description"),
-    )
+    culprit_checks::untrusted_constraint::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

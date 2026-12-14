@@ -7,14 +7,9 @@ use culprit_checks::indexes::foreign_keys as portable;
 #[cfg(test)]
 use culprit_model::EngineId;
 use culprit_model::catalog::ForeignKey;
-use culprit_model::t;
 
 pub fn unindexed_fk_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    portable::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.unindexed_fk.info.title"),
-        t!("check.unindexed_fk.info.description"),
-    )
+    portable::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

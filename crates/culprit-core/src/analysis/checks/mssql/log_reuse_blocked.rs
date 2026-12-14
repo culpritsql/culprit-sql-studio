@@ -4,16 +4,12 @@ use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::Observation;
+use culprit_model::SnapshotBase;
 use culprit_model::finding::CheckInfo;
-use culprit_model::{SnapshotBase, t};
 use culprit_mssql::pressure_checks::log_reuse::LogReuseDiagnosis;
 
 pub fn log_reuse_blocked_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mssql::pressure_checks::log_reuse::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.log_reuse_blocked.info.title"),
-        t!("check.log_reuse_blocked.info.description"),
-    )
+    culprit_mssql::pressure_checks::log_reuse::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

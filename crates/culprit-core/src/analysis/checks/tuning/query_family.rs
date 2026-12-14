@@ -6,16 +6,12 @@ use crate::{Finding, ResolvedSnapshot};
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
 use culprit_checks::query_family::QueryFamilyDiagnosis;
+use culprit_model::SnapshotBase;
 use culprit_model::finding::CheckInfo;
-use culprit_model::{SnapshotBase, t};
 use culprit_mssql::plan_cache::PlanCacheCheck;
 
 pub fn query_family_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_check_kit::workload_family::declaration().info(
-        engines.roster().engines(),
-        t!("check.query_family.info.title"),
-        t!("check.query_family.info.description"),
-    )
+    culprit_check_kit::workload_family::DECLARATION.info(engines.roster().engines())
 }
 
 check!(QueryFamilyCheck: query_family_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::FamiliesOrPlanCache)]);

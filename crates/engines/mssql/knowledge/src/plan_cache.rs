@@ -27,7 +27,7 @@ const MATERIAL_CACHE_SHARE: f64 = 0.25;
 
 static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| CheckDecl {
     applicability: Applicability::Engines(crate::APPLICABLE_ENGINES),
-    ..culprit_check_kit::workload_family::declaration()
+    ..(*culprit_check_kit::workload_family::DECLARATION).clone()
 });
 
 pub struct PlanCacheCheck<'a> {

@@ -21,7 +21,13 @@ use culprit_model::{
 };
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = kit::declaration(CheckId::parse("hot-rows").expect("declared check ID"), Category::Indexes);
+    let mut declaration =
+        kit::declaration(CheckId::parse("hot-rows").expect("declared check ID"), Category::Indexes, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.hot_rows.info.title"),
+                description: culprit_model::t!("check.hot_rows.info.description"),
+            }
+        });
     declaration.requires = &[Requirement::Source("index contention")];
     declaration
 });

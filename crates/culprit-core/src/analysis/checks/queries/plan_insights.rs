@@ -10,14 +10,12 @@ use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::plan_insights::{PlanInsightReading, PlanInsightsDiagnosis};
 use culprit_model::finding::CheckInfo;
-use culprit_model::{FindingId, SnapshotBase, t};
+#[cfg(test)]
+use culprit_model::t;
+use culprit_model::{FindingId, SnapshotBase};
 
 pub fn plan_insights_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::plan_insights::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.plan_insights.info.title"),
-        t!("check.plan_insights.info.description"),
-    )
+    culprit_checks::plan_insights::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

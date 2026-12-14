@@ -19,8 +19,14 @@ const LOG_REUSE_WARNING_PERCENT: u32 = 75;
 const LOG_REUSE_HIGH_PERCENT: u32 = 85;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("log-reuse-blocked").expect("declared check ID"), Category::Configuration);
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("log-reuse-blocked").expect("declared check ID"),
+        Category::Configuration,
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.log_reuse_blocked.info.title"),
+            description: culprit_model::t!("check.log_reuse_blocked.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.requires = &[Requirement::Source(LOG_CAPACITY_SOURCE)];
     declaration

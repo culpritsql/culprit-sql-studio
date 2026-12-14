@@ -40,7 +40,12 @@ pub struct TableContext<'s, P = culprit_model::plan::PortablePlan, C = QueryCost
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("large-rows").expect("declared check ID"), Category::Maintenance);
+        CheckDecl::new(CheckId::parse("large-rows").expect("declared check ID"), Category::Maintenance, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.large_rows.info.title"),
+                description: culprit_model::t!("check.large_rows.info.description"),
+            }
+        });
     declaration.applicability =
         Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

@@ -29,14 +29,23 @@ pub enum SignalGradeKind {
     CleanupHolder,
 }
 
+#[derive(Clone)]
 pub struct GradedSignal {
     pub key: MetricKey,
 }
 
+/// Catalog wording is resolved in the language of the current analysis or listing.
+pub struct CheckText {
+    pub title: String,
+    pub description: String,
+}
+
 /// Static semantics for registration, evidence assessment, refinement, and views.
+#[derive(Clone)]
 pub struct CheckDecl {
     pub id: CheckId,
     pub category: Category,
+    pub text: fn() -> CheckText,
     pub applicability: Applicability,
     pub capabilities: &'static [Capability],
     pub requires: &'static [Requirement],
@@ -49,10 +58,11 @@ pub struct CheckDecl {
 }
 
 impl CheckDecl {
-    pub fn new(id: CheckId, category: Category) -> Self {
+    pub fn new(id: CheckId, category: Category, text: fn() -> CheckText) -> Self {
         Self {
             id,
             category,
+            text,
             applicability: Applicability::All,
             capabilities: &[],
             requires: &[],
@@ -80,7 +90,8 @@ impl CheckDecl {
         }
     }
 
-    pub fn info(&self, engines: impl IntoIterator<Item = Engine>, title: String, description: String) -> CheckInfo {
+    pub fn info(&self, engines: impl IntoIterator<Item = Engine>) -> CheckInfo {
+        let CheckText { title, description } = (self.text)();
         CheckInfo {
             id: self.id.clone(),
             title,

@@ -10,7 +10,12 @@ use std::sync::LazyLock;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        super::declaration(CheckId::parse("tier-limit").expect("declared check ID"), Category::Configuration);
+        super::declaration(CheckId::parse("tier-limit").expect("declared check ID"), Category::Configuration, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.tier_limit.info.title"),
+                description: culprit_model::t!("check.tier_limit.info.description"),
+            }
+        });
     declaration.refine_role = Some(FindingRole::TierLimit);
     declaration.requires = &[Requirement::Observed(|scan| scan.base().fields().resources.len() >= 8)];
     declaration

@@ -25,7 +25,12 @@ use crate::catalog::index_operations::contention::history::events::ESCALATIONS_M
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        kit::declaration(CheckId::parse("lock-escalations").expect("declared check ID"), Category::Indexes);
+        kit::declaration(CheckId::parse("lock-escalations").expect("declared check ID"), Category::Indexes, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.lock_escalations.info.title"),
+                description: culprit_model::t!("check.lock_escalations.info.description"),
+            }
+        });
     declaration.requires = &[Requirement::Source("index contention")];
     declaration.refine_role = Some(FindingRole::LockEscalations);
     declaration

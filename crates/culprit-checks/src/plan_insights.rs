@@ -115,7 +115,12 @@ impl PlanInsightReading {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("plan-insights").expect("declared check ID"), Category::Queries);
+        CheckDecl::new(CheckId::parse("plan-insights").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.plan_insights.info.title"),
+                description: culprit_model::t!("check.plan_insights.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().btree_duplicate_or_fk);
     declaration.capabilities = &[Capability::QueryPlans];
     declaration.refine_role = Some(FindingRole::PlanInsights);

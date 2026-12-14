@@ -19,7 +19,12 @@ const GB: f64 = 1024.0 * MB;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(culprit_check_kit::partition_tail::TABLE_CAPACITY_FAMILY.clone(), Category::Maintenance);
+        CheckDecl::new(culprit_check_kit::partition_tail::TABLE_CAPACITY_FAMILY.clone(), Category::Maintenance, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.table_bloat.info.title"),
+                description: culprit_model::t!("check.table_bloat.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.refine_role = Some(FindingRole::TableBloat);
     declaration.requires = &[Requirement::Observed(|scan| {

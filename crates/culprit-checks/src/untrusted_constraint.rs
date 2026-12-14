@@ -31,8 +31,14 @@ fn applies(engine: Engine) -> bool {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(CheckId::parse("untrusted-constraint").expect("declared check ID"), Category::Maintenance);
+    let mut declaration = CheckDecl::new(
+        CheckId::parse("untrusted-constraint").expect("declared check ID"),
+        Category::Maintenance,
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.untrusted_constraint.info.title"),
+            description: culprit_model::t!("check.untrusted_constraint.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(applies);
     declaration.requires = &[Requirement::Source("constraints")];
     declaration

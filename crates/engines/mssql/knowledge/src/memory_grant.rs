@@ -60,7 +60,13 @@ pub(crate) struct GrantWords {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(CheckId::parse("memory-grant").expect("declared check ID"), Category::Queries);
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("memory-grant").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.memory_grant.info.title"),
+                description: culprit_model::t!("check.memory_grant.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Engines(&OWNERS);
     declaration.requires = &[Requirement::Observed(|_| false)];
     declaration

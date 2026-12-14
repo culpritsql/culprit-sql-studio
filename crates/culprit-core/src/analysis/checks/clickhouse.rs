@@ -8,7 +8,7 @@ use culprit_clickhouse_knowledge::health::{self, check::DECLARATION};
 use culprit_model::{Result, finding::CheckInfo};
 
 fn columnar_health_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    DECLARATION.info(engines.roster().engines(), health::title(), health::description())
+    DECLARATION.info(engines.roster().engines())
 }
 
 check!(ColumnarHealthCheck: columnar_health_info, kit = run,

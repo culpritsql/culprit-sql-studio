@@ -23,7 +23,12 @@ pub const ID: &str = "compilation-policy";
 const MAX_POLICY_FINDINGS: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Queries);
+    let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Queries, || {
+        culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.compilation_policy.info.title"),
+            description: culprit_model::t!("check.compilation_policy.info.description"),
+        }
+    });
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.requires = &[
         Requirement::Source(crate::read_sources::query_store::QUERY_COMPILATION.id),

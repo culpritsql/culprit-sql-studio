@@ -5,14 +5,10 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::PostureMeasure;
 use culprit_checks::posture::unencrypted_connections as portable;
-use culprit_model::{finding::CheckInfo, t};
+use culprit_model::finding::CheckInfo;
 
 pub fn unencrypted_connections_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    portable::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.unencrypted_connections.info.title"),
-        t!("check.unencrypted_connections.info.description"),
-    )
+    portable::DECLARATION.info(engines.roster().engines())
 }
 
 check!(UnencryptedConnectionsCheck: unencrypted_connections_info, kit = run, evidence = &[Evidence::Posture(PostureMeasure::TransportEncryption)]);

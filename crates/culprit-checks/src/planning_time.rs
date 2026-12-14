@@ -22,7 +22,12 @@ use culprit_model::{CheckId, Engine, Fix, PlanningStep, Result, ServerInfo, Seve
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("planning-time").expect("declared check ID"), Category::Queries);
+        CheckDecl::new(CheckId::parse("planning-time").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.planning_time.info.title"),
+                description: culprit_model::t!("check.planning_time.info.description"),
+            }
+        });
     declaration.applicability =
         Applicability::Where(|engine| engine.spec().check_support().large_rows_or_log_or_planning);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);

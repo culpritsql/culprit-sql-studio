@@ -25,8 +25,14 @@ impl IndexWrites {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration =
-        CheckDecl::new(culprit_model::CheckId::parse("over-indexed").expect("declared check ID"), Category::Indexes);
+    let mut declaration = CheckDecl::new(
+        culprit_model::CheckId::parse("over-indexed").expect("declared check ID"),
+        Category::Indexes,
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.over_indexed.info.title"),
+            description: culprit_model::t!("check.over_indexed.info.description"),
+        },
+    );
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().over_indexed);
     declaration.capabilities = &[Capability::TableStats];
     declaration.requires = &[

@@ -2,8 +2,8 @@
 pub(crate) use crate::analysis::support::counters_may_be_reset;
 pub(crate) use crate::analysis::support::{check_query_plan, large_includes_in};
 pub(crate) use crate::{Finding, IndexStat, SnapshotDraft as Snapshot};
+pub(crate) use culprit_model::Fix;
 pub(crate) use culprit_model::finding::CheckInfo;
-pub(crate) use culprit_model::{Fix, t};
 
 pub(crate) mod catalog;
 pub(crate) mod diagnosis;

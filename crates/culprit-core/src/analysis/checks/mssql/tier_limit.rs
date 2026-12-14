@@ -4,15 +4,11 @@ use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_model::finding::CheckInfo;
-use culprit_model::t;
+
 use culprit_mssql::pressure_checks::tier_limit::TierLimitDiagnosis;
 
 pub fn tier_limit_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mssql::pressure_checks::tier_limit::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.tier_limit.info.title"),
-        t!("check.tier_limit.info.description"),
-    )
+    culprit_mssql::pressure_checks::tier_limit::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

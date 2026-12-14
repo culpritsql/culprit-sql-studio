@@ -74,7 +74,12 @@ pub type CapturedStatistics<'a> = BTreeMap<usize, Vec<(&'a PlanRelationName, &'a
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("stale-stats").expect("declared check ID"), Category::Maintenance);
+        CheckDecl::new(CheckId::parse("stale-stats").expect("declared check ID"), Category::Maintenance, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.stale_stats.info.title"),
+                description: culprit_model::t!("check.stale_stats.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().stale_stats);
     declaration.capabilities = &[Capability::Statistics];
     // No complete native statistics source is present in the portable scan.

@@ -33,7 +33,13 @@ use recorded::Recorded;
 type PlanOwners = BTreeMap<usize, EngineId>;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut decl = CheckDecl::new(CheckId::parse("unstable-query").expect("declared check ID"), Category::Queries);
+    let mut decl =
+        CheckDecl::new(CheckId::parse("unstable-query").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.unstable_query.info.title"),
+                description: culprit_model::t!("check.unstable_query.info.description"),
+            }
+        });
     decl.refine_role = Some(FindingRole::UnstableQuery);
     decl.requires = &[Requirement::Observed(|scan| {
         assesses_all_queries(scan, None, |query| query.stddev_time_ms.is_some() && query.max_time_ms.is_some())

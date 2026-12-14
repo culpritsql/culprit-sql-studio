@@ -509,7 +509,7 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     CheckDecl {
         applicability: Applicability::Engines(ENGINES),
         requires: &[Requirement::Source(crate::reads::sources::SETTINGS.name)],
-        ..culprit_check_kit::settings::configuration()
+        ..(*culprit_check_kit::settings::CONFIGURATION).clone()
     }
 });
 

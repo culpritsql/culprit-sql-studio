@@ -1,6 +1,6 @@
 //! Bind admitted statement and plan context to the lock-wait diagnosis.
 
-use super::{CheckInfo, Finding, log_lock_waits, t};
+use super::{CheckInfo, Finding, log_lock_waits};
 #[cfg(test)]
 use crate::QueryStat;
 use crate::analysis::checks::context::CheckContext;
@@ -8,14 +8,12 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::lock_time::LockTimeDiagnosis;
+#[cfg(test)]
+use culprit_model::t;
 use culprit_model::waits::WaitClass;
 
 pub fn lock_time_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::lock_time::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.lock_time.info.title"),
-        t!("check.lock_time.info.description"),
-    )
+    culprit_checks::lock_time::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

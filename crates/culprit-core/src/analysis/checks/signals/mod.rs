@@ -12,7 +12,6 @@ pub(crate) use culprit_model::Severity;
 #[cfg(test)]
 pub(crate) use culprit_model::engine_access::EngineAccess;
 pub(crate) use culprit_model::finding::CheckInfo;
-pub(crate) use culprit_model::t;
 #[cfg(test)]
 pub(crate) use culprit_model::{FileKind, resources::FileIo};
 

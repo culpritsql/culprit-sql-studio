@@ -155,7 +155,13 @@ fn complete_graph_history(scan: &Scan<'_>) -> bool {
 }
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(CheckId::parse("deadlocks").expect("declared check ID"), Category::Queries);
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("deadlocks").expect("declared check ID"), Category::Queries, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.deadlocks.info.title"),
+                description: culprit_model::t!("check.deadlocks.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().deadlocks);
     declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
     declaration.requires = &[Requirement::Observed(complete_graph_history)];

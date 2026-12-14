@@ -20,7 +20,12 @@ const LIVE_PROFILING: &str = "LIGHTWEIGHT_QUERY_PROFILING";
 const SETTING_SCORE: f64 = 4.8;
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl =
-        CheckDecl::new(culprit_model::CheckId::parse(ID).expect("declared check ID"), Category::Configuration);
+        CheckDecl::new(culprit_model::CheckId::parse(ID).expect("declared check ID"), Category::Configuration, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.last_actual_plans.info.title"),
+                description: culprit_model::t!("check.last_actual_plans.info.description"),
+            }
+        });
     decl.applicability = Applicability::Engines(crate::APPLICABLE_ENGINES);
     decl.requires = &[Requirement::Observed(|scan| {
         let fields = scan.base().fields();

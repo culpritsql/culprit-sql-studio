@@ -19,7 +19,12 @@ const CANDIDATE_MEMORY_KB: f64 = 16.0 * 1024.0;
 const MAX_CANDIDATES: usize = 5;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Queries);
+    let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), Category::Queries, || {
+        culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.compile_queue.info.title"),
+            description: culprit_model::t!("check.compile_queue.info.description"),
+        }
+    });
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.requires = &[Requirement::Observed(|scan| {
         scan.base()

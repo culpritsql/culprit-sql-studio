@@ -35,6 +35,10 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
                     && workload.queries.iter().all(|q| measured_plan_variants(q.workload_plans()))
             })
         })],
+        || culprit_check_kit::CheckText {
+            title: culprit_model::t!("check.plan_regression.info.title"),
+            description: culprit_model::t!("check.plan_regression.info.description"),
+        },
     )
 });
 

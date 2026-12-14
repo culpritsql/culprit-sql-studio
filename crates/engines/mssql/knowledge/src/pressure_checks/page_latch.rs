@@ -29,7 +29,12 @@ pub struct PageLatchReading {
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse("last-page-insert").expect("declared check ID"), Category::Indexes);
+        CheckDecl::new(CheckId::parse("last-page-insert").expect("declared check ID"), Category::Indexes, || {
+            culprit_check_kit::CheckText {
+                title: culprit_model::t!("check.last_page_insert.info.title"),
+                description: culprit_model::t!("check.last_page_insert.info.description"),
+            }
+        });
     declaration.applicability = Applicability::Where(|owner| owner.id() == crate::ID);
     declaration.requires = &[
         Requirement::Source("index contention"),

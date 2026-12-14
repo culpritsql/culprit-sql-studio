@@ -6,14 +6,9 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::temporary_work::TemporaryWorkDiagnosis;
 use culprit_model::finding::CheckInfo;
-use culprit_model::t;
 
 pub fn temp_spill_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::temporary_work::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.temp_spill.info.title"),
-        t!("check.temp_spill.info.description"),
-    )
+    culprit_checks::temporary_work::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

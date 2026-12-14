@@ -1,7 +1,7 @@
 //! Compose the portable usage diagnosis and the owner's invalid-index contribution in one slot.
 
 use super::diagnosis::catalog_origin;
-use super::{CheckInfo, Finding, t};
+use super::{CheckInfo, Finding};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Contributed, Scan};
@@ -9,11 +9,7 @@ use culprit_checks::indexes::{CatalogCheck, CatalogRule, filter_groups::Prepared
 use culprit_postgres_knowledge::family::invalid_index::{InvalidIndexCheck, InvalidIndexFacts};
 
 pub fn unused_index_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_checks::indexes::unused::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.unused_index.info.title"),
-        t!("check.unused_index.info.description"),
-    )
+    culprit_checks::indexes::unused::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

@@ -5,16 +5,12 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::{counter_days_since, counter_rate_per_day_since};
 use culprit_check_kit::Contributed;
+use culprit_model::SnapshotBase;
 use culprit_model::finding::CheckInfo;
-use culprit_model::{SnapshotBase, t};
 use culprit_mssql::pressure_checks::page_latch::{PageLatchDiagnosis, PageLatchReading};
 
 pub fn last_page_insert_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    culprit_mssql::pressure_checks::page_latch::DECLARATION.info(
-        engines.roster().engines(),
-        t!("check.last_page_insert.info.title"),
-        t!("check.last_page_insert.info.description"),
-    )
+    culprit_mssql::pressure_checks::page_latch::DECLARATION.info(engines.roster().engines())
 }
 
 check!(

@@ -1,12 +1,10 @@
 //! Shared findings for families of separately recorded statements.
 
-use std::sync::LazyLock;
-
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Verdict,
     Wording, Words,
     evidence::severity_for_workload_time,
-    workload_family::{FamilyPolicy, SampleSplit},
+    workload_family::{DECLARATION, FamilyPolicy, SampleSplit},
 };
 use culprit_model::finding::{
     Actionability, ApplicationAdvice, Category, Confidence, QueryRef, StatementQuote, Subject, SubjectKind,
@@ -14,8 +12,6 @@ use culprit_model::finding::{
 };
 use culprit_model::workload::{QueryFamily, Workload};
 use culprit_model::{FindingFacts, Fix, MetricKey, QueryFamilyGrouping, Result, Severity, Unit, format, t};
-
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(culprit_check_kit::workload_family::declaration);
 
 pub struct QueryFamilyDiagnosis {
     policy: FamilyPolicy,
