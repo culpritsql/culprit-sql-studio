@@ -3,7 +3,7 @@
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_model::finding::resources::signal_id;
+use culprit_model::resources::signal_id;
 #[cfg(test)]
 use culprit_model::t;
 

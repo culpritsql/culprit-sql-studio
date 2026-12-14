@@ -4,7 +4,7 @@ use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, ResolvedSnapshot, source_id};
 use culprit_check_kit::Scan;
-use culprit_model::finding::key;
+use culprit_model::key;
 #[cfg(test)]
 use culprit_model::t;
 use culprit_mssql::pressure_checks::{

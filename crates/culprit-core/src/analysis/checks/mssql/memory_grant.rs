@@ -1,7 +1,7 @@
 //! Attach the qualified original native statement-cache row to its Kit finding.
 
 use crate::analysis::checks::context::CheckContext;
-use culprit_model::finding::key;
+use culprit_model::key;
 
 use crate::analysis::checks::pressure::*;
 use crate::{analysis::evidence::Requirement as Evidence, source_id};

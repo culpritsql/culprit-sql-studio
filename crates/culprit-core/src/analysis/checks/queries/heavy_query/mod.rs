@@ -10,7 +10,6 @@ use crate::{
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::heavy_query::{self as portable, HeavyDiagnosis, Observations, RewriteCatalog, StatementPlan};
 use culprit_checks::indexes::AdmittedCatalog;
-#[cfg(test)]
 use culprit_model::{
     ReadUnit,
     engine_access::{CheckPlans, EngineAccess},
