@@ -215,6 +215,59 @@ fn empty_request_memory() -> CollectionDescription {
         .0
 }
 
+#[tokio::test]
+async fn empty_task_and_grant_snapshots_cannot_exchange_native_coverage_sources() {
+    use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Kind;
+    use culprit_core::retained_synthesis::collected_resources::{
+        explain_operational_in, request_memory_in, task_space_in,
+    };
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut accepted = Vec::new();
+    for (kind, cases, foreign) in [
+        (
+            Kind::TaskSpace,
+            crate::capture_fixtures::task_space::task_space_evidence_cases(),
+            source_id::CURRENT_REQUEST_MEMORY,
+        ),
+        (
+            Kind::RequestMemory,
+            crate::capture_fixtures::request_memory::request_memory_evidence_cases(),
+            source_id::TASK_SPACE,
+        ),
+    ] {
+        for (mut source, rows) in cases.into_iter().filter(|(_, rows)| rows.is_empty()) {
+            let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+            assert_ne!(snapshot.sources[0].source, foreign);
+            let state = snapshot.sources[0].state;
+            snapshot.sources[0].source = foreign.into();
+            let capture = ReadOnlyFixture::capture_selected(
+                source,
+                rows,
+                831,
+                "2020-01-01T12:00:00Z",
+                &[EvidenceFamily::OperationalSamples],
+            )
+            .await;
+            let operational = explain_operational_in(
+                &capture,
+                culprit_core::LocalCaptureAnalysisKind::Mssql(kind),
+                &roster,
+                &Default::default(),
+            )
+            .is_ok();
+            let archive = match kind {
+                Kind::TaskSpace => task_space_in(&capture, &roster).is_ok(),
+                Kind::RequestMemory => request_memory_in(&capture, &roster).is_ok(),
+                _ => unreachable!(),
+            };
+            if operational || archive {
+                accepted.push((kind, state, operational, archive));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "wrong source accepted for (dataset, coverage, operational, archive) {accepted:?}");
+}
+
 fn reassign_database(source: &mut CollectionDescription, foreign: EngineId) {
     let CollectionTarget::Database(target) = &mut source.target else { panic!("database read") };
     target.engine = foreign.clone();
