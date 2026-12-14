@@ -32,3 +32,6 @@ pub use postgres_progress::{
     BoundPostgresProgress, PostgresProgressRead, bind_postgres_focused_frame, bind_postgres_progress,
     postgres_progress_focus,
 };
+
+#[cfg(test)]
+mod activity_tests;
