@@ -53,9 +53,11 @@ fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
-/// Prepared lookups establish the bounds of the acquisition but are never single-use evidence.
-pub fn supports_advice(sample: &NativeCounterSample) -> bool {
-    ADVICE.iter().any(|gauge| gauge.value(sample).is_some())
+/// Prepared lookups bound the acquired totals, but only the total and ad hoc
+/// gauges establish advice. Keep their source positions alongside that decision.
+pub struct RetainedPlanCache {
+    pub application: PlanCacheUse,
+    pub advice_positions: Vec<usize>,
 }
 
 pub struct PlanCacheSummary {
@@ -97,9 +99,9 @@ impl PlanCacheSummary {
     /// gap can withhold the result but cannot change the measured population.
     pub fn retained<'a>(
         coverage: &[StateSourceCoverage],
-        samples: impl IntoIterator<Item = Option<&'a NativeCounterSample>>,
+        samples: impl IntoIterator<Item = Option<(usize, &'a NativeCounterSample)>>,
         read_complete: bool,
-    ) -> Result<Option<Self>> {
+    ) -> Result<Option<RetainedPlanCache>> {
         let [source] = coverage else { return Err(invalid()) };
         if !source.is_valid()
             || source.source != crate::read_sources::query_store::PLAN_CACHE_USE.id
@@ -109,9 +111,12 @@ impl PlanCacheSummary {
         }
         let mut values = BTreeMap::new();
         for row in samples {
-            let sample = row.ok_or_else(invalid)?;
+            let (position, sample) = row.ok_or_else(invalid)?;
+            if position >= source.records as usize || values.values().any(|&(_, stored)| stored == position) {
+                return Err(invalid());
+            }
             let value = ADVICE.iter().chain(&PREPARED).find_map(|gauge| gauge.value(sample)).ok_or_else(invalid)?;
-            if values.insert(sample.key.as_str(), value).is_some() {
+            if values.insert(sample.key.as_str(), (value, position)).is_some() {
                 return Err(invalid());
             }
         }
@@ -121,7 +126,7 @@ impl PlanCacheSummary {
         if !read_complete || source.state != SourceState::Collected {
             return Ok(None);
         }
-        let read = |gauge: Gauge| values.get(gauge.key).copied().ok_or_else(invalid);
+        let read = |gauge: Gauge| values.get(gauge.key).map(|&(value, _)| value).ok_or_else(invalid);
         let summary = Self {
             total_plans: read(TOTAL_PLANS)?,
             total_bytes: read(TOTAL_BYTES)?,
@@ -133,7 +138,11 @@ impl PlanCacheSummary {
         if !summary.consistent() {
             return Err(invalid());
         }
-        Ok(Some(summary))
+        let advice_positions = ADVICE
+            .iter()
+            .map(|gauge| values.get(gauge.key).map(|&(_, position)| position).ok_or_else(invalid))
+            .collect::<Result<_>>()?;
+        Ok(Some(RetainedPlanCache { application: summary.application(), advice_positions }))
     }
 }
 
@@ -157,12 +166,17 @@ mod tests {
     fn replay_admits_only_the_declared_gauges_and_withholds_advice_for_an_unread_subset() {
         let source = [StateSourceCoverage::collected(PLAN_CACHE_USE.id.into(), COUNTERS as u32)];
         let replay = |samples: &[NativeCounterSample], complete| {
-            PlanCacheSummary::retained(&source, samples.iter().map(Some), complete)
+            PlanCacheSummary::retained(&source, samples.iter().enumerate().map(Some), complete)
         };
         let mut samples = point().counters();
         samples.reverse();
-        assert_eq!(replay(&samples, true).unwrap().unwrap().application(), point().application());
-        assert_eq!(samples.each_ref().map(supports_advice), [false, false, true, true, true, true]);
+        let restored = replay(&samples, true).unwrap().unwrap();
+        assert_eq!(restored.application, point().application());
+        assert_eq!(restored.advice_positions, [5, 4, 3, 2]);
+        let repeated = samples.iter().map(|sample| Some((0, sample)));
+        assert!(PlanCacheSummary::retained(&source, repeated, true).is_err());
+        let foreign = samples.iter().enumerate().map(|(index, sample)| Some((index + 1, sample)));
+        assert!(PlanCacheSummary::retained(&source, foreign, true).is_err());
         assert!(replay(&samples[2..], false).unwrap().is_none());
         assert!(replay(&samples[2..], true).is_err());
         samples[2] = samples[1].clone();
@@ -170,11 +184,11 @@ mod tests {
 
         let mut samples = point().counters();
         samples[0].scope = MeasurementScope::Server;
-        assert!(!supports_advice(&samples[0]));
+        assert_eq!(TOTAL_PLANS.value(&samples[0]), None);
         assert!(replay(&samples, true).is_err());
         let mut samples = point().counters();
         samples[3].native_name = PREPARED_BYTES.column.into();
-        assert!(!supports_advice(&samples[3]));
+        assert_eq!(ADHOC_BYTES.value(&samples[3]), None);
         assert!(replay(&samples, true).is_err());
     }
 

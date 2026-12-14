@@ -333,7 +333,7 @@ pub fn validate_projection<Row: RetainedRecord>(
             return Err(locate_error!(invalid()));
         }
         selected.push(stream);
-        for row in ordered_positions(original, stream)? {
+        for (_, row) in ordered_positions(original, stream)? {
             let ordinal = row.row_ordinal().checked_add(1).ok_or_else(|| locate_error!(invalid()))?;
             if domain.receipt(row.row(), ordinal)?.payload_digest != row.native_payload_sha256()
                 || !domain.matches_source(original.source(), &capture.capture, row.row())?
@@ -349,11 +349,13 @@ pub fn validate_projection<Row: RetainedRecord>(
     Ok(())
 }
 
-pub(super) type SelectedRows<'a, Row> = Vec<&'a OriginalProjectionRecord<'a, ExportedRecord<Row>>>;
+/// The index in the supplied capture stays attached when we restore stream order.
+/// A sparse archive or an interleaved stream can make it differ from the native ordinal.
+pub(super) type SelectedRows<'a, Row> = Vec<(usize, &'a OriginalProjectionRecord<'a, ExportedRecord<Row>>)>;
 
 /// Order one selected stream by the original zero-based ordinal. A gap can withhold positions,
 /// but cannot renumber them, supply another capture's row, or turn a missing stream into an empty one.
-pub fn ordered_stream<Row: RetainedRecord>(
+pub(crate) fn ordered_stream<Row: RetainedRecord>(
     original: &dyn OriginalProjection<ExportProjection<Row>>,
     stream: TelemetryStream,
 ) -> Result<SelectedRows<'_, Row>> {
@@ -361,7 +363,7 @@ pub fn ordered_stream<Row: RetainedRecord>(
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let selected = ordered_positions(original, stream)?;
-    for row in &selected {
+    for (_, row) in &selected {
         if row.row().payload_sha256()? != row.native_payload_sha256() {
             return Err(locate_error!(invalid()));
         }
@@ -407,7 +409,7 @@ where
     let mut rows = Vec::new();
     let mut examined = 0;
     for &stream in streams {
-        for row in ordered_stream(original, stream)? {
+        for (_, row) in ordered_stream(original, stream)? {
             examined += 1;
             if P::retains_record(focus, &row.row().record) {
                 let receipt = ExportProjection::<D::Row>::reference(original.source(), original.original(), row)?;
@@ -442,7 +444,7 @@ impl<'a, T> ReferencedRows<'a, T> {
         }
         let rows = ordered_positions(original, stream)?;
         let mut entries = Vec::with_capacity(rows.len());
-        for row in rows {
+        for (_, row) in rows {
             let receipt = ExportProjection::<Row>::reference(original.source(), original.original(), row)?;
             entries.push((project(row.row())?, receipt));
         }
@@ -475,14 +477,19 @@ fn ordered_positions<Row: RetainedRecord>(
     stream: TelemetryStream,
 ) -> Result<SelectedRows<'_, Row>> {
     let count = original.captured_rows(stream).ok_or_else(|| locate_error!(invalid()))?;
-    let mut selected = original.records().iter().filter(|row| row.row().record.stream() == stream).collect::<Vec<_>>();
-    selected.sort_unstable_by_key(|row| row.row_ordinal());
+    let mut selected = original
+        .records()
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.row().record.stream() == stream)
+        .collect::<Vec<_>>();
+    selected.sort_unstable_by_key(|(_, row)| row.row_ordinal());
     if (stream_complete(original, stream) && selected.len() != count as usize)
-        || selected.windows(2).any(|pair| pair[0].row_ordinal() == pair[1].row_ordinal())
+        || selected.windows(2).any(|pair| pair[0].1.row_ordinal() == pair[1].1.row_ordinal())
     {
         return Err(locate_error!(invalid()));
     }
-    for row in &selected {
+    for (_, row) in &selected {
         let export = row.row();
         if row.row_ordinal() >= count || export.capture != original.original().capture {
             return Err(locate_error!(invalid()));

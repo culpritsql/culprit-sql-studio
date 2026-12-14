@@ -89,7 +89,9 @@ impl<'a, T> CapturedRows<'a, T> {
         capture.verified_original()
     }
 
-    fn declared_snapshot<D>(
+    /// Check the requested native family and dataset before selecting measurements.
+    /// This header includes declared sources with missing or empty populations.
+    pub fn declared_snapshot<D>(
         capture: &'a EvidenceCapture<D>,
         dataset: <D::Source as SnapshotEnvelope>::Dataset,
     ) -> Result<&'a StateSnapshotDescription<<D::Source as SnapshotEnvelope>::Dataset>>
@@ -134,7 +136,7 @@ impl<'a, T> CapturedRows<'a, T> {
         let source = original.source();
         let native = source.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
         let selected = Self::snapshot_stream(original, native)?;
-        let records = selected.into_iter().map(|record| T::read(source, &record.row().record));
+        let records = selected.into_iter().map(|(_, record)| T::read(source, &record.row().record));
         Self::group(source.target(), native, records, original.is_read_complete())
     }
 
@@ -151,19 +153,14 @@ impl<'a, T> CapturedRows<'a, T> {
     {
         let source = original.source();
         let native = source.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-        let selected = Self::authenticated_rows(original)?;
         let coverage =
             native.sources.iter().find(|entry| entry.source == name).ok_or_else(|| locate_error!(invalid()))?;
-        let mut rows = Vec::with_capacity(selected.len());
         let mut matching = 0;
-        for entry in selected {
-            let (origin, row, _) = entry?;
+        let entries = Self::verified_rows(original, |_, origin, _| {
             matching += usize::from(origin == name);
-            rows.push(row);
-        }
-        let complete = original.is_read_complete();
-        source.validate_population(rows.iter().copied(), complete)?;
-        Ok((read_outcome(coverage, matching, complete)?, rows))
+        })?;
+        let outcome = read_outcome(coverage, matching, original.is_read_complete())?;
+        Ok((outcome, entries.into_iter().map(|((), row)| row).collect()))
     }
 
     /// Keep each native observation with its exact receipt. A sorted or sparse
@@ -176,18 +173,28 @@ impl<'a, T> CapturedRows<'a, T> {
         Row::Source: SnapshotEnvelope + CapturedPopulation<T, Record = Row>,
         T: SnapshotRow<Row>,
     {
-        let entries = Self::authenticated_rows(original)?
-            .map(|entry| entry.map(|(_, row, receipt)| (receipt, row)))
-            .collect::<Result<Vec<_>>>()?;
-        original.source().validate_population(entries.iter().map(|(_, row)| *row), original.is_read_complete())?;
-        Ok(entries)
+        Self::verified_rows(original, |_, _, receipt| receipt)
     }
 
-    /// The caller validates the complete population before publishing any entry.
-    /// Interpretations without receipt links can drop each proof as they go.
-    fn authenticated_rows<Row>(
+    /// Keep the input position for measurements whose references are selected only
+    /// after a finding exists. It indexes the supplied capture, never the sorted slice.
+    pub fn verified_points<Row>(
         original: &'a dyn OriginalProjection<ExportProjection<Row>>,
-    ) -> Result<impl ExactSizeIterator<Item = Result<(&'a str, &'a T, DiagnosticEvidenceRef)>> + 'a>
+    ) -> Result<Vec<(usize, &'a T)>>
+    where
+        Row: RetainedRecord + 'a,
+        Row::Source: SnapshotEnvelope + CapturedPopulation<T, Record = Row>,
+        T: SnapshotRow<Row>,
+    {
+        Self::verified_rows(original, |position, _, _| position)
+    }
+
+    /// Authenticate and admit the complete population once. Consumers retain only
+    /// the kind of evidence they need and can release each other proof immediately.
+    fn verified_rows<Row, Key>(
+        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+        mut key: impl FnMut(usize, &'a str, DiagnosticEvidenceRef) -> Key,
+    ) -> Result<Vec<(Key, &'a T)>>
     where
         Row: RetainedRecord + 'a,
         Row::Source: SnapshotEnvelope + CapturedPopulation<T, Record = Row>,
@@ -204,11 +211,14 @@ impl<'a, T> CapturedRows<'a, T> {
         {
             return Err(locate_error!(invalid()));
         }
-        Ok(selected.into_iter().map(move |record| {
+        let mut entries = Vec::with_capacity(selected.len());
+        for (position, record) in selected {
             let receipt = ExportProjection::<Row>::reference(source, original.original(), record)?;
             let (origin, row) = T::read(source, &record.row().record).ok_or_else(|| locate_error!(invalid()))?;
-            Ok((origin, row, receipt))
-        }))
+            entries.push((key(position, origin, receipt), row));
+        }
+        source.validate_population(entries.iter().map(|(_, row)| *row), original.is_read_complete())?;
+        Ok(entries)
     }
 
     /// Reconstruct an owned snapshot for native consumers that must retain it. Sparse selections
@@ -226,7 +236,7 @@ impl<'a, T> CapturedRows<'a, T> {
         let selected = Self::snapshot_stream(original, native)?;
         let mut positions = Vec::with_capacity(selected.len());
         let mut observations = Vec::with_capacity(selected.len());
-        for record in selected {
+        for (_, record) in selected {
             let (_, row) = T::read(source, &record.row().record).ok_or_else(|| locate_error!(invalid()))?;
             positions.push(CapturedSnapshotPosition {
                 row_ordinal: record.row_ordinal(),

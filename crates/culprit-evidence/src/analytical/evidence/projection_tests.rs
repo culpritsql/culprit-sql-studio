@@ -130,7 +130,7 @@ fn stream_projection_keeps_original_ordinals_and_requires_an_explicit_read_gap()
     let stream = TelemetryStream::ResourceSamples;
     let original = capture.verified_original().unwrap();
     assert!(ordered_stream(&original, TelemetryStream::OperationalSamples).is_err());
-    assert_eq!(ordered_stream(&original, stream).unwrap()[0].row_ordinal(), 0);
+    assert_eq!(ordered_stream(&original, stream).unwrap()[0].1.row_ordinal(), 0);
 
     capture.captured_rows[0].1 = 3;
     capture.records[0].row_ordinal = 3;
@@ -147,7 +147,10 @@ fn stream_projection_keeps_original_ordinals_and_requires_an_explicit_read_gap()
     capture.records.push(first);
     let original = capture.verified_original().unwrap();
     let selected = ordered_stream(&original, stream).unwrap();
-    assert_eq!(selected.iter().map(|row| row.row_ordinal()).collect::<Vec<_>>(), [0, 2]);
+    assert_eq!(
+        selected.iter().map(|(position, row)| (*position, row.row_ordinal())).collect::<Vec<_>>(),
+        [(1, 0), (0, 2)]
+    );
     capture.records[1].row_ordinal = 3;
     assert!(ordered_stream(&capture.verified_original().unwrap(), stream).is_err());
     capture.records[1].row_ordinal = 4;
