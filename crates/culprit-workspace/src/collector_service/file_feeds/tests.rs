@@ -96,6 +96,58 @@ fn position(manifest: &CollectionManifest) -> FileFeedPosition {
     manifest.description.as_ref().unwrap().observation.file_feed_range().unwrap().end.clone()
 }
 
+#[test]
+fn failure_replay_requires_the_original_file_feed_member_and_complete_record_range() {
+    use culprit_core::facts::NativeFailureRead;
+
+    let fixture = Fixture::new();
+    let record = line("53200");
+    let range = FileFeedRange {
+        feed_id: fixture.feed.id.clone(),
+        previous: None,
+        end: FileFeedPosition {
+            segment: 0,
+            file_id: digest(b"segment-zero"),
+            offset: record.len() as u64,
+            anchor: digest(record.as_bytes()),
+            sealed: false,
+        },
+    };
+    let source = fixture.feed.description(range, &fixture.epoch, chrono::Utc::now(), 1).unwrap();
+    let page = fixture
+        .feed
+        .config
+        .decoder
+        .decode(record.as_bytes(), true, limits(&fixture.request.budget), &fixture.epoch)
+        .unwrap();
+    let [TelemetryRecord::Operational(point)] = page.records.as_slice() else { panic!() };
+    let read = NativeFailureRead::bind(&source).expect("the complete declared file range is a native read");
+    assert!(read.restore([point]).is_ok());
+
+    let mut renamed = source.clone();
+    renamed.source = digest(b"other-feed");
+    let mut unqualified = source.clone();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut unqualified.partition else { unreachable!() };
+    *epoch = None;
+    let mut wrong_member = source.clone();
+    let CollectionTarget::Shared(member) = &mut wrong_member.target else { unreachable!() };
+    member.native = NativeIdentity::new("other-instance");
+    let mut truncated = source.clone();
+    let SourceObservation::Snapshot { header: Some(SnapshotCaptureHeader::FileFeed(range)), .. } =
+        &mut truncated.observation
+    else {
+        unreachable!()
+    };
+    range.end.offset = 0;
+    range.end.anchor = digest(&[]);
+    let mut different_read = source;
+    let SourceObservation::Snapshot { header, .. } = &mut different_read.observation else { unreachable!() };
+    *header = Some(SnapshotCaptureHeader::LocalResource { database_writable: true });
+    for invalid in [renamed, unqualified, wrong_member, truncated, different_read] {
+        assert!(NativeFailureRead::bind(&invalid).is_none());
+    }
+}
+
 #[tokio::test]
 async fn rotation_and_restart_resume_exactly_at_complete_records_and_never_export_sql() {
     let fixture = Fixture::new();

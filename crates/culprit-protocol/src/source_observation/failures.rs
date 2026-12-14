@@ -1,6 +1,6 @@
 //! The original collection fixes the event owner, declared row limit and read clocks.
 //! An incomplete archive can lose records, but cannot supply extras or change the source.
-use super::{CollectionSource, SourceObservation};
+use super::{CollectionSource, SnapshotCaptureHeader, SourceObservation};
 use crate::{CollectionTarget, DatasetFields, invalid_page, valid_key};
 use culprit_model::{
     EngineId, Result, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
@@ -25,7 +25,13 @@ impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
     where
         Self: 'source,
     {
-        let Self::Snapshot { snapshot, header: None, scope: None } = source.observation() else { return None };
+        // A file feed adds a position to the same native event population.
+        // Partition admission verifies the assigned member, epoch and complete byte range.
+        let Self::Snapshot { snapshot, header: None | Some(SnapshotCaptureHeader::FileFeed(_)), scope: None } =
+            source.observation()
+        else {
+            return None;
+        };
         let [coverage] = snapshot.sources.as_slice() else { return None };
         let (target, _) = source.target_partition();
         if !matches!(snapshot.dataset, DatasetFields::NativeFailures)
