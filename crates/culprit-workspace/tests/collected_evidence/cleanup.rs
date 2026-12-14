@@ -293,7 +293,14 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
                 snapshot.sources.iter_mut().find(|source| source.source == source_id::VERSION_STORE).unwrap().source =
                     row.source.to_string();
             }
-            "scope" => counter.scope = culprit_model::MeasurementScope::Server,
+            "scope" => {
+                counter.scope = culprit_model::MeasurementScope::Server;
+                assert!(!row.is_valid(), "a server gauge cannot be carried by a database envelope");
+                let record = TelemetryRecord::Operational(row.clone());
+                assert!(ExportedRecord::new(&original, capture.capture(), record).is_err());
+                // A coherent server envelope still cannot supply the database version gauge.
+                row.scope = culprit_model::MeasurementScope::Server;
+            }
             "unit" => counter.unit = CounterUnit::Bytes,
             "native-name" => counter.native_name = "different_native_counter".into(),
             _ => unreachable!(),
