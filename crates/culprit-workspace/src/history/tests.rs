@@ -321,6 +321,42 @@ fn observed_index_age_stops_at_an_unreadable_scan_even_with_a_warm_timeline() {
 }
 
 #[test]
+fn observed_index_age_uses_only_consecutive_measurements_of_the_same_counter_source() {
+    use culprit_model::{ResolvedServer, identity::ScanReference};
+
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MYSQL).unwrap();
+    let server = mariadb_userstat_demo().server;
+    let current = ResolvedServer::open(&server, owner).unwrap();
+    let now = "2026-10-11T08:00:00Z";
+    let latest = ScanReference::dated("2026-10-09T08:00:00Z");
+    let mut switched = server.clone();
+    switched.capabilities.push(Capability::PerformanceSchema);
+    for (stamp, prior_server, recorded) in [
+        ("2026-10-04T08:00:00Z", switched.clone(), true),
+        ("2026-10-10T08:00:00Z", server.clone(), false),
+        ("2026-10-09T08:00:00Z", server.clone(), false),
+        ("invalid", server.clone(), false),
+    ] {
+        let boundary = ScanReference::dated(stamp);
+        let prior = [Some((latest.clone(), server.clone())), Some((boundary.clone(), prior_server))]
+            .into_iter()
+            .chain(std::iter::from_fn(|| panic!("read past a break in the counter evidence")));
+        let mut inputs = Vec::new();
+        let start = ages::observed_counter_start(current, now, prior, &mut inputs);
+        assert_eq!(start.as_deref(), Some(latest.taken_at.as_str()));
+        let mut expected = vec![latest.clone()];
+        if recorded {
+            expected.push(boundary);
+        }
+        assert_eq!(inputs, expected);
+    }
+    let current = ResolvedServer::open(&switched, owner).unwrap();
+    let unnecessary = std::iter::from_fn(|| panic!("the current source supplies its own clock"));
+    assert_eq!(ages::observed_counter_start(current, now, unnecessary, &mut Vec::new()), None);
+}
+
+#[test]
 fn index_age_uses_its_database_and_past_scans() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();

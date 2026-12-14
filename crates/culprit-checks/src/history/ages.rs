@@ -1,7 +1,9 @@
 //! Select the latest reliable lower bound for index age, including resets of usage counters.
 use crate::views::history_diff::{SAME_TIME, USAGE};
 use culprit_model::{
+    CounterStartOverride, ResolvedServer, ServerInfo,
     events::{EventAction, EventKind, EventSource, EventTable},
+    identity::ScanReference,
     period::epoch,
 };
 
@@ -26,6 +28,44 @@ impl Evidence<'_> {
     pub fn is_usage_reset(&self) -> bool {
         self.kind == EventKind::StatsReset && self.object == Some(USAGE)
     }
+}
+
+/// Bound the number of saved reports read to establish an observed usage period.
+const USAGE_SCANS: usize = 10;
+
+fn uses_observed_counters(server: ResolvedServer<'_>) -> bool {
+    server.server_policy().is_ok_and(|policy| {
+        matches!(server.engine().spec().counter_start_override(policy), Some(CounterStartOverride::ObservedOnly(_)))
+    })
+}
+
+/// Walk the same database's scans newest first. A missing or unqualified observation
+/// is a gap: an earlier counter source cannot establish continuity across it.
+pub fn observed_counter_start(
+    current: ResolvedServer<'_>,
+    taken_at: &str,
+    prior: impl Iterator<Item = Option<(ScanReference, ServerInfo)>>,
+    inputs: &mut Vec<ScanReference>,
+) -> Option<String> {
+    if !uses_observed_counters(current) {
+        return None;
+    }
+    let mut before = epoch(taken_at)?;
+    let mut since = taken_at.to_owned();
+    for observation in prior.take(USAGE_SCANS) {
+        let Some((scan, server)) = observation else { break };
+        let Some(at) = epoch(&scan.taken_at).filter(|at| *at < before) else { break };
+        let Ok(resolved) = ResolvedServer::open(&server, current.engine()) else { break };
+        if !uses_observed_counters(resolved) {
+            // A recorded change of source explains why the observed period stops here.
+            inputs.push(scan);
+            break;
+        }
+        since.clone_from(&scan.taken_at);
+        inputs.push(scan);
+        before = at;
+    }
+    Some(since)
 }
 
 /// A creation is no earlier than the counters that observed it.
