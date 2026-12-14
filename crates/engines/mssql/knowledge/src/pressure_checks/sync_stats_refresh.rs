@@ -17,7 +17,7 @@ const HIGH_HOURLY_WAIT_MS: f64 = 60_000.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("sync-stats-refresh").expect("declared check ID");
-    let mut declaration = super::declaration(
+    super::declaration(
         id,
         Category::Configuration,
         &[Requirement::Observed(
@@ -28,8 +28,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             title: culprit_model::t!("check.sync_stats_refresh.info.title"),
             description: culprit_model::t!("check.sync_stats_refresh.info.description"),
         },
-    );
-    declaration
+    )
 });
 
 pub struct SyncStatsRefreshDiagnosis {
