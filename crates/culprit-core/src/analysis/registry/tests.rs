@@ -170,6 +170,91 @@ fn the_configuration_declaration_cannot_certify_absence_without_settings() {
 }
 
 #[test]
+fn every_shipped_gate_is_declared_once_and_only_native_observations_need_a_binding() {
+    use culprit_check_kit::evidence::requirements::Requirement;
+    for check in crate::analysis::checks::builtins() {
+        let declaration = check.declaration();
+        assert!(!declaration.requires.is_empty(), "{}", declaration.id);
+        let native = declaration.requires.iter().filter(|r| matches!(r, Requirement::Additional(_))).count();
+        assert_eq!(native, usize::from(check.observation().is_some()), "{}", declaration.id);
+    }
+}
+
+fn verify_native_observation(mut snapshot: crate::SnapshotDraft, declaration: &'static culprit_check_kit::CheckDecl) {
+    use culprit_check_kit::evidence::requirements::Requirement;
+    use culprit_model::{SourceId, SourceOutcome, SourceState, engine_access::EngineAccess};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = roster.require(&snapshot.server.engine).unwrap();
+    let access = EngineAccess::admitted(engine);
+    let check = crate::analysis::checks::builtins().find(|c| std::ptr::eq(c.declaration(), declaration)).unwrap();
+    let [Requirement::Additional(sources)] = declaration.requires else { panic!("missing native evidence gate") };
+    assert!(declaration.applies(engine));
+    snapshot.sources.retain(|row| !sources.contains(&row.source.as_str()));
+    snapshot.sources.extend(sources.iter().map(|name| SourceOutcome {
+        source: SourceId::parse(name).unwrap(),
+        state: SourceState::Collected,
+        reason: None,
+    }));
+    assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Available), "{}", declaration.id);
+    assert!(matches!(
+        crate::analysis::evidence::assess_in(declaration.requires, &snapshot, access),
+        CheckEvidence::Unavailable(_)
+    ));
+    let mut empty = snapshot.clone();
+    empty.observations.clear();
+    assert!(matches!(check.evidence_in(&empty, access), CheckEvidence::Insufficient(_)), "{}", declaration.id);
+    if !sources.is_empty() {
+        snapshot.sources.last_mut().unwrap().state = SourceState::Partial;
+        empty.sources.last_mut().unwrap().state = SourceState::Partial;
+        assert!(matches!(check.evidence_in(&snapshot, access), CheckEvidence::Insufficient(_)));
+        assert!(matches!(check.evidence_in(&empty, access), CheckEvidence::Unavailable(_)));
+    }
+}
+
+#[test]
+fn five_native_gates_distinguish_measured_zero_missing_bindings_and_partial_reads() {
+    use crate::analysis::waits::snapshot_with;
+    use culprit_mysql_knowledge::galera::ClusterHealth;
+    use culprit_portable_roster::engine_ids::{CLICKHOUSE, MYSQL, SQLITE};
+    use culprit_postgres_knowledge::maintenance::FreezeAge;
+    use culprit_sqlite_knowledge::{checks::diagnoses, file::SqliteFileHealth};
+
+    verify_native_observation(snapshot_with(CLICKHOUSE), &culprit_clickhouse_knowledge::health::check::DECLARATION);
+
+    let mut cluster = snapshot_with(MYSQL);
+    crate::facts::mysql::set_cluster_health(
+        &mut cluster,
+        Some(ClusterHealth { ready: Some(true), flow_control_paused: Some(0.0), ..Default::default() }),
+    )
+    .unwrap();
+    verify_native_observation(cluster, &culprit_mysql_knowledge::checks::CLUSTER_HEALTH);
+
+    let mut transactions = snapshot_with(POSTGRES);
+    crate::facts::postgres::set_multixacts(
+        &mut transactions,
+        vec![FreezeAge { subject: "table public.orders".into(), age: 0.0, freeze_max_age: Some(400_000_000.0) }],
+    );
+    verify_native_observation(transactions, &culprit_postgres_knowledge::multixact::DECLARATION);
+
+    let mut file = snapshot_with(SQLITE);
+    crate::facts::sqlite::set_file_health(&mut file, Some(SqliteFileHealth { wal_bytes: Some(0.0), before: None }))
+        .unwrap();
+    verify_native_observation(file, &diagnoses::WAL);
+
+    let mut logged = snapshot_with(SQLITE);
+    logged.push_log_failure(culprit_model::workload::LoggedFailure {
+        query_id: "statement".into(),
+        statement: "select 1".into(),
+        code: "busy".into(),
+        count: 1.0,
+        first_at: None,
+        last_at: None,
+    });
+    verify_native_observation(logged, &diagnoses::LOG_ERRORS);
+}
+
+#[test]
 fn native_declarations_select_only_their_own_roster_and_publish_their_capability_gate() {
     use culprit_portable_roster::engine_ids::MYSQL;
     let roster = culprit_portable_roster::builtin_roster();

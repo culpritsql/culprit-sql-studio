@@ -1,8 +1,9 @@
-use super::{Finding, LockTimeCheck, QueryStat, WaitClass, t};
+use super::{Finding, LockTimeCheck, QueryStat, t};
 use crate::SnapshotDraft as Snapshot;
 use crate::WaitStat;
 use culprit_model::format;
 use culprit_model::plan_leaves::{Severity, Unit};
+use culprit_model::waits::WaitClass;
 use culprit_model::{
     waits::QueryWaitCoverage,
     workload::{Spread, Timeline, TimelineSource},

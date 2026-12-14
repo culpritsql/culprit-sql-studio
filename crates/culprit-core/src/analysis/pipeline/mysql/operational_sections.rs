@@ -10,13 +10,7 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
         report.project(|snapshot, _| super::explained_session_memory(snapshot), NativeDetail::SessionMemory)
     }),
     slot::GROUP_REPLICATION.bind(|report| {
-        if let Some(reports) = super::group_replication::explain(report.snapshot) {
-            report.retained(NativeDetail::GroupReplication(reports));
-        }
+        report.project(|snapshot, _| super::group_replication::explain(snapshot), NativeDetail::GroupReplication)
     }),
-    slot::GALERA.bind(|report| {
-        if let Some(reports) = super::galera::explain(report.snapshot) {
-            report.retained(NativeDetail::Galera(reports));
-        }
-    }),
+    slot::GALERA.bind(|report| report.project(|snapshot, _| super::galera::explain(snapshot), NativeDetail::Galera)),
 ];

@@ -61,11 +61,15 @@ fn a_foreign_snapshot_does_not_publish_withdrawn_sql_server_change_history() {
     let original = RecordedOperationalRead::Unavailable {
         reason: culprit_model::message!("view.change_capture.history.sharing_withheld"),
     };
-    crate::facts::mssql::set_change_capture(
-        &mut snapshot,
-        serde_json::from_value(serde_json::json!({"cdc":[original.clone()],"change_feed":[original]})).unwrap(),
-    )
-    .unwrap();
+    let saved = snapshot.observations.clone();
+    assert!(
+        crate::facts::mssql::set_change_capture(
+            &mut snapshot,
+            serde_json::from_value(serde_json::json!({"cdc":[original.clone()],"change_feed":[original]})).unwrap(),
+        )
+        .is_err()
+    );
+    assert_eq!(snapshot.observations, saved);
     let access = crate::analysis::test_engine_access(&snapshot);
     let reports = operational_reports::explain(&mut snapshot, access).unwrap();
     assert!(reports.cdc().is_none());

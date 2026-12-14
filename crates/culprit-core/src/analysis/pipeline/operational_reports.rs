@@ -61,11 +61,6 @@ impl ReportPreparation<'_> {
     pub(super) fn generic(&mut self, section: culprit_model::GenericSection) {
         self.sections.push(Ok(ReportSection::Generic(Box::new(section))));
     }
-
-    /// The original owns its engine independently of the current scan.
-    pub(super) fn retained(&mut self, detail: NativeDetail) {
-        self.sections.push(detail.bind(self.origin.clone()));
-    }
 }
 
 type Contribute = fn(&mut ReportPreparation<'_>);
@@ -168,44 +163,41 @@ mod tests {
     }
 
     #[test]
-    fn independent_replication_originals_use_their_own_owner() {
+    fn independent_replication_originals_require_the_same_engine_as_the_scan() {
+        use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES};
         use telemetry::RecordedOperationalRead;
 
-        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
-        crate::facts::mysql::GALERA.replace_for_test(
-            &mut snapshot,
-            vec![RecordedOperationalRead::Unavailable {
-                reason: culprit_model::message!("view.galera.sharing_withheld"),
-            }],
-        );
-        crate::facts::mysql::GROUP_REPLICATION.replace_for_test(
-            &mut snapshot,
-            vec![RecordedOperationalRead::Unavailable {
-                reason: culprit_model::message!("view.group_replication.sharing_withheld"),
-            }],
-        );
-        let both = culprit_portable_roster::builtin_subset(&[
-            culprit_portable_roster::engine_ids::POSTGRES,
-            culprit_portable_roster::engine_ids::MYSQL,
-        ])
-        .unwrap();
+        let attach = |snapshot: &mut Snapshot| {
+            crate::facts::mysql::GALERA.replace_for_test(
+                snapshot,
+                vec![RecordedOperationalRead::Unavailable {
+                    reason: culprit_model::message!("view.galera.sharing_withheld"),
+                }],
+            );
+            crate::facts::mysql::GROUP_REPLICATION.replace_for_test(
+                snapshot,
+                vec![RecordedOperationalRead::Unavailable {
+                    reason: culprit_model::message!("view.group_replication.sharing_withheld"),
+                }],
+            );
+        };
+        let both = culprit_portable_roster::builtin_subset(&[POSTGRES, MYSQL]).unwrap();
         let pipeline = super::super::Pipeline::builtin();
-        let report = pipeline
-            .run_admitted(
-                snapshot.clone(),
-                &both,
-                both.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
-            )
-            .unwrap();
+        let mut snapshot = crate::analysis::waits::snapshot_with(MYSQL);
+        attach(&mut snapshot);
+        let report = pipeline.run_admitted(snapshot.clone(), &both, both.require(&MYSQL).unwrap()).unwrap();
         assert_eq!(report.sections.galera().unwrap()[0].sources[0].state, SourceState::Unavailable);
         assert_eq!(report.sections.group_replication().unwrap()[0].sources[0].state, SourceState::Unavailable);
 
-        let narrow = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
-        let error = pipeline
-            .run_admitted(snapshot, &narrow, narrow.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap())
-            .unwrap_err();
-        let excluded = narrow.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap_err();
+        let narrow = culprit_portable_roster::builtin_subset(&[POSTGRES]).unwrap();
+        let error = crate::ResolvedSnapshot::resolve(&snapshot, &narrow).err().unwrap();
+        let excluded = narrow.require(&MYSQL).unwrap_err();
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(excluded).unwrap());
+
+        let mut foreign = crate::analysis::waits::snapshot_with(POSTGRES);
+        attach(&mut foreign);
+        assert!(foreign.checked_pair().is_err());
+        assert!(pipeline.run_admitted(foreign, &both, both.require(&POSTGRES).unwrap()).is_err());
     }
 
     #[test]

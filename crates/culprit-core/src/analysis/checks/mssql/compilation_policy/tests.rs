@@ -1,6 +1,7 @@
-use super::{CompilationPolicyCheck, source_id, t};
+use super::{CompilationPolicyCheck, t};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::views::compilation::{policy::tests::measured_recompile, tests::native};
+use crate::source_id;
 use crate::{QueryCosts, telemetry::*};
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::finding::{VerificationBasis, WorkloadDependency};
