@@ -1285,7 +1285,6 @@ dependencies = [
  "futures-util",
  "serde",
  "serde_json",
- "sha2 0.11.1",
  "tokio",
  "ts-rs",
 ]
@@ -1463,7 +1462,6 @@ dependencies = [
  "futures-util",
  "mysql_async",
  "rustls",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -1739,7 +1737,6 @@ dependencies = [
  "culprit-protocol",
  "futures-util",
  "serde",
- "serde_json",
  "tokio",
 ]
 

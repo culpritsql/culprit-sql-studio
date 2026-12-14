@@ -14,7 +14,6 @@ native-plan-codecs = ["culprit-portable-roster/plan-codecs", "culprit-mssql/plan
 
 [dependencies]
 async-trait.workspace = true
-chrono.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-clickhouse-knowledge.workspace = true
 culprit-mssql.workspace = true
@@ -37,15 +36,13 @@ culprit-sqlite-portable = { path = "../engines/sqlite/portable", default-feature
 culprit-clickhouse-portable = { path = "../engines/clickhouse/portable", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 ts-rs.workspace = true
 
-tokio = { workspace = true, features = ["io-util"] }
-
 [dev-dependencies]
+chrono.workspace = true
 culprit-mssql = { workspace = true, features = ["plan-codecs"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 futures-util.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["test-support"] }
