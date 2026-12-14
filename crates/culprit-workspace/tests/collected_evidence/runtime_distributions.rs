@@ -175,6 +175,49 @@ async fn warehouse_gaps_preserve_each_native_sources_unavailability_or_inapplica
     }
 }
 
+#[test]
+fn a_distribution_and_an_ordinary_gauge_cannot_exchange_receipts() {
+    use culprit_model::{
+        CaptureIdentity,
+        native_counters::{CounterUnit, NativeCounterSample},
+    };
+
+    let (source, rows) = runtime_distribution_evidence_cases().remove(0);
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = roster.require(&source.target.engine()).unwrap();
+    let capture = CaptureIdentity { observation_id: "native-runtime".into(), revision: None };
+    let point = &rows[0];
+    let row = point.operational().unwrap();
+    let gauge = NativeCounterSample::gauge(
+        "count",
+        1,
+        CounterUnit::Count,
+        MeasurementScope::Database,
+        "native-object",
+        "native-column",
+    );
+    let unrelated = TelemetryRecord::Operational(culprit_core::Observation::sample(
+        row.source.clone(),
+        gauge.key.clone(),
+        culprit_core::ObservationBody::CounterSample(gauge),
+    ));
+    let mut ordinary = source.clone();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut ordinary.observation else { panic!() };
+    snapshot.dataset = SnapshotDataset::Operational;
+    for (description, body, supported) in
+        [(&source, point, true), (&ordinary, &unrelated, true), (&source, &unrelated, false), (&ordinary, point, false)]
+    {
+        let exported = ExportedRecord::new_in(description, &capture, body.clone(), engine);
+        assert_eq!(exported.is_ok(), supported, "export {:?}", description.observation.snapshot_dataset());
+        assert_eq!(
+            body.validate_retained_native_row(description).is_ok(),
+            supported,
+            "replay {:?}",
+            description.observation.snapshot_dataset()
+        );
+    }
+}
+
 #[tokio::test]
 async fn wrong_dataset_family_subject_scope_or_capture_clock_is_rejected() {
     for shape in ["dataset", "family", "subject", "scope", "clock"] {
