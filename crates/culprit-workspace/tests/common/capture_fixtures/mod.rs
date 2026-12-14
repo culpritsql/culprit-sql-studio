@@ -173,7 +173,7 @@ pub fn assert_statement_work_capture(
             _ => panic!("native counter point"),
         })
         .collect();
-    assert!(StatementCounterSnapshot::from_source(source, rows).unwrap().is_valid());
+    assert!(SourceObservation::statement_counter_snapshot(source, rows).unwrap().is_valid());
 }
 
 pub fn assert_operational_capture(

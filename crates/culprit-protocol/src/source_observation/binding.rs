@@ -47,6 +47,8 @@ pub trait SampleProof {
 pub trait SnapshotProof<D>: Sized {
     type Source;
     type Row;
+    fn scope_database_writable(&self) -> Option<bool>;
+
     /// The caller has checked the requested dataset and bounded population.
     /// The owner verifies the native scope against this exact selection.
     fn matches_selection_scope(

@@ -1,11 +1,11 @@
 import type { MeasurementScope } from "../gen/MeasurementScope";
 import type { ResetMarker } from "../gen/ResetMarker";
 import type { SharedDetail } from "../gen/SharedDetail";
-import type { StatementCounterSnapshot } from "../gen/StatementCounterSnapshot";
 import { findingMetric } from "../lib/format";
 import { key, t } from "../lib/i18n";
 import { nativeIdentityKey } from "../lib/native-identity";
 import { observationRows } from "../lib/observation-rows";
+import type { StatementCounterSnapshot } from "../lib/observations";
 import { NativeReference, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
 

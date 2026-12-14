@@ -68,6 +68,15 @@ impl SnapshotProof<SnapshotDataset> for EngineFact {
     type Row = crate::telemetry::ActivityObservation;
     type Source = crate::telemetry::CollectionDescription;
 
+    fn scope_database_writable(&self) -> Option<bool> {
+        match self {
+            Self::Mssql(fact) => fact.scope_database_writable(),
+            Self::Postgres(fact) => fact.scope_database_writable(),
+            Self::Mysql(fact) => fact.scope_database_writable(),
+            Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
+        }
+    }
+
     fn matches_selection_scope(
         &self,
         source: &Self::Source,

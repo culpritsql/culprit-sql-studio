@@ -10,7 +10,6 @@ import type { RecordedSourceAcquisition } from "../gen/RecordedSourceAcquisition
 import type { SequenceCapacity } from "../gen/SequenceCapacity";
 import type { Snapshot } from "../gen/Snapshot";
 import type { SpaceUsage } from "../gen/SpaceUsage";
-import type { StatementCounterSnapshot } from "../gen/StatementCounterSnapshot";
 import { adapterFor, type EngineAdapters } from "./engine-adapters";
 import { ENGINES } from "./engines";
 
@@ -64,4 +63,5 @@ export const indexUsageScope = (snapshot: HasObservations): IndexUsageScope | nu
 export const posture = (snapshot: HasObservations): PostureSnapshot | null => firstOfKind(snapshot, "posture");
 export const sourceAcquisitions = (snapshot: HasObservations): RecordedSourceAcquisition[] => allOfKind(snapshot, "source-acquisition");
 export const providerAcquisition = (snapshot: HasObservations): RecordedProviderAcquisition | null => firstOfKind(snapshot, "provider-acquisition");
+export type StatementCounterSnapshot = BodyOfKind<"statement-work">;
 export const statementWork = (snapshot: HasObservations): StatementCounterSnapshot | null => firstOfKind(snapshot, "statement-work");

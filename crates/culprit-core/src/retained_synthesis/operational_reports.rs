@@ -71,9 +71,9 @@ pub fn explain_in(
             Ok(LocalSnapshotReport::Jobs { report: Box::new(report), section: Box::new(section) })
         }
         LocalCaptureAnalysisKind::StatementWork => {
-            let native = StatementCounterSnapshot::retained_read(
+            let native = SourceObservation::statement_counter_read(
                 source,
-                read.observations.iter().map(crate::Observation::statement_point),
+                read.observations.iter().map(Some),
                 read.read_complete,
             )?;
             Ok(LocalSnapshotReport::StatementWork(Box::new(crate::analysis::statement_work::explain_read(

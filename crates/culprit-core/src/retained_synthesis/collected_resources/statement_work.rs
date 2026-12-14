@@ -11,9 +11,9 @@ pub fn statement_work_in(
 ) -> Result<CollectedResourceAnalysis<StatementWorkReport>> {
     let input = CapturedState::new(capture, SnapshotDataset::StatementCounters)?;
     input.database()?;
-    let read = crate::telemetry::StatementCounterSnapshot::retained_read(
+    let read = crate::telemetry::SourceObservation::statement_counter_read(
         capture.source(),
-        input.rows().iter().map(|row| row.statement_point()),
+        input.rows().iter().copied().map(Some),
         capture.is_read_complete(),
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;

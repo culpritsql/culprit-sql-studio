@@ -133,7 +133,8 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
         }
     }
     assert!(!observations.is_empty(), "the owned seeded fixture contains native statement entries");
-    let counters = StatementCounterSnapshot::from_source(description, observations).unwrap();
+    let counters =
+        culprit_core::telemetry::SourceObservation::statement_counter_snapshot(description, observations).unwrap();
     assert!(counters.is_valid());
     assert_eq!(counters.context.as_deref(), Some(context));
     assert_eq!(description.observation.range().unwrap(), TelemetryRange::Current);

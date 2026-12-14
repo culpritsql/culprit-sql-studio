@@ -1,6 +1,6 @@
 use super::{DerivedIncidentQuery, DerivedQueryIdentity, FindingContext, Result, TelemetryRecord, invalid};
 use crate::evidence::{NativeProjection, NativeRange};
-use crate::telemetry::StatementCounterEvidence as _;
+use crate::telemetry::SourceObservation;
 use culprit_evidence::original_projection::{
     analysis::AnalysisBudget, finding::FindingEvidence, window::history::index::HistoryInput,
 };
@@ -57,13 +57,15 @@ pub fn from_record(original: &NativeProjection<'_>, position: usize) -> Result<O
             key,
             body: crate::ObservationBody::StatementCounters(sample),
             ..
-        }) if sample.fits_source_scope(original.source()) && sample.key()? == *key => Ok(Some(DerivedIncidentQuery {
-            causal_role: None,
-            identity: Some(DerivedQueryIdentity::StatementCounters(sample.identity.clone())),
-            sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-            caller: None,
-            evidence: vec![original.reference(position)?],
-        })),
+        }) if SourceObservation::accepts_statement_counter(original.source(), sample) && sample.key()? == *key => {
+            Ok(Some(DerivedIncidentQuery {
+                causal_role: None,
+                identity: Some(DerivedQueryIdentity::StatementCounters(sample.identity.clone())),
+                sql: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+                caller: None,
+                evidence: vec![original.reference(position)?],
+            }))
+        }
         TelemetryRecord::QueryRuntime(_) => {
             let history = HistoryInput::<NativeRange>::require(original)?.index(None)?;
             history.incident_query(position)
