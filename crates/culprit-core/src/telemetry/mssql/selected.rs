@@ -17,7 +17,7 @@ impl CollectionDescription {
         else {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         };
-        scope.selected_read(snapshot, &self.target, &self.partition, &self.source, &self.continuity)
+        scope.selected_read(snapshot, self)
     }
 
     fn current_coverage<P: CurrentPoint>(&self) -> Option<&StateSourceCoverage> {

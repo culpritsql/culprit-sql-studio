@@ -15,6 +15,7 @@ use culprit_protocol::{
 };
 use serde::Serialize;
 
+mod operational;
 mod scope;
 
 impl<Request, Source, Row, Session> MssqlFact<Request, Source, Row, Session> {

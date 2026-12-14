@@ -537,17 +537,6 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn accepts_retained_operational_row(
-        &self,
-        snapshot: &crate::telemetry::StateSnapshotDescription,
-        row: &crate::Observation,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.accepts_retained_operational_row(snapshot, row),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => true,
-        }
-    }
-
     pub(crate) fn accepts_scoped_operational_row(
         &self,
         source: &crate::telemetry::CollectionDescription,
@@ -555,21 +544,10 @@ impl EngineFact {
         row: &crate::Observation,
     ) -> culprit_model::error::Result<Option<bool>> {
         match self {
-            Self::Mssql(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
+            Self::Mssql(fact) => fact.accepts_scoped_operational_row(source, row).map(Some),
             Self::Postgres(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
             Self::Mysql(fact) => fact.accepts_scoped_operational_row(source, snapshot, row),
             Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => Ok(None),
-        }
-    }
-
-    pub(crate) fn fits_focused_request_memory_source(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        result: &crate::telemetry::ActivityRequestMemoryFocusResult,
-    ) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.fits_focused_request_memory_source(source, result),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 
