@@ -10,7 +10,7 @@ use crate::telemetry::MssqlDiagnosticSignal;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::NativeDiagnosticReport;
 use crate::telemetry::{
-    ActivityRequestFocus, ActivityRequestMemoryFocusResult, DiagnosticFocus, DiagnosticMemoryRow, DiagnosticReport,
+    ActivityRequestFocus, ActivityRequestMemoryFocusResult, DiagnosticFocus, DiagnosticOriginalRow, DiagnosticReport,
     ExecutionGrantObservation, MAX_DIAGNOSTIC_INPUTS, analyze_diagnostic_memory,
 };
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
@@ -157,6 +157,10 @@ fn captured(
     (source, input, rows)
 }
 
+fn grant_records(rows: &[(DiagnosticEvidenceRef, ExecutionGrantObservation)]) -> Vec<TelemetryRecord> {
+    rows.iter().map(|(_, grant)| grant_record(grant)).collect()
+}
+
 fn grant_record(value: &ExecutionGrantObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(crate::Observation::engine_sample(
         value.source.clone(),
@@ -167,7 +171,7 @@ fn grant_record(value: &ExecutionGrantObservation) -> TelemetryRecord {
 
 #[test]
 fn focused_admission_must_check_the_record_around_the_grant_before_interpreting_it() {
-    use crate::telemetry::{DiagnosticOriginalRow, FocusedAnalysisInput};
+    use crate::telemetry::FocusedAnalysisInput;
 
     let baseline = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let (source, capture, rows) = captured(focus(&baseline), RequestMemoryMembership::Observed);
@@ -288,10 +292,8 @@ fn an_exact_waiting_or_granted_point_explains_the_original_request_without_claim
             .unwrap();
             rows[0].0 = DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, 0).unwrap();
         }
-        let native = rows
-            .iter()
-            .map(|(reference, observation)| DiagnosticMemoryRow { reference, observation })
-            .collect::<Vec<_>>();
+        let records = grant_records(&rows);
+        let native = super::original_rows(&rows, &records);
         let update =
             analyze_diagnostic_memory(&source, &input, &native, &observed.checkpoint, "2020-01-01T01:00:00Z", None)
                 .unwrap();
@@ -326,8 +328,8 @@ fn no_matching_or_unverified_grant_never_proves_the_original_request_disappeared
 fn the_original_subject_is_found_by_native_identity_and_every_peer_receipt_enters_history() {
     let baseline = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let (source, input, rows) = with_peers(focus(&baseline), 199);
-    let native =
-        rows.iter().map(|(reference, observation)| DiagnosticMemoryRow { reference, observation }).collect::<Vec<_>>();
+    let records = grant_records(&rows);
+    let native = super::original_rows(&rows, &records);
     let update =
         analyze_diagnostic_memory(&source, &input, &native, &baseline.checkpoint, "2020-01-01T01:00:00Z", None)
             .unwrap();
@@ -354,8 +356,8 @@ fn a_larger_plugin_roster_preserves_raw_evidence_and_records_explicit_analysis_b
     let baseline = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let (source, input, rows) = with_peers(focus(&baseline), MAX_DIAGNOSTIC_INPUTS);
     let raw = rows.clone();
-    let native =
-        rows.iter().map(|(reference, observation)| DiagnosticMemoryRow { reference, observation }).collect::<Vec<_>>();
+    let records = grant_records(&rows);
+    let native = super::original_rows(&rows, &records);
     let update =
         analyze_diagnostic_memory(&source, &input, &native, &baseline.checkpoint, "2020-01-01T01:00:00Z", None)
             .unwrap();
@@ -376,16 +378,17 @@ fn restored_grant_peers_keep_their_own_receipt_and_original_metrics_in_any_order
         observation: rows[2].0.clone(),
         peers: vec![rows[0].0.clone(), rows[1].0.clone()],
     });
-    assert!(report.matches_request_memory_input(&source, rows.iter().rev().map(|(receipt, row)| (receipt, row))));
+    let records = grant_records(&rows);
+    let mut reversed = super::original_rows(&rows, &records);
+    reversed.reverse();
+    assert!(report.matches_request_memory_input(&source, &reversed));
     let mut changed = rows[0].1.clone();
     changed.wait_ms = Some("10000".into());
     assert!(changed.is_valid());
     assert_eq!(changed.key().unwrap(), rows[0].1.key().unwrap());
     for (first, second) in [(&rows[1].1, &rows[0].1), (&changed, &rows[1].1)] {
-        assert!(!report.matches_request_memory_input(
-            &source,
-            [(&rows[0].0, first), (&rows[1].0, second), (&rows[2].0, &rows[2].1)],
-        ));
+        let replaced = [grant_record(first), grant_record(second), grant_record(&rows[2].1)];
+        assert!(!report.matches_request_memory_input(&source, &super::original_rows(&rows, &replaced)));
     }
 }
 
@@ -400,8 +403,8 @@ fn focused_grant_receipts_cannot_claim_a_position_outside_their_read() {
         peers: vec![rows[0].0.clone()],
     });
     assert!(!detached.is_valid());
-    let native =
-        rows.iter().map(|(reference, observation)| DiagnosticMemoryRow { reference, observation }).collect::<Vec<_>>();
+    let records = grant_records(&rows);
+    let native = super::original_rows(&rows, &records);
     assert!(
         analyze_diagnostic_memory(&source, &input, &native, &baseline.checkpoint, "2020-01-01T01:00:00Z", None)
             .is_err()

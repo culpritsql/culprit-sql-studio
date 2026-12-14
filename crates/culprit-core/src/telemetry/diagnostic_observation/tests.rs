@@ -38,6 +38,17 @@ mod planning;
 mod request_memory;
 mod session_authority;
 
+fn original_rows<'a, T>(
+    rows: &'a [(DiagnosticEvidenceRef, T)],
+    records: &'a [TelemetryRecord],
+) -> Vec<crate::telemetry::DiagnosticOriginalRow<'a>> {
+    assert_eq!(rows.len(), records.len());
+    rows.iter()
+        .zip(records)
+        .map(|((reference, _), record)| crate::telemetry::DiagnosticOriginalRow { reference, record })
+        .collect()
+}
+
 fn actor() -> ActivityObservation {
     ActivityObservation {
         session_context: None,

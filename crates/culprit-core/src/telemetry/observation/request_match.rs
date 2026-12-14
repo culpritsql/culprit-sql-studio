@@ -1,23 +1,18 @@
 //! Ordered admission rules for a source description and its collection request.
 use super::{
-    ActivityCaptureHeader, ActivitySnapshotDescription, CollectionDescription, CollectionSelection,
-    FocusedSnapshotHeader, PagedCaptureHeader, Result, SnapshotCaptureHeader, SnapshotDataset, SnapshotSelectionFocus,
-    SourceObservation, SourcePartition, SourceReadExecutionScope, SourceReadFocus,
+    ActivityCaptureHeader, CollectionDescription, CollectionSelection, FocusedSnapshotHeader, PagedCaptureHeader,
+    Result, SnapshotCaptureHeader, SnapshotDataset, SnapshotSelectionFocus, SourceObservation,
 };
 use crate::telemetry::SnapshotInput;
-use crate::telemetry::SourceReadQuestion;
 use crate::telemetry::{CollectionRequest, invalid_page, require_rule};
 use culprit_model::{CaptureIdentity, locate_error};
-use culprit_protocol::SourceReadHeader;
 use culprit_protocol::connection_control::CollectorConnectionDescription;
-use culprit_protocol::source_observation::ActivityScope;
-use culprit_protocol::source_read::ReadQuestion;
 
 impl CollectionDescription {
     pub fn matches_request(&self, request: &CollectionRequest) -> Result<()> {
         request.validate_source(self)?;
-        if let CollectionSelection::SourceRead { focus, execution } = &request.selection {
-            return self.matches_source_read_request(request, focus, execution);
+        if matches!(&request.selection, CollectionSelection::SourceRead { .. }) {
+            return self.observation.matches_source_read_request(self, request);
         }
         match (&self.observation, &request.selection) {
             (
@@ -85,136 +80,6 @@ impl CollectionDescription {
             ) => snapshot.matches_dataset(*dataset),
             _ => self.observation.matches_history_request(self, request),
         }
-    }
-
-    fn matches_source_read_request(
-        &self,
-        request: &CollectionRequest,
-        focus: &SourceReadFocus,
-        expected: &SourceReadExecutionScope,
-    ) -> Result<()> {
-        if let SourceObservation::Activity {
-            snapshot,
-            header: Some(ActivityCaptureHeader::SourceRead(header)),
-            scope: Some(scope),
-        } = &self.observation
-        {
-            return self.matches_activity_source_read(request, focus, expected, snapshot, header, scope);
-        }
-        let (dataset, observed_rows, header) = match &self.observation {
-            SourceObservation::Snapshot {
-                snapshot,
-                header: Some(SnapshotCaptureHeader::SourceRead(header)),
-                scope: Some(_),
-            } => {
-                require_rule(self.observation.covers_request(), || {
-                    locate_error!(invalid_page(), "telemetry.request.completed_snapshot_read_covers_request")
-                })?;
-                (snapshot.dataset, snapshot.records, header)
-            }
-            SourceObservation::PagedSnapshot {
-                snapshot,
-                header: Some(PagedCaptureHeader::SourceRead(header)),
-                scope: Some(_),
-            } => {
-                require_rule(snapshot.is_valid(), || {
-                    locate_error!(invalid_page(), "telemetry.request.paged_snapshot_read_valid")
-                })?;
-                (snapshot.dataset, 0, header)
-            }
-            _ => {
-                return Err(locate_error!(invalid_page(), "telemetry.request.snapshot_read_shape"));
-            }
-        };
-        require_rule(self.observation.source_read_question() == Some(focus.question), || {
-            locate_error!(invalid_page(), "telemetry.request.snapshot_read_question_matches")
-        })?;
-        require_rule(focus.question.accepts_dataset(dataset), || {
-            locate_error!(invalid_page(), "telemetry.request.snapshot_read_dataset_matches")
-        })?;
-        require_rule(focus.key().ok().as_ref() == Some(&header.focus_key), || {
-            locate_error!(invalid_page(), "telemetry.request.snapshot_read_focus_key_matches")
-        })?;
-        require_rule(expected.accepts_question(focus.question), || {
-            locate_error!(invalid_page(), "telemetry.request.snapshot_read_execution_question_matches")
-        })?;
-        require_rule(expected.matches_context(&header.execution), || {
-            locate_error!(invalid_page(), "telemetry.request.snapshot_read_execution_context_matches")
-        })?;
-        require_rule(expected.matches_target(&self.target), || {
-            locate_error!(invalid_page(), "telemetry.request.snapshot_read_execution_target_matches")
-        })?;
-        require_rule(self.partition == SourcePartition::Target, || {
-            locate_error!(invalid_page(), "telemetry.request.snapshot_read_target_partition")
-        })?;
-        require_rule(observed_rows <= request.budget.max_snapshot_rows, || {
-            locate_error!(invalid_page(), "telemetry.request.snapshot_read_row_limit")
-        })?;
-        Ok(())
-    }
-
-    fn matches_activity_source_read(
-        &self,
-        request: &CollectionRequest,
-        focus: &SourceReadFocus,
-        expected: &SourceReadExecutionScope,
-        snapshot: &ActivitySnapshotDescription,
-        header: &SourceReadHeader,
-        scope: &crate::facts::EngineFact,
-    ) -> Result<()> {
-        require_rule(self.observation.source_read_question() == Some(focus.question), || {
-            locate_error!(invalid_page(), "telemetry.request.activity_read_question_matches")
-        })?;
-        require_rule(focus.matches_activity_capture_scope(scope), || {
-            locate_error!(invalid_page(), "telemetry.request.activity_read_focus_scope_matches")
-        })?;
-        require_rule(focus.key().ok().as_ref() == Some(&header.focus_key), || {
-            locate_error!(invalid_page(), "telemetry.request.activity_read_focus_key_matches")
-        })?;
-        self.validate_activity_read_source(snapshot, scope)?;
-        self.validate_activity_read_coverage()?;
-        Self::validate_activity_read_question(expected, focus.question)?;
-        require_rule(expected.matches_context(&header.execution), || {
-            locate_error!(invalid_page(), "telemetry.request.activity_read_execution_context_matches")
-        })?;
-        require_rule(expected.matches_target(&self.target), || {
-            locate_error!(invalid_page(), "telemetry.request.activity_read_execution_target_matches")
-        })?;
-        require_rule(expected.partition() == &self.partition, || {
-            locate_error!(invalid_page(), "telemetry.request.activity_read_execution_partition_matches")
-        })?;
-        require_rule(snapshot.coverage.source == self.source, || {
-            locate_error!(invalid_page(), "telemetry.request.activity_read_coverage_source_matches")
-        })?;
-        require_rule(snapshot.observations <= request.budget.max_snapshot_rows, || {
-            locate_error!(invalid_page(), "telemetry.request.activity_read_observation_limit")
-        })?;
-        Ok(())
-    }
-
-    fn validate_activity_read_source(
-        &self,
-        snapshot: &ActivitySnapshotDescription,
-        scope: &crate::facts::EngineFact,
-    ) -> Result<()> {
-        require_rule(scope.accepts_activity_source(self, snapshot), || {
-            locate_error!(invalid_page(), "telemetry.request.activity_read_source_valid")
-        })
-    }
-
-    fn validate_activity_read_coverage(&self) -> Result<()> {
-        require_rule(self.observation.covers_request(), || {
-            locate_error!(invalid_page(), "telemetry.request.activity_read_covers_request")
-        })
-    }
-
-    fn validate_activity_read_question(
-        expected: &SourceReadExecutionScope,
-        question: SourceReadQuestion,
-    ) -> Result<()> {
-        require_rule(expected.accepts_question(question), || {
-            locate_error!(invalid_page(), "telemetry.request.activity_read_execution_question_matches")
-        })
     }
 
     fn matches_connection_attempt(

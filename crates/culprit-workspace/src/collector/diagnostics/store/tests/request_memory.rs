@@ -88,21 +88,7 @@ impl MemoryInvestigation {
     }
 
     fn proposal(&self) -> DiagnosticUpdate {
-        let rows = self
-            .input
-            .rows
-            .iter()
-            .map(|row| match &row.row.record {
-                TelemetryRecord::Operational(culprit_core::Observation {
-                    body:
-                        culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
-                            culprit_core::facts::MssqlFact::ExecutionGrant(observation),
-                        )),
-                    ..
-                }) => DiagnosticMemoryRow { reference: &row.reference, observation },
-                _ => panic!(),
-            })
-            .collect::<Vec<_>>();
+        let rows = self.input.original_rows();
         let update = analyze_diagnostic_memory(
             &self.input.source,
             &self.input.parent,

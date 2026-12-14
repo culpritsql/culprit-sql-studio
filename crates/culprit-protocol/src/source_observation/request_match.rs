@@ -1,6 +1,7 @@
 //! Match each observation to the selection and budget that authorized it.
 //! These checks run after the outer request, subject and partition have been admitted.
 mod history;
+mod reads;
 
 use super::{
     AcquisitionPolicy, ActivityScope, BlockingReceipt, ReadScope, RequestReceipt, SampleScope, SnapshotProof,
