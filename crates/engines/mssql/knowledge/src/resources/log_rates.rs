@@ -1,7 +1,8 @@
 //! Native log-rate projections have a common column roster.
 use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_text};
+use crate::{facts::MssqlFact, operations::current::points::CurrentPoint};
 use culprit_model::{
-    EngineId, Error, OwnerVisitor, OwnerWalkResult, Result, SourceState, StateSourceCoverage, locate_error,
+    EngineId, Error, OwnerVisitor, OwnerWalkResult, Result, StateSourceCoverage, locate_error,
     plan::digest,
     time::{ObservationBounds, canonical_time},
 };
@@ -81,6 +82,23 @@ pub struct ConfiguredLogRateLimits {
     pub instance_bytes_per_second: Option<String>,
 }
 
+impl CurrentPoint for ConfiguredLogRateLimits {
+    const SOURCE: &'static str = CONFIGURED_LOG_RATES_SOURCE;
+
+    fn select<Request, Source, Row, Session>(fact: &MssqlFact<Request, Source, Row, Session>) -> Option<&Self> {
+        let MssqlFact::ConfiguredLogRateLimits(point) = fact else { return None };
+        Some(point)
+    }
+
+    fn accepts_coverage(context: Option<&NativeReadContext>, coverage: &StateSourceCoverage) -> bool {
+        context.is_some_and(|context| context.partition.is_qualified() || !coverage.complete_scope)
+    }
+
+    fn matches_read(&self, context: Option<&NativeReadContext>, _coverage: &StateSourceCoverage) -> bool {
+        context.is_some_and(|context| self.matches_context(context))
+    }
+}
+
 impl ConfiguredLogRateLimits {
     fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
         visitor.check_integrity(self.is_valid())
@@ -151,20 +169,15 @@ impl ConfiguredLogRateRead {
     }
 
     pub fn is_valid_read(&self, read_complete: bool) -> bool {
-        let observed = self.observation.is_some() as u32;
         self.context.is_valid()
             && self.context.target.engine() == crate::ID
             && self.context.target.database().is_some()
-            && self.source.is_valid()
-            && self.source.source == CONFIGURED_LOG_RATES_SOURCE
-            && self.source.records <= 1
-            && observed <= self.source.records
-            && (!read_complete || observed == self.source.records)
-            && self.observation.as_deref().is_none_or(|point| {
-                matches!(self.source.state, SourceState::Collected | SourceState::Partial)
-                    && point.matches_context(&self.context)
-            })
-            && (self.context.partition.is_qualified() || !self.source.complete_scope)
+            && ConfiguredLogRateLimits::valid_population(
+                Some(&self.context),
+                &self.source,
+                self.observation.as_deref(),
+                read_complete,
+            )
     }
 
     /// Share the recorded quantities only if the original and the masked namespace both agree with the point.

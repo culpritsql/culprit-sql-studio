@@ -1,4 +1,5 @@
 //! Selected-database catalog facts retain their native clock and scope independently of current scan ownership.
+use crate::{facts::MssqlFact, operations::current::points::CurrentPoint};
 use culprit_model::{Error, Result, StateSourceCoverage, plan::digest, time::ObservationBounds};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext};
 use serde::{Deserialize, Serialize};
@@ -157,6 +158,19 @@ pub struct DatabasePropertiesObservation {
     /// The 1900 sentinel remains original data. Availability groups report the primary's successful check.
     pub last_good_checkdb_without_offset: Option<String>,
 }
+impl CurrentPoint for DatabasePropertiesObservation {
+    const SOURCE: &'static str = DATABASE_PROPERTIES_SOURCE;
+
+    fn select<Request, Source, Row, Session>(fact: &MssqlFact<Request, Source, Row, Session>) -> Option<&Self> {
+        let MssqlFact::DatabaseProperties(point) = fact else { return None };
+        Some(point)
+    }
+
+    fn matches_read(&self, context: Option<&NativeReadContext>, _coverage: &StateSourceCoverage) -> bool {
+        context.map_or_else(|| self.is_valid(), |context| self.matches_context(context))
+    }
+}
+
 impl DatabasePropertiesObservation {
     fn validate_admission(
         &self,
@@ -314,26 +328,19 @@ pub struct DatabasePropertiesRead {
 impl DatabasePropertiesRead {
     pub fn is_valid(&self) -> bool {
         let Some(database) = self.target.database() else { return false };
-        let count = u32::from(self.observation.is_some());
         self.target.is_valid()
             && self.context.is_valid()
-            && self.source.state != culprit_model::SourceState::Empty
             && self.context.native().is_none_or(|context| context.target == self.target)
-            && self.source.source == DATABASE_PROPERTIES_SOURCE
-            && self.source.is_valid()
-            && self.source.records <= 1
-            && count <= self.source.records
-            && (!self.read_complete || count == self.source.records)
-            && self.observation.as_ref().is_none_or(|point| {
-                point.is_valid()
-                    && point.database == database.database
-                    && database.engine == crate::ID
-                    && matches!(
-                        self.source.state,
-                        culprit_model::SourceState::Collected | culprit_model::SourceState::Partial
-                    )
-                    && self.context.native().is_none_or(|context| point.matches_context(context))
-            })
+            && self
+                .observation
+                .as_ref()
+                .is_none_or(|point| point.database == database.database && database.engine == crate::ID)
+            && DatabasePropertiesObservation::valid_population(
+                self.context.native(),
+                &self.source,
+                self.observation.as_deref(),
+                self.read_complete,
+            )
     }
 }
 
