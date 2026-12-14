@@ -1,8 +1,9 @@
 //! Match native responses against the question, selected resource and budget
 //! in the original request. A provisional page carries no final record count.
+use super::SelectedRequest;
 use crate::{
-    ActivityCaptureHeader, CollectionBudget, CollectionRequestFields, DatasetFields, DiagnosticScopeKey,
-    NativeDatasetRules, PagedCaptureHeader, SnapshotCaptureHeader, SourcePartition, SourceReadHeader,
+    ActivityCaptureHeader, CollectionBudget, DatasetFields, DiagnosticScopeKey, NativeDatasetRules, PagedCaptureHeader,
+    SnapshotCaptureHeader, SourcePartition, SourceReadHeader,
     activity::ActivityFocusSource,
     collection_selection::CollectionSelection,
     invalid_page,
@@ -32,7 +33,7 @@ where
 {
     pub fn matches_source_read_request<Row, Target, Focus>(
         source: &impl ActivityFocusSource<Observation = Self>,
-        request: &CollectionRequestFields<CollectionSelection<D, Row, Target, Focus, Execution<Fact::Question>>>,
+        request: &SelectedRequest<D, Row, Target, Focus, Execution<Fact::Question>>,
     ) -> Result<()>
     where
         Focus: SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,

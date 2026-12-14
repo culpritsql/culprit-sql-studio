@@ -39,7 +39,7 @@ pub trait SampleProof {
     /// An unidentified historical member can only be distinguished within the original capture.
     fn capture_local(self) -> bool;
     fn matches_source(&self, source: &impl CollectionSource) -> bool;
-    fn is_valid(self) -> bool;
+    fn is_valid(&self) -> bool;
     fn covers_request(self) -> bool;
     fn coverage_state(self) -> Result<SourceState>;
 }
