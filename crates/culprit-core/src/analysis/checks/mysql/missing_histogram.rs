@@ -64,17 +64,76 @@ fn histogram_queries(
 }
 
 #[cfg(test)]
+fn observed_relation(schema: Option<&str>, table: &str) -> culprit_model::PlanRelationName {
+    culprit_model::PlanRelationName {
+        catalog: None,
+        schema: schema.map(|name| culprit_model::SqlIdent::new(name).unwrap()),
+        relation: culprit_model::SqlIdent::new(table).unwrap(),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn histogram_admission_uses_the_typed_relation_and_its_own_access_paths() {
+    use culprit_model::plan::NodeKind;
+    let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
+    let mut plan = snapshot.queries().iter().find_map(|query| query.plan.as_ref()).unwrap().portable().clone();
+    let mut owner = snapshot.tables[0].clone();
+    owner.schema = "shop".into();
+    owner.name = "eu.orders".into();
+    owner.rows = Some(10_000.0);
+    let mut dotted = owner.clone();
+    dotted.schema = "shop.eu".into();
+    dotted.name = "orders".into();
+    dotted.rows = Some(200.0);
+    let mut unrelated = owner.clone();
+    unrelated.schema = "archive".into();
+    let mut index = snapshot.indexes[0].clone();
+    index.schema = unrelated.schema.clone();
+    index.table = unrelated.name.clone();
+    index.columns = vec!["total".into()];
+    snapshot.tables = vec![dotted, unrelated, owner];
+    snapshot.indexes = vec![index];
+    plan.root.children.clear();
+    plan.root.kind = NodeKind::Scan;
+    plan.root.predicate = Some("shipped = 1".into());
+    plan.root.object = Some("shop.eu.orders".into());
+    for _ in 0..2 {
+        let captured = snapshot.checked_pair().unwrap();
+        let base = captured.base();
+        let query = "SELECT * FROM shop.`eu.orders` WHERE shipped = 1 ORDER BY total";
+        plan.root.names.relation = Some(observed_relation(Some("shop"), "eu.orders"));
+        let steps = histogram_steps(base, query, &plan);
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].schema, "shop");
+        assert_eq!(steps[0].table, "eu.orders");
+        assert_eq!(steps[0].rows, Some(10_000.0));
+        assert!(steps[0].ordering_columns.is_empty(), "a different schema cannot supply an access path");
+        let mut foreign = observed_relation(Some("shop"), "eu.orders");
+        foreign.catalog = Some(culprit_model::SqlIdent::new("other_database").unwrap());
+        for target in [None, Some(foreign), Some(observed_relation(None, "eu.orders"))] {
+            plan.root.names.relation = target;
+            assert!(histogram_steps(base, query, &plan).is_empty(), "a display name cannot supply a missing owner");
+        }
+        snapshot.tables.reverse();
+    }
+}
+
+#[cfg(test)]
 #[test]
 fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     snapshot.histograms = Some(Vec::new());
-    let table = snapshot.tables.iter().find(|t| t.rows.unwrap_or_default() >= 1_000.0).unwrap().qualified();
+    let observed = snapshot.tables.iter().find(|t| t.rows.unwrap_or_default() >= 1_000.0).unwrap();
+    let table = observed.qualified();
+    let relation = observed_relation(Some(&observed.schema), &observed.name);
     let queries = &mut snapshot.workload.as_mut().unwrap().queries;
     let mut query = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();
     query.text = format!("SELECT * FROM {table} WHERE shipped = ?");
     let plan = query.plan.as_mut().unwrap();
     crate::analysis::plan_fixture::edit(plan, |plan| {
         plan.root.object = Some(table);
+        plan.root.names.relation = Some(relation);
         plan.root.kind = culprit_model::plan::NodeKind::Seek;
         plan.root.children.clear();
         plan.root.predicate = Some("shipped = 1".into());
