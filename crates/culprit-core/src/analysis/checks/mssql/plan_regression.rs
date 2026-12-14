@@ -216,6 +216,41 @@ mod tests {
     }
 
     #[test]
+    fn a_replacement_needs_distinct_plan_ids_and_chronological_intervals() {
+        let baseline = replaced();
+        let query = baseline.workload.as_ref().unwrap().queries.iter().find(|query| query.id == "8").unwrap();
+        assert!(replaced_plan(query).is_some());
+        let mut same = query.clone();
+        same.plans[1].id = same.plans[0].id.clone();
+        assert!(replaced_plan(&same).is_none());
+        for index in 0..query.plans.len() {
+            let mut changed = query.clone();
+            let plan = &mut changed.plans[index];
+            std::mem::swap(&mut plan.first_seen, &mut plan.last_seen);
+            assert!(replaced_plan(&changed).is_none());
+        }
+    }
+
+    #[test]
+    fn ambiguous_tables_are_not_proof_a_regressed_plan_read_a_dropped_table() {
+        let mut snapshot = replaced();
+        let mut alias = snapshot.tables.iter().find(|t| t.name == "orders").unwrap().clone();
+        alias.name = "ORDERS".into();
+        snapshot.tables.push(alias);
+        let roster = culprit_portable_roster::builtin_roster();
+        for _ in 0..2 {
+            let resolved = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+            let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
+            let slots = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
+            let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
+            let findings = run(resolved, &scan).unwrap();
+            let regression = findings.iter().find(|f| f.id == "plan-regression:8").unwrap();
+            assert!(regression.facts.nothing_to_check.is_none());
+            snapshot.tables.reverse();
+        }
+    }
+
+    #[test]
     fn unforced_advice_requires_native_false_for_both_observed_plans() {
         let baseline = replaced();
         let query = baseline.workload.as_ref().unwrap().queries.iter().find(|query| query.id == "8").unwrap();
@@ -319,9 +354,9 @@ mod tests {
             assert!(fix.summary.contains(&t!("check.tuning_advice.hand_forcing_note")));
             assert!(!crate::test_support::granted_fix(&live.snapshot, fix).unwrap().contains("raw_native_plan_script"));
         }
-        let regression = live.findings.iter().find(|finding| finding.id == "plan-regression:8").unwrap();
-        assert_eq!(regression.facts.plan_baseline.as_ref().unwrap().mean_ms, 9.0);
-        assert!(regression.facts.plan_timeline.is_none(), "assembled reports keep only final wording");
+        let live_regression = live.findings.iter().find(|finding| finding.id == "plan-regression:8").unwrap();
+        assert_eq!(live_regression.facts.plan_baseline.as_ref().unwrap().mean_ms, 9.0);
+        assert!(live_regression.facts.plan_timeline.is_none(), "assembled reports keep only final wording");
 
         let resolved = crate::ResolvedSnapshot::open(&live.snapshot, &roster, engine).unwrap();
         let inputs = ScanInputs::new(resolved).unwrap();
@@ -332,7 +367,12 @@ mod tests {
         let advice = super::super::tuning_advice::bind(resolved, catalog).unwrap();
         let portable = culprit_checks::analyze(&scan, &roster, &[&regression, &advice]).unwrap();
         assert_eq!(portable.iter().filter(|f| f.id == "tuning-advice:force:7").count(), 1);
-        assert!(portable.iter().any(|f| f.id == "plan-regression:8" && f.facts.plan_change.is_some()));
+        let owner_facts = &portable.iter().find(|f| f.id == "plan-regression:8").unwrap().facts;
+        assert!(owner_facts.plan_change.is_some());
+        assert_eq!(
+            serde_json::to_value(owner_facts).unwrap()["plan_baseline"],
+            serde_json::to_value(live_regression.facts.plan_baseline.as_ref().unwrap()).unwrap()
+        );
 
         let copy = live.snapshot.checked_pair().unwrap();
         let other_scan = culprit_checks::open_scan(&roster, copy.base(), &slots).unwrap();
