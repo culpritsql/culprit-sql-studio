@@ -1,6 +1,7 @@
 //! The `slow-storage` check: Average read and write latency per database file since startup: sys.dm_io_virtual_file_stats, pg_stat_io (16+, with track_io_timing), performance_schema file I/O.
 
 use super::{Category, CheckInfo, Finding, t};
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 const ID: &str = "slow-storage";
 
@@ -27,11 +28,8 @@ pub(crate) fn bind() -> culprit_checks::slow_storage::SlowStorageDiagnosis {
     )
 }
 
-fn run(
-    source: crate::ResolvedSnapshot<'_>,
-    scan: &culprit_check_kit::Scan<'_>,
-) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind())
 }
 
 #[cfg(test)]

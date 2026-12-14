@@ -301,6 +301,10 @@ impl std::ops::DerefMut for DiagnosticEpisode {
 }
 
 impl DiagnosticEpisode {
+    pub fn into_history(self) -> culprit_protocol::diagnostic_revision::HistoryOf<Self> {
+        self.0
+    }
+
     fn admission_owner(&self) -> Option<culprit_model::EngineId> {
         Some(self.scope.target.engine())
     }

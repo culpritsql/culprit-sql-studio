@@ -729,7 +729,7 @@ fn replay_cannot_introduce_a_cleanup_read_after_the_adverse_boundary_has_advance
 
     // The question and each episode are genuine. Only the predecessor tells us which read was already enrolled.
     let mut rebound = current.clone();
-    rebound.source_reads = before.enroll_source_read(stale).unwrap().source_reads;
+    rebound.source_reads = before.enroll_source_read(stale).unwrap().into_history().source_reads;
     assert!(rebound.is_valid());
     assert!(!current.accepts_source_read_transition(&rebound));
     assert!(DiagnosticRevision::between(Some(current), rebound, "2020-01-01T13:00:02Z").is_err());

@@ -46,13 +46,6 @@ impl NativeEngineSpec for ClickHouse {
         &culprit_clickhouse_knowledge::sql_lint::CONTRIBUTION
     }
 
-    fn bind_scan_checks<'a>(
-        &self,
-        snapshot: &'a crate::SnapshotDraft,
-    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        Ok(vec![COLUMNAR_HEALTH_CHECK.for_snapshot(snapshot)?])
-    }
-
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_clickhouse_portable::PROFILE)
     }

@@ -14,21 +14,46 @@ pub fn open_scan<'s>(roster: &Roster, base: &'s SnapshotBase, contributions: &'s
     Scan::open(base, owner, contributions)
 }
 
+/// A complete scan admitted against the roster that will validate each diagnosis.
+/// Borrowing the scan keeps its base and contributions immutable for the whole run.
+pub struct AdmittedScan<'s> {
+    scan: &'s Scan<'s>,
+    roster: &'s Roster,
+}
+
+impl<'s> AdmittedScan<'s> {
+    pub fn open(scan: &'s Scan<'s>, roster: &'s Roster) -> Result<Self> {
+        roster.admit_value(scan.base())?;
+        let owner = roster.require(&scan.server().engine)?;
+        if !std::ptr::eq(owner.spec(), scan.engine().spec()) {
+            return Err(culprit_model::EngineRefusal::InvalidSource.into());
+        }
+        Ok(Self { scan, roster })
+    }
+
+    pub fn scan(&self) -> &'s Scan<'s> {
+        self.scan
+    }
+
+    /// Check the owner before running foreign code and its findings before another check starts.
+    pub fn evaluate(&self, check: &dyn Check) -> Result<Vec<Finding>> {
+        if !check.declaration().applies(self.scan.engine()) {
+            return Ok(Vec::new());
+        }
+        let returned = check.run(self.scan)?;
+        self.roster.admit_value(&returned)?;
+        Ok(returned)
+    }
+}
+
 /// Run the composition's ordered registry for a portable scan. The first registration of each ID owns its slot.
 pub fn analyze(scan: &Scan<'_>, roster: &Roster, checks: &[&dyn Check]) -> Result<Vec<Finding>> {
-    roster.admit_value(scan.base())?;
-    let owner = roster.require(&scan.server().engine)?;
-    if !std::ptr::eq(owner.spec(), scan.engine().spec()) {
-        return Err(culprit_model::EngineRefusal::InvalidSource.into());
-    }
+    let admitted = AdmittedScan::open(scan, roster)?;
     let mut findings = Vec::new();
     let mut ids = std::collections::BTreeSet::new();
     for check in checks {
-        let declaration = check.declaration();
-        if ids.insert(&declaration.id) && declaration.applies(owner) {
-            let returned = check.run(scan)?;
-            roster.admit_value(&returned)?;
-            findings.extend(returned);
+        if ids.insert(&check.declaration().id) {
+            findings.extend(admitted.evaluate(*check)?);
         }
     }
     Ok(findings)

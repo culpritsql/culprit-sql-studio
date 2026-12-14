@@ -127,12 +127,12 @@ type SnapshotRefinement<'a> = RefineContext<
 >;
 
 pub(super) fn with_context<R>(
-    source: crate::ResolvedSnapshot<'_>,
-    scan: &culprit_check_kit::Scan<'_>,
+    checks: &super::checks::context::CheckContext<'_>,
     f: impl FnOnce(&SnapshotRefinement<'_>) -> R,
 ) -> R {
+    let source = checks.source;
     let rebuild = |positions: &[usize], id: &culprit_model::FindingId| {
-        crate::analysis::queries::rebuild_plan_insight(source, scan, positions, id)
+        crate::analysis::queries::rebuild_plan_insight(checks, positions, id)
     };
     let engine = source.access();
     with_profile(
@@ -206,7 +206,8 @@ impl RefineFixture for culprit_checks::refine::RefinePolicy {
             let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
             let contributions = culprit_check_kit::Contributions::default();
             let scan = inputs.scan(&contributions).unwrap();
-            crate::analysis::queries::rebuild_plan_insight(source, &scan, positions, id)
+            let checks = super::checks::context::CheckContext::new(source, &scan).unwrap();
+            crate::analysis::queries::rebuild_plan_insight(&checks, positions, id)
         };
         with_profile(
             snapshot,

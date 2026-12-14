@@ -1,8 +1,9 @@
 //! Supply admitted statement and timing facts to the portable table scan diagnosis.
+
 use super::{Capability, Category, CheckInfo, Finding};
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::checks::indexes::diagnosis;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::scan_heavy as portable;
 use culprit_model::t;
@@ -28,13 +29,8 @@ check!(
     evidence = &[Evidence::Tables(culprit_check_kit::evidence::requirements::TableMeasure::Scans)],
 );
 
-fn run(
-    source: crate::ResolvedSnapshot<'_>,
-    scan: &culprit_check_kit::Scan<'_>,
-) -> culprit_model::error::Result<Vec<Finding>> {
-    let scans = diagnosis::admitted_scans(source, scan)?;
-    let diagnosis = bind(&scans);
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&diagnosis])?.into_iter().map(Finding::from).collect())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.scans()?))
 }
 
 pub(crate) fn bind<'a>(
@@ -73,10 +69,11 @@ mod tests {
         let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
         let contributions = Contributions::default();
         let scan = Scan::open(inputs.base(), source.engine(), &contributions).unwrap();
-        let scans = super::diagnosis::admitted_scans(source, &scan).unwrap();
+        let context = super::CheckContext::new(source, &scan).unwrap();
+        let scans = context.scans().unwrap();
         let statement_count = scan.base().queries().len();
         assert!(statement_count >= 2);
-        let check = super::bind(&scans);
+        let check = super::bind(scans);
         assert!(check.run(&scan).is_ok());
 
         // A missing final observation cannot borrow the prepared reads of the longer scan.
@@ -106,7 +103,7 @@ mod tests {
         let scan = inputs.scan(&contributions).unwrap();
         let run = |snapshot: &super::Snapshot| {
             let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
-            super::run(source, &scan)
+            super::run(&super::CheckContext::new(source, &scan).unwrap())
         };
         assert!(run(&snapshot).is_ok());
 

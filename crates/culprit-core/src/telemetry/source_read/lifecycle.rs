@@ -9,7 +9,7 @@ use crate::telemetry::{
 };
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress, StoredReport};
-use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::{ActivityCondition, collector_fleet::DiagnosticAnalysisIssue};
 
 impl DiagnosticEpisode {
     /// Return this question's immutable enrolled focus, or the one original prerequisite that can nominate it.
@@ -191,10 +191,10 @@ impl DiagnosticEpisode {
     }
     /// Only an already qualified resolved episode can retire unadmitted questions requiring a live participant.
     pub(in crate::telemetry) fn into_recovered_source_reads(mut self) -> Result<Self> {
-        if self.lifecycle != DiagnosticLifecycle::Resolved || self.recovery.is_none() || !self.is_valid() {
+        if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        self.source_reads.recover_pending(self.lifecycle)?;
+        self.recover_pending_reads()?;
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(invalid()));
         }

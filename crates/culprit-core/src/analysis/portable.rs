@@ -3,25 +3,9 @@
 use crate::ResolvedSnapshot;
 use culprit_check_kit::{Check, Contributed, Contributions, Scan};
 use culprit_model::engine_access::EngineAccess;
-use culprit_model::{EngineRefusal, Result, Roster, SectionProvenance, SnapshotBase, finding::Finding};
+use culprit_model::{EngineRefusal, Result, SectionProvenance, SnapshotBase, finding::Finding};
 
-use crate::analysis::{checks, plugin_scan};
-
-/// Run a previously opened scan. A caller may supply owner-bound diagnoses and extension checks.
-fn analyze_builtins(scan: &Scan<'_>, roster: &Roster, extra: &[&dyn Check]) -> Result<Vec<Finding>> {
-    let deadlocks = checks::deadlocks::bind();
-    let repeated = checks::queries::repeated_request::bind();
-    let regression = checks::queries::regression::bind();
-    let portable: &[&dyn Check] = &[
-        &repeated,
-        &regression,
-        &deadlocks,
-        &*checks::postgres::checkpoint_pressure::CHECKPOINT_DIAGNOSIS,
-        &checks::mssql::actual::PortableLastActualPlans,
-    ];
-    let ordered = checks::ordered_portable(roster, portable.iter().chain(extra).copied());
-    plugin_scan::analyze(scan, roster, &ordered)
-}
+use crate::analysis::checks::{self, context::CheckContext};
 
 /// One admitted draft supplies both the portable scan and the owner-specific projections.
 pub(crate) struct ScanInputs<'s> {
@@ -36,10 +20,6 @@ impl<'s> ScanInputs<'s> {
 
     pub(crate) fn base(&self) -> &SnapshotBase {
         self.paired.base()
-    }
-
-    pub(crate) fn source(&self) -> ResolvedSnapshot<'s> {
-        self.source
     }
 
     pub(crate) fn scan<'a>(&'a self, contributions: &'a Contributions) -> Result<Scan<'a>> {
@@ -92,79 +72,24 @@ pub fn analyze_portable_snapshot(
     )?;
     crate::analysis::jobs::bind_contribution(source, jobs.as_ref(), &mut contributions)?;
     let scan = inputs.scan(&contributions)?;
-    let scans = checks::indexes::diagnosis::admitted_scans(source, &scan)?;
-    let mut bound_checks = snapshot_checks(&inputs, &scan, &scans)?;
-    if let Some(check) = checks::config::kit_check(source)? {
-        bound_checks.push(check);
+
+    let context = CheckContext::new(source, &scan)?;
+    let engines = crate::CheckEngines::Admitted(source.roster());
+    let mut ids = std::collections::BTreeSet::new();
+    let mut findings = Vec::new();
+    for check in checks::builtins() {
+        let info = check.info_in(engines);
+        if ids.insert(info.id) && info.engines.contains(&source.engine().id()) {
+            // The portable contract does not carry native-only finding attachments.
+            findings.extend(
+                check.diagnose(&context)?.into_iter().map(|finding| finding.base.map_facts(|facts| facts.base)),
+            );
+        }
     }
-    let bound = bound_checks.iter().map(|check| check.as_ref()).chain(extra.iter().copied()).collect::<Vec<_>>();
-    analyze_with_native_signals(source, &scan, &bound)
-}
-
-fn analyze_with_native_signals(
-    source: ResolvedSnapshot<'_>,
-    scan: &Scan<'_>,
-    extra: &[&dyn Check],
-) -> Result<Vec<Finding>> {
-    use checks::pressure;
-
-    let snapshot = source.wire();
-    let engine = source.engine();
-    let workers = pressure::worker_pressure::bind(source)?;
-    let native = crate::native_spec(engine).bind_scan_checks(snapshot)?;
-    let signals: &[&dyn Check] = &[&workers];
-    let checks = signals
-        .iter()
-        .copied()
-        .chain(native.iter().map(|check| check.as_ref()))
-        .chain(extra.iter().copied())
-        .collect::<Vec<_>>();
-    analyze_builtins(scan, source.roster(), &checks)
-}
-
-fn snapshot_checks<'a>(
-    inputs: &'a ScanInputs<'a>,
-    scan: &Scan<'a>,
-    scans: &'a culprit_checks::indexes::filter_groups::PreparedScans<'a>,
-) -> Result<Vec<Box<dyn Check + 'a>>> {
-    let source = inputs.source();
-    use checks::{index_health, indexes, maintenance};
-    let catalog = scans.catalog();
-    let [duplicate, overlap, over_indexed] = indexes::diagnosis::catalog_checks(catalog);
-    let snapshot = source.wire();
-    let mut result: Vec<Box<dyn Check + 'a>> = vec![
-        Box::new(indexes::bind_filtered(source, scans)),
-        Box::new(indexes::bind_unused(source, scans)?),
-        Box::new(duplicate),
-        Box::new(indexes::bind_foreign_keys(source, catalog.clone())),
-        Box::new(overlap),
-        Box::new(over_indexed),
-        Box::new(index_health::bind(scans)),
-        Box::new(maintenance::stale_stats::bind(source, scan, catalog.clone())),
-        Box::new(checks::tuning::query_family::bind(source, inputs.base())),
-        Box::new(checks::queries::temp_spill::bind()),
-        Box::new(checks::queries::heavy_query::bind(source, catalog.clone())?),
-        Box::new(checks::queries::chatty_query::bind(source, scan.base())),
-        Box::new(checks::queries::plan_warnings::bind(source, scan)?),
-        Box::new(checks::queries::unstable_query::bind(source, scan)),
-        Box::new(checks::pressure::network_wait::bind()),
-        Box::new(checks::pressure::held_cleanup::bind(source, scan.base())?),
-        Box::new(checks::signals::operational_errors::bind(source, scan.base())),
-        Box::new(checks::signals::connection_churn::bind(source, scan.base())),
-        Box::new(checks::signals::slow_storage::bind()),
-        Box::new(checks::signals::large_rows::bind(source, scan.base())),
-        Box::new(checks::signals::lock_time::bind(source, scan)),
-        Box::new(checks::signals::failing_query::bind(source)),
-        Box::new(checks::signals::planning_time::bind(source, scan)),
-        Box::new(checks::signals::big_result::bind(source, scan)),
-        Box::new(checks::signals::replica_lag::bind(source)),
-        Box::new(checks::signals::sequence_capacity::bind(source, scan.base())),
-        Box::new(checks::signals::log_volume::bind(source, catalog.clone())),
-        Box::new(checks::queries::plan_insights::bind(source, scan)?),
-        Box::new(checks::signals::untrusted_constraint::bind(source, scan.base())),
-        Box::new(checks::queries::parameter_sensitive::bind(source, scan.base())),
-    ];
-    result.extend(checks::posture::portable(snapshot, inputs.base()));
-    result.extend(crate::native_spec(source.engine()).prepared_owner_checks(source, scan, catalog.clone())?);
-    Ok(result)
+    for check in extra {
+        if ids.insert(check.declaration().id.clone()) {
+            findings.extend(context.extension(*check)?);
+        }
+    }
+    Ok(findings)
 }

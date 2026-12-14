@@ -1,8 +1,8 @@
 //! Admit native retry rows before their owner interprets the counters.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_model::finding::CheckInfo;
 use culprit_model::t;
@@ -18,12 +18,11 @@ pub fn internal_retries_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 
 check!(InternalRetriesCheck: internal_retries_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::InternalRetries)]);
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    if source.engine().id() != culprit_portable_roster::engine_ids::YUGABYTE {
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    if context.source.engine().id() != culprit_portable_roster::engine_ids::YUGABYTE {
         return Ok(Vec::new());
     }
-    let diagnosis = crate::engines::yugabyte::retry_diagnosis(source, scan);
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &diagnosis)
+    context.evaluate(&crate::engines::yugabyte::retry_diagnosis(context.source, context.scan()))
 }
 
 #[cfg(test)]
@@ -85,6 +84,7 @@ mod tests {
         let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         let prepared = crate::analysis::portable::ScanInputs::new(source).unwrap();
         let slots = culprit_check_kit::Contributions::default();
-        run(source, &prepared.scan(&slots).unwrap()).unwrap()
+        run(&crate::analysis::checks::context::CheckContext::new(source, &prepared.scan(&slots).unwrap()).unwrap())
+            .unwrap()
     }
 }

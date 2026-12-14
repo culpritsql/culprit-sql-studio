@@ -1,6 +1,8 @@
 //! Compose the portable usage diagnosis and the owner's invalid-index contribution in one slot.
-use super::diagnosis::{admitted_scans, catalog_origin, index_subject_key};
+
+use super::diagnosis::{catalog_origin, index_subject_key};
 use super::{Capability, Category, CheckInfo, Finding, IndexStat, t};
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Check as PortableCheck, CheckDecl, Contributed, Scan};
 use culprit_checks::indexes::{CatalogCheck, CatalogRule, filter_groups::PreparedScans, unused::unread_subject_key};
@@ -31,9 +33,8 @@ check!(
     evidence = &[Evidence::IndexCatalog, Evidence::IndexHistory],
 );
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    let check = bind_unused(source, &admitted_scans(source, scan)?)?;
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind_unused(context.source, context.scans()?)?)
 }
 
 pub(crate) struct UnusedCheck<'a> {

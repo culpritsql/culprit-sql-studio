@@ -3,6 +3,7 @@
 use crate::Finding;
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::check_query_plan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
@@ -77,23 +78,15 @@ fn bind_for(
     ))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan)?)
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.scan())?)
 }
 
 /// Re-evaluate the retained statements under the original policy, with the
 /// original workload denominator and the scan's admitted contributions.
-pub(crate) fn rebuild_plan_insight(
-    source: crate::ResolvedSnapshot<'_>,
-    scan: &Scan<'_>,
-    positions: &[usize],
-    id: &FindingId,
-) -> Option<Finding> {
-    let diagnosis = bind_for(source, scan.base(), positions.iter().copied()).ok()?;
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &diagnosis)
-        .ok()?
-        .into_iter()
-        .find(|group| &group.id == id)
+pub(crate) fn rebuild_plan_insight(context: &CheckContext<'_>, positions: &[usize], id: &FindingId) -> Option<Finding> {
+    let diagnosis = bind_for(context.source, context.base(), positions.iter().copied()).ok()?;
+    context.evaluate(&diagnosis).ok()?.into_iter().find(|group| &group.id == id)
 }
 
 #[cfg(test)]

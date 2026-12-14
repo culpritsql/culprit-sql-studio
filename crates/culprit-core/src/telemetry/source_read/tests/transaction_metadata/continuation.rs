@@ -115,7 +115,7 @@ fn failed_continuation_enrollment_cannot_leave_an_orphan() {
     assert!(empty.is_empty());
     assert!(empty.is_valid());
 
-    let mut with_first = episode.source_reads;
+    let mut with_first = episode.into_history().source_reads;
     assert!(with_first.needs_admission(&pending.focus, DiagnosticLifecycle::Active));
     with_first.enroll(pending, DiagnosticLifecycle::Active).unwrap();
     assert!(with_first.is_valid());

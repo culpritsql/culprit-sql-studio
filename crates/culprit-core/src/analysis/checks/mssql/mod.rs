@@ -13,6 +13,7 @@ pub(crate) mod memory_grant;
 pub(crate) mod memory_queue;
 pub(crate) mod missing_index;
 pub(crate) mod plan_regression;
+pub(super) mod prepared;
 pub(crate) mod storage_capacity;
 pub(crate) mod sync_stats_refresh;
 pub(crate) mod tier_limit;
@@ -47,21 +48,4 @@ pub(crate) fn optimizer_inputs<'a>(
         snapshot.queries(),
         source.plans(),
     )
-}
-
-pub(crate) fn optimizer_checks<'a>(
-    source: crate::ResolvedSnapshot<'a>,
-    catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
-) -> culprit_model::error::Result<[Box<dyn culprit_check_kit::Check + 'a>; 3]> {
-    let base = catalog.base();
-    let inputs = optimizer_inputs(source, catalog)?;
-    Ok([
-        Box::new(culprit_mssql::optimizer_index_check::OptimizerIndexes::bind(
-            inputs.clone(),
-            source.server(),
-            source.policies(),
-        )),
-        Box::new(culprit_mssql::workload_advice::plan_regression::PlanRegression::bind(base)),
-        Box::new(culprit_mssql::workload_advice::tuning::TuningCheck::bind(inputs)),
-    ])
 }

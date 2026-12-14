@@ -1,8 +1,8 @@
 //! Bind the admitted statement owner and wait policy for the round-trip diagnosis.
 
 use super::{Category, CheckInfo, Finding};
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::chatty_query::ChattyDiagnosis;
 use culprit_model::t;
@@ -35,8 +35,8 @@ pub(crate) fn bind<'a>(source: crate::ResolvedSnapshot<'a>, base: &culprit_model
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.base()))
 }
 
 #[cfg(test)]

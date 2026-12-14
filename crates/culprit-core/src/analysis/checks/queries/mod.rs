@@ -75,7 +75,10 @@ pub(crate) fn time_noun(snapshot: &Snapshot) -> String {
 #[cfg(test)]
 mod tests {
     use super::{HeavyQueryCheck, PlanInsightsCheck, PlanWarningsCheck};
-    use crate::analysis::{checks::KitCheck, portable::ScanInputs};
+    use crate::analysis::{
+        checks::{KitCheck, context::CheckContext},
+        portable::ScanInputs,
+    };
 
     #[test]
     fn statement_plan_diagnoses_refuse_reordered_rows_and_changed_plan_identities() {
@@ -87,8 +90,9 @@ mod tests {
         let contributions = culprit_check_kit::Contributions::default();
         let scan = inputs.scan(&contributions).unwrap();
         let checks: [&dyn KitCheck; 3] = [&HeavyQueryCheck, &PlanWarningsCheck, &PlanInsightsCheck];
+        let context = CheckContext::new(source, &scan).unwrap();
         for check in checks {
-            check.run(source, &scan).expect("the original query and plan are admitted");
+            check.diagnose(&context).expect("the original query and plan are admitted");
         }
 
         let mut reordered = snapshot.clone();
@@ -101,7 +105,8 @@ mod tests {
         query.plan_id = Some("a-different-plan".into());
         for (case, changed) in [("reordered statements", reordered), ("replaced plan", replaced)] {
             let other = crate::ResolvedSnapshot::resolve(&changed, &roster).unwrap();
-            let accepted = checks.iter().filter(|check| check.run(other, &scan).is_ok()).count();
+            let context = CheckContext::new(other, &scan).unwrap();
+            let accepted = checks.iter().filter(|check| check.diagnose(&context).is_ok()).count();
             assert_eq!(accepted, 0, "{case} cannot borrow a position from the original scan");
         }
     }

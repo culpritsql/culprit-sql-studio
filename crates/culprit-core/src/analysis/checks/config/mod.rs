@@ -2,6 +2,7 @@
 //! SQL Server (`mssql`), PostgreSQL (`postgres`), MySQL and MariaDB (`mysql`), and SQLite (`sqlite`).
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_model::engine_access::EngineAccess;
 use culprit_model::finding::{Category, CheckInfo};
@@ -32,12 +33,9 @@ check!(
     evidence = &[Evidence::Settings, Evidence::ConfigurationApplicability],
 );
 
-pub(crate) fn run(
-    source: crate::ResolvedSnapshot<'_>,
-    scan: &culprit_check_kit::Scan<'_>,
-) -> culprit_model::error::Result<Vec<Finding>> {
-    let Some(check) = kit_check(source)? else { return Ok(Vec::new()) };
-    Ok(check.run(scan)?.into_iter().map(Finding::from).collect())
+pub(crate) fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    let Some(check) = kit_check(context.source)? else { return Ok(Vec::new()) };
+    context.evaluate(check.as_ref())
 }
 
 pub(crate) fn kit_check<'s>(

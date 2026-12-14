@@ -1,6 +1,7 @@
 //! Bind admitted plans and their native warning evidence to the portable warning diagnosis.
 
 use super::{Capability, Category, CheckInfo, Finding, t};
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_check_kit::{Contributed, Scan};
@@ -54,8 +55,8 @@ pub(crate) fn bind(
     ))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan)?)
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.scan())?)
 }
 
 #[cfg(test)]

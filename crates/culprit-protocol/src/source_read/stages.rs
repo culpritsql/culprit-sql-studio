@@ -157,6 +157,18 @@ impl<Focus: ReadFocus<Answer>, Answer> SourceReadStages<Focus, Answer> {
     }
 }
 
+impl<Source, Signal, Report, Focus: ReadFocus<Answer>, Answer: PartialEq>
+    crate::diagnostic_revision::EpisodeHistory<Source, Signal, Report, SourceReadStages<Focus, Answer>>
+{
+    /// Use the stored recovery, never a caller's claim about this episode.
+    pub fn recover_pending_reads(&mut self) -> Result<()> {
+        if self.recovery.is_none() {
+            return Err(culprit_model::locate_error!(invalid_page()));
+        }
+        self.source_reads.recover_pending(self.lifecycle)
+    }
+}
+
 impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer> {
     pub fn transition(
         &mut self,
@@ -175,7 +187,7 @@ impl<Focus: ReadFocus<Answer>, Answer: PartialEq> SourceReadStages<Focus, Answer
     }
 
     /// Only pending live stages retire. Keep collecting and historical siblings intact.
-    pub fn recover_pending(&mut self, lifecycle: DiagnosticLifecycle) -> Result<()> {
+    fn recover_pending(&mut self, lifecycle: DiagnosticLifecycle) -> Result<()> {
         if lifecycle != DiagnosticLifecycle::Resolved {
             return Err(culprit_model::locate_error!(invalid_page()));
         }

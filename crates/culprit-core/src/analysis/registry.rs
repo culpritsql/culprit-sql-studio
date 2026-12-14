@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use culprit_check_kit::{Contributions, Scan};
+use super::checks::context::CheckContext;
+use culprit_check_kit::Contributions;
 
 use super::{checks::BuiltinCheck, portable::ScanInputs};
 use crate::SnapshotDraft as Snapshot;
@@ -52,15 +53,16 @@ impl RegisteredCheck {
                 let source = ResolvedSnapshot::open(snapshot, plans.roster(), access.resolved())?;
                 let inputs = ScanInputs::new(source)?;
                 let contributions = inputs.contributions(&Contributions::default())?;
-                check.run(source, &inputs.scan(&contributions)?)
+                check.diagnose(&CheckContext::new(source, &inputs.scan(&contributions)?)?)
             }
             Registration::Extension(check) => Ok(check.run_in(snapshot, access, plans)),
         }
     }
 
-    pub(super) fn run_prepared(&self, source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Result<Vec<Finding>> {
+    pub(super) fn run_prepared(&self, context: &CheckContext<'_>) -> Result<Vec<Finding>> {
+        let source = context.source;
         match &self.0 {
-            Registration::Builtin(check) => check.run(source, scan),
+            Registration::Builtin(check) => check.diagnose(context),
             Registration::Extension(check) => Ok(check.run_in(
                 source.wire(),
                 EngineAccess::admitted(source.engine()),

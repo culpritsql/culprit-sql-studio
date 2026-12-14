@@ -1,5 +1,6 @@
 //! Qualify index counter deltas and statement links for the SQL Server owner.
 
+use crate::analysis::checks::context::CheckContext;
 use culprit_model::{
     finding::{Category, CheckInfo},
     t,
@@ -7,7 +8,7 @@ use culprit_model::{
 
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, SnapshotDraft as Snapshot};
-use culprit_check_kit::{Contributed, Scan};
+use culprit_check_kit::Contributed;
 use culprit_mssql::catalog::index_operations::contention::{history::IndexPopulation, workload::IndexWorkload};
 use culprit_mssql::hot_rows::{ContentionRead, HotRowsDiagnosis};
 
@@ -50,10 +51,8 @@ pub(crate) fn bind(
     ))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    let counters = source.wire().index_counters();
-    let workload = super::index_workload(source.wire(), scan.base(), source.plans())?;
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, &workload, &counters))
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.index_workload()?, context.counters()))
 }
 
 #[cfg(test)]

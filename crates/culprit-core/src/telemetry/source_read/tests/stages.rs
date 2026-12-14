@@ -338,7 +338,7 @@ fn recovery_retires_completed_partial_primary_without_faking_complete_analysis_o
     assert_eq!(revision.episode.source_reads, active.source_reads);
     let mut missing = original.episode.clone();
     missing.lifecycle = recovered.lifecycle;
-    missing.recovery = recovered.recovery;
+    missing.recovery = recovered.into_history().recovery;
     missing.report = None;
     assert!(missing.is_valid());
     assert!(missing.has_owed_question(), "no retained primary answer cannot be called settled partial work");

@@ -37,7 +37,8 @@ fn evaluate(snapshot: &Snapshot) -> Vec<Finding> {
     let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
     let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
     let contributions = culprit_check_kit::Contributions::default();
-    run(source, &inputs.scan(&contributions).unwrap()).unwrap()
+    run(&crate::analysis::checks::context::CheckContext::new(source, &inputs.scan(&contributions).unwrap()).unwrap())
+        .unwrap()
 }
 
 fn observation(query: QueryStat) -> Finding {

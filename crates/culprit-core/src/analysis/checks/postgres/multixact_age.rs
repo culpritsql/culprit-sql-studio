@@ -1,7 +1,9 @@
 //! Attach the captured native MultiXact readings to the registered diagnosis.
+
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, SnapshotDraft as Snapshot};
-use culprit_check_kit::{Contributed, Scan};
+use culprit_check_kit::Contributed;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, t};
 use culprit_postgres_knowledge::multixact::{AgeReading, MultixactAgeDiagnosis};
@@ -42,9 +44,6 @@ pub(crate) fn bind<'a>(
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source, scan.base())])?
-        .into_iter()
-        .map(Finding::from)
-        .collect())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.base()))
 }

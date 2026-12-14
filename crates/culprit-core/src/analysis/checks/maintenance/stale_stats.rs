@@ -3,6 +3,7 @@
 use super::{Capability, Category, CheckInfo, Finding, t};
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::{indexes::AdmittedCatalog, stale_statistics::StaleStatsDiagnosis};
@@ -53,9 +54,8 @@ pub(crate) fn bind<'a>(
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, scan)?;
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan, catalog))
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.scan(), context.catalog()?))
 }
 
 #[cfg(test)]
@@ -64,7 +64,8 @@ pub(crate) fn stale_stats(snapshot: &Snapshot) -> Vec<Finding> {
     let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
     let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
     let contributions = culprit_check_kit::Contributions::default();
-    run(source, &inputs.scan(&contributions).unwrap()).unwrap()
+    run(&crate::analysis::checks::context::CheckContext::new(source, &inputs.scan(&contributions).unwrap()).unwrap())
+        .unwrap()
 }
 
 #[cfg(test)]

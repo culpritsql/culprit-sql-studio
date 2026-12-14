@@ -100,42 +100,13 @@ pub(crate) fn admitted_catalog<'a>(
     AdmittedCatalog::admit(scan, &catalog_contribution(source)?)
 }
 
-pub(crate) fn admitted_scans<'a>(
-    source: crate::ResolvedSnapshot<'a>,
-    scan: &Scan<'a>,
-) -> kit::Result<culprit_checks::indexes::filter_groups::PreparedScans<'a>> {
-    let catalog = admitted_catalog(source, scan)?;
-    let owner = crate::native_spec(source.engine());
-    culprit_checks::indexes::filter_groups::PreparedScans::admit(catalog, scan, source.roster(), |schema, table| {
-        owner.permits_table_index_advice(source.wire(), schema, table)
-    })
-}
-
-pub(crate) fn catalog_checks<'a>(catalog: &AdmittedCatalog<'a>) -> [culprit_checks::indexes::CatalogCheck<'a>; 3] {
-    use culprit_checks::indexes::{CatalogCheck, CatalogRule};
-    [
-        CatalogCheck::bind(catalog.clone(), CatalogRule::Duplicate, super::duplicate_index_declaration().id),
-        CatalogCheck::bind(
-            catalog.clone(),
-            CatalogRule::Overlapping,
-            crate::analysis::index_health::overlapping_index_declaration().id,
-        ),
-        CatalogCheck::bind(
-            catalog.clone(),
-            CatalogRule::OverIndexed,
-            crate::analysis::index_health::over_indexed_declaration().id,
-        ),
-    ]
-}
-
 pub(crate) fn catalog_check(
-    source: crate::ResolvedSnapshot<'_>,
-    scan: &Scan<'_>,
+    context: &super::super::context::CheckContext<'_>,
     rule: culprit_checks::indexes::CatalogRule,
     declaration: CheckDecl,
 ) -> kit::Result<Vec<Finding>> {
-    let check = culprit_checks::indexes::CatalogCheck::bind(admitted_catalog(source, scan)?, rule, declaration.id);
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&check])?.into_iter().map(Finding::from).collect())
+    let check = culprit_checks::indexes::CatalogCheck::bind(context.catalog()?, rule, declaration.id);
+    context.evaluate(&check)
 }
 
 #[cfg(test)]
@@ -156,7 +127,7 @@ pub(crate) fn run_registered(
 
 #[cfg(test)]
 mod tests {
-    use super::{CheckEngines, EngineAccess, Scan, Snapshot, admitted_catalog, catalog_checks, run_registered};
+    use super::{CheckEngines, EngineAccess, Scan, Snapshot, admitted_catalog, run_registered};
     use crate::analysis::{index_health, indexes};
     use culprit_check_kit as kit;
     use culprit_check_kit::Contributions;
@@ -304,7 +275,7 @@ mod tests {
         let contributions = Contributions::default();
         let scan = inputs.scan(&contributions).unwrap();
         let catalog = admitted_catalog(resolved, &scan).unwrap();
-        assert!(crate::analysis::checks::mssql::optimizer_checks(resolved, catalog.clone()).is_ok());
+        assert!(crate::analysis::checks::mssql::optimizer_inputs(resolved, catalog.clone()).is_ok());
 
         let mut reordered = snapshot.clone();
         let queries = &mut reordered.workload.as_mut().unwrap().queries;
@@ -312,7 +283,7 @@ mod tests {
         queries.swap(0, 1);
         let reordered = crate::ResolvedSnapshot::resolve(&reordered, &roster).unwrap();
         assert!(
-            crate::analysis::checks::mssql::optimizer_checks(reordered, catalog).is_err(),
+            crate::analysis::checks::mssql::optimizer_inputs(reordered, catalog).is_err(),
             "the current scan alone cannot authorize an ordinal join to another statement"
         );
     }
@@ -334,7 +305,8 @@ mod tests {
         let plans = CheckEngines::Admitted(&roster).plans();
 
         assert!(admitted_catalog(resolved, &another).is_err());
-        let scans = super::admitted_scans(resolved, &scan).unwrap();
+        let context = crate::analysis::checks::context::CheckContext::new(resolved, &scan).unwrap();
+        let scans = context.scans().unwrap();
         let admitted = scans.catalog();
         let size = scan.base().fields().indexes.len();
         assert!(admitted.covered_or_rebuilt([0, size].into_iter()).is_err());
@@ -343,14 +315,27 @@ mod tests {
         assert!(incomplete.indexes.pop().is_some());
         let incomplete = crate::ResolvedSnapshot::resolve(&incomplete, &roster).unwrap();
         assert!(admitted_catalog(incomplete, &scan).is_err());
-        let [duplicate, overlap, over_indexed] = catalog_checks(admitted);
-        let filtered = indexes::bind_filtered(resolved, &scans);
-        let unused = indexes::bind_unused(resolved, &scans).unwrap();
-        let foreign_key = indexes::bind_foreign_keys(resolved, admitted.clone());
-        let full_scans = index_health::bind(&scans);
-        let [missing, _, _] = crate::analysis::checks::mssql::optimizer_checks(resolved, admitted.clone()).unwrap();
+        use culprit_checks::indexes::{CatalogCheck, CatalogRule};
+        let duplicate =
+            CatalogCheck::bind(admitted.clone(), CatalogRule::Duplicate, indexes::duplicate_index_declaration().id);
+        let overlap = CatalogCheck::bind(
+            admitted.clone(),
+            CatalogRule::Overlapping,
+            index_health::overlapping_index_declaration().id,
+        );
+        let over_indexed =
+            CatalogCheck::bind(admitted.clone(), CatalogRule::OverIndexed, index_health::over_indexed_declaration().id);
+        let filtered = indexes::filtered_scan::bind_filtered(resolved, scans);
+        let unused = indexes::unused_index::bind_unused(resolved, scans).unwrap();
+        let foreign_key = indexes::unindexed_fk::bind_foreign_keys(resolved, admitted.clone());
+        let full_scans = index_health::bind(scans);
+        let missing = culprit_mssql::optimizer_index_check::OptimizerIndexes::bind(
+            context.optimizer().unwrap(),
+            resolved.server(),
+            resolved.policies(),
+        );
         let catalog: [&dyn kit::Check; 8] =
-            [&duplicate, &overlap, &over_indexed, &full_scans, &unused, &filtered, &foreign_key, missing.as_ref()];
+            [&duplicate, &overlap, &over_indexed, &full_scans, &unused, &filtered, &foreign_key, &missing];
         for check in catalog {
             if check.declaration().applies(resolved.engine()) {
                 assert!(check.run(&another).is_err(), "{} must reject a foreign scan", check.declaration().id);

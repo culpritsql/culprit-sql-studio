@@ -1,8 +1,8 @@
 //! Bind the portable timeline-regression diagnosis to Core's registered check slot.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::regression::RegressionDiagnosis;
 use culprit_model::finding::{Category, CheckInfo};
@@ -32,7 +32,6 @@ pub(crate) fn bind() -> RegressionDiagnosis {
     RegressionDiagnosis::bind(culprit_model::CheckId::parse("regression").expect("declared check ID"))
 }
 
-fn run(_: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Result<Vec<Finding>> {
-    let diagnosis = bind();
-    culprit_check_kit::run_diagnosis(&diagnosis, scan).map(|findings| findings.into_iter().map(Finding::from).collect())
+fn run(context: &CheckContext<'_>) -> Result<Vec<Finding>> {
+    context.evaluate(&bind())
 }

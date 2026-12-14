@@ -1,8 +1,9 @@
 //! Register the connection pressure diagnosis with the admitted native rate, when represented.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::{Contributed, Scan};
+use culprit_check_kit::Contributed;
 use culprit_checks::connection_churn::ConnectionChurnDiagnosis;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, Engine, SnapshotBase, t};
@@ -32,8 +33,8 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     ConnectionChurnDiagnosis::bind(CheckId::parse(ID).expect("declared check ID"), period)
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.base()))
 }
 
 fn connection_period(

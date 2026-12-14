@@ -1,8 +1,8 @@
 //! Register SQL Server's optimizer requests against its admitted index catalog.
+
 use crate::Finding;
-use crate::analysis::checks::{findings_from_diagnosis, indexes::diagnosis::admitted_catalog};
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::Scan;
 use culprit_model::{
     Capability,
     finding::{Category, CheckInfo},
@@ -31,8 +31,6 @@ check!(
     evidence = &[Evidence::IndexCatalog, Evidence::Source(crate::source_id::MISSING_INDEXES)],
 );
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    let inputs = super::optimizer_inputs(source, admitted_catalog(source, scan)?)?;
-    let diagnosis = OptimizerIndexes::bind(inputs, source.server(), source.policies());
-    findings_from_diagnosis(source, scan, &diagnosis)
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&OptimizerIndexes::bind(context.optimizer()?, context.source.server(), context.source.policies()))
 }
