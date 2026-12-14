@@ -58,6 +58,11 @@ impl<'a> QueryPositions<'a> {
         Self { positions }
     }
 
+    /// Every row can participate in comparisons keyed solely by query ID.
+    pub fn is_complete(&self) -> bool {
+        self.positions.values().all(|entry| matches!(entry, QueryMatch::Unique(_)))
+    }
+
     pub fn position(&self, id: &str) -> Option<usize> {
         self.positions.get(id).copied()?.unique()
     }
@@ -69,6 +74,9 @@ mod tests {
 
     #[test]
     fn one_off_and_indexed_lookups_agree_on_exact_unique_query_identity() {
+        assert!(QueryPositions::new(["q", "Q", " q "]).is_complete());
+        assert!(!QueryPositions::new(["q", "q"]).is_complete());
+        assert!(!QueryPositions::new(["q", " "]).is_complete());
         let mut rows = ["Q", "q", "Q", "", "  ", " q ", "Q"].map(String::from);
         for _ in 0..2 {
             let positions = QueryPositions::new(rows.iter().map(String::as_str));

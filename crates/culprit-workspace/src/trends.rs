@@ -122,6 +122,30 @@ fn differences_between_scans_become_buckets() {
 }
 
 #[test]
+fn scan_history_links_only_unique_ids_while_preserving_complete_database_totals() {
+    let reset = "2026-10-01T00:00:00Z";
+    let at = "2026-10-10T06:00:00Z";
+    let history = [counters("2026-10-10T00:00:00Z", reset, &[("Q", 10.0, 1.0), ("q", 20.0, 2.0)])];
+    let mut rows = vec![query("Q", 30.0, 3.0), query("Q", 40.0, 4.0), query(" ", 10.0, 1.0), query("q", 50.0, 5.0)];
+    for _ in 0..2 {
+        let mut current = workload(reset, rows.clone());
+        let saved = culprit_core::analysis::history::recorded_counters(&scan(current.clone(), at)).unwrap();
+        assert_eq!((saved.total_time_ms, saved.total_executions), (130.0, 13.0));
+        assert_eq!(saved.queries, std::collections::BTreeMap::from([("q".to_string(), [50.0, 5.0])]));
+        assert_eq!(saved.meta.keys().map(String::as_str).collect::<Vec<_>>(), ["q"]);
+        last_seen(&mut current, at, &history);
+        assert_eq!(current.timeline.as_ref().unwrap().time_ms, [Some(100.0)]);
+        let linked = current.query("q").unwrap();
+        assert_eq!(linked.trend.as_ref().unwrap().time_ms, [Some(30.0)]);
+        assert_eq!(linked.last_seen.as_deref(), Some(at));
+        for other in current.queries.iter().filter(|query| query.id != "q") {
+            assert!(other.trend.is_none() && other.last_seen.is_none());
+        }
+        rows.reverse();
+    }
+}
+
+#[test]
 fn a_statement_heavy_since_the_scans_gets_a_trend_whatever_its_total() {
     // Forty statements with years of totals, and one the application began sending since the first scan: its
     // total is the smallest, but it is what grew, and the checks judge a recent entry by its trend.
@@ -301,6 +325,16 @@ fn an_unknown_window_takes_the_previous_scans_while_the_counters_keep_counting()
     let reset = infer(&reset, &before);
     assert_eq!(reset.window_start.as_deref(), Some("2026-10-10T00:00:00Z"));
     assert!((reset.window_hours.unwrap() - 24.0).abs() < 1e-6);
+
+    // With two possible peers, neither a reset nor continued counters are proven.
+    let mut ambiguous = workload("", vec![query("a", 5.0, 1.0), query("a", 15.0, 12.0)]);
+    ambiguous.window_hours = None;
+    for _ in 0..2 {
+        let current = infer(&ambiguous, &before);
+        assert!(current.window_unknown());
+        assert!(current.history_inputs.is_empty());
+        ambiguous.queries.reverse();
+    }
 
     // An eviction shrinks the totals too, but what stays keeps counting: the same counters.
     let mut evicted_before = before.clone();
