@@ -13,6 +13,7 @@ use culprit_model::{
 use culprit_protocol::captured_snapshot::{
     CapturedPopulation, CapturedSnapshotPosition, CapturedSnapshotRead, CapturedSource, population::SourcePopulation,
 };
+use culprit_protocol::query_definitions::ObjectDefinitionRecord;
 use culprit_protocol::{
     CollectionTarget, DiagnosticEvidenceRef, NativeRecordIdentity, RetainedRecord, SnapshotStreams,
     StateSnapshotDescription,
@@ -339,6 +340,37 @@ impl<'a, T> CapturedRows<'a, T> {
 
     pub fn outcome(&self) -> Result<SourceOutcome> {
         read_outcome(self.coverage, self.rows.len(), self.read_complete)
+    }
+}
+
+impl<'a, Fact> CapturedRows<'a, ObjectDefinitionRecord<Fact>> {
+    /// Each definition key occurs once per declared source. A partial read
+    /// keeps its native coverage and never borrows a sibling source's rows.
+    pub fn bind_definitions<D, Input>(
+        capture: &'a EvidenceCapture<D>,
+        dataset: <D::Source as SnapshotEnvelope>::Dataset,
+        mut bind: impl FnMut(&'a ObjectDefinitionRecord<Fact>, &D::Source) -> Result<Input>,
+    ) -> Result<(Vec<SourceOutcome>, Vec<Input>)>
+    where
+        D: EvidenceDomain<Source: SnapshotEnvelope>,
+        ObjectDefinitionRecord<Fact>: SnapshotRow<D::Row>,
+    {
+        let inputs = Self::sources(capture, dataset)?;
+        let mut keys = HashSet::new();
+        let mut definitions = Vec::new();
+        let mut sources = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            input.database()?;
+            input.bounds()?;
+            sources.push(input.outcome()?);
+            for definition in input.into_rows() {
+                if !keys.insert((&definition.source, &definition.key)) {
+                    return Err(locate_error!(invalid()));
+                }
+                definitions.push(bind(definition, capture.source()).map_err(|_| locate_error!(invalid()))?);
+            }
+        }
+        Ok((sources, definitions))
     }
 }
 
