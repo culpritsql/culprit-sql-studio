@@ -204,6 +204,9 @@ fn a_distribution_and_an_ordinary_gauge_cannot_exchange_receipts() {
     let mut conflicting = point.clone();
     let TelemetryRecord::Operational(duplicate) = &mut conflicting else { panic!() };
     duplicate.identity = Some(NativeIdentity::new("other-acquisition"));
+    let mut mislabelled = point.clone();
+    let TelemetryRecord::Operational(other) = &mut mislabelled else { panic!() };
+    other.scope = MeasurementScope::Server;
     let mut ordinary = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut ordinary.observation else { panic!() };
     snapshot.dataset = SnapshotDataset::Operational;
@@ -212,6 +215,7 @@ fn a_distribution_and_an_ordinary_gauge_cannot_exchange_receipts() {
         (&ordinary, &unrelated, true),
         (&source, &unrelated, false),
         (&source, &conflicting, false),
+        (&source, &mislabelled, false),
         (&ordinary, point, false),
     ] {
         let exported = ExportedRecord::new_in(description, &capture, body.clone(), engine);
@@ -251,6 +255,8 @@ async fn wrong_dataset_family_subject_scope_or_capture_clock_is_rejected() {
                 let culprit_core::ObservationBody::RuntimeDistribution(point) = &mut row.body else { panic!() };
                 if shape == "scope" {
                     point.scope = MeasurementScope::Server;
+                    // Keep the native sample valid so the database read must reject its server scope.
+                    row.scope = point.scope;
                 } else {
                     point.observed_at = culprit_model::UtcInstant::parse("2020-01-01T12:00:02Z").unwrap();
                 }
