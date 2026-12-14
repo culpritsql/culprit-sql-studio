@@ -2,8 +2,9 @@
 //! Only the host can use the admitted engine and full native definition to write a change.
 use super::{lookup_output_columns, scan_filter_predicate};
 use crate::indexes::filter_groups::ScanCatalog;
-use crate::indexes::filtered_scan::{plan_target_in, relation_target_in};
+use crate::indexes::filtered_scan::plan_target_in;
 use culprit_check_kit::engine_policy::PlanAnalysisPolicy;
+use culprit_check_kit::index_findings::relation_target_in;
 use culprit_check_kit::index_remedy::{IndexFix, IndexShape, MAX_INCLUDE};
 use culprit_check_kit::plan_rule_labels::InsightRole;
 use culprit_check_kit::predicate_columns::predicate_columns;
@@ -62,7 +63,13 @@ impl<C: ScanCatalog, A: IndexChanges> CatalogAdvice<'_, C, A> {
                 let (schema, table) = relation_target_in(self.catalog.database(), hint.target.as_ref()?)?;
                 let columns =
                     |items: &[culprit_model::SqlIdent]| items.iter().map(|column| column.as_str().to_owned()).collect();
-                Some((schema, table, columns(&hint.equality), columns(&hint.inequality), columns(&hint.include)))
+                Some((
+                    schema.to_owned(),
+                    table.to_owned(),
+                    columns(&hint.equality),
+                    columns(&hint.inequality),
+                    columns(&hint.include),
+                ))
             }),
             InsightRole::Covered if insight.rule == PortablePlanRule::ScanFilter.id() => {
                 insight.nodes.first().and_then(|id| identified_node(&plan.nodes(), *id)).and_then(|n| {

@@ -528,7 +528,7 @@ async fn integer_precision_and_conversion_overflow_keep_raw_values_and_only_supp
         [(vec![9_007_199_254_740_993], None), (vec![9_007_199_254_740_991, 2], Some(9_007_199_254_740_991.0))]
     {
         let (source, mut records) = history();
-        for (index, value) in values.into_iter().enumerate() {
+        for (index, &value) in values.iter().enumerate() {
             records.push(TelemetryRecord::QueryWaits(integer_wait(
                 &records,
                 "native-lock",

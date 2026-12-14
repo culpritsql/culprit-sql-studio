@@ -128,9 +128,7 @@ impl<F: FixtureBinding> Recovery<F> {
                 "telemetry.fixture.stream_matches_capture"
             ));
         }
-        culprit_model::OwnerVisitor::walk(&source, &mut |id| *id == owner.id()).map_err(|_| {
-            culprit_model::locate_error!(CollectionStop::InvalidPage.error(), "telemetry.export.owner_matches_capture")
-        })?;
+        culprit_protocol::require_capture_owner(&source, &owner.id())?;
         Self::seal_capture(destination, schema, source, records, sequence, |source, capture, record| {
             ExportedRecord::new_in(source, capture, record, owner)
         })

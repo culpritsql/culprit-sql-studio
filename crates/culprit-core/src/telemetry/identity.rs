@@ -145,20 +145,6 @@ impl TelemetryRecord {
             .ok_or_else(|| culprit_model::EngineRefusal::unknown(id.as_str()).into())
     }
 
-    fn check_record_owner(
-        source: &CollectionDescription,
-        record: &TelemetryRecord,
-        owner: &culprit_model::EngineId,
-    ) -> Result<()> {
-        let scoped = ScopedRecord { source, record };
-        culprit_model::OwnerVisitor::walk(&scoped, &mut |id| id == owner).map_err(|_| {
-            culprit_model::locate_error!(
-                culprit_model::error_detail::CollectionStop::InvalidPage.error(),
-                "telemetry.export.owner_matches_capture"
-            )
-        })
-    }
-
     fn invalid_source_partition() -> culprit_model::error::Error {
         culprit_model::locate_error!(
             culprit_model::error_detail::CollectionStop::InvalidPage.error(),
@@ -193,7 +179,7 @@ impl TelemetryRecord {
         record: TelemetryRecord,
         profile: &culprit_model::Profile,
     ) -> Result<ExportedRecord> {
-        Self::check_record_owner(source, &record, profile.id)?;
+        culprit_protocol::require_capture_owner(&ScopedRecord { source, record: &record }, profile.id)?;
         Self::encode(source, capture, record, profile)
     }
 

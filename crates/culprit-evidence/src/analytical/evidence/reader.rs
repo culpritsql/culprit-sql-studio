@@ -18,7 +18,7 @@ use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
 use culprit_protocol::DecodedProjection as Decoded;
 use culprit_protocol::DiagnosticEvidenceRef;
-use culprit_protocol::TelemetryStream;
+use culprit_protocol::{RetainedRecord, TelemetryStream, require_capture_owner};
 use serde_json::Value;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
@@ -332,6 +332,8 @@ impl EvidenceReader {
 
     fn admit<D: EvidenceDomain>(&self, range: &CommittedRange<D>) -> Result<Arc<dyn ProjectionCatalog>> {
         range.manifest().validate()?;
+        let source = &range.manifest().source;
+        require_capture_owner(source, &D::Row::source_owner(source))?;
         let catalog = self.store.catalog();
         if range.manifest().contract.destination() != self.store.destination() {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));

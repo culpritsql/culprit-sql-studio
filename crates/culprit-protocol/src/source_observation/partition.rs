@@ -1,6 +1,7 @@
 //! Structural checks shared by export, replay and live partition admission.
 use super::{ReadQuestion, ReadScope, SourceObservation};
 use crate::ActivityPopulation;
+use crate::diagnostic_scope::{DiagnosticScope, DiagnosticSource};
 use crate::{
     ActivityCaptureHeader, CollectionTarget, DatasetFields, NativeDatasetRules, PagedCaptureHeader,
     SampleHistoryHeader, SnapshotCaptureHeader, SourcePartition,
@@ -75,5 +76,53 @@ where
             _ => return None,
         };
         Some(covered && *partition == SourcePartition::Target && header.execution.target.same_resource(target))
+    }
+}
+
+impl<Dataset, Settings, Profile, Request, Blocking, Source: DiagnosticSource, Fact>
+    SourceObservation<Dataset, Settings, Profile, Request, Blocking, DiagnosticScope<Source>, Fact>
+{
+    /// Apply the common namespace rules after the target, partition shape and native
+    /// bindings have been checked. An unidentified member cannot establish continuity.
+    pub fn matches_source_namespace(
+        &self,
+        source: &str,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+    ) -> bool {
+        match self {
+            // Local synthesis reuses the original partition, including explicit uncertainty.
+            Self::DerivedDiagnosis(description) => {
+                source == crate::derived_diagnosis::DERIVED_DIAGNOSIS_SOURCE && description.is_valid()
+            }
+            Self::Diagnostics(description) => {
+                partition.is_qualified()
+                    && description.is_valid()
+                    && description.scope_bindings.values().all(|scope| scope.target.same_resource(target))
+            }
+            Self::QueryHistory(history) => {
+                partition.is_qualified()
+                    && history.acquisition_owner.as_ref().is_none_or(|owner| {
+                        *partition == SourcePartition::Target && owner.target == *target && history.is_valid()
+                    })
+            }
+            Self::Activity { snapshot, header: None, scope: None } => {
+                if let SourcePartition::InstanceLocal { epoch, .. } = partition
+                    && epoch != &snapshot.epoch
+                {
+                    return false;
+                }
+                partition.is_qualified() || (!snapshot.coverage.complete_scope && snapshot.is_valid())
+            }
+            Self::Snapshot { snapshot, header: None, scope: None } => {
+                partition.is_qualified()
+                    || (snapshot.is_valid() && snapshot.sources.iter().all(|source| !source.complete_scope))
+            }
+            // The provisional page supplies the names. Its final snapshot supplies the coverage.
+            Self::PagedSnapshot { snapshot, header: None, scope: None } => {
+                partition.is_qualified() || snapshot.is_valid()
+            }
+            _ => partition.is_qualified(),
+        }
     }
 }

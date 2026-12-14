@@ -233,6 +233,17 @@ pub trait CaptureExport: Sized {
     ) -> Result<ExportedRecord<Self>>;
 }
 
+/// The capture owner governs the header independently of whether a row was ever
+/// exported or reopened. A scoped row applies the same rule to the entire payload.
+pub fn require_capture_owner(
+    value: &impl culprit_model::EngineOwners<culprit_model::EngineId>,
+    expected: &culprit_model::EngineId,
+) -> Result<()> {
+    culprit_model::OwnerVisitor::walk(value, &mut |owner| owner == expected).map_err(|_| {
+        culprit_model::locate_error!(CollectionStop::InvalidPage.error(), "telemetry.export.owner_matches_capture")
+    })
+}
+
 /// Native validation of a payload after the durable envelope and receipt have been matched.
 pub trait RetainedRecord:
     CaptureExport<Source: culprit_model::EngineOwners<culprit_model::EngineId>>
