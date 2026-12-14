@@ -27,7 +27,8 @@ async fn scenario_with_peer_count(
     sequence: u64,
     peer_count: usize,
 ) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode, OutputGrantRetentionAnswer) {
-    scenario_with_grants(case, sequence, peer_count, |_| {}).await
+    let (basis, result, episode, answer, _) = scenario_with_grants(case, sequence, peer_count, |_| {}).await;
+    (basis, result, episode, answer)
 }
 
 async fn scenario_with_grants(
@@ -35,7 +36,7 @@ async fn scenario_with_grants(
     sequence: u64,
     peer_count: usize,
     prepare: impl FnOnce(&mut [TelemetryRecord]),
-) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode, OutputGrantRetentionAnswer) {
+) -> (EvidenceCapture, EvidenceCapture, DiagnosticEpisode, OutputGrantRetentionAnswer, Fixture) {
     let input = output_grant_original();
     let basis = retained(input.source, vec![input.original.record], sequence).await;
     let original = basis.verified_original().unwrap();
@@ -104,7 +105,10 @@ async fn scenario_with_grants(
             StateSourceCoverage::observed(snapshot.sources[0].source.clone(), rows.len() as u32, true);
     }
     prepare(&mut rows);
-    let result = retained(source, rows, sequence + 1).await;
+    let fixture = Fixture::with_sequence(source, rows, sequence + 1).await;
+    let result = fixture
+        .read_families_with_recovery(&[EvidenceFamily::OperationalSamples], RecoveryPayloadBudget::default())
+        .await;
     let captured = result.verified_original().unwrap();
     let references =
         (0..result.records().len()).map(|position| captured.reference(position).unwrap()).collect::<Vec<_>>();
@@ -125,7 +129,7 @@ async fn scenario_with_grants(
             },
         )
         .unwrap();
-    (basis, result, episode, answer)
+    (basis, result, episode, answer, fixture)
 }
 #[tokio::test]
 async fn canonical_output_wait_plus_same_request_positive_reservation_reuses_the_memory_mechanism_without_client_or_network_blame()
@@ -189,7 +193,7 @@ async fn an_output_wait_peer_needs_a_measured_reservation_and_its_own_statement_
     .enumerate()
     {
         let sequence = 927_000 + 10 * index as u64;
-        let (basis, result, episode, answer) = scenario_with_grants(Case::Peer, sequence, 1, |rows| {
+        let (basis, result, episode, answer, _) = scenario_with_grants(Case::Peer, sequence, 1, |rows| {
             let TelemetryRecord::Operational(row) = &mut rows[1] else { panic!("grant peer") };
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
                 culprit_core::facts::MssqlFact::ExecutionGrant(grant),
@@ -643,6 +647,11 @@ async fn a_reopened_reservation_cannot_exchange_subject_and_peer_when_the_trigge
         IncidentExplanations::new(&[&original]).for_episode_in(episode, crate::fixture_admission::fixture_roster())
     };
     replay(&episode).unwrap();
+    exchange_reservation_roles(&mut episode);
+    assert!(replay(&episode).is_err(), "a peer's genuine receipt is not the original request's reservation");
+}
+
+fn exchange_reservation_roles(episode: &mut DiagnosticEpisode) {
     let mut stages = episode.source_reads.iter().cloned().collect::<Vec<_>>();
     let [stage] = stages.as_mut_slice() else { panic!() };
     let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!() };
@@ -651,7 +660,27 @@ async fn a_reopened_reservation_cannot_exchange_subject_and_peer_when_the_trigge
     answer.observed_output_wait_ms = None;
     assert!(answer.is_valid());
     episode.source_reads = SourceReadStages::from_stages(stages).unwrap();
-    assert!(replay(&episode).is_err(), "a peer's genuine receipt is not the original request's reservation");
+}
+
+#[tokio::test]
+async fn a_missing_grant_neither_proves_nor_suppresses_the_roles_of_reopened_reservations() {
+    for (offset, absent) in [0, 1, 2].into_iter().enumerate() {
+        let (basis, _, mut episode, _, fixture) =
+            scenario_with_grants(Case::Peer, 922_960 + offset as u64 * 2, 2, |_| {}).await;
+        fixture.remove_row(TelemetryStream::OperationalSamples, absent);
+        let sparse = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
+        let result = sparse.verified_original().unwrap();
+        assert!(!result.is_read_complete());
+        assert_eq!(result.records().len(), 2);
+        let basis = basis.verified_original().unwrap();
+        let replay = |episode: &DiagnosticEpisode| {
+            IncidentExplanations::new(&[&basis, &result])
+                .for_episode_in(episode, crate::fixture_admission::fixture_roster())
+        };
+        replay(&episode).unwrap();
+        exchange_reservation_roles(&mut episode);
+        assert!(replay(&episode).is_err(), "a gap at {absent} cannot reassign another reservation");
+    }
 }
 
 #[tokio::test]
