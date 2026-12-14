@@ -42,6 +42,64 @@ fn observe_episode(capture: &EvidenceCapture, at: &str) -> DiagnosticEpisode {
         .unwrap()
 }
 
+fn hyperscale_cleanup() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    use crate::capture_fixtures::replication::{ReplicationCase, replication_evidence};
+
+    let (replica, _) = replication_evidence(ReplicationCase::MssqlHyperscale);
+    let (mut original, records) = crate::capture_fixtures::cleanup::cleanup_evidence(CleanupCase::LocalLoggedGenerator);
+    original.target = replica.target;
+    original.partition = replica.partition;
+    local_resource((original, records))
+}
+
+#[tokio::test]
+async fn hyperscale_cleanup_replays_under_the_observed_logical_database_and_replica() {
+    let (source, records) = hyperscale_cleanup();
+    let basis = retained(source.clone(), records, 920_011).await;
+    let report = crate::collected_resources::cleanup(&basis).unwrap().report;
+    let horizon = report.entries.iter().find(|row| row.reference.source == source_id::OPEN_TRANSACTIONS).unwrap();
+    let episode = observe_episode(&basis, "2020-01-01T12:00:02Z");
+    assert_eq!(episode.scope.target, source.target);
+    assert_eq!(episode.scope.partition, source.partition);
+    assert_eq!(episode.scope.native_epoch.as_deref(), source.partition.native_epoch());
+    let revisions = history(episode, 920_012).await;
+    let output = project(&[&revisions, &basis], vec![]).unwrap();
+    output.validate().unwrap();
+    assert_eq!(output.incidents.len(), 1);
+    assert_eq!(output.incidents[0].mechanism.as_deref(), Some(horizon.explanation.as_str()));
+}
+
+#[tokio::test]
+async fn hyperscale_cleanup_rejects_mismatched_namespaces_incomplete_replica_identity_and_missing_epochs() {
+    let (original, records) = hyperscale_cleanup();
+    let corruptions: [fn(&mut culprit_model::SharedResourceIdentity); 5] = [
+        |member| member.namespace.id = "unrelated-database".into(),
+        |member| member.namespace.qualifiers.clear(),
+        |member| member.native.qualifiers.clear(),
+        |member| member.native.id = "unverified-node".into(),
+        |member| member.native.id = "00000000-0000-0000-0000-000000000000".into(),
+    ];
+    for corrupt in corruptions {
+        let mut source = original.clone();
+        let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut source.partition else { unreachable!() };
+        corrupt(member);
+        assert!(source.partition_is_consistent());
+        assert!(matches!(
+            diagnostic_original_input_qualification(Some(&source)),
+            DiagnosticInputQualification::Ineligible { .. }
+        ));
+        let basis = retained(source, records.clone(), 920_013).await;
+        assert!(crate::collected_resources::cleanup(&basis).is_err());
+    }
+    let mut missing_epoch = original;
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut missing_epoch.partition else { unreachable!() };
+    *epoch = None;
+    assert!(matches!(
+        diagnostic_original_input_qualification(Some(&missing_epoch)),
+        DiagnosticInputQualification::Ineligible { .. }
+    ));
+}
+
 #[tokio::test]
 async fn cleanup_originals_project_shared_cleanup_report_to_gold_without_inventing_allocating_sql() {
     for (case, expected_context, expected_action) in [
