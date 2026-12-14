@@ -80,11 +80,9 @@ impl ArchiveDomain for NativeRange {
     ) -> Result<&'a DiagnosticRevision> {
         let canonical =
             incident_history::bind_original(source, &original.capture_ref(), &[(row, original.row_ordinal)], false)?;
-        let Ok([(revision, reference)]) = <[_; 1]>::try_from(canonical) else {
-            return Err(DeliveryProblem::Integrity.error());
-        };
-        let item = HistoryRevision { revision, original: Some(&reference) };
-        if &reference != original || !item.matches_recorded_entry(entry, description)? {
+        let revision = canonical.resolve(original)?;
+        let item = HistoryRevision { revision, original: Some(original) };
+        if !item.matches_recorded_entry(entry, description)? {
             return Err(DeliveryProblem::Integrity.error());
         }
         Ok(revision)

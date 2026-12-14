@@ -2,13 +2,9 @@
 
 use culprit_checks::views::incident_history::{HistoryRevision, explain};
 use culprit_core::telemetry::*;
+use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::{error::Result, limits::OperationHandle};
-use culprit_model::{
-    error_detail::{CollectionStop, DeliveryProblem},
-    valid_digest,
-};
 use culprit_protocol::reports::incident_history_report::{IncidentHistoryProvenance, IncidentHistoryReport};
-use culprit_protocol::{TelemetryStream, batch_id};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
@@ -80,40 +76,16 @@ pub fn import_reader(reader: impl Read, operation: &OperationHandle) -> Result<I
         }
         // No serde or I/O error includes a private line, path, raw value or credential in the public error.
         let row = ExportedRecord::decode_current(&line).map_err(|_| invalid())?;
-        validate_imported(&row)?;
-        records.push(row);
+        records.push(culprit_core::retained_synthesis::incident_history::imported_revision(row)?);
     }
     if records.is_empty() {
         return Err(invalid());
     }
-    let selected = records
-        .iter()
-        .map(|row| Ok(HistoryRevision { revision: revision(row)?, original: None }))
-        .collect::<Result<Vec<_>>>()?;
+    let selected =
+        records.iter().map(|row| HistoryRevision { revision: row.as_ref(), original: None }).collect::<Vec<_>>();
     let report = explain(&selected, IncidentHistoryProvenance::ImportedArtifact, true)?;
     check(operation)?;
     Ok(report)
-}
-
-fn validate_imported(row: &ExportedRecord) -> Result<()> {
-    if !row.capture.is_valid()
-        || row.batch_id != batch_id(&row.capture.observation_id, TelemetryStream::OperationalSamples)?
-        || !row.record_id.as_deref().is_some_and(valid_digest)
-        || !row.record.is_valid()
-    {
-        return Err(invalid());
-    }
-    revision(row)?;
-    Ok(())
-}
-
-fn revision(row: &ExportedRecord) -> Result<&DiagnosticRevision> {
-    let TelemetryRecord::Operational(observation) = &row.record else { return Err(invalid()) };
-    let culprit_core::ObservationBody::DiagnosticRevision(revision) = &observation.body else { return Err(invalid()) };
-    if observation.source != DIAGNOSTICS_SOURCE || observation.key != revision.id || !revision.is_valid() {
-        return Err(invalid());
-    }
-    Ok(revision)
 }
 
 /// This checks canonical source/row binding; the caller must already own authenticated original bytes.
