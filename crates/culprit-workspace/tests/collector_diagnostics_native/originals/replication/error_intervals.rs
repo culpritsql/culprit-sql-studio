@@ -82,6 +82,14 @@ fn a_two_capture_interval_refuses_an_unrelated_baseline() {
 }
 
 #[test]
+fn postgres_errors_reopen_only_the_nearest_predecessor_in_the_existing_scope() {
+    assert_scoped_counter_history(
+        "postgres-error-history-v1",
+        [0, 3, 6].map(|second| errors(PostgresReplicationError::Apply, second, 1, "primary").source),
+    );
+}
+
+#[test]
 fn error_increases_require_the_same_native_owner_generation_role_and_reset() {
     for error in [
         PostgresReplicationError::Apply,

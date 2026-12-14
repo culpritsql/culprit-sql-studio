@@ -86,6 +86,10 @@ pub struct PostgresErrorReadings {
 }
 
 impl PostgresErrorReadings {
+    pub const HISTORY_NAMESPACE: &'static str = "postgres-error-history-v1";
+    /// A replication error interval compares two adjacent readings.
+    pub const HISTORY_DEPTH: u32 = 1;
+
     pub fn from_samples<'a, D>(
         database: &DatabaseIdentity,
         header: &StateSnapshotDescription<D>,

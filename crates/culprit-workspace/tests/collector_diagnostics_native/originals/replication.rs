@@ -414,6 +414,17 @@ fn verify_pressure_recovery(
     }
 }
 
+fn assert_scoped_counter_history(namespace: &str, [first, previous, current]: [CollectionDescription; 3]) {
+    assert_eq!(counter_history_depth(&current), 1);
+    assert_eq!(counter_history_predecessors(&current, [(0, &first), (1, &previous)]).unwrap(), [1]);
+    for scope in ["first-scope", "other-scope"] {
+        assert_eq!(
+            counter_history_series_key(&current, scope).unwrap(),
+            culprit_protocol::capture_digest(&(namespace, scope)).unwrap()
+        );
+    }
+}
+
 mod conflicts;
 mod error_intervals;
 mod innodb;

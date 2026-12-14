@@ -52,6 +52,10 @@ pub struct MysqlDigestFrame {
 }
 
 impl MysqlDigestFrame {
+    pub const HISTORY_NAMESPACE: &'static str = "mysql-digest-cost-history-v1";
+    /// Two adjacent intervals need three observations of the same digest.
+    pub const HISTORY_DEPTH: u32 = 2;
+
     pub fn from_capture<'a>(
         context: &NativeReadContext,
         sources: &[StateSourceCoverage],
