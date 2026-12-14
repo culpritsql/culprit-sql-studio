@@ -34,8 +34,9 @@ pub fn page_waits_in(
             return Err(locate_error!(invalid()));
         }
     }
-    let parent = activity.map(super::super::activity::CapturedActivity::new).transpose()?;
-    let frame = parent.as_ref().map(super::super::activity::CapturedActivity::frame).transpose()?;
+    let original = activity.map(EvidenceCapture::activity_original).transpose()?;
+    let parent = original.as_ref().map(|original| super::super::activity::recorded(original)).transpose()?;
+    let frame = parent.as_ref().map(super::super::activity::frame).transpose()?;
     let observations = input
         .rows()
         .iter()

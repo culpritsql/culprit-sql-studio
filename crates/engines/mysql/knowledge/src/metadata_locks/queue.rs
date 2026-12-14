@@ -72,7 +72,7 @@ impl MetadataQueueCandidate {
             && candidate_key(source_scope, &self.observed_at, subject, &self.resource).is_ok_and(|key| key == self.key)
     }
 
-    fn participants(&self) -> impl Iterator<Item = &MetadataQueueCandidateActor> {
+    pub(crate) fn participants(&self) -> impl Iterator<Item = &MetadataQueueCandidateActor> {
         self.pending_exclusive.iter().chain(&self.granted_holders)
     }
 

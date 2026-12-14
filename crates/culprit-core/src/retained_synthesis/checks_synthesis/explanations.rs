@@ -200,16 +200,8 @@ fn blocking_impl(
     engine: RetainedAccess<'_>,
 ) -> Result<Explanation> {
     let source = original.source();
-    let complete = original.is_read_complete();
-    let mut rows = super::queries::activity_rows(original)?;
-    let receipts = (0..rows.len())
-        .map(|position| culprit_evidence::original_projection::references::reference_at(original, position))
-        .collect::<Result<Vec<_>>>()?;
-    for (row, receipt) in rows.iter_mut().zip(&receipts) {
-        row.reference = Some(receipt);
-    }
-    let (report, frame) =
-        culprit_core::analysis::focused_blocking::report_and_frame(source, &rows, complete, engine.roster())?;
+    let activity = crate::retained_synthesis::activity::recorded(original)?;
+    let (report, frame) = crate::retained_synthesis::activity::blocking(&activity, engine.roster())?;
     let (_, result) = source.observation.focused_blocking_result().ok_or_else(|| locate_error!(invalid()))?;
     let closure = culprit_checks::views::focused_blocking::FocusedClosure { frame: &frame, result };
     let owner = engine.owner();

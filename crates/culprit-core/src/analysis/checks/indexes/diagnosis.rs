@@ -63,7 +63,7 @@ pub(crate) fn counter_reading(
     )
 }
 
-pub(super) fn catalog_origin(source: crate::ResolvedSnapshot<'_>) -> kit::Result<culprit_model::SectionProvenance> {
+pub(crate) fn catalog_origin(source: crate::ResolvedSnapshot<'_>) -> kit::Result<culprit_model::SectionProvenance> {
     let snapshot = source.wire();
     Ok(culprit_model::SectionProvenance {
         engine: source.engine().id(),
@@ -337,7 +337,7 @@ mod tests {
         let admitted = scans.catalog();
         let size = scan.base().fields().indexes.len();
         assert!(admitted.covered_or_rebuilt([0, size].into_iter()).is_err());
-        assert_eq!(admitted.covered_drop(size), None);
+        assert_eq!(culprit_check_kit::index_remedy::IndexCatalog::covered_drop(admitted, size), None);
         let mut incomplete = snapshot.clone();
         assert!(incomplete.indexes.pop().is_some());
         let incomplete = crate::ResolvedSnapshot::resolve(&incomplete, &roster).unwrap();
@@ -347,9 +347,9 @@ mod tests {
         let unused = indexes::bind_unused(resolved, &scans).unwrap();
         let foreign_key = indexes::bind_foreign_keys(resolved, admitted.clone());
         let full_scans = index_health::bind(resolved, &scans);
-        let missing = crate::analysis::checks::mssql::missing_index::bind(resolved, inputs.base());
+        let [missing, _, _] = crate::analysis::checks::mssql::optimizer_checks(resolved, admitted.clone()).unwrap();
         let catalog: [&dyn kit::Check; 8] =
-            [&duplicate, &overlap, &over_indexed, &full_scans, &unused, &filtered, &foreign_key, &missing];
+            [&duplicate, &overlap, &over_indexed, &full_scans, &unused, &filtered, &foreign_key, missing.as_ref()];
         for check in catalog {
             if check.declaration().applies(resolved.engine()) {
                 assert!(check.run(&another).is_err(), "{} must reject a foreign scan", check.declaration().id);

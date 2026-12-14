@@ -7,6 +7,29 @@ use culprit_model::{Fix, ResolvedServer, ServerInfo, format, t};
 mod selection;
 pub use selection::{CatalogIndex, choose_fix, serving_index};
 
+/// A native recommendation uses the same admitted catalog, counter window and
+/// SQL policy as portable index diagnoses. Positions are original catalog offsets.
+pub trait IndexCatalog<'a>: Send + Sync {
+    fn base(&self) -> &'a culprit_model::SnapshotBase;
+    fn reading(&self) -> crate::counter_period::CounterWindow;
+    fn all_read_members(&self) -> bool;
+    /// Absent when the position is foreign. Disuse and a proven covering index
+    /// already have a portable diagnosis for the same catalog row.
+    fn covered_drop(&self, position: usize) -> Option<bool>;
+
+    fn scan_rows(&self, node: &culprit_model::plan::PlanNode, schema: &str, table: &str) -> Option<f64>;
+    fn leading_index(&self, schema: &str, table: &str, equality: &[String], keys: &[String]) -> Option<&'a IndexStat>;
+    fn serving(&self, shape: IndexShape<'_>) -> Option<(&'a IndexStat, Vec<String>)>;
+
+    fn remedy(
+        &self,
+        shape: IndexShape<'_>,
+        linked: &[&culprit_model::workload::QueryStat],
+        policies: &crate::engine_policy::AnalysisPolicies,
+    ) -> IndexFix;
+    fn new_index_cost(&self, schema: &str, table: &str) -> Option<String>;
+}
+
 pub enum ExistingIndexAdvice {
     /// Advice for the existing index, with a runnable statement when the engine permits one.
     Applicable(Fix),

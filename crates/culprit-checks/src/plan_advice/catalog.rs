@@ -2,8 +2,8 @@
 //! Only the host can use the admitted engine and full native definition to write a change.
 use super::{lookup_output_columns, scan_filter_predicate};
 use crate::indexes::filter_groups::ScanCatalog;
-use crate::indexes::filtered_scan::plan_target_in;
 use culprit_check_kit::engine_policy::PlanAnalysisPolicy;
+use culprit_check_kit::index_findings::plan_target_in;
 use culprit_check_kit::index_findings::relation_target_in;
 use culprit_check_kit::index_remedy::{IndexFix, IndexShape, MAX_INCLUDE};
 use culprit_check_kit::plan_rule_labels::InsightRole;

@@ -8,13 +8,12 @@ use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{engine_access::EngineAccess, locate_error};
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 
-pub fn append(
+pub(super) fn explain(
     focus: &SourceReadFocus,
     result: &AnswerCapture<'_>,
     answer: &OutputGrantRetentionAnswer,
     roster: &Roster,
-    explanation: &mut Explanation,
-) -> Result<()> {
+) -> Result<Explanation> {
     let original = result.projection();
     // select_originals already matched the result header to the exact focus.
     let request = focus.output_request().ok_or_else(|| locate_error!(invalid()))?;
@@ -22,12 +21,5 @@ pub fn append(
     let coverage = SingleSource::coverage(source)?;
     let entries = CapturedRows::<crate::Observation>::verified_receipts(original)?;
     let engine = EngineAccess::admitted(roster.require(&source.target.engine())?);
-    explanation.merge_followup(answer.retained_explanation(
-        request,
-        coverage,
-        original.is_read_complete(),
-        &grant_rows(&entries)?,
-        engine,
-    )?);
-    Ok(())
+    answer.retained_explanation(request, coverage, original.is_read_complete(), &grant_rows(&entries)?, engine)
 }
