@@ -59,6 +59,6 @@ foreign_key_indexes: Array<ForeignKeyIndex>,
  */
 table_ddls?: Array<TableDdl>, 
 /**
- * Captured query-plan index usage keyed by lowercased `schema.table.index`, heaviest queries first.
+ * Captured query-plan accesses to catalog indexes, heaviest queries first.
  */
 index_usage?: Array<PlanIndexUse>, no_workload_capability?: Capability, takeaway: string | null, headline_message?: Message, takeaway_message?: Message, no_workload_message?: Message, };
