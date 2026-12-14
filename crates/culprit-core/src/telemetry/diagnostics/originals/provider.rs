@@ -64,18 +64,10 @@ impl ProviderIncident {
             Self::Postgres(PostgresDiagnosticIncident::PostgresReplicationErrors { interval }) => {
                 Some(CounterIncidentInterval::Postgres(interval))
             }
-            Self::Mysql(MysqlDiagnosticIncident::InnodbWaits { interval }) => {
-                Some(CounterIncidentInterval::Innodb(interval))
-            }
-            Self::Mysql(MysqlDiagnosticIncident::InnodbPurgeBacklog { crossing }) => {
-                Some(CounterIncidentInterval::PurgeBacklog(crossing))
-            }
             Self::Mysql(MysqlDiagnosticIncident::MysqlDigestRegression { regression }) => {
                 Some(CounterIncidentInterval::MysqlDigest(regression))
             }
-            Self::Mysql(MysqlDiagnosticIncident::ConnectionRefusals { interval }) => {
-                Some(CounterIncidentInterval::ConnectionRefusals(interval))
-            }
+            Self::Mysql(incident) => incident.operational_change().map(CounterIncidentInterval::MysqlOperational),
             _ => None,
         }
     }

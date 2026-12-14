@@ -23,7 +23,7 @@ impl ReportedEpisode for DiagnosticEpisode {
             })
             .collect();
         NativeLinks {
-            counter_baseline: self.signal.counter_interval().map(|interval| interval.before()),
+            counter_baseline: self.signal.counter_interval().map(|interval| interval.evidence().before),
             replication: self
                 .signal
                 .replication_pressure()

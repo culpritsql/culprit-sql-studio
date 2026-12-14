@@ -25,6 +25,7 @@ pub mod index_advice;
 pub mod instance;
 pub mod jobs;
 pub mod native_failures;
+pub mod operational_history;
 pub mod operational_sections;
 pub mod operations;
 pub mod paged_capture;

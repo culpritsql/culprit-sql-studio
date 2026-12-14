@@ -1,6 +1,7 @@
 //! The installed host adapter retains the exact counter originals used for an incident.
 use super::*;
 use culprit_mysql_knowledge::innodb_waits::InnodbWait;
+use culprit_mysql_knowledge::operational_history::OperationalChange;
 use support::{NativeError, Queryable};
 
 #[tokio::test]
@@ -35,7 +36,11 @@ async fn two_scheduled_metric_reads_explain_a_real_innodb_lock_timeout() {
         .revisions
         .iter()
         .filter_map(|revision| match revision.episode.signal.counter_interval()? {
-            CounterIncidentInterval::Innodb(interval) if interval.wait == InnodbWait::LockTimeout => Some(interval),
+            CounterIncidentInterval::MysqlOperational(OperationalChange::Wait(interval))
+                if interval.wait == InnodbWait::LockTimeout =>
+            {
+                Some(interval)
+            }
             _ => None,
         })
         .collect::<Vec<_>>();

@@ -12,6 +12,7 @@ use crate::telemetry::{
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticOriginals, NativeRecordIdentity};
 use std::collections::btree_map::Entry;
+use std::sync::Arc;
 
 pub type DiagnosticOriginalRow<'a> = culprit_protocol::DiagnosticOriginalRow<'a, TelemetryRecord>;
 
@@ -25,7 +26,7 @@ pub struct DiagnosticOriginalEvidence {
     pressure: Option<ReplicationPressureFrame>,
     counter_history: Option<CounterIncidentFrame>,
     groups: BTreeMap<String, OriginalGroup>,
-    scope: DiagnosticScope,
+    scope: Arc<DiagnosticScope>,
 }
 struct OriginalGroup {
     verdict: Option<OriginalObservationVerdict>,
@@ -80,7 +81,7 @@ impl DiagnosticOriginalEvidence {
         input: &DiagnosticCaptureRef,
         rows: &[DiagnosticOriginalRow<'_>],
     ) -> Result<Self> {
-        let scope = source.diagnostic_scope()?;
+        let scope = Arc::new(source.diagnostic_scope()?);
         let DiagnosticPopulation::Source { source: kind, .. } = scope.population else {
             return Err(culprit_model::locate_error!(invalid()));
         };
@@ -111,7 +112,7 @@ impl DiagnosticOriginalEvidence {
             cleared_boundary_source: cleared_boundary_source(kind, source, rows),
             healthy_subjects,
             pressure: ReplicationPressureFrame::from_verified(&originals)?,
-            counter_history: CounterIncidentFrame::from_verified(&originals)?,
+            counter_history: CounterIncidentFrame::from_verified(&originals, &scope)?,
             groups,
             scope,
         })
@@ -125,7 +126,7 @@ impl DiagnosticOriginalEvidence {
         let mut owned = BTreeSet::new();
         for episode in previous.into_iter().flat_map(|checkpoint| &checkpoint.episodes) {
             let Some(trigger) = episode.signal.replication_pressure() else { continue };
-            if episode.scope != self.scope || episode.lifecycle == DiagnosticLifecycle::Resolved {
+            if episode.scope != *self.scope || episode.lifecycle == DiagnosticLifecycle::Resolved {
                 continue;
             }
             let key = episode.signal.key()?;
@@ -156,7 +157,7 @@ impl DiagnosticOriginalEvidence {
     }
     pub fn with_counter_predecessors(mut self, preceding: &[CounterIncidentFrame]) -> Result<Self> {
         if let Some(current) = self.counter_history.as_ref() {
-            self.add_counter_incidents(current.changes_with_predecessors(preceding)?)?;
+            self.add_counter_incidents(current.changes_with_predecessors(preceding))?;
         }
         Ok(self)
     }
@@ -167,8 +168,12 @@ impl DiagnosticOriginalEvidence {
     ) -> Result<()> {
         for incident in incidents {
             let condition = DiagnosticOriginalCondition::Provider { incident };
-            let reference =
-                condition.counter_interval().ok_or_else(|| culprit_model::locate_error!(invalid()))?.after().clone();
+            let reference = condition
+                .counter_interval()
+                .ok_or_else(|| culprit_model::locate_error!(invalid()))?
+                .evidence()
+                .after
+                .clone();
             let signal = DiagnosticSignal::OriginalObservation { native_key: reference.native_key.clone(), condition };
             self.groups.insert(signal.key()?, OriginalGroup::new(signal, reference, None));
         }
@@ -192,12 +197,12 @@ impl DiagnosticOriginalEvidence {
         };
         Ok(group.signal == episode.signal
             && group.observation == episode.first
-            && episode.scope == self.scope
+            && episode.scope == *self.scope
             && episode
                 .signal
                 .replication_pressure()
                 .is_none_or(|trigger| trigger.confirmation.reference == episode.first)
-            && episode.signal.counter_interval().is_none_or(|interval| interval.after() == &episode.first))
+            && episode.signal.counter_interval().is_none_or(|interval| interval.evidence().after == &episode.first))
     }
 
     pub fn group_keys(&self) -> Result<Vec<String>> {
@@ -211,11 +216,11 @@ impl DiagnosticOriginalEvidence {
         let Some(DiagnosticReport::OriginalObservation { observation, peers, verdict }) = &episode.report else {
             return false;
         };
-        if episode.scope != self.scope || !episode.is_valid() || observation != &episode.latest {
+        if episode.scope != *self.scope || !episode.is_valid() || observation != &episode.latest {
             return false;
         }
         if let Some(interval) = episode.signal.counter_interval() {
-            return peers.is_empty() && observation == interval.after() && interval.matches_frame(self);
+            return peers.is_empty() && observation == interval.evidence().after && interval.matches_frame(self);
         }
         if let Some(trigger) = episode.signal.replication_pressure() {
             return peers.is_empty()

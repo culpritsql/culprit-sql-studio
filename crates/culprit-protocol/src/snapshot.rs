@@ -216,9 +216,12 @@ impl<D> StateSnapshotDescription<D> {
         })
     }
 
+    pub fn observation_bounds(&self) -> Option<ObservationBounds> {
+        ObservationBounds::new(&self.observed_from, &self.observed_until)
+    }
+
     pub fn is_valid(&self) -> bool {
-        ObservationBounds::new(&self.observed_from, &self.observed_until).is_some()
-            && valid_coverage(self.records, &self.sources)
+        self.observation_bounds().is_some() && valid_coverage(self.records, &self.sources)
     }
 
     /// The enclosing collection limits the aggregate read. Check the bound before copying the source inventory.

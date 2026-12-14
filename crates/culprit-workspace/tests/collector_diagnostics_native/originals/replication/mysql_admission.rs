@@ -5,6 +5,7 @@ use culprit_model::{
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
 };
+use culprit_mysql_knowledge::operational_history::OperationalChange;
 use culprit_protocol::SourcePartition;
 
 fn status(second: u32, count: u64, age: Option<u64>, instance: &str) -> Frame {
@@ -58,7 +59,7 @@ async fn capacity_refusals_require_positive_growth_on_the_same_instance_without_
         let revisions = history.analyze_and_replay(&capture).await;
         if i == 1 {
             let [revision] = revisions.as_slice() else { panic!("expected one refusal interval") };
-            let Some(CounterIncidentInterval::ConnectionRefusals(interval)) =
+            let Some(CounterIncidentInterval::MysqlOperational(OperationalChange::ConnectionRefusals(interval))) =
                 revision.episode.signal.counter_interval()
             else {
                 panic!("refusal evidence")

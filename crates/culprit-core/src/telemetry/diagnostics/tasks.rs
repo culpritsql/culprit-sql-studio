@@ -23,7 +23,7 @@ impl DiagnosticSignal {
         self.task_point()
             .into_iter()
             .flat_map(|point| [point.parent, point.page])
-            .chain(self.counter_interval().into_iter().flat_map(|interval| interval.prerequisite_evidence()))
+            .chain(self.counter_interval().into_iter().flat_map(|interval| interval.evidence().prerequisites()))
             .chain(
                 self.replication_pressure()
                     .into_iter()

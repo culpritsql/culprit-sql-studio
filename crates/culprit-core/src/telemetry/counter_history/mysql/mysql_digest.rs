@@ -1,5 +1,5 @@
 //! Bind the host's authenticated statement-counter record to its native digest.
-use super::super::{CounterHistorySource, CounterIncidentFrame};
+use super::super::CounterIncidentFrame;
 use super::{CollectionDescription, DiagnosticOriginalRow, Result};
 use crate::telemetry::StatementCounterEvidence as _;
 use culprit_mysql_knowledge::digest_history::{DigestOriginal, MysqlDigestFrame, MysqlDigestRegression};
@@ -20,9 +20,6 @@ impl CollectionDescription {
         regression: &MysqlDigestRegression,
         record: &super::TelemetryRecord,
     ) -> bool {
-        if CounterHistorySource::for_capture(self) != Some(CounterHistorySource::MysqlDigests) {
-            return false;
-        }
         let row = DiagnosticOriginalRow { reference: &regression.end.reference, record };
         self.observation
             .snapshot_acquisition_context()

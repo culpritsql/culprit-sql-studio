@@ -8,9 +8,11 @@ use ts_rs::TS;
 mod approval;
 mod cost;
 mod execution;
+mod scope;
 pub use approval::BuiltinRecipeSafety;
 pub use cost::RecipeCostReceipt;
 pub use execution::RecipeExecutionAdmission;
+pub use scope::{RecipeCostScope, RecipeDiagnostic};
 
 /// The host binds a declared question to a requested target, its native execution scope and accounting.
 /// A selector cannot supply a different kind of receipt from the one its registration validates.

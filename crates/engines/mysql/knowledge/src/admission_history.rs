@@ -128,41 +128,44 @@ pub struct MysqlAdmissionFrame {
     seconds_since_flush: MysqlStatusReading,
 }
 
-impl MysqlAdmissionFrame {
-    pub fn from_capture<'a, D>(
-        snapshot: &StateSnapshotDescription<D>,
-        rows: impl IntoIterator<Item = (&'a NativeCounterSet, &'a DiagnosticEvidenceRef)>,
-    ) -> Result<Option<Self>> {
-        if !complete_counter_source(&snapshot.sources, SOURCE) {
-            return Ok(None);
-        }
-        let mut refusals = None;
-        let mut clock = None;
-        for (set, reference) in rows {
-            let name = set.identity.id.as_str();
-            let slot = match name {
-                REFUSALS => &mut refusals,
-                FLUSH_AGE => &mut clock,
-                _ => continue,
-            };
-            let Some((member, value)) = recorded_status(name, set) else { continue };
-            let reading = MysqlStatusReading { value, reference: reference.clone() };
-            if slot.replace((member, reading)).is_some() {
-                return Err(culprit_model::locate_error!(crate::invalid()));
-            }
-        }
-        let (Some((member, refusals)), Some((clock_owner, seconds_since_flush))) = (refusals, clock) else {
-            return Ok(None);
+/// GLOBAL STATUS counters are meaningful only when the refusal and the reset clock were
+/// recorded on the same member in a complete read. Keep at most one original for each.
+#[derive(Default)]
+pub(crate) struct AdmissionSamples<'a> {
+    refusals: Option<(&'a str, MysqlStatusReading)>,
+    clock: Option<(&'a str, MysqlStatusReading)>,
+}
+
+impl<'a> AdmissionSamples<'a> {
+    pub(crate) fn record(&mut self, set: &'a NativeCounterSet, reference: &DiagnosticEvidenceRef) -> Result<()> {
+        let name = set.identity.id.as_str();
+        let slot = match name {
+            REFUSALS => &mut self.refusals,
+            FLUSH_AGE => &mut self.clock,
+            _ => return Ok(()),
         };
-        Ok((member == clock_owner).then(|| Self {
+        let Some((member, value)) = recorded_status(name, set) else { return Ok(()) };
+        let reading = MysqlStatusReading { value, reference: reference.clone() };
+        if slot.replace((member, reading)).is_some() {
+            return Err(culprit_model::locate_error!(crate::invalid()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish<D>(self, snapshot: &StateSnapshotDescription<D>) -> Option<MysqlAdmissionFrame> {
+        let (member, refusals) = self.refusals?;
+        let (clock_owner, seconds_since_flush) = self.clock?;
+        (member == clock_owner).then(|| MysqlAdmissionFrame {
             member: member.into(),
             from: snapshot.observed_from.clone(),
             until: snapshot.observed_until.clone(),
             refusals,
             seconds_since_flush,
-        }))
+        })
     }
+}
 
+impl MysqlAdmissionFrame {
     pub fn change(&self, before: &Self) -> Option<MysqlConnectionRefusalInterval> {
         if self.member != before.member || !ObservationBounds::new(&before.until, &self.from)?.has_positive_duration() {
             return None;

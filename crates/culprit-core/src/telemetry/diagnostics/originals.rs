@@ -346,7 +346,7 @@ impl DiagnosticEpisode {
             return true;
         };
         if let Some(interval) = condition.counter_interval()
-            && (&self.first != interval.after() || self.latest != self.first || self.peak.is_some())
+            && (&self.first != interval.evidence().after || self.latest != self.first || self.peak.is_some())
         {
             return false;
         }

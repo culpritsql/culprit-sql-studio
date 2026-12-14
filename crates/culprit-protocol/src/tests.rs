@@ -556,6 +556,7 @@ fn export_protocol_declarations() {
     recipes::BuiltinRecipeSafety::<()>::export(&config).unwrap();
     recipes::RecipeAdmission::<(), (), ()>::export(&config).unwrap();
     recipes::RecipeCostReceipt::<(), (), ()>::export(&config).unwrap();
+    recipes::RecipeCostScope::<(), ()>::export(&config).unwrap();
     recipes::RecipeDescriptor::<(), (), ()>::export(&config).unwrap();
     recipes::RecipeExecutionAdmission::<(), (), ()>::export(&config).unwrap();
     WindowActivityPoint::<()>::export(&config).unwrap();

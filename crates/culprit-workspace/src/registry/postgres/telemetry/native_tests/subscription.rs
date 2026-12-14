@@ -32,8 +32,7 @@ async fn native_subscription_error_intervals() {
     retry_failure(&connection, FixtureFailure::Apply, before_errors).await;
     let later = captured.followup(&connection, request.clone(), &CollectionCancellation::default()).await;
     let after = later.original_evidence();
-    let intervals =
-        after.postgres_error_frame().unwrap().changes_since(before.postgres_error_frame().unwrap()).unwrap();
+    let intervals = after.postgres_error_frame().unwrap().changes_since(before.postgres_error_frame().unwrap());
     let [interval] = intervals.as_slice() else { panic!("expected the repeated native apply failure") };
     assert_eq!(interval.error, PostgresReplicationError::Apply);
     assert_eq!(interval.subject, "orders_sub");
@@ -58,8 +57,7 @@ async fn native_subscription_error_intervals() {
     retry_failure(&connection, FixtureFailure::InitialCopy, baseline).await;
     let copied = captured.followup(&connection, request.clone(), &CollectionCancellation::default()).await;
     let copy_evidence = copied.original_evidence();
-    let changes =
-        copy_evidence.postgres_error_frame().unwrap().changes_since(after.postgres_error_frame().unwrap()).unwrap();
+    let changes = copy_evidence.postgres_error_frame().unwrap().changes_since(after.postgres_error_frame().unwrap());
     let [copy] = changes.as_slice() else { panic!("expected one initial-copy failure interval") };
     assert_eq!(copy.error, PostgresReplicationError::InitialSync);
     assert_eq!(copy.subject, "copy_sub");
@@ -82,7 +80,6 @@ async fn native_subscription_error_intervals() {
             .postgres_error_frame()
             .unwrap()
             .changes_since(after.postgres_error_frame().unwrap())
-            .unwrap()
             .is_empty()
     );
 }

@@ -6,6 +6,7 @@ use culprit_model::{
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
 };
+use culprit_mysql_knowledge::operational_history::OperationalChange;
 use culprit_mysql_knowledge::operations::{INNODB_HISTORY_LENGTH, INNODB_METRICS, INNODB_PURGE_LIMIT};
 use culprit_protocol::SourcePartition;
 
@@ -86,7 +87,9 @@ async fn undo_history_must_cross_the_same_native_target_on_the_same_instance_and
         let revisions = history.analyze_and_replay(&capture).await;
         if index == 1 {
             let [revision] = revisions.as_slice() else { panic!("expected one purge target crossing") };
-            let Some(CounterIncidentInterval::PurgeBacklog(change)) = revision.episode.signal.counter_interval() else {
+            let Some(CounterIncidentInterval::MysqlOperational(OperationalChange::PurgeBacklog(change))) =
+                revision.episode.signal.counter_interval()
+            else {
                 panic!("expected purge history")
             };
             assert_eq!(Some(&change.before.reference.capture), previous.as_ref());

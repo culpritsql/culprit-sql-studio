@@ -8,6 +8,7 @@ use culprit_model::{
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
 };
+use culprit_mysql_knowledge::operational_history::OperationalChange;
 use culprit_mysql_knowledge::{innodb_waits::InnodbWait, operations::INNODB_METRICS};
 use culprit_protocol::SourcePartition;
 
@@ -84,7 +85,9 @@ async fn only_new_instance_waits_in_a_continuous_window_survive_sealed_archive_r
             assert_eq!(revisions.len(), 3);
             let mut waits = std::collections::BTreeSet::new();
             for revision in &revisions {
-                let Some(CounterIncidentInterval::Innodb(interval)) = revision.episode.signal.counter_interval() else {
+                let Some(CounterIncidentInterval::MysqlOperational(OperationalChange::Wait(interval))) =
+                    revision.episode.signal.counter_interval()
+                else {
                     panic!("missing InnoDB interval")
                 };
                 assert_eq!(interval.increase(), Some(2));
