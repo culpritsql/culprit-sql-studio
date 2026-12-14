@@ -5,7 +5,7 @@ use crate::telemetry::{
 };
 use culprit_model::{EngineId, Result};
 use culprit_protocol::{
-    NativeReadContext, SourcePartition,
+    CollectionTarget, NativeReadContext, SourcePartition,
     source_observation::{AcquisitionPolicy, RequestReceipt},
 };
 
@@ -40,5 +40,18 @@ impl RequestReceipt<SnapshotDataset, CurrentRequestWorkProfile> for FocusedReque
     fn accepts_header(&self, snapshot: &StateSnapshotDescription, profile: Option<&CurrentRequestWorkProfile>) -> bool {
         self.is_valid_header(snapshot)
             && profile.is_none_or(|profile| self.focus.as_deref().is_none_or(|focus| profile.accepts_focus(focus)))
+    }
+}
+
+impl culprit_protocol::source_observation::CollectionSource for super::CollectionDescription {
+    fn source_name(&self) -> &str {
+        &self.source
+    }
+    fn target_partition(&self) -> (&CollectionTarget, &SourcePartition) {
+        (&self.target, &self.partition)
+    }
+
+    fn partition_is_consistent(&self) -> bool {
+        self.partition_is_consistent()
     }
 }

@@ -243,20 +243,16 @@ impl ActivitySnapshotDescription {
     /// A snapshot must carry the declared source, a consistent partition and an ordered native clock.
     /// Receipt authentication belongs to the reader of the original capture.
     pub fn read_context(source: &impl ActivityFocusSource) -> culprit_model::Result<crate::NativeReadContext> {
-        let (declared, snapshot) = source.activity_snapshot().ok_or_else(crate::invalid_page)?;
+        let snapshot = source.activity_snapshot().ok_or_else(crate::invalid_page)?;
         if !snapshot.is_valid() {
             return Err(crate::invalid_page());
         }
-        snapshot.bind_context(source, declared)
+        snapshot.bind_context(source)
     }
 
     /// The frame validates its header before applying source-specific admission errors.
-    fn bind_context(
-        &self,
-        source: &impl ActivityFocusSource,
-        declared: &str,
-    ) -> culprit_model::Result<crate::NativeReadContext> {
-        if self.coverage.source != declared || !source.partition_is_consistent() {
+    fn bind_context(&self, source: &impl ActivityFocusSource) -> culprit_model::Result<crate::NativeReadContext> {
+        if self.coverage.source != source.source_name() || !source.partition_is_consistent() {
             return Err(crate::invalid_page());
         }
         let context = self.context(source);
