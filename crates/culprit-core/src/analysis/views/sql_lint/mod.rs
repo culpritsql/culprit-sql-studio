@@ -7,10 +7,9 @@ use std::sync::LazyLock;
 
 use crate::{Finding, SnapshotDraft as Snapshot};
 use culprit_check_kit::sql_lint::{
-    LintIndex, LintTable, MAX_LINT_SQL_BYTES, SqlLintCatalog, SqlLintLimitation, SqlLintRefusal, SqlLintWorkload,
-    try_contains_identifier,
+    LintIndex, LintTable, SqlLintCatalog, SqlLintContribution, SqlLintLimitation, SqlLintRefusal, SqlLintWorkload,
 };
-use culprit_checks::sql_lint::{try_apply_sql_fixes_with, try_lint_sql_with};
+use culprit_checks::sql_lint::{try_apply_sql_fixes_with, try_lint_sql_with, workload};
 use culprit_model::{
     CheckId,
     engine_access::{CheckPlans, EngineAccess},
@@ -29,97 +28,34 @@ mod rewrite {
     pub(super) use culprit_check_kit::sql_lint::confirmed_statement_spans;
 }
 use culprit_model::Profile;
-use culprit_model::finding::QueryRef;
 
 static CHECK_ID: LazyLock<CheckId> = LazyLock::new(|| CheckId::parse("sql-lint").expect("declared check ID"));
 
-struct SnapshotWorkload<'a> {
-    snapshot: &'a Snapshot,
-    profile: &'a Profile,
-    plans: Option<CheckPlans<'a>>,
-}
-
-impl SqlLintWorkload for SnapshotWorkload<'_> {
-    fn active_queries_touching(&self, schema: &str, table: &str, column: Option<&str>) -> Vec<QueryRef> {
-        self.active_queries_touching_with_limitations(schema, table, column, &mut Vec::new())
-    }
-
-    fn active_queries_touching_with_limitations(
-        &self,
-        schema: &str,
-        table: &str,
-        column: Option<&str>,
-        limitations: &mut Vec<SqlLintLimitation>,
-    ) -> Vec<QueryRef> {
-        let target = crate::analysis::support::table_target(self.snapshot, schema, table);
-        let mut active = Vec::new();
-        for q in self.snapshot.queries() {
-            let Some(reading) =
-                culprit_check_kit::statement_handle::ApplicationPlan::for_query(q, self.profile, self.plans)
-            else {
-                continue;
-            };
-            if crate::analysis::query_is_history(self.snapshot, q) {
-                continue;
-            }
-            let grammar = reading.grammar;
-            let plan = reading.portable();
-            if plan.is_none() && q.text.len() > MAX_LINT_SQL_BYTES {
-                limitations.push(SqlLintLimitation::WorkloadQueryTooLarge {
-                    bytes: q.text.len(),
-                    max_bytes: MAX_LINT_SQL_BYTES,
-                });
-                continue;
-            }
-            if target.access(&q.text, plan, grammar).is_none() {
-                continue;
-            }
-            match column {
-                None => active.push(q),
-                Some(col) => match try_contains_identifier(&q.text, col, grammar) {
-                    Ok(true) => active.push(q),
-                    Ok(false) => {}
-                    Err(SqlLintRefusal::InputTooLarge { bytes, max_bytes }) => {
-                        limitations.push(SqlLintLimitation::WorkloadQueryTooLarge { bytes, max_bytes });
-                    }
-                    Err(SqlLintRefusal::TooManyStatements { max_statements }) => {
-                        limitations.push(SqlLintLimitation::TooManyStatements { max_statements });
-                    }
-                },
-            }
-        }
-        culprit_check_kit::workload_finding::query_refs(&active)
+fn catalog(snapshot: &Snapshot) -> SqlLintCatalog<'_> {
+    SqlLintCatalog {
+        server: &snapshot.server,
+        tables: snapshot
+            .tables
+            .iter()
+            .map(|table| LintTable::observed(&table.base, table.storage.as_ref().and_then(|s| s.planner_rows)))
+            .collect(),
+        indexes: snapshot.indexes.iter().map(|index| LintIndex::from(&index.base)).collect(),
+        columns: &snapshot.columns,
     }
 }
 
-fn with_catalog<R>(snapshot: &Snapshot, f: impl FnOnce(&SqlLintCatalog<'_>) -> R) -> R {
-    let tables: Vec<LintTable<'_>> = snapshot
-        .tables
-        .iter()
-        .map(|t| LintTable {
-            schema: &t.schema,
-            name: &t.name,
-            rows: t.rows,
-            planner_rows: t.storage.as_ref().and_then(|s| s.planner_rows),
-            total_bytes: t.total_bytes,
-            data_bytes: t.data_bytes,
-            kind: t.kind.as_deref(),
-        })
-        .collect();
-    let indexes: Vec<LintIndex<'_>> = snapshot
-        .indexes
-        .iter()
-        .map(|i| LintIndex {
-            schema: &i.schema,
-            table: &i.table,
-            name: &i.name,
-            columns: &i.columns,
-            is_disabled: i.is_disabled,
-        })
-        .collect();
-    let catalog =
-        SqlLintCatalog { server: &snapshot.server, tables: &tables, indexes: &indexes, columns: &snapshot.columns };
-    f(&catalog)
+fn with_input<R>(
+    snapshot: &Snapshot,
+    engine: EngineAccess,
+    plans: CheckPlans<'_>,
+    run: impl FnOnce(&SqlLintCatalog<'_>, &Profile, &SqlLintContribution, &dyn SqlLintWorkload) -> Result<R, SqlLintRefusal>,
+) -> culprit_model::Result<R> {
+    engine.require_owner(snapshot.server.engine.clone())?;
+    let profile = engine.profile();
+    let contribution = crate::engines::native_spec(engine.resolved()).sql_lint_contribution();
+    let catalog = catalog(snapshot);
+    let observed = workload::observe(&catalog, snapshot.workload.as_ref(), &snapshot.sources, profile, plans);
+    run(&catalog, profile, contribution, &observed).map_err(|refusal| Error::invalid(refusal.to_string()))
 }
 
 /// Concrete Core SQL lint result retaining any typed bound or subject-validation limitations.
@@ -135,13 +71,9 @@ pub fn lint_sql_outcome_in(
     engine: EngineAccess,
     plans: CheckPlans<'_>,
 ) -> culprit_model::error::Result<CoreSqlLintOutcome> {
-    engine.require_owner(snapshot.server.engine.clone())?;
-    let profile = engine.profile();
-    let contribution = crate::engines::native_spec(engine.resolved()).sql_lint_contribution();
-    let workload = SnapshotWorkload { snapshot, profile, plans: Some(plans) };
-    let outcome =
-        with_catalog(snapshot, |catalog| try_lint_sql_with(&CHECK_ID, catalog, sql, profile, contribution, &workload))
-            .map_err(|refusal| Error::invalid(refusal.to_string()))?;
+    let outcome = with_input(snapshot, engine, plans, |catalog, profile, contribution, workload| {
+        try_lint_sql_with(&CHECK_ID, catalog, sql, profile, contribution, workload)
+    })?;
     Ok(CoreSqlLintOutcome {
         findings: outcome.findings.into_iter().map(Finding::from).collect(),
         limitations: outcome.limitations,
@@ -167,12 +99,7 @@ pub fn apply_sql_fixes_in(
     engine: EngineAccess,
     plans: CheckPlans<'_>,
 ) -> culprit_model::error::Result<(String, usize)> {
-    engine.require_owner(snapshot.server.engine.clone())?;
-    let profile = engine.profile();
-    let contribution = crate::engines::native_spec(engine.resolved()).sql_lint_contribution();
-    let workload = SnapshotWorkload { snapshot, profile, plans: Some(plans) };
-    with_catalog(snapshot, |catalog| {
-        try_apply_sql_fixes_with(&CHECK_ID, catalog, sql, profile, contribution, &workload)
+    with_input(snapshot, engine, plans, |catalog, profile, contribution, workload| {
+        try_apply_sql_fixes_with(&CHECK_ID, catalog, sql, profile, contribution, workload)
     })
-    .map_err(|refusal| Error::invalid(refusal.to_string()))
 }

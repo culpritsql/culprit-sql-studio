@@ -46,7 +46,7 @@ pub fn established_table(
     diagnostic: &LintTable<'_>,
 ) -> bool {
     CatalogTarget::from_name(grammar, name)
-        .and_then(|target| target.resolve(catalog.tables, |table| (table.schema, table.name)))
+        .and_then(|target| target.resolve(&catalog.tables, |table| (table.schema, table.name)))
         .is_some_and(|candidate| std::ptr::eq(candidate, diagnostic))
 }
 

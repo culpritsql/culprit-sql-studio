@@ -497,8 +497,8 @@ static FIXTURE_CONTRIBUTION: SqlLintContribution = SqlLintContribution {
 fn lint(sql: &str) -> SqlLintOutcome {
     let check_id = CheckId::parse("sql-lint").unwrap();
     let server = sample_server();
-    let tables = [large_orders_table()];
-    let catalog = SqlLintCatalog { server: &server, tables: &tables, indexes: &[], columns: &[] };
+    let tables = vec![large_orders_table()];
+    let catalog = SqlLintCatalog { server: &server, tables, indexes: Vec::new(), columns: &[] };
     lint_sql_outcome_with(&check_id, &catalog, sql, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload)
 }
 
@@ -606,8 +606,8 @@ fn input_byte_bound_refuses_before_lexing() {
 
     let check_id = CheckId::parse("sql-lint").unwrap();
     let server = sample_server();
-    let tables = [large_orders_table()];
-    let catalog = SqlLintCatalog { server: &server, tables: &tables, indexes: &[], columns: &[] };
+    let tables = vec![large_orders_table()];
+    let catalog = SqlLintCatalog { server: &server, tables, indexes: Vec::new(), columns: &[] };
     assert_eq!(
         try_lint_sql_with(&check_id, &catalog, &oversized, &PROFILE, &FIXTURE_CONTRIBUTION, &NoWorkload).err(),
         Some(refusal.clone())
@@ -803,8 +803,8 @@ fn an_opaque_name_anywhere_withholds_all_script_edits() {
     let profile = Profile { grammar: &UNICODE_GRAMMAR, ..PROFILE };
     let check_id = CheckId::parse("sql-lint").unwrap();
     let server = sample_server();
-    let tables = [large_orders_table()];
-    let catalog = SqlLintCatalog { server: &server, tables: &tables, indexes: &[], columns: &[] };
+    let tables = vec![large_orders_table()];
+    let catalog = SqlLintCatalog { server: &server, tables, indexes: Vec::new(), columns: &[] };
     let editable =
         "ALTER TABLE public.orders ADD CONSTRAINT fk_cust FOREIGN KEY (customer_id) REFERENCES public.customers(id);";
     let opaque = "SELECT “customer_id” FROM public.orders;";
@@ -827,8 +827,8 @@ fn an_opaque_name_anywhere_withholds_all_script_edits() {
 fn script_limitation_keeps_findings_but_withholds_all_edits() {
     let check_id = CheckId::parse("sql-lint").unwrap();
     let server = sample_server();
-    let tables = [large_orders_table()];
-    let catalog = SqlLintCatalog { server: &server, tables: &tables, indexes: &[], columns: &[] };
+    let tables = vec![large_orders_table()];
+    let catalog = SqlLintCatalog { server: &server, tables, indexes: Vec::new(), columns: &[] };
     let editable =
         "ALTER TABLE public.orders ADD CONSTRAINT fk_cust FOREIGN KEY (customer_id) REFERENCES public.customers(id);";
 
