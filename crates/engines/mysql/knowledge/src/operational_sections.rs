@@ -1,17 +1,6 @@
-//! Ordered contribution of owner-specific sections to a prepared report.
+//! Stable positions in the combined report. Concrete evidence readers bind to the owner's slots.
+use culprit_check_kit::preparation::PreparationSlot;
 
-use culprit_check_kit::preparation::PreparationStep;
-
-/// The host adapts the retained evidence and publishes concrete report fields.
-pub trait OperationalSections {
-    fn session_memory(&mut self);
-    fn group_replication(&mut self);
-    fn galera(&mut self);
-}
-pub fn steps<Host: OperationalSections>() -> [PreparationStep<fn(&mut Host)>; 3] {
-    [
-        PreparationStep::new(4, Host::session_memory),
-        PreparationStep::new(41, Host::group_replication),
-        PreparationStep::new(42, Host::galera),
-    ]
-}
+pub const SESSION_MEMORY: PreparationSlot = PreparationSlot::new(4);
+pub const GROUP_REPLICATION: PreparationSlot = PreparationSlot::new(41);
+pub const GALERA: PreparationSlot = PreparationSlot::new(42);

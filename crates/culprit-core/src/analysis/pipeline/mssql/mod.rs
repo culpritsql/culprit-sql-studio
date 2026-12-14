@@ -87,4 +87,4 @@ pub(super) fn explained_task_space(
     admit_explanation(snapshot, source_id, culprit_model::message!("view.task_space.invalid_capture"), result)
 }
 
-mod operational_sections;
+pub(super) mod operational_sections;

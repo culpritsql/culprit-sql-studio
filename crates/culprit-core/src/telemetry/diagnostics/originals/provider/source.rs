@@ -62,7 +62,7 @@ impl ProviderIncidentSource {
                 _ => return None,
             },
             _ if source.timescale_original().is_some() => &[Self::Postgres(PostgresIncidentFamily::TimescaleJobs)],
-            _ if source.agent_original().is_some_and(|agent| agent.accepts_source()) => &[Self::AgentJobs],
+            _ if source.agent_original().is_some() => &[Self::AgentJobs],
             _ => match source.replication_original()?.scope {
                 culprit_mysql_knowledge::replication_trends::ReplicationCaptureScope::Galera(..) => {
                     &[Self::Mysql(MysqlIncidentFamily::Galera)]

@@ -1,8 +1,8 @@
 //! SQL Agent retains separate history rows for a job outcome and each executed step.
-use super::MssqlAgentHistory;
+use super::{AgentObservation, AgentRowRef, JOBS, MssqlAgentHistory, MssqlAgentJobsMetadata};
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
-use culprit_model::{JobExecutionStatus, MeasurementScope, SharedResourceKind};
-use culprit_protocol::{CollectionTarget, SourcePartition};
+use culprit_model::{JobExecutionStatus, MeasurementScope, ObservationBounds, SharedResourceKind};
+use culprit_protocol::{CollectionTarget, SourcePartition, scheduler::SchedulerOriginal};
 use std::collections::BTreeMap;
 
 pub fn measurement(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> Option<MeasurementScope> {
@@ -18,35 +18,60 @@ pub struct FailedAgentRun<'a> {
     pub run: &'a str,
 }
 
-/// A checked row must be the failed job-summary record itself. Failed steps do not establish failed runs.
-pub fn failed_summary<'a>(
-    key: &str,
-    job: &'a str,
-    instance: &'a str,
-    step: &str,
-    status: i32,
-) -> Option<FailedAgentRun<'a>> {
-    (step == "0"
-        && status == 0
-        && MssqlAgentHistory::valid_run(job, instance)
-        && key == MssqlAgentHistory::instance_key(instance))
-    .then_some(FailedAgentRun { job, run: instance })
+pub struct AgentOriginal<'a> {
+    pub(crate) metadata: &'a MssqlAgentJobsMetadata,
+    bounds: ObservationBounds,
+}
+
+impl MssqlAgentJobsMetadata {
+    pub fn original(&self, source: SchedulerOriginal<'_>) -> Option<AgentOriginal<'_>> {
+        if source.source != JOBS
+            || !self.matches_sources(source.records, source.coverage)
+            || !self.matches_partition(source.target, source.partition)
+        {
+            return None;
+        }
+        let bounds = ObservationBounds::new(source.observed_from, source.observed_until)?;
+        Some(AgentOriginal { metadata: self, bounds })
+    }
+}
+
+impl AgentOriginal<'_> {
+    pub(crate) fn history<'row>(&self, row: &'row impl AgentObservation) -> Option<&'row MssqlAgentHistory> {
+        let sample = row.agent_sample()?;
+        let AgentRowRef::History(point) = sample.row else { return None };
+        (sample.row.fits(self.metadata, sample.source, &self.bounds) && point.key().is_ok_and(|key| key == sample.key))
+            .then_some(point)
+    }
+
+    /// The failed job-summary record establishes the outcome. A failed
+    /// individual step may add context but cannot establish a failed run.
+    pub fn failed_run<'row>(&self, row: &'row impl AgentObservation) -> Option<FailedAgentRun<'row>> {
+        let run = self.history(row)?;
+        (run.step_id == "0" && run.run_status == 0)
+            .then_some(FailedAgentRun { job: &run.job_id, run: &run.instance_id })
+    }
+}
+
+pub struct FailedAgentStep<'a> {
+    pub position: usize,
+    pub history: &'a MssqlAgentHistory,
 }
 
 /// Positions refer to the same complete history read. A gap in native row IDs can hide an intervening attempt.
 pub fn failed_agent_run_steps<'a>(
     history: impl IntoIterator<Item = (usize, &'a MssqlAgentHistory)>,
-) -> Vec<(usize, usize)> {
+) -> BTreeMap<usize, FailedAgentStep<'a>> {
     let mut ordered = BTreeMap::new();
     for (position, row) in history {
-        let Some(id) = row.instance_id.parse::<i32>().ok().filter(|_| row.is_valid()) else { return vec![] };
+        let Some(id) = row.instance_id.parse::<i32>().ok().filter(|_| row.is_valid()) else { return BTreeMap::new() };
         if ordered.insert(id, (position, row)).is_some() {
-            return vec![];
+            return BTreeMap::new();
         }
     }
     let mut previous_id = None;
     let mut last_by_job = BTreeMap::new();
-    let mut pairs = Vec::new();
+    let mut pairs = BTreeMap::new();
     for (id, (position, row)) in ordered {
         if previous_id != id.checked_sub(1) {
             last_by_job.clear();
@@ -61,7 +86,7 @@ pub fn failed_agent_run_steps<'a>(
             && row.reported_server == last.reported_server
             && contains_step(row, last)
         {
-            pairs.push((position, step_position));
+            pairs.insert(position, FailedAgentStep { position: step_position, history: last });
         }
     }
     pairs

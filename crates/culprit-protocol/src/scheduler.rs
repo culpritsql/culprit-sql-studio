@@ -1,9 +1,20 @@
 //! One scheduler inventory carries the observed rows and original source populations.
 //! The metadata owner verifies what constitutes a valid job, run or event for that inventory.
-use crate::NativeReadContext;
+use crate::{CollectionTarget, NativeReadContext, SourcePartition};
 use culprit_model::StateSourceCoverage;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+/// Source coordinates lent to each scheduler owner without copying its rows.
+pub struct SchedulerOriginal<'a> {
+    pub source: &'a str,
+    pub target: &'a CollectionTarget,
+    pub partition: &'a SourcePartition,
+    pub observed_from: &'a str,
+    pub observed_until: &'a str,
+    pub records: u32,
+    pub coverage: &'a [StateSourceCoverage],
+}
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]

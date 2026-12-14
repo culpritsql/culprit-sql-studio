@@ -91,6 +91,23 @@ pub fn insights_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     .map(culprit_plans::insights::PlanAssessment::into_insights)
 }
 
+/// Project the query identifier, selected variant timing and read count
+/// together from the same observation.
+pub fn project_query<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static, C, R, W>(
+    input: PlanInput<'_, F>,
+    measured: Option<(
+        &culprit_model::workload::QueryStat<PlanWire<F>, C, culprit_model::workload::PlanVariant<R>, W>,
+        culprit_model::ReadUnit,
+    )>,
+    insights: Option<&PlanInsights>,
+    registrations: &[PlanRegistration<F, E>],
+) -> Result<PresentedPlanView> {
+    let measurement =
+        measured.map(|(query, _)| PlanMeasurementRef { query_id: query.id.clone(), plan_id: query.plan_id.clone() });
+    let runs = measured.map(|(query, unit)| crate::plan_runs::query_run_context(query, unit));
+    project_in(input, measurement, runs.as_ref(), insights, registrations)
+}
+
 pub fn project_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     input: PlanInput<'_, F>,
     measurement: Option<PlanMeasurementRef>,

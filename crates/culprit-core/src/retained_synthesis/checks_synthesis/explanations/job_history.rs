@@ -1,27 +1,59 @@
-//! Job-history projections add evidence from the same verified capture.
-use super::{Explanation, OriginalProjection, Result, TelemetryRecord, agent_steps, timescale};
+//! Correlated job evidence is scoped to the exact selected capture. Index
+//! the original row positions only if an incident needs that history.
+use super::{Explanation, OriginalProjection, Result, SnapshotDataset, operational_point};
 use crate::evidence::NativeProjection;
+use culprit_mssql::synthesis::agent_steps::FailedSteps;
+use culprit_postgres_knowledge::synthesis::timescale::TimescalePolicyCatalog;
+use std::{collections::BTreeMap, sync::OnceLock};
 
-pub struct JobHistory<'a> {
-    policies: timescale::PolicyCatalog<'a>,
-    steps: agent_steps::FailedSteps<'a>,
+pub(super) struct JobHistory<'a> {
+    captures: BTreeMap<&'a str, OnceLock<Option<JobContext<'a>>>>,
 }
-impl<'a> JobHistory<'a> {
-    pub fn new(originals: &[&'a dyn OriginalProjection<NativeProjection>]) -> Self {
-        Self { policies: timescale::PolicyCatalog::new(originals), steps: agent_steps::FailedSteps::new(originals) }
+
+enum JobContext<'a> {
+    Policies(TimescalePolicyCatalog<'a>),
+    Steps(FailedSteps<'a>),
+}
+
+impl<'a> JobContext<'a> {
+    fn from_original(original: &'a dyn OriginalProjection<NativeProjection>) -> Option<Self> {
+        let source = original.source();
+        let rows = original
+            .records()
+            .iter()
+            .enumerate()
+            .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
+        if let Some(scheduler) = source.timescale_original() {
+            return Some(Self::Policies(scheduler.policy_catalog(original.is_read_complete(), rows)));
+        }
+        source.agent_original()?.failed_steps(original.is_read_complete(), rows).map(Self::Steps)
     }
-    pub fn annotate(
+}
+
+impl<'a> JobHistory<'a> {
+    pub(super) fn new(originals: &[&'a dyn OriginalProjection<NativeProjection>]) -> Self {
+        let captures = originals
+            .iter()
+            .filter(|original| original.source().observation.snapshot_dataset() == Some(SnapshotDataset::Jobs))
+            .map(|&original| (original.capture_manifest_sha256(), OnceLock::new()))
+            .collect();
+        Self { captures }
+    }
+
+    pub(super) fn annotate(
         &self,
-        original: &dyn OriginalProjection<NativeProjection>,
+        original: &'a dyn OriginalProjection<NativeProjection>,
         position: usize,
         answer: &mut Explanation,
     ) -> Result<()> {
-        let TelemetryRecord::Operational(row) = &original.records()[position].row().record else { return Ok(()) };
-        let Some(fact) = row.body.engine_fact() else { return Ok(()) };
-        fact.annotate_retained_job(
-            answer,
-            |answer| self.policies.annotate_failed_run(original, position, answer),
-            |answer| self.steps.annotate(original, position, answer),
-        )
+        let Some(slot) = self.captures.get(original.capture_manifest_sha256()) else { return Ok(()) };
+        let reference = |index| original.reference(index);
+        match slot.get_or_init(|| JobContext::from_original(original)) {
+            Some(JobContext::Policies(policies)) => {
+                policies.annotate_failed_run(operational_point(original, position)?, answer, reference)
+            }
+            Some(JobContext::Steps(steps)) => steps.annotate(position, answer, reference),
+            None => Ok(()),
+        }
     }
 }

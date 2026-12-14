@@ -1,29 +1,15 @@
 //! Retained Timescale policy definitions and continuous-aggregate pending ranges over typed points.
+use culprit_model::Result;
 use culprit_model::i18n::MessageValue;
-use culprit_model::i18n::ReportText;
 use culprit_model::{i18n::Message, message};
+use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
 use std::collections::BTreeMap;
 
 use crate::timescale::jobs::evidence::{
-    TimescaleContinuousAggregate, TimescaleJobProcedure, TimescaleJobProcedureOrigin, TimescaleJobRun,
-    TimescaleJobState, TimescaleReportedJobProcedure,
+    SchedulerIncident, SchedulerRow, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE, TIMESCALE_JOBS_SOURCE,
+    TimescaleContinuousAggregate, TimescaleJobPoint, TimescaleJobProcedure, TimescaleJobProcedureOrigin,
+    TimescaleJobState, TimescaleOriginal, TimescaleReportedJobProcedure,
 };
-
-/// One original-capture row citation emitted alongside a Timescale failed-run annotation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TimescaleEvidenceCitation {
-    pub position: usize,
-    pub label: ReportText,
-    pub availability: ReportText,
-}
-
-/// Pure explanation additions for one retained Timescale failed job run.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TimescaleRunAnnotation {
-    pub mechanism_paragraphs: Vec<Message>,
-    pub action: Option<Message>,
-    pub citations: Vec<TimescaleEvidenceCitation>,
-}
 
 struct Definition<'a> {
     state: &'a TimescaleJobState,
@@ -35,55 +21,92 @@ struct Aggregate<'a> {
     position: usize,
 }
 
-/// Same-manifest index of unambiguous Timescale policy definitions and continuous aggregates.
-#[derive(Default)]
+/// The index belongs to one admitted scheduler snapshot. A duplicate key
+/// withholds the ambiguous definition without losing historical run details.
 pub struct TimescalePolicyCatalog<'a> {
-    definitions: BTreeMap<(&'a str, &'a str), Option<Definition<'a>>>,
-    aggregates: BTreeMap<(&'a str, &'a str, &'a str), Option<Aggregate<'a>>>,
+    original: TimescaleOriginal<'a>,
+    definitions: BTreeMap<&'a str, Option<Definition<'a>>>,
+    aggregates: BTreeMap<(&'a str, &'a str), Option<Aggregate<'a>>>,
 }
 
-impl<'a> TimescalePolicyCatalog<'a> {
-    pub fn insert_definition(&mut self, manifest: &'a str, state: &'a TimescaleJobState, position: usize) {
-        let key = (manifest, state.job_id.as_str());
-        self.definitions.entry(key).and_modify(|value| *value = None).or_insert(Some(Definition { state, position }));
+impl<'a> TimescaleOriginal<'a> {
+    pub fn policy_catalog<Row: SchedulerRow + 'a>(
+        self,
+        read_complete: bool,
+        rows: impl Iterator<Item = (usize, &'a Row)>,
+    ) -> TimescalePolicyCatalog<'a> {
+        let mut catalog =
+            TimescalePolicyCatalog { original: self, definitions: BTreeMap::new(), aggregates: BTreeMap::new() };
+        if !read_complete || !catalog.original.collected(TIMESCALE_JOBS_SOURCE) {
+            return catalog;
+        }
+        let aggregates_complete = catalog.original.collected(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE);
+        for (position, row) in rows {
+            match catalog.original.accepted(row) {
+                Some(TimescaleJobPoint::State(state)) => {
+                    catalog
+                        .definitions
+                        .entry(&state.job_id)
+                        .and_modify(|value| *value = None)
+                        .or_insert(Some(Definition { state, position }));
+                }
+                Some(TimescaleJobPoint::Aggregate(point)) if aggregates_complete => {
+                    catalog
+                        .aggregates
+                        .entry((&point.view.schema, &point.view.name))
+                        .and_modify(|value| *value = None)
+                        .or_insert(Some(Aggregate { point, position }));
+                }
+                _ => {}
+            }
+        }
+        catalog
     }
+}
 
-    pub fn insert_aggregate(&mut self, manifest: &'a str, point: &'a TimescaleContinuousAggregate, position: usize) {
-        let key = (manifest, point.view.schema.as_str(), point.view.name.as_str());
-        self.aggregates.entry(key).and_modify(|value| *value = None).or_insert(Some(Aggregate { point, position }));
-    }
-
-    /// Build the mechanism paragraphs, policy advice, and same-manifest row citations for `run`.
-    pub fn annotate_failed_run(&self, manifest: &str, run: &TimescaleJobRun) -> TimescaleRunAnnotation {
-        let mut out = TimescaleRunAnnotation::default();
+impl TimescalePolicyCatalog<'_> {
+    pub fn annotate_failed_run<Q>(
+        &self,
+        row: &impl SchedulerRow,
+        out: &mut IncidentExplanation<Q>,
+        reference: impl Fn(usize) -> Result<DiagnosticEvidenceRef>,
+    ) -> Result<()> {
+        let Some(SchedulerIncident::JobFailed { run, .. }) = self.original.incident(row) else { return Ok(()) };
         let historical_advice = run.procedure.as_ref().and_then(|reported| {
-            out.mechanism_paragraphs.push(reported_procedure(reported));
+            out.append_mechanism_message(reported_procedure(reported));
             (reported.origin == TimescaleJobProcedureOrigin::Stored).then(|| policy(&reported.label)).flatten()
         });
-        let current = self.definitions.get(&(manifest, run.job_id.as_str())).and_then(Option::as_ref);
+        let current = self.definitions.get(run.job_id.as_str()).and_then(Option::as_ref);
         let current_advice = if let Some(definition) = current {
-            definition.attach(&mut out);
+            definition.attach(out, reference(definition.position)?);
             if is_refresh(&definition.state.procedure)
                 && let Some(view) = &definition.state.hypertable
-                && let Some(Some(aggregate)) = self.aggregates.get(&(manifest, &view.schema, &view.name))
+                && let Some(Some(aggregate)) = self.aggregates.get(&(view.schema.as_str(), view.name.as_str()))
             {
-                aggregate.attach_pending(&mut out);
+                aggregate.attach_pending(out, reference)?;
             }
             policy(&definition.state.procedure)
                 .map(|advice| message!("incident.timescale.policy.current_advice", advice = advice))
         } else {
             None
         };
-        out.action = historical_advice.or(current_advice);
-        out
+        if let Some(advice) = historical_advice.or(current_advice) {
+            out.action = Some(advice);
+        }
+        Ok(())
     }
 }
 
 impl Aggregate<'_> {
-    fn attach_pending(&self, out: &mut TimescaleRunAnnotation) {
-        let Some(state) = &self.point.materialization else { return };
-        let Some(range) = &state.pending else { return };
-        out.mechanism_paragraphs.push(message!(
+    fn attach_pending<Q>(
+        &self,
+        out: &mut IncidentExplanation<Q>,
+        reference: impl FnOnce(usize) -> Result<DiagnosticEvidenceRef>,
+    ) -> Result<()> {
+        let Some(state) = &self.point.materialization else { return Ok(()) };
+        let Some(range) = &state.pending else { return Ok(()) };
+        let receipt = reference(self.position)?;
+        out.append_mechanism_message(message!(
             "incident.timescale.policy.pending_range",
             schema = &self.point.view.schema,
             view = &self.point.view.name,
@@ -92,16 +115,17 @@ impl Aggregate<'_> {
             through = &range.through,
             boundary = &state.boundary
         ));
-        out.citations.push(TimescaleEvidenceCitation {
-            position: self.position,
-            label: message!("view.jobs.continuous_aggregates.pending").into(),
-            availability: message!("incident.timescale.policy.range_evidence").into(),
-        });
+        out.cite(
+            receipt,
+            message!("view.jobs.continuous_aggregates.pending"),
+            message!("incident.timescale.policy.range_evidence"),
+        );
+        Ok(())
     }
 }
 
 impl Definition<'_> {
-    fn attach(&self, out: &mut TimescaleRunAnnotation) {
+    fn attach<Q>(&self, out: &mut IncidentExplanation<Q>, receipt: DiagnosticEvidenceRef) {
         let state = self.state;
         let detail = match &state.hypertable {
             Some(table) => message!(
@@ -118,12 +142,12 @@ impl Definition<'_> {
                 name = qualified(&state.procedure)
             ),
         };
-        out.mechanism_paragraphs.push(detail);
-        out.citations.push(TimescaleEvidenceCitation {
-            position: self.position,
-            label: message!("view.jobs.metric.procedure").into(),
-            availability: message!("incident.timescale.policy.definition_evidence").into(),
-        });
+        out.append_mechanism_message(detail);
+        out.cite(
+            receipt,
+            message!("view.jobs.metric.procedure"),
+            message!("incident.timescale.policy.definition_evidence"),
+        );
     }
 }
 

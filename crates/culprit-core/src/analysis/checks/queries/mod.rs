@@ -78,3 +78,38 @@ pub(crate) fn average_metrics(snapshot: &Snapshot, q: &QueryStat) -> Vec<Metric>
 pub(crate) fn time_noun(snapshot: &Snapshot) -> String {
     t!("queries.time_noun", of = if slow_log_only(snapshot) { "slow_log" } else { "database" })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{HeavyQueryCheck, PlanInsightsCheck, PlanWarningsCheck};
+    use crate::analysis::{checks::KitCheck, portable::ScanInputs};
+
+    #[test]
+    fn statement_plan_diagnoses_refuse_reordered_rows_and_changed_plan_identities() {
+        let snapshot: crate::SnapshotDraft =
+            serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let inputs = ScanInputs::new(source).unwrap();
+        let contributions = culprit_check_kit::Contributions::default();
+        let scan = inputs.scan(&contributions).unwrap();
+        let checks: [&dyn KitCheck; 3] = [&HeavyQueryCheck, &PlanWarningsCheck, &PlanInsightsCheck];
+        for check in checks {
+            check.run(source, &scan).expect("the original query and plan are admitted");
+        }
+
+        let mut reordered = snapshot.clone();
+        let rows = &mut reordered.workload.as_mut().unwrap().queries;
+        assert_ne!(rows[0].id, rows[1].id);
+        rows.swap(0, 1);
+        let mut replaced = snapshot.clone();
+        let rows = &mut replaced.workload.as_mut().unwrap().queries;
+        let query = rows.iter_mut().find(|row| row.plan.is_some()).unwrap();
+        query.plan_id = Some("a-different-plan".into());
+        for (case, changed) in [("reordered statements", reordered), ("replaced plan", replaced)] {
+            let other = crate::ResolvedSnapshot::resolve(&changed, &roster).unwrap();
+            let accepted = checks.iter().filter(|check| check.run(other, &scan).is_ok()).count();
+            assert_eq!(accepted, 0, "{case} cannot borrow a position from the original scan");
+        }
+    }
+}

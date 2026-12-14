@@ -4,7 +4,8 @@ pub mod catalog;
 
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::plan::view::PlanView as PresentedPlanView;
-use culprit_model::plan::{NativePlanFacts, NodeKind, PlanNode, PlanRuleId, PlanWire, SCAN_ROWS};
+use culprit_model::plan::{NativePlanFacts, NodeKind, PlanNode, PlanRegistration, PlanRuleId, PlanWire, SCAN_ROWS};
+use culprit_model::{EngineId, EngineOwners, engine_access::PlanView};
 use culprit_model::{Result, Severity, t};
 use culprit_model::{i18n::Message, message};
 use culprit_plans::insights::{PlanInsight, PlanInsights};
@@ -21,7 +22,24 @@ pub fn store_presentation<F: NativePlanFacts>(
     })
 }
 
-pub fn retained_insights_from(mut items: Vec<PlanInsight>, note: &str) -> PlanInsights {
+/// A retained plan has no current run measurements. Reassess it under its
+/// admitted owner and keep the original retention restriction on every item.
+pub fn present_retained<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    plan: &mut PlanWire<F>,
+    note: &str,
+    registrations: &[PlanRegistration<F, E>],
+    admit: impl for<'p> FnOnce(&'p PlanWire<F>) -> Result<Option<PlanView<'p, F>>>,
+) -> Result<()> {
+    let Some(view) = admit(plan)? else { return Ok(()) };
+    let input = crate::plan_presentation::PlanInput::from_view(view);
+    let items = crate::plan_presentation::insights_in(input, registrations)
+        .map_or_else(|_| Vec::new(), |insights| insights.items);
+    let insights = retained_insights_from(items, note);
+    let view = crate::plan_presentation::project_in(input, None, None, Some(&insights), registrations)?;
+    store_presentation(plan, insights, view)
+}
+
+fn retained_insights_from(mut items: Vec<PlanInsight>, note: &str) -> PlanInsights {
     for item in &mut items {
         item.severity = Severity::Low;
         item.fix_sql = None;
@@ -29,7 +47,7 @@ pub fn retained_insights_from(mut items: Vec<PlanInsight>, note: &str) -> PlanIn
     PlanInsights { scan_context: Some(true), items, note: Some(note.into()) }
 }
 
-pub fn growth_note<F: NativePlanFacts>(plan: &PlanWire<F>) -> Option<String> {
+fn growth_note<F: NativePlanFacts>(plan: &PlanWire<F>) -> Option<String> {
     plan.nodes()
         .into_iter()
         .any(|n| {
@@ -41,7 +59,7 @@ pub fn growth_note<F: NativePlanFacts>(plan: &PlanWire<F>) -> Option<String> {
         .then(|| t!("view.plan_advice.growth"))
 }
 
-pub fn compose_plan_insights<F: NativePlanFacts>(
+fn compose_plan_insights<F: NativePlanFacts>(
     portable: culprit_plans::insights::PlanInput<'_>,
     plan: &PlanWire<F>,
     mut items: Vec<PlanInsight>,

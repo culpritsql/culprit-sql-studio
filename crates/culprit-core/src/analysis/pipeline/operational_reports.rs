@@ -1,10 +1,10 @@
 //! Assemble concrete sections in admitted evidence order, before checks read the snapshot.
 
-use crate::{ReportSection, SectionSet, SharedDetail, SnapshotDraft as Snapshot};
-use culprit_check_kit::preparation::{PreparationStep, prepare};
+use crate::{NativeDetail, ReportSection, SectionSet, SharedDetail, SnapshotDraft as Snapshot};
+use culprit_check_kit::preparation::{PreparationSlot, PreparationStep, ordered};
 use culprit_model::engine_access::EngineAccess;
-use culprit_model::{EngineId, EngineOwners};
-use culprit_model::{Result, SectionProvenance};
+use culprit_model::{EngineId, EngineOwners, EngineRefusal, Result, SectionProvenance};
+use std::sync::LazyLock;
 
 pub(super) struct ReportPreparation<'a> {
     pub(super) snapshot: &'a mut Snapshot,
@@ -14,20 +14,48 @@ pub(super) struct ReportPreparation<'a> {
     sections: Vec<Result<ReportSection>>,
 }
 
+pub(super) trait Contribution {
+    fn section(self, origin: SectionProvenance) -> Result<ReportSection>;
+}
+
+impl Contribution for SharedDetail {
+    fn section(self, origin: SectionProvenance) -> Result<ReportSection> {
+        self.bind(origin)
+    }
+}
+
+impl Contribution for NativeDetail {
+    fn section(self, origin: SectionProvenance) -> Result<ReportSection> {
+        self.bind(origin)
+    }
+}
+
 impl ReportPreparation<'_> {
-    fn accepts<R: EngineOwners<EngineId>>(&self) -> bool {
-        R::FIXED_OWNER.is_none_or(|owner| owner == self.engine)
+    pub(super) fn project<R: EngineOwners<EngineId>, Body: From<R>, D: Contribution>(
+        &mut self,
+        interpret: impl FnOnce(&mut Snapshot, EngineAccess) -> Option<R>,
+        detail: fn(Body) -> D,
+    ) {
+        if R::FIXED_OWNER.is_none_or(|owner| owner == self.engine)
+            && let Some(value) = interpret(self.snapshot, self.access)
+        {
+            self.sections.push(detail(value.into()).section(self.origin.clone()));
+        }
     }
 
-    pub(super) fn project<R: EngineOwners<EngineId>>(
+    /// The interpreter returned a list of independent reports with no observation for an empty list.
+    pub(super) fn group<R: EngineOwners<EngineId>, D: Contribution>(
         &mut self,
-        interpret: impl FnOnce(&mut Snapshot, EngineAccess) -> R,
-        bind: impl FnOnce(R, SectionProvenance) -> Option<Result<ReportSection>>,
+        interpret: impl FnOnce(&mut Snapshot, EngineAccess) -> Vec<R>,
+        detail: fn(Vec<R>) -> D,
     ) {
-        if self.accepts::<R>() {
-            let value = interpret(self.snapshot, self.access);
-            self.sections.extend(bind(value, self.origin.clone()));
-        }
+        self.project(
+            |snapshot, access| {
+                let items = interpret(snapshot, access);
+                (!items.is_empty()).then_some(items)
+            },
+            detail,
+        );
     }
 
     pub(super) fn generic(&mut self, section: culprit_model::GenericSection) {
@@ -35,90 +63,61 @@ impl ReportPreparation<'_> {
     }
 
     /// The original owns its engine independently of the current scan.
-    pub(super) fn retained(&mut self, detail: crate::NativeDetail) {
+    pub(super) fn retained(&mut self, detail: NativeDetail) {
         self.sections.push(detail.bind(self.origin.clone()));
     }
-
-    fn native_failures(&mut self) {
-        self.project(
-            |snapshot, _access| super::explained_native_failures(snapshot),
-            |reports, origin| reports.map(|value| SharedDetail::NativeFailures(Box::new(value)).bind(origin)),
-        );
-    }
-
-    fn source_acquisitions(&mut self) {
-        self.project(
-            |snapshot, _access| crate::analysis::source_overhead::explain_snapshot(snapshot),
-            |values, origin| (!values.is_empty()).then(|| SharedDetail::SourceAcquisitions(values).bind(origin)),
-        );
-    }
-
-    fn provider_acquisition(&mut self) {
-        self.project(
-            |snapshot, _access| crate::analysis::provider_acquisition::explain_snapshot(snapshot),
-            |reports, origin| reports.map(|value| SharedDetail::ProviderAcquisition(value).bind(origin)),
-        );
-    }
-
-    fn wait_counters(&mut self) {
-        self.project(
-            |snapshot, _access| super::wait_counters::explain(snapshot),
-            |reports, origin| reports.map(|value| SharedDetail::WaitCounters(value).bind(origin)),
-        );
-    }
-
-    fn maintenance_progress(&mut self) {
-        self.project(
-            |snapshot, _access| super::maintenance_progress::explain(snapshot),
-            |reports, origin| reports.map(|value| SharedDetail::MaintenanceProgress(Box::new(value)).bind(origin)),
-        );
-    }
-
-    fn replication(&mut self) {
-        self.project(
-            |snapshot, _access| super::replication::explain(snapshot),
-            |reports, origin| reports.map(|value| SharedDetail::Replication(value).bind(origin)),
-        );
-    }
-
-    fn connection_outcomes(&mut self) {
-        self.project(
-            |snapshot, _access| super::connection_outcomes::explain(snapshot),
-            |reports, origin| reports.map(|value| SharedDetail::ConnectionOutcomes(value).bind(origin)),
-        );
-    }
-
-    fn statement_work(&mut self) {
-        self.project(super::statement_work::explain, |reports, origin| {
-            reports.map(|value| SharedDetail::StatementWork(value).bind(origin))
-        });
-    }
 }
 
-fn common_steps<'a>() -> [PreparationStep<fn(&mut ReportPreparation<'a>)>; 8] {
-    [
-        PreparationStep::new(2, ReportPreparation::native_failures),
-        PreparationStep::new(9, ReportPreparation::source_acquisitions),
-        PreparationStep::new(10, ReportPreparation::provider_acquisition),
-        PreparationStep::new(13, ReportPreparation::wait_counters),
-        PreparationStep::new(14, ReportPreparation::maintenance_progress),
-        PreparationStep::new(15, ReportPreparation::replication),
-        PreparationStep::new(16, ReportPreparation::connection_outcomes),
-        PreparationStep::new(35, ReportPreparation::statement_work),
-    ]
-}
+type Contribute = fn(&mut ReportPreparation<'_>);
+pub(super) type Step = PreparationStep<Contribute>;
+
+const SHARED: &[Step] = &[
+    PreparationSlot::new(2).bind(|report| {
+        report.project(|snapshot, _| super::explained_native_failures(snapshot), SharedDetail::NativeFailures)
+    }),
+    PreparationSlot::new(9).bind(|report| {
+        report.group(
+            |snapshot, _| crate::analysis::source_overhead::explain_snapshot(snapshot),
+            SharedDetail::SourceAcquisitions,
+        )
+    }),
+    PreparationSlot::new(10).bind(|report| {
+        report.project(
+            |snapshot, _| crate::analysis::provider_acquisition::explain_snapshot(snapshot),
+            SharedDetail::ProviderAcquisition,
+        )
+    }),
+    PreparationSlot::new(13).bind(|report| {
+        report.project(|snapshot, _| super::wait_counters::explain(snapshot), SharedDetail::WaitCounters)
+    }),
+    PreparationSlot::new(14).bind(|report| {
+        report.project(|snapshot, _| super::maintenance_progress::explain(snapshot), SharedDetail::MaintenanceProgress)
+    }),
+    PreparationSlot::new(15)
+        .bind(|report| report.project(|snapshot, _| super::replication::explain(snapshot), SharedDetail::Replication)),
+    PreparationSlot::new(16).bind(|report| {
+        report.project(|snapshot, _| super::connection_outcomes::explain(snapshot), SharedDetail::ConnectionOutcomes)
+    }),
+    PreparationSlot::new(35).bind(|report| report.project(super::statement_work::explain, SharedDetail::StatementWork)),
+];
+
+static STEPS: LazyLock<std::result::Result<Vec<Contribute>, EngineRefusal>> = LazyLock::new(|| {
+    ordered(
+        SHARED
+            .iter()
+            .chain(super::mssql::operational_sections::STEPS)
+            .chain(super::mysql::operational_sections::STEPS)
+            .copied(),
+    )
+});
 
 pub(super) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> Result<SectionSet> {
     let engine = snapshot.server.engine.clone();
     let origin = snapshot.section_origin()?;
     let mut preparation = ReportPreparation { snapshot, engine, access, origin, sections: Vec::new() };
-    prepare(
-        &mut preparation,
-        common_steps()
-            .into_iter()
-            .chain(culprit_mssql::operational_sections::steps::<ReportPreparation<'_>>())
-            .chain(culprit_mysql_knowledge::operational_sections::steps::<ReportPreparation<'_>>()),
-    );
+    for step in STEPS.as_ref().map_err(Clone::clone)? {
+        step(&mut preparation);
+    }
     SectionSet::collect(preparation.sections)
 }
 

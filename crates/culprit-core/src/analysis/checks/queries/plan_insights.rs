@@ -56,13 +56,14 @@ fn bind_for(
             position,
             input.wire().portable(),
             || {
-                crate::analysis::plan_advice::catalog_insights_with_shares_in(
+                crate::analysis::plan_advice::catalog_advice(
                     snapshot,
                     q,
-                    input.admitted_view(),
+                    input,
                     Some(source.access()),
                     source.policies(),
                 )
+                .with_shares()
             },
         ));
     }
