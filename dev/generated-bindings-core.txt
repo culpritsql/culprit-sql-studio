@@ -18,9 +18,7 @@ CollectedJobsAnalysis.ts
 CollectedMaintenanceBlockingAnalysis.ts
 CollectedPageServerReadsAnalysis.ts
 CollectedPageWaitAnalysis.ts
-CollectedQueryWindowAnalysis.ts
 CollectedSourceOverheadAnalysis.ts
-CollectedWindowSection.ts
 CollectionDescription.ts
 CollectionResource.ts CollectionStatus.ts
 CommitPipelineFact.ts

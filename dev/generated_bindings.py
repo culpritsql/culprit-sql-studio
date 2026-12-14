@@ -243,7 +243,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     WindowActivityPoint
     NativeRetainedPlan PlanDefinition QueryDefinition
     SourceReadStageState SourceReadStage SourceReadStages
-    CollectedWindowComparison
+    CollectedWindowComparison CollectedQueryWindowAnalysis CollectedWindowSection
     BuiltinRecipeSafety RecipeAdmission RecipeCostReceipt RecipeDescriptor RecipeExecutionAdmission
     RecipeSubject
     CollectorCaptureOutcome CollectorConnectionDescription CollectorConnectionNativeLink
