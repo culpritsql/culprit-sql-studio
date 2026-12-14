@@ -453,6 +453,52 @@ where
     Ok(Some(AnswerRows { entries: rows, complete: original.is_read_complete() }))
 }
 
+/// Reconstruct the canonical receipt once per supplied row, before passing its original
+/// position or payload to any typed projection. Empty reads still bind the source.
+pub(super) fn project_stream<'a, Row: RetainedRecord, Entry>(
+    original: &'a OriginalProjection<'a, Row>,
+    stream: TelemetryStream,
+    declared_rows: u32,
+    mut project: impl FnMut(usize, &'a ExportedRecord<Row>, DiagnosticEvidenceRef) -> Result<Entry>,
+) -> Result<Vec<Entry>> {
+    if original.selected_streams().filter(|selected| *selected == stream).count() != 1
+        || original.captured_rows(stream) != Some(declared_rows)
+    {
+        return Err(locate_error!(invalid()));
+    }
+    let rows = ordered_positions(original, stream)?;
+    require_original::<Row>(
+        original.source(),
+        original.original(),
+        &CapturedStreamRows { stream, rows: declared_rows },
+        rows.is_empty(),
+    )?;
+    rows.into_iter()
+        .map(|(position, row)| {
+            let receipt = row.reference(original.source(), original.original())?;
+            project(position, row.row(), receipt)
+        })
+        .collect()
+}
+
+fn require_original<Row: RetainedRecord>(
+    source: &Row::Source,
+    original: &DiagnosticCaptureRef,
+    population: &CapturedStreamRows,
+    empty: bool,
+) -> Result<()> {
+    if !original.is_valid()
+        || Row::receipt_scope_id(source)? != original.source_scope_id
+        || Row::declared_population(source).as_ref().is_some_and(|declared| declared != population)
+    {
+        return Err(locate_error!(invalid()));
+    }
+    if empty {
+        culprit_protocol::require_capture_owner(source, &Row::source_owner(source))?;
+    }
+    Ok(())
+}
+
 /// Typed projections of a single authenticated stream, ordered by original ordinal.
 /// Selection can be sparse. A report's sort order never becomes a source position.
 pub struct ReferencedRows<'a, T> {
@@ -471,7 +517,7 @@ impl<'a, T> ReferencedRows<'a, T> {
         read_complete: bool,
         project: impl Fn(&'a ExportedRecord<Row>) -> Result<&'a T>,
     ) -> Result<Self> {
-        Self::require_original::<Row>(source, original, &population, rows.is_empty())?;
+        require_original::<Row>(source, original, &population, rows.is_empty())?;
         if rows.len() > population.rows as usize || (read_complete && rows.len() != population.rows as usize) {
             return Err(locate_error!(invalid()));
         }
@@ -494,42 +540,8 @@ impl<'a, T> ReferencedRows<'a, T> {
         declared_rows: u32,
         project: impl Fn(&'a ExportedRecord<Row>) -> Result<&'a T>,
     ) -> Result<Self> {
-        if original.selected_streams().filter(|selected| *selected == stream).count() != 1
-            || original.captured_rows(stream) != Some(declared_rows)
-        {
-            return Err(locate_error!(invalid()));
-        }
-        let rows = ordered_positions(original, stream)?;
-        Self::require_original::<Row>(
-            original.source(),
-            original.original(),
-            &CapturedStreamRows { stream, rows: declared_rows },
-            rows.is_empty(),
-        )?;
-        let mut entries = Vec::with_capacity(rows.len());
-        for (_, row) in rows {
-            let receipt = row.reference(original.source(), original.original())?;
-            entries.push((project(row.row())?, receipt));
-        }
+        let entries = project_stream(original, stream, declared_rows, |_, row, receipt| Ok((project(row)?, receipt)))?;
         Self::selected(entries, original.is_read_complete())
-    }
-
-    fn require_original<Row: RetainedRecord>(
-        source: &Row::Source,
-        original: &DiagnosticCaptureRef,
-        population: &CapturedStreamRows,
-        empty: bool,
-    ) -> Result<()> {
-        if !original.is_valid()
-            || Row::receipt_scope_id(source)? != original.source_scope_id
-            || Row::declared_population(source).as_ref().is_some_and(|declared| declared != population)
-        {
-            return Err(locate_error!(invalid()));
-        }
-        if empty {
-            culprit_protocol::require_capture_owner(source, &Row::source_owner(source))?;
-        }
-        Ok(())
     }
 
     fn selected(entries: Vec<(&'a T, DiagnosticEvidenceRef)>, read_complete: bool) -> Result<Self> {

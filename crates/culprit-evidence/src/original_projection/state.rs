@@ -1,7 +1,7 @@
 //! Qualify a retained snapshot once, preserving native source order and each source's original row order.
 use super::{
     OriginalProjection, invalid,
-    references::{SelectedRows, ordered_stream},
+    references::{ordered_stream, project_stream},
 };
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceFamily};
 use culprit_model::{
@@ -167,9 +167,8 @@ impl<'a, T> CapturedRows<'a, T> {
     {
         let source = original.source();
         let native = source.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-        let selected = Self::snapshot_stream(original, native)?;
-        let records = selected.into_iter().map(|(_, record)| T::read(source, &record.row().record));
-        Self::group(source.target(), native, records, original.is_read_complete())
+        let rows = Self::verified_members(original, native, |_, origin, _| origin)?;
+        Self::group(source.target(), native, rows.into_iter().map(Some), original.is_read_complete())
     }
 
     /// Operational reports use the same sole-source rule whether the body was
@@ -248,7 +247,7 @@ impl<'a, T> CapturedRows<'a, T> {
     /// the kind of evidence they need and can release each other proof immediately.
     fn verified_rows<Row, Key>(
         original: &'a OriginalProjection<'a, Row>,
-        mut key: impl FnMut(usize, &'a str, DiagnosticEvidenceRef) -> Key,
+        key: impl FnMut(usize, &'a str, DiagnosticEvidenceRef) -> Key,
     ) -> Result<Vec<(Key, &'a T)>>
     where
         Row: RetainedRecord + 'a,
@@ -257,23 +256,29 @@ impl<'a, T> CapturedRows<'a, T> {
     {
         let source = original.source();
         let native = source.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-        let selected = Self::snapshot_stream(original, native)?;
+        let entries = Self::verified_members(original, native, key)?;
         let population = source.snapshot_population()?;
-        if population.stream != T::FAMILY.stream()
-            || population.rows != native.records
-            || !original.original().is_valid()
-            || Row::receipt_scope_id(source)? != original.original().source_scope_id
-        {
+        if population.stream != T::FAMILY.stream() || population.rows != native.records {
             return Err(locate_error!(invalid()));
-        }
-        let mut entries = Vec::with_capacity(selected.len());
-        for (position, record) in selected {
-            let receipt = record.reference(source, original.original())?;
-            let (origin, row) = T::read(source, &record.row().record).ok_or_else(|| locate_error!(invalid()))?;
-            entries.push((key(position, origin, receipt), row));
         }
         source.validate_population(entries.iter().map(|(_, row)| *row), original.is_read_complete())?;
         Ok(entries)
+    }
+
+    fn verified_members<Row: RetainedRecord + 'a, Key>(
+        original: &'a OriginalProjection<'a, Row>,
+        native: &StateSnapshotDescription<<Row::Source as SnapshotEnvelope>::Dataset>,
+        mut key: impl FnMut(usize, &'a str, DiagnosticEvidenceRef) -> Key,
+    ) -> Result<Vec<(Key, &'a T)>>
+    where
+        Row::Source: SnapshotEnvelope,
+        T: SnapshotRow<Row>,
+    {
+        Self::require_snapshot(original, native)?;
+        project_stream(original, T::FAMILY.stream(), native.records, |position, record, receipt| {
+            let (origin, row) = T::read(original.source(), &record.record).ok_or_else(|| locate_error!(invalid()))?;
+            Ok((key(position, origin, receipt), row))
+        })
     }
 
     /// Select the declared dataset before replay. The reconstruction validates the full native
@@ -303,7 +308,8 @@ impl<'a, T> CapturedRows<'a, T> {
     {
         let source = original.source();
         let native = source.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
-        let selected = Self::snapshot_stream(original, native)?;
+        Self::require_snapshot(original, native)?;
+        let selected = ordered_stream(original, T::FAMILY.stream())?;
         let mut positions = Vec::with_capacity(selected.len());
         let mut observations = Vec::with_capacity(selected.len());
         for (_, record) in selected {
@@ -323,26 +329,26 @@ impl<'a, T> CapturedRows<'a, T> {
         )
     }
 
-    fn snapshot_stream<Row: RetainedRecord + 'a>(
+    fn require_snapshot<Row: RetainedRecord + 'a>(
         original: &'a OriginalProjection<'a, Row>,
         native: &StateSnapshotDescription<<Row::Source as SnapshotEnvelope>::Dataset>,
-    ) -> Result<SelectedRows<'a, Row>>
+    ) -> Result<()>
     where
         Row::Source: SnapshotEnvelope,
         T: SnapshotRow<Row>,
     {
         let stream = T::FAMILY.stream();
-        if native.dataset.snapshot_streams().first() != Some(&stream) {
+        if native.dataset.snapshot_streams().first() != Some(&stream)
+            || !original.selected_streams().any(|selected| selected == stream)
+        {
             return Err(DeliveryProblem::UnsupportedSchema.error());
         }
-        let selected = ordered_stream(original, stream)?;
-        if original.captured_rows(stream) != Some(native.records)
-            || original.selected_streams().count() != 1
-            || selected.len() != original.records().len()
+        if original.streams.as_slice() != [(stream, native.records)]
+            || original.records().iter().any(|record| record.row().record.stream() != stream)
         {
             return Err(locate_error!(invalid()));
         }
-        Ok(selected)
+        Ok(())
     }
 
     fn group<Dataset: SnapshotStreams>(
