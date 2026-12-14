@@ -2,7 +2,7 @@ use super::super::activity::tests::{connector, context, epoch, original_actor_on
 use super::*;
 use crate::{native::activity::test_support as actor, read::test_support::Read};
 #[cfg(test)]
-use culprit_protocol::{CollectionReadFields, TelemetryStream};
+use culprit_protocol::CollectionReadFields;
 use culprit_protocol::{LocalResourceReadScope, activity::ActivityFrame};
 #[cfg(test)]
 use culprit_read::FrozenStream;
@@ -147,7 +147,7 @@ async fn selected_native_metadata_owner_survives_both_points_eof_and_all_thirty_
         assert!(holder.idle);
         assert!(!holder.statement.is_available());
         let keys = capture.frame.rows.into_iter().map(|row| row.key).collect();
-        let mut buffer = FrozenStream::new(TelemetryStream::ActivityObservations, keys);
+        let mut buffer = FrozenStream::new(keys);
         assert!(matches!(
             buffer.page(None, &request.budget).unwrap(),
             CollectionReadFields::Page { records, next_cursor: None } if records.len() == 2

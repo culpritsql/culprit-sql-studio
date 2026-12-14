@@ -3,7 +3,7 @@ use crate::rows::Value;
 use crate::{read::test_support::Read, rows::Rec};
 use culprit_model::{Error, ErrorCode, SourceState, plan::DefinitionPayload};
 use culprit_mysql_knowledge::request_work::valid_current_request_read;
-use culprit_protocol::{CollectionReadFields, TelemetryStream};
+use culprit_protocol::CollectionReadFields;
 use culprit_read::FrozenStream;
 use test_support::*;
 
@@ -246,7 +246,7 @@ async fn retained_frozen_pages_reuse_the_completed_source_and_never_inspect_a_pl
     };
     assert!(valid_current_request_read(&work, Some(original.as_origin())));
     let count = source.query_count();
-    let mut buffer = FrozenStream::new(TelemetryStream::OperationalSamples, work.observations);
+    let mut buffer = FrozenStream::new(work.observations);
     assert!(matches!(
         buffer.page(None, &budget).unwrap(),
         CollectionReadFields::Page { records, next_cursor: None } if records.len() == 1

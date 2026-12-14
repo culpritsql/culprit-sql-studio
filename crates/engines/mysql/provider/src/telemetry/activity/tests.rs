@@ -7,7 +7,7 @@ use crate::{
 use culprit_mysql_knowledge::activity::MysqlActivityPoint;
 use culprit_protocol::connection::ConnectionSpec;
 #[cfg(test)]
-use culprit_protocol::{CollectionReadFields, SourcePartition, TelemetryStream};
+use culprit_protocol::{CollectionReadFields, SourcePartition};
 #[cfg(test)]
 use culprit_read::FrozenStream;
 
@@ -84,7 +84,7 @@ async fn the_complete_native_phase_ledger_fits_twenty_and_frozen_paging_runs_no_
     // The host encodes native participants into the wire before paging them. The native phase ledger
     // remains unchanged while the common pager lends the decoded row identities.
     let keys = frame.rows.into_iter().map(|row| row.key).collect();
-    let mut buffer = FrozenStream::new(TelemetryStream::ActivityObservations, keys);
+    let mut buffer = FrozenStream::new(keys);
     assert!(matches!(
         buffer.page(None, &reader.budget).unwrap(),
         CollectionReadFields::Page { records, next_cursor: None } if records.len() == 2
