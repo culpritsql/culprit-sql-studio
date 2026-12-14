@@ -4,7 +4,6 @@
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_model::engine_access::EngineAccess;
 use culprit_model::finding::CheckInfo;
 use culprit_model::t;
 
@@ -31,14 +30,9 @@ check!(
 );
 
 pub(crate) fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    let Some(check) = kit_check(context.source)? else { return Ok(Vec::new()) };
+    let source = context.source;
+    let Some(check) = crate::native_spec(source.engine()).configuration_check(source)? else { return Ok(Vec::new()) };
     context.evaluate(check.as_ref())
-}
-
-pub(crate) fn kit_check<'s>(
-    source: crate::ResolvedSnapshot<'s>,
-) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-    crate::native_spec(source.engine()).configuration_check(source.wire(), EngineAccess::admitted(source.engine()))
 }
 
 pub(crate) fn is_on(v: &str) -> bool {

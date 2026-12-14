@@ -236,7 +236,7 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
         let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let supported = owners.contains(&engine.id());
         assert_eq!(registration.engines.contains(&engine.id()), supported);
-        let check = super::kit_check(source).unwrap();
+        let check = crate::native_spec(source.engine()).configuration_check(source).unwrap();
         assert_eq!(check.is_some(), supported);
         if let Some(check) = check {
             let declaration = check.declaration();
@@ -250,7 +250,7 @@ fn registered_configuration_checks_accept_only_their_own_admitted_source() {
         for other in owners.iter().filter(|id| **id != engine.id()) {
             let evaluator = crate::native_spec(roster.require(other).unwrap());
             assert!(
-                evaluator.configuration_check(source.wire(), source.access()).is_err(),
+                evaluator.configuration_check(source).is_err(),
                 "{other:?} accepted settings for {:?}",
                 engine.id()
             );
@@ -281,7 +281,7 @@ fn rcsi_uses_the_admitted_read_not_a_same_scan_copy_with_different_lock_hints() 
 
     let roster = culprit_portable_roster::builtin_roster();
     let source = crate::ResolvedSnapshot::resolve(&initial, &roster).unwrap();
-    let diagnosis = super::kit_check(source).unwrap().unwrap();
+    let diagnosis = crate::native_spec(source.engine()).configuration_check(source).unwrap().unwrap();
     let summary = |snapshot: &Snapshot| {
         let admitted = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
         let inputs = crate::analysis::portable::ScanInputs::new(admitted).unwrap();

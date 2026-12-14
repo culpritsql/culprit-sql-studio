@@ -190,11 +190,9 @@ impl NativeEngineSpec for Mssql {
 
     fn configuration_check<'s>(
         &self,
-        snapshot: &'s crate::SnapshotDraft,
-        access: culprit_model::engine_access::EngineAccess,
+        source: crate::ResolvedSnapshot<'s>,
     ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        access.require_owner(&snapshot.server.engine)?;
-        access.require_owner(culprit_mssql::ID)?;
+        source.access().require_owner(culprit_mssql::ID)?;
         Ok(Some(Box::new(culprit_mssql::config_check::MssqlConfigDiagnosis)))
     }
 
