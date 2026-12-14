@@ -18,7 +18,7 @@ mod definitions {
 }
 #[cfg(test)]
 mod timings;
-pub use super::query_store_definitions::{QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord};
+use culprit_protocol::captured_snapshot::history::definitions::QueryDefinitionEvidence;
 
 /// Native compiler history and an optional independently authenticated definition selection. Definition intervals
 /// remain runtime history; only the original compiler context supplies native compiler read bounds.
@@ -28,7 +28,7 @@ pub struct CompilationEvidence<'a> {
     pub context: Option<&'a culprit_protocol::NativeReadContext>,
     pub observations: &'a [&'a crate::Observation],
     pub source: Option<&'a SourceOutcome>,
-    pub definitions: Option<QueryStoreDefinitionEvidence<'a>>,
+    pub definitions: Option<QueryDefinitionEvidence<'a, crate::telemetry::CollectionDescription>>,
 }
 
 pub fn explain(input: CompilationEvidence<'_>) -> Result<CompilationReport> {
@@ -43,10 +43,9 @@ pub fn check_definition_binding<'a>(
     context: Option<&'a culprit_protocol::NativeReadContext>,
     observations: &'a [&'a crate::Observation],
     source: Option<&'a SourceOutcome>,
-    evidence: Option<QueryStoreDefinitionEvidence<'a>>,
+    evidence: Option<QueryDefinitionEvidence<'a, crate::telemetry::CollectionDescription>>,
 ) -> Result<BoundCompilation<'a>> {
-    let definitions = evidence.map(|evidence| evidence.for_compiler(context)).transpose()?;
-    BoundCompilation::bind(context, observations.iter().copied(), source, definitions.as_ref())
+    BoundCompilation::bind(context, observations.iter().copied(), source, evidence)
 }
 
 #[cfg(test)]

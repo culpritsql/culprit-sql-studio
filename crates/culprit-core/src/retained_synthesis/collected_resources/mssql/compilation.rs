@@ -4,9 +4,9 @@ use crate::telemetry::NativeDataset;
 use culprit_mssql::query_store::compilation::baseline::CompilationBaseline;
 
 use crate::collected_resource_analysis::CollectedCompilationAnalysis;
-use crate::retained_synthesis::collected_resources::query_store_definitions::QueryStoreDefinitionCapture;
 use crate::retained_synthesis::collected_resources::*;
 use culprit_core::analysis::compilation::check_definition_binding;
+use culprit_evidence::original_projection::query_history::QueryDefinitionSelection;
 use culprit_evidence::original_projection::state::reports::invalid_receipt;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -23,8 +23,8 @@ pub fn compilation_in(
     let rows = input.rows();
     let source = input.outcome()?;
     let context = capture.source().snapshot_read_context()?;
-    let definition_capture = definitions.map(QueryStoreDefinitionCapture::new).transpose()?;
-    let definitions_read = definition_capture.as_ref().map(QueryStoreDefinitionCapture::evidence);
+    let definition_capture = definitions.map(|capture| capture.query_definitions(culprit_mssql::ID)).transpose()?;
+    let definitions_read = definition_capture.as_ref().map(QueryDefinitionSelection::evidence);
     let bound =
         check_definition_binding(Some(&context), rows, Some(&source), definitions_read).map_err(invalid_receipt)?;
     let engine = culprit_model::engine_access::EngineAccess::admitted(roster.require(&context.target.engine())?);

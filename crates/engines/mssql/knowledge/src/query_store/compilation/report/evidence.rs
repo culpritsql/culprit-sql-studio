@@ -7,6 +7,10 @@ use super::{
 };
 use crate::query_store::compilation::{baseline::compilation_context_is_valid, capture::CompilationSample};
 use culprit_model::engine_access::EngineAccess;
+use culprit_protocol::{
+    captured_snapshot::history::{HistorySource, definitions::QueryDefinitionEvidence},
+    query_definitions::{DefinitionSource, QueryDefinition},
+};
 
 pub struct BoundCompilation<'a> {
     context: Option<&'a NativeReadContext>,
@@ -16,17 +20,22 @@ pub struct BoundCompilation<'a> {
 }
 
 impl<'a> BoundCompilation<'a> {
-    pub fn bind<Row: CompilationSample + 'a>(
+    pub fn bind<Row: CompilationSample + 'a, S>(
         context: Option<&'a NativeReadContext>,
         rows: impl ExactSizeIterator<Item = &'a Row> + Clone,
         source: Option<&'a SourceOutcome>,
-        definitions: Option<&DefinitionIndex<'a>>,
-    ) -> Result<Self> {
+        definitions: Option<QueryDefinitionEvidence<'a, S>>,
+    ) -> Result<Self>
+    where
+        S: HistorySource + DefinitionSource,
+        S::Record: From<&'a QueryDefinition>,
+    {
+        let definitions = definitions.map(|input| DefinitionIndex::for_compiler(input, context)).transpose()?;
         if context.is_some_and(|context| !compilation_context_is_valid(context)) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let cases = bind_cases(rows, definitions, source)?;
-        Ok(Self { context, source, definitions: definitions.map(DefinitionIndex::report), cases })
+        let cases = bind_cases(rows, definitions.as_ref(), source)?;
+        Ok(Self { context, source, definitions: definitions.as_ref().map(DefinitionIndex::report), cases })
     }
 
     pub fn qualify(self, engine: EngineAccess) -> Result<QualifiedCompilation<'a>> {

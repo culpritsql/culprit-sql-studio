@@ -44,17 +44,16 @@ async fn original_runtime_fragments_reuse_the_pure_explanation_with_no_definitio
                 }
             })
             .collect::<Vec<_>>();
-        let expected = culprit_core::analysis::page_server_reads::explain_archive(
-            culprit_core::analysis::page_server_reads::PageServerReadEvidence {
-                source: &case.source,
-                read,
-                reference_coverage: capture.reference_coverage(),
-                rows: &rows,
-                selected_rows: capture.metrics().selected_rows,
-                read_complete: true,
-                definitions: None,
-            },
-        )
+        let expected = culprit_core::analysis::page_server_reads::PageServerReadEvidence {
+            source: &case.source,
+            read,
+            reference_coverage: capture.reference_coverage(),
+            rows: &rows,
+            selected_rows: capture.metrics().selected_rows,
+            read_complete: true,
+            definitions: None,
+        }
+        .explain()
         .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         if case.name == "native_fragment" {

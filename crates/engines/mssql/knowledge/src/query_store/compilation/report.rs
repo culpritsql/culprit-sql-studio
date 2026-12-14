@@ -44,7 +44,7 @@ pub use culprit_mssql_portable::reports::compilation::{
 pub type CompilationExplanation =
     culprit_mssql_portable::reports::compilation::CompilationExplanation<culprit_protocol::DiagnosticEvidenceRef>;
 
-pub fn bind_cases<'a, Row: super::capture::CompilationSample + 'a>(
+pub(crate) fn bind_cases<'a, Row: super::capture::CompilationSample + 'a>(
     rows: impl ExactSizeIterator<Item = &'a Row> + Clone,
     definitions: Option<&DefinitionIndex<'a>>,
     source: Option<&SourceOutcome>,
@@ -62,8 +62,8 @@ pub fn bind_cases<'a, Row: super::capture::CompilationSample + 'a>(
         }
         let native = row.compilation().ok_or_else(|| locate_error!(invalid()))?;
         let binding = definitions.map(|index| index.resolve(Some(&native.identity), None)).transpose()?;
-        if let Some(definition) = binding.as_ref().and_then(DefinitionBinding::definition) {
-            validate_bound_definition(native, definition.sql, definition.origin)?;
+        if let Some(row) = binding.as_ref().and_then(DefinitionBinding::definition) {
+            validate_bound_definition(native, &row.definition.sql, row.definition.origin)?;
         }
         Ok(BoundCompilationCase {
             observation_key,
@@ -309,7 +309,12 @@ fn interpret_statement<'a>(
         return captured_statement(native);
     }
     let (payload, origin, template, reference) = match binding.definition() {
-        Some(row) => (row.sql, row.origin, row.monitoring_template_id.map(str::to_owned), Some(row.reference.clone())),
+        Some(row) => (
+            &row.definition.sql,
+            row.definition.origin,
+            row.definition.monitoring_template_id.clone(),
+            Some(row.reference.clone()),
+        ),
         None => (&native.statement, native.origin, None, None),
     };
     InterpretedStatement {

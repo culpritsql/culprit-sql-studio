@@ -31,7 +31,10 @@ pub(crate) mod pool_operational_context;
 pub mod pool_settings;
 mod query_history;
 pub mod query_runtime_fragments;
-pub mod query_store_definitions;
+#[cfg(test)]
+mod query_store_definitions {
+    mod tests;
+}
 pub mod query_wait_fragments;
 #[cfg(test)]
 mod replication;

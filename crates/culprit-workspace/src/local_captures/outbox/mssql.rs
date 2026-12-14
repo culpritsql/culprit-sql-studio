@@ -97,24 +97,25 @@ fn explain_page_server_reads(capture: CompletedQueryHistory) -> Result<LocalPage
             let CapturedRecordReference::Diagnostic { reference } = binding.analysis_reference(row)? else {
                 return Err(invalid());
             };
-            Ok(QueryStoreDefinitionRecord { reference: *reference, definition })
+            Ok(ReferencedQueryDefinition { reference: *reference, definition })
         })
         .collect::<Result<Vec<_>>>()?;
-    let report = culprit_core::analysis::page_server_reads::explain_archive(PageServerReadEvidence {
+    let report = PageServerReadEvidence {
         source: &source,
         read: &read,
         reference_coverage: &reference_coverage,
         rows: &rows,
         selected_rows,
         read_complete: true,
-        definitions: Some(QueryStoreDefinitionEvidence {
+        definitions: Some(QueryDefinitionEvidence {
             source: &source,
             read: &definition_read,
             rows: &definitions,
             selected_rows: selected_definitions,
             read_complete: true,
         }),
-    })?;
+    }
+    .explain()?;
     Ok(LocalPageServerReads {
         report: Box::new(report),
         history_from,

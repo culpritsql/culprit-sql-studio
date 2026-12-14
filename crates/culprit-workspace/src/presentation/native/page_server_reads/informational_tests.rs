@@ -40,17 +40,16 @@ fn report(missing_body: bool) -> PageServerReadReport {
         complete: false,
         ..Default::default()
     };
-    culprit_core::analysis::page_server_reads::explain_archive(
-        culprit_core::analysis::page_server_reads::PageServerReadEvidence {
-            source: &case.source,
-            read: &read,
-            reference_coverage: &reference_coverage,
-            rows: &rows,
-            selected_rows,
-            read_complete: !missing_body,
-            definitions: None,
-        },
-    )
+    culprit_core::analysis::page_server_reads::PageServerReadEvidence {
+        source: &case.source,
+        read: &read,
+        reference_coverage: &reference_coverage,
+        rows: &rows,
+        selected_rows,
+        read_complete: !missing_body,
+        definitions: None,
+    }
+    .explain()
     .unwrap()
 }
 
