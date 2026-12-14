@@ -324,6 +324,13 @@ async fn azure_database_cleanup_supports_hyperscale_and_primary_database_under_b
         let (mut src, _) = capture_from_io(FakeRead::new(rows), &bounded, Some(1), None, Some(approval));
         let frame = src.observe().await.unwrap();
         assert_eq!(frame.context.partition == SourcePartition::Target, !hyperscale);
+        let scope = culprit_mssql_knowledge::dataset::IncidentFamily::Cleanup
+            .qualify(&frame.context.target, &frame.context.partition);
+        if hyperscale {
+            assert_eq!(scope.unwrap(), culprit_model::MeasurementScope::Database);
+        } else {
+            assert!(scope.is_err(), "a target-only read does not prove a compute member");
+        }
         assert_eq!(frame.sources[0].state, SourceState::Collected);
         assert_eq!(frame.sources[1].state, SourceState::Unavailable);
         assert_eq!(frame.sources[2].state, SourceState::Collected);
