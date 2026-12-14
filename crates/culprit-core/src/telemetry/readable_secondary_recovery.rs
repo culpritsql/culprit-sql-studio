@@ -1,12 +1,12 @@
 //! A retained recovery row binds a native endpoint pair to one authenticated request.
 use super::{
-    ActivityObservation, ActivityRequestFocus, CollectionDescription, ReadableSecondaryRecoveryAnswer, Result,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadQuestion, TelemetryRecord,
+    ActivityRequestFocus, CollectionDescription, ReadableSecondaryRecoveryAnswer, Result, SnapshotCaptureHeader,
+    SnapshotDataset, SourceObservation, SourceReadFocus, SourceReadQuestion, TelemetryRecord,
 };
 use crate::facts::EngineFact;
 use culprit_model::{
-    coverage::StateSourceCoverage, error_detail::CollectionStop, identity::FocusedRequestMembership,
-    native_counters::NativeCounterSet, replication::NativeReplicationSample,
+    coverage::StateSourceCoverage, error_detail::CollectionStop, native_counters::NativeCounterSet,
+    replication::NativeReplicationSample,
 };
 use culprit_postgres_knowledge::secondary_recovery::{self as postgres, RecoveryConflictChange};
 use culprit_protocol::{SourcePartition, secondary_recovery::RecoveryWindow};
@@ -29,12 +29,9 @@ impl EngineFact {
         }
     }
 
-    pub fn recovery_reader(
-        &self,
-        source: &CollectionDescription,
-    ) -> Option<(FocusedRequestMembership, &ActivityObservation)> {
+    pub fn recovery_reader(&self, source: &CollectionDescription) -> Option<RecoveryWindow<'_, ActivityRequestFocus>> {
         let window = self.recovery_window()?;
-        source.matches_recovery(&window).then_some((window.membership(), &window.focus().original))
+        source.matches_recovery(&window).then_some(window)
     }
 
     pub(crate) fn fits_readable_secondary_recovery_request(

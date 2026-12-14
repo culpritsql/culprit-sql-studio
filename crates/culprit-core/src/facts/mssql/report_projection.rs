@@ -1,7 +1,6 @@
 //! Attach the owner's interpretation to the concrete native read.
-use super::{MssqlFact, ReadableSecondaryRecoveryAnswer, ReadableSecondaryRecoveryReport};
+use super::MssqlFact;
 use culprit_model::i18n::ReportText;
-use culprit_model::{error_detail::CollectionStop, identity::BlockingRequestState};
 
 pub(crate) trait MssqlReportFact {
     fn request_work_entry(
@@ -16,11 +15,6 @@ pub(crate) trait MssqlReportFact {
     ) -> Option<crate::CommitPipelineFact>;
     fn commit_context_summary(&self) -> Option<ReportText>;
     fn log_file_reset(&self) -> Option<&culprit_model::time::ResetMarker>;
-    fn secondary_recovery_context(
-        &self,
-        answer: &ReadableSecondaryRecoveryAnswer,
-        report: &mut ReadableSecondaryRecoveryReport,
-    ) -> culprit_model::Result<BlockingRequestState>;
 }
 
 impl MssqlReportFact for MssqlFact {
@@ -102,29 +96,5 @@ impl MssqlReportFact for MssqlFact {
             Self::FileIo(file) if culprit_mssql::commit_evidence::is_log_io(file.kind) => Some(&file.reset),
             _ => None,
         }
-    }
-
-    fn secondary_recovery_context(
-        &self,
-        answer: &ReadableSecondaryRecoveryAnswer,
-        report: &mut ReadableSecondaryRecoveryReport,
-    ) -> culprit_model::Result<BlockingRequestState> {
-        use culprit_model::locate_error;
-        let Self::ReadableSecondaryRecovery(point) = self else {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        };
-
-        if !point.verified_window().is_some_and(|window| answer.matches_window(&window)) {
-            return Err(locate_error!(CollectionStop::InvalidPage.error()));
-        }
-        report.readers = point.native_blocking_readers();
-        if let Some((summary, investigation)) =
-            culprit_mssql::secondary_recovery::episode_guidance(point.before.is_some(), point.after.is_some())
-        {
-            report.summary = summary;
-            report.investigation = investigation;
-        }
-
-        Ok(point.request_end)
     }
 }
