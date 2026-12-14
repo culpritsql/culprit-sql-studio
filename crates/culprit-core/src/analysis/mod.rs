@@ -164,9 +164,8 @@ mod tests {
     use culprit_model::EngineRefusal;
     use culprit_model::engine_access::EngineAccess;
 
-    #[test]
-    fn pipeline_and_views_execute_across_all_engines() {
-        let fixtures = [
+    fn engine_fixtures() -> [(culprit_model::EngineId, &'static str); 6] {
+        [
             (culprit_portable_roster::engine_ids::MSSQL, include_str!("../../../../fixtures/mssql-demo.json")),
             (culprit_portable_roster::engine_ids::POSTGRES, include_str!("../../../../fixtures/postgres-demo.json")),
             (culprit_portable_roster::engine_ids::YUGABYTE, include_str!("../../../../fixtures/yugabyte-demo.json")),
@@ -176,7 +175,12 @@ mod tests {
                 culprit_portable_roster::engine_ids::CLICKHOUSE,
                 include_str!("../../../../fixtures/clickhouse-demo.json"),
             ),
-        ];
+        ]
+    }
+
+    #[test]
+    fn pipeline_and_views_execute_across_all_engines() {
+        let fixtures = engine_fixtures();
         let builtins = culprit_portable_roster::builtin_roster();
         assert_eq!(
             fixtures.each_ref().map(|(engine, _)| engine.clone()).as_slice(),
@@ -205,6 +209,30 @@ mod tests {
                 plans,
             )
             .unwrap();
+        }
+    }
+
+    #[test]
+    fn shared_replay_matches_independent_check_results_in_registration_order_on_every_engine() {
+        for (engine, fixture) in engine_fixtures() {
+            let snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+            let source = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+            let engines = CheckEngines::Admitted(&roster);
+            let mut independent = Vec::new();
+            for check in super::all() {
+                let info = check.info_in(engines);
+                if info.engines.contains(&engine) {
+                    let returned = check.run_in(&snapshot, source.access(), source.plans()).unwrap();
+                    independent.extend(returned.into_iter().map(|finding| finding.base.map_facts(|facts| facts.base)));
+                }
+            }
+            let replay = super::analyze_portable_snapshot(source, Default::default(), &[]).unwrap();
+            assert!(!replay.is_empty(), "{engine:?} supplies a positive case");
+            assert_eq!(independent.len(), replay.len(), "{engine:?}");
+            for (expected, actual) in independent.iter().zip(&replay) {
+                assert_eq!(expected, actual, "{engine:?} {:?}", expected.check);
+            }
         }
     }
 
