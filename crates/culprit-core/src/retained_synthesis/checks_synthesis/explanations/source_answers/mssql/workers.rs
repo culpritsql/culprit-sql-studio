@@ -1,7 +1,6 @@
 //! Bind the qualified worker participants to the authenticated shared member and original point.
 use super::super::{Explanation, Result, TelemetryRecord, invalid};
 use super::AnswerCapture;
-use crate::retained_synthesis::checks_synthesis::causal_actors::actor;
 use crate::{DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity};
 use culprit_model::derived_diagnosis::DerivedCausalRoleKind;
 use culprit_model::locate_error;
@@ -40,14 +39,14 @@ pub fn append(
             query.identity = Some(identity(request, request.statement_identity.clone()));
             Ok(query)
         }
-        WorkerParticipant::Assigned(request) => actor(
-            answer.point.clone(),
+        WorkerParticipant::Assigned(request) => DerivedIncidentQuery::actor(
+            vec![answer.point.clone()],
             identity(request, None),
             DerivedCausalRoleKind::AssignedWorkerContributor,
             DerivedCaller::from_qualified_request(request, &answer.point),
         ),
-        WorkerParticipant::Blocking { owner, caller } => actor(
-            answer.point.clone(),
+        WorkerParticipant::Blocking { owner, caller } => DerivedIncidentQuery::actor(
+            vec![answer.point.clone()],
             DerivedQueryIdentity::NativeWaitOwner(owner.clone()),
             DerivedCausalRoleKind::NativeBlockingOwner,
             caller.and_then(|request| DerivedCaller::from_qualified_request(request, &answer.point)),

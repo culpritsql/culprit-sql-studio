@@ -1,6 +1,6 @@
 //! Bind already qualified native statements and roles to their canonical host receipt.
 use super::{
-    ActivityObservation, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity, OriginalProjection, Result, actor,
+    ActivityObservation, DerivedCaller, DerivedIncidentQuery, DerivedQueryIdentity, OriginalProjection, Result,
 };
 use crate::evidence::NativeProjection;
 use culprit_mssql::request_work::participant::RequestParticipant;
@@ -31,8 +31,8 @@ pub(in crate::retained_synthesis::checks_synthesis) fn bind_request(
         }
         RequestParticipant::Actor { request, role } => {
             let caller = DerivedCaller::from_qualified_request(request, &reference);
-            actor(
-                reference,
+            DerivedIncidentQuery::actor(
+                vec![reference],
                 DerivedQueryIdentity::Activity { actor: request.key.clone(), statement: None },
                 role,
                 caller,
