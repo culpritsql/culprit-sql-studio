@@ -54,7 +54,7 @@ fn with_context<T>(
     let scan = Scan::open(base, access.resolved(), &supplied).unwrap();
     let source = ResolvedSnapshot::resolve(&draft, &roster).unwrap();
     let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
-    let diagnosis = bind(source, catalog);
+    let diagnosis = bind(source, catalog).unwrap();
     let cx = diagnosis.context(base.fields(), access.profile(), snapshot.workload_absence_problem().is_none());
     let q = &base.fields().workload.as_ref().unwrap().queries[position];
     test(&cx, &diagnosis, &scan, q, cx.read(position, q))
@@ -90,7 +90,7 @@ fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {
     let scan = Scan::open(pair.base(), access.resolved(), &supplied).unwrap();
     let source = ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
     let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
-    let diagnosis = bind(source, catalog);
+    let diagnosis = bind(source, catalog).unwrap();
     let cx = diagnosis.context(pair.base().fields(), access.profile(), snapshot.workload_absence_problem().is_none());
     portable::verify_line(&cx, expect, culprit_model::sql::is_session_statement(&q.text))
 }
@@ -106,7 +106,7 @@ fn heavy_and_log_advice_refuse_a_catalog_from_another_scan_with_identical_metada
     let pair = snapshot.checked_pair().unwrap();
     let scan = Scan::open(pair.base(), source.engine(), &supplied).unwrap();
     let catalog = crate::analysis::indexes::diagnosis::admitted_catalog(source, &scan).unwrap();
-    let heavy = bind(source, catalog.clone());
+    let heavy = bind(source, catalog.clone()).unwrap();
     let log = crate::analysis::checks::signals::log_volume::bind(source, catalog);
     assert!(heavy.decide(&scan).is_ok());
     assert!(log.decide(&scan).is_ok());

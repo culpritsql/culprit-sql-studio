@@ -331,6 +331,35 @@ pub const SOURCES: &[Source] = &[INVENTORY, Source::QUERY_LOG];
         with self.assertRaisesRegex(ValueError, "missing parent source UNKNOWN"):
             self.owner_errors("postgres", exports)
 
+    def test_core_scan_ids_follow_the_selected_engine_and_the_observed_native_selector(self):
+        for engine, read in (("postgres", "PostgresRead"), ("yugabyte", "DocdbRead")):
+            with self.subTest(engine=engine):
+                owner = Path(f"crates/engines/{engine}/knowledge/src")
+                coverage = f"""
+pub mod source_id {{
+    pub const CATALOG: &str = culprit_{engine}_knowledge::scan_sources::CATALOG.name;
+    pub const ALL: &[&str] = &[CATALOG];
+}}
+"""
+                registered = CHECK.core_catalog(coverage)
+                inventory = f"pub const CATALOG: Source = {read}::Tables.source();"
+                self.write(owner / "scan_sources.rs", inventory)
+                self.write(owner / "lib.rs", """
+macro_rules! reads {
+    () => { impl Owner { fn source(self) -> Source { match self { Self::$kind => Source { name: $name } } } } };
+}
+reads! { Tables(Row) => ("tables", label, &[]), Locks(Row) => ("locks", label, &[]) }
+""".replace("Owner", read))
+                self.assertEqual(CHECK.shared_source_values(self.root, coverage, registered, {}), {'"tables"'})
+                self.write(owner / "scan_sources.rs", inventory.replace("Tables", "Locks"))
+                self.assertEqual(CHECK.shared_source_values(self.root, coverage, registered, {}), {'"locks"'})
+                self.write(owner / "scan_sources.rs", inventory.replace("Tables", "Absent"))
+                with self.assertRaisesRegex(ValueError, "unknown source selector"):
+                    CHECK.shared_source_values(self.root, coverage, registered, {})
+                self.write(owner / "scan_sources.rs", inventory.replace(read, "OtherRead"))
+                with self.assertRaisesRegex(ValueError, "unknown source selector owner"):
+                    CHECK.shared_source_values(self.root, coverage, registered, {})
+
     def test_postgres_selectors_resolve_real_owner_sources_and_require_catalog_membership(self):
         owner = Path("crates/engines/postgres/knowledge/src")
         exports = "pub use culprit_postgres_knowledge::scan_sources::*;"

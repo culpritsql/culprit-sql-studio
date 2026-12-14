@@ -30,7 +30,10 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::CapturedPlans)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> PlanInsightsDiagnosis {
+pub(crate) fn bind(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &Scan<'_>,
+) -> culprit_model::Result<PlanInsightsDiagnosis> {
     let positions = scan.application_queries().map(|(position, _)| position);
     bind_for(source, scan.base(), positions)
 }
@@ -39,13 +42,14 @@ fn bind_for(
     source: crate::ResolvedSnapshot<'_>,
     base: &SnapshotBase,
     positions: impl IntoIterator<Item = usize>,
-) -> PlanInsightsDiagnosis {
+) -> culprit_model::Result<PlanInsightsDiagnosis> {
     let snapshot = source.wire();
+    culprit_check_kit::statement_handle::verify_plan_rows(base, source.wire().queries())?;
     let plans = source.plans();
     let mut readings = Vec::new();
     let workload = snapshot.workload.as_ref();
     for position in positions {
-        let q = &snapshot.queries()[position];
+        let q = snapshot.queries().get(position).ok_or(culprit_model::EngineRefusal::InvalidSource)?;
         if !workload.is_some_and(|workload| culprit_checks::plan_insights::material_plan_share(workload, q)) {
             continue;
         }
@@ -67,15 +71,15 @@ fn bind_for(
             },
         ));
     }
-    PlanInsightsDiagnosis::bind(
+    Ok(PlanInsightsDiagnosis::bind(
         CheckId::parse(ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, base), readings),
         crate::analysis::support::query_handle_of,
-    )
+    ))
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan))
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan)?)
 }
 
 /// Re-evaluate the retained statements under the original policy, with the
@@ -86,7 +90,7 @@ pub(crate) fn rebuild_plan_insight(
     positions: &[usize],
     id: &FindingId,
 ) -> Option<Finding> {
-    let diagnosis = bind_for(source, scan.base(), positions.iter().copied());
+    let diagnosis = bind_for(source, scan.base(), positions.iter().copied()).ok()?;
     crate::analysis::checks::findings_from_diagnosis(source, scan, &diagnosis)
         .ok()?
         .into_iter()

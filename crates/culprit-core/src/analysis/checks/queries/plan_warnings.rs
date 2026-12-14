@@ -25,11 +25,15 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::CapturedPlans)],
 );
 
-pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> PlanWarningsDiagnosis {
+pub(crate) fn bind(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &Scan<'_>,
+) -> culprit_model::Result<PlanWarningsDiagnosis> {
     let base = scan.base();
     let mut readings = Vec::new();
     let plans = source.plans();
     let snapshot = source.wire();
+    culprit_check_kit::statement_handle::verify_plan_rows(base, source.wire().queries())?;
     let native = crate::native_spec(source.engine());
     for (position, _) in scan.application_queries() {
         let query = &snapshot.queries()[position];
@@ -44,15 +48,15 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Plan
             },
         ));
     }
-    PlanWarningsDiagnosis::bind(
+    Ok(PlanWarningsDiagnosis::bind(
         culprit_model::CheckId::parse(ID).expect("declared check ID"),
         Contributed::new(crate::analysis::portable::scan_origin(source, base), readings),
         query_handle_of,
-    )
+    ))
 }
 
 fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan))
+    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan)?)
 }
 
 #[cfg(test)]
