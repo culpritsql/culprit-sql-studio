@@ -5,7 +5,8 @@
 use crate::indexes::{
     CounterReading,
     catalog::{CatalogReview, IndexFinding},
-    foreign_keys::FK_OWN_FINDING_ROWS,
+    filter_groups::ScanGroup,
+    foreign_keys::{FK_OWN_FINDING_ROWS, Measurements},
 };
 use crate::refine::{RefinableFinding, RefineTable};
 use crate::table_catalog::TableCatalogIndex;
@@ -14,15 +15,17 @@ use culprit_model::finding::{FindingRole, SubjectKind};
 use culprit_model::{Capability, ServerInfo, SourceOutcome};
 
 use culprit_check_kit::index_findings::lower_set;
+use culprit_model::catalog::{ConstraintIssue, ForeignKey};
 use culprit_model::plan::PortablePlan;
 use culprit_model::{
     EngineId, format, t,
     workload::{QueryStat, Workload},
 };
 
-use culprit_model::reports::advice::{AdviceQuery, CandidateSource, IndexAdvice, IndexCandidate};
+use culprit_model::reports::advice::{AdviceQuery, IndexAdvice, IndexCandidate};
 
 mod admission;
+mod candidates;
 mod cleanup;
 pub mod tables;
 
@@ -124,287 +127,54 @@ pub fn catalog_incomplete(connection: String, engine: EngineId, taken_at: String
     }
 }
 
-pub struct PlanScanCandidateInput {
-    pub schema: String,
-    pub table: String,
-    pub keys: Vec<String>,
-    pub predicate: String,
-    pub row_basis: String,
-    pub sql: Option<culprit_model::SuggestedSql>,
-    pub filter: Option<String>,
-    pub widens: Option<String>,
-    pub queries: Vec<AdviceQuery>,
-    pub db_time_share: Option<f64>,
-    pub table_rows: Option<f64>,
-    pub writes_per_day: Option<f64>,
-    pub write_cost: Option<String>,
-    pub finding_id: Option<String>,
-    pub absorbed_by_finding_id: Option<String>,
-}
-
-/// Merge plan-scan candidates: scans folded into a missing-index finding lend their queries to that candidate.
-fn merge_plan_scan_candidates(candidates: &mut Vec<IndexCandidate>, scans: Vec<PlanScanCandidateInput>) {
-    for g in scans {
-        let Some(finding_id) = g.finding_id else {
-            if let Some(absorbed_id) = g.absorbed_by_finding_id.as_deref()
-                && let Some(existing) = candidates.iter_mut().find(|c| c.finding_id.as_deref() == Some(absorbed_id))
-            {
-                for q in g.queries {
-                    if !existing.queries.iter().any(|x| x.id == q.id) {
-                        existing.queries.push(q);
-                    }
-                }
-            }
-            continue;
-        };
-        let table_name = format!("{}.{}", g.schema, g.table);
-        let query_count = g.queries.len();
-        candidates.push(IndexCandidate {
-            reason: t!(
-                "view.advisor.plan_scan.reason",
-                n = query_count,
-                count = query_count.to_string(),
-                table = &table_name,
-                predicate = g.predicate.trim(),
-                keys = format::list(&g.keys),
-                rows = g.row_basis
-            )
-            .replace("  ", " "),
-            verify: vec![
-                t!("view.advisor.plan_scan.verify_plan", table = &g.table),
-                t!("view.advisor.plan_scan.verify_compare"),
-            ],
-            schema: g.schema,
-            table: g.table,
-            keys: g.keys,
-            include: Vec::new(),
-            source: CandidateSource::PlanScan,
-            sql: g.sql,
-            filter: g.filter,
-            widens: g.widens,
-            queries: g.queries,
-            requests: Vec::new(),
-            db_time_share: g.db_time_share,
-            lookups: None,
-            estimated_improvement: None,
-            table_rows: g.table_rows,
-            writes_per_day: g.writes_per_day,
-            write_cost: g.write_cost,
-            finding_id: Some(finding_id),
-        });
-    }
-}
-
-pub struct EngineBuiltCandidateInput {
-    pub schema: String,
-    pub table: String,
-    pub keys: Vec<String>,
-    pub queries: Vec<AdviceQuery>,
-    pub db_time_share: Option<f64>,
-    pub sql: Option<culprit_model::SuggestedSql>,
-    pub table_rows: Option<f64>,
-    pub writes_per_day: Option<f64>,
-    pub write_cost: Option<String>,
-    pub finding_id: Option<String>,
-}
-
-/// Merge engine-built index candidates into matching candidates or append new entries.
-fn merge_engine_built_candidates(
-    candidates: &mut Vec<IndexCandidate>,
-    groups: Vec<EngineBuiltCandidateInput>,
-    engine_label: &str,
-) {
-    for g in groups {
-        if g.keys.is_empty() {
-            continue;
-        }
-        if let Some(existing) = candidates.iter_mut().find(|c| {
-            same_table(&c.schema, &c.table, &g.schema, &g.table)
-                && c.keys.len() >= g.keys.len()
-                && lower_set(&c.keys[..g.keys.len()]) == lower_set(&g.keys)
-        }) {
-            for q in g.queries {
-                if !existing.queries.iter().any(|x| x.id == q.id) {
-                    existing.queries.push(q);
-                }
-            }
-            continue;
-        }
-        let table_name = format!("{}.{}", g.schema, g.table);
-        let query_count = g.queries.len();
-        let mut reason = vec![t!(
-            "view.advisor.engine_built.reason",
-            n = query_count,
-            count = query_count.to_string(),
-            engine = engine_label,
-            keys = format::list(&g.keys),
-            table = &table_name
-        )];
-        if let Some(share) = g.db_time_share {
-            reason.push(t!("view.advisor.engine_built.share", n = query_count, share = format::percent(share)));
-        }
-        candidates.push(IndexCandidate {
-            verify: vec![
-                t!("view.advisor.engine_built.verify_explain", table = &g.table),
-                t!("view.advisor.engine_built.verify_rescan"),
-            ],
-            schema: g.schema,
-            table: g.table,
-            keys: g.keys,
-            include: Vec::new(),
-            source: CandidateSource::EngineBuilt,
-            reason: reason.join(" "),
-            sql: g.sql,
-            filter: None,
-            widens: None,
-            queries: g.queries,
-            requests: Vec::new(),
-            db_time_share: g.db_time_share,
-            lookups: None,
-            estimated_improvement: None,
-            table_rows: g.table_rows,
-            writes_per_day: g.writes_per_day,
-            write_cost: g.write_cost,
-            finding_id: g.finding_id,
-        });
-    }
-}
-
-pub struct ForeignKeyCandidateInput {
-    pub schema: String,
-    pub table: String,
-    pub columns: Vec<String>,
-    pub ref_table: String,
-    pub rows: f64,
-    pub slowed: Vec<AdviceQuery>,
-    pub through_key: Vec<AdviceQuery>,
-    pub parent_never_deletes_note: Option<String>,
-    pub sql: Option<culprit_model::SuggestedSql>,
-    pub writes_per_day: Option<f64>,
-    pub write_cost: Option<String>,
-    pub finding_id: Option<String>,
-}
-
-/// Merge unindexed foreign keys into existing matching candidates or append standalone foreign-key candidates.
-fn merge_foreign_key_candidates<P, C, V, W>(
-    candidates: &mut Vec<IndexCandidate>,
-    foreign_keys: Vec<ForeignKeyCandidateInput>,
-    statements: &RecordedStatements<'_, P, C, V, W>,
-) {
-    for fk in foreign_keys {
-        if let Some(planned) = candidates.iter_mut().find(|c| {
-            same_table(&c.schema, &c.table, &fk.schema, &fk.table)
-                && c.keys.len() >= fk.columns.len()
-                && lower_set(&c.keys[..fk.columns.len()]) == lower_set(&fk.columns)
-                && c.filter.is_none()
-                && !admission::all_historical(c, statements)
-        }) {
-            let added = fk.slowed.iter().filter(|q| !planned.queries.iter().any(|x| x.id == q.id)).count();
-            if added > 0 {
-                for q in fk.slowed {
-                    if !planned.queries.iter().any(|x| x.id == q.id) {
-                        planned.queries.push(q);
-                    }
-                }
-                planned.db_time_share =
-                    statements.share(planned.queries.iter().map(|q| q.id.as_str())).or(planned.db_time_share);
-                let also = match planned.db_time_share {
-                    Some(share) => t!(
-                        "view.advisor.foreign_key.also_share",
-                        n = added,
-                        count = added.to_string(),
-                        parent = &fk.ref_table,
-                        share = format::percent(share)
-                    ),
-                    None => t!(
-                        "view.advisor.foreign_key.also",
-                        n = added,
-                        count = added.to_string(),
-                        parent = &fk.ref_table
-                    ),
-                };
-                planned.reason.push(' ');
-                planned.reason.push_str(&also);
-            }
-            if planned.finding_id.is_none() {
-                planned.finding_id = fk.finding_id;
-            }
-            continue;
-        }
-        let child = format!("{}.{}", fk.schema, fk.table);
-        candidates.push(IndexCandidate {
-            reason: std::iter::once(t!(
-                "view.advisor.foreign_key.reason",
-                columns = format::list(&fk.columns),
-                parent = &fk.ref_table,
-                rows = format::count(fk.rows),
-                child = &child
-            ))
-            .chain(fk.parent_never_deletes_note)
-            .collect::<Vec<_>>()
-            .join(" "),
-            verify: vec![t!("view.advisor.foreign_key.verify", parent = &fk.ref_table, table = &fk.table)],
-            schema: fk.schema,
-            table: fk.table,
-            keys: fk.columns,
-            include: Vec::new(),
-            source: CandidateSource::ForeignKey,
-            sql: fk.sql,
-            filter: None,
-            widens: None,
-            queries: fk.through_key.into_iter().take(5).collect(),
-            requests: Vec::new(),
-            db_time_share: None,
-            lookups: None,
-            estimated_improvement: None,
-            table_rows: Some(fk.rows),
-            writes_per_day: fk.writes_per_day,
-            write_cost: fk.write_cost,
-            finding_id: fk.finding_id,
-        });
-    }
-}
-
-/// Candidate evidence before merges, in the order the advisor considers each source.
-pub struct CandidateSources {
+/// Original measurements used to build the advisor's candidate list.
+pub struct CandidateSources<'a, P, C, V, W, M> {
     pub optimizer: Vec<IndexCandidate>,
-    pub scans: Vec<PlanScanCandidateInput>,
-    pub engine_built: Vec<EngineBuiltCandidateInput>,
-    pub foreign_keys: Vec<ForeignKeyCandidateInput>,
+    pub scans: Vec<ScanGroup<'a>>,
+    pub engine_built: Vec<EngineBuiltGroup<'a, P, C, V, W>>,
+    pub constraints: &'a [ConstraintIssue],
+    pub foreign_keys: M,
+}
+
+/// Bound finding identifiers are supplied by the registered checks.
+pub trait FindingLinks {
+    fn filtered_scan(&self, group: &ScanGroup<'_>) -> Option<String>;
+    fn foreign_key(&self, key: &ForeignKey) -> Option<String>;
+    fn cleanup(&self, position: usize, finding: IndexFinding) -> Option<String>;
 }
 
 /// A single catalog and workload observation window underpin every action in this report.
 pub struct Advisor<'a, F, P, C, V, W> {
     pub catalog: &'a CatalogReview<'a>,
     pub connection: &'a str,
-    pub server: &'a ServerInfo,
+    pub server: culprit_model::ResolvedServer<'a>,
+    pub policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies,
+    pub tables: tables::ObservedTables<'a>,
     pub findings: &'a [F],
     pub workload: Option<&'a Workload<P, C, V, W>>,
     pub sources: &'a [SourceOutcome],
     pub reading: CounterReading,
-    pub counters_may_be_reset: bool,
     pub rewrite_query_ids: Vec<&'a str>,
 }
 
-impl<F: RefinableFinding, P, C, V, W> Advisor<'_, F, P, C, V, W> {
+impl<'a, F: RefinableFinding, P, C, V, W> Advisor<'a, F, P, C, V, W> {
     pub fn compose(
         self,
-        sources: CandidateSources,
-        rows: Vec<tables::TableActivity<'_>>,
-        cleanup_link: impl Fn(usize, IndexFinding) -> Option<String>,
-        small_foreign_keys: impl FnOnce() -> usize,
+        sources: CandidateSources<'a, P, C, V, W, impl Measurements>,
+        links: &impl FindingLinks,
     ) -> IndexAdvice {
         let statements = RecordedStatements::new(self.workload, self.sources);
-        let observed = admission::ObservedTables::new(rows);
+        let observed = &self.tables;
         let profile = self.catalog.profile;
         let mut candidates = sources.optimizer;
-        merge_plan_scan_candidates(&mut candidates, sources.scans);
-        merge_engine_built_candidates(&mut candidates, sources.engine_built, profile.label());
-        merge_foreign_key_candidates(&mut candidates, sources.foreign_keys, &statements);
+        self.merge_plan_scans(&mut candidates, sources.scans, links);
+        self.merge_engine_built(&mut candidates, sources.engine_built);
+        let small_foreign_keys =
+            self.merge_foreign_keys(&mut candidates, &statements, &sources.foreign_keys, sources.constraints, links);
         let skipped = admission::prune_and_rank(
             profile,
-            &self.server.database,
-            &observed,
+            &self.server.wire().database,
+            observed,
             self.findings,
             &statements,
             &mut candidates,
@@ -412,20 +182,20 @@ impl<F: RefinableFinding, P, C, V, W> Advisor<'_, F, P, C, V, W> {
         let since = self.reading.period.say();
         let mut cleanups = cleanup::index_cleanups(
             self.catalog,
-            self.server,
+            self.server.wire(),
             &since,
             &candidates,
             |schema, table| observed.unique(schema, table).and_then(|row| row.kind),
-            cleanup_link,
+            |position, kind| links.cleanup(position, kind),
         );
         cleanups.retain(|row| !observed.ambiguous(&row.schema, &row.table));
         let tables =
             tables::table_advice(self.catalog, observed.roots(), self.findings, &statements, self.reading, &since);
         IndexAdvice {
             connection: self.connection.to_owned(),
-            engine: Some(self.server.engine.clone()),
+            engine: Some(self.server.engine().id()),
             taken_at: self.catalog.taken_at.to_owned(),
-            counters: if self.server.has(Capability::IndexUsage) { since } else { String::new() },
+            counters: if self.server.wire().has(Capability::IndexUsage) { since } else { String::new() },
             candidates,
             cleanups,
             tables,
@@ -433,11 +203,11 @@ impl<F: RefinableFinding, P, C, V, W> Advisor<'_, F, P, C, V, W> {
         }
     }
 
-    fn notes(&self, skipped: usize, small_foreign_keys: impl FnOnce() -> usize) -> Vec<String> {
+    fn notes(&self, skipped: usize, small_foreign_keys: usize) -> Vec<String> {
         let catalog = self.catalog;
         let profile = catalog.profile;
         let mut notes: Vec<String> = profile
-            .server_policy(self.server)
+            .server_policy(self.server.wire())
             .ok()
             .and_then(|policy| profile.index_advice_sources(policy, self.workload.is_some()))
             .into_iter()
@@ -445,18 +215,18 @@ impl<F: RefinableFinding, P, C, V, W> Advisor<'_, F, P, C, V, W> {
         if !self.rewrite_query_ids.is_empty() {
             notes.push(t!("view.advisor.note.rewrites", queries = self.rewrite_query_ids.join(", ")));
         }
-        if !self.server.has(Capability::IndexUsage) {
+        if !self.server.wire().has(Capability::IndexUsage) {
             notes.push(t!("view.advisor.note.no_index_usage"));
         } else if !catalog.usage.covers_week() {
             let counted = catalog.usage.watched_days.map(|d| format::duration(d * 86_400_000.0));
-            notes.push(match (self.counters_may_be_reset, counted) {
+            notes.push(match (self.reading.may_have_reset, counted) {
                 (true, Some(span)) => t!("view.advisor.note.counted_maybe_reset", span = span),
                 (true, None) => t!("view.advisor.note.counted_maybe_reset_unknown"),
                 (false, Some(span)) => t!("view.advisor.note.counted", span = span),
                 (false, None) => t!("view.advisor.note.counted_unknown"),
             });
         }
-        if !self.server.has(Capability::QueryPlans) {
+        if !self.server.wire().has(Capability::QueryPlans) {
             notes.push(t!("view.advisor.note.no_plans"));
         }
         // A partition's copy can remain unread because the engine prunes it.
@@ -473,7 +243,7 @@ impl<F: RefinableFinding, P, C, V, W> Advisor<'_, F, P, C, V, W> {
             f.facts().refine_role == Some(FindingRole::UnindexedForeignKey)
                 && f.finding().subject.kind == SubjectKind::Database
         }) {
-            let small = small_foreign_keys();
+            let small = small_foreign_keys;
             notes.push(t!(
                 "view.advisor.note.small_foreign_keys",
                 count = small.to_string(),

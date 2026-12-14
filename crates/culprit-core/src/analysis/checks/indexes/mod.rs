@@ -1,6 +1,6 @@
 #[cfg(test)]
 pub(crate) use crate::analysis::support::counters_may_be_reset;
-pub(crate) use crate::analysis::support::{check_query_plan, large_includes_in, since_phrase_in, writes_per_day};
+pub(crate) use crate::analysis::support::{check_query_plan, large_includes_in};
 pub(crate) use crate::{Finding, IndexStat, QueryStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
 pub(crate) use culprit_model::{Capability, Fix, t};
@@ -25,18 +25,13 @@ pub(crate) use filtered_scan::bind_filtered;
 #[cfg(test)]
 pub(crate) use filtered_scan::filtered_scan;
 pub use filtered_scan::mark_measured_kept;
+pub(crate) use filtered_scan::{FilteredScanCheck, filtered_scan_finding_id, scan_groups_in};
 #[cfg(test)]
-pub(crate) use filtered_scan::scan_groups;
-pub(crate) use filtered_scan::{
-    FilteredScanCheck, disabled_leading_index, filtered_scan_finding_id, leading_index, scan_groups_in,
-};
+pub(crate) use filtered_scan::{disabled_leading_index, scan_groups};
 pub(crate) use unindexed_fk::bind_foreign_keys;
 #[cfg(test)]
 pub(crate) use unindexed_fk::unindexed_fk;
-pub(crate) use unindexed_fk::{
-    FK_OWN_FINDING_ROWS, UnindexedFkCheck, fk_is_indexed, parent_never_deletes_in, through_foreign_key_in,
-    unindexed_fk_finding_id,
-};
+pub(crate) use unindexed_fk::{UnindexedFkCheck, fk_is_indexed, foreign_key_measurements, unindexed_fk_finding_id};
 pub(crate) use unused_index::bind_unused;
 #[cfg(test)]
 pub(crate) use unused_index::unused_index;
@@ -232,16 +227,7 @@ pub(crate) fn index_usage_covers_all_read_members(snapshot: &Snapshot) -> bool {
 /// The week must come from the counter source when it can reset independently of server uptime.
 #[cfg(test)]
 pub(crate) fn watched_long_enough(snapshot: &Snapshot) -> bool {
-    watched_long_enough_in(snapshot, {
-        let engine_id = snapshot.server.engine.clone();
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-        let owner = roster.require(&engine_id).unwrap();
-        owner.spec()
-    })
-}
-
-pub(crate) fn watched_long_enough_in(snapshot: &Snapshot, profile: &culprit_model::Profile) -> bool {
-    diagnosis::usage(snapshot, profile).covers_week()
+    diagnosis::usage(snapshot, crate::analysis::test_engine_access(snapshot).profile()).covers_week()
 }
 
 #[cfg(test)]

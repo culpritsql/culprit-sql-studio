@@ -1036,8 +1036,8 @@ impl SearchIndex<'_> {
 }
 
 #[derive(Clone, Copy)]
-struct MissingLookup<'a> {
-    key: &'a ForeignKey,
+pub(crate) struct MissingLookup<'a> {
+    pub(crate) key: &'a ForeignKey,
     rows: Option<f64>,
     filtered: Option<usize>,
 }
@@ -1047,11 +1047,11 @@ impl<'a> MissingLookup<'a> {
         self.filtered.map(|position| &base.fields().indexes[position])
     }
 
-    fn large_table(&self) -> Option<f64> {
+    pub(crate) fn large_table(&self) -> Option<f64> {
         self.rows.filter(|rows| *rows >= FK_OWN_FINDING_ROWS)
     }
 
-    fn small_table(&self) -> Option<(&'a ForeignKey, f64)> {
+    pub(crate) fn small_table(&self) -> Option<(&'a ForeignKey, f64)> {
         self.rows.filter(|rows| *rows < FK_OWN_FINDING_ROWS).map(|rows| (self.key, rows))
     }
 
@@ -1081,7 +1081,7 @@ impl CatalogReview<'_> {
 
     /// Judge absence only on a complete table catalog. Omit partitions and
     /// keep the first equivalent key unless a longer key covers its prefix.
-    fn unindexed_keys<'a>(
+    pub(crate) fn unindexed_keys<'a>(
         &self,
         keys: impl Iterator<Item = &'a ForeignKey>,
         catalog_for_key: impl Fn(&ForeignKey) -> bool,
@@ -1117,15 +1117,6 @@ impl CatalogReview<'_> {
             })
         });
         out
-    }
-
-    pub fn small_unindexed_key_count<'a>(
-        &self,
-        keys: impl Iterator<Item = &'a ForeignKey>,
-        catalog_for_key: impl Fn(&ForeignKey) -> bool,
-        table: impl Fn(&ForeignKey) -> Option<(bool, Option<f64>)>,
-    ) -> usize {
-        self.unindexed_keys(keys, catalog_for_key, table).iter().filter_map(MissingLookup::small_table).count()
     }
 }
 

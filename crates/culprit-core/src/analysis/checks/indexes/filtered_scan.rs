@@ -1,8 +1,10 @@
 //! The `filtered-scan` check: Heavy queries whose plan reads a large table in full and keeps only the rows matching a filter that no index supports.
 
+#[cfg(test)]
+use super::IndexStat;
 use super::{
-    Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, IndexStat, QueryStat, Snapshot, check_query_plan,
-    diagnosis, large_includes_in, widen_fix_in,
+    Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, QueryStat, Snapshot, check_query_plan, diagnosis,
+    large_includes_in, widen_fix_in,
 };
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::indexed_app_queries;
@@ -93,23 +95,13 @@ pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: culprit_model::engine
     portable::mark_measured_kept_plans(&mut workload.queries, &catalog, engine.profile());
 }
 
+#[cfg(test)]
 pub(crate) fn disabled_leading_index<'a>(
     snapshot: &'a Snapshot,
     group: &ScanGroup<'_>,
 ) -> Option<(usize, &'a IndexStat)> {
     let position = portable::disabled_leading_index(&IndexCatalogRows::from_snapshot(snapshot), group)?;
     Some((position, &snapshot.indexes[position]))
-}
-
-pub(crate) fn leading_index<'a>(
-    snapshot: &'a Snapshot,
-    schema: &str,
-    table: &str,
-    equality: &[String],
-    keys: &[String],
-) -> Option<&'a IndexStat> {
-    let position = portable::leading_index(&IndexCatalogRows::from_snapshot(snapshot), schema, table, equality, keys)?;
-    snapshot.indexes.get(position)
 }
 
 pub(crate) fn filtered_scan_finding_id(group: &ScanGroup<'_>) -> Option<culprit_model::FindingId> {

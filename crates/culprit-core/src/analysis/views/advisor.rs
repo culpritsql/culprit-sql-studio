@@ -5,17 +5,16 @@ use std::collections::HashSet;
 
 use crate::SnapshotDraft as Snapshot;
 use culprit_checks::views::advisor::{
-    self as portable, Advisor, CandidateSources, EngineBuiltCandidateInput, EngineBuiltGroup, ForeignKeyCandidateInput,
-    PlanScanCandidateInput, tables::TableActivity,
+    self as portable, Advisor, CandidateSources, EngineBuiltGroup, tables::TableActivity,
 };
 use culprit_model::Profile;
 use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::{FindingId, engine_access::EngineAccess};
 
 use crate::analysis::indexes::{
-    IndexCatalogRows, diagnosis, filtered_scan_finding_id, unindexed_fk_finding_id, writes_per_day,
+    diagnosis, filtered_scan_finding_id, foreign_key_measurements, scan_groups_in, unindexed_fk_finding_id,
 };
-use crate::analysis::support::*;
+use crate::analysis::support::{app_queries_with_profile, check_query_plan};
 
 /// Every index the application's statements make the engine build for itself, by table and keys.
 fn engine_built<'a>(
@@ -32,38 +31,29 @@ fn engine_built<'a>(
     portable::group_engine_built(&s.server, profile.grammar(), &s.tables, hints)
 }
 
-struct AdvisorScope<'a> {
-    report: &'a crate::Report,
-    source: crate::ResolvedSnapshot<'a>,
-    plans: culprit_model::engine_access::CheckPlans<'a>,
-    catalog: IndexCatalogRows<'a>,
+struct ReportLinks<'a> {
+    snapshot: &'a Snapshot,
     ids: HashSet<&'a FindingId>,
 }
 
-impl<'a> AdvisorScope<'a> {
-    fn new(admitted: &crate::ResolvedReport<'a>, plans: culprit_model::engine_access::CheckPlans<'a>) -> Self {
-        let report = admitted.wire();
-        let source = *admitted.snapshot();
-        Self {
-            report,
-            source,
-            plans,
-            catalog: IndexCatalogRows::from_snapshot(source.wire()),
-            ids: report.findings.iter().map(|finding| &finding.id).collect(),
-        }
-    }
-
-    fn create_index(&self, schema: &str, table: &str, keys: &[String]) -> Option<culprit_model::SuggestedSql> {
-        self.catalog.target(schema, table).create(self.source.server(), keys, &[], None).map(Into::into)
-    }
-
-    fn write_cost(&self, schema: &str, table: &str) -> Option<String> {
-        crate::analysis::indexes::write_cost_in(self.source.wire(), self.source.access(), schema, table)
-    }
-
+impl ReportLinks<'_> {
     fn link(&self, id: Option<FindingId>) -> Option<String> {
         let id = id?;
         self.ids.contains(&id).then(|| id.into_string())
+    }
+}
+
+impl portable::FindingLinks for ReportLinks<'_> {
+    fn filtered_scan(&self, group: &culprit_checks::indexes::filter_groups::ScanGroup<'_>) -> Option<String> {
+        self.link(filtered_scan_finding_id(group))
+    }
+
+    fn foreign_key(&self, key: &culprit_model::catalog::ForeignKey) -> Option<String> {
+        self.link(unindexed_fk_finding_id(key))
+    }
+
+    fn cleanup(&self, position: usize, finding: culprit_checks::indexes::catalog::IndexFinding) -> Option<String> {
+        self.link(diagnosis::catalog_finding_id(self.snapshot.indexes.get(position)?, finding))
     }
 }
 
@@ -75,19 +65,21 @@ pub(super) fn index_advice_with(
     report: &crate::ResolvedReport<'_>,
     plans: culprit_model::engine_access::CheckPlans<'_>,
 ) -> IndexAdvice {
-    let scope = &AdvisorScope::new(report, plans);
-    let report = scope.report;
-    let s = scope.source.wire();
-    let engine = scope.source.access();
+    let source = *report.snapshot();
+    let report = report.wire();
+    let s = source.wire();
+    let engine = source.access();
     let profile = engine.profile();
     if let Some(reason) = crate::analysis::evidence::index_catalog_in(s, engine) {
         return portable::catalog_incomplete(s.connection.clone(), s.server.engine.clone(), s.taken_at.clone(), reason);
     }
+    let links = ReportLinks { snapshot: s, ids: report.findings.iter().map(|finding| &finding.id).collect() };
     let candidates = CandidateSources {
-        optimizer: crate::native_spec(engine.resolved()).optimizer_candidates(scope.source, scope.plans, &scope.ids),
-        scans: collect_plan_scan_inputs(scope),
-        engine_built: collect_engine_built_inputs(scope),
-        foreign_keys: collect_foreign_key_inputs(scope),
+        optimizer: crate::native_spec(engine.resolved()).optimizer_candidates(source, plans, &links.ids),
+        scans: scan_groups_in(s, engine, Some(plans)),
+        engine_built: engine_built(s, profile, plans),
+        constraints: &s.constraints,
+        foreign_keys: foreign_key_measurements(source, plans),
     };
     let catalog = diagnosis::catalog_review(s, profile);
     let tables = s
@@ -101,6 +93,7 @@ pub(super) fn index_advice_with(
             seq_rows_read: table.seq_rows_read,
             is_heap: table.is_heap,
             forwarded_fetches: table.forwarded_fetches,
+            deletes: table.deletes,
             row_writes: culprit_check_kit::index_findings::table_row_writes(
                 table.inserts,
                 table.updates,
@@ -111,151 +104,16 @@ pub(super) fn index_advice_with(
     Advisor {
         catalog: &catalog,
         connection: &s.connection,
-        server: &s.server,
+        server: source.server(),
+        policies: source.policies(),
+        tables,
         findings: &report.findings,
         workload: s.workload.as_ref(),
         sources: &s.sources,
         reading: diagnosis::counter_reading(s, engine),
-        counters_may_be_reset: crate::analysis::support::counters_may_be_reset_in(s, profile),
-        rewrite_query_ids: rewrite_query_ids(s, engine, scope.plans),
+        rewrite_query_ids: rewrite_query_ids(s, engine, plans),
     }
-    .compose(
-        candidates,
-        tables,
-        |position, kind| scope.link(diagnosis::catalog_finding_id(&s.indexes[position], kind)),
-        || {
-            catalog.small_unindexed_key_count(
-                culprit_check_kit::index_findings::enforced_foreign_keys(&s.foreign_keys, &s.constraints),
-                |key| {
-                    crate::analysis::evidence::index_catalog_for_table_in(s, &key.schema, &key.table, engine).is_none()
-                },
-                |key| s.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
-            )
-        },
-    )
-}
-
-fn collect_plan_scan_inputs(scope: &AdvisorScope<'_>) -> Vec<PlanScanCandidateInput> {
-    let s = scope.source.wire();
-    let report = scope.report;
-    crate::analysis::indexes::scan_groups_in(s, scope.source.access(), Some(scope.plans))
-        .into_iter()
-        .filter_map(|g| {
-            let group_queries = diagnosis::native_queries(s, g.positions())?;
-            let finding_id = scope.link(filtered_scan_finding_id(&g));
-            let absorbed_by_finding_id = if finding_id.is_none() {
-                report
-                    .findings
-                    .iter()
-                    .find(|f| {
-                        f.facts.refine_role == Some(culprit_model::finding::FindingRole::MissingIndex)
-                            && g.queries.iter().all(|scan| {
-                                f.queries.iter().any(|r| r.id == scan.query_id && r.plan_node == Some(scan.node.id))
-                            })
-                    })
-                    .map(|f| f.id.to_string())
-            } else {
-                None
-            };
-            let disabled = crate::analysis::indexes::disabled_leading_index(s, &g).map(|(_, index)| index);
-            let sql = match disabled {
-                Some(i) => crate::analysis::indexes::widen_fix_in(scope.source, i, &[]).sql,
-                None => scope.create_index(&g.schema, &g.table, &g.keys),
-            };
-            let row_basis = g.row_basis(s.table(&g.schema, &g.table).and_then(|table| table.rows));
-            let db_time_share = query_impact(s, &group_queries).map(|i| i.share);
-            let queries = group_queries.iter().map(|q| portable::advice_query(s.workload.as_ref(), q)).collect();
-            let table_rows = scope.catalog.rows(&g.schema, &g.table);
-            let writes = writes_per_day(s, &g.schema, &g.table);
-            let write_cost = scope.write_cost(&g.schema, &g.table);
-            Some(PlanScanCandidateInput {
-                schema: g.schema,
-                table: g.table,
-                keys: g.keys,
-                predicate: g.predicate,
-                row_basis,
-                sql,
-                filter: disabled.and_then(|i| i.filter.clone()),
-                widens: disabled.map(|i| i.name.clone()),
-                queries,
-                db_time_share,
-                table_rows,
-                writes_per_day: writes,
-                write_cost,
-                finding_id,
-                absorbed_by_finding_id,
-            })
-        })
-        .collect()
-}
-
-fn collect_engine_built_inputs(scope: &AdvisorScope<'_>) -> Vec<EngineBuiltCandidateInput> {
-    let s = scope.source.wire();
-    let links = portable::engine_built_finding_links(&scope.report.findings);
-    engine_built(s, scope.source.engine().spec(), scope.plans)
-        .into_iter()
-        .filter(|g| {
-            !g.keys.is_empty()
-                && crate::analysis::indexes::leading_index(s, &g.schema, &g.table, &g.keys, &g.keys).is_none()
-        })
-        .map(|g| {
-            let db_time_share = query_impact(s, &g.queries).map(|i| i.share);
-            let sql = scope.create_index(&g.schema, &g.table, &g.keys);
-            let table_rows = scope.catalog.rows(&g.schema, &g.table);
-            let writes = writes_per_day(s, &g.schema, &g.table);
-            let write_cost = scope.write_cost(&g.schema, &g.table);
-            let finding_id = links(&g.plan_table);
-            let queries = g.queries.iter().map(|q| portable::advice_query(s.workload.as_ref(), q)).collect();
-            EngineBuiltCandidateInput {
-                schema: g.schema,
-                table: g.table,
-                keys: g.keys,
-                queries,
-                db_time_share,
-                sql,
-                table_rows,
-                writes_per_day: writes,
-                write_cost,
-                finding_id,
-            }
-        })
-        .collect()
-}
-
-fn collect_foreign_key_inputs(scope: &AdvisorScope<'_>) -> Vec<ForeignKeyCandidateInput> {
-    let s = scope.source.wire();
-    culprit_check_kit::index_findings::enforced_foreign_keys(&s.foreign_keys, &s.constraints)
-        .filter_map(|fk| {
-            let rows = scope.catalog.rows(&fk.schema, &fk.table).unwrap_or(0.0);
-            if rows < crate::analysis::indexes::FK_OWN_FINDING_ROWS || crate::analysis::indexes::fk_is_indexed(s, fk) {
-                return None;
-            }
-            let through_key =
-                crate::analysis::indexes::through_foreign_key_in(s, fk, scope.source.access(), scope.plans);
-            let statement = |read: &culprit_checks::indexes::foreign_keys::KeyRead| {
-                s.queries().get(read.position).map(|q| portable::advice_query(s.workload.as_ref(), q))
-            };
-            let slowed = through_key.iter().filter(|read| read.plan_reads_child).filter_map(statement).collect();
-            Some(ForeignKeyCandidateInput {
-                schema: fk.schema.clone(),
-                table: fk.table.clone(),
-                columns: fk.columns.clone(),
-                ref_table: fk.ref_table.clone(),
-                rows,
-                slowed,
-                through_key: through_key.iter().filter_map(statement).collect(),
-                parent_never_deletes_note: crate::analysis::indexes::parent_never_deletes_in(
-                    s,
-                    fk,
-                    scope.source.access(),
-                ),
-                sql: scope.create_index(&fk.schema, &fk.table, &fk.columns),
-                writes_per_day: writes_per_day(s, &fk.schema, &fk.table),
-                write_cost: scope.write_cost(&fk.schema, &fk.table),
-                finding_id: scope.link(unindexed_fk_finding_id(fk)),
-            })
-        })
-        .collect()
+    .compose(candidates, &links)
 }
 
 fn rewrite_query_ids<'a>(
