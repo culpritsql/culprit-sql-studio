@@ -7,8 +7,11 @@ use super::{Snapshot, missing_reason};
 use culprit_checks::views::dashboard::family_in;
 use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
 
-pub(super) fn waits(s: &Snapshot, owner: culprit_model::ResolvedEngine, profile: &Profile) -> Tile {
-    let report = crate::analysis::waits::explain_with(s, owner, profile);
+pub(super) fn waits(source: &crate::ResolvedSnapshot<'_>) -> Tile {
+    let s = source.wire();
+    let owner = source.engine();
+    let profile = owner.spec();
+    let report = source.waits();
     let slow_log_lock_takeaway = report.as_ref().and_then(|r| {
         (r.scope == WaitScope::Statements
             && s.workload.as_ref().and_then(|w| w.kind()) == Some(culprit_model::WorkloadKind::SlowLog))
@@ -120,12 +123,8 @@ mod tests {
                 wait_ms: Some(6_000.0),
                 tasks: None,
             }];
-            let tile = waits(&snapshot, crate::analysis::test_engine_access(&snapshot).resolved(), {
-                let engine_id = snapshot.server.engine.clone();
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
-                owner.spec()
-            });
+            let roster = culprit_portable_roster::builtin_roster();
+            let tile = waits(&crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap());
             assert_eq!(tile.status, TileStatus::Info);
             assert_eq!(tile.metrics[0].value, Some(6_000.0));
             assert!(tile.takeaway.contains("6.0 s of native lock time"), "{}", tile.takeaway);
@@ -145,12 +144,8 @@ mod tests {
                 wait_ms: Some(6_000.0),
                 tasks: None,
             }];
-            let tile = waits(&snapshot, crate::analysis::test_engine_access(&snapshot).resolved(), {
-                let engine_id = snapshot.server.engine.clone();
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
-                owner.spec()
-            });
+            let roster = culprit_portable_roster::builtin_roster();
+            let tile = waits(&crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap());
             assert_ne!(tile.metrics[0].label, "Statement execution time", "{engine:?}");
             assert!(
                 !tile.detail.as_deref().is_some_and(|detail| detail.contains("including CPU and unclassified time")),
