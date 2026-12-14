@@ -65,6 +65,32 @@ async fn compatible_periods_keep_native_weighted_totals_and_feed_existing_regres
 }
 
 #[tokio::test]
+async fn the_selected_chain_binds_each_measured_input_and_both_periods_independently_of_archive_order() {
+    let before = standard(6, 40).await;
+    let (source, mut rows) = case(7, Some("controlled-native-database-epoch"));
+    scale_duration(&mut rows, 2.0);
+    let after = capture(source, rows, 41).await;
+    let selected = window(6, 8);
+    let report = analyze_window(&[&after, &before], &selected).unwrap();
+    let repeated = analyze_window(&[&before, &after], &selected).unwrap();
+    assert_eq!(serde_json::to_value(&report).unwrap(), serde_json::to_value(repeated).unwrap());
+
+    let [section] = report.sections.as_slice() else { panic!("expected one compatible native population") };
+    let [first, last] = section.inputs.as_slice() else { panic!("both original intervals are required") };
+    assert_eq!(first.original.capture, *before.capture());
+    assert_eq!(last.original.capture, *after.capture());
+    assert!(!first.queries.is_empty() && !last.queries.is_empty());
+    assert_eq!(section.comparison.baseline_inputs, std::slice::from_ref(&first.original));
+    assert_eq!(section.comparison.recent_inputs, std::slice::from_ref(&last.original));
+    for (input, capture) in [(first, &before), (last, &after)] {
+        let own = analyze_window(&[capture], &selected).unwrap();
+        let [single] = own.sections.as_slice() else { panic!("expected one independent population") };
+        assert_eq!(serde_json::to_value(input).unwrap(), serde_json::to_value(&single.inputs[0]).unwrap());
+        assert_ne!(section.analysis_id, single.analysis_id);
+    }
+}
+
+#[tokio::test]
 async fn higher_execution_volume_is_not_a_per_execution_regression_or_a_running_counter_delta() {
     let before = standard(6, 1).await;
     let (source, mut rows) = case(7, Some("controlled-native-database-epoch"));

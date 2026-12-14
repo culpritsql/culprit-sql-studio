@@ -35,8 +35,9 @@ impl<'a> RetainedAccess<'a> {
         self.roster
     }
 
-    pub(crate) fn parse(self, text: &str) -> Result<Option<Plan>> {
-        crate::analysis::plan_presentation::scope(self.roster).read_retained(text, &self.id(), |_, _| {})
+    pub(crate) fn plan_parser(roster: &'a Roster) -> impl Fn(ResolvedEngine, &str) -> Result<Option<Plan>> + 'a {
+        let plans = crate::analysis::plan_presentation::scope(roster);
+        move |owner, text| plans.read_retained(text, &owner.id(), |_, _| {})
     }
 
     pub(crate) fn run(self, builder: &dyn ReportPartsBuilder, snapshot: Snapshot) -> Result<Report> {

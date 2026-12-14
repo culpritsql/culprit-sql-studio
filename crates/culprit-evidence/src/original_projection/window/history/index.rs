@@ -5,7 +5,7 @@ use super::super::{
     populations::{NativeRows, PopulationIndex},
     scope::QuerySource,
 };
-use super::{BoundDefinitions, Plan, measurements::Measurements};
+use super::{BoundDefinitions, Plan, RuntimeRow, measurements::Measurements};
 use crate::{
     analytical::evidence::EvidenceDomain,
     original_projection::{
@@ -33,6 +33,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub trait HistoryDomain: EvidenceDomain<Source: DefinitionSource + 'static, Row: 'static> {
     type Pages: RuntimePageStatistics + 'static;
+    type PlanFacts: culprit_model::plan::NativePlanFacts;
+    type Costs: Clone + serde::Serialize;
+    type PageSummary: Clone + serde::Serialize;
+    type Wait: Clone + culprit_model::waits::RecordedWait + From<culprit_model::waits::WaitStat> + serde::Serialize;
+    fn page_summary(
+        rows: &[RuntimeRow<'_, Self::Row, Self::Pages>],
+        limitations: &mut Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
+    ) -> Option<Box<Self::PageSummary>>;
     fn query_source(source: &Self::Source) -> Result<Option<QuerySource<'_>>>;
     fn history_row(row: &Self::Row) -> Option<HistoryRow<'_, Self::Pages>>;
 }
