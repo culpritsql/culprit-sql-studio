@@ -1,6 +1,6 @@
 mod execution_profiles;
-mod output_grant;
-mod query_compilation;
+pub(super) mod output_grant;
+pub(super) mod query_compilation;
 mod relational_inputs;
 mod workers;
 
