@@ -3,39 +3,48 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Counter, GenericSection, LocalizedText, Result, SectionCell, SectionEntry, SectionHeader, SectionValue, message,
-    native_counters::NativeCounterSet,
+    Counter, DatabaseIdentity, GenericSection, LocalizedText, Result, SectionBody, SectionCell, SectionEntry,
+    SectionHeader, SectionProvenance, SectionReason, SectionSource, SectionStatus, SectionValue, SourceState,
+    StateSourceCoverage, UtcInstant, message, native_counters::NativeCounterSet,
 };
 
 use crate::{
     catalog::{ObjectKind, SequenceRow, Stat1Row},
     invalid, label,
-    reads::FileDataset,
+    reads::{FileDataset, FileRecipe},
     retained_catalog::RecordedRow,
-    selected::{accepts_catalog_kind, accepts_counter_set},
+    selected::accepts_counter_set,
 };
 
-pub enum CatalogRows {
-    Objects(Vec<CatalogObject>),
-    Triggers(Vec<CatalogObject>),
-    Statistics(Vec<Stat1Row>),
-    Sequences(Vec<SequenceRow>),
+/// A stored file section can use catalog metadata or gauges. SQL bodies never enter this projection.
+pub enum CatalogRecord<'a> {
+    Object(RecordedRow<'a>),
+    Measurements(&'a NativeCounterSet),
 }
 
-pub struct CatalogObject {
-    pub name: String,
-    pub kind: ObjectKind,
-    pub table: String,
-    pub table_kind: Option<String>,
-    pub root_page: Option<Counter>,
+impl<'a> CatalogRecord<'a> {
+    fn object(self, dataset: FileDataset) -> Result<SectionEntry> {
+        let Self::Object(record) = self else { return Err(invalid()) };
+        CatalogObject::from_record(dataset, record).map(object_entry)
+    }
+
+    fn measurements(self) -> Result<&'a NativeCounterSet> {
+        let Self::Measurements(point) = self else { return Err(invalid()) };
+        Ok(point)
+    }
+}
+
+struct CatalogObject {
+    name: String,
+    kind: ObjectKind,
+    table: String,
+    table_kind: Option<String>,
+    root_page: Option<Counter>,
 }
 
 impl CatalogObject {
-    pub fn from_record(dataset: FileDataset, row: RecordedRow<'_>) -> Result<Self> {
-        if !accepts_catalog_kind(dataset, row.kind)
-            || row.identity.qualifiers.len() != 1
-            || row.identity.qualifiers.get("schema").is_none_or(|schema| schema != "main")
-        {
+    fn from_record(dataset: FileDataset, row: RecordedRow<'_>) -> Result<Self> {
+        if !row.matches(dataset) {
             return Err(invalid());
         }
         let name = row.properties.get("name").filter(|name| label(name)).ok_or_else(invalid)?;
@@ -64,7 +73,7 @@ impl CatalogObject {
     }
 }
 
-pub fn statistics(point: &NativeCounterSet) -> Result<Stat1Row> {
+pub(crate) fn statistics(point: &NativeCounterSet) -> Result<Stat1Row> {
     if !accepts_counter_set(FileDataset::Statistics, point) {
         return Err(invalid());
     }
@@ -83,7 +92,7 @@ pub fn statistics(point: &NativeCounterSet) -> Result<Stat1Row> {
     row.is_valid().then_some(row).ok_or_else(invalid)
 }
 
-pub fn sequence(point: &NativeCounterSet) -> Result<SequenceRow> {
+pub(crate) fn sequence(point: &NativeCounterSet) -> Result<SequenceRow> {
     let [gauge] = point.counters.as_slice() else { return Err(invalid()) };
     if !accepts_counter_set(FileDataset::Sequences, point) || !label(&point.identity.id) {
         return Err(invalid());
@@ -92,35 +101,102 @@ pub fn sequence(point: &NativeCounterSet) -> Result<SequenceRow> {
     Ok(SequenceRow { table: point.identity.id.clone(), last_rowid })
 }
 
-impl CatalogRows {
-    pub fn word(self, mut header: SectionHeader) -> GenericSection {
-        use culprit_model::SectionBody;
+impl<Native: PartialEq> FileRecipe<Native> {
+    pub fn catalog_section<'a>(
+        &self,
+        database: &DatabaseIdentity,
+        snapshot: Option<&culprit_protocol::StateSnapshotDescription<culprit_protocol::DatasetFields<Native>>>,
+        records: impl Iterator<Item = Option<CatalogRecord<'a>>>,
+        read_complete: bool,
+    ) -> Result<Option<GenericSection>> {
+        let Some(section) = CatalogSection::read(self.read.dataset, records)? else { return Ok(None) };
+        let snapshot =
+            snapshot.filter(|snapshot| snapshot.dataset == self.dataset && snapshot.is_valid()).ok_or_else(invalid)?;
+        let [coverage] = snapshot.sources.as_slice() else { return Err(invalid()) };
+        self.require_file(database, &coverage.source)?;
+        section.finish(database, &snapshot.observed_until, coverage, read_complete).map(Some)
+    }
+}
 
+struct CatalogSection {
+    id: &'static str,
+    title: LocalizedText,
+    body: SectionBody,
+}
+
+impl CatalogSection {
+    fn read<'a>(
+        dataset: FileDataset,
+        records: impl Iterator<Item = Option<CatalogRecord<'a>>>,
+    ) -> Result<Option<Self>> {
         let mut body = SectionBody::default();
-        match self {
-            Self::Objects(rows) => {
-                header.id = "file-catalog-objects".into();
-                header.title = LocalizedText::new(message!("provider.sqlite.catalog_section.objects"));
-                body.entries = rows.into_iter().map(object_entry).collect();
+        let records = records.map(|record| record.ok_or_else(invalid));
+        let (id, title) = match dataset {
+            FileDataset::Objects | FileDataset::Triggers => {
+                body.entries = records.map(|record| record?.object(dataset)).collect::<Result<_>>()?;
+                if dataset == FileDataset::Objects {
+                    ("file-catalog-objects", message!("provider.sqlite.catalog_section.objects"))
+                } else {
+                    ("file-catalog-triggers", message!("provider.sqlite.catalog_section.triggers"))
+                }
             }
-            Self::Triggers(rows) => {
-                header.id = "file-catalog-triggers".into();
-                header.title = LocalizedText::new(message!("provider.sqlite.catalog_section.triggers"));
-                body.entries = rows.into_iter().map(object_entry).collect();
-            }
-            Self::Statistics(rows) => {
-                header.id = "file-catalog-statistics".into();
-                header.title = LocalizedText::new(message!("provider.sqlite.catalog_section.statistics"));
+            FileDataset::Statistics => {
                 body.summary = Some(LocalizedText::new(message!("provider.sqlite.catalog_section.statistics_scope")));
-                body.entries = rows.into_iter().map(statistics_entry).collect();
+                body.entries = records
+                    .map(|record| statistics(record?.measurements()?).map(statistics_entry))
+                    .collect::<Result<_>>()?;
+                ("file-catalog-statistics", message!("provider.sqlite.catalog_section.statistics"))
             }
-            Self::Sequences(rows) => {
-                header.id = "file-catalog-sequences".into();
-                header.title = LocalizedText::new(message!("provider.sqlite.catalog_section.sequences"));
-                body.entries = rows.into_iter().map(sequence_entry).collect();
+            FileDataset::Sequences => {
+                body.entries = records
+                    .map(|record| sequence(record?.measurements()?).map(sequence_entry))
+                    .collect::<Result<_>>()?;
+                ("file-catalog-sequences", message!("provider.sqlite.catalog_section.sequences"))
             }
-        }
-        GenericSection { header, body }
+            _ => return Ok(None),
+        };
+        Ok(Some(Self { id, title: LocalizedText::new(title), body }))
+    }
+
+    fn finish(
+        self,
+        database: &DatabaseIdentity,
+        observed_until: &str,
+        coverage: &StateSourceCoverage,
+        read_complete: bool,
+    ) -> Result<GenericSection> {
+        let count = self.body.entries.len();
+        let outcome = culprit_model::coverage::read_outcome(coverage, count, read_complete)?;
+        let status = match outcome.state {
+            SourceState::Collected => SectionStatus::Collected,
+            SourceState::Empty => SectionStatus::Empty,
+            SourceState::Partial => SectionStatus::Partial,
+            SourceState::Unavailable => SectionStatus::Unavailable,
+            SourceState::NotApplicable => SectionStatus::NotApplicable,
+        };
+        let observed_rows = matches!(status, SectionStatus::Collected | SectionStatus::Empty | SectionStatus::Partial)
+            .then_some(count as u32);
+        let unavailable_reasons = outcome
+            .reason
+            .into_iter()
+            .map(|message| SectionReason { source: outcome.source.clone(), message })
+            .collect();
+        let header = SectionHeader {
+            id: self.id.into(),
+            title: self.title,
+            provenance: SectionProvenance {
+                engine: database.engine,
+                scan_id: None,
+                database: Some(database.clone()),
+                taken_at: UtcInstant::parse(observed_until)?,
+            },
+            status,
+            sources: vec![SectionSource { source: outcome.source, state: Some(outcome.state) }],
+            observed_rows,
+            unavailable_reasons,
+            limitations: vec![],
+        };
+        Ok(GenericSection { header, body: self.body })
     }
 }
 

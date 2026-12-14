@@ -280,6 +280,28 @@ fn purged_gtid_warning_belongs_to_the_reporting_server_and_identifies_no_channel
 }
 
 #[test]
+fn native_failure_snapshots_require_a_single_unambiguous_source_envelope() {
+    let mut snapshot: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
+    snapshot.set_native_failures_fact(Some(mysql_evidence(vec![row(2, None)])));
+    let first = snapshot.observations.last().unwrap().clone();
+    assert!(snapshot.checked_pair().is_ok());
+
+    let mut relabelled = snapshot.clone();
+    relabelled.observations.last_mut().unwrap().source = "different-source".into();
+    assert!(relabelled.checked_pair().is_err());
+    assert!(relabelled.native_failures_fact().is_none());
+
+    snapshot.set_native_failures_fact(Some(mysql_evidence(vec![row(3, None)])));
+    snapshot.observations.push(first);
+    for _ in 0..2 {
+        assert!(snapshot.checked_pair().is_err());
+        assert!(snapshot.native_failures_fact().is_none());
+        snapshot.observations.reverse();
+    }
+}
+
+#[test]
 fn sharing_projects_native_failure_sources_through_the_same_label_as_the_outer_observation() {
     const PRIVATE: &str = "private-failure-reader-01";
     let roster = culprit_portable_roster::builtin_roster();

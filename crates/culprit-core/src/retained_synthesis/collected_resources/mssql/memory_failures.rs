@@ -25,7 +25,7 @@ impl<'a> MemoryBuffer<'a> {
 
     pub(in super::super) fn replay(self, input: CapturedState<'_>) -> Result<MemoryFailureSnapshot> {
         let name = input.coverage.source.clone();
-        let failures = native_failure_rows(&name, input.into_rows(), |fact| {
+        let failures = native_failure_rows(input.coverage, input.into_rows(), |fact| {
             let EngineFact::Mssql(native) = fact else { return None };
             native.memory_failure_point()
         })?;

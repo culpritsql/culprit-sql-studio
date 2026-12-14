@@ -57,8 +57,8 @@ impl FailureAcquisition<'_> {
         &self.owner
     }
 
-    pub fn source(&self) -> &str {
-        &self.coverage.source
+    pub fn coverage(&self) -> &StateSourceCoverage {
+        self.coverage
     }
 
     pub fn restore<Event: NativeFailureEvent>(&self, observations: Vec<Event>) -> Result<NativeFailureBatch<Event>> {
@@ -66,7 +66,7 @@ impl FailureAcquisition<'_> {
             return Err(invalid_page());
         }
         NativeFailureBatch::from_observations(
-            self.source().to_owned(),
+            self.coverage.source.clone(),
             self.start.to_owned(),
             self.end.to_owned(),
             self.resource.cloned(),

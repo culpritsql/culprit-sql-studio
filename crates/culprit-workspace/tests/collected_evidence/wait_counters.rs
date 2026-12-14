@@ -10,20 +10,72 @@ use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::coverage::SourceState;
 use culprit_workspace::collected_resources;
 
+fn replay(original: &culprit_core::evidence::NativeProjection<'_>) -> culprit_model::Result<culprit_core::Report> {
+    let roster = crate::fixture_admission::fixture_roster();
+    let result = culprit_workspace::collected_evidence::analyze_operational_original_in(
+        original,
+        &Default::default(),
+        &culprit_core::analysis::Pipeline::builtin(),
+        roster,
+        roster.require(&original.source().target.engine())?,
+    )?;
+    Ok(result.report)
+}
+
+#[tokio::test]
+async fn reversed_wait_delivery_preserves_the_native_counter_roster() {
+    let (source, records) = crate::capture_fixtures::wait_counters::wait_counter_evidence(WaitCounterCase::Exact);
+    let fixture = Fixture::new(source, records).await;
+    let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
+    let mut original = capture.verified_original().unwrap();
+    let before = replay(&original).unwrap();
+    let expected = &before.snapshot.pressure.as_ref().unwrap().native.wait_counters.as_ref().unwrap().observations;
+    assert!(expected.len() > 1);
+    original.rows.reverse();
+    let after = replay(&original).unwrap();
+    let actual = &after.snapshot.pressure.as_ref().unwrap().native.wait_counters.as_ref().unwrap().observations;
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn a_wait_read_gap_cannot_rewrite_the_native_population() {
+    let (source, records) = crate::capture_fixtures::wait_counters::wait_counter_evidence(WaitCounterCase::Exact);
+    let fixture = Fixture::new(source, records).await;
+    fixture.remove_first_row(TelemetryStream::WaitCounterSamples);
+    let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
+    let mut original = capture.verified_original().unwrap();
+    assert!(!original.is_read_complete());
+    let partial = replay(&original).unwrap();
+    let read = partial.snapshot.pressure.as_ref().unwrap().native.wait_counters.as_ref().unwrap();
+    assert!(!read.read_complete);
+    let count = read.observations.len() as u32;
+    assert_eq!(original.captured_rows(TelemetryStream::WaitCounterSamples), Some(count + 1));
+    let [(TelemetryStream::WaitCounterSamples, declared)] = original.streams.as_mut_slice() else { panic!() };
+    *declared += 1;
+    assert!(replay(&original).is_err(), "a missing row cannot enlarge the original population");
+}
+
+#[tokio::test]
+async fn a_partial_wait_read_reports_the_same_gap_in_standalone_and_snapshot_coverage() {
+    let (source, records) = crate::capture_fixtures::wait_counters::wait_counter_evidence(WaitCounterCase::Exact);
+    let fixture = Fixture::new(source, records).await;
+    fixture.remove_first_row(TelemetryStream::WaitCounterSamples);
+    let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
+    let expected = &collected_resources::wait_counters(&capture).unwrap().report.sources[0];
+    assert_eq!(expected.state, SourceState::Partial);
+    assert!(expected.reason.is_some());
+    let report = replay(&capture.verified_original().unwrap()).unwrap();
+    let actual = report.snapshot.sources.iter().find(|row| row.source == expected.source).unwrap();
+    assert_eq!(actual, expected);
+}
+
 #[tokio::test]
 async fn replayed_database_waits_keep_their_native_categories_and_mechanisms() {
     let (source, records) = crate::capture_fixtures::wait_counters::wait_counter_evidence(WaitCounterCase::Exact);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::WaitCounterSamples]).await;
-    let analysis = culprit_workspace::collected_evidence::analyze_operational_original_in(
-        &capture.verified_original().unwrap(),
-        &Default::default(),
-        &culprit_core::analysis::Pipeline::builtin(),
-        crate::fixture_admission::fixture_roster(),
-        crate::fixture_admission::fixture_engine(capture.source().target.engine()),
-    )
-    .unwrap();
-    let waits = &analysis.report.snapshot.waits;
+    let report = replay(&capture.verified_original().unwrap()).unwrap();
+    let waits = &report.snapshot.waits;
     for (name, category, mechanism) in [
         ("WRITELOG", "Log", None),
         (

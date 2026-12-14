@@ -4,7 +4,7 @@ use culprit_model::{DatabaseIdentity, DatabaseLocation, EngineOwners, Error, Err
 use culprit_protocol::scan_sources::{ArchiveSources, OptionalSources, ScanSources};
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionSubject, CollectionTarget, DatasetFields, EngineTypes, MeaningKey,
-    SelectionFields, SourcePartition,
+    SourcePartition, collection_selection::CollectionSelection,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -209,23 +209,92 @@ reads! {
     Wal: WalFile, WAL_FILE, file::FileHealth, |r: &file::FileHealth| r.is_valid() && r.wal_bytes.is_some(), Measurements, false, 1, [];
 }
 
-/// The existing provider read routes for retained file evidence. Query logs are an external scan input.
-pub const RECIPES: &[(FileDataset, &str)] = &[
-    (FileDataset::Settings, "sqlite.settings"),
-    (FileDataset::Operational, "sqlite.operational"),
-    (FileDataset::Tables, "sqlite.tables"),
-    (FileDataset::Indexes, "sqlite.indexes"),
-    (FileDataset::Columns, "sqlite.columns"),
-    (FileDataset::ForeignKeys, "sqlite.foreign-keys"),
-    (FileDataset::Objects, "sqlite.objects"),
-    (FileDataset::Triggers, "sqlite.triggers"),
-    (FileDataset::Statistics, "sqlite.statistics"),
-    (FileDataset::Sequences, "sqlite.sequences"),
-];
+/// One file declaration supplies the recorded dataset, native source and selected recipe.
+/// File-size, query log, integrity and WAL reads are scan inputs only.
+pub struct FileRecipe<Native> {
+    pub id: &'static str,
+    pub read: &'static Read,
+    pub dataset: DatasetFields<Native>,
+}
+
+impl<Native> FileRecipe<Native> {
+    const fn new(id: &'static str, read: &'static Read, dataset: DatasetFields<Native>) -> Self {
+        Self { id, read, dataset }
+    }
+
+    pub const ALL: [Self; 10] = [
+        Self::new("sqlite.settings", &Settings::READ, DatasetFields::Settings),
+        Self::new("sqlite.operational", &Operational::READ, DatasetFields::Operational),
+        Self::new("sqlite.tables", &Tables::READ, DatasetFields::Tables),
+        Self::new("sqlite.indexes", &Indexes::READ, DatasetFields::Indexes),
+        Self::new("sqlite.columns", &Columns::READ, DatasetFields::Columns),
+        Self::new("sqlite.foreign-keys", &ForeignKeys::READ, DatasetFields::ForeignKeys),
+        Self::new("sqlite.objects", &Objects::READ, DatasetFields::Objects),
+        Self::new("sqlite.triggers", &Triggers::READ, DatasetFields::Triggers),
+        Self::new("sqlite.statistics", &Statistics::READ, DatasetFields::Statistics),
+        Self::new("sqlite.sequences", &Sequences::READ, DatasetFields::Sequences),
+    ];
+
+    pub fn from_native(dataset: FileDataset) -> Option<Self> {
+        Self::ALL.into_iter().find(|recipe| recipe.read.dataset == dataset)
+    }
+
+    /// A selected capture must identify the original file incarnation. A scan alone need not.
+    pub fn require_file(&self, database: &DatabaseIdentity, source: &str) -> Result<()> {
+        if FileScope::matches_file(database) && database.incarnation.is_some() && self.read.source == source {
+            Ok(())
+        } else {
+            Err(invalid())
+        }
+    }
+
+    pub fn validate_scope(
+        &self,
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        source: &str,
+        coverage: &[&str],
+    ) -> Result<()> {
+        if *partition != SourcePartition::Target || coverage != [self.read.source] {
+            return Err(invalid());
+        }
+        self.require_file(target.database().ok_or_else(invalid)?, source)
+    }
+
+    pub fn purpose(&self) -> culprit_protocol::RecipePurpose {
+        use culprit_protocol::RecipePurpose;
+        if self.read.dataset.is_baseline() { RecipePurpose::Baseline } else { RecipePurpose::Investigation }
+    }
+}
+
+impl<Native: PartialEq> FileRecipe<Native> {
+    pub fn from_snapshot(dataset: &DatasetFields<Native>) -> Option<Self> {
+        Self::ALL.into_iter().find(|recipe| &recipe.dataset == dataset)
+    }
+
+    pub fn select<Row, Target, Focus, Execution>(
+        subject: &CollectionSubject,
+        selection: &CollectionSelection<Native, Row, Target, Focus, Execution>,
+    ) -> Result<Self> {
+        subject.require_database()?;
+        let unsupported = || Error::new(ErrorCode::Unsupported, t!("collection.unsupported"));
+        let CollectionSelection::Snapshot { dataset, input: None } = selection else {
+            return Err(unsupported());
+        };
+        Self::from_snapshot(dataset).ok_or_else(unsupported)
+    }
+}
 
 pub fn selected_read(dataset: FileDataset) -> Option<&'static Read> {
-    RECIPES.iter().find(|(registered, _)| *registered == dataset)?;
-    READS.iter().find(|read| read.dataset == dataset)
+    FileRecipe::<()>::from_native(dataset).map(|recipe| recipe.read)
+}
+
+pub fn claims_operational(key: &MeaningKey) -> Result<bool> {
+    let recipe = FileRecipe::<()>::from_native(FileDataset::Operational).ok_or_else(invalid)?;
+    if key.source.as_str() != recipe.read.source || key.dataset != recipe.dataset.qualified_name()? {
+        return Ok(false);
+    }
+    claims(key)
 }
 
 pub fn claims(key: &MeaningKey) -> Result<bool> {
@@ -239,57 +308,7 @@ pub fn claims(key: &MeaningKey) -> Result<bool> {
 }
 
 fn reserves_selected_source(source: &str) -> bool {
-    RECIPES.iter().filter_map(|(dataset, _)| selected_read(*dataset)).any(|read| read.source == source)
-}
-
-pub fn validate_selected_scope(
-    dataset: FileDataset,
-    target: &CollectionTarget,
-    partition: &SourcePartition,
-    source: &str,
-    coverage: &[&str],
-) -> Result<()> {
-    let read = selected_read(dataset).ok_or_else(invalid)?;
-    let database = target.database().ok_or_else(invalid)?;
-    if FileScope::matches_file(database)
-        && database.incarnation.is_some()
-        && *partition == SourcePartition::Target
-        && source == read.source
-        && coverage == [read.source]
-    {
-        Ok(())
-    } else {
-        Err(invalid())
-    }
-}
-
-pub fn capture_dataset(
-    subject: &CollectionSubject,
-    selection: &SelectionFields<FileScope, FileDataset>,
-) -> Result<FileDataset> {
-    subject.require_database()?;
-    let unsupported = || Error::new(ErrorCode::Unsupported, t!("collection.unsupported"));
-    let SelectionFields::Snapshot { dataset, target } = selection else {
-        return Err(unsupported());
-    };
-    if target.is_some() {
-        return Err(unsupported());
-    }
-    use DatasetFields::*;
-    let dataset = match dataset {
-        Settings => FileDataset::Settings,
-        Operational => FileDataset::Operational,
-        Tables => FileDataset::Tables,
-        Indexes => FileDataset::Indexes,
-        Columns => FileDataset::Columns,
-        ForeignKeys => FileDataset::ForeignKeys,
-        Objects => FileDataset::Objects,
-        Triggers => FileDataset::Triggers,
-        Statistics => FileDataset::Statistics,
-        Sequences => FileDataset::Sequences,
-        _ => return Err(unsupported()),
-    };
-    RECIPES.iter().any(|(registered, _)| *registered == dataset).then_some(dataset).ok_or_else(unsupported)
+    FileRecipe::<()>::ALL.iter().any(|recipe| recipe.read.source == source)
 }
 
 pub const CATALOG_SOURCE: Source = Source {

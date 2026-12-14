@@ -4,15 +4,15 @@ use std::collections::BTreeMap;
 
 use culprit_model::{
     NativeIdentity, Result,
-    catalog::{ColumnInfo, IndexStat, TableStat},
+    catalog::{ColumnInfo, IndexStat, NativeCatalogDefinition, TableStat},
 };
 
-use serde::{Deserialize, de::value::StrDeserializer};
+use culprit_protocol::DatasetFields;
 
 use crate::{
     catalog::{self, ForeignKeyRow, IndexOrigin, ObjectKind, SchemaRow},
     invalid,
-    reads::FileDataset,
+    reads::{FileDataset, FileRecipe},
     scan,
     selected::accepts_catalog_kind,
     session::NativeRow,
@@ -22,6 +22,13 @@ pub struct RecordedRow<'a> {
     pub identity: &'a NativeIdentity,
     pub kind: &'a str,
     pub properties: &'a BTreeMap<String, String>,
+}
+
+/// The retained catalog projection has no access to the original SQL body or predicate.
+impl<'a> From<&'a NativeCatalogDefinition> for RecordedRow<'a> {
+    fn from(record: &'a NativeCatalogDefinition) -> Self {
+        Self { identity: &record.identity, kind: &record.object_type, properties: &record.properties }
+    }
 }
 
 pub use culprit_protocol::{ProjectedCatalog as Projection, ProjectedCatalogRow as CatalogRow};
@@ -48,7 +55,7 @@ impl RecordedRow<'_> {
         }
     }
 
-    fn matches(&self, dataset: FileDataset) -> bool {
+    pub(crate) fn matches(&self, dataset: FileDataset) -> bool {
         accepts_catalog_kind(dataset, self.kind)
             && self.identity.qualifiers.len() == 1
             && self.identity.qualifiers.get("schema").is_some_and(|schema| schema == "main")
@@ -138,12 +145,11 @@ impl RecordedRow<'_> {
 
 /// Each position refers to the authenticated row in the same original. Missing
 /// portable prerequisites leave that part of the catalog partial.
-pub fn project<'a>(
-    dataset: &str,
+pub fn project<'a, Native: PartialEq>(
+    dataset: &DatasetFields<Native>,
     rows: impl IntoIterator<Item = Option<RecordedRow<'a>>>,
 ) -> Result<Option<Projection>> {
-    let dataset =
-        FileDataset::deserialize(StrDeserializer::<serde::de::value::Error>::new(dataset)).map_err(|_| invalid())?;
+    let dataset = FileRecipe::from_snapshot(dataset).ok_or_else(invalid)?.read.dataset;
     if !matches!(dataset, FileDataset::Tables | FileDataset::Indexes | FileDataset::Columns | FileDataset::ForeignKeys)
     {
         return Ok(None);
@@ -213,7 +219,10 @@ mod tests {
         ]
         .into();
         let project_table = |properties: &std::collections::BTreeMap<String, String>| {
-            project("tables", [Some(RecordedRow { identity: &identity, kind: "table", properties })])
+            project(
+                &DatasetFields::<()>::Tables,
+                [Some(RecordedRow { identity: &identity, kind: "table", properties })],
+            )
         };
         let missing = project_table(&properties).unwrap().unwrap();
         assert!(!missing.complete);
