@@ -27,7 +27,7 @@ impl ReadKind {
     pub fn accepts_subject(self, subject: &culprit_protocol::CollectionSubject) -> bool {
         self.subject().accepts(subject)
             && match subject {
-                culprit_protocol::CollectionSubject::Shared { resource } => valid_instance(resource),
+                culprit_protocol::CollectionSubject::Shared { resource } => crate::instance::is_instance(resource),
                 _ => true,
             }
     }
@@ -85,17 +85,13 @@ pub enum CaptureSelection {
     Paged(MysqlSnapshotKind),
 }
 
-fn valid_instance(identity: &SharedResourceIdentity) -> bool {
-    identity.engine == crate::ID && identity.kind == culprit_model::SharedResourceKind::Instance && identity.is_valid()
-}
-
 impl CaptureSelection {
     /// Resolve scope before constructing any reader. Every database read will
     /// ask for this schema in its native connection context.
     pub fn validate_target(&self, target: crate::reads::session::Target<'_>) -> Result<()> {
         match self {
             Self::Instance { identity, .. } => {
-                if !valid_instance(identity) {
+                if !crate::instance::is_instance(identity) {
                     return Err(culprit_model::Error::new(
                         culprit_model::ErrorCode::Unsupported,
                         culprit_model::message!("collection.unsupported"),

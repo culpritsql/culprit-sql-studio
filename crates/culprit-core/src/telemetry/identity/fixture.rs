@@ -1,5 +1,6 @@
 //! Test-only wire fixtures use the same source, normalization and identity as the native encoder.
 use crate::telemetry::{CollectionDescription, NativeRange, ObservationReferences, TelemetryRecord};
+use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_protocol::ReferenceCoverage;
 
 pub struct NativeCases;
@@ -14,19 +15,27 @@ impl culprit_evidence::analytical::test_support::retained::FixtureBinding for Na
     fn historical_record(
         source: &CollectionDescription,
         capture: &culprit_model::CaptureIdentity,
-        record: TelemetryRecord,
+        mut record: TelemetryRecord,
+        expected: OriginalRefusal,
     ) -> culprit_model::Result<super::ExportedRecord> {
         // A mixed capture can contain legitimate siblings. Preserve their current encoding unchanged.
         let refusal = match super::ExportedRecord::new(source, capture, record.clone()) {
             Ok(valid) => return Ok(valid),
             Err(error) => error,
         };
-        assert_eq!(
-            refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),
-            Some("telemetry.export.owner_matches_capture"),
-            "only a foreign-owner refusal can be reproduced by this fixture",
-        );
-        TelemetryRecord::encode(source, capture, record, TelemetryRecord::original_profile(source)?)
+        expected.check(&refusal);
+        let profile = TelemetryRecord::original_profile(source)?;
+        match expected {
+            OriginalRefusal::ForeignOwner => TelemetryRecord::encode(source, capture, record, profile),
+            OriginalRefusal::UnscopedSample => {
+                let refusal = record
+                    .normalize_for_source(source, profile)
+                    .expect_err("the normalized sample must still fail admission");
+                expected.check(&refusal);
+                assert!(record.is_valid());
+                TelemetryRecord::encode_normalized(source, capture, record)
+            }
+        }
     }
 
     fn references(source: &CollectionDescription, records: &[TelemetryRecord]) -> ReferenceCoverage {

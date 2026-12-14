@@ -50,13 +50,19 @@ impl<'a, D: EvidenceDomain> Envelope<'a, D> {
 
     /// Reproduce the projection of an older, sealed archive for the reader rejection tests.
     #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn fixture_input(&self, ordinal: usize, row: &ExportedRecord<D::Row>) -> Result<ProjectedRow> {
+    pub(super) fn fixture_input(
+        &self,
+        ordinal: usize,
+        row: &ExportedRecord<D::Row>,
+        expected: Option<super::test_support::retained::OriginalRefusal>,
+    ) -> Result<ProjectedRow> {
         let refusal = match self.input(ordinal, row) {
             Ok(valid) => return Ok(valid),
             Err(error) => error,
         };
-        super::test_support::retained::assert_owner_refusal(&refusal);
-        // validate_row checked the stream, capture, batch, ordinal and payload receipt before the owner.
+        let Some(expected) = expected else { return Err(refusal) };
+        expected.check(&refusal);
+        // validate_row checked the stream, capture, batch, ordinal and payload receipt before native admission.
         let receipt = &self.batch.rows[ordinal - 1];
         self.project(ordinal, row, &receipt.payload_digest, D::prepare_row)
     }

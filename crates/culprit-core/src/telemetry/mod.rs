@@ -504,6 +504,9 @@ pub type CollectionRead = CollectionReadFields<TelemetryRecord, String>;
 
 fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDescription) -> Result<bool> {
     use crate::ObservationBody;
+    if let Some(accepted) = source.session_memory_verdict(row) {
+        return Ok(accepted);
+    }
     Ok(match &row.body {
         ObservationBody::CounterSet(sample) => {
             let native_source = row.source.as_str();
