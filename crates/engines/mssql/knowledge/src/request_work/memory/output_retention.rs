@@ -14,6 +14,7 @@ pub fn render(
     observed_output_wait_ms: Option<&str>,
 ) -> OutputGrantRetentionReport {
     let entry = subject_key.as_ref().and_then(|key| memory.entries.iter().find(|entry| &entry.observation_key == key));
+    let observed_output_wait_ms = entry.and(observed_output_wait_ms);
     let (status, summary, investigation, verify) = match entry {
         Some(entry) if entry.mechanism == Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait) => (
             OutputGrantRetentionStatus::Observed,

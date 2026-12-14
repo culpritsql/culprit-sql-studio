@@ -74,22 +74,29 @@ pub(in crate::retained_synthesis::checks_synthesis) fn verify_answer(
         return Ok(());
     };
     let result = result.projection();
-    if (basis.is_none() || !result.is_read_complete()) && !focus.selects_result_rows() {
-        return Ok(());
-    }
-    let Some(rows) = culprit_evidence::original_projection::references::answer_rows::<
-        crate::evidence::NativeRange,
-        crate::telemetry::BuiltinCaptureFiles,
-    >(result, focus)?
-    else {
-        return Ok(());
+    let response_rows = || {
+        culprit_evidence::original_projection::references::answer_rows::<
+            crate::evidence::NativeRange,
+            crate::telemetry::BuiltinCaptureFiles,
+        >(result, focus)
     };
-    let Some((basis, position)) = basis.filter(|_| rows.is_complete()) else {
-        if let SourceReadAnswer::Mssql(value) = answer {
-            value.verify_selection(result.source(), &rows)?;
+    let Some((basis, position)) = basis.filter(|_| result.is_read_complete()) else {
+        match answer {
+            SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(answer)) => {
+                if let Some(rows) = response_rows()? {
+                    mssql::query_compilation::verify_selection(answer, result.source(), &rows)?;
+                }
+            }
+            SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(answer)) => {
+                if let Some(rows) = response_rows()? {
+                    mssql::output_grant::verify_selection(answer, focus, result.source(), &rows)?;
+                }
+            }
+            _ => {}
         }
         return Ok(());
     };
+    let Some(rows) = response_rows()? else { return Ok(()) };
     let selected = rows.entries().collect::<Vec<_>>();
     let expected = focus
         .answer_from_originals(

@@ -1,5 +1,5 @@
 //! A retained grant is a later observation of the original request's reservation, with its own wait duration.
-use super::operational::{distinct_rows, native_key};
+use super::operational::distinct_rows;
 use crate::request_work::{
     memory::{ExecutionGrantObservation, MAX_REQUEST_MEMORY_OBSERVATIONS, focus::GrantPoint},
     participant::MssqlRequestFocus,
@@ -33,32 +33,33 @@ pub struct OutputGrantRetentionAnswer {
     #[serde(deserialize_with = "Option::deserialize")]
     pub observed_output_wait_ms: Option<String>,
 }
+type Grant<'a, N, L> = (&'a DiagnosticEvidenceRef, &'a ExecutionGrantObservation<RequestPoint<N, L>>);
+
+fn response_point<'a, N: RequestSession, L: ActivityLock>(
+    request: &'a ActivityRequestFocus<RequestPoint<N, L>>,
+    context: &NativeReadContext,
+) -> Result<GrantPoint<'a>> {
+    GrantPoint::new(request.request_origin(), &context.observed_from, &context.observed_until, None)
+        .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+}
+
 impl OutputGrantRetentionAnswer {
     /// The host authenticates the result envelope and supplies every original row.
     /// GrantPoint assigns roles using the native request generation and point clock.
     pub fn from_grants<N: RequestSession, L: ActivityLock>(
         read: SnapshotReceipts,
         request: &ActivityRequestFocus<RequestPoint<N, L>>,
-        grants: &[(&DiagnosticEvidenceRef, &ExecutionGrantObservation<RequestPoint<N, L>>)],
+        grants: &[Grant<'_, N, L>],
     ) -> Result<Self> {
         let invalid = || culprit_model::locate_error!(CollectionStop::InvalidPage.error());
         let SnapshotReceipts { basis, basis_context, result, result_context, source_state } = read;
         if !request.matches_original_capture(&basis, &basis_context) {
             return Err(invalid());
         }
-        let point = GrantPoint::new(
-            request.request_origin(),
-            &result_context.observed_from,
-            &result_context.observed_until,
-            None,
-        )
-        .ok_or_else(invalid)?;
-        let subject = point.subject_index(grants.iter().map(|(_, grant)| *grant))?;
+        let subject = response_point(request, &result_context)?.checked_subject_index(grants, true)?;
         let mut peers = Vec::with_capacity(grants.len().saturating_sub(1));
-        for (index, (receipt, grant)) in grants.iter().enumerate() {
-            if receipt.row_ordinal as usize != index
-                || native_key(receipt, &grant.source) != Some(grant.key()?.as_str())
-            {
+        for (index, (receipt, _)) in grants.iter().enumerate() {
+            if receipt.row_ordinal as usize != index {
                 return Err(invalid());
             }
             if Some(index) != subject {
@@ -78,6 +79,47 @@ impl OutputGrantRetentionAnswer {
             observed_output_wait_ms: output_wait_ms(subject_wait).map(str::to_owned),
         };
         answer.is_valid().then_some(answer).ok_or_else(invalid)
+    }
+
+    /// The focus retains the original request generation. Each reopened response row
+    /// must still have its declared role, even if the triggering activity is unavailable.
+    pub fn verify_selection<N: RequestSession, L: ActivityLock>(
+        &self,
+        request: &ActivityRequestFocus<RequestPoint<N, L>>,
+        declared: u32,
+        complete: bool,
+        grants: &[Grant<'_, N, L>],
+    ) -> Result<()> {
+        let invalid = || culprit_model::locate_error!(CollectionStop::InvalidPage.error());
+        let count = self.peers.len() + usize::from(self.subject.is_some());
+        if !self.is_valid()
+            || !self.matches_request(request)
+            || count != declared as usize
+            || grants.len() > count
+            || complete && grants.len() != count
+            || !grants.windows(2).all(|pair| pair[0].0.row_ordinal < pair[1].0.row_ordinal)
+        {
+            return Err(invalid());
+        }
+        let subject = response_point(request, &self.result_context)?.checked_subject_index(grants, complete)?;
+        for (index, &(receipt, grant)) in grants.iter().enumerate() {
+            if Some(index) == subject {
+                if self.subject.as_ref() != Some(receipt)
+                    || !self.matches_subject_wait(grant.request.as_ref().and_then(|row| row.wait.as_ref()))
+                {
+                    return Err(invalid());
+                }
+            } else {
+                let position = self
+                    .peers
+                    .binary_search_by_key(&receipt.row_ordinal, |peer| peer.row_ordinal)
+                    .map_err(|_| invalid())?;
+                if &self.peers[position] != receipt {
+                    return Err(invalid());
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn matches_request<N: RequestSession, L: ActivityLock>(

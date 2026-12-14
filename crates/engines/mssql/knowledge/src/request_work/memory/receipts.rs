@@ -52,25 +52,37 @@ fn valid_roster<'a>(
 }
 
 impl GrantPoint<'_> {
+    /// Bind each reopened receipt to its own grant. An ordinal in a sparse read refers
+    /// to the original population, while the returned index addresses this slice.
+    pub(crate) fn checked_subject_index<Request: RequestObservation>(
+        &self,
+        rows: &[(&DiagnosticEvidenceRef, &ExecutionGrantObservation<Request>)],
+        complete: bool,
+    ) -> Result<Option<usize>> {
+        let subject = self.observed_subject_index(rows.iter().map(|(_, row)| *row), complete)?;
+        for &(receipt, row) in rows {
+            if !matches!(&receipt.native_key, NativeRecordIdentity::Operational { source, key }
+                if *source == row.source && *key == row.key()?)
+            {
+                return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
+            }
+        }
+        Ok(subject)
+    }
+
     /// The caller checks the full serialized payload against the manifest. Here every
     /// receipt must also identify its exact native grant within the complete roster.
     pub fn receipts<'r, Request: RequestObservation + 'r>(
         &self,
         rows: &[(&'r DiagnosticEvidenceRef, &'r ExecutionGrantObservation<Request>)],
     ) -> Result<Option<GrantReceipts<'r>>> {
-        let Some(index) = self.subject_index(rows.iter().map(|(_, row)| *row))? else {
+        let Some(index) = self.checked_subject_index(rows, true)? else {
             return Ok(None);
         };
         let invalid = || culprit_model::locate_error!(CollectionStop::InvalidPage.error());
         let subject = rows[index].0;
         let mut peers = Vec::with_capacity(rows.len() - 1);
-        for (position, &(receipt, row)) in rows.iter().enumerate() {
-            let NativeRecordIdentity::Operational { source, key } = &receipt.native_key else {
-                return Err(invalid());
-            };
-            if *source != row.source || *key != row.key()? {
-                return Err(invalid());
-            }
+        for (position, &(receipt, _)) in rows.iter().enumerate() {
             if position != index {
                 peers.push(receipt);
             }

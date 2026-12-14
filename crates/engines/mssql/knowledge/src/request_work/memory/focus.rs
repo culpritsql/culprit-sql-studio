@@ -143,6 +143,16 @@ impl<'a> GrantPoint<'a> {
         &self,
         rows: impl IntoIterator<Item = &'r ExecutionGrantObservation<Request>>,
     ) -> Result<Option<usize>> {
+        self.observed_subject_index(rows, true)
+    }
+
+    /// Missing archive rows may include the subject. They cannot change any visible grant's
+    /// request generation or make grants from different native resource points compatible.
+    pub(super) fn observed_subject_index<'r, Request: RequestObservation + 'r>(
+        &self,
+        rows: impl IntoIterator<Item = &'r ExecutionGrantObservation<Request>>,
+        complete: bool,
+    ) -> Result<Option<usize>> {
         let invalid = || CollectionStop::InvalidPage.error();
         let mut identities = BTreeSet::new();
         let mut first: Option<&ExecutionGrantObservation<Request>> = None;
@@ -163,7 +173,7 @@ impl<'a> GrantPoint<'a> {
                 subject = Some((index, row));
             }
         }
-        if first.is_some() && subject.is_none() {
+        if complete && first.is_some() && subject.is_none() {
             return Err(invalid());
         }
         if let Some(roster) = self.roster
