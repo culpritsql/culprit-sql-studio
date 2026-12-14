@@ -8,11 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_check_kit::sections::memory_source_limitation;
 use culprit_model::{ActivityKey, NativeIdentity, SourceOutcome, SourceState, key};
-use culprit_protocol::NativeReadContext;
+use culprit_protocol::{
+    NativeReadContext,
+    activity::{ActivityLock, NativeSessionDetails, RequestPoint},
+};
 
 use super::{
     ExecutionGrantObservation, ExecutionGrantState, RequestGrantAssociation,
-    participants::{AdmissionShortfall, Participant, ReservationMechanism, has_shared_admission_scope},
+    participants::{AdmissionShortfall, Participant, has_shared_admission_scope, qualified_participants},
 };
 use crate::request_work::participant::RequestObservation;
 
@@ -24,18 +27,36 @@ use culprit_model::reports::memory_participants::{
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.request_memory.title"));
 
-pub fn render_participants<Request: RequestObservation>(
+/// Scan and archived evidence use the same bounded reservation roster. The
+/// current request does not establish which statement acquired a reservation.
+pub struct RequestMemoryEvidence<'a, Request> {
+    pub context: &'a NativeReadContext,
+    pub observations: &'a [&'a ExecutionGrantObservation<Request>],
+}
+
+impl<N: NativeSessionDetails, L: ActivityLock> RequestMemoryEvidence<'_, RequestPoint<N, L>> {
+    pub fn explain_in(
+        self,
+        source: Option<&SourceOutcome>,
+        engine: culprit_model::engine_access::EngineAccess,
+    ) -> culprit_model::Result<MemoryParticipantsReport> {
+        engine.require_owner(self.context.target.engine())?;
+        let cases = qualified_participants(self.context, self.observations, source)?;
+        Ok(render_participants(self.context, self.observations, cases, source))
+    }
+}
+
+fn render_participants<Request: RequestObservation>(
     context: &NativeReadContext,
     observations: &[&ExecutionGrantObservation<Request>],
     mut cases: Vec<Participant<'_, Request>>,
     source: Option<&SourceOutcome>,
-    is_index_rebuild: impl Fn(&Request) -> bool,
 ) -> MemoryParticipantsReport {
     cases.sort_by(|left, right| {
         order(left.observation().state).cmp(&order(right.observation().state)).then_with(|| left.key().cmp(right.key()))
     });
     let waiting = observations.iter().filter(|row| row.state == ExecutionGrantState::Waiting).count();
-    let resources = admission_resources(context, &cases, source, &is_index_rebuild);
+    let resources = admission_resources(context, &cases, source);
     let mut limitations = limitations(context, observations, source);
     if resources.iter().any(|resource| resource.demand.is_some()) {
         limitations.push(message!("view.request_memory.demand.limit").into());
@@ -46,7 +67,7 @@ pub fn render_participants<Request: RequestObservation>(
         title: REPORT_TITLE.display(),
         summary: crate::request_work::participant_summary(observations.len(), waiting),
         limitations,
-        entries: cases.into_iter().map(|participant| render(participant, &resources, &is_index_rebuild)).collect(),
+        entries: cases.into_iter().map(|participant| render(participant, &resources)).collect(),
         admission_resources: resources.into_iter().map(|resource| resource.admission).collect(),
     }
 }
@@ -61,7 +82,6 @@ fn admission_resources<Request: RequestObservation>(
     context: &NativeReadContext,
     participants: &[Participant<'_, Request>],
     source: Option<&SourceOutcome>,
-    is_index_rebuild: &impl Fn(&Request) -> bool,
 ) -> Vec<AdmissionResource> {
     if !context.has_qualified_local_owner() {
         return vec![];
@@ -76,7 +96,7 @@ fn admission_resources<Request: RequestObservation>(
         .into_iter()
         .map(|(resource, members)| AdmissionResource {
             demand: ReservationDemand::from_participants(&members, source),
-            rebuild_reservations: RebuildReservations::from_participants(&members, is_index_rebuild),
+            rebuild_reservations: RebuildReservations::from_participants(&members),
             admission: MemoryGrantAdmission {
                 resource,
                 participants: members
@@ -144,7 +164,7 @@ fn participant_words<Request>(
     demand: Option<&ReservationDemand>,
 ) -> ParticipantWords {
     let observation = participant.observation();
-    if let Some(ReservationMechanism::DuringClientOutputWait) = participant.mechanism() {
+    if let Some(MemoryParticipantMechanism::ReservationDuringClientOutputWait) = participant.mechanism() {
         return ParticipantWords {
             title: observation.granted_kibibytes.as_ref().map_or_else(
                 || message!("view.request_memory.output_wait.title"),
@@ -217,19 +237,14 @@ fn participant_words<Request>(
 fn render<Request: RequestObservation>(
     participant: Participant<'_, Request>,
     resources: &[AdmissionResource],
-    is_index_rebuild: &impl Fn(&Request) -> bool,
 ) -> MemoryParticipantExplanation {
     let observation = participant.observation();
     let admission = participant.resource().and_then(|identity| {
         resources.binary_search_by(|group| group.admission.resource.cmp(identity)).ok().map(|index| &resources[index])
     });
     let words = participant_words(&participant, admission.and_then(|resource| resource.demand.as_ref()));
-    let mut words = with_maintenance_context(
-        &participant,
-        admission.map(|resource| &resource.rebuild_reservations),
-        is_index_rebuild,
-        words,
-    );
+    let mut words =
+        with_maintenance_context(&participant, admission.map(|resource| &resource.rebuild_reservations), words);
     let mut details = vec![words.explanation, request_context(&participant)];
     if let Some(group) = explain_workload_group_tempdb(&participant) {
         details.push(group);
@@ -259,9 +274,7 @@ fn render<Request: RequestObservation>(
     MemoryParticipantExplanation {
         observation_key: participant.key().to_owned(),
         observation_identity: observation.identity.clone(),
-        mechanism: participant.mechanism().map(|ReservationMechanism::DuringClientOutputWait| {
-            MemoryParticipantMechanism::ReservationDuringClientOutputWait
-        }),
+        mechanism: participant.mechanism(),
         qualified_request: participant.qualified_request().cloned(),
         title: words.title.into(),
         explanation: Message::paragraph(details).into(),
@@ -409,16 +422,11 @@ impl ReservationDemand {
 struct RebuildReservations(Vec<ActivityKey>);
 
 impl RebuildReservations {
-    fn from_participants<Request: RequestObservation>(
-        participants: &[&Participant<'_, Request>],
-        is_index_rebuild: &impl Fn(&Request) -> bool,
-    ) -> Self {
+    fn from_participants<Request: RequestObservation>(participants: &[&Participant<'_, Request>]) -> Self {
         Self(
             participants
                 .iter()
-                .filter(|participant| {
-                    MaintenanceRole::of(participant, is_index_rebuild) == Some(MaintenanceRole::Reserved)
-                })
+                .filter(|participant| MaintenanceRole::of(participant) == Some(MaintenanceRole::Reserved))
                 .filter_map(|participant| participant.qualified_request().cloned())
                 .collect(),
         )
@@ -436,17 +444,13 @@ enum MaintenanceRole {
 }
 
 impl MaintenanceRole {
-    fn of<Request: RequestObservation>(
-        participant: &Participant<'_, Request>,
-        is_index_rebuild: &impl Fn(&Request) -> bool,
-    ) -> Option<Self> {
+    fn of<Request: RequestObservation>(participant: &Participant<'_, Request>) -> Option<Self> {
         if !participant.has_shared_admission_scope() || participant.mechanism().is_some() {
             return None;
         }
         participant.resource()?;
         participant.current_statement()?;
-        let request = participant.request()?;
-        if !is_index_rebuild(request) {
+        if !participant.index_rebuild() {
             return None;
         }
         match participant.observation().state {
@@ -469,13 +473,12 @@ impl MaintenanceRole {
 fn with_maintenance_context<Request: RequestObservation>(
     participant: &Participant<'_, Request>,
     reservations: Option<&RebuildReservations>,
-    is_index_rebuild: &impl Fn(&Request) -> bool,
     mut words: ParticipantWords,
 ) -> ParticipantWords {
     if participant.mechanism().is_some() {
         return words;
     }
-    let role = MaintenanceRole::of(participant, is_index_rebuild);
+    let role = MaintenanceRole::of(participant);
     let other_reservation = participant.admission_relation().is_some()
         && reservations.is_some_and(|reservations| reservations.has_other_request(participant));
     if role.is_none() && !other_reservation {
@@ -538,7 +541,7 @@ fn explain_workload_group_tempdb<Request>(participant: &Participant<'_, Request>
 mod tests {
     use super::super::GrantStatementRelationship;
     use super::*;
-    use crate::request_work::memory::{ExecutionGrantQueue, participants::qualified_participants};
+    use crate::request_work::memory::ExecutionGrantQueue;
     use culprit_model::{DatabaseIdentity, SharedResourceIdentity, SharedResourceKind, SourceId, t};
     use culprit_protocol::SourcePartition;
 
@@ -608,8 +611,8 @@ mod tests {
             reason: None,
         };
         let obs = [&granted, &waiting];
-        let cases = qualified_participants(&ctx, &obs, Some(&source), |_| None).unwrap();
-        let presentation = render_participants(&ctx, &obs, cases, Some(&source), |_| false);
+        let cases = qualified_participants(&ctx, &obs, Some(&source)).unwrap();
+        let presentation = render_participants(&ctx, &obs, cases, Some(&source));
         assert_eq!(presentation.entries.len(), 2);
         assert_eq!(presentation.entries[0].observation_identity.id, "2");
         assert!(presentation.entries[0].explanation.contains(&t!("view.request_memory.queue.next")));
@@ -696,11 +699,11 @@ mod tests {
         };
         for rejected in ["1900-01-01T00:00:00.0000000", "2020-01-01T11:50:00.000000Z"] {
             let obs = make_obs(rejected);
-            let cases = qualified_participants(&ctx, &[&obs], Some(&source), |_| None).unwrap();
+            let cases = qualified_participants(&ctx, &[&obs], Some(&source)).unwrap();
             assert!(cases[0].qualified_request().is_none(), "must reject {rejected:?}");
         }
         let established = make_obs("2020-01-01T07:00:00.1533333");
-        let cases = qualified_participants(&ctx, &[&established], Some(&source), |_| None).unwrap();
+        let cases = qualified_participants(&ctx, &[&established], Some(&source)).unwrap();
         assert!(cases[0].qualified_request().is_some());
     }
 }

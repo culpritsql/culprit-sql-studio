@@ -24,7 +24,8 @@ pub fn request_memory_in(
     };
     let engine =
         culprit_model::engine_access::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
-    let report = culprit_core::analysis::request_memory::explain_in(evidence, Some(&source), engine)
+    let report = evidence
+        .explain_in(Some(&source), engine)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(capture.with_report(report))
 }

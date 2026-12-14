@@ -42,11 +42,11 @@ async fn grant_participants_keep_native_amounts_and_checked_request_context_with
                 grant.as_ref()
             })
             .collect::<Vec<_>>();
-        let expected_report = culprit_core::analysis::request_memory::explain_in(
-            culprit_core::analysis::request_memory::RequestMemoryEvidence {
-                context: &context,
-                observations: &observations,
-            },
+        let expected_report = culprit_core::analysis::request_memory::RequestMemoryEvidence {
+            context: &context,
+            observations: &observations,
+        }
+        .explain_in(
             None,
             culprit_model::engine_access::EngineAccess::admitted(
                 culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
@@ -308,11 +308,11 @@ async fn reservation_demand_mcp_replays_canonical_original_waiter_advice_without
             })
             .collect::<Vec<_>>();
         let native = &source.observation.snapshot().unwrap().sources[0];
-        let expected = culprit_core::analysis::request_memory::explain_in(
-            culprit_core::analysis::request_memory::RequestMemoryEvidence {
-                context: &context,
-                observations: &observations,
-            },
+        let expected = culprit_core::analysis::request_memory::RequestMemoryEvidence {
+            context: &context,
+            observations: &observations,
+        }
+        .explain_in(
             Some(&culprit_model::coverage::SourceOutcome {
                 source: culprit_model::SourceId::parse(&native.source).expect("a valid source identifier"),
                 state: native.state,

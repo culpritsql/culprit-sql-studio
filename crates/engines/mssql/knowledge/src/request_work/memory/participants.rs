@@ -2,31 +2,28 @@
 use std::collections::BTreeSet;
 
 use culprit_model::{
-    ActivityKey, Error, NativeIdentity, Result, SharedResourceKind, SourceOutcome,
+    ActivityKey, Error, MaintenanceKind, NativeIdentity, Result, SharedResourceKind, SourceOutcome,
     plan::DefinitionPayload,
+    reports::memory_participants::MemoryParticipantMechanism,
     t,
     time::{ObservationBounds, canonical_time},
     waits::WaitMechanism,
 };
 use culprit_protocol::{
     NativeReadContext, SourcePartition,
-    activity::{ActivityFrameEntry, ActivityIndex},
+    activity::{ActivityIndex, ActivityLock, NativeSessionDetails, RequestPoint},
+    maintenance::MaintenanceClassification,
 };
 
 use super::{ExecutionGrantObservation, ExecutionGrantState, MAX_REQUEST_MEMORY_OBSERVATIONS};
 use crate::request_work::participant::RequestObservation;
 
-/// Observed mechanism pairing a positive reservation with a coordinator client-output wait.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReservationMechanism {
-    DuringClientOutputWait,
-}
-
 pub struct Participant<'a, Request> {
     observation: &'a ExecutionGrantObservation<Request>,
     key: String,
     resource: Option<&'a NativeIdentity>,
-    mechanism: Option<ReservationMechanism>,
+    mechanism: Option<MemoryParticipantMechanism>,
+    index_rebuild: bool,
     qualified_request: Option<&'a ActivityKey>,
     shared_admission_scope: bool,
 }
@@ -65,8 +62,12 @@ impl<'a, Request> Participant<'a, Request> {
         self.observation.observed_statement()
     }
 
-    pub fn mechanism(&self) -> Option<ReservationMechanism> {
+    pub fn mechanism(&self) -> Option<MemoryParticipantMechanism> {
         self.mechanism
+    }
+
+    pub(super) fn index_rebuild(&self) -> bool {
+        self.index_rebuild
     }
 
     pub fn resource(&self) -> Option<&'a NativeIdentity> {
@@ -120,12 +121,11 @@ pub fn has_shared_admission_scope(context: &NativeReadContext) -> bool {
             if member.kind == SharedResourceKind::Instance)
 }
 
-pub fn qualified_participants<'a, Request: RequestObservation + ActivityFrameEntry>(
+pub(crate) fn qualified_participants<'a, N: NativeSessionDetails, L: ActivityLock>(
     context: &NativeReadContext,
-    observations: &[&'a ExecutionGrantObservation<Request>],
+    observations: &[&'a ExecutionGrantObservation<RequestPoint<N, L>>],
     source: Option<&SourceOutcome>,
-    native_wait_type: impl Fn(&Request) -> Option<&str>,
-) -> Result<Vec<Participant<'a, Request>>> {
+) -> Result<Vec<Participant<'a, RequestPoint<N, L>>>> {
     let Some(database) = context.target.database() else { return Err(invalid()) };
     if !context.is_valid()
         || context.target.engine() != crate::ID
@@ -169,22 +169,38 @@ pub fn qualified_participants<'a, Request: RequestObservation + ActivityFrameEnt
                 })
                 .map(|request| request.key());
             let resource = qualified_request.and(observation.resource.as_ref());
-            let mechanism = qualified_request.and_then(|_| observed_mechanism(observation, &native_wait_type));
-            Ok(Participant { observation, key, resource, mechanism, qualified_request, shared_admission_scope })
+            let request = qualified_request.and(observation.request.as_ref());
+            let mechanism = request.and_then(|request| observed_mechanism(observation, request));
+            let index_rebuild = shared_admission_scope
+                && resource.is_some()
+                && mechanism.is_none()
+                && request.is_some_and(|request| {
+                    MaintenanceClassification::from_activity(request)
+                        == MaintenanceClassification::Maintenance { kind: MaintenanceKind::IndexRebuild }
+                });
+            Ok(Participant {
+                observation,
+                key,
+                resource,
+                mechanism,
+                index_rebuild,
+                qualified_request,
+                shared_admission_scope,
+            })
         })
         .collect()
 }
 
-fn observed_mechanism<Request>(
-    observation: &ExecutionGrantObservation<Request>,
-    native_wait_type: &impl Fn(&Request) -> Option<&str>,
-) -> Option<ReservationMechanism> {
+fn observed_mechanism<N, L>(
+    observation: &ExecutionGrantObservation<RequestPoint<N, L>>,
+    request: &RequestPoint<N, L>,
+) -> Option<MemoryParticipantMechanism> {
     if !observation.has_positive_reservation() {
         return None;
     }
-    let native_wait = native_wait_type(observation.request.as_ref()?)?;
+    let native_wait = request.wait.as_ref()?.native_type.as_deref()?;
     (crate::activity::waits::mechanism(native_wait) == Some(WaitMechanism::ClientResultOutput))
-        .then_some(ReservationMechanism::DuringClientOutputWait)
+        .then_some(MemoryParticipantMechanism::ReservationDuringClientOutputWait)
 }
 
 pub(super) fn invalid() -> Error {
