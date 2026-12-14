@@ -1,4 +1,5 @@
 use culprit_core::analysis::transaction_metadata::{SlruOriginal, explain};
+use culprit_core::telemetry::{PostgresAnswer, SourceReadAnswer};
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::ObservationBounds};
 use culprit_postgres_knowledge::transaction_metadata::{
     PostgresSlruChange, PostgresSlruChangeGap, PostgresSlruCounterChange, PostgresSlruKind, TransactionMetadataAnswer,
@@ -45,16 +46,20 @@ fn pair(case: Case) -> (TransactionMetadataAnswer, Original, Original) {
         );
     let before = original(source, rows, "before");
     let after = original(after_source, after_rows, "after");
-    let answer = input
+    let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(answer)) = input
         .focus
-        .transaction_metadata_answer(
+        .answer_from_originals(
             &input.source,
             &input.original,
             &after.source,
             &after.reference.capture_ref(),
             &[(&after.reference, &after.row)],
         )
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("expected TransactionMetadata")
+    };
+    let answer = *answer;
     (answer, before, after)
 }
 fn inputs<'a>(before: &'a Original, after: &'a Original) -> [SlruOriginal<'a>; 2] {

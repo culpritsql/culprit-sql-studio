@@ -15,21 +15,23 @@ mod receipts;
 pub use receipts::RevisionEvidence;
 mod number;
 pub use number::EpisodeRevision;
+mod investigations;
+pub use investigations::{DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome};
 mod history;
 pub use history::{EpisodeHistory, RecoveryBasis, TransitionViolation, episode_id};
 
-pub struct DiagnosticCommit<Episode, Event> {
-    pub revisions: Vec<DiagnosticRevision<Episode, Event>>,
+pub struct DiagnosticCommit<Episode, Intent> {
+    pub revisions: Vec<DiagnosticRevision<Episode, Intent>>,
     pub checkpoint: crate::DiagnosticCheckpoint<Episode>,
 }
 
-impl<Episode: crate::CheckpointEpisode, Event> DiagnosticCommit<Episode, Event> {
+impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent> {
     /// Seal a checkpoint only after validating all retained episode owners and original receipts together.
     pub fn publish(
         target: &crate::CollectionTarget,
         input: &crate::DiagnosticCaptureRef,
         episodes: Vec<Episode>,
-        revisions: Vec<DiagnosticRevision<Episode, Event>>,
+        revisions: Vec<DiagnosticRevision<Episode, Intent>>,
     ) -> Result<Self> {
         if episodes.len() > crate::MAX_DIAGNOSTIC_EPISODES {
             return Err(DeliveryProblem::Capacity.error());
@@ -47,7 +49,8 @@ impl<Episode: crate::CheckpointEpisode, Event> DiagnosticCommit<Episode, Event> 
     }
 }
 
-pub trait RevisionEpisode<Event>: crate::CheckpointEpisode + PartialEq + Serialize {
+pub trait RevisionEpisode: crate::CheckpointEpisode + PartialEq + Serialize + Sized {
+    type Intent: FocusIntent<Episode = Self>;
     const MAX_INPUTS: usize;
 
     fn is_valid(&self) -> bool;
@@ -59,19 +62,18 @@ pub trait RevisionEpisode<Event>: crate::CheckpointEpisode + PartialEq + Seriali
     fn accepts_read_transition(&self, next: &Self) -> bool;
     fn advance_to(&mut self, revision: EpisodeRevision);
     fn install_event(&mut self, key: String);
-    fn visit_originals<'a>(&'a self, event: Option<&'a Event>, evidence: &mut RevisionEvidence<'a>) -> Result<()>;
-}
-
-pub trait RevisionEvent<Episode>: Serialize {
-    fn matches_episode(&self, episode: &Episode) -> bool;
-    fn key(&self) -> Result<String>;
+    fn visit_originals<'a>(
+        &'a self,
+        event: Option<&'a DiagnosticInvestigationEvent<Self::Intent>>,
+        evidence: &mut RevisionEvidence<'a>,
+    ) -> Result<()>;
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub struct DiagnosticRevision<Episode, Event> {
+pub struct DiagnosticRevision<Episode, Intent> {
     pub id: String,
     pub controller_version: u32,
     pub episode: Episode,
@@ -81,10 +83,12 @@ pub struct DiagnosticRevision<Episode, Event> {
     /// Present only when this transition installs a new immutable investigation event.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub investigation: Option<Box<Event>>,
+    pub investigation: Option<Box<DiagnosticInvestigationEvent<Intent>>>,
 }
 
-impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticRevision<Episode, Event> {
+impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Episode>>
+    DiagnosticRevision<Episode, Intent>
+{
     pub fn is_valid(&self) -> bool {
         self.referenced_evidence().is_ok()
     }
@@ -147,7 +151,12 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
     }
 
     /// A different attempt remains history even if the native symptom and analysis status did not change.
-    pub fn with_investigation(before: &Episode, mut next: Episode, event: Event, at: &str) -> Result<Option<Self>> {
+    pub fn with_investigation(
+        before: &Episode,
+        mut next: Episode,
+        event: DiagnosticInvestigationEvent<Intent>,
+        at: &str,
+    ) -> Result<Option<Self>> {
         if !event.matches_episode(before) || !event.matches_episode(&next) {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
@@ -160,7 +169,7 @@ impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticR
     fn transition(
         before: Option<&Episode>,
         mut next: Episode,
-        investigation: Option<Box<Event>>,
+        investigation: Option<Box<DiagnosticInvestigationEvent<Intent>>>,
         at: &str,
         focused_inputs: &[&DiagnosticEvidenceRef],
     ) -> Result<Option<Self>> {

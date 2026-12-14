@@ -4,9 +4,9 @@ export_bindings!(DiagnosticSignal, DiagnosticEpisode, DiagnosticReport,);
 
 use super::{
     ActivityCaptureHeader, ActivityRequestFocus, ActivityWaitFocus, CollectionDescription, Deserialize,
-    DiagnosticFocus, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticOriginalRow, Error,
-    ExportedRecord, FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result, Serialize,
-    SnapshotCaptureHeader, SourceObservation, SourceReadStages, TS, TelemetryRecord,
+    DiagnosticFocus, DiagnosticInvestigationIntent, DiagnosticOriginalRow, Error, ExportedRecord,
+    FocusedSnapshotHeader, PageTaskHolderFocus, PageWaitWriterFocus, Result, Serialize, SnapshotCaptureHeader,
+    SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
 use culprit_model::coverage::SourceState;
 use culprit_model::{
@@ -471,7 +471,7 @@ impl DiagnosticReport {
 }
 
 pub type DiagnosticRevision =
-    culprit_protocol::diagnostic_revision::DiagnosticRevision<DiagnosticEpisode, DiagnosticInvestigationEvent>;
+    culprit_protocol::diagnostic_revision::DiagnosticRevision<DiagnosticEpisode, DiagnosticInvestigationIntent>;
 pub type DiagnosticCheckpoint = culprit_protocol::DiagnosticCheckpoint<DiagnosticEpisode>;
 pub type DiagnosticCheckpointPart = culprit_protocol::DiagnosticCheckpointPart<DiagnosticEpisode>;
 

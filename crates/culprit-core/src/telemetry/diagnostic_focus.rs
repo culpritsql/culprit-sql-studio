@@ -18,7 +18,7 @@ pub use mssql::{
 
 pub type DiagnosticFocusUpdate = culprit_protocol::diagnostic_revision::DiagnosticCommit<
     crate::telemetry::DiagnosticEpisode,
-    crate::telemetry::DiagnosticInvestigationEvent,
+    crate::telemetry::DiagnosticInvestigationIntent,
 >;
 
 fn invalid() -> Error {

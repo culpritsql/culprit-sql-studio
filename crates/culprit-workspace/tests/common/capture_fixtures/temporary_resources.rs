@@ -163,19 +163,14 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
         source_scope_id: result_source.captured_range().unwrap().scope_id,
     };
     let rows = result_refs.iter().zip(&result_rows).collect::<Vec<_>>();
-    let answer =
-        focus.temporary_resource_answer(&basis_source, &basis_rows[0], &result_source, &result, &rows).unwrap();
+    let answer = focus.answer_from_originals(&basis_source, &basis_rows[0], &result_source, &result, &rows).unwrap();
+    assert!(matches!(answer, SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(_))));
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()
         .transition_source_read(&focus, SourceReadStageState::Collecting)
         .unwrap()
-        .transition_source_read(
-            &focus,
-            SourceReadStageState::Answered {
-                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(Box::new(answer)))),
-            },
-        )
+        .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
     let revision = DiagnosticRevision::between(None, episode, "2020-01-01T12:00:12Z").unwrap().unwrap();
     let parent = basis_refs[0].capture_ref();

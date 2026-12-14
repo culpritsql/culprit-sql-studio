@@ -183,13 +183,7 @@ fn answer_requires_exact_original_scope_capture_ordinal_native_point_and_input_c
         assert!(
             fixture
                 .focus
-                .current_execution_profile_answer(
-                    &fixture.basis_source,
-                    &fixture.basis,
-                    &source,
-                    &fixture.capture,
-                    &rows
-                )
+                .answer_from_originals(&fixture.basis_source, &fixture.basis, &source, &fixture.capture, &rows)
                 .is_err(),
             "{defect}"
         );

@@ -1,5 +1,5 @@
 //! The original evidence and its native clock survive acquisition, journal writes and reopened revisions.
-use super::{DiagnosticRevision, RevisionEpisode, RevisionEvent};
+use super::{DiagnosticRevision, FocusIntent, RevisionEpisode};
 use crate::{
     DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof, activity::ActivityRequestFocus,
     diagnostic_scope::DiagnosticScope,
@@ -189,7 +189,9 @@ impl<Source: PartialEq, Signal: PartialEq> EpisodeHistory<'_, Source, Signal> {
     }
 }
 
-impl<Episode: RevisionEpisode<Event>, Event: RevisionEvent<Episode>> DiagnosticRevision<Episode, Event> {
+impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Episode>>
+    DiagnosticRevision<Episode, Intent>
+{
     /// Verify the join after each immutable revision has been authenticated independently.
     pub fn check_predecessor(&self, before: Option<&Episode>) -> Result<(), TransitionViolation> {
         let prior = before.map(Episode::history);

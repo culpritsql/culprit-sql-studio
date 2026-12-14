@@ -109,15 +109,19 @@ async fn retained_output_grant_requires_the_exact_original_wait() {
         assert!(answer.is_valid());
         assert!(focus.matches_original_structure(original.source(), original_row));
         if is_output {
-            let native = focus
-                .output_grant_answer(
+            let SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(native)) = focus
+                .answer_from_originals(
                     original.source(),
                     original_row,
                     later.source(),
                     later.original(),
                     &[(&later_ref, later.records()[0].row())],
                 )
-                .unwrap();
+                .unwrap()
+            else {
+                panic!("expected OutputGrantRetention")
+            };
+            let native = *native;
             assert_eq!(native, answer);
         }
         let episode = answered(
@@ -167,17 +171,17 @@ async fn retained_metadata_lock_answer_uses_the_admitted_presenter() {
     let result = result.verified_original().unwrap();
     let references = (0..result.records().len()).map(|index| result.reference(index).unwrap()).collect::<Vec<_>>();
     let rows = references.iter().zip(result.records().iter().map(|record| record.row())).collect::<Vec<_>>();
-    let answer = culprit_core::telemetry::reopen_mysql_metadata_lock_answer(
-        &focus,
-        original.source(),
-        original.records()[0].row(),
-        result.source(),
-        result.original(),
-        &rows,
-    )
-    .unwrap();
-    let episode =
-        answered(&fixture.episode, &focus, SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(Box::new(answer))));
+    let answer = focus
+        .answer_from_originals(
+            original.source(),
+            original.records()[0].row(),
+            result.source(),
+            result.original(),
+            &rows,
+        )
+        .unwrap();
+    assert!(matches!(answer, SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(_))));
+    let episode = answered(&fixture.episode, &focus, answer);
     let originals: [&dyn OriginalProjection<NativeProjection>; 2] = [&original, &result];
     let explanations = IncidentExplanations::new(&originals);
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
@@ -219,10 +223,14 @@ async fn a_retained_answer_without_its_original_does_not_supply_native_wording()
         .await
         .unwrap();
     let original = captured.verified_original().unwrap();
-    let answer = fixture
+    let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(answer)) = fixture
         .focus
-        .transaction_metadata_answer(&fixture.source, &fixture.original, original.source(), original.original(), &[])
-        .unwrap();
+        .answer_from_originals(&fixture.source, &fixture.original, original.source(), original.original(), &[])
+        .unwrap()
+    else {
+        panic!("expected TransactionMetadata")
+    };
+    let answer = *answer;
     assert!(answer.observation.is_none());
     let episode = fixture
         .episode

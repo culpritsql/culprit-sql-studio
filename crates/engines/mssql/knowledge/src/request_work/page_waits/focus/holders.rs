@@ -102,6 +102,17 @@ pub struct PageTaskHolderFocus<Row> {
     pub original_observed_until: String,
 }
 
+/// Only a native role observed at the page point can corroborate the coordinator's role.
+/// A paired population also names the exact activity capture, even before a holder lookup.
+pub(crate) fn matches_task_origin<Row>(
+    source: &impl PageCapture<Row>,
+    parent: &DiagnosticEvidenceRef,
+    role: Option<bool>,
+) -> bool {
+    source.activity_receipt().is_none_or(|activity| parent.belongs_to(activity))
+        && source.observed_role().is_ok_and(|observed| observed == role)
+}
+
 impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>> {
     fn native_selection(&self) -> Option<TaskSelection<'_>> {
         if !self.participant.is_valid()
@@ -168,8 +179,7 @@ impl<N: RequestSession, L: ActivityLock> PageTaskHolderFocus<RequestPoint<N, L>>
     ) -> bool {
         self.native_selection().is_some_and(|selected| {
             selected.wait.belongs_to(source, row, reference)
-                && source.activity_receipt().is_none_or(|activity| self.participant.parent.belongs_to(activity))
-                && source.observed_role().is_ok_and(|role| role == self.participant.database_writable)
+                && matches_task_origin(source, &self.participant.parent, self.participant.database_writable)
                 && selected.matches_page(row)
         })
     }

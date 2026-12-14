@@ -6,7 +6,8 @@ use culprit_mssql::diagnostic_signal::TaskPoint;
 use culprit_protocol::{DiagnosticEvidenceRef, diagnostic_revision::RevisionEpisode};
 
 impl DiagnosticSignal {
-    pub(in crate::telemetry) fn task_point(&self) -> Option<TaskPoint<'_>> {
+    /// A parallel task has two independent prerequisites, even before a holder lookup.
+    pub fn task_point(&self) -> Option<TaskPoint<'_>> {
         match self {
             Self::Mssql(signal) => signal.task_point(),
             _ => None,
@@ -61,7 +62,7 @@ impl DiagnosticEpisode {
             return false;
         }
         let origin = if let Some(point) = self.signal.task_point() {
-            if !point.belongs_to(&self.scope) || !history.is_single_point(point.page, point.observed_at) {
+            if !point.belongs_to(&self.scope) || !history.is_single_point(point.page, point.observed_at()) {
                 return false;
             }
             point.parent
@@ -69,6 +70,30 @@ impl DiagnosticEpisode {
             &self.first
         };
         history.validates_observations(origin, |reference| self.signal.matches_reference(reference))
+    }
+
+    /// Each reopened prerequisite can independently contradict the saved task,
+    /// even if the other original or a subsequent holder report is absent.
+    pub(crate) fn matches_task_input(
+        &self,
+        reference: &DiagnosticEvidenceRef,
+        source: &super::CollectionDescription,
+        row: &crate::telemetry::TelemetryRecord,
+    ) -> Option<bool> {
+        let point = self.signal.task_point()?;
+        if reference == point.parent {
+            return Some(
+                row.activity_observation().is_some_and(|request| point.matches_parent(&self.scope, source, request)),
+            );
+        }
+        if reference == point.page {
+            return Some(
+                row.operational()
+                    .and_then(|row| row.body.page_wait())
+                    .is_some_and(|page| point.matches_page(&self.scope, source, page)),
+            );
+        }
+        None
     }
 
     /// The task keeps its own original receipt and resource even if its coordinator waited on something else.

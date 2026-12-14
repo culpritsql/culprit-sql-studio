@@ -1,6 +1,7 @@
 use crate::capture_fixtures::output_grant::{OutputGrantCase, output_grant_original, output_grant_result};
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_core::telemetry::{ExportedRecord, TelemetryRecord};
+use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer};
 use culprit_model::plan::digest;
 use culprit_protocol::DiagnosticEvidenceRef;
 
@@ -22,7 +23,7 @@ fn output_grants_require_each_original_ordinal_and_one_distinct_native_identity_
     let (subject, reservation) = export(&rows[0], 0);
     let (peer, companion) = export(&rows[1], 1);
     let answer = |receipt: &DiagnosticEvidenceRef, row: &ExportedRecord| {
-        input.focus.output_grant_answer(
+        input.focus.answer_from_originals(
             &input.source,
             &input.original,
             &source,
@@ -30,7 +31,11 @@ fn output_grants_require_each_original_ordinal_and_one_distinct_native_identity_
             &[(&subject, &reservation), (receipt, row)],
         )
     };
-    let mut selected = answer(&peer, &companion).unwrap();
+    let SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(selected)) = answer(&peer, &companion).unwrap()
+    else {
+        panic!("expected OutputGrantRetention")
+    };
+    let mut selected = *selected;
     assert_eq!(selected.subject.as_ref(), Some(&subject));
     assert_eq!(selected.peers.as_slice(), std::slice::from_ref(&peer));
     let mut reused = peer;

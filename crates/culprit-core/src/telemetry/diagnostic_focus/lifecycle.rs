@@ -30,7 +30,12 @@ impl FocusedEpisode for DiagnosticEpisode {
     }
 }
 
-impl FocusIntent<DiagnosticEpisode> for DiagnosticInvestigationIntent {
+impl FocusIntent for DiagnosticInvestigationIntent {
+    type Episode = DiagnosticEpisode;
+    fn is_valid(&self) -> bool {
+        Self::is_valid(self)
+    }
+
     fn accepts_episode(&self, episode: &DiagnosticEpisode) -> bool {
         self.matches_episode(episode)
     }
@@ -46,7 +51,7 @@ pub(super) fn focused_checkpoint<'a>(
     previous: &'a DiagnosticCheckpoint,
     analyzed_at: &'a str,
     intent: Option<&'a DiagnosticInvestigationIntent>,
-) -> Result<FocusedCheckpoint<'a, DiagnosticEpisode, DiagnosticInvestigationIntent>> {
+) -> Result<FocusedCheckpoint<'a, DiagnosticEpisode>> {
     if input.source_scope_id != source.captured_range()?.scope_id
         || intent.is_some_and(|intent| !intent.matches_result_source(source))
     {

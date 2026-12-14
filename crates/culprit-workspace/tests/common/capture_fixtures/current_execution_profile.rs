@@ -7,6 +7,7 @@ use super::{
 };
 use crate::capture_fixtures::current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence};
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer};
 use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::MeasurementScope;
 use culprit_model::plan::NodeKind;
@@ -456,9 +457,12 @@ fn fixture_from_basis(
     let reference =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled-profile-result"), &row, 0).unwrap();
     let capture = reference.capture_ref();
-    let answer = focus
-        .current_execution_profile_answer(&basis_source, &basis, &source, &capture, &[(&reference, &row)])
-        .unwrap();
+    let SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(answer)) =
+        focus.answer_from_originals(&basis_source, &basis, &source, &capture, &[(&reference, &row)]).unwrap()
+    else {
+        panic!("expected CurrentExecutionProfile")
+    };
+    let answer = *answer;
     ExecutionProfileFixture {
         basis_source,
         basis,

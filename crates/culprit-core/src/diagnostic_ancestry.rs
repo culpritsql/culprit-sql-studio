@@ -1,25 +1,16 @@
 //! Bind original evidence roles once for both immutable diagnostic revisions and warehouse ancestry.
 use crate::telemetry::{
-    DiagnosticEpisode, DiagnosticInvestigationEvent, DiagnosticInvestigationOutcome, DiagnosticRecoveryProof,
-    MAX_DIAGNOSTIC_INPUTS, SourceReadStageState,
+    DiagnosticEpisode, DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
+    DiagnosticRecoveryProof, MAX_DIAGNOSTIC_INPUTS, SourceReadStageState,
 };
 use culprit_model::Result;
 use culprit_protocol::{
     DiagnosticAncestryRole as Role,
-    diagnostic_revision::{EpisodeHistory, RevisionEpisode, RevisionEvent, RevisionEvidence},
+    diagnostic_revision::{EpisodeHistory, RevisionEpisode, RevisionEvidence},
 };
 
-impl RevisionEvent<DiagnosticEpisode> for DiagnosticInvestigationEvent {
-    fn matches_episode(&self, episode: &DiagnosticEpisode) -> bool {
-        Self::matches_episode(self, episode)
-    }
-
-    fn key(&self) -> Result<String> {
-        Self::key(self)
-    }
-}
-
-impl RevisionEpisode<DiagnosticInvestigationEvent> for DiagnosticEpisode {
+impl RevisionEpisode for DiagnosticEpisode {
+    type Intent = DiagnosticInvestigationIntent;
     const MAX_INPUTS: usize = MAX_DIAGNOSTIC_INPUTS;
 
     fn is_valid(&self) -> bool {

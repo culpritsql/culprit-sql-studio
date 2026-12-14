@@ -68,15 +68,13 @@ async fn scenario(
     let retained = result.verified_original().unwrap();
     let refs = (0..result.records().len()).map(|i| retained.reference(i).unwrap()).collect::<Vec<_>>();
     let pairs = refs.iter().zip(result.records()).map(|(reference, row)| (reference, row.row())).collect::<Vec<_>>();
-    let answer = culprit_core::telemetry::reopen_mysql_metadata_lock_answer(
-        &focus,
-        basis.source(),
-        basis.records()[0].row(),
-        result.source(),
-        retained.original(),
-        &pairs,
-    )
-    .unwrap();
+    let SourceReadAnswer::Mysql(MysqlAnswer::MetadataLockContext(answer)) = focus
+        .answer_from_originals(basis.source(), basis.records()[0].row(), result.source(), retained.original(), &pairs)
+        .unwrap()
+    else {
+        panic!("expected MetadataLockContext")
+    };
+    let answer = *answer;
     let episode = episode
         .enroll_source_read(focus.clone())
         .unwrap()
@@ -262,15 +260,16 @@ async fn a_replayed_row_receipt_changed_capture_or_foreign_native_owner_cannot_r
     refs[1] = refs[0].clone();
     let pairs = refs.iter().zip(result.records()).map(|(reference, row)| (reference, row.row())).collect::<Vec<_>>();
     assert!(
-        culprit_core::telemetry::reopen_mysql_metadata_lock_answer(
-            &stage.focus,
-            basis.source(),
-            basis.records()[0].row(),
-            result.source(),
-            original.original(),
-            &pairs
-        )
-        .is_err()
+        stage
+            .focus
+            .answer_from_originals(
+                basis.source(),
+                basis.records()[0].row(),
+                result.source(),
+                original.original(),
+                &pairs
+            )
+            .is_err()
     );
     let (_, other, _, _) = scenario(Case::Mysql, 983_010).await;
     let other_original = other.verified_original().unwrap();
@@ -278,15 +277,16 @@ async fn a_replayed_row_receipt_changed_capture_or_foreign_native_owner_cannot_r
     let foreign_rows =
         other_refs.iter().zip(other.records()).map(|(receipt, row)| (receipt, row.row())).collect::<Vec<_>>();
     assert!(
-        culprit_core::telemetry::reopen_mysql_metadata_lock_answer(
-            &stage.focus,
-            basis.source(),
-            basis.records()[0].row(),
-            result.source(),
-            original.original(),
-            &foreign_rows,
-        )
-        .is_err()
+        stage
+            .focus
+            .answer_from_originals(
+                basis.source(),
+                basis.records()[0].row(),
+                result.source(),
+                original.original(),
+                &foreign_rows,
+            )
+            .is_err()
     );
     let mut changed = answer;
     changed.result_context.partition = SourcePartition::Target;

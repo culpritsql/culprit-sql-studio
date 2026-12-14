@@ -39,13 +39,17 @@ struct Originals {
 }
 impl Originals {
     fn answer(&self) -> Result<QueryCompilationAnswer> {
-        self.focus.query_compilation_answer(
+        let SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(answer)) = self.focus.answer_from_originals(
             &self.original_source,
             &self.original,
             &self.source,
             &self.capture,
             &self.rows.iter().map(|(reference, row)| (reference, row)).collect::<Vec<_>>(),
-        )
+        )?
+        else {
+            panic!("expected QueryCompilation")
+        };
+        Ok(*answer)
     }
     fn replace_points(&mut self, points: Vec<MssqlQueryCompilation>, complete: bool) {
         let roster = culprit_portable_roster::builtin_roster();

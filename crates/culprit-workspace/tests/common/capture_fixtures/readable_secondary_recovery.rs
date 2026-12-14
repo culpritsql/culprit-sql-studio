@@ -10,6 +10,7 @@ use crate::capture_fixtures::{
     replication::{ReplicationCase, replication_evidence},
     transaction_metadata::transaction_metadata_original,
 };
+use culprit_core::telemetry::SourceReadAnswer;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
@@ -443,15 +444,20 @@ pub fn readable_secondary_answer(
         .enumerate()
         .map(|(i, row)| DiagnosticEvidenceRef::from_export(&source, &result.manifest_sha256, row, i as u32).unwrap())
         .collect::<Vec<_>>();
-    let answer = ReadableSecondaryRecoveryAnswer::from_originals(
-        &original.focus,
-        &original.source,
-        &original.row,
-        &source,
-        &result,
-        &refs.iter().zip(&exports).collect::<Vec<_>>(),
-    )
-    .unwrap();
+    let SourceReadAnswer::ReadableSecondaryRecovery(answer) = original
+        .focus
+        .answer_from_originals(
+            &original.source,
+            &original.row,
+            &source,
+            &result,
+            &refs.iter().zip(&exports).collect::<Vec<_>>(),
+        )
+        .unwrap()
+    else {
+        panic!("expected ReadableSecondaryRecovery")
+    };
+    let answer = *answer;
     let point = exports.first().map(|row| {
         let TelemetryRecord::Operational(obs) = &row.record else { panic!() };
         obs.clone()

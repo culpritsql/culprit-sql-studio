@@ -1,6 +1,7 @@
 //! The actual streamed owner consumes controlled protocol rows; no durable parent/native cost is qualified.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer};
 use culprit_mssql::source_read::query_compilation::{
     QueryCompilationAnswer, QueryCompilationGap, QueryCompilationSelection,
 };
@@ -146,8 +147,8 @@ fn answer(
         })
         .collect::<Vec<_>>();
     let CollectionSelection::SourceRead { focus, .. } = &original.request.selection else { panic!() };
-    focus
-        .query_compilation_answer(
+    let SourceReadAnswer::Mssql(MssqlAnswer::QueryCompilation(answer)) = focus
+        .answer_from_originals(
             &original.source,
             &original.row,
             source,
@@ -155,6 +156,10 @@ fn answer(
             &references.iter().zip(&exports).collect::<Vec<_>>(),
         )
         .unwrap()
+    else {
+        panic!("expected QueryCompilation")
+    };
+    *answer
 }
 fn assert_selected_call(trace: &ReadTrace, id: &str, limit: usize) {
     let calls = trace.calls();

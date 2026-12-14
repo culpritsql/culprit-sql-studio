@@ -14,6 +14,7 @@ use crate::telemetry::{
     DiagnosticCheckpoint, DiagnosticObservationUpdate, DiagnosticOriginalCondition, DiagnosticOriginalRow,
     TaskSpaceObservation, observe_diagnostic_original,
 };
+use crate::telemetry::{MssqlAnswer, SourceReadAnswer};
 use culprit_model::NativeActivityIdentity;
 use culprit_mssql::{
     operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
@@ -260,7 +261,12 @@ fn answer(
 ) -> TemporaryResourceAnswer {
     let (source, capture, rows) = result(fixture, tasks, state);
     let rows = rows.iter().map(|(reference, row)| (reference, row)).collect::<Vec<_>>();
-    fixture.focus.temporary_resource_answer(&fixture.source, &fixture.original, &source, &capture, &rows).unwrap()
+    let SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(answer)) =
+        fixture.focus.answer_from_originals(&fixture.source, &fixture.original, &source, &capture, &rows).unwrap()
+    else {
+        panic!("expected TemporaryResources")
+    };
+    *answer
 }
 fn contribution(
     answer: &TemporaryResourceAnswer,
@@ -484,7 +490,7 @@ fn full_roster_validation_rejects_wrong_receipts_missing_rows_and_native_clock_o
         assert!(
             original
                 .focus
-                .temporary_resource_answer(&original.source, &original.original, &source, &capture, &rows)
+                .answer_from_originals(&original.source, &original.original, &source, &capture, &rows)
                 .is_err(),
             "{defect}"
         );
@@ -520,10 +526,12 @@ fn sparse_task_replay_requires_the_original_prefix_and_a_possible_count_after_th
         .collect();
     let (source, capture, rows) = result(&original, tasks, culprit_model::coverage::SourceState::Collected);
     let rows = rows.iter().map(|(receipt, row)| (receipt, row)).collect::<Vec<_>>();
-    let answer = original
-        .focus
-        .temporary_resource_answer(&original.source, &original.original, &source, &capture, &rows)
-        .unwrap();
+    let SourceReadAnswer::Mssql(MssqlAnswer::TemporaryResources(answer)) =
+        original.focus.answer_from_originals(&original.source, &original.original, &source, &capture, &rows).unwrap()
+    else {
+        panic!("expected TemporaryResources")
+    };
+    let answer = *answer;
     let reopened = rows
         .iter()
         .map(|&(receipt, row)| (receipt, row.record.operational().unwrap().body.task_allocation().unwrap()))
@@ -561,7 +569,7 @@ fn sparse_task_replay_requires_the_original_prefix_and_a_possible_count_after_th
 
 #[test]
 fn a_saved_answer_cannot_be_rebound_to_another_database_or_engine_by_reusing_the_basis() {
-    use crate::telemetry::{MssqlAnswer, SourceReadAnswer, SourceReadStage};
+    use crate::telemetry::SourceReadStage;
 
     let original = fixture(true);
     let valid = answer(&original, vec![task(0)], culprit_model::coverage::SourceState::Collected);
