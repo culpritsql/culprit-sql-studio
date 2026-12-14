@@ -24,7 +24,7 @@ fn target(sessions: &impl ScanSessions, probe: &crate::probe::Probe) -> culprit_
 }
 
 mod sessions;
-pub use sessions::{ScanSessions, application_budget, query_store_budget};
+pub use sessions::{ScanSessions, application_budget};
 
 use crate::{
     catalog::{database_properties::DatabasePropertiesRead, indexes::MssqlIndexedViewCatalog, projection::CatalogRows},

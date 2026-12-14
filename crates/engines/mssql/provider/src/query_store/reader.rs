@@ -9,7 +9,7 @@ use culprit_protocol::CollectionBudget;
 use std::sync::Arc;
 
 pub(crate) fn open(pool: Arc<Pool>) -> Reader<ReadSession> {
-    Reader::new(ReadSession::new(pool, culprit_mssql_knowledge::scan::query_store_budget()))
+    Reader::new(ReadSession::new(pool, crate::execution::query_store_budget()))
 }
 
 impl<R: NativeRead> NativeRead for Reader<R> {
