@@ -169,7 +169,7 @@ async fn heap_and_large_value_findings_link_the_measured_table_even_with_dots_in
     let receipt = tables.verified_original().unwrap().reference(0).unwrap();
     for check in ["heap-table", "large-rows"] {
         let row = result.findings.iter().find(|row| row.finding.check == check).unwrap_or_else(|| panic!("{check}"));
-        assert_eq!(row.inputs, [receipt.clone()], "{check}");
+        assert_eq!(row.inputs.as_slice(), std::slice::from_ref(&receipt), "{check}");
     }
 }
 

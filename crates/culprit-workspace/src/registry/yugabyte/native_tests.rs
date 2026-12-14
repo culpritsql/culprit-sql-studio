@@ -66,7 +66,7 @@ fn assert_session_planning_scope(rows: &[TelemetryRecord]) {
         .expect("planning is observed on the collector session");
     assert!(matches!(planning.value_in_use.as_deref(), Some("on" | "off")));
     assert_eq!(planning.scope, MeasurementScope::Session);
-    assert!(culprit_yugabyte_knowledge::settings::project_observation(&planning).is_none());
+    assert!(culprit_yugabyte_knowledge::settings::project_observation(planning).is_none());
 }
 
 #[tokio::test]

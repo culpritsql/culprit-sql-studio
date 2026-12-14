@@ -345,7 +345,7 @@ async fn missing_context_adds_plain_reasons_without_changing_native_lifecycle_or
             move |input| {
                 let originals =
                     input.captures().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
-                let borrowed = originals.iter().map(|original| original).collect::<Vec<_>>();
+                let borrowed = originals.iter().collect::<Vec<_>>();
                 let output = synthesizer().analyze_originals(
                     &borrowed,
                     input.recorded_at(),
