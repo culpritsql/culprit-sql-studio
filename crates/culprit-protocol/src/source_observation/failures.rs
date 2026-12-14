@@ -19,7 +19,12 @@ pub struct FailureAcquisition<'a> {
 impl<D, Settings, Profile, Request, Blocking, Scope, Fact>
     SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
 {
-    pub fn failure_acquisition(source: &impl CollectionSource<Observation = Self>) -> Option<FailureAcquisition<'_>> {
+    pub fn failure_acquisition<'source>(
+        source: &'source impl CollectionSource<Observation = Self>,
+    ) -> Option<FailureAcquisition<'source>>
+    where
+        Self: 'source,
+    {
         let Self::Snapshot { snapshot, header: None, scope: None } = source.observation() else { return None };
         let [coverage] = snapshot.sources.as_slice() else { return None };
         let (target, _) = source.target_partition();

@@ -57,16 +57,33 @@ impl WaitReportInput<'_> {
     }
 }
 
+/// The native source determines what a tile may infer from a wait measurement or a missing one.
 #[derive(Clone, Copy)]
-pub enum MissingWaitEvidence {
-    SampledSessions,
-    InstrumentedWaits,
-    WaitCounters,
-    Unavailable { explanation: &'static str, source: Option<&'static str> },
+pub enum DashboardWaitPolicy {
+    SampledSessions {
+        timing_disabled: fn(&[Setting]) -> bool,
+        missing: fn(&ServerInfo, &culprit_model::Profile, &[Setting]) -> culprit_model::reports::dashboard::Tile,
+    },
+    InstrumentedWaits {
+        slow_log_locks: fn(&str, f64) -> String,
+    },
+    WaitCounters {
+        database_only: fn(&ServerInfo) -> bool,
+    },
+    Unavailable {
+        explanation: &'static str,
+        source: Option<&'static str>,
+    },
+}
+
+impl DashboardWaitPolicy {
+    pub fn io_timing_disabled(self, settings: &[Setting]) -> bool {
+        matches!(self, Self::SampledSessions { timing_disabled, .. } if timing_disabled(settings))
+    }
 }
 
 pub struct WaitPolicy {
-    pub missing: MissingWaitEvidence,
+    pub dashboard: DashboardWaitPolicy,
     pub history: IntervalHistoryPolicy,
     pub local_words: Option<fn() -> String>,
     /// Exact saved catalog phrases can be displayed, but cannot select a mechanism.
@@ -76,7 +93,7 @@ pub struct WaitPolicy {
 
 impl WaitPolicy {
     pub const UNAVAILABLE: Self = Self {
-        missing: MissingWaitEvidence::Unavailable {
+        dashboard: DashboardWaitPolicy::Unavailable {
             explanation: culprit_model::key!("view.dashboard.waits.none"),
             source: None,
         },

@@ -12,6 +12,30 @@ use culprit_model::{
     workload::{QueryStat, Workload},
 };
 
+/// Shared observations from one admitted scan. The hub binds only the portable pressure data,
+/// leaving all native pressure records behind their engine's selected readers.
+pub struct DashboardReadings<'a> {
+    pub access: culprit_model::EngineAccess,
+    pub wait_policy: culprit_check_kit::wait_policy::DashboardWaitPolicy,
+    pub server: &'a culprit_model::ServerInfo,
+    pub pressure: Option<&'a culprit_model::resources::Pressure>,
+    pub settings: &'a [culprit_model::catalog::Setting],
+    pub sources: &'a [culprit_model::SourceOutcome],
+    pub notes: &'a [culprit_model::CollectorNote],
+}
+
+impl DashboardReadings<'_> {
+    /// A source refusal is more specific than the collector's general note.
+    pub fn collector_note(&self, names: &[&str]) -> Option<String> {
+        culprit_model::coverage::source_problem(self.sources, names).or_else(|| {
+            self.notes
+                .iter()
+                .find(|note| names.iter().any(|name| culprit_model::coverage::same_source(name, &note.collector)))
+                .map(|note| note.message.to_string())
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct TileFindingRef<'a> {
     pub(super) id: &'a str,

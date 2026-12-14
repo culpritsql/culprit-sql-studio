@@ -93,7 +93,37 @@ fn io_context(file: &FileIo) -> String {
     }
 }
 
-pub struct StorageTileInput<'a> {
+impl super::evidence::DashboardReadings<'_> {
+    pub fn storage(
+        &self,
+        findings: &DashboardFindings<'_>,
+        identities: culprit_model::resources::StorageIdentities<'_>,
+    ) -> Tile {
+        let profile = self.access.profile();
+        let files = self.pressure.map_or(&[][..], |pressure| pressure.files.as_slice());
+        let missing_reason = profile.missing_storage_latency_reason(
+            self.wait_policy.io_timing_disabled(self.settings),
+            self.server.has(culprit_model::Capability::PerformanceSchema),
+            family_in(self.server, profile),
+        );
+        storage(StorageTileInput {
+            files,
+            identities,
+            database: &self.server.database,
+            profile,
+            missing_reason,
+            collector_note: self.collector_note(&[
+                culprit_model::coverage::sources::FILE_LATENCY,
+                "storage",
+                "files",
+                "signals",
+            ]),
+            findings,
+        })
+    }
+}
+
+struct StorageTileInput<'a> {
     pub files: &'a [FileIo],
     pub identities: culprit_model::resources::StorageIdentities<'a>,
     pub database: &'a str,
@@ -140,7 +170,7 @@ fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize) -> 
 }
 
 /// Storage-operation averages remain separate from the other native I/O accounting visible in each source row.
-pub fn storage(input: StorageTileInput<'_>) -> Tile {
+fn storage(input: StorageTileInput<'_>) -> Tile {
     let recorded = input.files;
     let files: Vec<&FileIo> = recorded.iter().filter(|file| waited_latency(file).is_some()).collect();
     if files.is_empty() {

@@ -7,8 +7,7 @@ mod relations;
 mod statements;
 
 pub use configuration::{
-    CheckpointPressure, DisabledSetting, checkpoint_pressure, disabled_settings, inherits_expensive_autovacuum_scale,
-    shared_buffers, wal_buffers,
+    CheckpointPressure, checkpoint_pressure, inherits_expensive_autovacuum_scale, shared_buffers, wal_buffers,
 };
 pub use partitions::{DefaultPartition, default_partition};
 pub use relations::{
