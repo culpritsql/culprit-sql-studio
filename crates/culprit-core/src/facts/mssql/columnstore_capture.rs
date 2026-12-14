@@ -1,5 +1,5 @@
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -42,7 +42,7 @@ fn bind_frame(frame: ColumnstoreFrame, request: &CollectionRequest) -> Result<Fr
 pub fn bind_columnstore_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ColumnstoreFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<ColumnstoreFrame, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     columnstore_target(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_frame), request)
+    FrozenSource::bind(reader, bind_frame, request)
 }

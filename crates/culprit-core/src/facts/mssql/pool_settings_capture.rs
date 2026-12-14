@@ -4,7 +4,7 @@ use culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE;
 use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -15,17 +15,13 @@ use culprit_protocol::SourcePartition;
 pub fn bind_pool_settings_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = PoolSettingsFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<PoolSettingsFrame, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     request.validate()?;
     if request.selection != super::resource_pool_settings_selection() {
         return Err(culprit_mssql::row::invalid_data());
     }
     let request = CollectionRequest { budget: bounded_budget(&request.budget), ..request.clone() };
-    FrozenSource::with_envelope(
-        BoundFrozenReader::new(reader, |frame, _| bind_frame(frame)),
-        &request,
-        super::STATE_RECORD_ENVELOPE,
-    )
+    FrozenSource::bind_with_envelope(reader, |frame, _| bind_frame(frame), &request, super::STATE_RECORD_ENVELOPE)
 }
 
 fn bind_frame(frame: PoolSettingsFrame) -> Result<FrozenObservation> {

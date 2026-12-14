@@ -5,7 +5,7 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 
 use super::{MssqlFact, bind_activity_point};
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -33,6 +33,6 @@ fn bind_worker_read(point: NativeWorkerStarvationPoint, request: &CollectionRequ
 pub fn bind_worker_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = NativeWorkerStarvationPoint, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<NativeWorkerStarvationPoint, SourceReadMetrics>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_worker_read), request)
+) -> Result<FrozenSource> {
+    FrozenSource::bind(reader, bind_worker_read, request)
 }

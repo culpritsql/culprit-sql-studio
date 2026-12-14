@@ -1729,7 +1729,7 @@ def frozen_projection_mapper(projection, binding, frame):
     if not re.search(signature, projection):
         return ""
     publish = rust_function_body(projection, binding)
-    constructors = list(re.finditer(r"\bBoundFrozenReader::new\s*\(", publish))
+    constructors = list(re.finditer(r"\bFrozenSource::(bind|bind_with_envelope)\s*\(", publish))
     if len(constructors) != 1:
         return ""
     # Only the frame projection is supplied by the binding. Accounting is fixed by the native reader.
@@ -1738,7 +1738,12 @@ def frozen_projection_mapper(projection, binding, frame):
     reader, _, callback_argument = publish[start:end - 1].partition(",")
     if reader.strip() != "reader":
         return ""
-    mapper = callback_argument.strip().removesuffix(",").strip()
+    # Match the trailing request separately from the commas in a closure's parameters.
+    envelope = r",\s*super::STATE_RECORD_ENVELOPE" if constructors[0][1] == "bind_with_envelope" else ""
+    arguments = re.fullmatch(rf"(?s)\s*(.+),\s*&?request{envelope}\s*,?\s*", callback_argument)
+    if not arguments:
+        return ""
+    mapper = arguments[1].strip()
     if re.fullmatch(r"\w+", mapper):
         return mapper
     forwarded = re.fullmatch(r"\|(\w+),\s*_\|\s*(\w+)\(\1\)", mapper)

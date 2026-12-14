@@ -1,7 +1,7 @@
 //! Bind the settled SQL Server census at the native host.
 
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -27,9 +27,9 @@ pub fn bind_census_capture(
         dyn culprit_read::NativeFrozenCapture<Frame = ActivityFrame<MssqlActivityPoint>, Work = SourceReadMetrics>,
     >,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<ActivityFrame<MssqlActivityPoint>, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     require_census_selection(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, |frame, _| bind_census(frame)), request)
+    FrozenSource::bind(reader, |frame, _| bind_census(frame), request)
 }
 
 pub fn activity_read_approval(

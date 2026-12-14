@@ -7,7 +7,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use super::{EngineFact, MssqlFact};
 use crate::{
     Observation, ObservationBody,
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -69,7 +69,7 @@ fn bind_frame(frame: CacheEntryFrame, request: &CollectionRequest) -> Result<Fro
 pub fn bind_cache_entry_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = CacheEntryFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<CacheEntryFrame, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     cache_entry_focus(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_frame), request)
+    FrozenSource::bind(reader, bind_frame, request)
 }

@@ -46,7 +46,7 @@ pub fn bind_cleanup_row(row: culprit_mssql::cleanup::capture::CleanupRow) -> Obs
 }
 
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset},
 };
 use culprit_model::error::Result;
@@ -63,9 +63,9 @@ pub fn require_cleanup_selection(request: &CollectionRequest) -> Result<()> {
 pub fn bind_cleanup_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = CleanupRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<CleanupRead, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     require_cleanup_selection(request)?;
-    FrozenSource::new(BoundFrozenReader::new(reader, |read, _| bind_cleanup(read)), request)
+    FrozenSource::bind(reader, |read, _| bind_cleanup(read), request)
 }
 fn bind_cleanup(read: CleanupRead) -> Result<FrozenObservation> {
     use crate::telemetry::*;

@@ -1,7 +1,7 @@
 //! Keep the admitted readable-secondary question and original activity receipt at the host.
 
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -39,6 +39,6 @@ fn bind_recovery_read(read: RecoveryRead, request: &CollectionRequest) -> Result
 pub fn bind_recovery_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = RecoveryRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<RecoveryRead, SourceReadMetrics>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_recovery_read), request)
+) -> Result<FrozenSource> {
+    FrozenSource::bind(reader, bind_recovery_read, request)
 }

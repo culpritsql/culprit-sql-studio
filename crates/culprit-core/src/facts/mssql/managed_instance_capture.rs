@@ -1,7 +1,7 @@
 //! Bind the original MI history and charge the complete retained archive representation.
 
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -14,7 +14,7 @@ use culprit_protocol::{CollectionSubject, CollectionTarget, SourcePartition};
 pub fn bind_managed_instance_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ManagedInstanceHistoryFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<ManagedInstanceHistoryFrame, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     request.validate()?;
     let CollectionSubject::Shared { resource } = &request.subject else { return Err(invalid_data()) };
     if request.collection() != TelemetryCollection::ResourceHistory
@@ -24,7 +24,7 @@ pub fn bind_managed_instance_capture(
     }
     let mut bounded = request.clone();
     bounded.budget = bounded_budget(&request.budget);
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_frame), &bounded)
+    FrozenSource::bind(reader, bind_frame, &bounded)
 }
 
 fn bind_frame(frame: ManagedInstanceHistoryFrame, request: &CollectionRequest) -> Result<FrozenObservation> {

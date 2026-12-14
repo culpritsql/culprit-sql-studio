@@ -1,5 +1,5 @@
 use culprit_core::{
-    read_adapter::{BoundFrozenReader, FrozenSource, bind_postgres_jobs},
+    read_adapter::{FrozenSource, bind_postgres_jobs},
     telemetry::*,
 };
 use culprit_model::error_detail::CollectionStop;
@@ -16,7 +16,7 @@ fn frozen(io: culprit_postgres_provider::native_test_support::scripted::Reader) 
         budget: bounded_budget(&CollectionBudget::default()),
     };
     let reader = JobReader::from_fixture(io, request.budget.clone());
-    Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_jobs), &request).unwrap())
+    Box::new(FrozenSource::bind(Box::new(reader), bind_postgres_jobs, &request).unwrap())
 }
 #[tokio::test]
 async fn opt_in_spec_matches_native_failure_job_scan_coverage() {

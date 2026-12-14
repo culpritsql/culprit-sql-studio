@@ -6,7 +6,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::{
     Observation,
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -17,7 +17,7 @@ pub fn bind_processor_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ProcessorFrame, Work = SourceReadMetrics>>,
     point: ProcessorRead,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<ProcessorFrame, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     request.validate()?;
     if request.selection
         != CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(point.dataset())))
@@ -25,7 +25,7 @@ pub fn bind_processor_capture(
         return Err(culprit_mssql::row::invalid_data());
     }
     let request = CollectionRequest { budget: point.budget(&request.budget), ..request.clone() };
-    FrozenSource::with_envelope(BoundFrozenReader::new(reader, bind_frame), &request, super::STATE_RECORD_ENVELOPE)
+    FrozenSource::bind_with_envelope(reader, bind_frame, &request, super::STATE_RECORD_ENVELOPE)
 }
 fn bind_frame(frame: ProcessorFrame, request: &CollectionRequest) -> Result<FrozenObservation> {
     let point = match request.collection() {

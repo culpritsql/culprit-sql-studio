@@ -7,7 +7,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use super::{EngineFact, MssqlFact};
 use crate::{
     Observation, ObservationBody,
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -56,7 +56,7 @@ fn bind_frame(frame: MissingIndexFrame) -> Result<FrozenObservation> {
 pub fn bind_missing_index_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = MissingIndexFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<MissingIndexFrame, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     request.validate()?;
     request.subject.require_database()?;
     if request.selection
@@ -66,9 +66,5 @@ pub fn bind_missing_index_capture(
     {
         return Err(culprit_mssql::row::invalid_data());
     }
-    FrozenSource::with_envelope(
-        BoundFrozenReader::new(reader, |frame, _| bind_frame(frame)),
-        request,
-        super::STATE_RECORD_ENVELOPE,
-    )
+    FrozenSource::bind_with_envelope(reader, |frame, _| bind_frame(frame), request, super::STATE_RECORD_ENVELOPE)
 }

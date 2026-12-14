@@ -2,7 +2,7 @@
 
 use crate::{
     Observation,
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -46,19 +46,20 @@ pub fn bind_extended_events(frame: ExtendedEventsFrame) -> Result<FrozenObservat
 pub fn bind_extended_events_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = ExtendedEventsFrame, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<ExtendedEventsFrame, SourceReadMetrics>>> {
+) -> Result<FrozenSource> {
     if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::NativeFailures) {
         return Err(invalid_data());
     }
-    FrozenSource::new(
-        BoundFrozenReader::new(reader, |frame, request| {
+    FrozenSource::bind(
+        reader,
+        |frame, request| {
             let capture = bind_extended_events(frame)?;
             capture
                 .description
                 .matches_request(request)
                 .map_err(|error| invalid_data().with_diagnostic_from(&error))?;
             Ok(capture)
-        }),
+        },
         request,
     )
 }

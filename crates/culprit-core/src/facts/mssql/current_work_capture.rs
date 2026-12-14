@@ -1,7 +1,7 @@
 //! Attach the admitted activity receipt to the native SQL Server current-work point.
 
 use crate::{
-    read_adapter::{BoundFrozenReader, FrozenObservation, FrozenSource},
+    read_adapter::{FrozenObservation, FrozenSource},
     telemetry::*,
 };
 use culprit_model::error::Result;
@@ -44,6 +44,6 @@ fn bind_current_work_read(read: NativeCurrentWorkRead, request: &CollectionReque
 pub fn bind_current_work_capture(
     reader: Box<dyn culprit_read::NativeFrozenCapture<Frame = NativeCurrentWorkRead, Work = SourceReadMetrics>>,
     request: &CollectionRequest,
-) -> Result<FrozenSource<BoundFrozenReader<NativeCurrentWorkRead, SourceReadMetrics>>> {
-    FrozenSource::new(BoundFrozenReader::new(reader, bind_current_work_read), request)
+) -> Result<FrozenSource> {
+    FrozenSource::bind(reader, bind_current_work_read, request)
 }
