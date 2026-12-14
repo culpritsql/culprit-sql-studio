@@ -2796,6 +2796,42 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
             check_owners()
 
+    def test_native_registration_follows_only_the_imported_constant_in_its_declaring_module(self):
+        knowledge = "crates/engines/testdb/knowledge"
+        self.write(f"{knowledge}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
+        self.write(f"{knowledge}/src/lib.rs", 'pub mod queries; pub mod locks;')
+        owner = self.write(f"{knowledge}/src/queries.rs", 'pub const ID: &str = "query-regression";')
+        self.write(f"{knowledge}/src/locks.rs", 'pub const ID: &str = "lock-delay";')
+        registered = self.write("crates/culprit-core/src/analysis/checks/native.rs", """
+            use testdb_knowledge::{queries::{ID as REGRESSION, Other}, locks as waits};
+            fn query_info() -> CheckInfo { CheckInfo { id: culprit_model::CheckId::parse(REGRESSION).unwrap() } }
+            fn lock_info() -> CheckInfo { CheckInfo { id: CheckId::parse(waits::ID).unwrap() } }
+            check!(QueryCheck: query_info, kit = run, evidence = &[]);
+            check!(LockCheck: lock_info, kit = run, evidence = &[]);
+        """)
+        def check_owners():
+            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
+        self.assertEqual(check_owners(), {"query-regression": {registered}, "lock-delay": {registered}})
+        owner.write_text('pub const ID: &str = "slow-plan";')
+        self.assertEqual(check_owners(), {"slow-plan": {registered}, "lock-delay": {registered}})
+        owner.write_text('pub fn unrelated() { const ID: &str = "decoy"; }')
+        with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
+            check_owners()
+
+    def test_native_registration_refuses_ambiguous_imports_of_one_constant(self):
+        knowledge = "crates/engines/testdb/knowledge"
+        self.write(f"{knowledge}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
+        self.write(f"{knowledge}/src/lib.rs", 'pub mod first; pub mod second;')
+        for module in ("first", "second"):
+            self.write(f"{knowledge}/src/{module}.rs", f'pub const ID: &str = "{module}";')
+        self.write("crates/culprit-core/src/analysis/checks/native.rs", """
+            use testdb_knowledge::{first::ID, second::ID};
+            fn check_info() -> CheckInfo { CheckInfo { id: CheckId::parse(ID).unwrap() } }
+            check!(NativeCheck: check_info, kit = run, evidence = &[]);
+        """)
+        with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
+            BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
+
     def test_round2_typescript_division_and_regex_keep_executable_code(self):
         branch = "engine === 'postgres'"
         for expression in (
