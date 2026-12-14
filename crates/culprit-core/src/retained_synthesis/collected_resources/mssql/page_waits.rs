@@ -42,10 +42,12 @@ pub fn page_waits_in(
         .collect::<Result<Vec<_>>>()?;
     let source = input.outcome()?;
     let participation = frame.as_ref().map(|frame| PageWaitActivityEvidence::from_frame(description, frame));
-    culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture).chain(activity), roster)?;
-    let engine =
-        culprit_model::engine_access::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
-    let report = culprit_core::analysis::page_waits::explain(&observations, Some(&source), participation, engine)?;
+    let report =
+        crate::analysis::page_waits::explain_with_admission(&observations, Some(&source), participation, || {
+            culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture).chain(activity), roster)?;
+            let owner = roster.require(&description.target.engine())?;
+            Ok(culprit_model::engine_access::EngineAccess::admitted(owner))
+        })?;
     Ok(CollectedPageWaitAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
         activity_context: activity.map(culprit_evidence::original_projection::context::from_capture),
