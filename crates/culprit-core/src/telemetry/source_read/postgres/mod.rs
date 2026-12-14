@@ -26,44 +26,17 @@ impl DiagnosticEpisode {
             _ => None,
         }
     }
-}
 
-/// Connects the native question to the checked diagnostic originals and stage transitions.
-pub(super) trait PostgresQuestionReceipts {
-    fn nominate(self, episode: &DiagnosticEpisode) -> Option<SourceReadFocus>;
-    fn nominate_followup(
-        self,
-        episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
-        reference: &DiagnosticEvidenceRef,
-        row: &ExportedRecord,
-    ) -> Result<Option<SourceReadFocus>>;
-}
-impl PostgresQuestionReceipts for PostgresQuestion {
-    fn nominate(self, episode: &DiagnosticEpisode) -> Option<SourceReadFocus> {
-        match self {
-            Self::TransactionMetadata => Some(SourceReadFocus {
-                question: SourceReadQuestion::Postgres(self),
+    pub(super) fn nominate_postgres_question(&self, question: PostgresQuestion) -> Option<SourceReadFocus> {
+        match question {
+            PostgresQuestion::TransactionMetadata => Some(SourceReadFocus {
+                question: SourceReadQuestion::Postgres(question),
                 prerequisite: SourceReadPrerequisite::Postgres(PostgresPrerequisite::from_signal(
-                    episode.postgres_wait()?,
+                    self.postgres_wait()?,
                 )?),
-                target: episode.scope.target.clone(),
-                basis: Box::new(episode.first.clone()),
+                target: self.scope.target.clone(),
+                basis: Box::new(self.first.clone()),
             }),
-        }
-    }
-
-    fn nominate_followup(
-        self,
-        episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
-        reference: &DiagnosticEvidenceRef,
-        row: &ExportedRecord,
-    ) -> Result<Option<SourceReadFocus>> {
-        match self {
-            Self::TransactionMetadata => {
-                SourceReadFocus::from_transaction_metadata_continuation(episode, source, reference, row)
-            }
         }
     }
 }

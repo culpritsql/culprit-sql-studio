@@ -7,7 +7,7 @@ use crate::blocking::MetadataQueueEvidence;
 use crate::telemetry::MetadataLockContextReceipt;
 use crate::telemetry::source_read::{answer::response::SourceReadResponse, invalid};
 use crate::telemetry::{
-    ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus, DiagnosticSignal,
+    ActivityCaptureHeader, ActivityFrameEvidence, ActivityFrameRow, ActivityRequestFocus,
     MetadataLockContextDescription, SourceObservation, SourceReadPrerequisite, SourceReadQuestion, TelemetryRecord,
 };
 use culprit_mysql_knowledge::source_question::MysqlMetadataLockFocus;
@@ -61,15 +61,6 @@ impl SourceReadFocus {
         reference: &DiagnosticEvidenceRef,
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
-        if !episode.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        if episode.source_reads.get(SourceReadQuestion::Mysql(MysqlQuestion::MetadataLockContext)).is_some()
-            || reference != &episode.first
-            || !matches!(episode.signal, DiagnosticSignal::LockWait { .. })
-        {
-            return Ok(None);
-        }
         let Some(request) = episode.request_from_activity_export(source, reference, row)? else {
             return Ok(None);
         };

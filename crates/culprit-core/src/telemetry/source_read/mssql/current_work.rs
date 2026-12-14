@@ -8,10 +8,8 @@ use crate::telemetry::{
 };
 use culprit_model::Result;
 use culprit_mssql::source_read::current_work::CurrentWorkSelection;
-use culprit_mssql::source_read::prerequisite::selection::ReadTrigger;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::DiagnosticEvidenceRef;
-use culprit_protocol::source_read::ReadQuestion;
 
 fn selected_work<'a>(
     question: MssqlQuestion,
@@ -48,23 +46,13 @@ fn selected_work<'a>(
 }
 
 impl SourceReadFocus {
-    pub(super) fn from_current_work(
+    pub(in crate::telemetry::source_read) fn from_current_work(
         question: MssqlQuestion,
         episode: &DiagnosticEpisode,
         source: &CollectionDescription,
         reference: &DiagnosticEvidenceRef,
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
-        if !episode.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let selected = SourceReadQuestion::Mssql(question);
-        if !selected.can_start_during(episode.lifecycle)
-            || episode.source_reads.get(selected).is_some()
-            || !matches!(episode.mssql_read_trigger(), Some(ReadTrigger::CurrentWork(observation)) if observation == reference)
-        {
-            return Ok(None);
-        }
         let Some((request, selection)) = selected_work(question, source, &row.record)? else {
             return Ok(None);
         };
@@ -75,14 +63,11 @@ impl SourceReadFocus {
         let focus = Self {
             basis: Box::new(request.parent.clone()),
             target: episode.scope.target.clone(),
-            question: selected,
+            question: SourceReadQuestion::Mssql(question),
             prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::from_selected_work(
                 reference, request, selection,
             )),
         };
-        if !focus.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
         Ok(Some(focus))
     }
 

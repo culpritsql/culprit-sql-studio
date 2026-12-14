@@ -9,7 +9,6 @@ use crate::telemetry::{
 use culprit_model::{error::Result, waits::WaitMechanism};
 use culprit_mssql::request_work::memory::MAX_REQUEST_MEMORY_OBSERVATIONS;
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
-use culprit_mssql::source_read::prerequisite::selection::ReadTrigger;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::source_read::ReadQuestion;
@@ -43,23 +42,12 @@ impl SourceReadFocus {
         reference: &DiagnosticEvidenceRef,
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
-        if !episode.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        let Some(trigger @ ReadTrigger::ClientOutput { .. }) = episode.mssql_read_trigger() else {
-            return Ok(None);
-        };
-        if episode.source_reads.get(SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention)).is_some()
-            || reference != &episode.first
-        {
-            return Ok(None);
-        }
         let Some(request) = episode.request_from_activity_export(source, reference, row)? else { return Ok(None) };
         if !request.is_output_memory_focus() {
             return Ok(None);
         }
         let prerequisite = MssqlPrerequisite::ObservedClientOutputWait { request: Box::new(request) };
-        if !trigger.accepts(&prerequisite) {
+        if !episode.matches_mssql_prerequisite(&prerequisite) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let focus = Self {
@@ -68,9 +56,6 @@ impl SourceReadFocus {
             question: SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention),
             prerequisite: SourceReadPrerequisite::Mssql(prerequisite),
         };
-        if !focus.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
         Ok(Some(focus))
     }
 }

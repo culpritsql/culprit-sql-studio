@@ -3,11 +3,11 @@ use super::{
     ActivityRequestFocus, CollectionDescription, Deserialize, DiagnosticEvidenceRef, ExportedRecord, NativeReadContext,
     Result, Serialize, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion, TS, TelemetryStream, invalid,
 };
+use crate::telemetry::DiagnosticEpisode;
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::source_read::answer::response::SourceReadResponse;
-use crate::telemetry::{DiagnosticEpisode, DiagnosticSignal};
 use culprit_protocol::DiagnosticCaptureRef;
-use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, NativeRecordIdentity};
+use culprit_protocol::NativeRecordIdentity;
 
 impl SourceReadFocus {
     pub(super) fn from_readable_secondary(
@@ -16,15 +16,6 @@ impl SourceReadFocus {
         reference: &DiagnosticEvidenceRef,
         row: &ExportedRecord,
     ) -> Result<Option<Self>> {
-        if !episode.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
-        if episode.lifecycle == DiagnosticLifecycle::Resolved
-            || !matches!(episode.signal, DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. })
-            || reference != &episode.first
-        {
-            return Ok(None);
-        }
         let Some(request) = episode.request_from_activity_export(source, reference, row)? else { return Ok(None) };
         if !request.is_readable_secondary_recovery_focus() {
             return Ok(None);
@@ -35,9 +26,6 @@ impl SourceReadFocus {
             question: SourceReadQuestion::ReadableSecondaryRecovery,
             prerequisite: SourceReadPrerequisite::ObservedReadableSecondaryReader { request: Box::new(request) },
         };
-        if !focus.is_valid() {
-            return Err(culprit_model::locate_error!(invalid()));
-        }
         Ok(Some(focus))
     }
     pub fn readable_secondary_request(&self) -> Option<&ActivityRequestFocus> {
