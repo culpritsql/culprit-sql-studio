@@ -498,14 +498,7 @@ mod admission_tests {
                     let codecs = entry
                         .codecs
                         .iter()
-                        .map(|codec| CodecRegistration {
-                            tag: codec.tag,
-                            label: codec.label,
-                            priority: codec.priority,
-                            detect: codec.detect,
-                            preflight: codec.preflight,
-                            codec: None,
-                        })
+                        .map(|codec| CodecRegistration { codec: None, ..*codec })
                         .collect::<Vec<_>>()
                         .into_boxed_slice();
                     PlanRegistration {
