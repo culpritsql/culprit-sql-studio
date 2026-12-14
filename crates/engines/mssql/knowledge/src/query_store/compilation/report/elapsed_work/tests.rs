@@ -100,8 +100,9 @@ fn compare(
             first_compile_at: row.native.first_compile_at().unwrap(),
             binding: None,
         })
-        .collect();
-    compare_cases(context, cases, source, previous)
+        .map(super::super::interpret)
+        .collect::<Vec<_>>();
+    compare_cases(context, &cases, source, previous)
 }
 
 fn endpoints() -> (CompilationBaseline, Row, NativeReadContext) {

@@ -10,7 +10,7 @@ use culprit_model::{
     time::canonical_time,
     workload::StatementOrigin,
 };
-use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext, SourcePartition};
+use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext};
 
 use super::{
     MssqlQueryCompilation,
@@ -29,6 +29,7 @@ use crate::query_store::statement_report::{
 use culprit_model::coverage::consistent_source;
 
 mod elapsed_work;
+pub mod evidence;
 
 pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
     culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.compilation.title"));
@@ -98,18 +99,6 @@ struct InterpretedCompilation<'a> {
     statement: InterpretedStatement<'a>,
 }
 
-pub fn validate_context(context: Option<&NativeReadContext>) -> Result<()> {
-    if context.is_some_and(|context| {
-        !context.is_valid()
-            || context.target.engine() != crate::ID
-            || context.target.database().is_none()
-            || context.partition != SourcePartition::Target
-    }) {
-        return Err(locate_error!(invalid()));
-    }
-    Ok(())
-}
-
 fn validate_bound_definition(
     native: &MssqlQueryCompilation,
     sql: &DefinitionPayload,
@@ -155,13 +144,13 @@ fn interpret<'a>(case: BoundCompilationCase<'a>) -> InterpretedCompilation<'a> {
     InterpretedCompilation { observation_key, native, count, first_compile_at, recompile, statement }
 }
 
-pub fn explain_cases(
-    cases: Vec<BoundCompilationCase<'_>>,
+fn explain_cases(
+    mut interpreted: Vec<InterpretedCompilation<'_>>,
     source: Option<&SourceOutcome>,
     definition_read: Option<QueryStoreDefinitionRead>,
+    comparison: Option<CompilationComparisonReport>,
 ) -> CompilationReport {
-    let count = cases.len();
-    let mut interpreted = cases.into_iter().map(interpret).collect::<Vec<_>>();
+    let count = interpreted.len();
     interpreted.sort_by(|left, right| left.observation_key.cmp(right.observation_key));
     let mut limitations = coverage(
         interpreted.iter().map(|case| case.native),
@@ -184,7 +173,7 @@ pub fn explain_cases(
         limitations,
         entries: interpreted.into_iter().map(render_entry).collect(),
         definition_read: definition_read.map(Box::new),
-        comparison: None,
+        comparison,
     }
 }
 
@@ -226,9 +215,9 @@ fn render_entry(case: InterpretedCompilation<'_>) -> CompilationExplanation {
     }
 }
 
-pub fn compare_cases(
+fn compare_cases(
     context: Option<&NativeReadContext>,
-    cases: Vec<BoundCompilationCase<'_>>,
+    cases: &[InterpretedCompilation<'_>],
     source: Option<&SourceOutcome>,
     previous: &CompilationBaseline,
 ) -> Result<CompilationComparisonReport> {
@@ -270,7 +259,7 @@ pub fn compare_cases(
     let current_keys: BTreeSet<_> = cases.iter().map(|case| case.observation_key).collect();
     report.missing_after = previous_points.keys().filter(|key| !current_keys.contains(**key)).count() as u32;
     let mut estimated_work = false;
-    for case in cases.into_iter().map(interpret) {
+    for case in cases {
         let Some(before_point) = previous_points.get(case.observation_key) else {
             report.missing_before += 1;
             continue;
@@ -430,7 +419,7 @@ fn add_issue(report: &mut CompilationComparisonReport, issue: CompilationCompari
 }
 
 fn render_change(
-    case: InterpretedCompilation<'_>,
+    case: &InterpretedCompilation<'_>,
     previous: &CompilationCounterPoint,
     delta: u64,
     work: Option<elapsed_work::CompileWork>,
@@ -520,7 +509,7 @@ mod tests {
             state: SourceState::Collected,
             reason: None,
         };
-        let empty = explain_cases(vec![], Some(&source), None);
+        let empty = explain_cases(vec![], Some(&source), None, None);
         assert_eq!(empty.summary, t!("view.compilation.summary.empty"));
 
         let native = sample("5");
@@ -531,7 +520,7 @@ mod tests {
             first_compile_at: native.first_compile_at().unwrap(),
             binding: None,
         };
-        let report = explain_cases(vec![case], Some(&source), None);
+        let report = explain_cases(vec![interpret(case)], Some(&source), None, None);
         assert_eq!(report.entries.len(), 1);
         assert!(report.entries[0].explanation.contains(&t!("view.compilation.entry.memory_unknown")));
         assert_eq!(report.entries[0].investigation, t!("view.compilation.investigate.multiple"));

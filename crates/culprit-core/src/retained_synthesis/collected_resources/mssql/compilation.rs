@@ -7,21 +7,12 @@ use crate::collected_resource_analysis::CollectedCompilationAnalysis;
 use crate::retained_synthesis::collected_resources::query_store_definitions::QueryStoreDefinitionCapture;
 use crate::retained_synthesis::collected_resources::*;
 use crate::retained_synthesis::remap_integrity;
-use culprit_core::analysis::compilation::{CompilationEvidence, check_definition_binding};
+use culprit_core::analysis::compilation::check_definition_binding;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
 
 pub fn compilation_in(
-    capture: &EvidenceCapture,
-    baseline: Option<&EvidenceCapture>,
-    definitions: Option<&EvidenceCapture>,
-    roster: &culprit_model::Roster,
-) -> Result<CollectedCompilationAnalysis> {
-    compilation_impl(capture, baseline, definitions, roster)
-}
-
-fn compilation_impl(
     capture: &EvidenceCapture,
     baseline: Option<&EvidenceCapture>,
     definitions: Option<&EvidenceCapture>,
@@ -49,27 +40,12 @@ fn compilation_impl(
     let bind_error = |cause| remap_integrity(&cause, |error| locate_error!(error));
     let bound = check_definition_binding(Some(&context), rows, Some(&source), definitions_read).map_err(bind_error)?;
     let engine = culprit_model::engine_access::EngineAccess::admitted(roster.require(&context.target.engine())?);
-    let evidence = CompilationEvidence {
-        engine,
-        context: Some(&context),
-        observations: rows,
-        source: Some(&source),
-        definitions: definitions_read,
-    };
-    let qualified = bound.qualify(engine).map_err(bind_error)?;
     let selected_baseline = baseline.map(select_baseline).transpose()?;
-    {
-        for selected in std::iter::once(capture).chain(baseline).chain(definitions) {
-            admit_selected(selected, roster)?;
-        }
+    for selected in std::iter::once(capture).chain(baseline).chain(definitions) {
+        admit_selected(selected, roster)?;
     }
-    let mut report = qualified.explain();
-    if let Some(previous) = selected_baseline {
-        report.comparison = Some(
-            culprit_core::analysis::compilation::compare(evidence, &previous)
-                .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,
-        );
-    }
+    let report =
+        bound.qualify(engine).and_then(|current| current.explain(selected_baseline.as_ref())).map_err(bind_error)?;
     Ok(CollectedCompilationAnalysis {
         context: culprit_evidence::original_projection::context::from_capture(capture),
         baseline_context: baseline.map(culprit_evidence::original_projection::context::from_capture),
