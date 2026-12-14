@@ -2,7 +2,6 @@
 //! back, results the application reads slowly, cloud tier limits, forced checkpoints and row-lock waits. Pure functions
 //! of the snapshot's waits, pressure signals and resource samples.
 
-#[cfg(test)]
 pub(crate) use crate::Pressure;
 pub(crate) use crate::{Finding, SnapshotDraft as Snapshot};
 #[cfg(test)]
