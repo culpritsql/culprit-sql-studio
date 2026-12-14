@@ -1,42 +1,8 @@
-//! Selected native windows retain independent source/population/generation and each original measurement.
-//! A joined section is a derived workload, never a manufactured native capture or current action authority.
-#[cfg(test)]
-export_bindings!(CollectedWindowSection, CollectedQueryWindowAnalysis,);
+//! Bind the portable window contract to the installed workload and findings.
+use crate::{Finding, JobExecutionIdentity, Workload};
+use culprit_protocol::collected_window;
 
-use crate::collected_analysis::CollectedQueryAnalysisResult;
-use culprit_model::derived_diagnosis::{CollectedQueryPopulation, DerivedContextIssue};
-use culprit_protocol::{
-    CollectedWindowGap, CollectedWindowInput, CollectedWindowSupersession, PublishedResourceWindow,
-    derived_diagnosis::DerivedInputReference,
-};
-use serde::Serialize;
-use ts_rs::TS;
-
-#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
-pub struct CollectedWindowSection {
-    pub analysis_id: String,
-    pub scope_id: String,
-    /// Original namespace/member generation is known. This grants no current/native read authority.
-    pub native_scope_qualified: bool,
-    pub population: CollectedQueryPopulation,
-    /// Whole native intervals; an edge is never prorated to the requested time.
-    pub observed: PublishedResourceWindow,
-    pub inputs: Vec<CollectedWindowInput>,
-    pub catalog_inputs: Vec<DerivedInputReference>,
-    pub context_issues: Vec<DerivedContextIssue>,
-    pub analysis: CollectedQueryAnalysisResult,
-    /// Whole, compatible native periods use the same original statistics and existing change rules.
-    pub comparison: CollectedWindowComparison,
-}
-#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
-pub struct CollectedQueryWindowAnalysis {
-    pub rules_version: String,
-    pub requested: PublishedResourceWindow,
-    /// No joint total across sections. Each carries its own compatible source/native execution population.
-    pub sections: Vec<CollectedWindowSection>,
-    pub superseded: Vec<CollectedWindowSupersession>,
-    pub gaps: Vec<CollectedWindowGap>,
-}
-
-pub type CollectedWindowComparison =
-    culprit_protocol::collected_window::CollectedWindowComparison<crate::JobExecutionIdentity>;
+pub type CollectedWindowSection = collected_window::CollectedWindowSection<Workload, Finding, JobExecutionIdentity>;
+pub type CollectedQueryWindowAnalysis =
+    collected_window::CollectedQueryWindowAnalysis<Workload, Finding, JobExecutionIdentity>;
+pub type CollectedWindowComparison = collected_window::CollectedWindowComparison<JobExecutionIdentity>;
