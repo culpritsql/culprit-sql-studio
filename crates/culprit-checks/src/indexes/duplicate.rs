@@ -1,13 +1,14 @@
 use super::*;
 
-pub(super) fn declaration(id: culprit_model::CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Indexes);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(culprit_model::CheckId::parse("duplicate-index").expect("declared check ID"), Category::Indexes);
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().btree_duplicate_or_fk);
     declaration.index_advice = Some(culprit_model::finding::IndexAdviceRole::Cleanup);
     declaration.capabilities = &[Capability::TableStats];
     declaration.requires = &[culprit_check_kit::evidence::Requirement::Observed(super::has_index_catalog)];
     declaration
-}
+});
 
 pub struct DuplicateIndex<'s> {
     drop_sql: Option<culprit_model::AdviceSql>,

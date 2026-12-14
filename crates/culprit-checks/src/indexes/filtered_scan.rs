@@ -22,17 +22,11 @@ pub struct FilteredCheck<'a, M> {
     scans: &'a PreparedScans<'a>,
     policies: &'a AnalysisPolicies,
     host: M,
-    declaration: CheckDecl,
 }
 
 impl<'a, M: Measurements> FilteredCheck<'a, M> {
-    pub fn bind(
-        scans: &'a PreparedScans<'a>,
-        policies: &'a AnalysisPolicies,
-        host: M,
-        id: culprit_model::CheckId,
-    ) -> Self {
-        Self { scans, policies, host, declaration: declaration(id) }
+    pub fn bind(scans: &'a PreparedScans<'a>, policies: &'a AnalysisPolicies, host: M) -> Self {
+        Self { scans, policies, host }
     }
 }
 
@@ -40,7 +34,7 @@ impl<'a, M: Measurements> Diagnosis for FilteredCheck<'a, M> {
     type Case<'s> = IndexCase<FilteredScan<'a>>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -64,7 +58,7 @@ impl<'a, M: Measurements> Diagnosis for FilteredCheck<'a, M> {
 }
 impl<'a, M: Measurements> culprit_check_kit::Check for FilteredCheck<'a, M> {
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
     fn run(&self, scan: &Scan<'_>) -> Result<Vec<culprit_check_kit::Finding>> {
         culprit_check_kit::run_diagnosis(self, scan)
@@ -246,8 +240,9 @@ pub struct FilteredScan<'s> {
     large: Option<Message>,
 }
 
-pub fn declaration(id: culprit_model::CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Indexes);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(culprit_model::CheckId::parse("filtered-scan").expect("declared check ID"), Category::Indexes);
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage_or_filtered);
     declaration.capabilities = &[Capability::QueryPlans];
     declaration.requires = &[
@@ -258,7 +253,7 @@ pub fn declaration(id: culprit_model::CheckId) -> CheckDecl {
     declaration.index_advice = Some(IndexAdviceRole::Add);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration
-}
+});
 
 fn decision<'s>(s: FilteredScan<'s>) -> Decision<IndexCase<FilteredScan<'s>>> {
     let g = s.group;
@@ -580,10 +575,8 @@ pub fn mark_measured_kept_plans<F: culprit_model::plan::NativePlanFacts, C, V, W
     }
 }
 
-pub fn filtered_scan_finding_id(
-    id: &culprit_model::CheckId,
-    group: &ScanGroup<'_>,
-) -> Option<culprit_model::FindingId> {
+pub fn filtered_scan_finding_id(group: &ScanGroup<'_>) -> Option<culprit_model::FindingId> {
     let table = format!("{}.{}", group.schema, group.table);
-    culprit_model::FindingId::new(id, &culprit_check_kit::index_columns_subject_key(&table, &group.keys)).ok()
+    culprit_model::FindingId::new(&DECLARATION.id, &culprit_check_kit::index_columns_subject_key(&table, &group.keys))
+        .ok()
 }
