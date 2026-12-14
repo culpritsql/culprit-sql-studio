@@ -247,6 +247,46 @@ fn run(c: &Captures) -> Result<DerivedDiagnosis> {
 }
 #[tokio::test]
 #[cfg(feature = "mssql")]
+async fn a_reopened_matching_plan_cannot_be_reported_missing_or_replaced_without_the_activity_body() {
+    use culprit_mssql::source_read::relational_input::RelationalInputSelection;
+
+    let c = captures(TvpLoopCase::RepeatedAccess).await;
+    let original = c.result.verified_original().unwrap();
+    let revision = c
+        .diagnostics
+        .records()
+        .iter()
+        .find_map(|row| match &row.row().record.operational()?.body {
+            culprit_core::ObservationBody::DiagnosticRevision(revision) => Some(revision.as_ref()),
+            _ => None,
+        })
+        .unwrap();
+    let replay = |episode: &DiagnosticEpisode| {
+        explanations::IncidentExplanations::new(&[&original])
+            .for_episode_in(episode, crate::fixture_admission::fixture_roster())
+    };
+    let valid = replay(&revision.episode).unwrap();
+    assert_eq!(valid.candidates.len(), 1);
+    assert_eq!(valid.candidates[0].evidence[0], reference(&c.result, 0));
+    let mut accepted = Vec::new();
+    for changed in [RelationalInputSelection::NotObserved, RelationalInputSelection::IncarnationChanged] {
+        let mut saved = revision.episode.clone();
+        let mut stages = saved.source_reads.iter().cloned().collect::<Vec<_>>();
+        let [stage] = stages.as_mut_slice() else { panic!() };
+        let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!() };
+        let SourceReadAnswer::Mssql(MssqlAnswer::RelationalInputs(answer)) = answer.as_mut() else { panic!() };
+        assert!(matches!(answer.selection, RelationalInputSelection::Observed { .. }));
+        answer.selection = changed.clone();
+        saved.source_reads = culprit_core::telemetry::SourceReadStages::from_stages(stages).unwrap();
+        if replay(&saved).is_ok() {
+            accepted.push(changed);
+        }
+    }
+    assert!(accepted.is_empty(), "saved selections contradicted the exact retained plan: {accepted:?}");
+}
+
+#[tokio::test]
+#[cfg(feature = "mssql")]
 async fn exact_tvp_answer_uses_existing_native_insights_and_keeps_original_victim_and_later_cache_candidate_distinct() {
     let c = captures(TvpLoopCase::RepeatedAccess).await;
     let before = c.warehouses.iter().map(Warehouse::work).collect::<Vec<_>>();
