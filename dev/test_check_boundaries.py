@@ -4754,6 +4754,16 @@ class SecretBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Copy.*retains Zeroizing"):
             self.verify()
 
+    def test_function_pointer_parameter_names_do_not_hide_their_types(self):
+        self.wire.write_text(
+            "type Explain = fn(query_count: usize, query: &str, _: crate::Secret, crate::Secret) -> String;"
+            "#[derive(Debug)] struct Signature(Explain);"
+        )
+        self.verify()
+        self.wire.write_text("type Explain = fn(row: Option<crate::Missing>) -> String;")
+        with self.assertRaisesRegex(RuntimeError, r"unresolved Rust type .*Missing"):
+            self.verify()
+
     def test_function_and_phantom_fields_only_mention_credential_types(self):
         self.wire.write_text("#[derive(Debug)] struct Signature { f: fn() -> crate::Secret, "
                              "marker: std::marker::PhantomData<fn() -> Vec<crate::Secret>> }")
