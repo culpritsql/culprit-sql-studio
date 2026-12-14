@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
-import type { StatementCounterSnapshot } from "../src/gen/StatementCounterSnapshot";
-import type { StatementWorkReport } from "../src/gen/StatementWorkReport";
+import type { StatementCounterSnapshot } from "../src/lib/observations";
+import type { StatementWorkReport } from "../src/components/StatementWork";
 import { statementEvidence, statementPoint, statementReport } from "../src/test/statement-work";
 import { openConnection, waitForReport } from "./demo";
 

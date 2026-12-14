@@ -1,12 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
-import type { MysqlErrorLogSnapshot } from "../src/gen/MysqlErrorLogSnapshot";
+import type { MysqlErrorLogObservation } from "../src/gen/MysqlErrorLogObservation";
+import type { NativeFailureBatch } from "../src/gen/NativeFailureBatch";
+import type { DiagnosticSourceKind } from "../src/gen/DiagnosticSourceKind";
 import type { RetainedFailureReport } from "../src/gen/RetainedFailureReport";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import type { State } from "../src/lib/store";
 import { openConnection } from "./demo";
 
-function evidence(): MysqlErrorLogSnapshot {
+function evidence(): NativeFailureBatch<MysqlErrorLogObservation> {
   return {
     source: "native failures",
     observed_from: "2026-11-13T10:00:00Z",
@@ -19,7 +21,7 @@ function evidence(): MysqlErrorLogSnapshot {
   };
 }
 
-function explanations(evidence: MysqlErrorLogSnapshot): RetainedFailureReport {
+function explanations(evidence: NativeFailureBatch<MysqlErrorLogObservation>): RetainedFailureReport<DiagnosticSourceKind> {
   return {
     title: "Retained native diagnostics", summary: "12 retained diagnostic records; no incident count established.",
     incident_input: { kind: "ineligible", reason: "original-source-unavailable" },
@@ -34,7 +36,7 @@ function explanations(evidence: MysqlErrorLogSnapshot): RetainedFailureReport {
   };
 }
 
-async function inject(page: Page, evidence: MysqlErrorLogSnapshot | null, view: RetainedFailureReport | null, source: SourceOutcome, requested = true) {
+async function inject(page: Page, evidence: NativeFailureBatch<MysqlErrorLogObservation> | null, view: RetainedFailureReport<DiagnosticSourceKind> | null, source: SourceOutcome, requested = true) {
   await expect.poll(async () => page.evaluate(async (path) => {
     const { getState } = await import(path) as { getState: () => State };
     const report = getState().report;

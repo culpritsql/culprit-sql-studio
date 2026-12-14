@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import type { JobsReport } from "../src/gen/JobsReport";
 import { jobPoint, jobsEvidence, jobsReport, agentJobEvidence, agentJobsReport } from "../src/test/jobs";
-import type { JobsViewEvidence } from "../src/components/Jobs";
+import type { JobsViewEvidence } from "../src/lib/scheduler";
 import { openConnection, waitForReport } from "./demo";
 
 async function installJobs(page: Page, evidence: JobsViewEvidence, history: JobsReport, comparison = false) {

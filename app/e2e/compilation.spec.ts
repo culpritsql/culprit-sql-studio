@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import type { CompilationMemory } from "../src/gen/CompilationMemory";
 import type { CompilationReport } from "../src/views/mssql/reports";
-import type { CompilationSnapshot } from "../src/gen/CompilationSnapshot";
+import type { CompilationSnapshot } from "../src/views/mssql/facts";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import type { State } from "../src/lib/store";
 import { COMPILATION_SOURCE, compilationComparisonReport, compilationEvidence, compilationObservation, compilationReport, unavailableCompilationComparisonReport } from "../src/test/compilation";
