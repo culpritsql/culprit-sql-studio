@@ -34,8 +34,12 @@ pub trait SelectionTarget<Row> {
 
 /// Bind an observed source question to the authority that can execute it.
 pub trait SelectedRead<D> {
-    type Execution;
-    fn matches_execution(&self, subject: &crate::CollectionSubject, execution: &Self::Execution) -> bool;
+    type Question: crate::source_read::ReadQuestion<Dataset = DatasetFields<D>>;
+    type Scope;
+    fn selected_question(&self) -> Self::Question;
+    fn validated_target(&self) -> Option<&crate::CollectionTarget>;
+    fn selection_key(&self) -> culprit_model::Result<String>;
+    fn matches_activity_scope(&self, scope: &Self::Scope) -> bool;
     fn collection(&self) -> TelemetryCollection<DatasetFields<D>>;
 }
 
