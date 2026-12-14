@@ -61,6 +61,7 @@ pub(super) fn decide<'s>(o: OverIndexed<'s>) -> Decision<IndexCase<OverIndexed<'
     let writes = total / days;
     let table_name = t.qualified();
     let mut decision = IndexDecision::new(&table_name, subject(SubjectKind::Table, &table_name));
+    decision.facts.catalog_refs = vec![t.into()];
     decision.severity = o.severity;
     decision.confidence = o.confidence;
     decision.evidence.impact.score = ScoreBasis::Explicit(o.score);

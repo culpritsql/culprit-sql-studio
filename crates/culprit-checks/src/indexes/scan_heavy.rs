@@ -306,6 +306,7 @@ fn decide<'s>(s: ScanHeavy<'s>) -> Decision<IndexCase<ScanHeavy<'s>>> {
     let table_name = t.qualified();
     let (scans, rows_read) = (s.full_reads / s.days, s.rows_read / s.days);
     let mut decision = IndexDecision::new(&table_name, subject(SubjectKind::Table, &table_name));
+    decision.facts.catalog_refs = vec![t.into()];
     decision.facts.focuses_plan_view = true;
     decision.facts.workload_dependency = Some(WorkloadDependency::CurrentStatements);
     decision.severity = s.severity;
