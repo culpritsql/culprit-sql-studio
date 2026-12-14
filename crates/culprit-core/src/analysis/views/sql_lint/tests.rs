@@ -1032,6 +1032,65 @@ fn index_targets() -> Snapshot {
     snapshot
 }
 
+fn index_lint(snapshot: &Snapshot, sql: &str) -> Vec<crate::Finding> {
+    let roster = culprit_portable_roster::builtin_roster();
+    let access = culprit_model::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    super::lint_sql_in(snapshot, sql, access, culprit_model::CheckPlans::new(&roster)).unwrap()
+}
+
+fn assert_no_index_owner(snapshot: &Snapshot, sql: &str) {
+    assert!(index_lint(snapshot, sql).is_empty(), "{sql} borrowed a different object's size");
+    let roster = culprit_portable_roster::builtin_roster();
+    let access = culprit_model::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    assert_eq!(
+        super::apply_sql_fixes_in(snapshot, sql, access, culprit_model::CheckPlans::new(&roster)).unwrap(),
+        (sql.to_owned(), 0),
+        "{sql}",
+    );
+}
+
+#[test]
+fn explicit_index_diagnostics_follow_the_named_schema_in_either_catalog_order() {
+    let mut snapshot = index_targets();
+    for reversed in [false, true] {
+        if reversed {
+            snapshot.indexes.reverse();
+            snapshot.tables.reverse();
+        }
+        for command in ["DROP INDEX", "REINDEX INDEX"] {
+            let findings = index_lint(&snapshot, &format!(r#"{command} east."order";"#));
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].subject.name, "east.orders.order");
+            assert!(findings[0].summary.contains("east.orders"));
+            assert!(!findings[0].summary.contains("west.orders"));
+        }
+    }
+}
+
+#[test]
+fn a_missing_qualified_index_or_on_table_cannot_borrow_a_local_warning_or_edit() {
+    let mut snapshot = index_targets();
+    for command in ["DROP INDEX", "REINDEX INDEX"] {
+        assert_no_index_owner(&snapshot, &format!(r#"{command} missing."order";"#));
+    }
+    snapshot.server.engine = culprit_portable_roster::engine_ids::MYSQL;
+    assert_no_index_owner(&snapshot, "DROP INDEX `order` ON missing.orders;");
+    assert_no_index_owner(&snapshot, "DROP INDEX `order` ON west.unknown;");
+}
+
+#[test]
+fn quoted_dots_in_index_names_cannot_switch_the_cost_to_a_different_owner() {
+    let mut snapshot = index_targets();
+    snapshot.indexes[0].name = "tail".into();
+    snapshot.indexes[1].name = "order.tail".into();
+    for command in ["DROP INDEX", "REINDEX INDEX"] {
+        let sql = format!(r#"{command} east."order.tail";"#);
+        let findings = index_lint(&snapshot, &sql);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].subject.name, "east.orders.order.tail");
+    }
+}
+
 #[test]
 fn postgres_index_edits_require_the_diagnostic_index_and_keep_its_source_spelling() {
     let source = index_targets();
