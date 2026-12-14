@@ -236,6 +236,18 @@ async fn missing_rows_or_publication_keep_the_original_selection_as_an_explicit_
 }
 
 #[tokio::test]
+async fn a_valid_postgres_runtime_cannot_authorize_sql_server_page_reads_without_definitions() {
+    let (source, records) = crate::capture_fixtures::queries::query_runtime_fragment_evidence(true);
+    assert_eq!(source.target.engine(), culprit_portable_roster::engine_ids::POSTGRES);
+    let fixture = Fixture::new(source, records).await;
+    let before = fixture.recovery_object_reads();
+    let runtime = fixture.read_families(&[EvidenceFamily::QueryRuntime]).await;
+    assert_eq!(collected_resources::query_runtime_fragments(&runtime).unwrap().entries.len(), 2);
+    assert!(collected_resources::page_server_reads(&runtime, None).is_err());
+    assert_eq!(fixture.recovery_object_reads(), before);
+}
+
+#[tokio::test]
 async fn runtime_not_collected_and_unrelated_families_cannot_counterfeit_remote_page_zero() {
     let mut case = page_server_read_evidence_cases().remove(0);
     let SourceObservation::QueryHistory(history) = &mut case.source.observation else { panic!() };
