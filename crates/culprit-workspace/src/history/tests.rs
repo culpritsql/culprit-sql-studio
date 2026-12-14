@@ -278,6 +278,49 @@ fn userstat_counters_count_from_the_scans_that_saw_them() {
 }
 
 #[test]
+fn observed_index_age_stops_at_an_unreadable_scan_even_with_a_warm_timeline() {
+    let dir = tempfile::tempdir().unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MYSQL).unwrap();
+    let scan = |day: u8| {
+        let mut snapshot = mariadb_userstat_demo();
+        snapshot.id = format!("202610{day:02}T080000.000Z");
+        snapshot.taken_at = format!("2026-10-{day:02}T08:00:00Z");
+        for index in &mut snapshot.indexes {
+            index.counters_since = None;
+            index.created_at_latest = None;
+        }
+        snapshot
+    };
+    let save = |day| {
+        let snapshot = scan(day);
+        keep_scan(dir.path(), &snapshot, None, &[]);
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        reports::save(dir.path(), &report).unwrap();
+    };
+    let assert_start = |day| {
+        let mut current = scan(11);
+        date_new_indexes(&reports::SavedHistory::new(dir.path(), &roster), &mut current, &[], owner).unwrap();
+        let expected = scan(day).taken_at;
+        for index in &current.indexes {
+            assert_eq!(index.counters_since.as_deref(), Some(expected.as_str()));
+            assert_eq!(index.created_at_latest.as_deref(), Some(expected.as_str()));
+        }
+    };
+    save(1);
+    save(4);
+    assert_start(1);
+
+    // Events can still be read from the cache, but they say nothing about the counter source.
+    let gap = scan(4);
+    std::fs::write(reports::report_path(dir.path(), &gap.id).unwrap(), b"broken report").unwrap();
+    assert!(read(dir.path(), &gap.id).is_some());
+    assert_start(11);
+    save(9);
+    assert_start(9);
+}
+
+#[test]
 fn index_age_uses_its_database_and_past_scans() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();
