@@ -69,12 +69,16 @@ fn policy() -> ChecksSynthesizer {
     .unwrap()
 }
 
-async fn seal_operational(source: CollectionDescription, records: Vec<TelemetryRecord>) -> EvidenceCapture {
+fn next_operational_capture() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(8_600_000);
+    NEXT.fetch_add(1, Ordering::SeqCst)
+}
+
+async fn seal_operational(source: CollectionDescription, records: Vec<TelemetryRecord>) -> EvidenceCapture {
     let fixture = ReadOnlyFixture::capture_at(
         source,
         records,
-        NEXT.fetch_add(1, Ordering::SeqCst),
+        next_operational_capture(),
         "2020-01-01T12:00:00Z",
         "2020-01-01T12:00:01Z",
     )
@@ -257,7 +261,7 @@ fn cache_summary() -> culprit_mssql::plan_cache::summary::PlanCacheSummary {
     }
 }
 
-async fn cache_capture(entries: &[NativeCounterSample]) -> EvidenceCapture {
+fn cache_records(entries: &[NativeCounterSample]) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let source = mssql_database_base(
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PlanCacheSummary)),
         vec![StateSourceCoverage::collected(source_id::PLAN_CACHE_USE.into(), entries.len() as u32)],
@@ -273,6 +277,11 @@ async fn cache_capture(entries: &[NativeCounterSample]) -> EvidenceCapture {
             ))
         })
         .collect();
+    (source, records)
+}
+
+async fn cache_capture(entries: &[NativeCounterSample]) -> EvidenceCapture {
+    let (source, records) = cache_records(entries);
     seal_operational(source, records).await
 }
 
@@ -280,11 +289,22 @@ async fn cache_capture(entries: &[NativeCounterSample]) -> EvidenceCapture {
 async fn a_foreign_gauge_or_missing_subset_cannot_authorize_cache_advice() {
     let mut entries = cache_summary().counters();
     entries[3].unit = CounterUnit::Count;
+    let (source, records) = cache_records(&entries);
+    // Verify export and reopening refuse this row before asking synthesis to read the historical capture.
+    let foreign_unit = ReadOnlyFixture::capture_selected_for_refusal(
+        source,
+        records,
+        next_operational_capture(),
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+        culprit_evidence::analytical::test_support::retained::OriginalRefusal::MssqlDataset,
+    )
+    .await;
     let mut admitted = Vec::new();
     let mut inconsistent = cache_summary();
     inconsistent.prepared_lookup_one_entries = inconsistent.total_plans;
     for (name, capture) in [
-        ("foreign unit", cache_capture(&entries).await),
+        ("foreign unit", foreign_unit),
         ("missing prepared entries", cache_capture(&cache_summary().counters()[..4]).await),
         ("impossible subsets", cache_capture(&inconsistent.counters()).await),
     ] {
@@ -1621,6 +1641,16 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
             &culprit_portable_roster::builtin_roster(),
         )
         .unwrap();
+    let mut repeated_stream = db_basis.clone();
+    repeated_stream.streams.push(repeated_stream.streams[0]);
+    assert!(
+        culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in(
+            &repeated_stream,
+            0,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .is_err()
+    );
     let reference = db_basis.reference(0).unwrap();
     assert_eq!(incident_explanation.affected.len(), 1);
     assert_eq!(incident_explanation.candidates.len(), 1);

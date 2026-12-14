@@ -60,6 +60,7 @@ const RECOVERY_NAMESPACE_ID: &str = "115b0ffaac2f6cedf03639eddc53fcd7bca966e4bfb
 pub enum OriginalRefusal {
     ForeignOwner,
     UnscopedSample,
+    MssqlDataset,
 }
 
 impl OriginalRefusal {
@@ -67,6 +68,7 @@ impl OriginalRefusal {
         let locator = match self {
             Self::ForeignOwner => "telemetry.export.owner_matches_capture",
             Self::UnscopedSample => "telemetry.export.unscoped_operational_row_matches",
+            Self::MssqlDataset => "telemetry.export.mssql_operational_row_matches_dataset",
         };
         assert_eq!(
             refusal.diagnostic().and_then(|diagnostic| diagnostic.locator()),

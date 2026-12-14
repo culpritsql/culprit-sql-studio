@@ -139,6 +139,32 @@ fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_i
 }
 
 #[test]
+fn the_configuration_declaration_cannot_certify_absence_without_settings() {
+    use culprit_check_kit::{Contributions, Scan, settings::CONFIGURATION};
+    use culprit_model::{Coverage, SnapshotBase, engine_access::EngineAccess};
+
+    let roster = culprit_portable_roster::builtin_subset(&[MSSQL]).unwrap();
+    let engine = roster.require(&MSSQL).unwrap();
+    let mut snapshot = crate::analysis::waits::snapshot_with(MSSQL);
+    let registration =
+        crate::analysis::checks::builtins().find(|check| check.declaration().id == CONFIGURATION.id).unwrap();
+    let access = EngineAccess::admitted(engine);
+    let original = snapshot.checked_base().unwrap();
+    let contributions = Contributions::default();
+    let measured = Scan::open(&original, engine, &contributions).unwrap();
+    assert!(matches!(registration.evidence_in(&snapshot, access), CheckEvidence::Available));
+    assert!(CONFIGURATION.can_assess_absence(&measured));
+
+    snapshot.settings.clear();
+    let mut fields = original.into_fields();
+    fields.settings.clear();
+    let base = SnapshotBase::assemble(fields, Coverage::default()).unwrap();
+    let empty = Scan::open(&base, engine, &contributions).unwrap();
+    assert!(matches!(registration.evidence_in(&snapshot, access), CheckEvidence::Insufficient(_)));
+    assert!(!CONFIGURATION.can_assess_absence(&empty));
+}
+
+#[test]
 fn native_declarations_select_only_their_own_roster_and_publish_their_capability_gate() {
     use culprit_portable_roster::engine_ids::MYSQL;
     let roster = culprit_portable_roster::builtin_roster();
