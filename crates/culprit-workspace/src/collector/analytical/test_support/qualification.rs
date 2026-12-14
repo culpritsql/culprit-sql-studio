@@ -5,7 +5,9 @@ use crate::collector::{
     capture::SourceFactory,
     outbox::{NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationSource},
 };
-use crate::fixture_admission::recorded::{qualification, query_compilation_evidence, replica_activity_original};
+use crate::fixture_admission::recorded::{
+    native_source_overhead_read_metrics, qualification, query_compilation_evidence, replica_activity_original,
+};
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
@@ -26,6 +28,7 @@ use std::sync::{
 #[derive(Clone, Copy)]
 pub enum QualificationFixtureCase {
     Approve,
+    ClientAccountingOnly,
     Refuse,
     WrongDigest,
     WrongOrdinal,
@@ -55,8 +58,8 @@ struct FixtureState {
 }
 impl QualificationFixture {
     pub fn new(case: QualificationFixtureCase) -> Self {
-        // The controlled receipt supplies the observer's costs only. The source and
-        // its compilation row must be an admitted pair before native assessment.
+        // The original receipt supplies client accounting. A compilation row is
+        // not an observation of the work done by the reader collecting it.
         let (_, _, receipt) = qualification();
         let (mut source, records) = query_compilation_evidence();
         let CollectionTarget::Database(database) = &mut source.target else { panic!() };
@@ -67,6 +70,13 @@ impl QualificationFixture {
             database_writable: true,
         };
         assert!(scope.is_valid());
+        source.partition = scope.partition.clone();
+        let mut metrics = receipt.read_metrics;
+        metrics.templates[0].rows_decoded = records.len().to_string();
+        if !matches!(case, QualificationFixtureCase::ClientAccountingOnly) {
+            let tasks = u32::try_from(metrics.task_count()).unwrap();
+            metrics.native_session_work = Some(compilation_session_work(&source, &scope, tasks));
+        }
         Self {
             recipe: RecipeDescriptor {
                 id: "fixture.native-compilation".into(),
@@ -82,7 +92,7 @@ impl QualificationFixture {
             scope,
             case,
             records,
-            metrics: receipt.read_metrics,
+            metrics,
             state: Arc::new(FixtureState::default()),
         }
     }
@@ -97,6 +107,8 @@ impl QualificationFixture {
         source.target = fixture.scope.target.clone().into();
         fixture.source = source;
         fixture.records = records;
+        // The baseline admits the original activity sample itself, never a compilation reader's work.
+        fixture.metrics.native_session_work = None;
         fixture.metrics.templates[0].rows_decoded = fixture.records.len().to_string();
         fixture.recipe.id = "fixture.native-activity".into();
         fixture.recipe.selector = RecipeSelector::Collection(TelemetryCollection::Activity);
@@ -146,6 +158,24 @@ impl QualificationFixture {
             && receipt.read_metrics.templates == self.metrics.templates
     }
 }
+fn compilation_session_work(
+    source: &CollectionDescription,
+    scope: &NativeSourceReadScope,
+    tasks: u32,
+) -> Box<NativeSessionReadWork> {
+    let mut work = native_source_overhead_read_metrics().native_session_work.unwrap();
+    let interval = work.as_mssql_mut().unwrap().interval.as_mut().unwrap();
+    interval.context = source.observation.snapshot().unwrap().read_context(
+        &source.target,
+        &scope.partition,
+        Some(scope.database_writable),
+    );
+    interval.initial.query_ordinal = 1;
+    interval.latest.as_mut().unwrap().query_ordinal = tasks;
+    assert!(work.has_settled_measurement_for(source));
+    work
+}
+
 impl NativeQualificationSource for QualificationFixture {
     fn source_factory<'a>(
         &'a self,
