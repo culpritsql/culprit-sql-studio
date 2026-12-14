@@ -80,3 +80,52 @@ fn a_foreign_finding_stops_detection_before_the_next_check() {
     );
     assert!(result.is_err());
 }
+
+#[test]
+fn replay_claims_each_id_once_before_owner_eligibility_and_runs_new_extensions_in_order() {
+    use culprit_check_kit::{Applicability, Check, CheckDecl, Contributions, Scan};
+    use std::sync::Mutex;
+
+    struct Observer<'a> {
+        declaration: CheckDecl,
+        calls: &'a Mutex<Vec<&'static str>>,
+        name: &'static str,
+    }
+
+    impl Check for Observer<'_> {
+        fn declaration(&self) -> &CheckDecl {
+            &self.declaration
+        }
+
+        fn run(&self, scan: &Scan<'_>) -> culprit_check_kit::Result<Vec<culprit_check_kit::Finding>> {
+            assert_eq!(scan.engine().id(), MSSQL);
+            self.calls.lock().unwrap().push(self.name);
+            Ok(Vec::new())
+        }
+    }
+
+    let snapshot: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[MSSQL]).unwrap();
+    let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let calls = Mutex::new(Vec::new());
+    let observe = |id, name| Observer { declaration: CheckDecl::new(id, Category::Queries), calls: &calls, name };
+    let engines = crate::CheckEngines::Admitted(&roster);
+    let reserved = crate::analysis::all()
+        .into_iter()
+        .map(|slot| slot.info_in(engines))
+        .find(|info| info.engines.contains(&MSSQL))
+        .unwrap();
+    let collision = observe(reserved.id, "replace built-in");
+    let last = observe(CheckId::parse("test-z").unwrap(), "first registration");
+    let duplicate = observe(last.declaration.id.clone(), "replace first registration");
+    let first = observe(CheckId::parse("test-a").unwrap(), "last registration");
+    let mut foreign = observe(CheckId::parse("test-foreign").unwrap(), "foreign");
+    foreign.declaration.applicability = Applicability::Where(|owner| owner.id() == POSTGRES);
+    let replace_foreign = observe(foreign.declaration.id.clone(), "replace foreign");
+    let extensions: [&dyn Check; 6] = [&collision, &last, &duplicate, &foreign, &replace_foreign, &first];
+    let actual = crate::analysis::analyze_portable_snapshot(source, Contributions::default(), &extensions).unwrap();
+    let expected = crate::analysis::analyze_portable_snapshot(source, Contributions::default(), &[]).unwrap();
+    assert_eq!(*calls.lock().unwrap(), ["first registration", "last registration"]);
+    assert_eq!(actual, expected);
+}
