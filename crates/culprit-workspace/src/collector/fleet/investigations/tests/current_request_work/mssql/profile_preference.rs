@@ -355,7 +355,7 @@ async fn restart_of_a_ready_unacknowledged_profile_keeps_exact_owner_and_reuses_
  {
     use crate::collector::fleet::investigations::tests::source_reads::recovery::restart;
     let mut runtime = prepared(ProfileRoute::Admitted, None).await;
-    let first = episode(&runtime).await.first;
+    let first = episode(&runtime).await.into_history().first;
     let (job, _unacknowledged, capture) = capture_profile(&mut runtime, ExecutionProfileCase::Observed, true).await;
     let calls = runtime.native_calls();
     let mut runtime = restart(runtime, 0).await;
