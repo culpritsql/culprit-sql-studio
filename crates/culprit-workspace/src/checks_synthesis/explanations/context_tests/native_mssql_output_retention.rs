@@ -227,9 +227,9 @@ fn synthesize(
 ) -> Result<DerivedDiagnosis> {
     let hist_origs = histories.iter().map(|h| h.verified_original()).collect::<Result<Vec<_>>>()?;
     let cap_origs = captures.iter().map(|c| c.verified_original()).collect::<Result<Vec<_>>>()?;
-    let mut originals: Vec<&dyn OriginalProjection<NativeProjection>> = Vec::new();
-    originals.extend(hist_origs.iter().map(|o| o as &dyn OriginalProjection<NativeProjection>));
-    originals.extend(cap_origs.iter().map(|o| o as &dyn OriginalProjection<NativeProjection>));
+    let mut originals: Vec<&NativeProjection<'_>> = Vec::new();
+    originals.extend(hist_origs.iter());
+    originals.extend(cap_origs.iter());
     ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "native-mssql-output-retention-1",

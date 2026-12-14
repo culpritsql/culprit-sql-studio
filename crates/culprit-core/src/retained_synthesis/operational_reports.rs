@@ -8,7 +8,7 @@ use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::native_operations::{DeclaredCapture, NativeMeaning};
 use crate::{ConnectionOutcomeSnapshot, LocalCaptureAnalysisKind, LocalSnapshotReport, telemetry::*};
 use culprit_core::analysis::compilation::CompilationEvidence;
-use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in, state::CapturedRows};
+use culprit_evidence::original_projection::{admit_originals_in, state::CapturedRows};
 use culprit_model::{OwnerVisitor, ResolvedEngine, engine_access::EngineAccess, error::Error, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 
@@ -144,11 +144,7 @@ impl<'a> SingleSource<'a> {
         Ok(Self { description: &read.description, rows, outcome, access })
     }
 
-    pub(super) fn original(
-        original: &'a dyn OriginalProjection<NativeProjection>,
-        owner: ResolvedEngine,
-        roster: &Roster,
-    ) -> Result<Self> {
+    pub(super) fn original(original: &'a NativeProjection<'a>, owner: ResolvedEngine, roster: &Roster) -> Result<Self> {
         let description = original.source();
         let coverage = Self::coverage(description)?;
         let (outcome, rows) = CapturedRows::<crate::Observation>::verified_observations(original, &coverage.source)
@@ -158,7 +154,7 @@ impl<'a> SingleSource<'a> {
     }
 
     pub(super) fn admit_original(
-        original: &dyn OriginalProjection<NativeProjection>,
+        original: &NativeProjection<'_>,
         owner: ResolvedEngine,
         roster: &Roster,
     ) -> Result<EngineAccess> {

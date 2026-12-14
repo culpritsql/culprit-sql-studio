@@ -1,6 +1,6 @@
 //! Bound all inputs before constructing row projections or selecting a revision.
 //! The caller owns receipt authentication and the source-specific test for native history.
-use super::{OriginalProjection, OriginalProjectionTypes, invalid};
+use super::{OriginalProjection, invalid};
 use chrono::{DateTime, FixedOffset};
 use culprit_model::derived_diagnosis::{
     CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation, runtime::CapturedTotals,

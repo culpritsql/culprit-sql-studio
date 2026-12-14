@@ -1,7 +1,6 @@
 use super::*;
 use crate::capture_fixtures::commit_pipeline::{CommitPipelineCase as Case, commit_pipeline_fixture};
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::StorageRead;
 use culprit_core::{CommitPipelineFact, CommitPipelineReport};
 use culprit_evidence::original_projection::state::CapturedRows;
@@ -34,8 +33,7 @@ async fn captures(case: Case, sequence: u64) -> Vec<EvidenceCapture> {
 }
 fn explain(captures: &[EvidenceCapture]) -> CommitPipelineReport {
     let originals = captures.iter().map(|capture| capture.verified_original().unwrap()).collect::<Vec<_>>();
-    let borrowed =
-        originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
+    let borrowed = originals.iter().collect::<Vec<_>>();
     let inputs = super::super::commit_pipeline::inputs(&borrowed, originals[0].original()).unwrap();
     let owner = crate::fixture_admission::fixture_engine(originals[0].source().target.engine());
     culprit_core::analysis::commit_pipeline::explain_in(
@@ -294,8 +292,7 @@ async fn commit_wait_authority_requires_the_exact_primary_receipt_and_complete_a
 async fn missing_body_and_altered_exact_row_reference_cannot_supply_complete_context_or_current_cause() {
     let captures = captures(Case::Exact, 1_184_000).await;
     let originals = captures.iter().map(|capture| capture.verified_original().unwrap()).collect::<Vec<_>>();
-    let borrowed =
-        originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
+    let borrowed = originals.iter().collect::<Vec<_>>();
     let mut inputs = super::super::commit_pipeline::inputs(&borrowed, originals[0].original()).unwrap();
     let reference = originals[0].reference(0).unwrap();
     inputs[2].read_complete = false;

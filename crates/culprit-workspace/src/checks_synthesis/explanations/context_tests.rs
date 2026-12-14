@@ -175,8 +175,7 @@ fn project_at(
     recorded_at: &str,
 ) -> Result<DerivedDiagnosis> {
     let originals = captures.iter().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
-    let borrowed =
-        originals.iter().map(|original| original as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
+    let borrowed = originals.iter().collect::<Vec<_>>();
     ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "incident-context-policy-1",
@@ -190,10 +189,7 @@ fn project_at(
     )
 }
 
-fn task_episode(
-    original: &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>,
-    page: &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>,
-) -> DiagnosticEpisode {
+fn task_episode(original: &NativeProjection<'_>, page: &NativeProjection<'_>) -> DiagnosticEpisode {
     let TelemetryRecord::Activity(waiter) = &original.records()[0].row().record else { panic!() };
     let TelemetryRecord::Operational(culprit_core::Observation {
         body:
@@ -249,7 +245,7 @@ async fn each_reopened_task_prerequisite_checks_the_native_role_before_a_holder_
     let roster = crate::fixture_admission::fixture_roster();
     let mut accepted = Vec::new();
     for (name, selected) in [("activity", &original), ("page", &page)] {
-        let inputs = [selected as &dyn culprit_evidence::original_projection::OriginalProjection<NativeProjection>];
+        let inputs = [selected];
         let replay = IncidentExplanations::new(&inputs);
         replay.for_episode_in(&authentic, roster).unwrap();
         match replay.for_episode_in(&forged, roster) {

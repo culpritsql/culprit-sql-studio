@@ -1,6 +1,6 @@
 //! Qualify a retained snapshot once, preserving native source order and each source's original row order.
 use super::{
-    ExportProjection, OriginalProjection, OriginalProjectionTypes, invalid,
+    OriginalProjection, invalid,
     references::{SelectedRows, ordered_stream},
 };
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceFamily};
@@ -79,7 +79,7 @@ impl<'a, T> CapturedRows<'a, T> {
     pub fn database_original<D>(
         capture: &'a EvidenceCapture<D>,
         dataset: <D::Source as SnapshotEnvelope>::Dataset,
-    ) -> Result<super::VerifiedOriginal<'a, D>>
+    ) -> Result<OriginalProjection<'a, D::Row>>
     where
         D: EvidenceDomain<Source: SnapshotEnvelope>,
         T: SnapshotRow<D::Row>,
@@ -126,9 +126,7 @@ impl<'a, T> CapturedRows<'a, T> {
 
     /// Reopen the same source populations when a projection already holds the original
     /// receipts. Restore stream order before splitting rows by their declared source.
-    pub fn from_original<Row: RetainedRecord + 'a>(
-        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
-    ) -> Result<Vec<Self>>
+    pub fn from_original<Row: RetainedRecord + 'a>(original: &'a OriginalProjection<'a, Row>) -> Result<Vec<Self>>
     where
         Row::Source: SnapshotEnvelope,
         T: SnapshotRow<Row>,
@@ -143,7 +141,7 @@ impl<'a, T> CapturedRows<'a, T> {
     /// Borrow the entire native population in its original order, with coverage for the named
     /// source. An interpreter must still see sibling rows to reject an incompatible population.
     pub fn verified_observations<Row>(
-        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+        original: &'a OriginalProjection<'a, Row>,
         name: &str,
     ) -> Result<(SourceOutcome, Vec<&'a T>)>
     where
@@ -166,7 +164,7 @@ impl<'a, T> CapturedRows<'a, T> {
     /// Keep each native observation with its exact receipt. A sorted or sparse
     /// population must never supply a row index in place of its original ordinal.
     pub fn verified_receipts<Row>(
-        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+        original: &'a OriginalProjection<'a, Row>,
     ) -> Result<Vec<(DiagnosticEvidenceRef, &'a T)>>
     where
         Row: RetainedRecord + 'a,
@@ -178,9 +176,7 @@ impl<'a, T> CapturedRows<'a, T> {
 
     /// Keep the input position for measurements whose references are selected only
     /// after a finding exists. It indexes the supplied capture, never the sorted slice.
-    pub fn verified_points<Row>(
-        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
-    ) -> Result<Vec<(usize, &'a T)>>
+    pub fn verified_points<Row>(original: &'a OriginalProjection<'a, Row>) -> Result<Vec<(usize, &'a T)>>
     where
         Row: RetainedRecord + 'a,
         Row::Source: SnapshotEnvelope + CapturedPopulation<T, Record = Row>,
@@ -192,7 +188,7 @@ impl<'a, T> CapturedRows<'a, T> {
     /// Authenticate and admit the complete population once. Consumers retain only
     /// the kind of evidence they need and can release each other proof immediately.
     fn verified_rows<Row, Key>(
-        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+        original: &'a OriginalProjection<'a, Row>,
         mut key: impl FnMut(usize, &'a str, DiagnosticEvidenceRef) -> Key,
     ) -> Result<Vec<(Key, &'a T)>>
     where
@@ -213,7 +209,7 @@ impl<'a, T> CapturedRows<'a, T> {
         }
         let mut entries = Vec::with_capacity(selected.len());
         for (position, record) in selected {
-            let receipt = ExportProjection::<Row>::reference(source, original.original(), record)?;
+            let receipt = record.reference(source, original.original())?;
             let (origin, row) = T::read(source, &record.row().record).ok_or_else(|| locate_error!(invalid()))?;
             entries.push((key(position, origin, receipt), row));
         }
@@ -223,9 +219,7 @@ impl<'a, T> CapturedRows<'a, T> {
 
     /// Reconstruct an owned snapshot for native consumers that must retain it. Sparse selections
     /// preserve their original positions and can never change the declared stream population.
-    pub fn reconstruct<Row>(
-        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
-    ) -> Result<CapturedSnapshotRead<Row::Source, T>>
+    pub fn reconstruct<Row>(original: &'a OriginalProjection<'a, Row>) -> Result<CapturedSnapshotRead<Row::Source, T>>
     where
         Row: RetainedRecord + From<T> + 'a,
         Row::Source: SnapshotEnvelope + CapturedPopulation<T, Record = Row> + Clone,
@@ -254,7 +248,7 @@ impl<'a, T> CapturedRows<'a, T> {
     }
 
     fn snapshot_stream<Row: RetainedRecord + 'a>(
-        original: &'a dyn OriginalProjection<ExportProjection<Row>>,
+        original: &'a OriginalProjection<'a, Row>,
         native: &StateSnapshotDescription<<Row::Source as SnapshotEnvelope>::Dataset>,
     ) -> Result<SelectedRows<'a, Row>>
     where
@@ -350,7 +344,7 @@ impl<'a, T> CapturedRows<'a, T> {
 
 /// Complete population is stronger than successful delivery. Each native identity
 /// must occupy one position in its own declared source, including for multi-source catalogs.
-pub fn complete_catalog<Row: RetainedRecord>(original: &dyn OriginalProjection<ExportProjection<Row>>) -> bool
+pub fn complete_catalog<Row: RetainedRecord>(original: &OriginalProjection<'_, Row>) -> bool
 where
     Row::Source: SnapshotEnvelope,
 {

@@ -2,7 +2,7 @@
 //! Keep raw observations available even when their scope precludes advice or historical comparison.
 use super::Configurations;
 use crate::original_projection::{
-    ExportProjection, OriginalProjection,
+    OriginalProjection,
     catalog::{CatalogSource, ReadOwner},
     state::{SnapshotRow, complete_catalog},
 };
@@ -53,7 +53,7 @@ pub fn project(
 
 impl Configurations {
     pub(super) fn read<Row: RetainedRecord>(
-        original: &dyn OriginalProjection<ExportProjection<Row>>,
+        original: &OriginalProjection<'_, Row>,
         owner: &EngineId,
     ) -> Result<Self, Issue>
     where

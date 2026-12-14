@@ -3,7 +3,7 @@
 use super::*;
 use crate::capture_fixtures::jobs::{JobsCase, jobs_evidence};
 use culprit_core::evidence::NativeProjection;
-use culprit_evidence::original_projection::{OriginalProjection, references::ReferenceIndex};
+use culprit_evidence::original_projection::references::ReferenceIndex;
 use culprit_postgres_knowledge::timescale::jobs::evidence::{TIMESCALE_JOBS_SOURCE, TimescaleJobProcedure};
 
 async fn policy_incident(case: JobsCase, schema: &str, duplicate: bool) -> explanations::Explanation {
@@ -51,7 +51,7 @@ fn policy_rows(case: JobsCase, schema: &str, duplicate: bool) -> (CollectionDesc
     (source, records)
 }
 
-fn original_episode(original: &dyn OriginalProjection<NativeProjection>) -> DiagnosticEpisode {
+fn original_episode(original: &NativeProjection<'_>) -> DiagnosticEpisode {
     let references = (0..original.records().len()).map(|i| original.reference(i).unwrap()).collect::<Vec<_>>();
     let rows = references
         .iter()
@@ -76,7 +76,7 @@ async fn archived_explanation(
     let original = capture.verified_original().unwrap();
     let work = warehouse.work();
     let episode = original_episode(&original);
-    let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&original];
+    let originals: &[&NativeProjection<'_>] = &[&original];
     let result = explanations::IncidentExplanations::new(originals)
         .for_episode_in(&episode, crate::fixture_admission::fixture_roster())
         .unwrap();
@@ -109,7 +109,7 @@ async fn the_same_job_in_two_captures_keeps_its_own_policy_and_exact_receipt_on_
     // The local digest alone cannot identify which current policy was actually recorded.
     assert_ne!(native.capture(), custom.capture());
     assert_eq!(native.capture_manifest_sha256(), custom.capture_manifest_sha256());
-    let originals: &[&dyn OriginalProjection<NativeProjection>] = &[&native, &custom];
+    let originals: &[&NativeProjection<'_>] = &[&native, &custom];
     for order in [[(&custom, false), (&native, true)], [(&native, true), (&custom, false)]] {
         let history = explanations::IncidentExplanations::new(originals);
         for (original, retention) in order.into_iter().cycle().take(4) {

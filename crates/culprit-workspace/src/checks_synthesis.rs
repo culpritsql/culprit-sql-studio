@@ -6,7 +6,6 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 #[cfg(test)]
 use culprit_core::{telemetry::*, *};
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{
     ComponentVersion, Roster,
     derived_diagnosis::{DerivedContextIssue, DerivedDisplayContext},
@@ -58,7 +57,7 @@ impl ChecksSynthesizer {
 
     pub fn analyze_originals(
         &self,
-        originals: &[&dyn OriginalProjection<NativeProjection>],
+        originals: &[&NativeProjection<'_>],
         recorded_at: &str,
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
@@ -112,7 +111,6 @@ mod explanations {
     pub use super::ChecksSynthesizer;
     pub use culprit_core::retained_synthesis::checks_synthesis::explanations::*;
     pub use culprit_core::{LocalCaptureAnalysisKind as Kind, telemetry::*, *};
-    pub use culprit_evidence::original_projection::OriginalProjection;
     pub use std::sync::Arc;
     mod context_tests;
 }

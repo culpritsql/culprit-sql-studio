@@ -16,7 +16,6 @@ use culprit_clickhouse_knowledge::evidence::ClickHouseObservation;
 use culprit_clickhouse_knowledge::health::original as meaning;
 use culprit_clickhouse_knowledge::health::original::WindowClickHouseCapture;
 use culprit_clickhouse_knowledge::reads::{DeclaredRead, WorkloadLog};
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::message;
 use culprit_model::{Roster, error_detail::DeliveryProblem};
@@ -44,11 +43,7 @@ impl OperationalProjection for Projection {
     }
 
     /// A representative belongs to a single recorded family and its own capture interval.
-    fn representative(
-        &self,
-        original: &dyn OriginalProjection<NativeProjection>,
-        finding: &Finding,
-    ) -> Result<Option<DerivedQuery>> {
+    fn representative(&self, original: &NativeProjection<'_>, finding: &Finding) -> Result<Option<DerivedQuery>> {
         let rows = original.records().iter().enumerate().filter_map(|(position, row)| {
             let point = row.row().record.clickhouse_observation()?;
             Some((position, point))
@@ -68,11 +63,7 @@ impl OperationalProjection for Projection {
         checked(source, record).is_some()
     }
 
-    fn explain_original(
-        &self,
-        original: &dyn OriginalProjection<NativeProjection>,
-        position: usize,
-    ) -> Result<Option<Explanation>> {
+    fn explain_original(&self, original: &NativeProjection<'_>, position: usize) -> Result<Option<Explanation>> {
         let source = original.source();
         let invalid = || locate_error!(DeliveryProblem::Integrity.error());
         let record = &original.records().get(position).ok_or_else(invalid)?.row().record;

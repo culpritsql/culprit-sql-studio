@@ -1,8 +1,8 @@
 //! Preserve the authenticated failure buffer and its native row positions. A source
 //! gap and an incomplete warehouse read both qualify the report without erasing rows.
 use super::{
-    CapturedState, DeliveryProblem, EvidenceCapture, EvidenceFamily, NativeProjection, OriginalProjection, Result,
-    Roster, SnapshotDataset, invalid, mssql::memory_failures::MemoryBuffer, remap_integrity,
+    CapturedState, DeliveryProblem, EvidenceCapture, EvidenceFamily, NativeProjection, Result, Roster, SnapshotDataset,
+    invalid, mssql::memory_failures::MemoryBuffer, remap_integrity,
 };
 use crate::{
     RetainedFailureReport, collected_resource_analysis::CollectedResourceAnalysis, facts::EngineFact,
@@ -23,9 +23,7 @@ pub fn memory_failures_in(
     Buffer::memory(capture.source())?.collected(capture, Some(roster))
 }
 
-pub fn memory_failures_from_original(
-    original: &dyn OriginalProjection<NativeProjection>,
-) -> Result<RetainedFailureReport> {
+pub fn memory_failures_from_original(original: &NativeProjection<'_>) -> Result<RetainedFailureReport> {
     Buffer::memory(original.source())?.replay(original, None)
 }
 
@@ -40,9 +38,7 @@ pub fn native_failures_in(
     Buffer::events(capture.source())?.collected(capture, Some(roster))
 }
 
-pub fn native_failures_from_original(
-    original: &dyn OriginalProjection<NativeProjection>,
-) -> Result<RetainedFailureReport> {
+pub fn native_failures_from_original(original: &NativeProjection<'_>) -> Result<RetainedFailureReport> {
     Buffer::events(original.source())?.replay(original, None)
 }
 
@@ -90,11 +86,7 @@ impl<'a> Buffer<'a> {
         Ok(capture.with_report(report))
     }
 
-    fn replay(
-        self,
-        original: &dyn OriginalProjection<NativeProjection>,
-        roster: Option<&Roster>,
-    ) -> Result<RetainedFailureReport> {
+    fn replay(self, original: &NativeProjection<'_>, roster: Option<&Roster>) -> Result<RetainedFailureReport> {
         let source = original.source();
         let native = source.observation.snapshot().ok_or_else(unsupported)?;
         let [input]: [CapturedState<'_>; 1] =

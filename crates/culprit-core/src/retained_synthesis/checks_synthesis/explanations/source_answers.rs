@@ -1,7 +1,6 @@
 //! Native answers select already verified context for an incident explanation.
 use super::{
-    DiagnosticEpisode, Explanation, IncidentReferences, OriginalProjection, Result, Roster, TelemetryRecord, invalid,
-    locate_error,
+    DiagnosticEpisode, Explanation, IncidentReferences, Result, Roster, TelemetryRecord, invalid, locate_error,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::remap_integrity;
@@ -15,7 +14,7 @@ type AnswerCapture<'a> = culprit_evidence::original_projection::references::Inde
 
 struct AnswerOriginals<'index, 'a> {
     result: &'index AnswerCapture<'a>,
-    basis: Option<(&'a dyn OriginalProjection<NativeProjection>, usize)>,
+    basis: Option<(&'a NativeProjection<'a>, usize)>,
 }
 
 pub fn append(
@@ -59,7 +58,7 @@ pub fn append(
 }
 
 fn response_rows<'a>(
-    result: &'a dyn OriginalProjection<NativeProjection>,
+    result: &'a NativeProjection<'a>,
     focus: &SourceReadFocus,
 ) -> Result<Option<culprit_evidence::original_projection::references::AnswerRows<'a, TelemetryRecord>>> {
     culprit_evidence::original_projection::references::answer_rows::<

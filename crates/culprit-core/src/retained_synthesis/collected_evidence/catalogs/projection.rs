@@ -1,6 +1,6 @@
 use super::{
-    CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, OriginalProjection, Result, SnapshotDataset,
-    StateSnapshotDescription, TelemetryRecord,
+    CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, Result, SnapshotDataset, StateSnapshotDescription,
+    TelemetryRecord,
 };
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::invalid;
@@ -17,7 +17,7 @@ pub trait CatalogProjection {
         catalog: &mut CatalogContext,
         native: &StateSnapshotDescription,
         input: u16,
-        original: &dyn OriginalProjection<NativeProjection>,
+        original: &NativeProjection<'_>,
     ) -> Result<()>;
 
     fn finish(self: Box<Self>, _catalog: &mut CatalogContext) {}
@@ -31,7 +31,7 @@ impl CatalogProjection for SettingsOnly {
         catalog: &mut CatalogContext,
         _: &StateSnapshotDescription,
         _: u16,
-        _: &dyn OriginalProjection<NativeProjection>,
+        _: &NativeProjection<'_>,
     ) -> Result<()> {
         catalog.coverage.issue(Issue::PartialCatalog);
         Ok(())
@@ -44,7 +44,7 @@ pub(crate) fn project_sqlite_catalog(
     context: &mut CatalogContext,
     native: &StateSnapshotDescription,
     input: u16,
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
 ) -> Result<bool> {
     use culprit_sqlite_knowledge::retained_catalog::{self, RecordedRow};
 
@@ -72,7 +72,7 @@ impl CatalogContext {
     pub(super) fn project(
         &mut self,
         input: u16,
-        original: &dyn OriginalProjection<NativeProjection>,
+        original: &NativeProjection<'_>,
         owner: &EngineId,
         projection: &mut dyn CatalogProjection,
     ) -> Result<()> {

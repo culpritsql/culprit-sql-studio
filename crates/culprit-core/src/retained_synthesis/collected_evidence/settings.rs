@@ -1,7 +1,6 @@
 //! One native settings original feeds the installed pure pipeline without current catalog claims.
 use super::{
-    AnalysisOrigin, OriginalProjection, Result, RetainedAccess, Roster, SourceState, finish_retained_report, invalid,
-    settings_snapshot_in,
+    AnalysisOrigin, Result, RetainedAccess, Roster, SourceState, finish_retained_report, invalid, settings_snapshot_in,
 };
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{Report, telemetry::*};
@@ -22,7 +21,7 @@ pub struct RetainedSettingsAnalysis {
 }
 
 pub fn analyze_settings_original_in(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
 ) -> Result<RetainedSettingsAnalysis> {
@@ -34,7 +33,7 @@ pub fn analyze_settings_original_in(
 }
 
 pub(super) fn analyze_settings_original_impl(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     engine: RetainedAccess<'_>,
 ) -> Result<RetainedSettingsAnalysis> {
@@ -44,7 +43,7 @@ pub(super) fn analyze_settings_original_impl(
 
 /// The role limitation and the eventual findings refer to the same qualified native read.
 pub(in crate::retained_synthesis) struct SettingsProjection<'a> {
-    original: &'a dyn OriginalProjection<NativeProjection>,
+    original: &'a NativeProjection<'a>,
     metadata: &'a NativeSettingsContext,
     observed_until: &'a str,
     settings: Vec<Setting>,
@@ -102,7 +101,7 @@ impl<'a> SettingsProjection<'a> {
     pub(in crate::retained_synthesis) fn role_limitation(&self) -> Option<DerivedContextIssue> {
         self.recovery_limited.then_some(DerivedContextIssue::MaintenanceInactiveInRecovery)
     }
-    pub(in crate::retained_synthesis) fn original(&self) -> &'a dyn OriginalProjection<NativeProjection> {
+    pub(in crate::retained_synthesis) fn original(&self) -> &'a NativeProjection<'a> {
         self.original
     }
     pub(in crate::retained_synthesis) fn analyze(

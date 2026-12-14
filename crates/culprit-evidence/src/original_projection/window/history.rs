@@ -1,8 +1,8 @@
 //! A measured history keeps its full denominator even when some application statements
 //! cannot be shown. Only an authenticated native binding may identify a statement or plan.
 use super::{
-    MeasuredWorkload, OriginalProjection, OriginalProjectionTypes, Population, PreparedPopulation, Query, hours,
-    invalid, populations::NativeRows,
+    MeasuredWorkload, OriginalProjection, Population, PreparedPopulation, Query, hours, invalid,
+    populations::NativeRows,
 };
 use crate::original_projection::waits::WaitProjection;
 use culprit_model::{
@@ -100,15 +100,15 @@ impl<'a, D: index::HistoryDomain> index::QueryHistory<'a, D> {
 }
 
 impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
-    fn prepare<D, F, C, R, W>(
+    fn prepare<F, C, R, W>(
         &self,
-        capture: &dyn OriginalProjection<D>,
+        capture: &OriginalProjection<'_, Row>,
         resolve: impl Fn(&StatementReferences) -> Result<BoundDefinitions<'a>>,
         parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
         remote: RemoteSummary<Row, Pages, R>,
     ) -> Result<Population<PlanWire<F>, C, R, W>>
     where
-        D: OriginalProjectionTypes<Row = ExportedRecord<Row>>,
+        Row: culprit_protocol::RetainedRecord,
         F: NativePlanFacts,
         W: From<WaitStat>,
     {

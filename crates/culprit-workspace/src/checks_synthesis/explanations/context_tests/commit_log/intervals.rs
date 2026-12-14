@@ -5,7 +5,6 @@ use crate::capture_fixtures::commit_pipeline::intervals::{
     CommitPipelineIntervalCase as Case, commit_pipeline_interval_fixture,
 };
 use culprit_core::evidence::EvidenceCapture;
-use culprit_core::evidence::NativeProjection;
 use culprit_model::MeasurementScope;
 use culprit_model::derived_diagnosis::DerivedAttributionStatus;
 use culprit_model::plan::digest;
@@ -181,8 +180,7 @@ async fn zero_or_missing_timing_and_no_recorded_work_never_prove_fast_storage_or
 async fn incomplete_eof_or_changed_original_counter_receipt_cannot_supply_an_interval() {
     let captures = Box::pin(originals(Case::Postgres17, 1_263_000)).await;
     let original = captures.iter().map(|capture| capture.verified_original().unwrap()).collect::<Vec<_>>();
-    let borrowed =
-        original.iter().map(|capture| capture as &dyn OriginalProjection<NativeProjection>).collect::<Vec<_>>();
+    let borrowed = original.iter().collect::<Vec<_>>();
     let mut input = super::super::super::commit_pipeline::inputs(&borrowed, original[0].original()).unwrap();
     let reference = original[0].reference(0).unwrap();
     input[2].rows.clear();

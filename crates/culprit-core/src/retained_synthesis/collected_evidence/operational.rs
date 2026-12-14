@@ -5,8 +5,8 @@ use crate::evidence::{NativeProjection, NativeRange};
 use culprit_evidence::original_projection::state::CapturedRows;
 mod mssql;
 use super::{
-    AnalysisOrigin, AnalysisPolicy, OriginalProjection, Result, RetainedAccess, Roster, SourceOutcome, SourceState,
-    catalogs, finish_retained_report, invalid, source_id,
+    AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, SourceOutcome, SourceState, catalogs,
+    finish_retained_report, invalid, source_id,
 };
 use crate::{Pressure, Report, telemetry::*};
 use culprit_evidence::original_projection::analysis::report_limitations;
@@ -22,7 +22,7 @@ pub struct RetainedOperationalAnalysis {
     pub(crate) measured: OperationalEvidence,
 }
 
-pub fn supports_operational(original: &dyn OriginalProjection<NativeProjection>) -> bool {
+pub fn supports_operational(original: &NativeProjection<'_>) -> bool {
     original.source().target.database().is_some()
         && (original.source().observation.events().is_some()
             || original.source().observation.snapshot().is_some_and(|snapshot| match snapshot.dataset {
@@ -33,7 +33,7 @@ pub fn supports_operational(original: &dyn OriginalProjection<NativeProjection>)
 }
 
 pub fn analyze_operational_original_in(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     catalogs: &catalogs::CatalogContext,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
@@ -51,7 +51,7 @@ pub fn analyze_operational_original_in(
 }
 
 pub(crate) fn analyze_operational_original_registered(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     catalogs: &catalogs::CatalogContext,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
@@ -156,7 +156,7 @@ fn record_posture_collected(snapshot: &mut Snapshot) {
 }
 
 fn populate_deadlocks(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     snapshot: &mut Snapshot,
     engine: RetainedAccess<'_>,
     measured: &mut OperationalEvidence,

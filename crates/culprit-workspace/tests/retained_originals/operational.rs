@@ -3,7 +3,6 @@ use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::{source_id, telemetry::*};
 use culprit_evidence::analytical::evidence::*;
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{EngineId, Roster, coverage::SourceState};
 use culprit_model::{coverage::StateSourceCoverage, error_detail::DeliveryProblem};
@@ -559,7 +558,7 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
         .transition_source_read(&focus, SourceReadStageState::Answered { answer: Box::new(answer) })
         .unwrap();
     episode.report = None;
-    let originals: [&dyn OriginalProjection<NativeProjection>; 1] = [&original];
+    let originals: [&NativeProjection<'_>; 1] = [&original];
     let explanations = IncidentExplanations::new(&originals);
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     assert!(explanations.for_episode_in(&episode, &roster).unwrap().mechanism.is_some());

@@ -1,8 +1,8 @@
 //! Bind admitted native records to the registered catalog interpreter. Only this
 //! layer sees both the concrete record union and the original receipt positions.
 use super::{
-    CatalogContext, CatalogProjection, ObjectDefinitionFact, ObjectDefinitionRecord, OriginalProjection, Result,
-    SnapshotDataset, StateSnapshotDescription, TelemetryRecord,
+    CatalogContext, CatalogProjection, ObjectDefinitionFact, ObjectDefinitionRecord, Result, SnapshotDataset,
+    StateSnapshotDescription, TelemetryRecord,
 };
 use crate::evidence::NativeProjection;
 use culprit_model::catalog::{ConstraintIssue, NativeCatalogCounters, NativeCatalogDefinition};
@@ -22,9 +22,7 @@ use culprit_yugabyte_knowledge::catalog_scan::{
 };
 use std::collections::BTreeMap;
 
-fn counter_sets(
-    original: &dyn OriginalProjection<NativeProjection>,
-) -> impl Iterator<Item = Option<&NativeCounterSet>> {
+fn counter_sets<'a>(original: &'a NativeProjection<'a>) -> impl Iterator<Item = Option<&'a NativeCounterSet>> {
     original.records().iter().map(|row| match &row.row().record {
         TelemetryRecord::Operational(crate::Observation {
             body: crate::ObservationBody::CounterSet(native), ..
@@ -33,9 +31,7 @@ fn counter_sets(
     })
 }
 
-fn catalog_points(
-    original: &dyn OriginalProjection<NativeProjection>,
-) -> impl Iterator<Item = Option<&NativeCatalogCounters>> {
+fn catalog_points<'a>(original: &'a NativeProjection<'a>) -> impl Iterator<Item = Option<&'a NativeCatalogCounters>> {
     original.records().iter().map(|row| match &row.row().record {
         TelemetryRecord::Operational(crate::Observation {
             body: crate::ObservationBody::CatalogCounters(native),
@@ -45,9 +41,9 @@ fn catalog_points(
     })
 }
 
-fn catalog_definitions(
-    original: &dyn OriginalProjection<NativeProjection>,
-) -> impl Iterator<Item = Option<&NativeCatalogDefinition>> {
+fn catalog_definitions<'a>(
+    original: &'a NativeProjection<'a>,
+) -> impl Iterator<Item = Option<&'a NativeCatalogDefinition>> {
     original.records().iter().map(|row| match &row.row().record {
         TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
             fact: ObjectDefinitionFact::NativeCatalog(native),
@@ -63,7 +59,7 @@ impl CatalogProjection for TableEngines {
         catalog: &mut CatalogContext,
         native: &StateSnapshotDescription,
         input: u16,
-        original: &dyn OriginalProjection<NativeProjection>,
+        original: &NativeProjection<'_>,
     ) -> Result<()> {
         let Some(database) = original.source().target.database() else {
             catalog.coverage.issue(Issue::PartialCatalog);
@@ -88,7 +84,7 @@ impl CatalogProjection for TableEngines {
 fn relation_definitions(
     relations: &mut Relations,
     dataset: SnapshotDataset,
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     check: fn(&BTreeMap<String, String>) -> Option<ConstraintIssue>,
 ) -> ProjectedCatalog {
     let rows = catalog_definitions(original);
@@ -106,7 +102,7 @@ impl CatalogProjection for PostgresCatalog {
         catalog: &mut CatalogContext,
         native: &StateSnapshotDescription,
         input: u16,
-        original: &dyn OriginalProjection<NativeProjection>,
+        original: &NativeProjection<'_>,
     ) -> Result<()> {
         let projected = match native.dataset {
             SnapshotDataset::Tables => tables(counter_sets(original)),
@@ -128,7 +124,7 @@ impl CatalogProjection for YugabyteCatalog {
         catalog: &mut CatalogContext,
         native: &StateSnapshotDescription,
         input: u16,
-        original: &dyn OriginalProjection<NativeProjection>,
+        original: &NativeProjection<'_>,
     ) -> Result<()> {
         let projected = match native.dataset {
             SnapshotDataset::Tables => YugabyteCatalog::tables(catalog_points(original)),

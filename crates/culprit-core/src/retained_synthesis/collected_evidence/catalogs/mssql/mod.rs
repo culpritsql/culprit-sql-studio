@@ -1,8 +1,8 @@
 //! Bind the authenticated row envelope once. SQL Server owns catalog
 //! membership, subject coherence and native to portable projection.
 use super::{
-    CatalogContext, CatalogProjection, CatalogSelection, ObjectDefinitionFact, ObjectDefinitionRecord,
-    OriginalProjection, Result, SnapshotDataset, StateSnapshotDescription, TelemetryRecord,
+    CatalogContext, CatalogProjection, CatalogSelection, ObjectDefinitionFact, ObjectDefinitionRecord, Result,
+    SnapshotDataset, StateSnapshotDescription, TelemetryRecord,
 };
 use crate::{
     ObservationBody,
@@ -12,7 +12,7 @@ use crate::{
 use culprit_model::derived_diagnosis::DerivedContextIssue as Issue;
 use culprit_mssql::synthesis::catalog_projection::RetainedCatalog;
 
-fn facts(original: &dyn OriginalProjection<NativeProjection>) -> impl Iterator<Item = Option<&MssqlFact>> + Clone {
+fn facts<'a>(original: &'a NativeProjection<'a>) -> impl Iterator<Item = Option<&'a MssqlFact>> + Clone {
     original.records().iter().map(|row| {
         let record = &row.row().record;
         let fact = match record {
@@ -49,7 +49,7 @@ impl CatalogProjection for RetainedCatalog {
         catalog: &mut CatalogContext,
         native: &StateSnapshotDescription,
         input: u16,
-        original: &dyn OriginalProjection<NativeProjection>,
+        original: &NativeProjection<'_>,
     ) -> Result<()> {
         let projected = RetainedCatalog::project(self, native.dataset, facts(original));
         let complete = catalog.provenance.append(input, projected, &mut catalog.rows)?;

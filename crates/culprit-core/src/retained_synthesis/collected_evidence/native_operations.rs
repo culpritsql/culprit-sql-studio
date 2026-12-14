@@ -8,7 +8,6 @@ use crate::{
     Finding, LocalCaptureAnalysisKind, LocalSnapshotReport, SnapshotDraft as Snapshot, WindowTelemetry, telemetry::*,
 };
 use culprit_check_kit::Contributions;
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{Engine, Result, Roster, SourceId};
 use culprit_protocol::DiagnosticCaptureRef;
@@ -35,19 +34,11 @@ pub trait OperationalProjection: Send + Sync {
     }
     fn populate(&self, read: &CapturedOperationalRead, snapshot: &mut Snapshot, roster: &Roster) -> Result<()>;
     fn includes(&self, row: &TelemetryRecord, finding: &Finding) -> bool;
-    fn representative(
-        &self,
-        original: &dyn OriginalProjection<NativeProjection>,
-        finding: &Finding,
-    ) -> Result<Option<DerivedQuery>>;
+    fn representative(&self, original: &NativeProjection<'_>, finding: &Finding) -> Result<Option<DerivedQuery>>;
     fn accepts_original(&self, _source: &CollectionDescription, _record: &TelemetryRecord) -> bool {
         true
     }
-    fn explain_original(
-        &self,
-        _original: &dyn OriginalProjection<NativeProjection>,
-        _position: usize,
-    ) -> Result<Option<Explanation>> {
+    fn explain_original(&self, _original: &NativeProjection<'_>, _position: usize) -> Result<Option<Explanation>> {
         Ok(None)
     }
     fn qualify_window(
@@ -59,12 +50,8 @@ pub trait OperationalProjection: Send + Sync {
     }
 }
 
-type CatalogProjection = fn(
-    &mut super::catalogs::CatalogContext,
-    &StateSnapshotDescription,
-    u16,
-    &dyn OriginalProjection<NativeProjection>,
-) -> Result<bool>;
+type CatalogProjection =
+    fn(&mut super::catalogs::CatalogContext, &StateSnapshotDescription, u16, &NativeProjection<'_>) -> Result<bool>;
 
 type CatalogSection =
     fn(&CollectionDescription, &[&TelemetryRecord], bool) -> Result<Option<culprit_model::GenericSection>>;
@@ -216,7 +203,7 @@ pub(super) fn project_declared_catalog(
     context: &mut super::catalogs::CatalogContext,
     native: &StateSnapshotDescription,
     input: u16,
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
 ) -> Result<bool> {
     let Some(read) = DeclaredCapture::from_description(original.source())? else { return Ok(false) };
     let ReadProjection::Catalog { project, .. } = read.registration.meaning else { return Ok(false) };

@@ -1,14 +1,10 @@
-//! Borrowed analysis input and the privately constructed warehouse adapter.
-//! The public projection interface is not a proof/capability and invents no warehouse range.
-use crate::{
-    analytical::evidence::{EvidenceCapture, EvidenceDomain},
-    delivery::range::RangeDomain,
+//! A shared view over local journal and analytical archive rows. Read authority stays with the reader.
+use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain};
+use culprit_model::{CaptureIdentity, Result, Roster, error_detail::DeliveryProblem, locate_error};
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, EvidenceGap, ExportedRecord, MAX_SYNTHESIS_CAPTURES,
+    ReferenceCoverage, ReplaySource, RetainedRecord, TelemetryStream,
 };
-use culprit_model::locate_error;
-use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
-use culprit_protocol::TelemetryStream;
-use culprit_protocol::{DiagnosticCaptureRef, ReferenceCoverage};
-use culprit_protocol::{EvidenceGap, MAX_SYNTHESIS_CAPTURES, ReplaySource};
 
 pub mod activity;
 pub mod analysis;
@@ -28,23 +24,20 @@ pub mod statements;
 pub mod wait_intervals;
 pub mod waits;
 pub mod window;
-pub use proof::{
-    ExportProjection, OriginalOwners, OriginalProjection, OriginalProjectionRecord, OriginalProjectionTypes,
-    validate_native_records_in,
-};
+pub use proof::{OriginalOwners, OriginalProjectionRecord, validate_native_records_in};
 
 pub use domain::{CaptureDomain, RecordBinding};
 pub(crate) use domain::{ExportCapture, authenticate_row};
 
 /// Caller-ordered originals with distinct capture identities. The selection borrows existing
 /// receipts. It cannot grant access to another reader or substitute a derived report for a source.
-pub struct SelectedOriginals<'a, D: OriginalProjectionTypes> {
-    originals: &'a [&'a dyn OriginalProjection<D>],
-    primary: &'a dyn OriginalProjection<D>,
+pub struct SelectedOriginals<'a, D: RetainedRecord> {
+    originals: &'a [&'a OriginalProjection<'a, D>],
+    primary: &'a OriginalProjection<'a, D>,
 }
 
-impl<'a, D: OriginalProjectionTypes> SelectedOriginals<'a, D> {
-    pub fn check(originals: &'a [&'a dyn OriginalProjection<D>]) -> Result<Self>
+impl<'a, D: RetainedRecord> SelectedOriginals<'a, D> {
+    pub fn check(originals: &'a [&'a OriginalProjection<'a, D>]) -> Result<Self>
     where
         D::Source: ReplaySource,
     {
@@ -63,20 +56,13 @@ impl<'a, D: OriginalProjectionTypes> SelectedOriginals<'a, D> {
         Ok(Self { originals, primary })
     }
 
-    pub fn primary(&self) -> &'a dyn OriginalProjection<D> {
+    pub fn primary(&self) -> &'a OriginalProjection<'a, D> {
         self.primary
     }
 
-    pub fn all(&self) -> &'a [&'a dyn OriginalProjection<D>] {
+    pub fn all(&self) -> &'a [&'a OriginalProjection<'a, D>] {
         self.originals
     }
-}
-
-/// Borrow journal and warehouse proofs without rematerializing their rows or changing caller order.
-pub fn borrow_originals<D: OriginalProjectionTypes>(
-    proofs: &[impl OriginalProjection<D>],
-) -> Vec<&dyn OriginalProjection<D>> {
-    proofs.iter().map(|proof| proof as &dyn OriginalProjection<D>).collect()
 }
 
 /// Admit the selected rows after the reader has authenticated their receipt and membership.
@@ -112,7 +98,7 @@ pub fn admit_captures_in<'a, D: EvidenceDomain>(
 
 /// A local journal proof and an analytical archive proof have the same owner semantics.
 pub fn admit_originals_in<Row: culprit_protocol::RetainedRecord>(
-    originals: &[&dyn OriginalProjection<ExportProjection<Row>>],
+    originals: &[&OriginalProjection<'_, Row>],
     roster: &Roster,
 ) -> Result<()> {
     admit_selection(originals.iter().copied(), roster, |owners, original| {
@@ -140,50 +126,79 @@ pub fn validate_native_records<'a, Row: culprit_protocol::RetainedRecord + 'a>(
     validate_native_records_in(&ExportCapture::<Row>::new(), source, rows)
 }
 
-/// Structural row qualification remains below the transport-specific proof wrappers. Every ordinal here is
-/// zero-based in its original stream; destination RowReceipt ordinals are converted once by the warehouse adapter.
-pub struct VerifiedOriginal<'a, D: EvidenceDomain> {
-    source: &'a <D as RangeDomain>::Source,
-    original: DiagnosticCaptureRef,
-    rows: Vec<OriginalProjectionRecord<'a, culprit_protocol::ExportedRecord<D::Row>>>,
-    coverage: &'a ReferenceCoverage,
-    captured_rows: Vec<(TelemetryStream, u32)>,
-    collected_from: &'a str,
-    collected_until: &'a str,
-    gaps: &'a [EvidenceGap],
+/// Input to pure analysis. The values describe an original but grant no proof of custody.
+/// Readers authenticate the selection before use. Ordinals are zero-based in the original
+/// stream, independent of the order in which the records were delivered.
+#[derive(Clone)]
+pub struct OriginalProjection<'a, Row: RetainedRecord> {
+    pub source: &'a Row::Source,
+    pub receipt: DiagnosticCaptureRef,
+    pub rows: Vec<OriginalProjectionRecord<'a, ExportedRecord<Row>>>,
+    pub coverage: &'a ReferenceCoverage,
+    pub streams: Vec<(TelemetryStream, u32)>,
+    pub collected_from: &'a str,
+    pub collected_until: &'a str,
+    pub gaps: &'a [EvidenceGap],
 }
-impl<D: EvidenceDomain> OriginalProjection<ExportProjection<D::Row>> for VerifiedOriginal<'_, D> {
-    fn source(&self) -> &D::Source {
+
+impl<'a, Row: RetainedRecord> OriginalProjection<'a, Row> {
+    pub fn source(&self) -> &'a Row::Source {
         self.source
     }
-    fn original(&self) -> &DiagnosticCaptureRef {
-        &self.original
+
+    pub fn original(&self) -> &DiagnosticCaptureRef {
+        &self.receipt
     }
-    fn records(&self) -> &[OriginalProjectionRecord<'_, culprit_protocol::ExportedRecord<D::Row>>] {
+
+    pub fn records(&self) -> &[OriginalProjectionRecord<'a, ExportedRecord<Row>>] {
         &self.rows
     }
-    fn reference_coverage(&self) -> &ReferenceCoverage {
+
+    pub fn reference_coverage(&self) -> &'a ReferenceCoverage {
         self.coverage
     }
-    fn captured_rows(&self, stream: TelemetryStream) -> Option<u32> {
-        self.captured_rows.iter().find_map(|(known, rows)| (*known == stream).then_some(*rows))
+
+    pub fn captured_rows(&self, stream: TelemetryStream) -> Option<u32> {
+        self.streams.iter().find_map(|(known, rows)| (*known == stream).then_some(*rows))
     }
-    fn selected_streams(&self) -> Box<dyn Iterator<Item = TelemetryStream> + '_> {
-        Box::new(self.captured_rows.iter().map(|(stream, _)| *stream))
+
+    pub fn selected_streams(&self) -> impl Iterator<Item = TelemetryStream> + '_ {
+        self.streams.iter().map(|(stream, _)| *stream)
     }
-    fn collected_from(&self) -> &str {
+
+    pub fn collected_from(&self) -> &'a str {
         self.collected_from
     }
-    fn collected_until(&self) -> &str {
+
+    pub fn collected_until(&self) -> &'a str {
         self.collected_until
     }
-    fn gaps(&self) -> &[EvidenceGap] {
+
+    pub fn gaps(&self) -> &'a [EvidenceGap] {
         self.gaps
     }
+
+    pub fn capture(&self) -> &CaptureIdentity {
+        &self.receipt.capture
+    }
+
+    pub fn capture_manifest_sha256(&self) -> &str {
+        &self.receipt.manifest_sha256
+    }
+
+    pub fn is_read_complete(&self) -> bool {
+        self.gaps.is_empty()
+    }
+
+    pub fn reference(&self, position: usize) -> Result<DiagnosticEvidenceRef> {
+        let row = self.rows.get(position).ok_or_else(|| locate_error!(invalid()))?;
+        row.reference(self.source, &self.receipt)
+    }
 }
+
 impl<D: EvidenceDomain> EvidenceCapture<D> {
     /// Existing warehouse intake remains responsible for publication, row proof, EOF and recovery authentication.
-    pub fn verified_original(&self) -> Result<VerifiedOriginal<'_, D>> {
+    pub fn verified_original(&self) -> Result<OriginalProjection<'_, D::Row>> {
         let source = self.source();
         let original = DiagnosticCaptureRef {
             capture: self.capture().clone(),
@@ -215,12 +230,12 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
                 Ok((stream, self.captured_rows(stream).ok_or_else(|| locate_error!(invalid()))?))
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(VerifiedOriginal {
+        Ok(OriginalProjection {
             source,
-            original,
+            receipt: original,
             rows,
             coverage: self.reference_coverage(),
-            captured_rows,
+            streams: captured_rows,
             collected_from: self.collected_from(),
             collected_until: self.collected_until(),
             gaps: self.gaps(),

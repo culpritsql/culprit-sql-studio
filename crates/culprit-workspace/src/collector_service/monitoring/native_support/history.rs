@@ -54,7 +54,6 @@ mod tests {
     use crate::collected_evidence::RetainedEvidenceFixture;
 
     use crate::capture_fixtures::incident_history::IncidentHistoryCase;
-    use culprit_evidence::original_projection::OriginalProjection;
 
     #[tokio::test]
     async fn retained_resolved_history_keeps_first_and_resolution_when_no_terminal_episode_is_in_the_working_set() {

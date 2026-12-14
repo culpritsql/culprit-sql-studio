@@ -1,6 +1,6 @@
 //! A cleanup episode starts at the selected point. A report's other mechanisms
 //! supply context only when the same original proves their native source and key.
-use super::{ExportProjection, OriginalProjection, invalid, references::reference_at};
+use super::{OriginalProjection, invalid};
 use culprit_model::{Result, cleanup_report::CleanupReport, locate_error, message};
 use culprit_protocol::{
     NativeRecordIdentity, RetainedRecord, derived_diagnosis::explanation::IncidentExplanation,
@@ -9,7 +9,7 @@ use culprit_protocol::{
 use std::collections::HashMap;
 
 pub fn incident<Row: RetainedRecord, Q>(
-    original: &dyn OriginalProjection<ExportProjection<Row>>,
+    original: &OriginalProjection<'_, Row>,
     position: usize,
     report: CleanupReport,
 ) -> Result<IncidentExplanation<Q>> {
@@ -38,7 +38,7 @@ pub fn incident<Row: RetainedRecord, Q>(
         let key = (sibling.reference.source.clone(), sibling.reference.observation_key.clone());
         let index =
             positions.remove(&key).filter(|&index| index != position).ok_or_else(|| locate_error!(invalid()))?;
-        let reference = reference_at(original, index)?;
+        let reference = original.reference(index)?;
         answer.merge_followup(IncidentExplanation::words(
             &sibling.explanation,
             &sibling.investigation,

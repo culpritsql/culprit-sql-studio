@@ -9,7 +9,6 @@ use crate::collected_resource_analysis::CollectedResourceAnalysis;
 use crate::evidence::NativeProjection;
 use crate::facts::CleanupObservation;
 use crate::retained_synthesis::remap_integrity;
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_model::{cleanup_report::CleanupReport, locate_error};
 use culprit_mssql::operations::reads::cleanup::{CleanupFamily, RetainedCleanup, has_local_cleanup_owner};
 use culprit_protocol::SourcePartition;
@@ -31,7 +30,7 @@ pub fn cleanup(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<Cl
     Ok(capture.with_report(report))
 }
 
-pub fn from_original(original: &dyn OriginalProjection<NativeProjection>) -> Result<CleanupReport> {
+pub fn from_original(original: &NativeProjection<'_>) -> Result<CleanupReport> {
     let source = original.source();
     let native = source.observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     if !matches!(native.dataset, SnapshotDataset::Cleanup | SnapshotDataset::Operational)

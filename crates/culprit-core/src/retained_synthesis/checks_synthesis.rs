@@ -1,7 +1,7 @@
 //! One pure host adapter reuses the existing diagnosis pipeline and original-evidence interpreters.
 //! Native acquisition, durable scheduling, authentication and publication stay with their existing owners.
 
-use crate::evidence::{NativeProjection, NativeRange};
+use crate::evidence::NativeRange;
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::{Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
@@ -11,7 +11,7 @@ use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagno
 
 use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
 use culprit_evidence::original_projection::{
-    OriginalProjection, SelectedOriginals,
+    SelectedOriginals,
     catalog::{CatalogSource, selection::CatalogInputs},
     changes::ChangePlan,
     finding::FindingRows,
@@ -94,7 +94,7 @@ impl ChecksSynthesizer {
     /// checks before consulting the roster, running any check or returning a native projection.
     pub fn prepare<'a>(
         &'a self,
-        selection: SelectedOriginals<'a, NativeProjection>,
+        selection: SelectedOriginals<'a, TelemetryRecord>,
         roster: &'a Roster,
     ) -> Result<NativeReplay<'a>> {
         let primary = selection.primary();
@@ -155,7 +155,7 @@ impl ReplaySource for CollectionDescription {
 }
 
 pub struct NativeReplay<'a> {
-    selection: SelectedOriginals<'a, NativeProjection>,
+    selection: SelectedOriginals<'a, TelemetryRecord>,
     revisions: Option<incidents::Batch<'a>>,
     builder: &'a dyn ReportPartsBuilder,
     native_meaning: &'a NativeMeaning,

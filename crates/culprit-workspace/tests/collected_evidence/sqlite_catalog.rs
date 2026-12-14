@@ -93,8 +93,8 @@ async fn selected_file_catalog_reopens_with_only_observed_structure() {
     std::fs::remove_file(path).unwrap();
     let verified = originals.iter().map(|capture| capture.verified_original().unwrap()).collect::<Vec<_>>();
     let primary = &verified[3];
-    let companions: [&dyn culprit_evidence::original_projection::OriginalProjection<culprit_core::evidence::NativeProjection>;
-        4] = [primary, &verified[0], &verified[1], &verified[2]];
+    let companions: [&culprit_core::evidence::NativeProjection<'_>; 4] =
+        [primary, &verified[0], &verified[1], &verified[2]];
     let projected = CatalogContext::from_catalog_primary_in(primary, &companions, &roster).unwrap();
     assert!(projected.issues().contains(&DerivedContextIssue::PartialCatalog));
     assert_eq!(projected.inputs(), [0, 1, 2, 3]);
@@ -239,8 +239,6 @@ async fn selected_catalog_details_keep_exact_values_after_the_file_is_gone() {
 }
 
 fn assert_sequence_replay(archive: &culprit_core::evidence::EvidenceCapture, roster: Arc<culprit_model::Roster>) {
-    use culprit_evidence::original_projection::OriginalProjection;
-
     let analyzer = culprit_workspace::ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "sequence-catalog-test",

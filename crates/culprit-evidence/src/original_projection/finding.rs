@@ -1,6 +1,6 @@
 //! Preserve every available receipt for a check's named queries. A single measured
 //! contribution cannot supply the SQL of a finding about several queries.
-use super::{OriginalProjection, OriginalProjectionTypes, invalid, references::reference_at};
+use super::{OriginalProjection, invalid};
 use culprit_model::{FindingId, Profile, derived_diagnosis::DerivedGuidance};
 use culprit_model::{
     Result,
@@ -112,7 +112,7 @@ pub struct OperationalEvidence {
 }
 
 impl OperationalEvidence {
-    pub fn bind<D: OriginalProjectionTypes>(original: &dyn OriginalProjection<D>) -> Self {
+    pub fn bind<D: culprit_protocol::RetainedRecord>(original: &OriginalProjection<'_, D>) -> Self {
         Self { capture: original.original().clone(), measured: Vec::new(), groups: BTreeMap::new() }
     }
 
@@ -124,9 +124,9 @@ impl OperationalEvidence {
         self.groups.entry(group).or_default().push(position);
     }
 
-    pub fn references<D: OriginalProjectionTypes>(
+    pub fn references<D: culprit_protocol::RetainedRecord>(
         &self,
-        original: &dyn OriginalProjection<D>,
+        original: &OriginalProjection<'_, D>,
         facts: &FindingFacts,
         additional: impl IntoIterator<Item = usize>,
     ) -> Result<Vec<DiagnosticEvidenceRef>> {
@@ -137,7 +137,7 @@ impl OperationalEvidence {
             self.measured.iter().filter_map(|&(role, position)| (facts.cause == Some(role)).then_some(position));
         let graphs = facts.deadlock_group().and_then(|group| self.groups.get(group)).into_iter().flatten().copied();
         let positions = selected_positions(measured.chain(graphs).chain(additional))?;
-        positions.into_iter().map(|position| reference_at(original, position)).collect()
+        positions.into_iter().map(|position| original.reference(position)).collect()
     }
 }
 

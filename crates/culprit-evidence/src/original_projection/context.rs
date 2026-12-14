@@ -1,5 +1,5 @@
 //! Carry original receipts, recovery accounting, and explicit gaps into retained analysis.
-use super::{OriginalProjection, VerifiedOriginal, admit_records_in, validate_native_records};
+use super::{OriginalProjection, admit_records_in, validate_native_records};
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceReadMetrics};
 use culprit_model::{Result, Roster};
 use culprit_protocol::collected_analysis::CollectedResourceAnalysis;
@@ -14,7 +14,7 @@ pub type Context<D> = CollectedEvidenceContext<<D as RangeDomain>::Source, Expor
 pub fn verified_in<'a, D: EvidenceDomain>(
     capture: &'a EvidenceCapture<D>,
     roster: &Roster,
-) -> Result<(Context<D>, VerifiedOriginal<'a, D>)> {
+) -> Result<(Context<D>, OriginalProjection<'a, D::Row>)> {
     let original = capture.verified_original()?;
     let records = || original.records().iter().map(|record| record.row());
     validate_native_records(original.source(), records())?;

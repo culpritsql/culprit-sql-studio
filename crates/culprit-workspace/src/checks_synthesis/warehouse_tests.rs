@@ -462,7 +462,6 @@ async fn archived_membership_failures_explain_the_native_verdict_and_recovery_wi
         galera::{GaleraCase, galera_evidence},
         group_replication::{GroupReplicationCase, group_replication_evidence},
     };
-    use culprit_evidence::original_projection::OriginalProjection;
 
     for (source, rows) in [
         galera_evidence(GaleraCase::NonPrimary),

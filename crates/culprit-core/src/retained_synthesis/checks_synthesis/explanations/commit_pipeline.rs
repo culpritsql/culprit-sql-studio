@@ -1,7 +1,7 @@
 //! Native stage words and selected producer candidates reuse the one pure view; no source acquisition/detector.
 use super::{
     DefinitionPayload, DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, Explanation, IncidentReferences,
-    OriginalProjection, ResolvedEngine, Result, TelemetryRecord, invalid,
+    ResolvedEngine, Result, TelemetryRecord, invalid,
 };
 use crate::DerivedQueryIdentity;
 use crate::analysis::commit_pipeline::{Original, OriginalRow};
@@ -79,10 +79,7 @@ pub(super) fn append_in(
 }
 
 // Keep the production and canonical-control inventory identical; unrelated catalogs are not commit context.
-pub fn inputs<'a>(
-    originals: &[&'a dyn OriginalProjection<NativeProjection>],
-    primary: &DiagnosticCaptureRef,
-) -> Result<Vec<Original<'a>>> {
+pub fn inputs<'a>(originals: &[&'a NativeProjection<'a>], primary: &DiagnosticCaptureRef) -> Result<Vec<Original<'a>>> {
     originals
         .iter()
         .copied()

@@ -6,8 +6,8 @@ use crate::{SNAPSHOT_FORMAT, SnapshotDraft as Snapshot, Workload, collected_anal
 use culprit_evidence::original_projection::analysis::{
     AnalysisBudget, MAX_RETAINED_ANALYSIS_BYTES, apply_executable_fix_policy, report_limitations,
 };
+use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::window::history::index::{HistoryInput, QueryHistory};
-use culprit_evidence::original_projection::{OriginalProjection, coverage::RetainedCoverage};
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimitation, CollectedQueryInput, CollectedQueryPopulation};
 use culprit_model::{
     Environment,
@@ -76,7 +76,7 @@ pub fn analyze_with_limit_in(
 }
 
 pub fn analyze_original_with_catalogs_in(
-    capture: &dyn OriginalProjection<NativeProjection>,
+    capture: &NativeProjection<'_>,
     analysis_key: &str,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
@@ -87,7 +87,7 @@ pub fn analyze_original_with_catalogs_in(
 
 /// Inspect each admitted report before its snapshot is projected away.
 pub fn analyze_original_for_findings(
-    capture: &dyn OriginalProjection<NativeProjection>,
+    capture: &NativeProjection<'_>,
     analysis_key: &str,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
@@ -128,7 +128,7 @@ pub(super) fn analyze_history<'policy>(
 }
 /// Comparison uses the same empty historical Snapshot owner, with only the admitted settings populated.
 pub fn settings_snapshot_in(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     settings: Vec<culprit_model::catalog::Setting>,
     taken_at: &str,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
@@ -167,7 +167,7 @@ fn analyze_populations(
 type PreparedPopulation = culprit_evidence::original_projection::window::PreparedPopulation<Workload>;
 
 fn finish_population(
-    capture: &dyn OriginalProjection<NativeProjection>,
+    capture: &NativeProjection<'_>,
     database: &culprit_model::identity::DatabaseIdentity,
     prepared: PreparedPopulation,
     policy: &AnalysisPolicy<'_>,
@@ -205,7 +205,7 @@ fn finish_population(
 }
 
 fn snapshot(
-    capture: &dyn OriginalProjection<NativeProjection>,
+    capture: &NativeProjection<'_>,
     database: culprit_model::identity::DatabaseIdentity,
     workload: Option<Workload>,
     partial: bool,

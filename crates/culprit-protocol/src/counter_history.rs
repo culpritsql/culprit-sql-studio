@@ -162,3 +162,66 @@ impl CounterEndpoint<'_> {
         self.value.get().checked_sub(earlier.value.get()).filter(|delta| *delta > 0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{CounterHistory, HistoryBoundary, HistoryWindow, StateSnapshotDescription};
+
+    fn sample(start: &str, end: &str) -> StateSnapshotDescription<()> {
+        StateSnapshotDescription {
+            dataset: (),
+            observed_from: start.to_owned(),
+            observed_until: end.to_owned(),
+            records: 0,
+            sources: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn selection_and_replay_agree_at_exact_counter_clock_boundaries() {
+        let earlier = sample("2026-01-15T00:00:00Z", "2026-01-15T02:01:00+02:00");
+        for (next, expected) in [
+            ("2026-01-15T00:00:59.999999999Z", Some(HistoryBoundary::AmbiguousClock)),
+            ("2026-01-15T00:01:00Z", Some(HistoryBoundary::AmbiguousClock)),
+            ("2026-01-15T00:01:00.000000001Z", None),
+            ("2026-01-15T01:01:00Z", None),
+            ("2026-01-15T01:01:00.000000001Z", Some(HistoryBoundary::OutsideWindow)),
+        ] {
+            let later = sample(next, next);
+            let previous = HistoryWindow::snapshot(9, &earlier, None).unwrap();
+            let selection = CounterHistory::before(next, vec![previous], 1).unwrap();
+            assert_eq!(selection.boundary, expected, "{next}");
+            assert_eq!(selection.preceding, if expected.is_none() { vec![9] } else { vec![] });
+            assert_eq!(
+                CounterHistory::continuous(earlier.observation_bounds().unwrap(), later.observation_bounds().unwrap(),),
+                expected.is_none(),
+                "{next}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_nearer_interrupted_or_overlapping_counter_read_cannot_be_skipped() {
+        let start = "2026-01-15T00:05:00Z";
+        let first = sample("2026-01-15T00:00:00Z", "2026-01-15T00:01:00Z");
+        let second = sample("2026-01-15T00:02:00Z", "2026-01-15T00:03:00Z");
+        let third = sample("2026-01-15T00:03:30Z", "2026-01-15T00:04:00Z");
+        let readings = vec![
+            HistoryWindow::snapshot(2, &third, None).unwrap(),
+            HistoryWindow::snapshot(0, &first, None).unwrap(),
+            HistoryWindow::snapshot(1, &second, Some(HistoryBoundary::UnqualifiedCapture)).unwrap(),
+        ];
+        let result = CounterHistory::before(start, readings, 2).unwrap();
+        assert_eq!(result.preceding, [2]);
+        assert_eq!(result.boundary, Some(HistoryBoundary::UnqualifiedCapture));
+
+        let touching = sample("2026-01-15T00:03:00Z", "2026-01-15T00:04:00Z");
+        let readings = vec![
+            HistoryWindow::snapshot(2, &touching, None).unwrap(),
+            HistoryWindow::snapshot(1, &second, None).unwrap(),
+        ];
+        let result = CounterHistory::before(start, readings, 2).unwrap();
+        assert!(result.preceding.is_empty());
+        assert_eq!(result.boundary, Some(HistoryBoundary::AmbiguousClock));
+    }
+}

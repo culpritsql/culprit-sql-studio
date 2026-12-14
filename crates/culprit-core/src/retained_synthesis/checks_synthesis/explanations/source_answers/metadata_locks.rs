@@ -1,10 +1,10 @@
 //! The queue and its participants come from one checked activity frame.
-use super::{Explanation, OriginalProjection, Result, Roster};
+use super::{Explanation, Result, Roster};
 use crate::evidence::NativeProjection;
 use crate::telemetry::MetadataLockContextAnswer;
 
 pub(super) fn explain(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     answer: &MetadataLockContextAnswer,
     roster: &Roster,
 ) -> Result<Explanation> {

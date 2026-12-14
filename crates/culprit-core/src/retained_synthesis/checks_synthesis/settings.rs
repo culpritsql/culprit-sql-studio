@@ -2,7 +2,6 @@
 use super::{Finding, FindingContext, Result, SubjectKind, TelemetryRecord};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::collected_evidence::settings::SettingsProjection;
-use culprit_evidence::original_projection::OriginalProjection;
 use culprit_evidence::original_projection::finding::FindingEvidence;
 use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::DerivedFindingScope};
 
@@ -16,7 +15,7 @@ pub(super) fn findings(projection: SettingsProjection<'_>, context: &mut Finding
 }
 
 fn references(
-    original: &dyn OriginalProjection<NativeProjection>,
+    original: &NativeProjection<'_>,
     finding: &Finding,
     native: &dyn crate::engines::NativeEngineSpec,
 ) -> Result<Vec<DiagnosticEvidenceRef>> {

@@ -7,7 +7,7 @@ use super::{
 use crate::evidence::{NativeProjection, NativeRange};
 use crate::{WorkloadNative, telemetry::*};
 use culprit_evidence::original_projection::{
-    OriginalProjection, OriginalProjectionRecord,
+    OriginalProjectionRecord,
     analysis::report_limitations,
     finding::StatementEvidence,
     statements::{CounterRoster, SelectedDefinitions, StatementRecord},
@@ -51,8 +51,8 @@ pub struct EvaluatedStatementCounters {
 }
 
 pub fn analyze_statement_counters_in<'a>(
-    primary: &'a dyn OriginalProjection<NativeProjection>,
-    originals: &[&'a dyn OriginalProjection<NativeProjection>],
+    primary: &'a NativeProjection<'a>,
+    originals: &[&'a NativeProjection<'a>],
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
