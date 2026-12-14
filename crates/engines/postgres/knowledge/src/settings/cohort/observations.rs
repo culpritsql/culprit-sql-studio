@@ -1,4 +1,4 @@
-use super::{PostgresSettingsAdviceLimit, configuration_for_role, project};
+use super::{PostgresSettingsAdviceLimit, catalog_advice_setting, configuration_for_role, project};
 use culprit_model::MeasurementScope;
 use culprit_protocol::settings::{SettingDefaultSource, SettingNature, SettingObservation};
 
@@ -79,6 +79,24 @@ fn native_recovery_or_unknown_role_withholds_primary_maintenance_advice_without_
     setting.value_in_use = Some("128".into());
     setting.unit = Some("MB".into());
     assert_eq!(configuration_for_role(&setting, Some(false)).unwrap().value, "128MB");
+}
+
+#[test]
+fn catalog_advice_omits_inapplicable_settings_without_hiding_invalid_evidence() {
+    let mut setting = native(Some("off"), None);
+    setting.name = "autovacuum".into();
+    assert_eq!(catalog_advice_setting(&setting, Some(true)).unwrap().unwrap().value, "off");
+    for role in [Some(false), None] {
+        assert!(catalog_advice_setting(&setting, role).unwrap().is_none());
+        let mut missing = setting.clone();
+        missing.value_in_use = None;
+        assert_eq!(catalog_advice_setting(&missing, role).unwrap_err(), PostgresSettingsAdviceLimit::UnavailableValue);
+        let mut session = setting.clone();
+        session.scope = MeasurementScope::Session;
+        assert_eq!(catalog_advice_setting(&session, role).unwrap_err(), PostgresSettingsAdviceLimit::SessionValue);
+    }
+    let work_mem = native(Some("4096"), Some("kB"));
+    assert_eq!(catalog_advice_setting(&work_mem, Some(false)).unwrap().unwrap().value, "4MB");
 }
 
 #[test]

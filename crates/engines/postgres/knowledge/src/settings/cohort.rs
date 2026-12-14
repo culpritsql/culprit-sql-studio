@@ -41,9 +41,25 @@ impl PostgresSettingsContext {
     }
 }
 
+/// An inapplicable setting contributes no advice. An absent value or a session
+/// override is a gap in the catalog, even on a standby.
+pub fn catalog_advice_setting(
+    row: &SettingObservation,
+    database_writable: Option<bool>,
+) -> Result<Option<Setting>, PostgresSettingsAdviceLimit> {
+    match configuration_for_role(row, database_writable) {
+        Ok(setting) => Ok(Some(setting)),
+        Err(
+            PostgresSettingsAdviceLimit::RecoveryMaintenanceInactive
+            | PostgresSettingsAdviceLimit::UnqualifiedAcquisition,
+        ) => Ok(None),
+        Err(issue) => Err(issue),
+    }
+}
+
 /// The observed recovery role is independent of session write permission.
 /// Keep a standby's raw facts without diagnosing primary-only maintenance there.
-pub fn configuration_for_role(
+fn configuration_for_role(
     row: &SettingObservation,
     database_writable: Option<bool>,
 ) -> Result<Setting, PostgresSettingsAdviceLimit> {
