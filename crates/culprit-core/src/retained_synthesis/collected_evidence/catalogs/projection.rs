@@ -60,9 +60,9 @@ pub(crate) fn project_sqlite_catalog(
             }) => point.as_ref(),
             _ => return None,
         };
-        Some(RecordedRow { identity: &catalog.identity, kind: &catalog.object_type, properties: &catalog.properties })
+        Some(RecordedRow::from(catalog))
     });
-    let Some(projected) = retained_catalog::project(&native.dataset.qualified_name()?, rows)? else { return Ok(false) };
+    let Some(projected) = retained_catalog::project(&native.dataset, rows)? else { return Ok(false) };
     let complete = context.provenance.append(input, projected, &mut context.rows)?;
     context.coverage.record_native(native, input, complete)?;
     Ok(true)

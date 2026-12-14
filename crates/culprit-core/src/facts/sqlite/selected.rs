@@ -2,32 +2,14 @@
 use crate::{
     Observation, ObservationBody,
     telemetry::{
-        CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SnapshotDataset, SourceObservation,
-        TelemetryRecord,
+        CollectionDescription, ObjectDefinitionFact, ObjectDefinitionRecord, SourceObservation, TelemetryRecord,
     },
 };
-use culprit_model::{MeasurementScope, error::Result, error_detail::CollectionStop, native_counters::NativeCounterSet};
-use culprit_protocol::MeaningKey;
+use culprit_model::{MeasurementScope, error::Result, error_detail::CollectionStop};
 use culprit_sqlite_knowledge::{
-    reads::{self, FileDataset},
+    reads::{self, FileDataset, FileRecipe},
     selected::{self, SelectedRow},
 };
-
-pub fn snapshot_dataset(dataset: FileDataset) -> Option<SnapshotDataset> {
-    Some(match dataset {
-        FileDataset::Settings => SnapshotDataset::Settings,
-        FileDataset::Operational => SnapshotDataset::Operational,
-        FileDataset::Tables => SnapshotDataset::Tables,
-        FileDataset::Indexes => SnapshotDataset::Indexes,
-        FileDataset::Columns => SnapshotDataset::Columns,
-        FileDataset::ForeignKeys => SnapshotDataset::ForeignKeys,
-        FileDataset::Objects => SnapshotDataset::Objects,
-        FileDataset::Triggers => SnapshotDataset::Triggers,
-        FileDataset::Statistics => SnapshotDataset::Statistics,
-        FileDataset::Sequences => SnapshotDataset::Sequences,
-        FileDataset::Sizes | FileDataset::QueryLog | FileDataset::Integrity | FileDataset::WalFile => return None,
-    })
-}
 
 /// A file snapshot has one source. The selected native declaration supplies its name and dataset together.
 pub struct SelectedPageBinding;
@@ -41,14 +23,15 @@ where
         >,
 {
     fn description(&self, header: &selected::SelectedHeader) -> Result<CollectionDescription> {
-        let dataset = snapshot_dataset(header.read.dataset).ok_or_else(invalid)?;
+        let recipe = FileRecipe::from_native(header.read.dataset).ok_or_else(invalid)?;
+        recipe.require_file(&header.database, header.read.source)?;
         Ok(CollectionDescription {
             partition: culprit_protocol::SourcePartition::Target,
             target: header.database.clone().into(),
             source: header.read.source.into(),
             continuity: culprit_model::time::SourceContinuity::Unverified,
             observation: SourceObservation::paged(crate::telemetry::PagedSnapshotDescription {
-                dataset,
+                dataset: recipe.dataset,
                 observed_from: header.observed_from.as_str().into(),
                 sources: vec![header.read.source.into()],
             }),
@@ -85,17 +68,7 @@ fn invalid() -> culprit_model::error::Error {
     CollectionStop::InvalidPage.error()
 }
 
-pub(crate) use culprit_sqlite_knowledge::reads::claims;
-
-pub(crate) fn claims_operational(key: &MeaningKey) -> Result<bool> {
-    let read = reads::selected_read(FileDataset::Operational).ok_or_else(invalid)?;
-    if key.source.as_str() != read.source || key.dataset != SnapshotDataset::Operational.qualified_name()? {
-        return Ok(false);
-    }
-    claims(key)
-}
-
-fn dataset(source: &CollectionDescription) -> Result<FileDataset> {
+fn selection(source: &CollectionDescription) -> Result<FileRecipe<crate::telemetry::NativeDataset>> {
     let (wire, names) = match &source.observation {
         SourceObservation::PagedSnapshot { snapshot, header: None, scope: None } if snapshot.is_valid() => {
             (snapshot.dataset, snapshot.sources.iter().map(String::as_str).collect::<Vec<_>>())
@@ -105,21 +78,17 @@ fn dataset(source: &CollectionDescription) -> Result<FileDataset> {
         }
         _ => return Err(invalid()),
     };
-    let dataset = reads::RECIPES
-        .iter()
-        .map(|(dataset, _)| *dataset)
-        .find(|dataset| snapshot_dataset(*dataset) == Some(wire))
-        .ok_or_else(invalid)?;
-    reads::validate_selected_scope(dataset, &source.target, &source.partition, &source.source, &names)?;
-    Ok(dataset)
+    let recipe = FileRecipe::from_snapshot(&wire).ok_or_else(invalid)?;
+    recipe.validate_scope(&source.target, &source.partition, &source.source, &names)?;
+    Ok(recipe)
 }
 
 pub(crate) fn check_description(source: &CollectionDescription) -> Result<()> {
-    dataset(source).map(drop)
+    selection(source).map(drop)
 }
 
 pub(crate) fn check_record(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
-    let dataset = dataset(source)?;
+    let dataset = selection(source)?.read.dataset;
     let accepted = match record {
         TelemetryRecord::Setting(row) => {
             dataset == FileDataset::Settings && selected::project_retained_setting(row, true).is_ok()
@@ -153,81 +122,21 @@ pub(crate) fn catalog_section(
     records: &[&TelemetryRecord],
     read_complete: bool,
 ) -> Result<Option<culprit_model::GenericSection>> {
-    use culprit_model::{SectionHeader, SectionProvenance, SectionReason, SectionSource, SectionStatus, SourceState};
-    use culprit_sqlite_knowledge::catalog_section::{self, CatalogObject, CatalogRows};
+    use culprit_sqlite_knowledge::catalog_section::CatalogRecord;
 
-    let dataset = dataset(source)?;
-    let rows = match dataset {
-        FileDataset::Objects | FileDataset::Triggers => {
-            let objects = records
-                .iter()
-                .map(|record| {
-                    let TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
-                        fact: ObjectDefinitionFact::NativeCatalog(row),
-                        ..
-                    }) = record
-                    else {
-                        return Err(invalid());
-                    };
-                    CatalogObject::from_record(
-                        dataset,
-                        culprit_sqlite_knowledge::retained_catalog::RecordedRow {
-                            identity: &row.identity,
-                            kind: &row.object_type,
-                            properties: &row.properties,
-                        },
-                    )
-                })
-                .collect::<Result<_>>()?;
-            if dataset == FileDataset::Objects { CatalogRows::Objects(objects) } else { CatalogRows::Triggers(objects) }
+    let recipe = selection(source)?;
+    let records = records.iter().map(|record| match record {
+        TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord {
+            fact: ObjectDefinitionFact::NativeCatalog(row),
+            ..
+        }) => Some(CatalogRecord::Object(row.as_ref().into())),
+        TelemetryRecord::Operational(Observation { body: ObservationBody::CounterSet(point), .. }) => {
+            Some(CatalogRecord::Measurements(point))
         }
-        FileDataset::Statistics => CatalogRows::Statistics(
-            records
-                .iter()
-                .map(|record| catalog_section::statistics(catalog_counters(record)?))
-                .collect::<Result<_>>()?,
-        ),
-        FileDataset::Sequences => CatalogRows::Sequences(
-            records.iter().map(|record| catalog_section::sequence(catalog_counters(record)?)).collect::<Result<_>>()?,
-        ),
-        _ => return Ok(None),
-    };
-    let native = source.observation.snapshot().ok_or_else(invalid)?;
-    let [coverage] = native.sources.as_slice() else { return Err(invalid()) };
-    let outcome = culprit_model::coverage::read_outcome(coverage, records.len(), read_complete)?;
-    let status = match outcome.state {
-        SourceState::Collected => SectionStatus::Collected,
-        SourceState::Empty => SectionStatus::Empty,
-        SourceState::Partial => SectionStatus::Partial,
-        SourceState::Unavailable => SectionStatus::Unavailable,
-        SourceState::NotApplicable => SectionStatus::NotApplicable,
-    };
-    let observed_rows = matches!(status, SectionStatus::Collected | SectionStatus::Empty | SectionStatus::Partial)
-        .then_some(records.len() as u32);
-    let unavailable_reasons =
-        outcome.reason.into_iter().map(|message| SectionReason { source: outcome.source.clone(), message }).collect();
-    Ok(Some(rows.word(SectionHeader {
-        id: String::new(),
-        title: culprit_model::LocalizedText::raw(""),
-        provenance: SectionProvenance {
-            engine: source.target.engine(),
-            scan_id: None,
-            database: source.target.database().cloned(),
-            taken_at: culprit_model::UtcInstant::parse(&native.observed_until)?,
-        },
-        status,
-        sources: vec![SectionSource { source: outcome.source, state: Some(outcome.state) }],
-        observed_rows,
-        unavailable_reasons,
-        limitations: vec![],
-    })))
-}
-
-fn catalog_counters(record: &TelemetryRecord) -> Result<&NativeCounterSet> {
-    let TelemetryRecord::Operational(Observation { body: ObservationBody::CounterSet(point), .. }) = record else {
-        return Err(invalid());
-    };
-    Ok(point)
+        _ => None,
+    });
+    let database = source.target.database().ok_or_else(invalid)?;
+    recipe.catalog_section(database, source.observation.snapshot(), records, read_complete)
 }
 
 pub(crate) struct WalProjection;

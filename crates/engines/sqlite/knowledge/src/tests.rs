@@ -3,7 +3,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CapturedRead, CollectionBudget, CollectionDescriptionFields, CollectionSubject, DatasetFields, ObservationFrame,
-    Sample, SelectionFields, SourcePartition,
+    Sample, SourcePartition,
 };
 
 use crate::{
@@ -48,25 +48,36 @@ fn scan_and_retained_inventories_preserve_provider_names_and_refusals() {
         reads::SOURCES.iter().map(|source| source.name).collect::<Vec<_>>(),
         ["catalog", "statistics", "sizes", "settings", "query log", "wal_file"]
     );
-    assert_eq!(reads::RECIPES.len(), 10);
-    assert_eq!(reads::READS.len(), 14);
-    for (dataset, _) in reads::RECIPES {
-        assert!(reads::READS.iter().any(|read| read.dataset == *dataset));
-    }
+    type Selection = culprit_protocol::collection_selection::CollectionSelection<
+        culprit_protocol::DeclaredDataset<FileDataset>,
+        (),
+        FileScope,
+        (),
+        (),
+    >;
+    type Recipe = reads::FileRecipe<culprit_protocol::DeclaredDataset<FileDataset>>;
     let subject = CollectionSubject::Database;
-    let snapshot = |dataset| SelectionFields::Snapshot { dataset, target: None };
-    assert_eq!(reads::capture_dataset(&subject, &snapshot(DatasetFields::Indexes)).unwrap(), FileDataset::Indexes);
+    assert_eq!(Recipe::ALL.len(), 10);
+    assert_eq!(reads::READS.len(), 14);
+    for recipe in Recipe::ALL {
+        let dataset = recipe.read.dataset;
+        assert!(reads::READS.iter().any(|read| read.dataset == dataset));
+        assert_eq!(Recipe::from_native(dataset).unwrap().dataset, recipe.dataset);
+        let selection = Selection::plain_snapshot(recipe.dataset);
+        assert_eq!(Recipe::select(&subject, &selection).unwrap().read.dataset, dataset);
+    }
+    let snapshot = Selection::plain_snapshot;
+    assert_eq!(Recipe::select(&subject, &snapshot(DatasetFields::Indexes)).unwrap().read.dataset, FileDataset::Indexes);
     for unsupported in [
         snapshot(DatasetFields::StatementCounters),
         snapshot(DatasetFields::Replication),
         snapshot(DatasetFields::Jobs),
         snapshot(DatasetFields::declared(FileDataset::QueryLog)),
-        SelectionFields::ResourceHistory {
-            from: UtcInstant::parse(AT).unwrap(),
-            until: UtcInstant::parse("2026-03-01T10:00:01Z").unwrap(),
-        },
+        Selection::source_snapshot(DatasetFields::Settings, reads::FILE_SOURCE),
+        Selection::ResourceHistory { from: AT.into(), until: "2026-03-01T10:00:01Z".into() },
     ] {
-        assert_eq!(reads::capture_dataset(&subject, &unsupported).unwrap_err().code, ErrorCode::Unsupported);
+        let error = Recipe::select(&subject, &unsupported).err().expect("unregistered file request");
+        assert_eq!(error.code, ErrorCode::Unsupported);
     }
     let file = FileFeatures::default();
     assert_eq!(reads::Tables::READ.availability(file), Availability::Available);
@@ -140,8 +151,7 @@ fn retained_selected_read_requires_the_registered_owner_partition_incarnation_an
 
     let database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
     let check = |database: DatabaseIdentity, partition, coverage: &[&str]| {
-        reads::validate_selected_scope(
-            FileDataset::Tables,
+        reads::FileRecipe::<()>::from_native(FileDataset::Tables).unwrap().validate_scope(
             &database.into(),
             &partition,
             reads::SCHEMA_SOURCE,
@@ -155,6 +165,51 @@ fn retained_selected_read_requires_the_registered_owner_partition_incarnation_an
     let wrong = SourcePartition::InstanceLocal { member: None, epoch: None };
     assert!(check(database.clone(), wrong, &coverage).is_err());
     assert!(check(database, SourcePartition::Target, &[reads::FILE_SOURCE]).is_err());
+}
+
+#[test]
+fn catalog_sections_distinguish_empty_missing_and_unavailable_file_observations() {
+    use culprit_model::SectionStatus;
+    use culprit_protocol::StateSnapshotDescription;
+
+    let mut database = DatabaseIdentity::file(ID, "orders", "/fixture/orders.db".into());
+    database.incarnation = Some("generation-1".into());
+    let recipe = reads::FileRecipe::<()>::from_native(FileDataset::Objects).unwrap();
+    let snapshot = |coverage: StateSourceCoverage| StateSnapshotDescription {
+        dataset: recipe.dataset,
+        observed_from: AT.into(),
+        observed_until: "2026-03-01T10:00:01Z".into(),
+        records: coverage.records,
+        sources: vec![coverage],
+    };
+    let source = reads::SCHEMA_SOURCE;
+    let empty = StateSourceCoverage::observed(source.into(), 0, true);
+    let unread = StateSourceCoverage::observed(source.into(), 1, true);
+    let unavailable = StateSourceCoverage::unavailable(source.into(), ErrorCode::PermissionDenied, None);
+    let absent = StateSourceCoverage::not_applicable(source.into());
+    for (coverage, status, count) in [
+        (empty, SectionStatus::Empty, Some(0)),
+        (unread, SectionStatus::Partial, Some(0)),
+        (unavailable, SectionStatus::Unavailable, None),
+        (absent, SectionStatus::NotApplicable, None),
+    ] {
+        let captured = snapshot(coverage);
+        let section = recipe.catalog_section(&database, Some(&captured), std::iter::empty(), true).unwrap().unwrap();
+        assert_eq!(section.header.status, status);
+        assert_eq!(section.header.observed_rows, count);
+        assert_eq!(section.header.provenance.database.as_ref(), Some(&database));
+        assert_eq!(section.header.provenance.taken_at.as_str(), captured.observed_until);
+        assert_eq!(section.header.id, "file-catalog-objects");
+    }
+
+    let foreign_source = snapshot(StateSourceCoverage::observed(reads::STAT_SOURCE.into(), 0, true));
+    assert!(recipe.catalog_section(&database, Some(&foreign_source), std::iter::empty(), true).is_err());
+    let mut changed = snapshot(StateSourceCoverage::observed(source.into(), 0, true));
+    changed.dataset = DatasetFields::Triggers;
+    assert!(recipe.catalog_section(&database, Some(&changed), std::iter::empty(), true).is_err());
+    changed.dataset = recipe.dataset;
+    database.incarnation = None;
+    assert!(recipe.catalog_section(&database, Some(&changed), std::iter::empty(), true).is_err());
 }
 
 #[test]

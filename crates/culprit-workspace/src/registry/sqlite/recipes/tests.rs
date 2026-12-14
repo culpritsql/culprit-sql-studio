@@ -42,7 +42,7 @@ fn the_file_catalog_drives_every_constructor_without_opening_or_creating_a_file(
         let request = request(dataset, CollectionBudget::default());
         assert!(recipe.accepts(&request));
         assert_eq!(select(&request).unwrap().id, recipe.id);
-        assert_eq!(registrations().filter(|entry| entry.selector().matches(&request)).count(), 1);
+        assert_eq!(catalog.iter().filter(|entry| entry.selector.matches(&request)).count(), 1);
         let source = provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).unwrap();
         assert_eq!(source.query_count(), 0);
         assert!(source.read_metrics().is_none_or(|metrics| metrics.active_tasks == 0));
@@ -72,7 +72,7 @@ fn unsupported_native_scope_and_sources_never_borrow_a_file_recipe() {
         activity,
         request(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace)), CollectionBudget::default()),
     ] {
-        assert!(select(&request).is_none());
+        assert_eq!(select(&request).err().expect("unregistered request").code, ErrorCode::Unsupported);
         assert!(declarations().iter().all(|recipe| !recipe.accepts(&request)));
         assert_eq!(
             provider.telemetry_source(culprit_core::TelemetryRequest::Ordinary(&request)).err().unwrap().code,
@@ -87,7 +87,7 @@ fn file_recipe_envelopes_preserve_valid_large_callers_and_every_stricter_limit()
     let large = request(SnapshotDataset::Tables, CollectionBudget::upper_limits());
     assert!(large.validate().is_ok());
     let recipe = select(&large).unwrap();
-    assert_eq!(recipe.bounded_request(&large).budget, large.budget);
+    assert_eq!(bounded_request(&large, &recipe).budget, large.budget);
     let strict = request(
         SnapshotDataset::Tables,
         CollectionBudget {
@@ -104,5 +104,5 @@ fn file_recipe_envelopes_preserve_valid_large_callers_and_every_stricter_limit()
         },
     );
     assert!(strict.validate().is_ok());
-    assert_eq!(recipe.bounded_request(&strict).budget, strict.budget);
+    assert_eq!(bounded_request(&strict, &recipe).budget, strict.budget);
 }
