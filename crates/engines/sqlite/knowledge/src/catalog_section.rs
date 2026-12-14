@@ -185,7 +185,7 @@ impl CatalogSection {
             id: self.id.into(),
             title: self.title,
             provenance: SectionProvenance {
-                engine: database.engine,
+                engine: database.engine.clone(),
                 scan_id: None,
                 database: Some(database.clone()),
                 taken_at: UtcInstant::parse(observed_until)?,
