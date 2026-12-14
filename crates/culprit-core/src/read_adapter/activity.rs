@@ -23,49 +23,44 @@ impl CollectionDescription {
     }
 }
 
-impl FrozenObservation {
-    pub(crate) fn activity<Row>(
-        frame: ActivityFrame<Row>,
-        owner: EngineId,
-        source: impl Into<String>,
-        bind: fn(Row) -> ActivityObservation,
-    ) -> Result<Self> {
-        let description = CollectionDescription::held_activity(
-            &frame.context,
-            source,
-            SourceObservation::plain_activity(frame.snapshot),
-        );
-        Self::activity_rows(description, &frame.context, owner, frame.rows.into_iter().map(bind), None)
-    }
+pub(crate) fn activity_frame<Row>(
+    frame: ActivityFrame<Row>,
+    owner: EngineId,
+    source: impl Into<String>,
+    bind: fn(Row) -> ActivityObservation,
+) -> Result<FrozenObservation> {
+    let description =
+        CollectionDescription::held_activity(&frame.context, source, SourceObservation::plain_activity(frame.snapshot));
+    activity_rows(description, &frame.context, owner, frame.rows.into_iter().map(bind), None)
+}
 
-    pub(crate) fn blocking(
-        request: &CollectionRequest,
-        context: NativeReadContext,
-        owner: EngineId,
-        source: &str,
-        observation: SourceObservation,
-        rows: impl Iterator<Item = ActivityObservation>,
-    ) -> Result<Self> {
-        let description = CollectionDescription::held_activity(&context, source, observation);
-        Self::activity_rows(description, &context, owner, rows, Some(request))
-    }
+pub(crate) fn blocking_frame(
+    request: &CollectionRequest,
+    context: NativeReadContext,
+    owner: EngineId,
+    source: &str,
+    observation: SourceObservation,
+    rows: impl Iterator<Item = ActivityObservation>,
+) -> Result<FrozenObservation> {
+    let description = CollectionDescription::held_activity(&context, source, observation);
+    activity_rows(description, &context, owner, rows, Some(request))
+}
 
-    fn activity_rows(
-        description: CollectionDescription,
-        context: &NativeReadContext,
-        owner: EngineId,
-        rows: impl Iterator<Item = ActivityObservation>,
-        blocking_request: Option<&CollectionRequest>,
-    ) -> Result<Self> {
-        if let Some(request) = blocking_request {
-            description.require_frozen_request(request)?;
-        }
-        let rows: Vec<_> = rows.collect();
-        let frame = ActivityFrameEvidence::from_native(&description, &rows, context, owner)?;
-        if blocking_request.is_some() && !description.accepts_blocking_frame(&frame) {
-            return Err(CollectionStop::InvalidPage.error());
-        }
-        let records = rows.into_iter().map(TelemetryRecord::from).collect();
-        Ok(Self { description, records })
+fn activity_rows(
+    description: CollectionDescription,
+    context: &NativeReadContext,
+    owner: EngineId,
+    rows: impl Iterator<Item = ActivityObservation>,
+    blocking_request: Option<&CollectionRequest>,
+) -> Result<FrozenObservation> {
+    if let Some(request) = blocking_request {
+        description.require_frozen_request(request)?;
     }
+    let rows: Vec<_> = rows.collect();
+    let frame = ActivityFrameEvidence::from_native(&description, &rows, context, owner)?;
+    if blocking_request.is_some() && !description.accepts_blocking_frame(&frame) {
+        return Err(CollectionStop::InvalidPage.error());
+    }
+    let records = rows.into_iter().map(TelemetryRecord::from).collect();
+    Ok(FrozenObservation { description, records })
 }

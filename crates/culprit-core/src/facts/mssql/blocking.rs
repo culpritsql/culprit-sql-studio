@@ -35,7 +35,7 @@ fn bind_blocking(read: BlockingRead, request: &CollectionRequest) -> Result<Froz
     };
     let result = read.receipt(focus.as_ref().clone());
     let frame = read.frame;
-    FrozenObservation::blocking(
+    crate::read_adapter::blocking_frame(
         request,
         frame.context,
         culprit_mssql::ID,

@@ -469,7 +469,6 @@ pub(in crate::telemetry) fn focused_snapshot_request_fixture() -> (CollectionDes
 
 #[test]
 fn the_current_work_receipt_and_wire_rows_keep_the_original_request_and_population() {
-    use crate::read_adapter::FrozenObservation;
     use culprit_protocol::request_work::FocusedRequestRead;
     let mut original = snapshot();
     original.result.focus = Some(Box::new(focus(&original, original.context.partition.clone())));
@@ -491,7 +490,7 @@ fn the_current_work_receipt_and_wire_rows_keep_the_original_request_and_populati
     };
     let snapshot = bind(read.clone()).unwrap();
     assert_eq!(snapshot, original);
-    let frame = FrozenObservation::current_work(snapshot);
+    let frame = crate::read_adapter::current_work_frame(snapshot);
     assert_eq!(serde_json::to_vec(&frame.description).unwrap(), serde_json::to_vec(&source(&original)).unwrap());
     assert_eq!(frame.records, vec![TelemetryRecord::Operational(original.observations[0].clone())]);
 

@@ -11,7 +11,12 @@ use culprit_mssql::resources::session_read::qualification::SourceReadMetrics;
 use culprit_protocol::activity::ActivityFrame;
 
 pub fn bind_census(frame: ActivityFrame<MssqlActivityPoint>) -> Result<FrozenObservation> {
-    FrozenObservation::activity(frame, culprit_mssql::ID, crate::source_id::SESSIONS, super::bind_activity_point)
+    crate::read_adapter::activity_frame(
+        frame,
+        culprit_mssql::ID,
+        crate::source_id::SESSIONS,
+        super::bind_activity_point,
+    )
 }
 
 pub fn require_census_selection(request: &CollectionRequest) -> Result<()> {

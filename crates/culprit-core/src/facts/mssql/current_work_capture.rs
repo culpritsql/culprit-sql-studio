@@ -38,7 +38,7 @@ pub fn bind_current_work(
 
 fn bind_current_work_read(read: NativeCurrentWorkRead, request: &CollectionRequest) -> Result<FrozenObservation> {
     let captured = bind_current_work(read, current_work_focus(request)?)?;
-    Ok(FrozenObservation::current_work(captured))
+    Ok(crate::read_adapter::current_work_frame(captured))
 }
 
 pub fn bind_current_work_capture(
