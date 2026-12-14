@@ -230,13 +230,23 @@ impl<'a, Id> OwnerVisitor<'a, Id> {
         result
     }
 
-    /// An independently parsed attachment has its own source. Its owner still requires roster admission.
-    pub fn in_attachment(&mut self, id: Id, visit: impl FnOnce(&mut Self) -> OwnerWalkResult) -> OwnerWalkResult
+    /// The parser can require additional roster entries in its admission hook. The
+    /// stored fields still belong to the parser, including when a hook names another engine.
+    pub fn in_attachment(
+        &mut self,
+        id: Id,
+        admit: impl FnOnce(&mut Self) -> OwnerWalkResult,
+        visit: impl FnOnce(&mut Self) -> OwnerWalkResult,
+    ) -> OwnerWalkResult
     where
         Id: Clone + Eq,
     {
         let enclosing = self.bound_source.take();
-        let result = self.in_source(id, visit);
+        let result = self.in_owner(Some(id.clone()), |visitor| {
+            admit(visitor)?;
+            visitor.bound_source = Some(id);
+            visit(visitor)
+        });
         self.bound_source = enclosing;
         result
     }
@@ -611,16 +621,21 @@ mod tests {
         }
 
         #[derive(EngineOwners)]
-        #[engine_owners(api = crate, id = FixtureId, attachment = Self::owner)]
+        #[engine_owners(api = crate, id = FixtureId, attachment = Self::owner, validate = Self::admit)]
         struct Attachment(FixtureId);
         impl Attachment {
+            fn admit(&self, visitor: &mut OwnerVisitor<'_, FixtureId>) -> OwnerWalkResult {
+                visitor.check_context(|id| id == &FixtureId::Second)?;
+                visitor.claim(&FixtureId::Third)
+            }
+
             fn owner(&self) -> FixtureId {
                 FixtureId::Second
             }
         }
         let valid = Source(Attachment(FixtureId::Second), FixtureId::First);
         let claims = OwnerVisitor::collect(&valid).unwrap();
-        assert_eq!(claims.owners(), &[FixtureId::First, FixtureId::Second]);
+        assert_eq!(claims.owners(), &[FixtureId::First, FixtureId::Second, FixtureId::Third]);
         assert_eq!(OwnerVisitor::walk(&valid, &mut |id| id == &FixtureId::First), Err(OwnerWalkError::Refused));
         for invalid in [
             Source(Attachment(FixtureId::First), FixtureId::First),

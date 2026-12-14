@@ -151,7 +151,11 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
         .map(|owner| quote!(#owner(self)))
         .or_else(|| fixed_owner.as_ref().map(|_| quote!(<Self as #api::EngineOwners<#id>>::FIXED_OWNER)));
     let body = if let Some(attachment) = options.attachment {
-        quote!(__visitor.in_attachment(#attachment(self), |__visitor| { #validate #walk }))
+        quote!(__visitor.in_attachment(
+            #attachment(self),
+            |__visitor| { #validate ::core::result::Result::Ok(()) },
+            |__visitor| { #walk },
+        ))
     } else if let Some(source) = options.source {
         quote!(#validate __visitor.in_source(#source(self), |__visitor| { #walk }))
     } else if let Some(owner) = owner {
