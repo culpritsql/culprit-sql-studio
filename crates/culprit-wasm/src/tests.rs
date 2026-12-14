@@ -975,8 +975,12 @@ fn column_reference_delimiters_and_alias_suffix_follow_plan_owner_policy() {
         "`a``b`.`c.d`",
     )
     .unwrap();
-    assert_eq!(reference.table.as_deref(), Some("a`b"));
-    assert_eq!(reference.column, "c.d");
+    let table = reference.catalog_relation().expect("the backtick-quoted table is fully visible");
+    assert!(table.catalog.is_none());
+    assert!(table.schema.is_none());
+    assert_eq!(table.relation.as_str(), "a`b");
+    assert_eq!(reference.column.as_str(), "c.d");
+    assert_eq!(reference.label, "a`b.c.d");
     assert!(culprit_plans::insights::predicates::is_column_operand_in(mysql.dialect(), mysql.grammar(), "`a```"));
     for rejected in ["[orders].[status]", "\"orders\".\"status\"", "a#b.col", "`orders`.`status` as `o`.`status`"] {
         assert!(
