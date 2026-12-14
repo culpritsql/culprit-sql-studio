@@ -163,7 +163,7 @@ async fn run(
     disabled_native.require_status("DISABLED")?;
     let disabled = Box::pin(original::take(factory, outbox, gate, cancellation)).await?;
     disabled.require_root_rows(1)?;
-    let scan = bind_event_acquisition(Box::pin(fixture::buffered(specification, cancellation)).await?);
+    let scan = bind_event_acquisition(Box::pin(fixture::buffered(specification, cancellation)).await?)?;
     control.enable_future().await?;
     let enabled_native = control.native_event().await?;
     enabled_native.require_status("ENABLED")?;

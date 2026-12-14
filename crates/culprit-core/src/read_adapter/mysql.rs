@@ -8,7 +8,7 @@ use crate::{
     telemetry::{
         ActivityRequestFocus, CollectionDescription, CollectionRequest, ObjectDefinitionFact, ObjectDefinitionRecord,
         SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, bind_event_acquisition,
-        bind_mariadb_thread_group, check_mysql_event_wire_size,
+        bind_mariadb_thread_group,
     },
 };
 use culprit_model::{error::Result, error_detail::CollectionStop, time::SourceContinuity};
@@ -343,8 +343,8 @@ pub fn bind_mysql_frozen(capture: FrozenCapture, request: &CollectionRequest) ->
             Ok(FrozenObservation { description, records })
         }
         FrozenCapture::ScheduledEvents(acquisition) => {
-            check_mysql_event_wire_size(&acquisition, &request.budget)?;
-            let bound = bind_event_acquisition(*acquisition);
+            let bound = bind_event_acquisition(*acquisition)?;
+            bound.check_complete_wire(&request.budget)?;
             let records = bound.observations.into_iter().map(TelemetryRecord::Operational).collect::<Vec<_>>();
             let description = CollectionDescription {
                 target: bound.context.target,

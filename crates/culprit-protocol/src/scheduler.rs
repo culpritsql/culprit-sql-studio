@@ -31,6 +31,22 @@ pub trait SchedulerMetadata<Row>: Sized {
 }
 
 impl<M: SchedulerMetadata<Row>, Row> SchedulerSnapshot<M, Row> {
+    /// Charge the complete published inventory, after its native metadata owner has checked every bound row.
+    pub fn check_complete_wire(&self, budget: &crate::CollectionBudget) -> culprit_model::Result<()>
+    where
+        M: Serialize,
+        Row: Serialize,
+    {
+        use culprit_model::serialization::{JsonSizeError, json_size};
+        if !self.is_valid() {
+            return Err(crate::invalid_page());
+        }
+        json_size(self, budget.total_bytes as usize).map(|_| ()).map_err(|error| match error {
+            JsonSizeError::LimitExceeded => crate::CollectionStop::ByteLimit.error(),
+            JsonSizeError::Serialization => crate::invalid_page(),
+        })
+    }
+
     pub fn is_valid(&self) -> bool {
         self.is_valid_read(true)
     }
