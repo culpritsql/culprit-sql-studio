@@ -2,8 +2,9 @@
 //! A gap in the archive may hide rows, never the source, execution or native coverage.
 use super::{CollectionSource, ReadScope, SourceObservation};
 use crate::{
-    ActivityCaptureHeader, DatasetFields, DiagnosticCaptureRef, ExportedRecord, NativeDatasetRules, NativeReadContext,
-    RequiredRows, ResponseRows, RetainedRecord, SnapshotCaptureHeader, SourceReadHeader, StateSnapshotDescription,
+    ActivityCaptureHeader, DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, ExportedRecord,
+    NativeDatasetRules, NativeReadContext, RequiredRows, ResponseRows, RetainedRecord, SnapshotCaptureHeader,
+    SourceReadHeader, StateSnapshotDescription,
     collection_selection::SelectedRead,
     invalid_page,
     source_read::{ReadQuestion, SnapshotReceipts, SourceReadExecutionScope},
