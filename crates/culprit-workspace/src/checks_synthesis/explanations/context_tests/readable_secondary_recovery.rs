@@ -87,7 +87,28 @@ async fn native_relation_and_redo_edges_retain_session_ownership_without_acquiri
         assert_eq!(incident.culprit_queries.len(), 1);
         assert!(incident.culprit_queries[0].causal_role.is_some());
         assert!(!incident.culprit_queries[0].sql.is_available(), "current SQL is not the acquiring statement");
-        assert!(matches!(incident.culprit_queries[0].identity, Some(DerivedQueryIdentity::NativeWaitOwner(_))));
+        let owner = &incident.culprit_queries[0];
+        assert!(owner.is_valid());
+        assert_eq!(
+            owner.evidence,
+            [
+                result.verified_original().unwrap().reference(0).unwrap(),
+                basis.verified_original().unwrap().reference(0).unwrap(),
+            ]
+        );
+        let mut changed = owner.clone();
+        let Some(DerivedQueryIdentity::NativeWaitOwner(culprit_protocol::ActivityWaitOwner::Session {
+            generation: Some(generation),
+            ..
+        })) = &mut changed.identity
+        else {
+            panic!("expected the observed reader generation")
+        };
+        generation.push('1');
+        assert!(!changed.is_valid(), "{case:?} recovery ownership moved to an unrelated generation");
+        let mut reversed = owner.clone();
+        reversed.evidence.reverse();
+        assert!(!reversed.is_valid(), "{case:?} recovery and focus receipts are not interchangeable");
         assert!(incident.mechanism.is_some());
         assert!(!incident.developer_action.is_empty());
         assert!(!incident.verification.is_empty());
