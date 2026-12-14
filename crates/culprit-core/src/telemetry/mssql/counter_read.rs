@@ -5,31 +5,22 @@ use crate::telemetry::{
 };
 use culprit_model::Result;
 use culprit_model::native_counters::NativeCounterSet;
-use culprit_mssql::read_sources::resources::PERFORMANCE_COUNTERS;
-use culprit_mssql::resources::{
-    counter_samples::{CounterReadBinding, counter_read_binding, counter_set_matches_source},
-    processor::{MssqlProcessCpuPoint, PROCESSOR_TOPOLOGY_SOURCE},
-};
+use culprit_mssql::resources::counter_samples::CounterReadBinding;
+use culprit_protocol::ObservedSample;
 
 impl CollectionDescription {
     pub(in crate::telemetry) fn accepts_unscoped_counter_set(
         &self,
         sample: &NativeCounterSet,
-        source: &str,
+        observed: &ObservedSample<'_>,
     ) -> Result<bool> {
-        Ok(match counter_read_binding(sample) {
-            CounterReadBinding::ProcessorProfile => false,
-            CounterReadBinding::NumaNode => {
-                numa_node_header_is_valid(self) && counter_set_matches_source(sample, source)
-            }
+        let Some(binding) = CounterReadBinding::from_observation(sample, observed) else { return Ok(false) };
+        Ok(match binding {
+            CounterReadBinding::CpuPool(_) | CounterReadBinding::CpuHistory(_) => false,
+            CounterReadBinding::NumaNode => numa_node_header_is_valid(self),
             CounterReadBinding::DatabasePerformance => database_performance_sample_fits_source(sample, self),
-            CounterReadBinding::ResourceGovernor => {
-                source == PERFORMANCE_COUNTERS.id && resource_governor_fits_source(sample, self)
-            }
-            CounterReadBinding::ProcessCpu => {
-                source == PROCESSOR_TOPOLOGY_SOURCE
-                    && MssqlProcessCpuPoint::from_original(sample, &self.snapshot_read_context()?).is_ok()
-            }
+            CounterReadBinding::ResourceGovernor => resource_governor_fits_source(sample, self),
+            CounterReadBinding::ProcessCpu(point) => point.fits(&self.snapshot_read_context()?),
             CounterReadBinding::Portable => true,
         })
     }

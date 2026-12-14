@@ -508,7 +508,7 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
     Ok(match &row.body {
         ObservationBody::CounterSet(sample) => {
             let native_source = row.source.as_str();
-            source.accepts_unscoped_counter_set(sample, native_source)?
+            source.accepts_unscoped_counter_set(sample, &row.observed_sample())?
                 && culprit_mysql_knowledge::reads::native::operational::counter_set_fits(
                     &source.target,
                     source.observation.collection(),

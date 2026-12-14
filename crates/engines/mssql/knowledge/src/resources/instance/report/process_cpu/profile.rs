@@ -30,18 +30,19 @@ impl<'a> CpuPopulations<'a> {
         let mut populations = Self::default();
         let keys = rows.into_iter().map(|row| {
             let row = row?;
-            match row.point(context)? {
+            let (source, key) = (row.source, row.key);
+            match row.into_point(context)? {
                 CpuPoint::Gauge => {}
                 CpuPoint::Totals(point) => {
                     if populations.totals.replace(point).is_some() {
                         return Err(locate_error!(invalid()));
                     }
                 }
-                CpuPoint::Pool(point) => populations.pools.push((row.key, point)),
-                CpuPoint::History(point) => populations.history.push((row.key, point)),
+                CpuPoint::Pool(point) => populations.pools.push((key, point)),
+                CpuPoint::History(point) => populations.history.push((key, point)),
             }
             populations.observed += 1;
-            Ok((row.source, row.key))
+            Ok((source, key))
         });
         culprit_protocol::captured_snapshot::population::validate(coverages, complete, keys, None)
             .map_err(|_| locate_error!(invalid()))?;

@@ -341,8 +341,8 @@ impl ObservationBody {
             Self::RuntimeDistribution(point) => point.distribution.source == source && same_key(point.key()),
             Self::DiagnosticRevision(revision) => revision.id == sample.key && revision.is_valid(),
             Self::CounterSet(counters) => {
-                same_key(counters.key())
-                    && culprit_mssql::resources::counter_samples::counter_set_matches_source(counters, source)
+                culprit_mssql::resources::counter_samples::CounterReadBinding::from_observation(counters, sample)
+                    .is_some()
             }
             Self::CatalogCounters(point) => point.is_valid() && same_key(point.catalog.key()),
             Self::StatementCounters(_)
