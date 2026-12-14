@@ -3,8 +3,10 @@ use culprit_check_kit::index_filter::compared_to;
 use culprit_mssql_portable::filter_grammar;
 
 /// A parameter can take a value outside the filtered index, even with a matching key shape.
-pub fn compares_to_parameter(text: &str, table: &str, column: &str) -> bool {
-    compared_to(filter_grammar(), text, table, column, is_parameter)
+pub fn parameterizes(text: &str, table: &str, conditions: &[(String, String)]) -> bool {
+    culprit_check_kit::index_filter::matches_predicate(filter_grammar(), table, text, conditions, |value, _| {
+        is_parameter(value)
+    })
 }
 
 fn is_parameter(value: &str) -> bool {

@@ -138,17 +138,13 @@ fn filters_made_of_literal_equalities() {
 
 #[test]
 fn a_parameter_compared_on_either_side() {
-    use culprit_mssql::index_filter::compares_to_parameter;
-    assert!(compares_to_parameter(
-        "select id from [t] where (([a] = @p0) and ([is_deleted] = @par1))",
-        "t",
-        "is_deleted"
-    ));
-    assert!(compares_to_parameter("SELECT id FROM t WHERE @deleted = t.is_deleted", "t", "is_deleted"));
-    assert!(!compares_to_parameter("SELECT id FROM t WHERE is_deleted = 0 AND a = @p", "t", "is_deleted"));
-    assert!(!compares_to_parameter("SELECT id FROM t WHERE is_deleted >= @p", "t", "is_deleted"));
-    assert!(!compares_to_parameter("SELECT id FROM t WHERE was_is_deleted = @p", "t", "is_deleted"));
-    assert!(!compares_to_parameter("SELECT id FROM t WHERE @p <= is_deleted", "t", "is_deleted"));
+    let passes = |text| culprit_mssql::index_filter::parameterizes(text, "t", &[("is_deleted".into(), "0".into())]);
+    assert!(passes("select id from [t] where (([a] = @p0) and ([is_deleted] = @par1))"));
+    assert!(passes("SELECT id FROM t WHERE @deleted = t.is_deleted"));
+    assert!(!passes("SELECT id FROM t WHERE is_deleted = 0 AND a = @p"));
+    assert!(!passes("SELECT id FROM t WHERE is_deleted >= @p"));
+    assert!(!passes("SELECT id FROM t WHERE was_is_deleted = @p"));
+    assert!(!passes("SELECT id FROM t WHERE @p <= is_deleted"));
 }
 
 #[test]

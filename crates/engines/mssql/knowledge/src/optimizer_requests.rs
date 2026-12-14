@@ -223,12 +223,8 @@ impl Candidate {
         &self,
         conditions: &[(String, String)],
         index_keys: impl FnOnce() -> Vec<String>,
-        query_passes_parameter: impl Fn(&str) -> bool,
     ) -> Option<(Vec<String>, Vec<String>)> {
-        let all_passed = conditions.iter().all(|(column, _)| {
-            self.equality.iter().any(|key| key.eq_ignore_ascii_case(column)) && query_passes_parameter(column)
-        });
-        if !all_passed {
+        if !conditions.iter().all(|(column, _)| self.equality.iter().any(|key| key.eq_ignore_ascii_case(column))) {
             return None;
         }
         let in_filter = |key: &&String| conditions.iter().any(|(column, _)| column.eq_ignore_ascii_case(key));
