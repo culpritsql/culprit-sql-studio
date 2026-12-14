@@ -630,25 +630,95 @@ async fn database_capture_rejects_foreign_unlabelled_and_other_scope_holders_eve
 }
 
 #[tokio::test]
+async fn grouped_cleanup_readings_require_the_original_scope_and_canonical_envelope() {
+    use collected_resources::cleanup::from_original;
+    use culprit_core::evidence::OriginalProjectionRecord;
+
+    for case in [CleanupCase::LocalLoggedGenerator, CleanupCase::TiedRetention] {
+        let (source, rows) = cleanup_evidence(case);
+        let capture = Fixture::new(source, rows)
+            .await
+            .read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples])
+            .await;
+        let original = capture.verified_original().unwrap();
+        from_original(&original).unwrap();
+        let mut switched = original.clone();
+        switched.receipt.source_scope_id = digest(b"another-retention-scope");
+        assert!(switched.receipt.is_valid());
+        let accepted_scope = from_original(&switched).is_ok();
+
+        let row = &original.rows[0];
+        let mut changed = row.row().clone();
+        changed.representation_version += 1;
+        let mut rehashed = original.clone();
+        rehashed.rows[0] =
+            OriginalProjectionRecord::new(&changed, row.row_ordinal(), changed.payload_sha256().unwrap());
+        let accepted_export = from_original(&rehashed).is_ok();
+        assert_eq!((accepted_scope, accepted_export), (false, false), "{case:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_replication_slot_capture_cannot_supply_a_session_horizon() {
+    let (source, mut records) = cleanup_evidence(CleanupCase::TiedRetention);
+    let TelemetryRecord::Operational(row) = &mut records[1] else { unreachable!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::Retention(holder),
+    )) = &mut row.body
+    else {
+        unreachable!()
+    };
+    holder.holder = culprit_model::resources::CleanupHolder::Session;
+    assert!(holder.is_valid());
+    let capture = Fixture::new(source, records)
+        .await
+        .read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples])
+        .await;
+    assert_eq!(
+        collected_resources::cleanup(&capture).unwrap_err().detail,
+        Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
+    );
+}
+
+fn server_horizon(reader: culprit_postgres_knowledge::retention::read::Kind, id: &str) -> TelemetryRecord {
+    use culprit_postgres_knowledge::retention::read::{Kind, decode};
+
+    let mut values = serde_json::json!({
+        "native_id": id, "name": id, "native_scope": "server",
+        "observed_at": "2020-01-01T12:00:00.123456Z",
+        "database": "context-from-another-database",
+        "data_xmin": "100000000", "data_xmin_age": "200000000",
+    });
+    match reader {
+        Kind::Session => values["backend_start"] = "2020-01-01T11:30:00Z".into(),
+        Kind::Slot => values["active"] = false.into(),
+        Kind::Prepared => unreachable!(),
+    }
+    let holder = decode(&culprit_protocol::text_query::Row::from_fields([
+        ("native_source".into(), Some(reader.source().into())),
+        ("native_values".into(), Some(values.to_string())),
+    ]))
+    .unwrap();
+    TelemetryRecord::Operational(culprit_core::Observation::engine_sample(
+        reader.source(),
+        holder.key().unwrap(),
+        culprit_core::facts::PostgresFact::Retention(Box::new(holder)).into(),
+    ))
+}
+
+#[tokio::test]
 async fn server_scoped_slot_and_walsender_horizons_preserve_foreign_database_context_without_relabelling_it() {
-    use culprit_model::{MeasurementScope, resources::CleanupHolder};
-    for kind in [CleanupHolder::ReplicationSlot, CleanupHolder::Session] {
-        let (source, mut records) = cleanup_evidence(CleanupCase::TiedRetention);
-        for record in &mut records {
-            if let TelemetryRecord::Operational(culprit_core::Observation {
-                body:
-                    culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
-                        culprit_core::facts::PostgresFact::Retention(holder),
-                    )),
-                ..
-            }) = record
-            {
-                holder.scope = MeasurementScope::Server;
-                holder.database = Some("context-from-another-database".into());
-                holder.holder = kind;
-                assert!(holder.is_valid());
-            }
-        }
+    use culprit_model::MeasurementScope;
+    use culprit_postgres_knowledge::retention::read::Kind;
+    for reader in [Kind::Slot, Kind::Session] {
+        let (mut source, mut records) = cleanup_evidence(CleanupCase::QualifiedEmptyRetention);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+        let coverage = snapshot.sources.iter_mut().find(|row| row.source == reader.source()).unwrap();
+        let holders = ["100", "101"].map(|id| server_horizon(reader, id));
+        *coverage = StateSourceCoverage::collected(reader.source().into(), holders.len() as u32);
+        snapshot.records += coverage.records;
+        records.extend(holders);
+        assert!(snapshot.is_valid());
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture =
             fixture.read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples]).await;

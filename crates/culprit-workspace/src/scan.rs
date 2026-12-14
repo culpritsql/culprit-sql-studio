@@ -793,7 +793,8 @@ mod tests {
                 resource: None,
                 observations: vec![],
             }),
-        );
+        )
+        .unwrap();
         let original = snapshot.sources.clone();
         record_unreported_optional_sources_in(&mut snapshot, &options, owner);
         assert_eq!(snapshot.sources, original, "an embedding provider owns its native source qualification");

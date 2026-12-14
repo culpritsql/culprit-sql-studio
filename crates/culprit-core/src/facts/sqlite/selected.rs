@@ -164,8 +164,7 @@ impl crate::retained_synthesis::collected_evidence::native_operations::Operation
             coverage.completed(&reads::WAL_SOURCE, 1);
         }
         crate::coverage::CoverageExt::append_to(coverage, snapshot);
-        super::set_file_health(snapshot, health);
-        Ok(())
+        super::set_file_health(snapshot, health)
     }
 
     fn includes(&self, record: &TelemetryRecord, finding: &crate::Finding) -> bool {

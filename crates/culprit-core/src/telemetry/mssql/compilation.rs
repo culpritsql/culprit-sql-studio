@@ -230,8 +230,8 @@ mod tests {
                 observations: Vec::new(),
             };
             assert!(admission.is_valid());
-            set_query_compilation(&mut original, Some(read));
-            set_compiler_admission(&mut original, Some(admission));
+            set_query_compilation(&mut original, Some(read)).unwrap();
+            set_compiler_admission(&mut original, Some(admission)).unwrap();
             if keyed {
                 crate::redact::stamp_snapshot_for_test(&mut original);
             }
@@ -273,8 +273,8 @@ mod tests {
             observations: read.observations.clone(),
         };
         assert!(!admission.is_valid());
-        set_query_compilation(&mut original, Some(read));
-        set_compiler_admission(&mut original, Some(admission));
+        set_query_compilation(&mut original, Some(read)).unwrap();
+        set_compiler_admission(&mut original, Some(admission)).unwrap();
         let share = |input| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap();
         let shared = share(&original);
         assert!(query_compilation(&shared).is_none());
@@ -311,7 +311,7 @@ mod tests {
         let mut snap: crate::SnapshotDraft =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
                 .unwrap();
-        crate::facts::mssql::set_query_compilation(&mut snap, Some(value));
+        crate::facts::mssql::set_query_compilation(&mut snap, Some(value)).unwrap();
         assert!(crate::facts::mssql::query_compilation(&snap).is_some());
         assert!(serde_json::to_value(snap.counters_summary()).unwrap().get("query_compilation").is_none());
     }

@@ -482,7 +482,7 @@ fn temporary_allocations_version_retainers_and_historical_peaks_are_not_reservat
         "source":"task-space", "observed_from":"2020-01-01T08:01:00Z","observed_until":"2020-01-01T08:01:00Z", "observations":[{
             "source":"task-space","observed_at":"2020-01-01T08:01:00Z","task":{"session_id":"42","request_id":"0","execution_context_id":"0"},
             "native_database_id":"2","bytes_per_page":8192,"user_allocated_pages":allocation_canary,"user_deallocated_pages":"0","internal_allocated_pages":"0","internal_deallocated_pages":"0"
-        }]})).unwrap()));
+        }]})).unwrap())).unwrap();
     let finding = finding_at_point(&snapshot).unwrap();
     assert_eq!(finding.fix.as_ref().unwrap().summary, t!("view.request_memory.waiting.investigation"));
     let text = observed_text(&finding);

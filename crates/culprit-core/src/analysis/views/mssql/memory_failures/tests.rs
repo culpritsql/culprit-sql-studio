@@ -170,7 +170,7 @@ fn malformed_scope_generation_clock_or_source_cannot_be_rendered_as_qualified_ev
 fn public_pipeline_preserves_the_captured_custom_sources_partial_qualification() {
     let captured = evidence(vec![observation(0, 11)]);
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-    crate::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone()));
+    crate::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone())).unwrap();
     let mut custom = source(&captured, SourceState::Partial);
     custom.reason = Some("bounded native read was partial".into());
     snapshot.sources = vec![custom.clone()];
@@ -191,7 +191,7 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
     let mut captured = evidence(vec![observation(0, 11)]);
     captured.observed_until = "2020-01-01T00:00:00Z".into();
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
-    crate::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone()));
+    crate::facts::mssql::set_memory_failures(&mut snapshot, Some(captured.clone())).unwrap();
     let canonical = SourceOutcome {
         source: culprit_model::SourceId::parse(crate::source_id::MEMORY_FAILURES).expect("a valid source identifier"),
         state: SourceState::Collected,

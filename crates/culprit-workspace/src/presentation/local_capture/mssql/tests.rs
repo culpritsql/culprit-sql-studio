@@ -214,7 +214,8 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
                 observation: Some(Box::new(point)),
                 read_complete: true,
             })),
-        );
+        )
+        .unwrap();
         std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
         // File reanalysis invokes the production pure interpretation without a provider or new dependency.
         let report = workspace.reports().analyze_file(&path).unwrap().sections.database_properties().unwrap().clone();

@@ -124,7 +124,7 @@ fn data(count: usize) -> Box<Report> {
         observations,
     };
     assert!(read.is_valid());
-    culprit_core::facts::mssql::set_cached_runtime(&mut data.snapshot, Some(Box::new(read)));
+    culprit_core::facts::mssql::set_cached_runtime(&mut data.snapshot, Some(Box::new(read))).unwrap();
     data
 }
 
@@ -270,7 +270,7 @@ fn raw_carrier_admission_rejects_foreign_scope_duplicates_and_stale_derived_repo
     let mut derived_only = data(1);
     let section = culprit_core::analysis::completed_spills::explain_snapshot(&derived_only.snapshot).unwrap();
     set_section!(derived_only, Native::CompletedSpills, section.map(Box::new));
-    culprit_core::facts::mssql::set_cached_runtime(&mut derived_only.snapshot, None);
+    culprit_core::facts::mssql::set_cached_runtime(&mut derived_only.snapshot, None).unwrap();
     for input in [&foreign, &duplicate, &derived_only] {
         let value = compact(input);
         assert!(value.get("completed_spills").is_none());
@@ -294,7 +294,7 @@ fn valid_native_input_is_explained_once_without_trusting_a_stale_precomputed_vie
 #[test]
 fn a_source_only_gap_is_explicit_and_does_not_render_private_reason_text() {
     let mut data = data(0);
-    culprit_core::facts::mssql::set_cached_runtime(&mut data.snapshot, None);
+    culprit_core::facts::mssql::set_cached_runtime(&mut data.snapshot, None).unwrap();
     data.snapshot.sources = vec![SourceOutcome {
         source: culprit_model::SourceId::parse(CACHED_RUNTIME_READ_SOURCE).expect("a valid source identifier"),
         state: SourceState::Unavailable,

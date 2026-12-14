@@ -110,7 +110,7 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
                 .unwrap()
                 .into_operational_read()
                 .unwrap();
-            culprit_core::facts::mssql::set_tempdb_metadata_memory(&mut batch.requested, Some(Box::new(read)));
+            culprit_core::facts::mssql::set_tempdb_metadata_memory(&mut batch.requested, Some(Box::new(read))).unwrap();
         }
         let (_home, workspace, state) =
             captured.workspace(batch, if conflict { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });

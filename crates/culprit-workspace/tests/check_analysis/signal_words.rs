@@ -410,7 +410,8 @@ fn cluster_health_of_a_node_out_of_the_component_and_of_flow_control() {
             local_state: Some("Donor/Desynced".into()),
             flow_control_paused: Some(0.2),
         }),
-    );
+    )
+    .unwrap();
     let mut findings = run("cluster-health", &s);
     culprit_core::facts::mysql::set_cluster_health(
         &mut s,
@@ -421,7 +422,8 @@ fn cluster_health_of_a_node_out_of_the_component_and_of_flow_control() {
             local_state: None,
             flow_control_paused: Some(0.3),
         }),
-    );
+    )
+    .unwrap();
     findings.extend(run("cluster-health", &s));
     says(
         &findings,

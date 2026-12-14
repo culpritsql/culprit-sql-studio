@@ -36,6 +36,33 @@ async fn authenticated_tuning_points_reuse_the_pure_view_without_inventing_query
 }
 
 #[tokio::test]
+async fn forced_plans_and_recommendations_cannot_trade_declared_views_with_identical_counts() {
+    let (source, mut records) = crate::capture_fixtures::tuning::tuning_scope_evidence();
+    let fixture = Fixture::new(source.clone(), records.clone()).await;
+    let capture = fixture.read_families(&[EvidenceFamily::TuningObservations]).await;
+    let baseline = collected_resources::tuning(&capture).unwrap();
+    let [TelemetryRecord::Tuning(forced), TelemetryRecord::Tuning(recommendation), ..] = records.as_mut_slice() else {
+        panic!("both native tuning views")
+    };
+    assert_eq!(forced.source, culprit_core::source_id::FORCED_PLANS);
+    assert_eq!(recommendation.source, culprit_core::source_id::TUNING_RECOMMENDATIONS);
+    std::mem::swap(&mut forced.source, &mut recommendation.source);
+    let admitted = records[..2]
+        .iter()
+        .filter(|record| ExportedRecord::new(&source, capture.capture(), (*record).clone()).is_ok())
+        .count();
+    let rows = records
+        .iter()
+        .map(|record| {
+            let TelemetryRecord::Tuning(row) = record else { unreachable!() };
+            row
+        })
+        .collect::<Vec<_>>();
+    let explained = culprit_core::analysis::tuning::explain(&rows, &baseline.report.sources).is_ok();
+    assert_eq!((admitted, explained), (0, false));
+}
+
+#[tokio::test]
 async fn missing_warehouse_rows_do_not_erase_native_failure_or_scope_context() {
     let (source, records) = crate::capture_fixtures::tuning::tuning_evidence(TuningCase::Complete);
     let fixture = Fixture::new(source, records).await;

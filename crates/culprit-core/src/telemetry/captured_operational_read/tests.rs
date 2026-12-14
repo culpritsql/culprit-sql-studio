@@ -390,9 +390,56 @@ fn the_generic_carrier_preserves_other_operational_snapshot_domains_without_gran
     }
 }
 
+fn sequence_sample(source: &str, key: String) -> crate::Observation {
+    use culprit_model::resources::SequenceCapacity;
+    crate::Observation::sample(
+        source,
+        key,
+        crate::ObservationBody::Sequence(SequenceCapacity {
+            name: "order_no".into(),
+            table: None,
+            current: "5".into(),
+            increment: "1".into(),
+            minimum: "1".into(),
+            maximum: "100".into(),
+            cycles: false,
+            allocated: true,
+        }),
+    )
+}
+
+#[test]
+fn sequence_samples_require_an_operational_or_sequence_population_on_export_and_replay() {
+    let owner = hyperscale_log_components::component_read();
+    let mut description = owner.description.clone();
+    let source = crate::source_id::SEQUENCE_CAPACITY;
+    description.source = source.into();
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = crate::test_support::engine(&roster, &description.target.engine());
+    let record = TelemetryRecord::Operational(sequence_sample(source, "order_no".into()));
+    assert!(record.is_valid());
+    for (dataset, supported) in [
+        (SnapshotDataset::Operational, true),
+        (SnapshotDataset::Sequences, true),
+        (SnapshotDataset::StatementCounters, false),
+        (SnapshotDataset::Tables, false),
+        (SnapshotDataset::Indexes, false),
+        (SnapshotDataset::Statistics, false),
+        (SnapshotDataset::Cleanup, false),
+    ] {
+        let SourceObservation::Snapshot { snapshot, .. } = &mut description.observation else { panic!() };
+        snapshot.dataset = dataset;
+        snapshot.records = 1;
+        snapshot.sources = vec![StateSourceCoverage::collected(source.into(), 1)];
+        assert!(description.partition_is_consistent(), "{dataset:?}");
+        let exported = ExportedRecord::new_in(&description, &owner.origin.capture.capture, record.clone(), engine);
+        assert_eq!(exported.is_ok(), supported, "export {dataset:?}");
+        assert_eq!(record.validate_retained_native_row(&description).is_ok(), supported, "replay {dataset:?}");
+    }
+}
+
 #[test]
 fn an_unrelated_sample_cannot_borrow_a_native_snapshot_source_or_dataset() {
-    use culprit_model::resources::SequenceCapacity;
     use culprit_mssql::catalog::capture::INDEX_OPERATIONS_SOURCE;
     use culprit_mssql::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE;
     use culprit_protocol::captured_snapshot::CapturedPopulation;
@@ -416,20 +463,7 @@ fn an_unrelated_sample_cannot_borrow_a_native_snapshot_source_or_dataset() {
         snapshot.sources = vec![StateSourceCoverage::observed(source.into(), 1, false)];
         description.source = source.into();
         description.validate_population(std::iter::empty::<&crate::Observation>(), false).unwrap();
-        let unrelated = crate::Observation::sample(
-            source,
-            original.key.clone(),
-            crate::ObservationBody::Sequence(SequenceCapacity {
-                name: "order_no".into(),
-                table: None,
-                current: "5".into(),
-                increment: "1".into(),
-                minimum: "1".into(),
-                maximum: "100".into(),
-                cycles: false,
-                allocated: true,
-            }),
-        );
+        let unrelated = sequence_sample(source, original.key.clone());
         assert!(unrelated.is_valid());
         assert!(description.validate_population([&unrelated], true).is_err(), "{dataset:?} admitted a sequence");
         let record = TelemetryRecord::Operational(unrelated);
@@ -463,7 +497,7 @@ fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_co
         properties: Default::default(),
     };
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![live]);
-    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(read())));
+    crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(read()))).unwrap();
     let before = serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(crate::facts::mssql::memory_clerks(&shared).is_none());
@@ -504,7 +538,7 @@ fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_co
 fn counters_only_projection_never_includes_captured_proof_or_rows() {
     let mut snap: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-    crate::facts::mssql::set_memory_clerks(&mut snap, Some(Box::new(read())));
+    crate::facts::mssql::set_memory_clerks(&mut snap, Some(Box::new(read()))).unwrap();
     let encoded = serde_json::to_string(&snap.counters_summary()).unwrap();
     for private in ["memory_clerks", "origin", "source_sha256", "original-private", "private-native-group"] {
         assert!(!encoded.contains(private), "{private}");

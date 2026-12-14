@@ -50,7 +50,8 @@ fn scan(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snapshot
                 })
                 .collect(),
         }),
-    );
+    )
+    .unwrap();
     scan.sources.retain(|coverage| coverage.source.as_str() != native.sources[0].source);
     scan.sources.push(SourceOutcome {
         source: culprit_model::SourceId::parse(&native.sources[0].source).expect("a valid source identifier"),

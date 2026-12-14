@@ -180,7 +180,8 @@ mod tests {
                 })
                 .collect(),
             }),
-        );
+        )
+        .unwrap();
         snapshot
     }
 

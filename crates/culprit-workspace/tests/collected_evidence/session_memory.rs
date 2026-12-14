@@ -52,7 +52,8 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
             resource: resource.clone(),
             observations: observations(rows).into_iter().cloned().collect(),
         }),
-    );
+    )
+    .unwrap();
     scan
 }
 

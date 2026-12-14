@@ -275,7 +275,8 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
                 })
                 .collect(),
         }),
-    );
+    )
+    .unwrap();
     let owner = ws.roster().require(&snapshot.server.engine).unwrap();
     let server = culprit_mcp::CulpritMcp::new(ws.clone(), Default::default());
     for available in [true, false] {
@@ -292,7 +293,8 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
                 notes: vec![],
                 events: vec![],
             }),
-        );
+        )
+        .unwrap();
         snapshot.sources.retain(|source| source.source != culprit_core::source_id::DOCDB_TERMINATIONS);
         if !available {
             snapshot.record_unavailable_evidence(
@@ -529,14 +531,16 @@ async fn cli_and_mcp_publish_query_fragments_with_original_windows_and_no_native
     culprit_core::facts::mssql::set_runtime_fragments(
         &mut snapshot,
         Some(Box::new(RecordedQueryHistoryRead::Captured { read: runtime })),
-    );
+    )
+    .unwrap();
     let (source, rows) = query_wait_fragment_evidence();
     let wait_window = source.query_history().unwrap().interval.clone();
     let waits = read(source, rows, TelemetryStream::QueryWaits);
     culprit_core::facts::mssql::set_query_wait_fragments(
         &mut snapshot,
         Some(Box::new(RecordedQueryHistoryRead::Captured { read: waits })),
-    );
+    )
+    .unwrap();
     let owner = ws.roster().require(&snapshot.server.engine).unwrap();
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
     reports::save_for_connection(&ws, name, &report).unwrap();

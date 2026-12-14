@@ -178,7 +178,7 @@ fn sharing_withholds_native_cohort_and_owner_without_relabeling_display_values_a
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.identity = Some(database());
-    crate::facts::postgres::set_settings_read(&mut snapshot, Some(Box::new(original(true))));
+    crate::facts::postgres::set_settings_read(&mut snapshot, Some(Box::new(original(true)))).unwrap();
     snapshot.settings.retain(|setting| setting.name != "autovacuum");
     snapshot.settings.push(Setting {
         name: "autovacuum".into(),

@@ -288,7 +288,7 @@ fn sharing_withholds_immutable_agent_identities_and_retains_one_repeatable_expli
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    crate::facts::mssql::set_agent_jobs(&mut snapshot, Some((Box::new(read), true)));
+    crate::facts::mssql::set_agent_jobs(&mut snapshot, Some((Box::new(read), true))).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(crate::facts::mssql::agent_jobs(&shared).is_none());
     let marker = shared.sources.iter().find(|source| source.source == MSSQL_AGENT_JOBS_SOURCE).unwrap();

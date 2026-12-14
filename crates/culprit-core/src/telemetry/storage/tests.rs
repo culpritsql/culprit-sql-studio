@@ -506,7 +506,7 @@ fn recorded_tempdb_allocation_parts_require_their_original_measurements() {
             .unwrap();
     let read = tempdb_allocations();
     snapshot.set_spaces(read.projected_spaces().collect());
-    crate::facts::mssql::set_storage_read(&mut snapshot, Some(Box::new(read)));
+    crate::facts::mssql::set_storage_read(&mut snapshot, Some(Box::new(read))).unwrap();
     let mut projected = snapshot.spaces().next().unwrap().clone();
     assert_eq!(projected.parts.len(), 1);
     // Display labels depend on language and disclosure. Authority belongs to the measured values.

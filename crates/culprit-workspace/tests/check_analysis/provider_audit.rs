@@ -337,7 +337,8 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
             local_state: Some("Donor/Desynced".into()),
             flow_control_paused: Some(0.5),
         }),
-    );
+    )
+    .unwrap();
     let r = {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -476,7 +477,8 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
                 }),
             }],
         }),
-    );
+    )
+    .unwrap();
     let report = {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -532,7 +534,8 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
                 reason: culprit_yugabyte_portable::reports::TerminationReason::Sigkill,
             }],
         }),
-    );
+    )
+    .unwrap();
     let report = {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -566,7 +569,7 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
     let tile = dashboard.tiles.iter().find(|t| t.key == TileKey::Failures).unwrap();
     assert_eq!(tile.status, TileStatus::Info);
     assert!(tile.takeaway.contains("ordinary SQL errors are not counted"));
-    culprit_core::facts::yugabyte::set_termination_history(&mut s, None);
+    culprit_core::facts::yugabyte::set_termination_history(&mut s, None).unwrap();
     s.sources.retain(|s| s.source != culprit_core::source_id::DOCDB_TERMINATIONS);
     s.sources.push(culprit_model::coverage::SourceOutcome {
         source: culprit_model::SourceId::parse(culprit_core::source_id::DOCDB_TERMINATIONS)

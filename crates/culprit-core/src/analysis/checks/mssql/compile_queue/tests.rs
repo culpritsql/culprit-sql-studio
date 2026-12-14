@@ -48,7 +48,8 @@ fn observed_queue() -> Snapshot {
             observed_until: "2026-11-13T10:01:01Z".into(),
             observations: vec![row],
         }),
-    );
+    )
+    .unwrap();
     snapshot.sources.push(SourceOutcome {
         source: culprit_model::SourceId::parse(crate::source_id::QUERY_COMPILATION).expect("a valid source identifier"),
         state: SourceState::Collected,
@@ -212,7 +213,7 @@ fn original_native_clock_and_memory_survive_client_clock_skew_and_projected_hist
 #[test]
 fn projected_history_missing_native_clocks_and_unqualified_namespaces_cannot_lend_a_candidate() {
     let mut projected_only = observed_queue();
-    crate::facts::mssql::set_query_compilation(&mut projected_only, None);
+    crate::facts::mssql::set_query_compilation(&mut projected_only, None).unwrap();
     queue_without_candidates(&projected_only);
     for missing in
         ["context", "source", "native-incarnation", "workload-incarnation", "foreign-namespace", "query-identity"]

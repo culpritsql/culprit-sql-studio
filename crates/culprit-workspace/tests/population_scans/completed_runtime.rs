@@ -495,7 +495,7 @@ async fn an_existing_requested_read_is_never_overwritten_even_by_the_same_authen
         .into_cached_runtime_read()
         .unwrap();
     let mut batch = captured.batch();
-    culprit_core::facts::mssql::set_cached_runtime(&mut batch.requested, Some(Box::new(existing)));
+    culprit_core::facts::mssql::set_cached_runtime(&mut batch.requested, Some(Box::new(existing))).unwrap();
     let (_home, workspace, state) = captured.workspace(batch, SourceShutdown::Quiescent);
     let error = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
         workspace

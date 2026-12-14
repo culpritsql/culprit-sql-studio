@@ -427,13 +427,15 @@ fn sampled_activity_says_what_it_retained() {
     culprit_core::facts::yugabyte::set_activity_history(
         &mut s,
         Some(culprit_model::waits::ActivityHistory { period: period.clone(), events: vec![event.clone()] }),
-    );
+    )
+    .unwrap();
     let mut out = vec![said(&observations(&s).unwrap())];
     (period.first_sample, period.last_sample) = (None, None);
     culprit_core::facts::yugabyte::set_activity_history(
         &mut s,
         Some(culprit_model::waits::ActivityHistory { period, events: vec![event] }),
-    );
+    )
+    .unwrap();
     out.push(said(&observations(&s).unwrap()));
     same(
         &out.join("\n--\n"),

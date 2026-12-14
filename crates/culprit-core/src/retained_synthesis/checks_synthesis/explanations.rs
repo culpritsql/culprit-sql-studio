@@ -225,6 +225,7 @@ pub fn original_observation_in(
     position: usize,
     roster: &Roster,
 ) -> Result<Explanation> {
+    culprit_evidence::original_projection::references::verified_range::<crate::evidence::NativeRange>(original)?;
     let observation = OriginalObservation::select(original, position)?;
     let source = original.source();
     culprit_evidence::original_projection::admit_records_in(

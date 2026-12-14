@@ -616,7 +616,7 @@ fn private_progress() -> MaintenanceProgressSnapshot {
 fn with_progress(point: MaintenanceProgressSnapshot) -> crate::SnapshotDraft {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
-    crate::facts::postgres::set_maintenance_progress_read(&mut snapshot, Some(point));
+    crate::facts::postgres::set_maintenance_progress_read(&mut snapshot, Some(point)).unwrap();
     snapshot
 }
 

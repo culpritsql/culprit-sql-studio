@@ -246,7 +246,8 @@ fn sharing_withdraws_the_native_managed_instance_original_and_its_receipt() {
     crate::facts::mssql::set_managed_instance_resources(
         &mut snapshot,
         Some(Box::new(RecordedManagedInstanceResourceRead::Captured { read: Box::new(original) })),
-    );
+    )
+    .unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(matches!(
         crate::facts::mssql::managed_instance_resources(&shared),

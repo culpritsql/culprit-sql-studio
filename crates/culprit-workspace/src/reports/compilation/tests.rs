@@ -47,7 +47,8 @@ fn snapshot(point: usize) -> Snapshot {
             context: Some(context),
             observations,
         }),
-    );
+    )
+    .unwrap();
     snapshot
 }
 
