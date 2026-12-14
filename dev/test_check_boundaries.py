@@ -1079,6 +1079,31 @@ class FinalArchitectureTests(unittest.TestCase):
             (root / "Cargo.toml").write_text('[workspace.dependencies]\nculprit-core = "1"\n')
             return self.guard["Workspace"](root)
 
+    def test_live_provider_execution_stops_at_native_applications(self):
+        workspace = self.fixture()
+        workspace.packages.update({
+            "culprit-workspace": {"dependencies": {
+                provider: {"optional": True} for provider in BOUNDARIES.SOURCES
+            }},
+            "culprit-cli": {"dependencies": {"culprit-workspace": "1", "culprit-mcp": "1"}},
+            "culprit-mcp": {"dependencies": {"culprit-workspace": "1"}},
+            "culprit-app": {"dependencies": {"culprit-workspace": "1"}},
+            "culprit-archive-web": {"dev-dependencies": {"culprit-workspace": "1"}},
+            "culprit-core": {},
+        })
+        BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+        # Even an inactive platform edge would make an offline reader recheck live drivers.
+        for owner in ("culprit-workspace", "culprit-cli", "culprit-mcp", "culprit-app"):
+            with self.subTest(owner=owner):
+                workspace.packages["culprit-archive-web"]["dependencies"] = {"culprit-relay": "1"}
+                workspace.packages["culprit-relay"] = {
+                    "target": {'cfg(windows)': {
+                        "build-dependencies": {"native": {"package": owner, "optional": True}},
+                    }},
+                }
+                with self.assertRaisesRegex(RuntimeError, rf"culprit-relay directly depends on {owner}"):
+                    BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
+
     def test_cloud_and_query_log_cannot_import_native_reports_under_any_feature(self):
         for package in ("culprit-cloud", "culprit-querylog"):
             with self.subTest(package=package):

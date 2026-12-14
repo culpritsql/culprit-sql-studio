@@ -386,8 +386,16 @@ STORE_REGISTRY = "culprit-store-registry"
 READER_ADAPTER_PREFIXES = ("culprit-store-", "culprit-blob-", "culprit-auth-")
 
 
+# Only applications that run live scans may pull in Workspace and its installed providers.
+# CLI also embeds MCP. A relay at any of these edges would reach every installed driver.
+NATIVE_APPLICATIONS = frozenset({"culprit-app", "culprit-cli", "culprit-mcp"})
+
+
 def verify_direct_owner_dependencies(workspace, knowledge_rules):
     allowed_consumers = {package: consumers for _, package, _, consumers in knowledge_rules}
+    allowed_consumers["culprit-workspace"] = NATIVE_APPLICATIONS
+    for application in NATIVE_APPLICATIONS:
+        allowed_consumers[application] = {"culprit-cli"} if application == "culprit-mcp" else set()
     for owner in workspace.packages:
         if owner in SOURCES or owner.startswith("culprit-notify-"):
             allowed_consumers[owner] = {"culprit-workspace"}
@@ -424,13 +432,13 @@ def final_forbidden_dependencies(package, knowledge_rules):
 
 
 def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
-    verify_direct_owner_dependencies(workspace, knowledge_rules)
     for package in sorted(roots | {package for _, package, _, _ in knowledge_rules}):
         if package not in workspace.packages:
             raise RuntimeError(f"missing final package: {package}")
         forbidden = final_forbidden_dependencies(package, knowledge_rules)
         for features in ((), ("default",), workspace.all_features(package)):
             workspace.reject_dependencies(package, features, forbidden)
+    verify_direct_owner_dependencies(workspace, knowledge_rules)
 
 
 def verify_sqlite_knowledge_manifests(workspace, knowledge_rules):
