@@ -444,8 +444,7 @@ fn automatic_index_groups_keep_separate_schema_owners_despite_the_same_display_l
     }
 }
 
-#[test]
-fn partial_automatic_index_transfer_remeasures_the_remaining_queries() {
+fn split_automatic_index_workload() -> Snapshot {
     let mut s: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.json")).unwrap();
     let mut original = s.queries().iter().find(|q| q.text.contains("LEFT OUTER JOIN")).unwrap().clone();
     original.id = "customer-join".into();
@@ -478,6 +477,48 @@ fn partial_automatic_index_transfer_remeasures_the_remaining_queries() {
     let w = s.workload.as_mut().unwrap();
     w.queries = vec![original, other];
     w.total_time_ms = 300_000.0;
+    s
+}
+
+#[test]
+fn partial_automatic_index_transfer_keeps_the_callers_analysis_policy() {
+    use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy};
+    use culprit_check_kit::plan_rule_labels::{InsightRole, InsightRule};
+    use culprit_portable_roster::engine_ids::SQLITE;
+    use culprit_sqlite_portable::plan::SqlitePlanRule;
+    use std::sync::Arc;
+
+    // A caller can use its own label for the native rule. Rebuilding the group
+    // after its FK evidence moves must use the same policy as the original.
+    static OWNER: EngineAnalysisPolicy = EngineAnalysisPolicy {
+        plan: &PlanAnalysisPolicy {
+            insight_rules: &[InsightRule::new(
+                SqlitePlanRule::AutomaticIndex.id(),
+                culprit_model::catalog_key!("check.plan_insights.info.title"),
+                InsightRole::Cause(FindingCause::AutomaticIndex),
+            )],
+            ..PlanAnalysisPolicy::DEFAULT
+        },
+        ..EngineAnalysisPolicy::default_for(&SQLITE)
+    };
+    let snapshot = split_automatic_index_workload();
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = roster.require(&SQLITE).unwrap();
+    let custom = AnalysisPolicies::default().with_entry(&OWNER).unwrap();
+    let report = crate::analysis::Pipeline::builtin()
+        .with_policies(Arc::new(custom))
+        .run_admitted(snapshot, &roster, engine)
+        .unwrap();
+    let remaining = report.findings.iter().find(|f| f.id == "plan-insights:automatic-index:orders").unwrap();
+    assert_eq!(remaining.queries.len(), 1);
+    let query = &remaining.queries[0];
+    assert_eq!(query.id, "region-join");
+    assert_eq!(query.note, Some(culprit_model::t!("check.plan_insights.info.title")));
+}
+
+#[test]
+fn partial_automatic_index_transfer_remeasures_the_remaining_queries() {
+    let s = split_automatic_index_workload();
     let group = crate::analysis::checks::test_kit_run(&crate::analysis::queries::PlanInsightsCheck, &s)
         .into_iter()
         .find(|f| f.id == "plan-insights:automatic-index:orders")
