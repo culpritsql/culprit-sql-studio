@@ -12,7 +12,7 @@ doctest = false
 
 [features]
 # Explicit owned actor fixture only; no Collector/Evidence dependency enters provider builds.
-native-test-support = ["culprit-mssql-knowledge/native-test-support"]
+native-test-support = ["culprit-mssql-knowledge/native-test-support", "dep:culprit-plans", "dep:serde"]
 
 [dependencies]
 culprit-admission.workspace = true
@@ -20,20 +20,22 @@ culprit-mssql-portable = { path = "../portable", default-features = false, featu
 culprit-mssql-knowledge = { package = "culprit-mssql", path = "../knowledge", features = ["native-reads"] }
 culprit-model.workspace = true
 culprit-protocol.workspace = true
-culprit-plans.workspace = true
+culprit-plans = { workspace = true, optional = true }
 culprit-read.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 flate2.workspace = true
 futures-util.workspace = true
 serde_json.workspace = true
-serde.workspace = true
+serde = { workspace = true, optional = true }
 tiberius = { workspace = true, features = ["tds80"] }
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 tokio-util = { workspace = true, features = ["compat"] }
 
 [dev-dependencies]
+culprit-plans.workspace = true
+serde.workspace = true
 culprit-mssql-knowledge = { package = "culprit-mssql", path = "../knowledge", features = ["native-test-support"] }
 tempfile.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "macros", "test-util"] }
+tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }

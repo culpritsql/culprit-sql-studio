@@ -1,5 +1,6 @@
 //! Controlled originals used only by the Workspace integration binary.
 
+#[cfg(feature = "evidence")]
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::resources::space::{OperationalSpace, SpaceAllocation, SpaceAllocationKind, StoragePopulation};
 #[cfg(feature = "evidence")]

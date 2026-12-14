@@ -10,10 +10,6 @@ use culprit_mssql::resources::instance::report::{self as owner, InstanceResource
 use culprit_mssql_portable::capture::MssqlDataset;
 
 mod process_cpu;
-#[cfg(test)]
-mod schedulers {
-    mod tests;
-}
 
 pub fn explain_source<'a>(
     source: &'a CollectionDescription,
@@ -95,4 +91,9 @@ pub fn explain_cpu_recorded(original: &RecordedOperationalRead) -> Result<Proces
         }
         RecordedOperationalRead::Unavailable { reason } => Ok(owner::unavailable_cpu_original(reason)),
     }
+}
+
+#[cfg(test)]
+mod schedulers {
+    mod tests;
 }

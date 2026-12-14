@@ -61,7 +61,7 @@ fn malformed_wait_fragment_statistics_are_refused_without_rounding_or_label_recl
         assert!(!row.is_valid());
     }
     for value in ["-1", "1.5", "18446744073709551616"] {
-        let mut wire = serde_json::to_value(&fragment()).unwrap();
+        let mut wire = serde_json::to_value(fragment()).unwrap();
         wire["last"]["value"] = serde_json::json!(value);
         assert!(serde_json::from_value::<WaitMeasurement>(wire).is_err());
     }

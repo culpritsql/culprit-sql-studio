@@ -517,7 +517,7 @@ mod tests {
         let row = report.findings.iter().position(|finding| finding.id == finding_id).unwrap();
         let orders = CatalogObjectRef::Table { schema: "shop".into(), table: "orders".into() };
         let other = CatalogObjectRef::Table { schema: "archive".into(), table: "orders".into() };
-        assert_eq!(report.findings[row].facts.catalog_refs, [orders.clone()]);
+        assert_eq!(report.findings[row].facts.catalog_refs.as_slice(), std::slice::from_ref(&orders));
         assert_eq!(link(&report).as_deref(), Some(finding_id));
         for references in
             [vec![], vec![other.clone()], vec![orders.clone(), other.clone()], vec![other, orders.clone()]]

@@ -85,7 +85,7 @@ impl Layout {
         )
     }
 
-    #[cfg(feature = "plan-codecs")]
+    #[cfg(feature = "native-reads")]
     pub(crate) fn declared_layouts() -> [Self; 2] {
         let columns = Self::column_names().map(str::to_owned).collect();
         let all = Self { columns, sequential_option: true };

@@ -434,6 +434,39 @@ def final_forbidden_dependencies(package, knowledge_rules):
     return forbidden
 
 
+# Some of these packages remain reachable through legitimate transitive consumers.
+# Check the direct edge under the feature that actually uses it.
+FEATURE_OWNED_DEPENDENCIES = {
+    "culprit-postgres-portable": {"plan-codecs": {"serde_json"}},
+    "culprit-yugabyte-portable": {"plan-codecs": {"serde_json"}},
+    "culprit-yugabyte-provider": {"native-test-support": {"culprit-pgwire"}},
+    "culprit-mssql-provider": {"native-test-support": {"culprit-plans", "serde"}},
+    "culprit-workspace": {"clickhouse": {"culprit-clickhouse-portable"}},
+}
+
+
+def verify_feature_dependencies(workspace):
+    for package, rules in FEATURE_OWNED_DEPENDENCIES.items():
+        if package not in workspace.packages:
+            continue
+        # Cargo features are additive. A normal edge has either an unconditional declaration
+        # or a single enabling feature, even when it is hidden behind an alias or a relay.
+        selections = [()] + [(feature,) for feature in workspace.all_features(package)]
+        for selected in selections:
+            enabled, direct = workspace.direct_requests(package, selected)
+            for owner, dependencies in rules.items():
+                if owner not in enabled and (leaked := dependencies & direct.keys()):
+                    raise RuntimeError(f"{package} {selected} directly requests {sorted(leaked)} without {owner}")
+
+    package = "culprit-workspace"
+    if package in workspace.packages:
+        stores = {STORE_REGISTRY, "culprit-warehouse", "culprit-synthesis"} | STORES | RECOVERY
+        for feature in workspace.all_features(package):
+            if feature == "notify" or feature.startswith("notify-"):
+                for selected in ((feature,), ("default", feature)):
+                    workspace.reject_dependencies(package, selected, stores)
+
+
 def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
     for package in sorted(roots | {package for _, package, _, _ in knowledge_rules}):
         if package not in workspace.packages:
@@ -442,6 +475,7 @@ def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
         for features in ((), ("default",), workspace.all_features(package)):
             workspace.reject_dependencies(package, features, forbidden)
     verify_direct_owner_dependencies(workspace, knowledge_rules)
+    verify_feature_dependencies(workspace)
 
 
 def verify_sqlite_knowledge_manifests(workspace, knowledge_rules):

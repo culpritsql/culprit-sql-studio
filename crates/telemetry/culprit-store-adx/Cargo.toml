@@ -11,7 +11,7 @@ doctest = false
 
 [features]
 default = ["write"]
-write = ["dep:base64", "dep:sha2"]
+write = ["dep:base64", "dep:sha2", "tokio/io-util"]
 conformance-tests = ["write"]
 
 [dependencies]

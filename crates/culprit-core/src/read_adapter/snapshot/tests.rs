@@ -234,7 +234,7 @@ async fn losing_the_session_before_the_first_page_never_starts_native_work() {
     let mut source = source(Reader::new([batch(&[], true)]));
     source.describe().await.unwrap();
     source.reader().expired.store(true, Ordering::Release);
-    let error = source.read_page(STREAM, None).await.err().expect("expired session");
+    let error = source.read_page(STREAM, None).await.expect_err("expired session");
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert_eq!(*source.reader().calls.lock().unwrap(), ["describe"]);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -245,7 +245,7 @@ async fn an_expired_drained_session_cannot_request_a_final_native_witness() {
     let mut source = source(Reader::new([batch(&[], true)]));
     read_empty(&mut source).await;
     source.reader().expired.store(true, Ordering::Release);
-    let error = source.finish().await.err().expect("expired session");
+    let error = source.finish().await.expect_err("expired session");
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert!(!source.reader().calls.lock().unwrap().contains(&"recheck"));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -258,7 +258,7 @@ async fn losing_the_session_during_verification_withholds_the_provisional_rows()
     let mut source = source(reader);
     source.describe().await.unwrap();
     source.read_page(STREAM, None).await.unwrap();
-    let error = source.finish().await.err().expect("expired while reading the final header");
+    let error = source.finish().await.expect_err("expired while reading the final header");
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert!(source.finish().await.is_err());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

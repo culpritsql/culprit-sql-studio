@@ -94,7 +94,7 @@ fn native_names_do_not_gain_error_meaning_and_invalid_units_or_real_counts_are_r
         total: MeasurementValue::count(999),
     });
     assert!(!opaque.outcomes(None::<()>).unwrap().is_recorded());
-    let mut wire = serde_json::to_value(&sample(Some(1), None)).unwrap();
+    let mut wire = serde_json::to_value(sample(Some(1), None)).unwrap();
     wire["totals"][1]["total"]["value"] = serde_json::json!("18446744073709551616");
     assert!(serde_json::from_value::<StatementCounterSample>(wire).is_err());
     for (unit, value) in [

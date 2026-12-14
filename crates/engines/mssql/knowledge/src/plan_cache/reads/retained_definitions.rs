@@ -34,7 +34,7 @@ fn payload_limits(budget: &CollectionBudget) -> Result<(usize, usize)> {
     Ok((maximum_bytes, maximum_statement_bytes))
 }
 
-#[cfg(feature = "plan-codecs")]
+#[cfg(feature = "native-reads")]
 pub(crate) fn templates(budget: &CollectionBudget) -> Result<[String; 2]> {
     let (maximum_bytes, maximum_statement_bytes) = payload_limits(budget)?;
     let layout = Layout { maximum_bytes, maximum_statement_bytes, database_setting: None };

@@ -1377,6 +1377,7 @@ mod tests {
     #[tokio::test]
     async fn archive_fleet_validates_the_issued_cursor_before_the_warehouse_query() {
         use culprit_auth::CredentialProfile;
+        use culprit_core::telemetry::fixture::ReadOnlyFixture;
         use culprit_evidence::analytical::read_store::AnalyticalReadStore;
         use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
         use culprit_protocol::{WarehouseFleetCursor, WarehouseFleetSort};
@@ -1384,7 +1385,6 @@ mod tests {
             evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider},
             recovery_config::{RecoveryConfig, RecoveryOptions},
         };
-        use fleet_fixture::ReadOnlyFixture;
 
         struct FixtureAdapters(ReadOnlyFixture);
         impl EvidenceRecoveryProvider for FixtureAdapters {

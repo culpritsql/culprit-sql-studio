@@ -11,7 +11,7 @@ doctest = false
 
 [features]
 default = []
-plan-codecs = ["culprit-postgres-family-portable/plan-codecs"]
+plan-codecs = ["culprit-postgres-family-portable/plan-codecs", "dep:serde_json"]
 native-profile = [
     "culprit-model/native-profile",
     "culprit-postgres-family-portable/native-profile",
@@ -20,6 +20,6 @@ native-profile = [
 [dependencies]
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-postgres-family-portable = { path = "../../postgres-family/portable", default-features = false }
-serde_json.workspace = true
+serde_json = { workspace = true, optional = true }
 serde.workspace = true
 ts-rs.workspace = true

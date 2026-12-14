@@ -118,7 +118,7 @@ impl<'a> Diagnosis for LogDiagnosis<'a> {
         let window_seconds = f64::from(minutes) * 60.0;
         Ok(rows
             .iter()
-            .filter_map(|row| assess_log_failure(*row, now, window_seconds))
+            .filter_map(|row| assess_log_failure(row, now, window_seconds))
             .map(|case| {
                 let row = case.failure;
                 let query = fields.workload.as_ref().and_then(|workload| workload.query(&row.query_id));

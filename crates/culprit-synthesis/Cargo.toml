@@ -10,10 +10,6 @@ autotests = false
 [lib]
 doctest = false
 
-# The warehouse composition tests still request this during the parallel reader cut.
-[features]
-test-support = []
-
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-protocol = { path = "../culprit-protocol", default-features = false }

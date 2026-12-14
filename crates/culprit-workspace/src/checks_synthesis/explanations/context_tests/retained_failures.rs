@@ -215,7 +215,7 @@ async fn blank_native_event_text_cannot_supply_a_candidate_but_an_observed_clien
     let mut candidates = output.incidents.iter().flat_map(|incident| &incident.candidate_queries);
     let candidate = candidates.next().expect("the labelled client is still observed");
     assert!(candidates.next().is_none(), "blank event labels and statements cannot identify candidates");
-    assert_eq!(candidate.evidence, [client_event.clone()]);
+    assert_eq!(candidate.evidence.as_slice(), std::slice::from_ref(&client_event));
     assert!(!candidate.sql.is_available());
     let caller = candidate.caller.as_ref().unwrap();
     assert_eq!(caller.evidence, client_event);

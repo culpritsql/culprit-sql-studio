@@ -1,22 +1,5 @@
 //! One sealed finding is enough to exercise the warehouse cursor and lookahead.
-use culprit_core::telemetry::{CollectionDescription, NativeRange, ObservationReferences, TelemetryRecord};
-use culprit_protocol::ReferenceCoverage;
-
-pub(super) struct FleetRange;
-
-impl culprit_evidence::analytical::test_support::retained::FixtureBinding for FleetRange {
-    type Domain = NativeRange;
-
-    fn owner(id: &culprit_model::EngineId) -> culprit_model::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(id).unwrap()
-    }
-
-    fn references(source: &CollectionDescription, records: &[TelemetryRecord]) -> ReferenceCoverage {
-        records.iter().collect::<ObservationReferences>().coverage(true, Some(source))
-    }
-}
-
-pub(super) type ReadOnlyFixture = culprit_evidence::analytical::test_support::read_only::ReadOnlyFixture<FleetRange>;
+use culprit_core::telemetry::{CollectionDescription, TelemetryRecord, fixture::ReadOnlyFixture};
 
 pub(super) async fn retained_finding() -> ReadOnlyFixture {
     let (source, finding): (CollectionDescription, culprit_core::DerivedFinding) =

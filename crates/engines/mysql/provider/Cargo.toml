@@ -32,4 +32,4 @@ tokio-util = { workspace = true, optional = true }
 tokio-util.workspace = true
 culprit-mysql-knowledge = { path = "../knowledge", features = ["native-test-support"] }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

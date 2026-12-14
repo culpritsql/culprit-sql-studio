@@ -121,7 +121,7 @@ async fn revoking_the_original_approval_during_a_page_withholds_its_rows_and_set
         source.describe().await.unwrap();
         let page = source.read_page(TelemetryStream::ActivityObservations, None).await;
         assert_eq!(fixture.pages(), 1);
-        let error = page.err().expect("revoked page");
+        let error = page.expect_err("revoked page");
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert!(source.finish().await.is_err());
         assert_eq!(fixture.finishes(), 0);
@@ -140,7 +140,7 @@ async fn retirement_during_completion_withholds_the_verified_witness_without_rep
     let mut source = admission.watch_source(fixture.telemetry_source());
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::ActivityObservations, None).await.unwrap();
-    let error = source.finish().await.err().expect("revoked completion");
+    let error = source.finish().await.expect_err("revoked completion");
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     assert!(source.finish().await.is_err());
     assert_eq!(fixture.finishes(), 1);

@@ -232,7 +232,7 @@ impl AdjacentCounters<PostgresErrorReadings> {
 pub enum CounterIncidentFrame {
     Postgres(PostgresErrorFrame),
     MysqlOperational(AdjacentCounters<OperationalReadings>),
-    MysqlDigests(MysqlDigestFrame),
+    MysqlDigests(Box<MysqlDigestFrame>),
 }
 impl CounterIncidentFrame {
     pub(super) fn from_verified(

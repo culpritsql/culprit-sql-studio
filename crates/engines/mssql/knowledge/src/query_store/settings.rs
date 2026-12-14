@@ -96,11 +96,14 @@ pub fn evaluate(input: QueryStoreInput<'_>) -> Vec<QueryStoreCase> {
     let RecordedMode::Readable(mode) = state else {
         return vec![QueryStoreCase::Off];
     };
-    if mode == QueryStoreReadMode::ReadOnly &&
-        let Some(reason) = input.read_only_reason.filter(|reason| *reason != 0 && *reason & BY_DESIGN == 0) {
+    if mode == QueryStoreReadMode::ReadOnly
+        && let Some(reason) = input.read_only_reason.filter(|reason| *reason != 0 && *reason & BY_DESIGN == 0)
+    {
         cases.push(QueryStoreCase::ReadOnly { reason, fix: read_only_fix(reason), max_mb: input.max_mb });
     }
-    if mode == QueryStoreReadMode::ReadWrite && let Some((used_mb, max_mb)) = high_storage_usage(input.used_mb, input.max_mb, input.cleanup_mode) {
+    if mode == QueryStoreReadMode::ReadWrite
+        && let Some((used_mb, max_mb)) = high_storage_usage(input.used_mb, input.max_mb, input.cleanup_mode)
+    {
         cases.push(QueryStoreCase::Size { used_mb, max_mb });
     }
     if input.capture_mode.is_some_and(|mode| mode.eq_ignore_ascii_case("ALL")) {
@@ -161,7 +164,7 @@ mod tests {
         for state in ["OFFLINE", "TRANSITION_TO_OFF", "NOT_READ_ONLY", "FUTURE_READ_WRITE"] {
             assert!(evaluate(input(state)).is_empty(), "{state}");
         }
-        let unknown_wait = QueryStoreInput {wait_mode: Some("UNKNOWN_OFF"), capture_mode: None, ..input("read_only")};
+        let unknown_wait = QueryStoreInput { wait_mode: Some("UNKNOWN_OFF"), capture_mode: None, ..input("read_only") };
         assert!(!evaluate(unknown_wait).contains(&QueryStoreCase::WaitsOff));
     }
 

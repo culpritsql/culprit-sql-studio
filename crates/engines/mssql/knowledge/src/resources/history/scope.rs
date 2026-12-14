@@ -65,7 +65,7 @@ impl culprit_protocol::source_observation::SampleProof for ScopedHistory<'_> {
         }
     }
 
-    fn is_valid(self) -> bool {
+    fn is_valid(&self) -> bool {
         match self {
             Self::Readable(history) => history.is_valid(),
             Self::Managed(history) => history.is_valid(),

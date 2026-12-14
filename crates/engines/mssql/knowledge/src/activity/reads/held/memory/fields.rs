@@ -118,6 +118,7 @@ impl Layout {
         }
     }
 
+    #[cfg(feature = "native-reads")]
     /// The base layout uses the required columns. Adding the optional joins in inventory order
     /// covers both their native expressions and the unavailable projections used by older servers.
     pub(crate) fn declared_layouts() -> [Self; 4] {

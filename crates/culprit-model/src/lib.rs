@@ -73,6 +73,7 @@ pub mod replication;
 #[cfg(not(culprit_browser_catalog))]
 pub mod resources;
 pub mod roster;
+#[cfg(not(culprit_browser_catalog))]
 pub mod runtime_measurement;
 mod secret;
 #[cfg(not(culprit_browser_catalog))]
