@@ -60,11 +60,13 @@ macro_rules! native_analyses {
         culprit_evidence::original_projection::state::reports::SnapshotSources::$selection
             .interpret_local($read, $interpret).map(Box::new).map($report::$name)
     };
-    (@archive $interpret:expr) => { $interpret };
+    (@archive $interpret:expr) => {
+        |rows: crate::evidence::OperationalRows<'_>| $interpret(rows).map(Box::new)
+    };
     (@archive $interpret:expr, $roster:ident) => {
         |rows: crate::evidence::OperationalRows<'_>| {
             let engine = $roster.require(&rows.source.target.engine())?;
-            $interpret(rows, culprit_model::engine_access::EngineAccess::admitted(engine))
+            $interpret(rows, culprit_model::engine_access::EngineAccess::admitted(engine)).map(Box::new)
         }
     };
     (@local $read:ident, $report:ident, $name:ident, $selection:ident, $interpret:expr, owner = $access:ident) => {

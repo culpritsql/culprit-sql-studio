@@ -38,13 +38,17 @@ impl<'a, S: CapturedSource + SnapshotEnvelope, T: SnapshotRow<S::Record>> Snapsh
 #[derive(Clone, Copy)]
 pub enum SnapshotSources {
     Sole,
+    SoleDatabase,
     All,
 }
 
 impl SnapshotSources {
-    fn check(self, count: usize) -> Result<()> {
-        if count == 0 || matches!(self, Self::Sole) && count != 1 {
+    fn check(self, source: &impl SnapshotEnvelope, count: usize) -> Result<()> {
+        if count == 0 || !matches!(self, Self::All) && count != 1 {
             return Err(locate_error!(invalid()));
+        }
+        if matches!(self, Self::SoleDatabase) && source.target().database().is_none() {
+            return Err(DeliveryProblem::UnsupportedSchema.error());
         }
         Ok(())
     }
@@ -59,7 +63,7 @@ impl SnapshotSources {
         S: SnapshotEnvelope + CapturedPopulation<T>,
     {
         let header = read.description.snapshot().ok_or_else(|| locate_error!(invalid()))?;
-        self.check(header.sources.len())?;
+        self.check(&read.description, header.sources.len())?;
         let rows = read.observations.iter().collect::<Vec<_>>();
         interpret(SnapshotEvidence {
             source: &read.description,
@@ -109,7 +113,7 @@ where
         datasets: &[<D::Source as SnapshotEnvelope>::Dataset],
         sources: SnapshotSources,
         interpret: impl FnOnce(SnapshotEvidence<'_, D::Source, T>) -> Result<Report>,
-    ) -> Result<CollectedResourceAnalysis<D::Source, ExportedRecord<D::Row>, Box<Report>>>
+    ) -> Result<CollectedResourceAnalysis<D::Source, ExportedRecord<D::Row>, Report>>
     where
         D::Source: CapturedPopulation<T, Record = D::Row>,
         <D::Source as SnapshotEnvelope>::Dataset: Copy,
@@ -123,7 +127,7 @@ where
             .ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
         let mut selected = CapturedRows::<T>::sources(self, dataset)?;
         culprit_protocol::require_capture_owner(source, &source.target().engine()).map_err(invalid_receipt)?;
-        sources.check(selected.len())?;
+        sources.check(source, selected.len())?;
         let rows = match selected.as_mut_slice() {
             [single] => std::mem::take(&mut single.rows),
             _ => selected.into_iter().flat_map(CapturedRows::into_rows).collect(),
@@ -131,6 +135,6 @@ where
         source.validate_population(rows.iter().copied(), self.is_read_complete()).map_err(invalid_receipt)?;
         let report =
             interpret(SnapshotEvidence { source, observations: &rows, read_complete: self.is_read_complete() })?;
-        Ok(self.with_report(Box::new(report)))
+        Ok(self.with_report(report))
     }
 }
