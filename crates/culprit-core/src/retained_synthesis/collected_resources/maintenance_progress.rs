@@ -1,5 +1,5 @@
 //! The immutable native result owns its original participant and roster even when warehouse rows are missing.
-use super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, SourceOutcome, invalid};
+use super::{CapturedState, DeliveryProblem, EvidenceCapture, Result, SnapshotDataset, invalid};
 use crate::retained_synthesis::remap_integrity;
 use crate::{MaintenanceProgressReport, collected_resource_analysis::CollectedResourceAnalysis};
 use culprit_model::locate_error;
@@ -7,20 +7,18 @@ use culprit_protocol::DiagnosticEvidenceRef;
 
 pub fn maintenance_progress(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<MaintenanceProgressReport>> {
     let evidence = CapturedMaintenance::new(capture)?;
-    let mut report = culprit_core::analysis::maintenance_progress::explain_recorded(
+    let report = culprit_core::analysis::maintenance_progress::explain_recorded(
         capture.source(),
         evidence.observations,
         capture.is_read_complete(),
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    evidence.qualify_report(&mut report);
     Ok(capture.with_report(report))
 }
 
 pub(super) struct CapturedMaintenance<'a> {
     capture: &'a EvidenceCapture,
     pub(super) observations: &'a [crate::Observation],
-    outcome: SourceOutcome,
 }
 
 impl<'a> CapturedMaintenance<'a> {
@@ -32,7 +30,7 @@ impl<'a> CapturedMaintenance<'a> {
         let input = CapturedState::new(capture, SnapshotDataset::MaintenanceProgress)?;
         input.database()?;
 
-        Ok(Self { capture, observations: input.focused_rows()?, outcome: input.outcome()? })
+        Ok(Self { capture, observations: input.focused_rows()? })
     }
 
     /// Receipt linkage is required only for composition; standalone native points do not need durable revisions.
@@ -42,10 +40,5 @@ impl<'a> CapturedMaintenance<'a> {
             [record] => culprit_evidence::original_projection::references::from_record(self.capture, record).map(Some),
             _ => Err(locate_error!(invalid())),
         }
-    }
-
-    pub(super) fn qualify_report(&self, report: &mut MaintenanceProgressReport) {
-        report.source_state = self.outcome.state;
-        report.source_reason = self.outcome.report_reason();
     }
 }

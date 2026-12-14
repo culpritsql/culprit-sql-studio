@@ -46,11 +46,11 @@ fn explain_read(
         return Err(locate_error!(invalid()));
     }
     let observations = rows.iter().map(|row| row.request_work_entry(&context)).collect::<Result<_>>()?;
-    Ok(culprit_checks::views::current_request_work::report(
+    culprit_checks::views::current_request_work::report(
         FocusedRequestRead { context, coverage: coverage.clone(), outcome: result.outcome(), observations },
         read_complete,
         profile.guidance(rows),
-    ))
+    )
 }
 
 fn invalid() -> Error {

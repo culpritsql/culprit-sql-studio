@@ -44,7 +44,8 @@ pub fn report(
     read: FocusedRequestRead<CurrentRequestWorkEntry>,
     read_complete: bool,
     guidance: RequestWorkGuidance,
-) -> CurrentRequestWorkReport {
+) -> culprit_model::Result<CurrentRequestWorkReport> {
+    let source = read.reported_source(read_complete)?;
     let summary = match Status::from(read.outcome) {
         Status::Missing => t!("view.current_request_work.summary.missing"),
         Status::Changed => t!("view.current_request_work.summary.changed"),
@@ -56,11 +57,11 @@ pub fn report(
         Status::Independent => t!("view.current_request_work.summary.independent"),
     };
     let limitations = limitations(&read, read_complete, guidance);
-    CurrentRequestWorkReport {
+    Ok(CurrentRequestWorkReport {
         source: read.coverage.source,
         context: read.context,
-        source_state: read.coverage.state,
-        source_reason: None,
+        source_state: source.state,
+        source_reason: source.report_reason(),
         read_complete,
         native_rows: read.coverage.records,
         observed_rows: read.observations.len() as u32,
@@ -70,7 +71,7 @@ pub fn report(
         summary,
         limitations,
         entries: read.observations,
-    }
+    })
 }
 
 pub fn incident<Q>(report: CurrentRequestWorkReport, key: &str) -> IncidentExplanation<Q> {
@@ -96,7 +97,7 @@ fn limitations(
     if !read.context.has_qualified_local_owner() {
         limitations.push(ReportText::from(message!("view.current_request_work.limit.current_scope")));
     }
-    if !read_complete || read.observations.len() != read.coverage.records as usize {
+    if !read_complete {
         limitations.push(ReportText::from(message!("view.current_request_work.limit.read")));
     }
     if !read.coverage.complete_scope {

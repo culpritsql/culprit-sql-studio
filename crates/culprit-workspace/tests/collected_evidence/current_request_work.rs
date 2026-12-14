@@ -123,6 +123,17 @@ async fn absent_warehouse_rows_keep_original_positive_membership_without_promoti
     assert_eq!(analysis.report.native_rows, 1);
     assert_eq!(analysis.report.observed_rows, 0);
     assert_eq!(analysis.report.source_state, SourceState::Partial);
+    let (_, operational) = culprit_core::retained_synthesis::collected_resources::explain_operational_in(
+        &capture,
+        culprit_core::LocalCaptureAnalysisKind::CurrentRequestWork,
+        &culprit_portable_roster::builtin_roster(),
+        &Default::default(),
+    )
+    .unwrap();
+    let culprit_core::LocalSnapshotReport::CurrentRequestWork(operational) = operational else { panic!() };
+    let reason = analysis.report.source_reason.as_ref().unwrap();
+    assert_eq!(reason.source(), Some(&culprit_model::message!("engine.collected_resources.incomplete_read")));
+    assert_eq!(serde_json::to_value(&*operational).unwrap(), serde_json::to_value(&analysis.report).unwrap());
     assert_eq!(analysis.context.source, source);
     assert!(analysis.context.read_gaps.iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
 }

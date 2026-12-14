@@ -1,7 +1,7 @@
 //! Existing native interpreters own qualification and wording; this adapter only selects their exact original.
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
-use culprit_evidence::original_projection::state::CapturedRows;
+use crate::retained_synthesis::operational_reports::SingleSource;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
 pub mod mssql;
@@ -16,7 +16,6 @@ use super::{
     TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::declared_meaning;
-use crate::{LocalCaptureAnalysisKind as Kind, LocalSnapshotReport};
 use culprit_evidence::original_projection::{OriginalProjection, admit_originals_in};
 use culprit_model::locate_error;
 use culprit_model::plan::DefinitionPayload;
@@ -177,19 +176,13 @@ pub fn current_work(
     owner: ResolvedEngine,
     roster: &Roster,
 ) -> Result<Explanation> {
-    let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
-    let point = operational_point(original, position)?;
-    let LocalSnapshotReport::CurrentRequestWork(report) = crate::retained_synthesis::operational_reports::explain_in(
-        Kind::CurrentRequestWork,
-        &read,
-        owner,
-        roster,
-        &Default::default(),
-    )?
-    else {
-        return Err(locate_error!(invalid()));
-    };
-    Ok(culprit_checks::views::current_request_work::incident(*report, &point.key))
+    let point = SingleSource::original(original, owner, roster)?.focused_point(position)?;
+    let report = crate::analysis::current_request_work::explain_recorded(
+        original.source(),
+        std::slice::from_ref(point),
+        original.is_read_complete(),
+    )?;
+    Ok(culprit_checks::views::current_request_work::incident(report, &point.key))
 }
 
 pub fn blocking_in(original: &dyn OriginalProjection<NativeProjection>, roster: &Roster) -> Result<Explanation> {
