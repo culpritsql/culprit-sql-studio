@@ -3,9 +3,9 @@
 use culprit_check_kit::index_findings::subject;
 use culprit_check_kit::severity_score as base_score;
 use culprit_check_kit::sql_lint::{
-    AlterTableRuleContext, GB, HIGH_TABLE_ROWS, LintStatementContext, LintSubject, RewriteCursor, SqlLintContribution,
-    SqlLintOutcome, compact_sql, established_index, established_table, find_table, is_large_table, lint_finding,
-    push_table_metrics, table_bytes, table_rows, table_size_label, unquote_ident_for_grammar,
+    AlterTableRuleContext, GB, HIGH_TABLE_ROWS, IndexTarget, LintStatementContext, LintSubject, RewriteCursor,
+    SqlLintContribution, SqlLintOutcome, compact_sql, established_index, established_table, find_table, is_large_table,
+    lint_finding, push_table_metrics, table_bytes, table_rows, table_size_label,
 };
 use culprit_model::Severity;
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, SubjectKind};
@@ -94,31 +94,11 @@ fn check_create_index(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutco
 }
 
 fn check_drop_index(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome) {
-    if ctx.upper.first().map(String::as_str) != Some("DROP") || ctx.upper.get(1).map(String::as_str) != Some("INDEX") {
+    let Some(IndexTarget { index: ix, table }) = ctx.drop_index_target().filter(|target| is_large_table(target.table))
+    else {
         return;
-    }
-    let mut pos = 2;
-    if ctx.upper.get(pos).map(String::as_str) == Some("IF")
-        && ctx.upper.get(pos + 1).map(String::as_str) == Some("EXISTS")
-    {
-        pos += 2;
-    }
-    let Some(raw_idx) = ctx.tokens.get(pos) else { return };
+    };
     let grammar = ctx.profile.grammar();
-    let idx_clean = unquote_ident_for_grammar(raw_idx, grammar);
-    let idx_leaf = idx_clean.rsplit('.').next().unwrap_or(&idx_clean);
-    let on_pos = ctx.upper.iter().position(|t| t == "ON").map(|pos| pos + 1);
-    let on_table =
-        on_pos.and_then(|pos| ctx.tokens.get(pos)).and_then(|raw_tbl| find_table(ctx.catalog, raw_tbl, grammar));
-    let Some(ix) = ctx.catalog.indexes.iter().find(|i| {
-        i.name.eq_ignore_ascii_case(idx_leaf)
-            && on_table.is_none_or(|t| i.schema.eq_ignore_ascii_case(t.schema) && i.table.eq_ignore_ascii_case(t.name))
-    }) else {
-        return;
-    };
-    let Some(table) = ctx.catalog.table(ix.schema, ix.table).filter(|t| is_large_table(t)) else {
-        return;
-    };
     if wording::uses_online_ddl(ctx.upper) {
         return;
     }
