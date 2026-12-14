@@ -1,5 +1,7 @@
 //! Measured planning work and the limited meaning of compilation context.
 
+use std::sync::LazyLock;
+
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
@@ -18,29 +20,28 @@ use culprit_model::resources::CompilationMemory;
 use culprit_model::workload::{QueryStat, Workload};
 use culprit_model::{CheckId, Engine, Fix, PlanningStep, Result, ServerInfo, Severity, Unit, format, key, t};
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("planning-time").expect("declared check ID"), Category::Queries);
+    declaration.applicability =
+        Applicability::Where(|engine| engine.spec().check_support().large_rows_or_log_or_planning);
+    declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        assesses_all_queries(scan, Some("query costs"), |query| {
+            query.costs.as_ref().and_then(|costs| costs.plan_ms).is_some_and(|ms| ms.is_finite() && ms >= 0.0)
+        })
+    })];
+    declaration
+});
+
 pub struct PlanningTimeDiagnosis {
-    declaration: CheckDecl,
     memory: Contributed<BTreeMap<usize, CompilationMemory>>,
     history: IntervalHistoryPolicy,
 }
 
 impl PlanningTimeDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("planning-time").expect("declared check ID"), Category::Queries);
-        declaration.applicability =
-            Applicability::Where(|engine| engine.spec().check_support().large_rows_or_log_or_planning);
-        declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            assesses_all_queries(scan, Some("query costs"), |query| {
-                query.costs.as_ref().and_then(|costs| costs.plan_ms).is_some_and(|ms| ms.is_finite() && ms >= 0.0)
-            })
-        })];
-        declaration
-    }
-
     pub fn bind(memory: Contributed<BTreeMap<usize, CompilationMemory>>, history: IntervalHistoryPolicy) -> Self {
-        Self { declaration: Self::declaration(), memory, history }
+        Self { memory, history }
     }
 }
 
@@ -48,7 +49,7 @@ impl Diagnosis for PlanningTimeDiagnosis {
     type Case<'s> = PlanningTime<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

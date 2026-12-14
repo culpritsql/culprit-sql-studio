@@ -1,5 +1,7 @@
 //! Observed temporary work supplies context, without attributing elapsed time or memory exhaustion.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan, Verdict, Wording, Words,
     evidence::{Requirement, complete_workload, query_stopped},
@@ -14,45 +16,29 @@ use crate::temporary_work_evidence::{self, Measurement, TemporaryWorkEvidence};
 
 const MIN_QUERY_CONTEXT_SHARE: f64 = 0.01;
 
-pub struct TemporaryWorkDiagnosis {
-    declaration: CheckDecl,
-}
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = CheckDecl::new(CheckId::parse("temp-spill").expect("declared check ID"), Category::Queries);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        let fields = scan.base().fields();
+        fields.workload.as_ref().is_some_and(|workload| {
+            complete_workload(workload, &fields.sources)
+                && !workload.queries.is_empty()
+                && workload
+                    .queries
+                    .iter()
+                    .all(|query| query.temporary_work.as_ref().is_some_and(StatementTemporaryWork::has_measurements))
+        })
+    })];
+    declaration
+});
 
-impl TemporaryWorkDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("temp-spill").expect("declared check ID"), Category::Queries);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            let fields = scan.base().fields();
-            fields.workload.as_ref().is_some_and(|workload| {
-                complete_workload(workload, &fields.sources)
-                    && !workload.queries.is_empty()
-                    && workload.queries.iter().all(|query| {
-                        query.temporary_work.as_ref().is_some_and(StatementTemporaryWork::has_measurements)
-                    })
-            })
-        })];
-        declaration
-    }
-
-    pub fn bind() -> Self {
-        Self { declaration: Self::declaration() }
-    }
-}
-
-pub struct TemporaryWork<'s> {
-    query: &'s QueryStat,
-    comparison: Option<WorkComparison<'s>>,
-    evidence: TemporaryWorkEvidence<'s>,
-    totals: Option<&'s Workload>,
-    stopped: bool,
-}
+pub struct TemporaryWorkDiagnosis;
 
 impl Diagnosis for TemporaryWorkDiagnosis {
     type Case<'s> = TemporaryWork<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

@@ -9,7 +9,7 @@ use culprit_model::finding::CheckInfo;
 use culprit_model::t;
 
 pub fn temp_spill_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    TemporaryWorkDiagnosis::declaration().info(
+    culprit_checks::temporary_work::DECLARATION.info(
         engines.roster().engines(),
         t!("check.temp_spill.info.title"),
         t!("check.temp_spill.info.description"),
@@ -23,7 +23,7 @@ check!(
 );
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&TemporaryWorkDiagnosis::bind())
+    context.evaluate(&TemporaryWorkDiagnosis)
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::big_result::BigResultDiagnosis;
 
 pub fn big_result_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    BigResultDiagnosis::declaration().info(
+    culprit_checks::big_result::DECLARATION.info(
         engines.roster().engines(),
         t!("check.big_result.info.title"),
         t!("check.big_result.info.description"),

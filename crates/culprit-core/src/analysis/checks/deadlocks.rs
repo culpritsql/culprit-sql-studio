@@ -11,7 +11,7 @@ use culprit_model::{finding::CheckInfo, t};
 pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&DeadlocksCheck];
 
 pub fn deadlocks_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    DeadlocksDiagnosis::declaration().info(
+    culprit_checks::deadlocks::DECLARATION.info(
         engines.roster().engines(),
         t!("check.deadlocks.info.title"),
         t!("check.deadlocks.info.description"),
@@ -21,7 +21,7 @@ pub fn deadlocks_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 check!(DeadlocksCheck: deadlocks_info, kit = run, evidence = &[Evidence::Deadlocks]);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&DeadlocksDiagnosis::bind())
+    context.evaluate(&DeadlocksDiagnosis)
 }
 
 /// The findings the check makes of `snapshot`.

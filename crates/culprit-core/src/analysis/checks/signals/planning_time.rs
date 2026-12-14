@@ -10,7 +10,7 @@ use culprit_model::finding::CheckInfo;
 use culprit_model::t;
 
 pub fn planning_time_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    PlanningTimeDiagnosis::declaration().info(
+    culprit_checks::planning_time::DECLARATION.info(
         engines.roster().engines(),
         t!("check.planning_time.info.title"),
         t!("check.planning_time.info.description"),

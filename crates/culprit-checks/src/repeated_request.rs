@@ -1,5 +1,7 @@
 //! Statements a structured log correlates with requests that repeatedly send them.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue, Scan,
     Verdict, Wording, Words, evidence::Requirement,
@@ -22,28 +24,22 @@ fn queries<'s>(scan: &Scan<'s>) -> impl Iterator<Item = &'s culprit_model::workl
     scan.base().fields().workload.iter().flat_map(|workload| &workload.queries)
 }
 
-pub struct RepeatedRequestDiagnosis(CheckDecl);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("repeated-request").expect("declared check ID"), Category::Queries);
+    declaration.applicability = Applicability::Where(supported);
+    declaration.capabilities = &[Capability::QueryLog];
+    declaration.requires = &[Requirement::Observed(has_request_counts)];
+    declaration
+});
 
-impl RepeatedRequestDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("repeated-request").expect("declared check ID"), Category::Queries);
-        declaration.applicability = Applicability::Where(supported);
-        declaration.capabilities = &[Capability::QueryLog];
-        declaration.requires = &[Requirement::Observed(has_request_counts)];
-        declaration
-    }
-
-    pub fn bind() -> Self {
-        Self(Self::declaration())
-    }
-}
+pub struct RepeatedRequestDiagnosis;
 
 impl Diagnosis for RepeatedRequestDiagnosis {
     type Case<'s> = RepeatedRequest<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.0
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

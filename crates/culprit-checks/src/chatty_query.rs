@@ -1,5 +1,7 @@
 //! Material statement round trips over the admitted workload window.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan,
     ScoreBasis, Tense, Verdict, Wording, Words,
@@ -21,38 +23,37 @@ use culprit_model::{
 use culprit_check_kit::recorded_waits::{IntervalHistoryPolicy, LockTotal, RecordedLocks, WaitSource};
 use culprit_model::i18n::CatalogKey;
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = CheckDecl::new(CheckId::parse("chatty-query").expect("declared check ID"), Category::Queries);
+    decl.applicability = Applicability::Where(|owner| owner.spec().check_support().chatty_query);
+    decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+    decl.refine_role = Some(FindingRole::ChattyQuery);
+    decl.requires = &[Requirement::Observed(|scan| {
+        let fields = scan.base().fields();
+        fields
+            .workload
+            .as_ref()
+            .is_some_and(|workload| complete_workload(workload, &fields.sources) && !workload.queries.is_empty())
+    })];
+    decl
+});
+
 pub struct ChattyDiagnosis<'a> {
-    decl: CheckDecl,
     origin: SectionProvenance,
     plans: CheckPlans<'a>,
     history: IntervalHistoryPolicy,
 }
 
 impl<'a> ChattyDiagnosis<'a> {
-    pub fn declaration() -> CheckDecl {
-        let mut decl = CheckDecl::new(CheckId::parse("chatty-query").expect("declared check ID"), Category::Queries);
-        decl.applicability = Applicability::Where(|owner| owner.spec().check_support().chatty_query);
-        decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-        decl.refine_role = Some(FindingRole::ChattyQuery);
-        decl.requires = &[Requirement::Observed(|scan| {
-            let fields = scan.base().fields();
-            fields
-                .workload
-                .as_ref()
-                .is_some_and(|workload| complete_workload(workload, &fields.sources) && !workload.queries.is_empty())
-        })];
-        decl
-    }
-
     pub fn bind(origin: SectionProvenance, plans: CheckPlans<'a>, history: IntervalHistoryPolicy) -> Self {
-        Self { decl: Self::declaration(), origin, plans, history }
+        Self { origin, plans, history }
     }
 }
 
 impl Diagnosis for ChattyDiagnosis<'_> {
     type Case<'s> = ChattyQuery<'s>;
     fn declaration(&self) -> &CheckDecl {
-        &self.decl
+        &DECLARATION
     }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         scan.require_origin(&self.origin)?;
@@ -60,7 +61,7 @@ impl Diagnosis for ChattyDiagnosis<'_> {
     }
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         Verdict {
-            category: self.decl.category,
+            category: DECLARATION.category,
             severity: case.severity,
             confidence: Confidence::Medium,
             actionability: Default::default(),

@@ -1,5 +1,7 @@
 //! Diagnose material recorded statement failures and preserve source-specific advice.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, MetricEvidence, MetricValue, Scan, Tense, Verdict, Wording, Words,
     engine_policy::AnalysisPolicies,
@@ -19,29 +21,28 @@ use culprit_model::{
 const MIN_UNFINISHED_RUNS: f64 = 5.0;
 const MIN_UNFINISHED_SHARE: f64 = 0.01;
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("failing-query").expect("declared check ID"), Category::Queries);
+    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().failing_query);
+    declaration.dashboard_slot = Some(DashboardSignalSlot::FailingQuery);
+    declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        assesses_all_queries(scan, Some("query costs"), |query| {
+            query.costs.as_ref().and_then(QueryCosts::unfinished).is_some()
+        })
+    })];
+    declaration
+});
+
 pub struct FailureDiagnosis<'a> {
-    declaration: CheckDecl,
     policies: &'a AnalysisPolicies,
     capture_waits: CaptureWords,
 }
 
 impl<'a> FailureDiagnosis<'a> {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("failing-query").expect("declared check ID"), Category::Queries);
-        declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().failing_query);
-        declaration.dashboard_slot = Some(DashboardSignalSlot::FailingQuery);
-        declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            assesses_all_queries(scan, Some("query costs"), |query| {
-                query.costs.as_ref().and_then(QueryCosts::unfinished).is_some()
-            })
-        })];
-        declaration
-    }
-
     pub fn bind(policies: &'a AnalysisPolicies, capture_waits: CaptureWords) -> Self {
-        Self { declaration: Self::declaration(), policies, capture_waits }
+        Self { policies, capture_waits }
     }
 }
 
@@ -86,7 +87,7 @@ impl Diagnosis for FailureDiagnosis<'_> {
     type Case<'s> = FailingRuns<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -167,7 +168,7 @@ impl Diagnosis for FailureDiagnosis<'_> {
 
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
         Verdict {
-            category: self.declaration.category,
+            category: DECLARATION.category,
             severity: case.severity,
             confidence: Confidence::High,
             actionability: Default::default(),

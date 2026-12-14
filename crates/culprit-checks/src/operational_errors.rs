@@ -1,5 +1,7 @@
 //! Interpret cumulative operational failures using their measured scope and comparable periods.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue,
     Scan, Verdict, Wording, Words, evidence::Requirement,
@@ -16,24 +18,23 @@ fn metric(key: &str, value: MetricValue) -> MetricEvidence {
     MetricEvidence { key: Some(MetricKey::parse(key).expect("declared check metric")), value }
 }
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("operational-errors").expect("declared check ID"), Category::Maintenance);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
+    declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
+    // Receipt coverage remains an upper evidence gate until it is in the portable scan.
+    declaration.requires = &[Requirement::Observed(|_| false)];
+    declaration
+});
+
 pub struct OperationalErrorsDiagnosis {
-    declaration: CheckDecl,
     counters: Contributed<Vec<OperationalCounter>>,
 }
 
 impl OperationalErrorsDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("operational-errors").expect("declared check ID"), Category::Maintenance);
-        declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
-        declaration.dashboard_slot = Some(DashboardSignalSlot::OperationalHealth);
-        // Receipt coverage remains an upper evidence gate until it is in the portable scan.
-        declaration.requires = &[Requirement::Observed(|_| false)];
-        declaration
-    }
-
     pub fn bind(counters: Contributed<Vec<OperationalCounter>>) -> Self {
-        Self { declaration: Self::declaration(), counters }
+        Self { counters }
     }
 }
 
@@ -41,7 +42,7 @@ impl Diagnosis for OperationalErrorsDiagnosis {
     type Case<'s> = ErrorCounter;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

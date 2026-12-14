@@ -1,5 +1,7 @@
 //! Portable statistics findings from qualified catalog counts and admitted plan/workload witnesses.
 
+use std::sync::LazyLock;
+
 use crate::indexes::{AdmittedCatalog, filter_groups::ScanCatalog};
 use crate::refine::admitted_query_plan;
 use culprit_check_kit::engine_policy::AnalysisPolicies;
@@ -70,8 +72,18 @@ const MAX_TABLES: usize = 8;
 /// refer to the unfiltered workload and are checked before considering any row.
 pub type CapturedStatistics<'a> = BTreeMap<usize, Vec<(&'a PlanRelationName, &'a SqlIdent)>>;
 
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("stale-stats").expect("declared check ID"), Category::Maintenance);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().stale_stats);
+    declaration.capabilities = &[Capability::Statistics];
+    // No complete native statistics source is present in the portable scan.
+    declaration.requires = &[Requirement::Observed(|_| false)];
+    declaration.refine_role = Some(FindingRole::StaleStats);
+    declaration
+});
+
 pub struct StaleStatsDiagnosis<'a> {
-    declaration: CheckDecl,
     catalog: AdmittedCatalog<'a>,
     plans: CheckPlans<'a>,
     policies: &'a AnalysisPolicies,
@@ -79,24 +91,13 @@ pub struct StaleStatsDiagnosis<'a> {
 }
 
 impl<'a> StaleStatsDiagnosis<'a> {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("stale-stats").expect("declared check ID"), Category::Maintenance);
-        declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().stale_stats);
-        declaration.capabilities = &[Capability::Statistics];
-        // No complete native statistics source is present in the portable scan.
-        declaration.requires = &[Requirement::Observed(|_| false)];
-        declaration.refine_role = Some(FindingRole::StaleStats);
-        declaration
-    }
-
     pub fn bind(
         catalog: AdmittedCatalog<'a>,
         plans: CheckPlans<'a>,
         policies: &'a AnalysisPolicies,
         captured: Contributed<CapturedStatistics<'a>>,
     ) -> Self {
-        Self { declaration: Self::declaration(), catalog, plans, policies, captured }
+        Self { catalog, plans, policies, captured }
     }
 
     /// The original compilation establishes a reference only. It cannot prove
@@ -161,7 +162,7 @@ impl Diagnosis for StaleStatsDiagnosis<'_> {
     type Case<'s> = StaleTable;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

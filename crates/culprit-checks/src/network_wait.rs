@@ -1,5 +1,7 @@
 //! Material recorded network waits, without assigning exclusive elapsed time or a slow-client cause.
 
+use std::sync::LazyLock;
+
 use culprit_check_kit::{
     CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, MetricEvidence, MetricValue, Scan, ScoreBasis, Tense,
     Verdict, Wording, Words,
@@ -18,30 +20,21 @@ const WAITED: &str = key!("check.network_wait.metric.recorded");
 const ROWS: &str = key!("check.network_wait.metric.rows");
 const QUERY_WAITS: &str = "query_waits";
 
-pub struct NetworkWaitDiagnosis {
-    declaration: CheckDecl,
-}
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = CheckDecl::new(CheckId::parse("network-wait").expect("declared check ID"), Category::Queries);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        assesses_all_queries(scan, Some(QUERY_WAITS), |query| query.measured_wait_ms(WaitClass::Network).is_some())
+    })];
+    declaration
+});
 
-impl NetworkWaitDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("network-wait").expect("declared check ID"), Category::Queries);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            assesses_all_queries(scan, Some(QUERY_WAITS), |query| query.measured_wait_ms(WaitClass::Network).is_some())
-        })];
-        declaration
-    }
-
-    pub fn bind() -> Self {
-        Self { declaration: Self::declaration() }
-    }
-}
+pub struct NetworkWaitDiagnosis;
 
 impl Diagnosis for NetworkWaitDiagnosis {
     type Case<'s> = NetworkWait<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

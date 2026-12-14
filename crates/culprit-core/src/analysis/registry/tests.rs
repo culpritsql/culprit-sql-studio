@@ -156,16 +156,14 @@ fn native_declarations_select_only_their_own_roster_and_publish_their_capability
 
 #[test]
 fn portable_plan_declarations_keep_distinct_engine_support_and_the_shared_capability_gate() {
-    use culprit_checks::plan_insights::PlanInsightsDiagnosis;
-    use culprit_checks::plan_warnings::PlanWarningsDiagnosis;
     use culprit_portable_roster::engine_ids::{CLICKHOUSE, SQLITE};
 
     let roster = culprit_portable_roster::builtin_subset(&[POSTGRES, SQLITE, CLICKHOUSE]).unwrap();
     let engines = crate::CheckEngines::Admitted(&roster);
     let registrations = crate::analysis::all();
     for (id, declaration, supports_local_plans) in [
-        ("plan-insights", PlanInsightsDiagnosis::declaration(), true),
-        ("plan-warnings", PlanWarningsDiagnosis::declaration(), false),
+        ("plan-insights", &*culprit_checks::plan_insights::DECLARATION, true),
+        ("plan-warnings", &*culprit_checks::plan_warnings::DECLARATION, false),
     ] {
         let registration = registrations.iter().find(|candidate| candidate.info_in(engines).id == id).unwrap();
         let info = registration.info_in(engines);

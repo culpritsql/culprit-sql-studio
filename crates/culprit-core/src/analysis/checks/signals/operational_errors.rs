@@ -10,7 +10,7 @@ use culprit_model::finding::CheckInfo;
 use culprit_model::{SnapshotBase, t};
 
 pub fn operational_errors_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    OperationalErrorsDiagnosis::declaration().info(
+    culprit_checks::operational_errors::DECLARATION.info(
         engines.roster().engines(),
         t!("check.operational_errors.info.title"),
         t!("check.operational_errors.info.description"),

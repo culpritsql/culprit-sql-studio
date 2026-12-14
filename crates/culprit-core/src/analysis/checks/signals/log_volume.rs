@@ -8,7 +8,7 @@ use culprit_checks::indexes::AdmittedCatalog;
 use culprit_checks::log_volume::LogVolumeDiagnosis;
 
 pub fn log_volume_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    LogVolumeDiagnosis::declaration().info(
+    culprit_checks::log_volume::DECLARATION.info(
         engines.roster().engines(),
         t!("check.log_volume.info.title"),
         t!("check.log_volume.info.description"),

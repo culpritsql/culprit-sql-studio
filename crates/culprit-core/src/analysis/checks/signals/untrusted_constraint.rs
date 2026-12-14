@@ -9,7 +9,7 @@ use culprit_model::finding::CheckInfo;
 use culprit_model::{SnapshotBase, t};
 
 pub fn untrusted_constraint_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    UntrustedConstraintDiagnosis::declaration().info(
+    culprit_checks::untrusted_constraint::DECLARATION.info(
         engines.roster().engines(),
         t!("check.untrusted_constraint.info.title"),
         t!("check.untrusted_constraint.info.description"),

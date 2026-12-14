@@ -11,7 +11,7 @@ use culprit_model::finding::CheckInfo;
 use culprit_model::{SnapshotBase, t};
 
 pub fn sequence_capacity_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    SequenceCapacityDiagnosis::declaration().info(
+    culprit_checks::sequence_capacity::DECLARATION.info(
         engines.roster().engines(),
         t!("check.sequence_capacity.info.title"),
         t!("check.sequence_capacity.info.description"),

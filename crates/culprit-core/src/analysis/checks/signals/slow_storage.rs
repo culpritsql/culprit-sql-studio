@@ -6,7 +6,7 @@ use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::slow_storage::SlowStorageDiagnosis;
 
 pub fn slow_storage_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    SlowStorageDiagnosis::declaration().info(
+    culprit_checks::slow_storage::DECLARATION.info(
         engines.roster().engines(),
         t!("check.slow_storage.info.title"),
         t!("check.slow_storage.info.description"),
@@ -20,7 +20,7 @@ check!(
 );
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    context.evaluate(&SlowStorageDiagnosis::bind())
+    context.evaluate(&SlowStorageDiagnosis)
 }
 
 #[cfg(test)]

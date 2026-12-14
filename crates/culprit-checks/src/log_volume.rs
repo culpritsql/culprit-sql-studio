@@ -1,5 +1,7 @@
 //! Diagnose recorded log volume with the admitted write targets and catalog evidence.
 
+use std::sync::LazyLock;
+
 use crate::indexes::AdmittedCatalog;
 use crate::large_rows::{large_values, page_bytes};
 use crate::refine::admitted_query_plan;
@@ -28,35 +30,33 @@ use culprit_model::{
 
 const MB: f64 = 1024.0 * 1024.0;
 const GB: f64 = 1024.0 * MB;
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = CheckDecl::new(CheckId::parse("log-volume").expect("declared check ID"), Category::Queries);
+    declaration.applicability =
+        Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
+    declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+    declaration.refine_role = Some(FindingRole::LogVolume);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        assesses_all_queries(scan, Some("query costs"), |query| {
+            query
+                .costs
+                .as_ref()
+                .and_then(|costs| costs.log_bytes)
+                .is_some_and(|bytes| bytes.is_finite() && bytes >= 0.0)
+        })
+    })];
+    declaration
+});
+
 pub struct LogVolumeDiagnosis<'a> {
     policies: &'a AnalysisPolicies,
-    declaration: CheckDecl,
     plans: CheckPlans<'a>,
     catalog: AdmittedCatalog<'a>,
 }
 
 impl<'a> LogVolumeDiagnosis<'a> {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("log-volume").expect("declared check ID"), Category::Queries);
-        declaration.applicability =
-            Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
-        declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
-        declaration.refine_role = Some(FindingRole::LogVolume);
-        declaration.requires = &[Requirement::Observed(|scan| {
-            assesses_all_queries(scan, Some("query costs"), |query| {
-                query
-                    .costs
-                    .as_ref()
-                    .and_then(|costs| costs.log_bytes)
-                    .is_some_and(|bytes| bytes.is_finite() && bytes >= 0.0)
-            })
-        })];
-        declaration
-    }
-
     pub fn bind(policies: &'a AnalysisPolicies, plans: CheckPlans<'a>, catalog: AdmittedCatalog<'a>) -> Self {
-        Self { declaration: Self::declaration(), policies, plans, catalog }
+        Self { policies, plans, catalog }
     }
 }
 
@@ -64,7 +64,7 @@ impl Diagnosis for LogVolumeDiagnosis<'_> {
     type Case<'s> = LogWrites<'s>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

@@ -1,5 +1,7 @@
 //! Assess observed storage operations in their native population and reset window.
 
+use std::sync::LazyLock;
+
 use std::collections::BTreeSet;
 
 use culprit_check_kit::{
@@ -16,34 +18,28 @@ use culprit_model::{
     t,
 };
 
-pub struct SlowStorageDiagnosis(CheckDecl);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(CheckId::parse("slow-storage").expect("declared check ID"), Category::Configuration);
+    declaration.dashboard_slot = Some(DashboardSignalSlot::SlowStorage);
+    declaration.requires = &[
+        Requirement::Source("file latency"),
+        Requirement::Observed(|scan| {
+            let Some(pressure) = &scan.base().fields().pressure else { return false };
+            culprit_check_kit::storage::timing_coverage(&pressure.files, false)
+                == culprit_check_kit::storage::StorageCoverage::Timed
+        }),
+    ];
+    declaration
+});
 
-impl SlowStorageDiagnosis {
-    pub fn declaration() -> CheckDecl {
-        let mut declaration =
-            CheckDecl::new(CheckId::parse("slow-storage").expect("declared check ID"), Category::Configuration);
-        declaration.dashboard_slot = Some(DashboardSignalSlot::SlowStorage);
-        declaration.requires = &[
-            Requirement::Source("file latency"),
-            Requirement::Observed(|scan| {
-                let Some(pressure) = &scan.base().fields().pressure else { return false };
-                culprit_check_kit::storage::timing_coverage(&pressure.files, false)
-                    == culprit_check_kit::storage::StorageCoverage::Timed
-            }),
-        ];
-        declaration
-    }
-
-    pub fn bind() -> Self {
-        Self(Self::declaration())
-    }
-}
+pub struct SlowStorageDiagnosis;
 
 impl Diagnosis for SlowStorageDiagnosis {
     type Case<'s> = SlowFiles;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.0
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
@@ -52,7 +48,7 @@ impl Diagnosis for SlowStorageDiagnosis {
 
     fn verdict(&self, case: &SlowFiles) -> Verdict {
         Verdict {
-            category: self.0.category,
+            category: DECLARATION.category,
             severity: case.severity,
             confidence: Confidence::Medium,
             actionability: Default::default(),
