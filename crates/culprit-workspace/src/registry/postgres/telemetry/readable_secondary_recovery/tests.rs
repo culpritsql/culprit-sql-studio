@@ -1,6 +1,8 @@
 use super::*;
 use culprit_model::{error::Result, error_detail::CollectionStop, plan::digest};
-use culprit_postgres_knowledge::secondary_recovery::{RecoveryConflictChange, RecoveryConflictDeltaGap};
+use culprit_postgres_knowledge::secondary_recovery::{
+    PostgresRecoveryEndpoint, RecoveryConflictChange, RecoveryConflictDeltaGap,
+};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
 };
@@ -156,7 +158,7 @@ async fn actual_readonly_native_owner_survives_both_endpoints_eof_and_final_guar
         panic!()
     };
     assert_eq!(point.native_blocking_readers().len(), 1);
-    assert!(point.conflict_changes().unwrap().iter().all(|change| matches!(
+    assert!(PostgresRecoveryEndpoint::conflict_changes(point).unwrap().iter().all(|change| matches!(
         change,
         RecoveryConflictChange::Unavailable { reason: RecoveryConflictDeltaGap::UnorderedClocks, .. }
     )));

@@ -9,13 +9,13 @@ use culprit_model::{
     replication::NativeReplicationSample,
 };
 use culprit_postgres_knowledge::secondary_recovery::{self as postgres, RecoveryConflictChange};
-use culprit_protocol::secondary_recovery::RecoveryWindow;
+use culprit_protocol::secondary_recovery::{RecoveryWindow, SecondaryRecoveryPoint};
 
 pub type PostgresRecoveryEndpoint = postgres::PostgresRecoveryEndpoint<NativeCounterSet, NativeReplicationSample>;
 pub type PostgresReadableSecondaryRecoveryPoint =
-    postgres::PostgresReadableSecondaryRecoveryPoint<ActivityRequestFocus, NativeCounterSet, NativeReplicationSample>;
+    SecondaryRecoveryPoint<ActivityRequestFocus, PostgresRecoveryEndpoint>;
 pub type MssqlReadableSecondaryRecoveryPoint =
-    culprit_mssql::replication::recovery::MssqlReadableSecondaryRecoveryPoint<ActivityRequestFocus>;
+    SecondaryRecoveryPoint<ActivityRequestFocus, culprit_mssql::replication::recovery::MssqlRecoveryEndpoint>;
 
 pub type ReadableSecondaryRecoveryReport =
     culprit_protocol::secondary_recovery::ReadableSecondaryRecoveryReport<RecoveryConflictChange>;

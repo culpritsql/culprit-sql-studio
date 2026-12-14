@@ -56,3 +56,54 @@ fn public_worker_details_retain_values_and_clocks_without_native_target_member_o
         assert!(culprit_core::telemetry::worker_point_fits_source(point, &source));
     }
 }
+
+#[test]
+fn recovery_points_preserve_the_original_wire_order_and_require_two_settled_endpoints() {
+    use crate::capture_fixtures::readable_secondary_recovery::{
+        ReadableSecondaryCase as Case, readable_secondary_evidence,
+    };
+    use culprit_core::{
+        ObservationBody,
+        facts::{EngineFact, MssqlFact, PostgresFact},
+    };
+    use culprit_protocol::secondary_recovery::{RecoveryEndpoint, SecondaryRecoveryPoint};
+    use serde::{Serialize, Serializer, ser::SerializeStruct};
+
+    fn verify<E: RecoveryEndpoint + Serialize>(point: &mut SecondaryRecoveryPoint<ActivityRequestFocus, E>) {
+        assert!(point.verified_window().is_some());
+        let mut original = Vec::new();
+        let mut serializer = serde_json::Serializer::new(&mut original);
+        let mut fields = serializer.serialize_struct("Recovery", 9).unwrap();
+        fields.serialize_field("context", &point.context).unwrap();
+        fields.serialize_field("focus", &point.focus).unwrap();
+        fields.serialize_field("observed_at", &point.observed_at).unwrap();
+        fields.serialize_field("checked_until", &point.checked_until).unwrap();
+        fields.serialize_field("binding", &point.binding).unwrap();
+        fields.serialize_field("membership", &point.membership).unwrap();
+        fields.serialize_field("request_end", &point.request_end).unwrap();
+        fields.serialize_field("before", &point.before).unwrap();
+        fields.serialize_field("after", &point.after).unwrap();
+        fields.end().unwrap();
+        assert_eq!(serde_json::to_vec(point).unwrap(), original);
+
+        std::mem::swap(&mut point.before, &mut point.after);
+        assert!(point.verified_window().is_none());
+        assert!(point.native_blocking_readers().is_empty());
+        std::mem::swap(&mut point.before, &mut point.after);
+        point.after = None;
+        assert!(point.verified_window().is_none());
+        assert!(point.key().is_err());
+    }
+
+    for case in [Case::PostgresRelation, Case::MssqlRedo] {
+        let (_, mut records) = readable_secondary_evidence(case);
+        let TelemetryRecord::Operational(row) = &mut records[0] else { panic!("operational point") };
+        match &mut row.body {
+            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecovery(point))) => {
+                verify(point)
+            }
+            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ReadableSecondaryRecovery(point))) => verify(point),
+            _ => panic!("readable secondary recovery point"),
+        }
+    }
+}

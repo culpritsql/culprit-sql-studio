@@ -1,16 +1,19 @@
 //! Compare reader-bound native counters with distinct clocks and a known reset.
 use super::{PostgresRecoveryConflictKind, RecoveryConflictChange, RecoveryConflictDeltaGap, point::*};
 use culprit_model::{ObservationBounds, ResetMarker, Result};
-use culprit_protocol::{CollectionStop, secondary_recovery::RecoveryFocus};
+use culprit_protocol::{
+    CollectionStop,
+    secondary_recovery::{RecoveryFocus, SecondaryRecoveryPoint},
+};
 
-impl<Focus: RecoveryFocus, Conflicts: RecoveryConflicts, Replay: RecoveryReplay>
-    PostgresReadableSecondaryRecoveryPoint<Focus, Conflicts, Replay>
-{
-    pub fn conflict_changes(&self) -> Result<Vec<RecoveryConflictChange>> {
-        if !self.is_valid() {
+impl<Conflicts: RecoveryConflicts, Replay: RecoveryReplay> PostgresRecoveryEndpoint<Conflicts, Replay> {
+    pub fn conflict_changes(
+        point: &SecondaryRecoveryPoint<impl RecoveryFocus, Self>,
+    ) -> Result<Vec<RecoveryConflictChange>> {
+        if !point.is_valid() {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        match self.before.as_ref().zip(self.after.as_ref()) {
+        match point.before.as_ref().zip(point.after.as_ref()) {
             Some((before, after)) => after.changes_since(before),
             None => Ok(PostgresRecoveryConflictKind::ALL
                 .iter()
@@ -21,8 +24,7 @@ impl<Focus: RecoveryFocus, Conflicts: RecoveryConflicts, Replay: RecoveryReplay>
                 .collect()),
         }
     }
-}
-impl<Conflicts: RecoveryConflicts, Replay: RecoveryReplay> PostgresRecoveryEndpoint<Conflicts, Replay> {
+
     /// Independent native points retain their own clocks; callers keep their original capture provenance.
     pub fn changes_since(&self, before: &Self) -> Result<Vec<RecoveryConflictChange>> {
         if !self.is_valid() || !before.is_valid() {

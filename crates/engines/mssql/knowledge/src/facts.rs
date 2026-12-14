@@ -83,7 +83,7 @@ pub mod pages;
 pub mod selected;
 mod selection;
 pub mod snapshot;
-use crate::replication::recovery::MssqlReadableSecondaryRecoveryPoint;
+use crate::replication::recovery::MssqlRecoveryEndpoint;
 use crate::request_work::{
     compiler::focus::ActivityCompilationAdmissionFocusResult, memory::focused::ActivityRequestMemoryFocusResult,
     page_waits::focus::ActivityWaitFocusResult,
@@ -94,6 +94,7 @@ use crate::{
 };
 use culprit_mssql_portable::reports::page_holders::ActivityRequestSelector;
 use culprit_protocol::activity::{ActivityLock, ActivityRequestFocus, RequestPoint, RequestSession};
+use culprit_protocol::secondary_recovery::SecondaryRecoveryPoint;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -180,7 +181,7 @@ pub enum MssqlFact<Request, Source, Row, Session> {
     ExecutionGrant(Box<ExecutionGrantObservation<Request>>),
     Queue(QueueSample),
     FileIo(Box<FileIoCounters>),
-    ReadableSecondaryRecovery(Box<MssqlReadableSecondaryRecoveryPoint<ActivityRequestFocus<Request>>>),
+    ReadableSecondaryRecovery(Box<SecondaryRecoveryPoint<ActivityRequestFocus<Request>, MssqlRecoveryEndpoint>>),
     CurrentRequestWork(Box<MssqlCurrentRequestWorkObservation>),
 
     // Object-definition, tuning, replication, and session-accounting facts
