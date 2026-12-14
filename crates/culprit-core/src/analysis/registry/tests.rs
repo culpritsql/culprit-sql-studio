@@ -27,7 +27,7 @@ fn one_ordered_detection_pass_retains_partial_coverage_and_skips_unavailable_che
         &["elsewhere", "locked", "unavailable", "partial", "excluded", "complete"],
         &snapshot.server,
         &roster,
-        describe,
+        |id| Ok(describe(id)),
         |&id| {
             checked.borrow_mut().push(id);
             match id {
@@ -43,6 +43,7 @@ fn one_ordered_detection_pass_retains_partial_coverage_and_skips_unavailable_che
         },
     )
     .unwrap();
+    assert_eq!(result.registered_checks, ["elsewhere", "locked", "unavailable", "partial", "excluded", "complete"]);
     assert_eq!(*checked.borrow(), ["unavailable", "partial", "excluded", "complete"]);
     assert_eq!(*executed.borrow(), ["partial", "complete"]);
     assert_eq!(result.findings, [MSSQL, MSSQL]);
@@ -70,7 +71,7 @@ fn a_foreign_finding_stops_detection_before_the_next_check() {
         &["first", "foreign", "too-late"],
         &snapshot.server,
         &roster,
-        describe,
+        |id| Ok(describe(id)),
         |_| CheckEvidence::Available,
         |&id| match id {
             "first" => Ok(vec![MSSQL]),

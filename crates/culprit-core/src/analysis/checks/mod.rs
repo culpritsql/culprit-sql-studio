@@ -19,7 +19,7 @@ macro_rules! check {
 
         impl crate::analysis::checks::KitCheck for $ty {
             fn info_in(&self, engines: crate::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
-                engines.restrict($info(engines))
+                $info(engines)
             }
 
             fn evidence_in(
