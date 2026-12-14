@@ -30,7 +30,7 @@ impl CollectionDescription {
 
 #[cfg(test)]
 mod history_completion_tests {
-    use super::{FrozenObservation, FrozenSource, Result};
+    use super::{CollectionStop, FrozenObservation, FrozenSource, Result};
     use crate::telemetry::{
         BuiltinCaptureFiles, CaptureSource, CollectionDescription, CollectionRead, CollectionRequest,
         CollectionSelection, ReadWorkMetrics, SourceCompletion, SourceObservation, TelemetryCollection,
@@ -163,9 +163,19 @@ mod history_completion_tests {
         }
     }
     #[tokio::test]
-    async fn losing_the_held_reader_fences_buffered_pages_and_the_final_native_recheck() {
-        use culprit_protocol::CollectionStop;
+    async fn expired_reader_is_never_asked_to_open_a_frozen_observation() {
+        let (mut source, held) = source(true, true);
+        held.store(false, Ordering::Release);
+        let error = source.describe().await.err().expect("expired session");
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+        assert_eq!(source.query_count(), 0);
+        held.store(true, Ordering::Release);
+        assert!(source.describe().await.is_err());
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
 
+    #[tokio::test]
+    async fn losing_the_held_reader_fences_buffered_pages_and_the_final_native_recheck() {
         for before_finish in [false, true] {
             let (mut source, held) = source(true, true);
             source.describe().await.unwrap();

@@ -1,5 +1,20 @@
 //! Evidence about what a family of captured statements differs in.
 
+use crate::{Applicability, CheckDecl};
+use culprit_model::{
+    CheckId,
+    finding::{Category, ElapsedTimeExplanation},
+};
+
+/// The optional native cache diagnosis contributes to the same family as
+/// the portable statement diagnosis, restricted to its own engine.
+pub fn declaration() -> CheckDecl {
+    let mut declaration = CheckDecl::new(CheckId::parse("query-family").expect("declared check ID"), Category::Queries);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().query_family_grouping().is_some());
+    declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+    declaration
+}
+
 /// Grammar and actions supplied by the registered statement owner. Without
 /// them only observed differences between captured statements can qualify.
 #[derive(Clone, Copy)]

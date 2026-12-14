@@ -4,7 +4,7 @@ use culprit_mssql::agent_jobs::{AgentObservation, AgentSampleRef};
 pub const MAX_MSSQL_AGENT_JOB_OBSERVATIONS: usize = culprit_mssql::agent_jobs::MAX_ROWS as usize;
 
 mod metadata;
-pub(crate) use metadata::{agent_accepts_row, agent_metadata_matches_source};
+pub(crate) use metadata::agent_metadata_matches_source;
 pub type MssqlAgentJobsSnapshot = culprit_mssql::agent_jobs::MssqlAgentJobsSnapshot<crate::Observation>;
 
 impl AgentObservation for crate::Observation {

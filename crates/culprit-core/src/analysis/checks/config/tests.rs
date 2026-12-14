@@ -224,6 +224,41 @@ fn a_heuristic_deadlock_advice_link_does_not_establish_a_read_write_blocking_cau
 }
 
 #[test]
+fn registered_configuration_checks_accept_only_their_own_admitted_source() {
+    use culprit_check_kit::evidence::Requirement;
+    use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, SQLITE};
+
+    let roster = culprit_portable_roster::builtin_roster();
+    let registration = super::config_info(crate::CheckEngines::Admitted(&roster));
+    let owners = [MSSQL, MYSQL, POSTGRES, SQLITE];
+    for engine in roster.engines() {
+        let snapshot = snapshot_with(engine.id());
+        let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let supported = owners.contains(&engine.id());
+        assert_eq!(registration.engines.contains(&engine.id()), supported);
+        let check = super::kit_check(source).unwrap();
+        assert_eq!(check.is_some(), supported);
+        if let Some(check) = check {
+            let declaration = check.declaration();
+            assert_eq!(declaration.id, registration.id);
+            assert_eq!(declaration.category, registration.category);
+            assert!(matches!(declaration.requires, [Requirement::Source(id)] if !id.is_empty()));
+            for owner in roster.engines() {
+                assert_eq!(declaration.applies(owner), engine.id() == owner.id());
+            }
+        }
+        for other in owners.iter().filter(|id| **id != engine.id()) {
+            let evaluator = crate::native_spec(roster.require(other).unwrap());
+            assert!(
+                evaluator.configuration_check(source.wire(), source.access()).is_err(),
+                "{other:?} accepted settings for {:?}",
+                engine.id()
+            );
+        }
+    }
+}
+
+#[test]
 fn rcsi_uses_the_admitted_read_not_a_same_scan_copy_with_different_lock_hints() {
     use culprit_model::waits::{QueryWaitCoverage, WaitClass};
 

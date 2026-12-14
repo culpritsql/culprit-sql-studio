@@ -2854,6 +2854,37 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     owners()
                 source.write_text(original)
 
+    def test_registrations_share_kit_declarations_without_accepting_other_crates(self):
+        self.write("crates/culprit-check-kit/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
+        owner = self.write("crates/culprit-check-kit/src/settings.rs", """
+            pub fn configuration() -> CheckDecl {
+                CheckDecl::new(CheckId::parse("config").unwrap(), Category::Configuration)
+            }
+        """)
+        registration = self.write("crates/culprit-core/src/analysis/checks/config.rs", """
+            fn config_info() -> CheckInfo {
+                culprit_check_kit::settings::configuration().info(roster, title, words)
+            }
+            check!(ConfigCheck: config_info, kit = run, evidence = &[]);
+        """)
+
+        def owners():
+            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
+
+        self.assertEqual(owners(), {"config": {registration}})
+        BOUNDARIES.verify_ceilings(self.root)
+        for source, before, replacement in (
+            (owner, "pub fn configuration", "#[cfg(test)] pub fn configuration"),
+            (registration, "culprit_check_kit", "external_kit"),
+            (registration, "settings::", "workload_family::"),
+        ):
+            with self.subTest(replacement=replacement):
+                original = source.read_text()
+                source.write_text(original.replace(before, replacement))
+                with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
+                    owners()
+                source.write_text(original)
+
     def test_only_the_registered_constructor_argument_can_parse_a_declared_check_id(self):
         self.write("crates/culprit-checks/Cargo.toml", '[package]\nname = "culprit-checks"\n')
         owner = self.write("crates/culprit-checks/src/lib.rs", """
@@ -6147,6 +6178,8 @@ class SemanticBoundaryTests(unittest.TestCase):
         native = "crates/engines/mssql/provider/src/"
         host = "crates/culprit-workspace/src/registry/mssql.rs"
         projection = "crates/culprit-core/src/facts/mssql/current_work_capture.rs"
+        frame = "crates/culprit-core/src/read_adapter/request_work.rs"
+        capture = "crates/culprit-protocol/src/source_observation/capture.rs"
         self.assert_frozen_dataset_route("CurrentRequestWork", (
             (host, "TelemetryRequest::Ordinary(request)", "TelemetryRequest::Other(request)"),
             (host, "self.ordinary_source(request)", "self.unregistered_source(request)"),
@@ -6180,7 +6213,16 @@ class SemanticBoundaryTests(unittest.TestCase):
              "reader.read_current_request_work(self.as_origin())", "reader.read_current_request_work(other)"),
             (projection, "FrozenSource::bind(reader, bind_current_work_read",
              "FrozenSource::bind(reader, bind_other_read"),
-            (projection, "dataset: SnapshotDataset::CurrentRequestWork", "dataset: SnapshotDataset::Other"),
+            (projection, "database_request_focus(SnapshotDataset::CurrentRequestWork)",
+             "database_request_focus(SnapshotDataset::Other)"),
+            (projection, "current_work_frame(captured)", "current_work_frame(other)"),
+            (projection, "Some(Box::new(focus.clone()))", "None"),
+            (frame, "Some(snapshot.profile)", "None"),
+            (frame, "snapshot.observations,", "other,"),
+            (frame, "context.observed_until,", "context.observed_from,"),
+            (capture, "header.profile.is_some()", "header.profile.is_none()"),
+            (capture, "DatasetFields::CurrentRequestWork", "DatasetFields::Other"),
+            (capture, "Self::focused_request(snapshot, header)", "Self::focused_request(snapshot, other)"),
         ))
 
     def test_native_failures_requires_the_installed_extended_events_capture(self):
@@ -6201,7 +6243,7 @@ class SemanticBoundaryTests(unittest.TestCase):
              "type Frame = ExtendedEventsFrame", "type Frame = OtherFrame"),
             (projection, "let capture = bind_extended_events(frame)", "let capture = bind_other(frame)"),
             (projection, "Ok(capture)", "Ok(other)"),
-            (projection, "Ok(capture)\n        })", "Ok(capture)\n        }, map_work)"),
+            (projection, "Ok(capture)\n        },", "Ok(capture)\n        }, map_work,"),
             (projection, "dataset: SnapshotDataset::NativeFailures", "dataset: SnapshotDataset::Other"),
         ))
 
@@ -6244,7 +6286,7 @@ class SemanticBoundaryTests(unittest.TestCase):
             (reader, "reads::inventory::Capture", "reads::other::Capture"),
             (reader, "FrozenReader::bind(io, capture)", "FrozenReader::bind(other, capture)"),
             (native, "capture(io, ReadSubject::Selected", "capture(other, ReadSubject::Selected"),
-            (projection, "new(reader, bind_agent_read", "new(reader, unrelated)"),
+            (projection, "bind(reader, bind_agent_read", "bind(reader, unrelated)"),
             (projection, "dataset: SnapshotDataset::Jobs", "dataset: SnapshotDataset::Other"),
         ))
 

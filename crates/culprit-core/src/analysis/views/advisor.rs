@@ -24,9 +24,7 @@ pub(super) fn index_advice_with(
     if let Some(reason) = crate::analysis::evidence::index_catalog_in(s, engine) {
         return portable::catalog_incomplete(s.connection.clone(), s.server.engine.clone(), s.taken_at.clone(), reason);
     }
-    let links = culprit_checks::indexes::catalog::finding_links(&report.findings);
     let candidates = CandidateSources {
-        optimizer: crate::native_spec(engine.resolved()).optimizer_candidates(source, plans, &links),
         scans: scan_groups_in(s, engine, Some(plans)),
         constraints: &s.constraints,
         catalog_for_key: foreign_key_coverage(source),
@@ -45,7 +43,7 @@ pub(super) fn index_advice_with(
         sources: &s.sources,
         reading: diagnosis::counter_reading(s, engine),
     }
-    .compose(candidates, &links)
+    .compose(candidates, |links| crate::native_spec(engine.resolved()).optimizer_candidates(source, plans, links))
 }
 
 /// Whether a statement on the child table goes through the foreign key.
@@ -494,6 +492,42 @@ mod tests {
                 active
             );
         }
+    }
+
+    #[test]
+    fn live_optimizer_links_require_one_matching_table_and_the_original_request_keys() {
+        use culprit_model::finding::CatalogObjectRef;
+        use culprit_portable_roster::engine_ids::MSSQL;
+
+        let roster = culprit_portable_roster::builtin_subset(&[MSSQL]).unwrap();
+        let owner = roster.require(&MSSQL).unwrap();
+        let snapshot = crate::analysis::waits::snapshot_with(MSSQL);
+        let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let finding_id = "missing-index:shop.orders(shipped_at)";
+        let link = |report: &Report| {
+            advice_for(report)
+                .candidates
+                .into_iter()
+                .find(|entry| {
+                    entry.source == CandidateSource::Optimizer && entry.schema == "shop" && entry.table == "orders"
+                })
+                .expect("the optimizer request remains present")
+                .finding_id
+        };
+        let row = report.findings.iter().position(|finding| finding.id == finding_id).unwrap();
+        let orders = CatalogObjectRef::Table { schema: "shop".into(), table: "orders".into() };
+        let other = CatalogObjectRef::Table { schema: "archive".into(), table: "orders".into() };
+        assert_eq!(report.findings[row].facts.catalog_refs, [orders.clone()]);
+        assert_eq!(link(&report).as_deref(), Some(finding_id));
+        for references in
+            [vec![], vec![other.clone()], vec![orders.clone(), other.clone()], vec![other, orders.clone()]]
+        {
+            report.findings[row].facts.catalog_refs = references;
+            assert_eq!(link(&report), None);
+        }
+        report.findings[row].facts.catalog_refs = vec![orders];
+        report.findings[row].facts.index_keys = vec!["created_at".into()];
+        assert_eq!(link(&report), None);
     }
 
     #[test]
