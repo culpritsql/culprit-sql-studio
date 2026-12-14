@@ -4114,6 +4114,38 @@ class ArchitectureCeilingTests(unittest.TestCase):
             with self.subTest(spelling=spelling):
                 self.assertIsNotNone(checker.NATIVE_ENGINE_OR_PRODUCT.fullmatch(spelling))
 
+    def test_cli_must_forward_the_selected_roster_to_report_and_notification_outputs(self):
+        for path, source in (
+            ("output/disclosure.rs", "let roster = culprit_portable_roster::builtin_roster();"),
+            ("notify_cmd.rs", "use culprit_portable_roster::{builtin_roster as default_owners};"),
+            ("main.rs", "fn run() { let roster = builtin_roster(); }"),
+            ("conn_cmd.rs", "fn report() { roster::builtin_subset(&[owner]); }"),
+            ("output/views.rs", "use culprit_portable_roster::*;"),
+            ("output/diff.rs", "fn main() { admit(culprit_portable_roster::builtin_roster()); }"),
+        ):
+            with self.subTest(path=path):
+                file = self.write(f"crates/culprit-cli/src/{path}", source)
+                with self.assertRaisesRegex(RuntimeError, "selected roster"):
+                    BOUNDARIES.verify_cli_roster(self.root, BOUNDARIES.RustSources(self.root))
+                file.unlink()
+
+    def test_cli_scopes_builtin_choices_and_preserves_caller_selected_owners(self):
+        self.write("crates/culprit-cli/src/main.rs", '''
+            fn main() { entrypoint(culprit_portable_roster::builtin_roster()); }
+            fn run(ws: &Workspace) { notify(ws.roster()); }
+        ''')
+        self.write("crates/culprit-cli/src/conn_cmd.rs", '''
+            fn engine_choices() -> Choices { choices(culprit_portable_roster::builtin_roster()) }
+        ''')
+        self.write("crates/culprit-cli/src/output/views.rs", '''
+            // builtin_subset() and builtin_roster() belong in tests.
+            use culprit_portable_roster::BuiltinPlan;
+            fn present() { let text = "builtin_roster()"; present_in(owner.roster()); }
+            #[cfg(test)]
+            fn fixture() { builtin_subset(&[owner]); }
+        ''')
+        BOUNDARIES.verify_cli_roster(self.root, BOUNDARIES.RustSources(self.root))
+
     def test_core_report_bindings_cannot_choose_an_engine_or_reconstruct_view_decisions(self):
         for module, call, reason in (
             ("finding.rs", "culprit_mssql::plan_replacement::recovery_problem(b, w, s)", "engine policy"),
