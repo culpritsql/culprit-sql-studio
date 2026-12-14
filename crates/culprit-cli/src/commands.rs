@@ -153,22 +153,21 @@ pub(super) fn drift(ws: &Workspace, a: String, b: String, out: &Out) -> Result<u
     let left = side(&a)?;
     let right = side(&b)?;
     let drift = culprit_workspace::drift_reports_in(&left, &right, ws.roster())?;
-    out.drift(&drift, &IdentityMasker::for_report(&left), &IdentityMasker::for_report(&right))?;
+    out.drift(&drift, &IdentityMasker::for_report(&left), &IdentityMasker::for_report(&right), ws.roster())?;
     Ok(0)
 }
 
 pub(super) async fn changes(ws: &Workspace, args: ChangesArgs, out: &Out) -> Result<u8> {
     let source = ws.require_local_saved_report(&args.connection)?;
     let changes = source.changes(&args.request()).await?;
-    out.changes(&changes, &source.identity_masker()?)?;
+    out.changes(&changes, &source.identity_masker()?, ws.roster())?;
     Ok(0)
 }
 
 pub(super) fn indexes(ws: &Workspace, connection: String, out: &Out) -> Result<u8> {
     let report = load(ws, &connection, None)?;
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-    let advice = culprit_workspace::index_advice_in(&admitted);
-    out.index_advice(&advice, &report)?;
+    out.index_advice(&admitted)?;
     Ok(0)
 }
 

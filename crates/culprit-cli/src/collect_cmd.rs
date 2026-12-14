@@ -281,9 +281,7 @@ pub(crate) fn run(
                 || async move { crate::admission_cmd::run(&Workspace::open(roster)?, command, out).await },
             )
         }
-        CollectCommand::Notify(command) => {
-            crate::command_task(|| async move { crate::notify_cmd::run(command, out).await })
-        }
+        CollectCommand::Notify(command) => crate::command_task(|| crate::notify_cmd::run(command, out, roster)),
         CollectCommand::SyncInventory(args) => {
             crate::command_task(|| async move { crate::sync_inventory_cmd::run(*args, out, roster).await })
         }

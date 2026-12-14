@@ -34,7 +34,11 @@ pub(crate) enum NotifyCommand {
     },
 }
 
-pub(crate) async fn run(command: NotifyCommand, out: &Out) -> Result<u8> {
+pub(crate) async fn run(
+    command: NotifyCommand,
+    out: &Out,
+    roster: std::sync::Arc<culprit_model::Roster>,
+) -> Result<u8> {
     match command {
         NotifyCommand::Validate { config } => {
             let _ = NotifierConfig::from_file(&config)?;
@@ -53,11 +57,7 @@ pub(crate) async fn run(command: NotifyCommand, out: &Out) -> Result<u8> {
                 writeln!(std::io::stderr().lock(), "{}", out.yellow(notice))?;
                 Ok(false)
             };
-            let options = NotifyRunOptions {
-                dry_run,
-                roster: std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-                announce_discard: &announce_discard,
-            };
+            let options = NotifyRunOptions { dry_run, roster, announce_discard: &announce_discard };
             let report = crate::collection_shutdown::run(
                 &cancellation,
                 cfg.evaluate_and_deliver(&batch, options, &cancellation),
@@ -165,6 +165,23 @@ mod tests {
             }],
             ..Default::default()
         };
+
+        // A preview must use the same selected owners as collection, before writing deduplication state.
+        let input = temp.join("batch.json");
+        std::fs::write(&input, serde_json::to_vec(&batch).unwrap()).unwrap();
+        let out = Out::plain(Format::Json, Some(tempfile::tempfile().unwrap()));
+        let preview = |owner| {
+            let command = NotifyCommand::Evaluate { config: cfg_path.clone(), input: input.clone(), dry_run: true };
+            let roster = culprit_portable_roster::builtin_subset(&[owner]).unwrap();
+            crate::collect_cmd::run(
+                crate::collect_cmd::CollectCommand::Notify(command),
+                &out,
+                std::sync::Arc::new(roster),
+            )
+        };
+        assert!(preview(culprit_portable_roster::engine_ids::SQLITE).await.is_err());
+        assert_eq!(preview(culprit_portable_roster::engine_ids::POSTGRES).await.unwrap(), 0);
+        assert!(!state_dir.join("notify-dedup.lock").exists());
 
         struct FixedCred;
         impl culprit_auth::CredentialResolver for FixedCred {

@@ -1,8 +1,8 @@
-use culprit_core::LiveState;
 use culprit_core::analysis::plan_presentation::PlanInput;
+use culprit_core::{LiveState, ResolvedReport};
 use culprit_model::disclosure::{SqlDisclosure, project_insights, publish_plan};
 use culprit_model::reports::advice::{CleanupKind, IndexAdvice};
-use culprit_model::{Severity, format, interactive::ResultSet, plan::PlanNode, t};
+use culprit_model::{Roster, Severity, format, interactive::ResultSet, plan::PlanNode, t};
 use culprit_plans::view::{StepShare, hottest_step_in};
 use culprit_workspace::presentation::mask::IdentityMasker;
 use serde_json::{Value, json};
@@ -28,8 +28,9 @@ pub(super) fn query_progress_json(
     progress: &culprit_core::QueryProgress,
     again: bool,
     masker: &IdentityMasker<'_>,
+    roster: &Roster,
 ) -> culprit_model::error::Result<Value> {
-    let projected = super::disclosure::query_progress(progress, masker)?;
+    let projected = super::disclosure::query_progress(progress, masker, roster)?;
     let mut value = json!(projected);
     if again {
         value["plan"] = Value::Null;
@@ -37,11 +38,11 @@ pub(super) fn query_progress_json(
     Ok(value)
 }
 
-pub(super) fn index_advice_json(a: &IndexAdvice, report: &culprit_core::Report) -> culprit_model::error::Result<Value> {
+pub(super) fn index_advice_json(a: &IndexAdvice, report: &ResolvedReport<'_>) -> culprit_model::error::Result<Value> {
     let projected = super::disclosure::index_advice(a, report)?;
     culprit_model::present_json_for_owners(
         &projected,
-        &culprit_portable_roster::builtin_roster(),
+        report.snapshot().roster(),
         culprit_model::AdviceDisclosure::Redacted,
     )
 }
@@ -294,11 +295,13 @@ impl Out {
         &self,
         progress: &culprit_core::QueryProgress,
         again: bool,
+        roster: &Roster,
         publication_masker: impl FnOnce() -> culprit_model::Result<IdentityMasker<'static>>,
     ) -> culprit_model::Result<()> {
         if self.format == Format::Json {
-            self.json(&query_progress_json(progress, again, &publication_masker()?)?);
+            self.json(&query_progress_json(progress, again, &publication_masker()?, roster)?);
         } else {
+            roster.admit_value(progress)?;
             self.progress_text(progress);
         }
         Ok(())
@@ -546,16 +549,14 @@ impl Out {
         println!("{}", query.sql.trim());
     }
 
-    pub fn index_advice(&self, a: &IndexAdvice, report: &culprit_core::Report) -> culprit_model::error::Result<()> {
+    pub fn index_advice(&self, report: &ResolvedReport<'_>) -> culprit_model::error::Result<()> {
+        let advice = culprit_workspace::index_advice_in(report);
         if self.format == Format::Json {
-            self.json(&index_advice_json(a, report)?);
+            self.json(&index_advice_json(&advice, report)?);
             return Ok(());
         }
-        let a = &super::disclosure::index_advice(a, report)?;
-        let roster = culprit_portable_roster::builtin_roster();
-        let owner =
-            a.engine.as_ref().ok_or_else(|| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())?;
-        let policy = SqlDisclosure::redacted(roster.require(owner)?);
+        let a = &super::disclosure::index_advice(&advice, report)?;
+        let policy = SqlDisclosure::redacted(report.snapshot().engine());
         let indent =
             |text: &str, prefix: &str| text.lines().map(|l| format!("{prefix}{l}")).collect::<Vec<_>>().join("\n");
         println!(
