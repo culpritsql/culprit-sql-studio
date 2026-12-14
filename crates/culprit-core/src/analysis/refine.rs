@@ -115,29 +115,37 @@ pub(super) fn core_inputs(snapshot: &Snapshot) -> RefinementInputs {
     }
 }
 
+type SnapshotRefinement<'a> = RefineContext<
+    'a,
+    Finding,
+    culprit_portable_roster::BuiltinPlan,
+    crate::signals::QueryCosts,
+    crate::PlanVariant,
+    crate::WaitStat,
+    crate::TableStat,
+>;
+
 pub(super) fn with_context<R>(
+    source: crate::ResolvedSnapshot<'_>,
+    scan: &culprit_check_kit::Scan<'_>,
+    f: impl FnOnce(&SnapshotRefinement<'_>) -> R,
+) -> R {
+    let rebuild = |positions: &[usize], id: &culprit_model::FindingId| {
+        crate::analysis::queries::rebuild_plan_insight(source, scan, positions, id)
+    };
+    let engine = source.access();
+    with_profile(source.wire(), engine.profile(), Some(engine), Some(source.plans()), Some(&rebuild), f)
+}
+
+fn with_profile<R>(
     snapshot: &Snapshot,
     profile: &'static culprit_model::Profile,
     engine: Option<culprit_model::engine_access::EngineAccess>,
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
-    f: impl FnOnce(
-        &RefineContext<
-            '_,
-            Finding,
-            culprit_portable_roster::BuiltinPlan,
-            crate::signals::QueryCosts,
-            crate::PlanVariant,
-            crate::WaitStat,
-            crate::TableStat,
-        >,
-    ) -> R,
+    rebuild: Option<&culprit_checks::refine::RebuildPlanInsights<'_, Finding>>,
+    f: impl FnOnce(&SnapshotRefinement<'_>) -> R,
 ) -> R {
     let inputs = core_inputs(snapshot);
-    let rebuild = |positions: &[usize], finding_id: &culprit_model::FindingId| -> Option<Finding> {
-        crate::analysis::queries::plan_insights_for_positions(snapshot, positions.iter().copied(), engine, plans)
-            .into_iter()
-            .find(|g| &g.id == finding_id)
-    };
     let title_with_cost =
         |position: usize, share: f64, cost: &culprit_model::i18n::Message| -> Option<culprit_model::i18n::Message> {
             let q = snapshot.queries().get(position)?;
@@ -151,7 +159,7 @@ pub(super) fn with_context<R>(
         RefineHost {
             dead_explains_bloat: culprit_postgres_knowledge::table_bloat::DEAD_EXPLAINS_BLOAT,
             statement_handle: support::statement_handle_of,
-            rebuild_plan_insights: Some(&rebuild),
+            rebuild_plan_insights: rebuild,
             title_with_cost: Some(&title_with_cost),
             fix_refreshes_statistics: engine
                 .map(|access| crate::engines::native_spec(access.resolved()))
@@ -187,7 +195,18 @@ impl RefineFixture for culprit_checks::refine::RefinePolicy {
         let owner = roster.require(&snapshot.server.engine).unwrap();
         let engine = culprit_model::engine_access::EngineAccess::admitted(owner);
         let plans = crate::CheckEngines::Admitted(&roster).plans();
-        with_context(snapshot, engine.profile(), Some(engine), Some(plans), |cx| self.apply(cx, findings))
+        // Some isolated rule fixtures deliberately omit a complete catalog.
+        // Open a scan only when a rule needs to rerun an actual plan diagnosis.
+        let rebuild = |positions: &[usize], id: &culprit_model::FindingId| {
+            let source = crate::ResolvedSnapshot::open(snapshot, &roster, owner).unwrap();
+            let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+            let contributions = culprit_check_kit::Contributions::default();
+            let scan = inputs.scan(&contributions).unwrap();
+            crate::analysis::queries::rebuild_plan_insight(source, &scan, positions, id)
+        };
+        with_profile(snapshot, engine.profile(), Some(engine), Some(plans), Some(&rebuild), |cx| {
+            self.apply(cx, findings)
+        })
     }
 }
 
