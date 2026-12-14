@@ -1,13 +1,13 @@
 use super::{
-    EngineAccess, Finding, HeavyDiagnosis, HeavyQueryCheck, Observations, QueryProof, QueryStat, ReadUnit, Readings,
+    EngineAccess, Finding, HeavyDiagnosis, HeavyQueryCheck, Observations, QueryStat, ReadUnit, Readings,
     ResolvedSnapshot, Scan, StatementKind, bind, find_lock_holder_in, heavy_query, idle_time, late_filter_rewrite_in,
     slow_log_only,
 };
 use crate::SnapshotDraft as Snapshot;
 use culprit_checks::heavy_query as portable;
 use culprit_checks::heavy_query::{
-    Context, DominantWait, Expect, HeavyCase, IdleKind, Lead, Remedy, RunsLever, TitleForm, Verify, WaitOn, WaitWords,
-    dominant_wait, or_across_tables, rows_labels, session_fix,
+    Context, DominantWait, Expect, HeavyCase, IdleKind, Lead, QueryProof, Remedy, RunsLever, TitleForm, Verify, WaitOn,
+    WaitWords, dominant_wait, or_across_tables, rows_labels, session_fix,
 };
 use culprit_model::fix::Fix;
 use culprit_model::format;
@@ -3970,8 +3970,14 @@ fn refused_plan_whole_scan_matches_missing_plan() {
         plans: crate::CheckEngines::Admitted(&roster).plans(),
         policies: crate::engines::builtin_analysis_policies(),
     };
-    let refused = readings.read(0);
-    assert!(refused.plan_policy.is_none() && refused.indexable_scans.is_empty() && refused.key_lookups.is_none());
+    assert!(readings.plan(0).is_none());
+    with_context(&snapshot, &snapshot.queries()[0], |_, diagnosis, scan, query, _| {
+        let mut context = diagnosis.context(scan.base().fields(), access.profile(), true);
+        context.support = &readings;
+        let refused = context.read(0, query);
+        assert!(refused.plan_policy.is_none() && refused.indexable_scans.is_empty() && refused.key_lookups.is_none());
+        assert!(!refused.cheap_plan && !refused.material_index_work);
+    });
     snapshot.workload.as_mut().unwrap().queries[0].plan = None;
     let findings = heavy_query(&snapshot);
     let finding = findings.iter().find(|f| f.queries.iter().any(|q| q.id == id)).unwrap();

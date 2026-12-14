@@ -140,6 +140,15 @@ impl TelemetryRecord {
         profile: &culprit_model::Profile,
     ) -> Result<ExportedRecord> {
         culprit_protocol::require_capture_owner(&ScopedRecord { source, record: &record }, profile.id)?;
+        Self::encode(source, capture, record, profile)
+    }
+
+    fn encode(
+        source: &CollectionDescription,
+        capture: &CaptureIdentity,
+        record: TelemetryRecord,
+        profile: &culprit_model::Profile,
+    ) -> Result<ExportedRecord> {
         SourceObservation::check_export_acquisition(source)?;
         let record = record.into_export(source, profile)?;
         let record_id = SourceObservation::record_id(source, capture, record.record_key())?;

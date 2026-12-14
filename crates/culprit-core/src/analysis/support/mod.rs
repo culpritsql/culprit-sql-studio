@@ -2,9 +2,7 @@ mod handles;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use handles::{
-    app_queries_in, is_monitoring_query_in, query_handle, query_handle_of, statement_handle, statement_handle_of,
-};
+pub use handles::{app_queries_in, query_handle, query_handle_of, statement_handle, statement_handle_of};
 pub(crate) use handles::{
     app_queries_with_profile, check_monitoring_query, check_queries_touching, check_query_plan, indexed_app_queries,
     table_target,

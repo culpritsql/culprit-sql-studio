@@ -2,7 +2,7 @@
 
 use super::{
     Category, CheckInfo, Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in, heavy_share,
-    is_monitoring_query_in, query_handle, query_handle_of, t,
+    query_handle, query_handle_of, t,
 };
 use crate::SnapshotDraft as Snapshot;
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
 };
 use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_checks::heavy_query::{self as portable, HeavyDiagnosis, Observations, QueryProof, RewriteCatalog};
+use culprit_checks::heavy_query::{self as portable, HeavyDiagnosis, Observations, RewriteCatalog, StatementPlan};
 use culprit_checks::indexes::AdmittedCatalog;
 use culprit_model::{
     ReadUnit,
@@ -72,53 +72,31 @@ struct Readings<'a> {
     policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies,
 }
 
-impl Readings<'_> {
-    fn read_query(&self, position: usize, query: &QueryStat) -> QueryProof {
-        let engine = self.access;
-        let snapshot = self.snapshot;
-        let profile = engine.profile();
-        let plan = check_query_plan(query, Some(self.plans));
-        let cheap_plan = plan.is_some_and(|input| {
-            culprit_checks::plan_runs::runs_cheaply_in(input, query, profile.statement_metrics().reads)
-        });
-        let mut proof = QueryProof {
-            position,
-            plan_policy: plan.map(PlanInput::policy),
-            cheap_plan,
-            statistics_maintenance: self
-                .policies
-                .plan_for_engine(self.access.resolved())
-                .statistics_maintenance_operation(&query.text)
-                .is_some(),
-            ..Default::default()
-        };
-        if let Some(input) = plan {
-            proof.indexable_scans =
-                crate::analysis::indexes::indexable_scans_for(snapshot, engine, position, query, input);
-            proof.key_lookups =
-                crate::analysis::plan_advice::catalog_advice(snapshot, query, input, Some(engine), self.policies)
-                    .working_lookup();
-        }
-        proof
-    }
-}
-
 impl Observations for Readings<'_> {
-    fn read(&self, position: usize) -> QueryProof {
-        self.read_query(position, &self.snapshot.queries()[position])
+    fn plan(&self, position: usize) -> Option<StatementPlan> {
+        let query = self.snapshot.queries().get(position)?;
+        let input = check_query_plan(query, Some(self.plans))?;
+        let key_lookups =
+            crate::analysis::plan_advice::catalog_advice(self.snapshot, query, input, Some(self.access), self.policies)
+                .working_lookup();
+        Some(StatementPlan { policy: input.policy(), key_lookups })
     }
+
+    fn rules(&self) -> &'static culprit_check_kit::engine_policy::PlanAnalysisPolicy {
+        self.policies.plan_for_engine(self.access.resolved())
+    }
+
+    fn permits_table(&self, schema: &str, table: &str) -> bool {
+        crate::native_spec(self.access.resolved()).permits_table_index_advice(self.snapshot, schema, table)
+    }
+
     fn lock_holder(&self, position: usize) -> LockHolder {
         find_lock_holder_in(self.snapshot, &self.snapshot.queries()[position], None, self.access.profile())
     }
 }
 
 pub(super) fn idle_time(snapshot: &Snapshot, q: &QueryStat, read_unit: ReadUnit) -> Option<portable::Idle> {
-    portable::idle_time(
-        super::recorded_waits::wait_source(snapshot),
-        q,
-        read_unit,
-        q.temporary_work.as_ref().is_none_or(|work| work.has_measurements() && !work.has_observed_work()),
-    )
+    portable::idle_time(super::recorded_waits::wait_source(snapshot), q, read_unit)
 }
 
 pub(crate) fn idle_kind_in(
@@ -161,13 +139,6 @@ pub(crate) fn late_filter_rewrite_in(
     input: PlanInput<'_>,
     engine: Option<EngineAccess>,
 ) -> Option<culprit_model::plan::PlanInsight> {
-    if is_monitoring_query_in(q, input) {
-        return None;
-    }
-    let kind = StatementKind::for_plan(&q.text, input.portable());
-    if !matches!(kind, StatementKind::Read | StatementKind::Aggregate) {
-        return None;
-    }
     let qualified =
         engine.is_some_and(|access| crate::analysis::evidence::index_catalog_in(snapshot, access).is_none());
     let catalog = RewriteCatalog {
@@ -176,7 +147,8 @@ pub(crate) fn late_filter_rewrite_in(
         indexes: snapshot.indexes.iter().map(crate::analysis::indexes::diagnosis::search_index),
         qualified,
     };
-    catalog.late_filter_rewrite(q.rows_handled_per_execution(), input.portable(), kind)
+    let plan = input.portable();
+    catalog.late_filter_rewrite(q, plan, StatementKind::for_plan(&q.text, plan))
 }
 
 #[cfg(test)]

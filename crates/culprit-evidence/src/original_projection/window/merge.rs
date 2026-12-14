@@ -26,7 +26,7 @@ use culprit_model::{
     waits::{RecordedWait, WaitStat},
     workload::{PlanVariant, Spread},
 };
-use culprit_protocol::{CollectedWindowInput, PublishedResourceWindow};
+use culprit_protocol::PublishedResourceWindow;
 use std::collections::{BTreeMap, HashMap};
 
 struct QueryParts<Q> {
@@ -83,18 +83,17 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
     /// receipt's admitted query inputs before combining any per-query measurements.
     pub fn include<D: HistoryDomain<Pages = Pages>>(
         mut self,
-        input: &CollectedWindowInput,
+        queries: &[CollectedQueryInput],
         history: &QueryHistory<'a, D>,
     ) -> Result<Self> {
-        if &input.original != history.original().original() {
-            return Err(locate_error!(invalid()));
-        }
         let rows = history.populations().flat_map(|population| population.runtime.iter().map(|(_, row)| *row));
-        if self.source.scoped_id(culprit_protocol::CAPTURE_SCOPE_DOMAIN, &())? != input.original.source_scope_id {
+        if self.source.scoped_id(culprit_protocol::CAPTURE_SCOPE_DOMAIN, &())?
+            != history.original().original().source_scope_id
+        {
             return Err(locate_error!(invalid()));
         }
         let mut selected = HashMap::new();
-        for key in input.queries.iter().flat_map(|input| &input.measurements) {
+        for key in queries.iter().flat_map(|input| &input.measurements) {
             if selected.insert(key, false).is_some() {
                 return Err(locate_error!(invalid()));
             }

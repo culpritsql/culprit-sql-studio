@@ -5,7 +5,10 @@ use crate::{
     telemetry::{CollectionDescription, TelemetryRecord},
 };
 use culprit_evidence::original_projection::window::{
-    history::index::{HistoryDomain, HistoryRow},
+    history::{
+        RuntimeRow,
+        index::{HistoryDomain, HistoryRow},
+    },
     scope::QuerySource,
 };
 use culprit_model::locate_error;
@@ -13,6 +16,18 @@ use culprit_mssql_portable::reports::page_reads::PageServerReadStatistics;
 
 impl HistoryDomain for NativeRange {
     type Pages = PageServerReadStatistics;
+    type PlanFacts = culprit_portable_roster::AnyNativePlan;
+    type Costs = crate::QueryCosts;
+    type PageSummary = culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
+    type Wait = crate::WaitStat;
+
+    fn page_summary(
+        rows: &[RuntimeRow<'_, TelemetryRecord, Self::Pages>],
+        limitations: &mut Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
+    ) -> Option<Box<Self::PageSummary>> {
+        culprit_mssql::query_store::page_server_reads::retained_summary(rows, limitations)
+    }
+
     fn query_source(source: &CollectionDescription) -> Result<Option<QuerySource<'_>>> {
         let Some(history) = source.query_history() else { return Ok(None) };
         if !source.partition_is_consistent() {

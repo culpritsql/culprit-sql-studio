@@ -3,7 +3,7 @@
 //! statement's shape) is here; each check is a file of its own.
 
 pub(crate) use crate::analysis::support::{
-    check_query_plan, find_lock_holder_in, is_monitoring_query_in, log_lock_waits, query_handle, query_handle_of,
+    check_query_plan, find_lock_holder_in, log_lock_waits, query_handle, query_handle_of,
 };
 pub(crate) use crate::{Finding, QueryStat, SnapshotDraft as Snapshot};
 pub(crate) use culprit_check_kit::lock_advice::LockHolder;

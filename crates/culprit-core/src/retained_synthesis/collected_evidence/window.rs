@@ -1,21 +1,14 @@
 //! Whole compatible native intervals become one real workload through the existing preparation/rules owner.
 //! Incompatible/unknown generations, overlapping intervals and ambiguous revisions never become one total.
 
-use super::{AnalysisPolicy, EvidenceCapture, Result, RetainedAccess, Roster, catalogs, finish_population, invalid};
+use super::{AnalysisPolicy, EvidenceCapture, Result, RetainedAccess, Roster, catalogs, finish_population};
+use crate::CollectedQueryWindowAnalysis;
 use crate::evidence::{NativeProjection, NativeRange};
-use crate::{CollectedQueryWindowAnalysis, CollectedWindowSection};
 use culprit_evidence::original_projection::{
     OriginalProjection,
-    window::{
-        WindowRequest,
-        identity::{RULES_VERSION, SectionIdentity, catalog_input},
-        sections::{PopulationWindows, WindowPart},
-    },
+    window::{WindowCatalog, WindowRequest, identity::catalog_input},
 };
-use culprit_model::locate_error;
-use culprit_mssql::query_store::page_server_reads::retained_summary;
-use culprit_protocol::{CollectedWindowGap, MAX_DERIVED_OUTPUT_BYTES, PublishedResourceWindow};
-use std::rc::Rc;
+use culprit_protocol::PublishedResourceWindow;
 
 /// No source or archive I/O. The caller authenticates every capture using its one cumulative EvidenceSession.
 /// This entry point never constructs a native capture/header or repairs a missing native identity.
@@ -66,89 +59,38 @@ fn analyze_admitted(
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
     check()?;
-    let window = request.requested();
     let selection = request.select::<NativeRange>(originals, check)?;
-    let mut output = CollectedQueryWindowAnalysis {
-        rules_version: RULES_VERSION.into(),
-        requested: window.clone(),
-        sections: vec![],
-        superseded: selection.superseded,
-        gaps: selection.gaps,
-    };
     for original in originals {
         check()?;
         roster.require(&original.source().target.engine())?;
     }
-    let mut populations = PopulationWindows::default();
-    for input in selection.selected {
-        check()?;
-        let original = input.original();
-        let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
-        let catalog = Rc::new(catalogs::CatalogContext::from_originals_with(original, originals, engine)?);
-        let catalog_inputs = catalog
-            .inputs()
-            .iter()
-            .map(|index| catalog_input(originals[usize::from(*index)]))
-            .collect::<Result<Vec<_>>>()?;
-        let history = Rc::new(input.index(None)?);
-        for prepared in history.prepare(|text| engine.parse(text), retained_summary) {
-            populations.include(history.clone(), prepared?, &catalog_inputs, catalog.clone(), &mut output.gaps)?;
-        }
-    }
-    for parts in populations.groups() {
-        for chain in Part::chains(parts, &mut output.gaps) {
-            check()?;
-            let section = section(chain, pipeline, roster, window, &mut output.gaps, check)?;
-            output.sections.push(section);
-        }
-    }
-    if output.sections.is_empty() {
-        output.gaps.push(CollectedWindowGap::NoNativeIntervals);
-    }
-    check()?;
-    culprit_evidence::original_projection::analysis::output_bytes(&output, MAX_DERIVED_OUTPUT_BYTES)?;
-    Ok(output)
-}
-type Part<'a> = WindowPart<'a, NativeRange, crate::Workload, Rc<catalogs::CatalogContext>>;
-
-fn section(
-    parts: Vec<Part<'_>>,
-    pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
-    roster: &Roster,
-    requested: &PublishedResourceWindow,
-    gaps: &mut Vec<CollectedWindowGap>,
-    check: &dyn Fn() -> Result<()>,
-) -> Result<CollectedWindowSection> {
-    let first = parts.first().ok_or_else(|| locate_error!(invalid()))?;
-    let original = first.history.original();
-    let database = first.history.database();
-    let inputs = parts.iter().map(|part| part.input.clone()).collect::<Vec<_>>();
-    let catalog_inputs = first.catalog_inputs.clone();
-    let identity = SectionIdentity::from_inputs(first.prepared.population.clone(), &inputs, &catalog_inputs)?;
-    let native_scope_qualified = first.history.source().qualifies_population(&identity.population);
-    let catalog = first.catalog.clone();
-    let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
-    let (prepared, comparison) =
-        Part::compare(parts, &identity.observed, engine.owner(), |text| engine.parse(text), check)?;
-    let policy = AnalysisPolicy {
-        analysis_key: &identity.analysis_key,
-        pipeline,
-        origin: culprit_model::analysis_provenance::AnalysisOrigin::ArchivedTelemetry,
-        catalogs: catalog.as_ref(),
-    };
-    let analysis = finish_population(original, database, prepared, &policy, engine, &mut |_| Ok(()))?;
-    check()?;
-    let analysis_id = identity.analysis_id(analysis.provenance.as_ref(), &comparison.rules_version, requested, gaps)?;
-    Ok(CollectedWindowSection {
-        analysis_id,
-        scope_id: identity.scope_id,
-        native_scope_qualified,
-        population: identity.population,
-        observed: identity.observed,
-        inputs,
-        catalog_inputs,
-        context_issues: catalog.issues().to_vec(),
-        analysis,
-        comparison,
-    })
+    selection.analyze(
+        check,
+        |original| {
+            let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
+            let context = catalogs::CatalogContext::from_originals_with(original, originals, engine)?;
+            let inputs = context
+                .inputs()
+                .iter()
+                .map(|index| {
+                    let original = originals.get(usize::from(*index)).ok_or_else(super::invalid)?;
+                    catalog_input(*original)
+                })
+                .collect::<Result<_>>()?;
+            Ok(WindowCatalog { engine: engine.owner(), context, inputs })
+        },
+        RetainedAccess::plan_parser(roster),
+        |history, catalogs, analysis_key, prepared| {
+            let engine = RetainedAccess::resolve(roster, history.database().engine.clone())?;
+            let policy = AnalysisPolicy {
+                analysis_key,
+                pipeline,
+                origin: culprit_model::analysis_provenance::AnalysisOrigin::ArchivedTelemetry,
+                catalogs,
+            };
+            let analysis =
+                finish_population(history.original(), history.database(), prepared, &policy, engine, &mut |_| Ok(()))?;
+            Ok((analysis, catalogs.issues().to_vec()))
+        },
+    )
 }

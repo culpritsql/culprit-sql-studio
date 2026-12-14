@@ -16,7 +16,6 @@ use culprit_model::{
     locate_error,
 };
 use culprit_model::{Result, Roster, derived_diagnosis::runtime::CapturedTotals, error_detail::DeliveryProblem};
-use culprit_mssql::query_store::page_server_reads::retained_summary;
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 
 pub mod catalog_findings;
@@ -159,8 +158,9 @@ fn analyze_populations(
     let capture = history.original();
     policy.catalogs.require_primary(capture)?;
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
+    let parse = RetainedAccess::plan_parser(roster);
     Ok(history
-        .prepare(move |text| engine.parse(text), retained_summary)
+        .prepare(move |text| parse(engine.owner(), text))
         .map(move |prepared| finish_population(capture, history.database(), prepared?, &policy, engine, &mut inspect)))
 }
 

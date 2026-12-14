@@ -164,16 +164,19 @@ where
     }
 
     /// One rewrite observation shared by Findings, Plans and the advisor, independent of today's table size.
-    pub fn late_filter_rewrite(
+    pub fn late_filter_rewrite<P, C, V, W>(
         &self,
-        returned: Option<f64>,
+        query: &QueryStat<P, C, V, W>,
         input: PlanInput<'_>,
         kind: StatementKind,
     ) -> Option<PlanInsight> {
         let plan = input.wire();
-        if !matches!(kind, StatementKind::Read | StatementKind::Aggregate) {
+        if !matches!(kind, StatementKind::Read | StatementKind::Aggregate)
+            || input.policy().is_monitoring_text(&query.text)
+        {
             return None;
         }
+        let returned = query.rows_handled_per_execution();
         let nodes = plan.nodes();
         if nodes.iter().any(|n| n.kind == NodeKind::Modify) {
             return None;

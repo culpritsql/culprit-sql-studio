@@ -20,6 +20,27 @@ pub struct PlanReading<'a, Q> {
     pub input: culprit_plans::insights::PlanInput<'a>,
 }
 
+impl<P, C, V, W> PlanReading<'_, QueryStat<P, C, V, W>> {
+    /// A heavy statement needs only its own admitted plan. Grouping by table
+    /// and keys must not borrow a node from a different statement.
+    pub fn indexable_nodes(
+        self,
+        workload: Option<&Workload<P, C, V, W>>,
+        profile: &culprit_model::Profile,
+        catalog: &impl ScanCatalog,
+        permits_table: impl Fn(&str, &str) -> bool,
+    ) -> Vec<u32> {
+        let admitted =
+            culprit_check_kit::statement_handle::app_queries_with_profile(std::slice::from_ref(self.query), profile)
+                .map(|query| PlanReading { position: self.position, query, input: self.input });
+        select(admitted, workload, profile, catalog, permits_table)
+            .into_iter()
+            .flat_map(|group| group.queries)
+            .map(|scan| scan.node.id)
+            .collect()
+    }
+}
+
 /// Reject the whole selection if any position falls outside this workload.
 pub fn selected_queries<P, C, V, W>(
     queries: &[QueryStat<P, C, V, W>],
