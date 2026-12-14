@@ -39,7 +39,7 @@ fn validate_progress(progress: &MaintenanceProgressEvidence<'_>) -> Result<()> {
     match (progress.observations, progress.observation) {
         ([], None) => Ok(()),
         ([point], Some(reference)) => {
-            if !super::maintenance_progress::fits_source_scope(point, progress.source) || reference.row_ordinal != 0 {
+            if !point.maintenance_progress_fits(progress.source) || reference.row_ordinal != 0 {
                 return Err(locate_error!(invalid()));
             }
             reference.validate_canonical_record(progress.source, &TelemetryRecord::Operational(point.clone()))?;

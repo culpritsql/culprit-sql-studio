@@ -96,6 +96,34 @@ fn snapshot() -> MaintenanceProgressSnapshot {
 }
 
 #[test]
+fn progress_entries_require_a_validated_work_kind_and_keep_the_original_database_identity() {
+    let point = pg_point();
+    let expected_key = culprit_protocol::capture_digest(&(
+        &point.actor,
+        &point.database_oid,
+        &point.relation_oid,
+        &point.index_oid,
+        point.command,
+        point.work.kind(),
+    ))
+    .unwrap();
+    let entry = point.entry().unwrap();
+    assert_eq!(entry.observation_key, expected_key);
+    assert_eq!(
+        entry.relation,
+        Some(NativeIdentity::new(&point.relation_oid).qualified("database_oid", &point.database_oid))
+    );
+    assert!(entry.index.is_none());
+
+    let mut invalid_command = point.clone();
+    invalid_command.command = MaintenanceCommand::Vacuum;
+    assert!(invalid_command.entry().is_err());
+    let mut missing_index = point;
+    missing_index.index_oid = None;
+    assert!(missing_index.entry().is_err());
+}
+
+#[test]
 fn exact_phase_counts_and_unqualified_locker_pid_do_not_become_resource_or_owner_claims() {
     let report = explain(&snapshot(), true).unwrap();
     let entry = &report.entries[0];
@@ -129,14 +157,19 @@ fn ysql_table_backfill_estimate_is_not_a_postgresql_heap_fraction() {
         relation_oid: base.relation_oid,
         index_oid: base.index_oid,
         command: base.command,
-        phase: base.phase,
+        phase: "waiting for writers before build".into(),
         progress: Box::new(YsqlIndexBuildProgress {
             tuples_done: Some("9007199254740993".into()),
             tuples_total_estimate: Some("42".into()),
         }),
     };
+    let ysql_key = ysql.key().unwrap();
+    assert_ne!(ysql_key, pg_point().key().unwrap());
     input.observations = vec![crate::telemetry::bind_yugabyte_maintenance(ysql, input.source.clone()).unwrap()];
     let report = explain(&input, true).unwrap();
+    assert_eq!(report.entries[0].observation_key, ysql_key);
+    assert!(report.entries[0].wait.is_none());
+    assert_eq!(report.entries[0].explanation, t!("view.maintenance_progress.entry.ysql"));
     assert_eq!(report.entries[0].metrics.len(), 2);
     assert_eq!(report.entries[0].metrics[0].text.as_deref(), Some(format::digits("9007199254740993".into()).as_str()));
     assert!(report.limitations.contains(&t!("view.maintenance_progress.limit.ysql")));
