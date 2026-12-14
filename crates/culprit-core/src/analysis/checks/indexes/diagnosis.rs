@@ -294,6 +294,29 @@ mod tests {
     }
 
     #[test]
+    fn optimizer_advice_rejects_reordered_statements_even_when_the_scan_id_matches() {
+        let snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let resolved = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
+        let contributions = Contributions::default();
+        let scan = inputs.scan(&contributions).unwrap();
+        let catalog = admitted_catalog(resolved, &scan).unwrap();
+        assert!(crate::analysis::checks::mssql::optimizer_checks(resolved, catalog.clone()).is_ok());
+
+        let mut reordered = snapshot.clone();
+        let queries = &mut reordered.workload.as_mut().unwrap().queries;
+        assert_ne!(queries[0].id, queries[1].id);
+        queries.swap(0, 1);
+        let reordered = crate::ResolvedSnapshot::resolve(&reordered, &roster).unwrap();
+        assert!(
+            crate::analysis::checks::mssql::optimizer_checks(reordered, catalog).is_err(),
+            "the current scan alone cannot authorize an ordinal join to another statement"
+        );
+    }
+
+    #[test]
     fn index_diagnoses_use_only_their_paired_scan_and_match_registered_checks() {
         let fixture = include_str!("../../../../../../fixtures/mssql-demo.json");
         let snapshot: Snapshot = serde_json::from_str(fixture).unwrap();

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub(crate) mod canonical;
-pub use canonical::DiagnosticOriginalRow;
+pub use canonical::{DiagnosticOriginalRow, DiagnosticOriginals};
 pub(super) mod original_receipts;
 mod response;
 pub use response::{RequiredRows, ResponseRows};

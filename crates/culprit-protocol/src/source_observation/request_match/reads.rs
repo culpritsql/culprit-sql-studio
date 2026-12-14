@@ -31,8 +31,7 @@ where
     Scope: DiagnosticScopeKey,
 {
     pub fn matches_source_read_request<Row, Target, Focus>(
-        &self,
-        source: &impl ActivityFocusSource,
+        source: &impl ActivityFocusSource<Observation = Self>,
         request: &CollectionRequestFields<CollectionSelection<D, Row, Target, Focus, Execution<Fact::Question>>>,
     ) -> Result<()>
     where
@@ -41,9 +40,9 @@ where
         let CollectionSelection::SourceRead { focus, execution } = &request.selection else {
             return Err(invalid_read_shape());
         };
-        match self {
-            Self::Activity { .. } => self.matches_activity_read(source, focus.as_ref(), execution, &request.budget),
-            _ => self.matches_snapshot_read(source, focus.as_ref(), execution, &request.budget),
+        match source.observation() {
+            Self::Activity { .. } => Self::matches_activity_read(source, focus.as_ref(), execution, &request.budget),
+            _ => source.observation().matches_snapshot_read(source, focus.as_ref(), execution, &request.budget),
         }
     }
 
@@ -106,19 +105,19 @@ where
     }
 
     fn matches_activity_read(
-        &self,
-        source: &impl ActivityFocusSource,
+        source: &impl ActivityFocusSource<Observation = Self>,
         focus: &impl SelectedRead<Dataset = D, Question = Fact::Question, Scope = Fact>,
         expected: &Execution<Fact::Question>,
         budget: &CollectionBudget,
     ) -> Result<()> {
+        let observation = source.observation();
         let Self::Activity { snapshot, header: Some(ActivityCaptureHeader::SourceRead(header)), scope: Some(scope) } =
-            self
+            observation
         else {
             return Err(invalid_read_shape());
         };
         let question = focus.question();
-        if self.source_read_question() != Some(question) {
+        if observation.source_read_question() != Some(question) {
             return Err(locate_error!(invalid_page(), "telemetry.request.activity_read_question_matches"));
         }
         if !focus.matches_activity_scope(scope) {
@@ -127,8 +126,8 @@ where
         if !focus.selection_key().is_ok_and(|key| key == header.focus_key) {
             return Err(locate_error!(invalid_page(), "telemetry.request.activity_read_focus_key_matches"));
         }
-        self.validate_activity_read_source(source)?;
-        self.validate_activity_read_coverage()?;
+        Self::validate_activity_read_source(source)?;
+        observation.validate_activity_read_coverage()?;
         expected.validate_activity_read_question(question)?;
         if !expected.matches_context(&header.execution) {
             return Err(locate_error!(invalid_page(), "telemetry.request.activity_read_execution_context_matches"));
@@ -149,8 +148,8 @@ where
         Ok(())
     }
 
-    pub fn validate_activity_read_source(&self, source: &impl ActivityFocusSource) -> Result<()> {
-        if matches!(self,
+    pub fn validate_activity_read_source(source: &impl ActivityFocusSource<Observation = Self>) -> Result<()> {
+        if matches!(source.observation(),
             Self::Activity { snapshot, header: Some(ActivityCaptureHeader::SourceRead(_)), scope: Some(scope) }
                 if scope.accepts_activity_source(source, snapshot)
         ) {

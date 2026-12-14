@@ -1,6 +1,9 @@
 //! One structural receipt for an unchanged original. The source owner reconstructs
 //! its native export. Capture and manifest authentication stay with the caller.
-use super::{DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, invalid};
+use super::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, ExportedRecord, RetainedRecord, invalid,
+    original_receipts::OriginalReceipts, require_capture_owner,
+};
 use culprit_model::{CaptureIdentity, Result};
 use serde::Serialize;
 use std::io::{self, Write};
@@ -12,26 +15,67 @@ pub struct DiagnosticOriginalRow<'a, Row> {
     pub record: &'a Row,
 }
 
+/// A complete diagnostic input from a single authenticated capture. History streams may have
+/// no declared row count. The caller still authenticates their manifest and stream lengths.
+pub struct DiagnosticOriginals<'a, Row: RetainedRecord> {
+    source: &'a Row::Source,
+    rows: &'a [DiagnosticOriginalRow<'a, Row>],
+}
+
+impl<'a, Row: RetainedRecord> DiagnosticOriginals<'a, Row> {
+    pub fn new(
+        source: &'a Row::Source,
+        input: &DiagnosticCaptureRef,
+        rows: &'a [DiagnosticOriginalRow<'a, Row>],
+    ) -> Result<Self> {
+        let population = Row::declared_population(source);
+        if !input.is_valid()
+            || population.as_ref().is_some_and(|declared| declared.rows as usize != rows.len())
+            || Row::receipt_scope_id(source)? != input.source_scope_id
+        {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        if rows.is_empty() {
+            require_capture_owner(source, &Row::source_owner(source))?;
+        }
+        let mut receipts = OriginalReceipts::default();
+        for (index, row) in rows.iter().enumerate() {
+            let reference = row.reference;
+            if !reference.belongs_to(input)
+                || population.as_ref().is_some_and(|declared| !reference.is_for_stream(declared.stream))
+                || receipts.record(reference) != Some(index)
+            {
+                return Err(culprit_model::locate_error!(invalid()));
+            }
+            reference.validate_reference(
+                source,
+                &input.source_scope_id,
+                CanonicalRecord::reconstruct(source, &input.capture, row.record)?,
+            )?;
+        }
+        Ok(Self { source, rows })
+    }
+
+    pub fn source(&self) -> &'a Row::Source {
+        self.source
+    }
+    pub fn rows(&self) -> &'a [DiagnosticOriginalRow<'a, Row>] {
+        self.rows
+    }
+}
+
 impl<'a, Row: RetainedRecord> DiagnosticOriginalRow<'a, Row> {
     /// A zero-or-one point is empty only when the original stream declared no records.
     /// A present point must be the sole original, in its own stream at position zero.
-    pub fn point<'r>(
-        source: &Row::Source,
-        input: &super::DiagnosticCaptureRef,
-        rows: &'r [Self],
-    ) -> Result<Option<&'r Self>> {
-        let population = Row::declared_population(source).ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        match (population.rows, rows) {
-            (0, []) if input.is_valid() && input.source_scope_id == Row::receipt_scope_id(source)? => Ok(None),
-            (1, [row]) if row.reference.row_ordinal == 0 && row.reference.is_for_stream(population.stream) => {
-                row.verify(source, input)?;
-                Ok(Some(row))
-            }
-            _ => Err(culprit_model::locate_error!(invalid())),
+    pub fn point<'r>(source: &Row::Source, input: &DiagnosticCaptureRef, rows: &'r [Self]) -> Result<Option<&'r Self>> {
+        if rows.len() > 1 || Row::declared_population(source).is_none() {
+            return Err(culprit_model::locate_error!(invalid()));
         }
+        DiagnosticOriginals::new(source, input, rows)?;
+        Ok(rows.first())
     }
 
-    pub fn verify(&self, source: &Row::Source, input: &super::DiagnosticCaptureRef) -> Result<&'a Row> {
+    pub fn verify(&self, source: &Row::Source, input: &DiagnosticCaptureRef) -> Result<&'a Row> {
         if !self.reference.belongs_to(input) {
             return Err(culprit_model::locate_error!(invalid()));
         }

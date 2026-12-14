@@ -1,9 +1,11 @@
-use super::{CollectionDescription, CollectionTarget, SourceContinuity, SourceObservation, SourcePartition};
+use super::{CollectionDescription, CollectionTarget, SourceObservation};
 use crate::telemetry::ConfiguredConnectionIdentityExt;
 use crate::telemetry::{CollectionRequest, CollectionSelection};
+use culprit_model::SourceContinuity;
 use culprit_model::{CaptureIdentity, error::ErrorCode, error_detail::CollectionStop, plan::digest};
 use culprit_model::{CaptureRevision, ConfiguredConnectionIdentity, NativeQueryIdentity};
 use culprit_protocol::CollectorConnectionOutcome;
+use culprit_protocol::SourcePartition;
 use culprit_protocol::connection_control::{
     COLLECTOR_CONNECTION_SOURCE, CollectorCaptureOutcome, CollectorConnectionDescription,
     CollectorConnectionObservation, CollectorConnectionOriginalEvidence,

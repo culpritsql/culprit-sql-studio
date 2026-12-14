@@ -64,16 +64,17 @@ where
 {
     /// Paged and completed source reads must match the same target, request and
     /// native start time. Only the completed snapshot carries a final timestamp.
-    pub fn snapshot_read_partition(&self, source: &impl super::CollectionSource) -> Option<bool> {
+    pub fn snapshot_read_partition(source: &impl super::CollectionSource<Observation = Self>) -> Option<bool> {
+        let observation = source.observation();
         let (target, partition) = source.target_partition();
-        let (header, covered) = match self {
+        let (header, covered) = match observation {
             Self::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::SourceRead(header)), .. } => {
-                (header, self.covers_snapshot_read(snapshot, header))
+                (header, observation.covers_snapshot_read(snapshot, header))
             }
             Self::PagedSnapshot { snapshot, header: Some(PagedCaptureHeader::SourceRead(header)), .. } => (
                 header,
                 snapshot.is_valid()
-                    && self.matches_execution(
+                    && observation.matches_execution(
                         header,
                         Some(snapshot.dataset),
                         snapshot.sources.iter().map(String::as_str),
@@ -87,7 +88,7 @@ where
             covered
                 && *partition == SourcePartition::Target
                 && header.execution.target.same_resource(target)
-                && self.matches_read_source(source),
+                && observation.matches_read_source(source),
         )
     }
 

@@ -3,12 +3,13 @@ use super::{
     CollectionDescription, DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, ProviderIncidentSource,
     Result, TelemetryRecord,
 };
-use crate::telemetry::{ActivityEvidence, DiagnosticOriginalRow};
+use crate::telemetry::ActivityEvidence;
 use culprit_clickhouse_knowledge::evidence::ClickHouseInsertFailures;
 use culprit_model::NativeActivityIdentity;
 use culprit_postgres_knowledge::diagnostic_incident::PostgresDiagnosticIncident;
 use culprit_postgres_knowledge::incident_history::PostgresIncidentFamily;
 use culprit_postgres_knowledge::retention::cleanup::CleanupRoster;
+use culprit_protocol::DiagnosticOriginals;
 use std::collections::BTreeSet;
 
 pub(in crate::telemetry) struct OriginalCaptureClassifier<'a> {
@@ -27,9 +28,10 @@ enum CaptureContext<'a> {
 impl<'a> OriginalCaptureClassifier<'a> {
     pub(in crate::telemetry) fn new(
         kind: DiagnosticSourceKind,
-        source: &'a CollectionDescription,
-        rows: &[DiagnosticOriginalRow<'_>],
+        originals: &DiagnosticOriginals<'a, TelemetryRecord>,
     ) -> Result<Self> {
+        let source = originals.source();
+        let rows = originals.rows();
         let context = match kind {
             DiagnosticSourceKind::Provider(ProviderIncidentSource::Postgres(PostgresIncidentFamily::Cleanup)) => {
                 CaptureContext::Cleanup(

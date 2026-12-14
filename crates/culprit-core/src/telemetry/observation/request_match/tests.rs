@@ -1,11 +1,10 @@
-use super::{
-    CaptureIdentity, CollectionDescription, CollectionRequest, CollectionSelection, FocusedSnapshotHeader, Result,
-    SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
-};
+use super::{CollectionDescription, CollectionRequest, Result, SourceObservation};
+use crate::telemetry::{CollectionSelection, FocusedSnapshotHeader, SnapshotCaptureHeader, SnapshotDataset};
 use crate::telemetry::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCaptureDescription, PagedSnapshotDescription,
     SourceReadExecutionScope, SourceReadQuestion, StateSnapshotDescription,
 };
+use culprit_model::CaptureIdentity;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureRevision, SourceContinuity, StateSourceCoverage, TelemetryInterval};
@@ -303,11 +302,11 @@ fn history_reports_invalid_native_windows_and_retains_defensive_source_checks() 
         (bad_events.matches_request(&deadlock_request), "telemetry.request.deadlock_history_valid"),
         (bad_samples.matches_request(&resource_request), "telemetry.request.retained_resource_history_valid"),
         (
-            unnamed.observation.matches_history_request(&unnamed, &resource_request),
+            SourceObservation::matches_history_request(&unnamed, &resource_request),
             "telemetry.request.history_source_named",
         ),
         (
-            target_missing_database.observation.matches_history_request(&target_missing_database, &resource_request),
+            SourceObservation::matches_history_request(&target_missing_database, &resource_request),
             "telemetry.request.history_target_valid",
         ),
     ] {
@@ -337,7 +336,7 @@ fn source_read_snapshot_defenses_identify_the_qualified_shape_and_binding() {
     let SourceObservation::Snapshot { snapshot: broken, .. } = &mut wrong_completed.observation else { unreachable!() };
     broken.observed_until.clear();
     assert_rule(
-        wrong_completed.observation.matches_source_read_request(&wrong_completed, &request),
+        SourceObservation::matches_source_read_request(&wrong_completed, &request),
         "telemetry.request.completed_snapshot_read_covers_request",
     );
 
@@ -357,13 +356,13 @@ fn source_read_snapshot_defenses_identify_the_qualified_shape_and_binding() {
     let SourceObservation::PagedSnapshot { snapshot, .. } = &mut wrong_page.observation else { unreachable!() };
     snapshot.dataset = SnapshotDataset::Settings;
     assert_rule(
-        wrong_page.observation.matches_source_read_request(&wrong_page, &request),
+        SourceObservation::matches_source_read_request(&wrong_page, &request),
         "telemetry.request.snapshot_read_dataset_matches",
     );
     let SourceObservation::PagedSnapshot { snapshot, .. } = &mut wrong_page.observation else { unreachable!() };
     snapshot.sources.clear();
     assert_rule(
-        wrong_page.observation.matches_source_read_request(&wrong_page, &request),
+        SourceObservation::matches_source_read_request(&wrong_page, &request),
         "telemetry.request.paged_snapshot_read_valid",
     );
 
@@ -375,12 +374,12 @@ fn source_read_snapshot_defenses_identify_the_qualified_shape_and_binding() {
     let CollectionSelection::SourceRead { execution, .. } = &mut wrong_execution.selection else { unreachable!() };
     **execution = local;
     assert_rule(
-        completed.observation.matches_source_read_request(&completed, &wrong_execution),
+        SourceObservation::matches_source_read_request(&completed, &wrong_execution),
         "telemetry.request.snapshot_read_execution_question_matches",
     );
     paged.partition = header.execution.partition.clone();
     assert_rule(
-        paged.observation.matches_source_read_request(&paged, &request),
+        SourceObservation::matches_source_read_request(&paged, &request),
         "telemetry.request.snapshot_read_target_partition",
     );
 }
@@ -402,7 +401,7 @@ fn activity_source_read_defenses_refuse_bad_scope_coverage_and_execution_questio
         unsupported_scope,
     );
     assert_rule(
-        activity.observation.validate_activity_read_source(&activity),
+        SourceObservation::validate_activity_read_source(&activity),
         "telemetry.request.activity_read_source_valid",
     );
     assert_rule(
@@ -423,14 +422,14 @@ fn focused_blocking_defenses_check_coverage_source_and_subject_in_order() {
     let CollectionSelection::Activity { focus: Some(other) } = &mut switched.selection else { unreachable!() };
     other.parent.payload_sha256 = digest(b"another original participant");
     assert_rule(
-        source.observation.matches_focused_blocking(&source, &switched),
+        SourceObservation::matches_focused_blocking(&source, &switched),
         "telemetry.request.focused_blocking_focus_matches",
     );
     let mut malformed = source.clone();
     let SourceObservation::Activity { snapshot: broken, .. } = &mut malformed.observation else { unreachable!() };
     broken.at.clear();
     assert_rule(
-        malformed.observation.matches_focused_blocking(&malformed, &request),
+        SourceObservation::matches_focused_blocking(&malformed, &request),
         "telemetry.request.focused_blocking_covers_request",
     );
     let mut wrong_source = source.clone();
@@ -438,14 +437,14 @@ fn focused_blocking_defenses_check_coverage_source_and_subject_in_order() {
         DatabaseIdentity::server(culprit_portable_roster::engine_ids::MSSQL, "other", "fixture.invalid", 1433, None)
             .into();
     assert_rule(
-        wrong_source.observation.matches_focused_blocking(&wrong_source, &request),
+        SourceObservation::matches_focused_blocking(&wrong_source, &request),
         "telemetry.request.focused_blocking_source_valid",
     );
     let mut wrong_subject = request;
     let SourcePartition::InstanceLocal { member: Some(resource), .. } = &source.partition else { unreachable!() };
     wrong_subject.subject = CollectionSubject::Shared { resource: resource.clone() };
     assert_rule(
-        source.observation.matches_focused_blocking(&source, &wrong_subject),
+        SourceObservation::matches_focused_blocking(&source, &wrong_subject),
         "telemetry.request.focused_blocking_database_subject",
     );
 }
@@ -472,7 +471,7 @@ fn focused_snapshot_defenses_check_coverage_source_subject_and_target() {
     let SourceObservation::Snapshot { snapshot: broken, .. } = &mut malformed.observation else { unreachable!() };
     broken.observed_until.clear();
     assert_rule(
-        malformed.observation.matches_focused_snapshot(&malformed, &request),
+        SourceObservation::matches_focused_snapshot(&malformed, &request),
         "telemetry.request.focused_snapshot_covers_request",
     );
     let mut wrong_source = source.clone();
@@ -480,7 +479,7 @@ fn focused_snapshot_defenses_check_coverage_source_subject_and_target() {
         DatabaseIdentity::server(culprit_portable_roster::engine_ids::MYSQL, "other", "fixture.invalid", 3306, None)
             .into();
     assert_rule(
-        wrong_source.observation.matches_focused_snapshot(&wrong_source, &request),
+        SourceObservation::matches_focused_snapshot(&wrong_source, &request),
         "telemetry.request.focused_snapshot_source_valid",
     );
     assert_rule(focus.validate_snapshot_target(&wrong_source), "telemetry.request.focused_snapshot_target_matches");
@@ -488,7 +487,7 @@ fn focused_snapshot_defenses_check_coverage_source_subject_and_target() {
     let SourcePartition::InstanceLocal { member: Some(resource), .. } = &source.partition else { unreachable!() };
     wrong_subject.subject = CollectionSubject::Shared { resource: resource.clone() };
     assert_rule(
-        source.observation.matches_focused_snapshot(&source, &wrong_subject),
+        SourceObservation::matches_focused_snapshot(&source, &wrong_subject),
         "telemetry.request.focused_snapshot_database_subject",
     );
 }
@@ -520,7 +519,7 @@ fn local_headers_and_scoped_history_keep_their_defensive_admission_rules() {
     ));
     let selected = request(CollectionSelection::ResourceHistory { from: FROM.into(), until: UNTIL.into() });
     assert_rule(
-        source.observation.matches_history_request(&source, &selected),
+        SourceObservation::matches_history_request(&source, &selected),
         "telemetry.request.scoped_resource_history_valid",
     );
 
@@ -531,5 +530,14 @@ fn local_headers_and_scoped_history_keep_their_defensive_admission_rules() {
         observed_from: FROM.into(),
         observed_until: UNTIL.into(),
     };
-    assert_rule(source.matches_connection_attempt(&control, &attempt), "telemetry.request.connection_source_matches");
+    assert_rule(
+        SourceObservation::matches_connection_attempt(&source, &attempt),
+        "telemetry.request.connection_source_matches",
+    );
+    let mut wrong_route = source;
+    wrong_route.observation = SourceObservation::CollectorConnection(control);
+    assert_rule(
+        SourceObservation::matches_connection_attempt(&wrong_route, &attempt),
+        "telemetry.request.connection_source_matches",
+    );
 }

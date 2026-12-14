@@ -530,28 +530,6 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn matches_selection_scope(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        snapshot: &crate::telemetry::StateSnapshotDescription,
-        request: &crate::telemetry::CollectionRequest,
-    ) -> bool {
-        let crate::telemetry::CollectionSelection::Snapshot { dataset, input } = &request.selection else {
-            return false;
-        };
-        if *dataset != snapshot.dataset || snapshot.records > request.budget.max_snapshot_rows {
-            return false;
-        }
-        match self {
-            Self::Mssql(fact) => fact.matches_selection_scope(source, snapshot, &request.subject, input.as_ref()),
-            Self::Postgres(fact) => fact.matches_selection_scope(source, snapshot, request),
-            Self::Mysql(fact) => fact.matches_selection_scope(source, snapshot, request),
-            Self::Yugabyte(_) => false,
-            Self::Clickhouse(fact) => fact.matches_selection_scope(source, snapshot, request),
-            Self::Sqlite(_) => false,
-        }
-    }
-
     pub(crate) fn selection_recipe_kind(
         &self,
         dataset: crate::telemetry::SnapshotDataset,
@@ -1116,6 +1094,30 @@ mod publication;
 
 impl SelectionTarget<crate::telemetry::ActivityObservation> for EngineFact {
     type Dataset = crate::telemetry::NativeDataset;
+    type Source = crate::telemetry::CollectionDescription;
+
+    fn matches_selection_scope(
+        &self,
+        source: &Self::Source,
+        snapshot: &crate::telemetry::StateSnapshotDescription,
+        subject: &culprit_protocol::CollectionSubject,
+        input: Option<&crate::telemetry::SnapshotInput>,
+    ) -> bool {
+        match self {
+            Self::Mssql(fact) => fact.matches_selection_scope(source, snapshot, subject, input),
+            Self::Postgres(fact) => input.is_none() && fact.matches_selection_scope(source, snapshot),
+            Self::Mysql(fact) => input.is_none() && fact.matches_selection_scope(source, snapshot),
+            Self::Clickhouse(fact) => {
+                let Some(crate::telemetry::SnapshotInput::Target(target)) = input else {
+                    return false;
+                };
+                let Self::Clickhouse(selected) = target.as_ref() else { return false };
+                fact.matches_selection_scope(source, snapshot, selected)
+            }
+            Self::Yugabyte(_) | Self::Sqlite(_) => false,
+        }
+    }
+
     fn is_valid_snapshot_selection(
         &self,
         subject: &culprit_protocol::CollectionSubject,

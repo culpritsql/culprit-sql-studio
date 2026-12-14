@@ -12,13 +12,12 @@ impl<D, Settings, Profile, Request, Blocking, Scope, Fact: SampleScope>
     SourceObservation<DatasetFields<D>, Settings, Profile, Request, Blocking, Scope, Fact>
 {
     pub fn matches_history_request<Row, Target, Focus, Execution>(
-        &self,
-        source: &impl CollectionSource,
+        source: &impl CollectionSource<Observation = Self>,
         request: &CollectionRequestFields<CollectionSelection<D, Row, Target, Focus, Execution>>,
     ) -> Result<()> {
         let (from, until) =
             request.bounds().map_err(|_| locate_error!(invalid_page(), "telemetry.request.history_request_bounds"))?;
-        let (start, end) = match (self, &request.selection) {
+        let (start, end) = match (source.observation(), &request.selection) {
             (Self::QueryHistory(history), CollectionSelection::QueryHistory { .. }) => {
                 if !history.is_valid() {
                     return Err(locate_error!(invalid_page(), "telemetry.request.query_history_valid"));
