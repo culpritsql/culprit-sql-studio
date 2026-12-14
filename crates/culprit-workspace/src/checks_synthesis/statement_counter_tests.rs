@@ -43,6 +43,7 @@ fn evidence(complete: bool, calls: u64) -> (CollectionDescription, Vec<Telemetry
     else {
         panic!("actual final acquisition fixture")
     };
+    source.source = "postgres-statement-counters".into();
     *settings_context = None;
     snapshot.dataset = SnapshotDataset::StatementCounters;
     snapshot.records = 1;
@@ -876,6 +877,71 @@ async fn definitions_for_two_users(primary: &EvidenceCapture) -> EvidenceCapture
         vec![entry("41", "SELECT id FROM public.accounts"), entry("42", "SELECT id FROM public.customers")],
     );
     seal_stream(source, rows, EvidenceFamily::ObjectDefinitions, "2020-01-01T10:50:00Z", "2020-01-01T10:50:01Z").await
+}
+
+#[tokio::test]
+async fn only_the_declared_statement_stream_can_supply_postgres_work_and_definitions() {
+    // All four captures share the actual database, process, query id, user, reset and time.
+    // The native view is the sole difference between the two pairs of otherwise valid rows.
+    let mut unexpected = Vec::new();
+    for (counter_view, definition_view) in [
+        ("pg_stat_statements", "pg_stat_statements"),
+        ("other-native-view", "pg_stat_statements"),
+        ("pg_stat_statements", "other-native-view"),
+        ("other-native-view", "other-native-view"),
+    ] {
+        let (mut source, mut rows) = measured_counter_point("11:15", 35, 320., None, None);
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        snapshot.sources[0].source = counter_view.into();
+        let TelemetryRecord::Operational(point) = &mut rows[0] else { panic!() };
+        point.source = counter_view.into();
+        let primary = seal_stream(
+            source,
+            rows,
+            EvidenceFamily::OperationalSamples,
+            "2020-01-01T11:15:00Z",
+            "2020-01-01T11:15:01Z",
+        )
+        .await;
+
+        let (mut source, mut definitions) = definition_capture_from(
+            primary.source(),
+            "2020-01-01T10:50:00Z",
+            "2020-01-01T10:50:01Z",
+            vec![(
+                identity_for("410", "41", true, "2020-01-01T08:00:00Z"),
+                StatementOrigin::Application,
+                DefinitionPayload::sql_with_grammar(
+                    "SELECT id FROM public.accounts",
+                    crate::fixture_admission::fixture_engine(engine_ids::POSTGRES).grammar(),
+                ),
+            )],
+        );
+        let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+        snapshot.sources[0].source = definition_view.into();
+        let TelemetryRecord::ObjectDefinition(definition) = &mut definitions[0] else { panic!() };
+        definition.source = definition_view.into();
+        let definitions = seal_stream(
+            source,
+            definitions,
+            EvidenceFamily::ObjectDefinitions,
+            "2020-01-01T10:50:00Z",
+            "2020-01-01T10:50:01Z",
+        )
+        .await;
+        let result = project_with_context(&primary, &[&definitions]);
+        result.validate().unwrap();
+        if counter_view == "pg_stat_statements" && definition_view == counter_view {
+            assert_eq!(result.description.output_coverage.findings, DerivedOutputCoverage::Evaluated);
+            assert!(!assessment(&result).checks.is_empty());
+        } else if !assessment(&result).checks.is_empty()
+            || !result.findings.is_empty()
+            || !matches!(result.description.output_coverage.findings, DerivedOutputCoverage::ContextUnavailable { .. })
+        {
+            unexpected.push((counter_view, definition_view));
+        }
+    }
+    assert!(unexpected.is_empty(), "unqualified native views opened application analysis: {unexpected:?}");
 }
 
 #[tokio::test]
