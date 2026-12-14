@@ -208,6 +208,7 @@ async fn tampered_answer_ranges_cannot_override_authenticated_operator_rows() {
     else {
         panic!()
     };
+    assert_reopened_task_limit(&revision.episode, &profile, MssqlQuestion::CurrentExecutionProfile);
     let mut episode = revision.episode.clone();
     let mut stages = episode.source_reads.iter().cloned().collect::<Vec<_>>();
     let stage = stages

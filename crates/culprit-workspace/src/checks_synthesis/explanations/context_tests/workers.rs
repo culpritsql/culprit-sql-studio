@@ -288,6 +288,7 @@ async fn shared_worker_scope_and_actual_point_are_required_and_a_tampered_answer
     else {
         panic!()
     };
+    assert_reopened_task_limit(&revision.episode, &result, MssqlQuestion::WorkerStarvation);
     let mut episode = revision.episode.clone();
     let mut stages = episode.source_reads.iter().cloned().collect::<Vec<_>>();
     let stage = stages
