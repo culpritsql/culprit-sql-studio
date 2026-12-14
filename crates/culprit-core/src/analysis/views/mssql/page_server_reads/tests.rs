@@ -179,6 +179,39 @@ impl Evidence {
 }
 
 #[test]
+fn an_empty_history_without_a_native_declaration_still_needs_the_sql_server_owner() {
+    let evidence = Evidence::new(0);
+    for engine in [culprit_portable_roster::engine_ids::MSSQL, culprit_portable_roster::engine_ids::POSTGRES] {
+        let mut source = evidence.source.clone();
+        let CollectionTarget::Database(target) = &mut source.target else { panic!() };
+        target.engine = engine;
+        let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
+        history.native_properties.clear();
+        let read = CapturedReadRef::new(
+            &source,
+            evidence.read.capture.clone(),
+            evidence.read.manifest_sha256.clone(),
+            evidence.read.streams.clone(),
+        )
+        .unwrap();
+        let result = explain_archive(PageServerReadEvidence {
+            source: &source,
+            read: &read,
+            reference_coverage: &evidence.reference_coverage,
+            rows: &[],
+            selected_rows: 0,
+            read_complete: true,
+            definitions: None,
+        });
+        if source.target.engine() == culprit_portable_roster::engine_ids::MSSQL {
+            assert_eq!(result.unwrap().source_state, Some(SourceState::Empty));
+        } else {
+            assert!(result.is_err());
+        }
+    }
+}
+
+#[test]
 fn native_float_and_bigint_statistics_are_context_not_current_cost_or_delay() {
     let evidence = Evidence::new(2);
     let report = explain_archive(PageServerReadEvidence {
