@@ -660,6 +660,22 @@ fn a_focused_wait_cannot_replace_the_task_captures_declared_activity_receipt() {
 }
 
 #[test]
+fn an_unreferenced_census_cannot_supply_a_declared_page_activity_frame() {
+    let fixture = Fixture::new(0);
+    let (source, _) = paired_task(&fixture);
+    let check =
+        |frame: &ActivityFrameEvidence<'_>| PageWaitActivityEvidence::Tasks { source: &source, frame }.validate();
+    let recorded =
+        ActivityFrameEvidence::new(&fixture.source, &borrowed(&fixture.rows, &fixture.references), true).unwrap();
+    check(&recorded).unwrap();
+    let census = ActivityFrameEvidence::census(&fixture.source, &fixture.rows, true).unwrap();
+    assert!(check(&census).is_err());
+    // An authenticated header can be all that remains of a partial capture.
+    let omitted = ActivityFrameEvidence::new(&fixture.source, &[], false).unwrap();
+    check(&omitted).unwrap();
+}
+
+#[test]
 fn task_original_frame_requires_the_declared_capture_scope_owner_role_and_ordered_native_clocks() {
     let fixture = Fixture::new(0);
     let frame =
