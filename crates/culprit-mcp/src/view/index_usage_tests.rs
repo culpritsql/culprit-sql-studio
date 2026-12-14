@@ -30,6 +30,38 @@ fn an_empty_usage_summary_never_reinterprets_display_labels_or_an_unknown_query(
 }
 
 #[test]
+fn imported_index_usage_cannot_claim_a_blank_or_repeated_query_id() {
+    let mut report = report();
+    let table = report.snapshot.tables[0].clone();
+    let queries = &mut report.snapshot.workload.as_mut().unwrap().queries;
+    let planned = queries.iter().find(|query| query.plan.is_some()).unwrap().clone();
+    queries.clear();
+    report.summary.index_usage.clear();
+    for id in ["", "  ", "dup", "DUP"] {
+        let mut query = planned.clone();
+        query.id = id.into();
+        queries.push(query);
+        report.summary.index_usage.push(PlanIndexUse {
+            schema: table.schema.clone(),
+            table: table.name.clone(),
+            index: "ix".into(),
+            query_id: id.into(),
+            ops: vec!["Seek".into()],
+        });
+    }
+    let mut unplanned = planned;
+    unplanned.id = "dup".into();
+    unplanned.plan = None;
+    queries.push(unplanned);
+    for _ in 0..2 {
+        let uses = index_usage(&report, &table, test_policy(owner(), AgentAccess::Query));
+        assert_eq!(uses["ix"].len(), 1);
+        assert_eq!(uses["ix"][0]["query_id"], "DUP");
+        report.snapshot.workload.as_mut().unwrap().queries.reverse();
+    }
+}
+
+#[test]
 fn only_the_exact_schema_table_and_index_keep_their_own_captured_operators() {
     let mut report = report();
     let query_id = report.snapshot.queries()[0].id.clone();

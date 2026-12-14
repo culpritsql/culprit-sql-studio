@@ -828,11 +828,15 @@ fn index_usage<'a>(
 ) -> BTreeMap<&'a str, Vec<Value>> {
     let mut out: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
     let Some(workload) = report.snapshot.workload.as_ref() else { return out };
+    if report.summary.index_usage.is_empty() {
+        return out;
+    }
+    let lookup = culprit_checks::summary::index_usage_lookup(&workload.queries);
     for item in &report.summary.index_usage {
         if item.schema != table.schema || item.table != table.name {
             continue;
         }
-        let Some(query) = workload.query(&item.query_id) else { continue };
+        let Some(query) = lookup(&item.query_id) else { continue };
         out.entry(&item.index).or_default().push(json!({
             "query_id": item.query_id,
             "db_time_pct": pct(workload.statement_share(query)),

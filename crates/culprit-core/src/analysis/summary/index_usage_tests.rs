@@ -135,3 +135,24 @@ fn index_display_labels_cannot_replace_missing_or_foreign_evidence() {
     snapshot.indexes.clear();
     assert!(usage(&snapshot).is_empty());
 }
+
+#[test]
+fn index_usage_requires_one_nonblank_query_id_across_the_whole_workload() {
+    let mut snapshot = access("public", "orders", "ix_customer");
+    let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+    let original = queries.pop().unwrap();
+    for (id, planned) in [("", true), ("  ", true), ("dup", true), ("dup", false), ("DUP", true)] {
+        let mut query = original.clone();
+        query.id = id.into();
+        if !planned {
+            query.plan = None;
+        }
+        queries.push(query);
+    }
+    for _ in 0..2 {
+        let uses = usage(&snapshot);
+        assert_eq!(uses.len(), 1);
+        assert_eq!(uses[0].query_id, "DUP");
+        snapshot.workload.as_mut().unwrap().queries.reverse();
+    }
+}

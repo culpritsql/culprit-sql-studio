@@ -127,6 +127,21 @@ pub fn summarize<'a, P, C, V, W, Facts: 'a>(
     }
 }
 
+/// An index access carries only a query ID. It must identify one row across
+/// the entire workload, even if a second observation has no captured plan.
+pub fn index_usage_lookup<'a, P, C, V, W>(
+    queries: &'a [QueryStat<P, C, V, W>],
+) -> impl Fn(&str) -> Option<&'a QueryStat<P, C, V, W>> {
+    let mut by_id = HashMap::with_capacity(queries.len());
+    for query in queries {
+        let id = query.id.as_str();
+        if !id.trim().is_empty() {
+            by_id.entry(id).and_modify(|row| *row = None).or_insert(Some(query));
+        }
+    }
+    move |id| by_id.get(id).copied().flatten()
+}
+
 /// Preserve workload ranking and the order in which distinct operations first
 /// touched each catalog index. Display labels never identify an access.
 pub fn index_usage<'a, F: NativePlanFacts, C, V, W>(
@@ -136,11 +151,15 @@ pub fn index_usage<'a, F: NativePlanFacts, C, V, W>(
     queries: &[QueryStat<PlanWire<F>, C, V, W>],
 ) -> Vec<PlanIndexUse> {
     let owner = owner.id();
+    if !queries.iter().any(|query| query.plan.is_some()) {
+        return Vec::new();
+    }
+    let lookup = index_usage_lookup(queries);
     let mut plans: Vec<_> = queries
         .iter()
         .filter_map(|query| {
             let plan = query.plan.as_ref()?.portable();
-            (plan.engine == owner).then_some((query, plan))
+            (plan.engine == owner && lookup(&query.id).is_some()).then_some((query, plan))
         })
         .collect();
     if plans.is_empty() {
