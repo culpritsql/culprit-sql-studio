@@ -1,8 +1,8 @@
 #[cfg(test)]
 use super::Snapshot;
-use super::{CheckInfo, Finding, IndexStat};
+use super::{CheckInfo, Finding};
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::checks::indexes::diagnosis::{catalog_check, index_subject_key};
+use crate::analysis::checks::indexes::diagnosis::catalog_check;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::CatalogRule;
 use culprit_model::t;
@@ -23,10 +23,6 @@ check!(
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     catalog_check(context, CatalogRule::Duplicate)
-}
-
-pub(crate) fn duplicate_index_finding_id(index: &IndexStat) -> Option<culprit_model::FindingId> {
-    culprit_model::FindingId::new(&culprit_checks::indexes::duplicate::DECLARATION.id, &index_subject_key(index)).ok()
 }
 
 /// The duplicate-index findings of `snapshot`: its cases, each worded.

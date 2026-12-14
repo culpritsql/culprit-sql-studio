@@ -25,10 +25,7 @@ pub(crate) fn index_notes(
         .foreign_key_requires_backing_index()
         .then(|| crate::native_spec(engine.resolved()).required_foreign_key_index_note())
         .flatten();
-    portable::index_notes(&catalog, &since, required, |position, kind| {
-        diagnosis::catalog_finding_id(&snapshot.indexes[position], kind)
-            .filter(|id| findings.iter().any(|finding| &finding.id == id))
-    })
+    portable::index_notes(&catalog, &since, required, findings)
 }
 
 /// The period the index usage counters cover, as the notes say it; empty when the scan read no index usage.

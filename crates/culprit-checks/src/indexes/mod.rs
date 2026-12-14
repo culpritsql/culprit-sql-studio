@@ -29,7 +29,7 @@ pub mod unused;
 pub mod wording;
 
 use catalog::{CatalogReview, KeyLayout, SearchIndex, Usage};
-use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
+use culprit_check_kit::index_findings::{links::index_subject_key, write_cost::IndexWriteCost};
 use duplicate::DuplicateIndex;
 use overlap::OverlappingIndex;
 
@@ -363,10 +363,6 @@ impl SearchIndex<'_> {
             IndexCleanup { sql: self.drop_sql(profile, table_kind), role: FixActionKind::DropIndex }
         }
     }
-}
-
-pub fn index_subject_key(index: &IndexStat) -> String {
-    format!("{}.{}.{}", index.schema, index.table, index.name)
 }
 
 fn subject(kind: SubjectKind, name: &str) -> Subject {

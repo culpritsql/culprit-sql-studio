@@ -186,7 +186,7 @@ pub trait NativeEngineSpec: Send + Sync {
         &self,
         _source: crate::ResolvedSnapshot<'_>,
         _plans: culprit_model::engine_access::CheckPlans<'_>,
-        _findings: &std::collections::HashSet<&culprit_model::FindingId>,
+        _findings: &culprit_check_kit::index_findings::links::CatalogLinks<'_>,
     ) -> Vec<culprit_model::reports::advice::IndexCandidate> {
         Vec::new()
     }
