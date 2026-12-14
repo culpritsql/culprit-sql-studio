@@ -7,12 +7,12 @@ use culprit_model::{
     finding::{Category, CheckInfo},
     t,
 };
-use culprit_mssql::workload_advice::plan_regression::PlanRegression;
+use culprit_mssql::workload_advice::plan_regression::{ID, PlanRegression};
 
 pub fn plan_regression_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
     let _ = engines;
     CheckInfo {
-        id: culprit_model::CheckId::parse("plan-regression").expect("declared check ID"),
+        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
         title: t!("check.plan_regression.info.title"),
         category: Category::Queries,
         engines: vec![culprit_portable_roster::engine_ids::MSSQL],
