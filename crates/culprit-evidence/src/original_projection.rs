@@ -18,7 +18,7 @@ pub mod deadlocks;
 mod domain;
 pub mod finding;
 mod proof;
-mod query_history;
+pub mod query_history;
 pub mod references;
 pub mod settings;
 pub mod state;

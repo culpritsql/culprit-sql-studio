@@ -2,12 +2,11 @@ use super::*;
 use crate::capture_fixtures::Recovery;
 use crate::capture_fixtures::compilation_definitions::compilation_definition_evidence_cases;
 use crate::reports::mssql::CompilationReport;
-use culprit_core::analysis::compilation::{
-    CompilationEvidence, QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord,
-};
+use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_core::telemetry::*;
 use culprit_model::i18n::ReportText;
 use culprit_model::{coverage::SourceOutcome, plan::digest, t};
+use culprit_protocol::captured_snapshot::history::definitions::{QueryDefinitionEvidence, ReferencedQueryDefinition};
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 
@@ -42,7 +41,7 @@ fn report_for(name: &str, missing_definition: bool) -> CompilationReport {
             .map(|(index, record)| {
                 let TelemetryRecord::QueryDefinition(definition) = record else { panic!() };
                 let row = ExportedRecord::new(&source, &recovery.manifest.capture, record.clone()).unwrap();
-                QueryStoreDefinitionRecord {
+                ReferencedQueryDefinition {
                     reference: DiagnosticEvidenceRef::from_export(
                         &source,
                         &recovery.manifest.capture_manifest_sha256,
@@ -69,7 +68,7 @@ fn report_for(name: &str, missing_definition: bool) -> CompilationReport {
         context: Some(&context),
         observations: &observations,
         source: Some(&outcome),
-        definitions: Some(QueryStoreDefinitionEvidence {
+        definitions: Some(QueryDefinitionEvidence {
             source: &source,
             read: &read,
             rows: &definitions,

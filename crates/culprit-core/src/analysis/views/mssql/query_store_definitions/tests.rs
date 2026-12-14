@@ -1,7 +1,5 @@
-use super::{
-    CollectionDescription, QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord, Result, RuntimeMeasurement,
-    SourceObservation, TelemetryRecord,
-};
+use crate::telemetry::{CollectionDescription, RuntimeMeasurement, SourceObservation, TelemetryRecord};
+use culprit_model::Result;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
@@ -17,6 +15,7 @@ use culprit_mssql::query_store::identity::runtime_query_identity;
 use culprit_mssql::query_store::page_server_reads::PageServerProperty;
 use culprit_mssql_portable::reports::compilation::QueryStoreStatementBinding;
 use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability, PageServerReadStatistics};
+use culprit_protocol::captured_snapshot::history::definitions::{QueryDefinitionEvidence, ReferencedQueryDefinition};
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReference, CapturedStreamRows};
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{
@@ -201,11 +200,11 @@ impl Fixture {
         assert_eq!(exported.record, record, "fixtures must be canonical before receipt construction");
         DiagnosticEvidenceRef::from_export(source, &digest(source.source.as_bytes()), &exported, ordinal).unwrap()
     }
-    fn rows(&self) -> Vec<QueryStoreDefinitionRecord<'_>> {
+    fn rows(&self) -> Vec<ReferencedQueryDefinition<'_>> {
         self.definitions
             .iter()
             .enumerate()
-            .map(|(ordinal, definition)| QueryStoreDefinitionRecord {
+            .map(|(ordinal, definition)| ReferencedQueryDefinition {
                 reference: Self::reference(
                     &self.definition_source,
                     TelemetryRecord::QueryDefinition(definition.clone()),
@@ -233,11 +232,11 @@ impl Fixture {
     fn evidence<'a>(
         &'a self,
         read: &'a CapturedReadRef,
-        rows: &'a [QueryStoreDefinitionRecord<'a>],
+        rows: &'a [ReferencedQueryDefinition<'a>],
         selected: u32,
         complete: bool,
-    ) -> QueryStoreDefinitionEvidence<'a> {
-        QueryStoreDefinitionEvidence {
+    ) -> QueryDefinitionEvidence<'a, CollectionDescription> {
+        QueryDefinitionEvidence {
             source: &self.definition_source,
             read,
             rows,
@@ -247,7 +246,7 @@ impl Fixture {
     }
     fn runtime_report(
         &self,
-        rows: &[QueryStoreDefinitionRecord<'_>],
+        rows: &[ReferencedQueryDefinition<'_>],
         selected: u32,
         complete: bool,
     ) -> Result<crate::page_server_read_report::PageServerReadReport> {
@@ -270,7 +269,7 @@ impl Fixture {
     }
     fn runtime_report_with_reads(
         &self,
-        rows: &[QueryStoreDefinitionRecord<'_>],
+        rows: &[ReferencedQueryDefinition<'_>],
         selected: u32,
         complete: bool,
         read: &CapturedReadRef,
@@ -301,21 +300,20 @@ impl Fixture {
             integrity_complete: true,
             ..Default::default()
         };
-        crate::analysis::page_server_reads::explain_archive(
-            crate::analysis::page_server_reads::PageServerReadEvidence {
-                source: &self.runtime_source,
-                read,
-                reference_coverage: &coverage,
-                rows: &[crate::analysis::page_server_reads::RuntimeEvidence { reference, runtime: &self.runtime }],
-                selected_rows: 1,
-                read_complete: true,
-                definitions: Some(self.evidence(definition_read, rows, selected, complete)),
-            },
-        )
+        crate::analysis::page_server_reads::PageServerReadEvidence {
+            source: &self.runtime_source,
+            read,
+            reference_coverage: &coverage,
+            rows: &[crate::analysis::page_server_reads::RuntimeEvidence { reference, runtime: &self.runtime }],
+            selected_rows: 1,
+            read_complete: true,
+            definitions: Some(self.evidence(definition_read, rows, selected, complete)),
+        }
+        .explain()
     }
     fn compiler_report(
         &self,
-        rows: &[QueryStoreDefinitionRecord<'_>],
+        rows: &[ReferencedQueryDefinition<'_>],
         selected: u32,
         complete: bool,
     ) -> Result<culprit_mssql::query_store::compilation::report::CompilationReport> {
@@ -532,8 +530,8 @@ fn both_consumers_reject_duplicate_receipts_changed_payloads_and_valid_sha_unred
     let fixture = Fixture::new();
     let rows = fixture.rows();
     let duplicate = [
-        QueryStoreDefinitionRecord { reference: rows[0].reference.clone(), definition: rows[0].definition },
-        QueryStoreDefinitionRecord { reference: rows[0].reference.clone(), definition: rows[0].definition },
+        ReferencedQueryDefinition { reference: rows[0].reference.clone(), definition: rows[0].definition },
+        ReferencedQueryDefinition { reference: rows[0].reference.clone(), definition: rows[0].definition },
     ];
     assert!(fixture.runtime_report(&duplicate, 2, true).is_err());
     assert!(fixture.compiler_report(&duplicate, 2, true).is_err());
@@ -547,7 +545,7 @@ fn both_consumers_reject_duplicate_receipts_changed_payloads_and_valid_sha_unred
         recompile_on_execution: None,
     };
     assert!(changed.is_valid());
-    let replacement = [QueryStoreDefinitionRecord { reference: rows[0].reference.clone(), definition: &changed }];
+    let replacement = [ReferencedQueryDefinition { reference: rows[0].reference.clone(), definition: &changed }];
     assert!(fixture.runtime_report(&replacement, 1, true).is_err());
     assert!(fixture.compiler_report(&replacement, 1, true).is_err());
 }

@@ -1,6 +1,6 @@
-use super::super::{QueryStoreDefinitionEvidence, Result};
+use super::super::Result;
 use crate::analysis::views::compilation::tests::{native, observation};
-use crate::analysis::views::mssql::compilation::{CompilationEvidence, QueryStoreDefinitionRecord};
+use crate::analysis::views::mssql::compilation::CompilationEvidence;
 use crate::telemetry::*;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::{
@@ -12,6 +12,7 @@ use culprit_model::{
 use culprit_model::{DatabaseIdentity, DatabaseLocation, t};
 use culprit_mssql::query_store::compilation::report::CompilationReport;
 use culprit_mssql_portable::reports::compilation::{QueryStoreDefinitionNamespace, QueryStoreStatementBinding};
+use culprit_protocol::captured_snapshot::history::definitions::{QueryDefinitionEvidence, ReferencedQueryDefinition};
 use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use culprit_protocol::query_definitions::{NativeDefinitionIdentity, QueryDefinition};
 use culprit_protocol::{
@@ -94,7 +95,7 @@ impl Fixture {
         }
     }
 
-    fn rows(&self) -> Vec<QueryStoreDefinitionRecord<'_>> {
+    fn rows(&self) -> Vec<ReferencedQueryDefinition<'_>> {
         let capture = CaptureIdentity {
             observation_id: "original-compiler-definition-capture".into(),
             revision: Some(CaptureRevision {
@@ -116,7 +117,7 @@ impl Fixture {
                 }
                 .unwrap();
                 assert_eq!(exported.record, record, "the original fixture must already be canonical");
-                QueryStoreDefinitionRecord {
+                ReferencedQueryDefinition {
                     reference: DiagnosticEvidenceRef::from_export(
                         &self.source,
                         &digest(b"original-compiler-definition-manifest"),
@@ -146,7 +147,7 @@ fn explained(
     row: &crate::Observation,
     context: Option<&NativeReadContext>,
     source: &CollectionDescription,
-    definitions: &[QueryStoreDefinitionRecord<'_>],
+    definitions: &[ReferencedQueryDefinition<'_>],
     selected_rows: u32,
     read_complete: bool,
 ) -> Result<CompilationReport> {
@@ -173,7 +174,7 @@ fn explained(
         context,
         observations: &[row],
         source: Some(&outcome),
-        definitions: Some(QueryStoreDefinitionEvidence {
+        definitions: Some(QueryDefinitionEvidence {
             source,
             read: &read,
             rows: definitions,
@@ -349,7 +350,7 @@ fn receipt_body_tampering_and_conflicting_original_complete_sql_are_integrity_fa
             owner.grammar(),
         )
     };
-    let tampered = [QueryStoreDefinitionRecord { reference: rows[0].reference.clone(), definition: &changed }];
+    let tampered = [ReferencedQueryDefinition { reference: rows[0].reference.clone(), definition: &changed }];
     assert!(explained(&row, Some(&fixture.context), &fixture.source, &tampered, 1, true).is_err());
     native(&mut row).statement = changed.sql;
     native(&mut row).origin = StatementOrigin::Application;
@@ -380,7 +381,7 @@ fn a_valid_noncanonical_body_cannot_be_repaired_into_a_redacted_receipt_then_ren
         rows[0].reference,
         "the attack retains the original canonical receipt"
     );
-    let supplied = [QueryStoreDefinitionRecord { reference: rows[0].reference.clone(), definition: &noncanonical }];
+    let supplied = [ReferencedQueryDefinition { reference: rows[0].reference.clone(), definition: &noncanonical }];
     assert!(explained(&row, Some(&fixture.context), &fixture.source, &supplied, 1, true).is_err());
 }
 

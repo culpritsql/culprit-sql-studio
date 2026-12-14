@@ -16,6 +16,12 @@ impl HistorySource for CollectionDescription {
     }
 }
 
+impl From<&super::RuntimeMeasurement> for TelemetryRecord {
+    fn from(runtime: &super::RuntimeMeasurement) -> Self {
+        Self::QueryRuntime(runtime.clone())
+    }
+}
+
 impl TryFrom<TelemetryRecord> for QueryHistoryFragment<PageServerReadStatistics> {
     type Error = Error;
 
