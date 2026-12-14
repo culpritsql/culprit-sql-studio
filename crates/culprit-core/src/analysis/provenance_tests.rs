@@ -242,7 +242,7 @@ fn one_description_per_run_drives_both_assessment_and_provenance() {
         assert_eq!(provenance.pipeline.checks, ["observed-description"]);
         assert_eq!(report.assessments.len(), 1);
         assert_eq!(report.assessments[0].title, format!("observation-{pass}"));
-        assert_eq!(report.assessments[0].check, provenance.pipeline.checks[0]);
+        assert_eq!(report.assessments[0].check.as_str(), provenance.pipeline.checks[0]);
     }
 }
 
