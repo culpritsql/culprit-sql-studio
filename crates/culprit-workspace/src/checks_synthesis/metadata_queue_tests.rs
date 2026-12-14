@@ -175,6 +175,13 @@ async fn missing_canonical_rows_keep_partial_queue_evidence_and_causal_sql_canno
         crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
     assert!(report.metadata_queue.evidence.cascades.is_empty());
     assert!(report.metadata_queue.evidence.issues.contains(&MetadataQueueIssue::IncompleteRead));
+    assert!(!report.read_complete);
+    assert_eq!(report.observed_rows, 2);
+    let partial = capture.verified_original().unwrap();
+    let explanation = explanations::blocking_in(&partial, crate::fixture_admission::fixture_roster()).unwrap();
+    assert_eq!(explanation.attribution_status(), DerivedAttributionStatus::Unestablished);
+    assert!(explanation.culprits.is_empty() && explanation.candidates.is_empty());
+    assert!(report.limitations.iter().all(|limit| explanation.limitations.contains(&limit.message())));
 
     let (source, records) =
         crate::capture_fixtures::metadata_queue::metadata_queue_evidence(MetadataQueueCase::Observed);

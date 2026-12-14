@@ -2,15 +2,15 @@
 //! interprets a lock only when a single direct edge connects that waiter and head.
 use super::FocusedClosure;
 use culprit_model::{
-    ActivityKey, Profile,
+    ActivityKey, Profile, Result,
     i18n::{Message, MessageValue},
     message,
     reports::blocking_explanations::BlockingExplanation,
 };
 use culprit_protocol::{
-    activity::{ActivityLock, ActivityPoint, ActivitySession, LockWait},
+    activity::{ActivityLock, LockWait, NativeSessionDetails, RequestPoint},
     blocking::BlockingChain,
-    derived_diagnosis::explanation::IncidentExplanation,
+    derived_diagnosis::{CachedStatementEvidence, DerivedIncidentQuery, explanation::IncidentExplanation},
     reports::{
         blocking::{BlockingReport, MetadataQueueReport, OutputBlockingReport},
         maintenance_progress_report::MaintenanceProgressEntry,
@@ -24,13 +24,15 @@ type Report<Lock, Command, Wait, Resource, Candidate, Relation> = BlockingReport
     OutputBlockingReport<Relation>,
 >;
 
-impl<S: ActivitySession, L: ActivityLock, Source> FocusedClosure<'_, '_, ActivityPoint<S, L>, Source> {
-    pub fn incident<Query, Command, Wait, Resource, Candidate, Relation>(
+impl<S: NativeSessionDetails + Clone + serde::Serialize, L: ActivityLock, Source>
+    FocusedClosure<'_, '_, RequestPoint<S, L>, Source>
+{
+    pub fn incident<Cached: CachedStatementEvidence, Command, Wait, Resource, Candidate, Relation>(
         self,
         report: Report<L, Command, Wait, Resource, Candidate, Relation>,
         profile: &Profile,
         native_guidance: impl FnOnce(&ActivityKey, &str, &LockWait<L>) -> Option<(Message, Message)>,
-    ) -> IncidentExplanation<Query> {
+    ) -> Result<IncidentExplanation<DerivedIncidentQuery<S, Cached>>> {
         let waiter = &self.result.focus.original.key;
         let mut explanation = if let Some(words) = specialized(waiter, &report.output_retention, &report.metadata_queue)
         {
@@ -67,7 +69,7 @@ impl<S: ActivitySession, L: ActivityLock, Source> FocusedClosure<'_, '_, Activit
         explanation.add_limits(report.limitations);
         explanation.add_limits(report.metadata_queue.limitations);
         explanation.add_limits(report.output_retention.limitations);
-        explanation
+        explanation.with_blocking_roles(self.frame, self.result, &report.relationships, &report.metadata_queue.evidence)
     }
 }
 
