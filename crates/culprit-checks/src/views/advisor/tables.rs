@@ -128,14 +128,16 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W>(
         if finding.subject.kind == SubjectKind::Table
             && let Some(role @ (FindingRole::ScanHeavy | FindingRole::HeapTable | FindingRole::OverIndexed)) =
                 item.facts().refine_role
+            && let Some((schema, table)) = crate::table_catalog::table_reference(&item.facts().catalog_refs)
+            && finding.subject.name == format!("{schema}.{table}")
         {
-            by_table.entry(finding.subject.name.as_str()).or_default().push((role, finding));
+            by_table.entry((schema, table)).or_default().push((role, finding));
         }
     }
     let mut advice = Vec::new();
     for activity in tables {
         let table = activity.table;
-        let Some(evidence) = by_table.get(table.qualified().as_str()) else { continue };
+        let Some(evidence) = by_table.get(&(table.schema(), table.name())) else { continue };
         let find = |wanted| evidence.iter().find_map(|&(role, f)| (role == wanted).then_some(f));
         let indexes = catalog.indexes_on(table.schema(), table.name(), activity.row_writes);
         let daily_writes =

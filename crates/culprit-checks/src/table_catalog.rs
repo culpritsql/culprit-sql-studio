@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 
 use culprit_check_kit::statement_handle::write_destination;
+use culprit_model::finding::CatalogObjectRef;
 use culprit_model::plan::{NodeKind, PortablePlan};
 use culprit_model::sql::{ReadDestination, read_destination_for_grammar};
 use culprit_model::{PlanRelationName, Profile};
@@ -10,6 +11,17 @@ use culprit_plans::insights::relational_input_kind;
 /// Identifier punctuation is part of the name. Keep the two components separate
 /// even when a rendered schema or table contains a dot.
 pub(crate) type TableKey = (String, String);
+
+/// A table decision has exactly one observed table. A display name may
+/// describe more than one schema/table pair and cannot identify the owner.
+pub(crate) fn table_reference(references: &[CatalogObjectRef]) -> Option<(&str, &str)> {
+    let mut owners = references.iter().filter_map(|owner| match owner {
+        CatalogObjectRef::Table { schema, table } => Some((schema.as_str(), table.as_str())),
+        _ => None,
+    });
+    let owner = owners.next()?;
+    owners.next().is_none().then_some(owner)
+}
 
 pub(crate) fn folded_key(schema: &str, name: &str) -> TableKey {
     (schema.to_ascii_lowercase(), name.to_ascii_lowercase())

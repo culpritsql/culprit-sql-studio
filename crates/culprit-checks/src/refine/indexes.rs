@@ -143,15 +143,9 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                 let serves = |g: &F, position: &usize, keys: &[String]| {
                     let g_facts = g.facts();
                     let row = &tables[*position];
-                    let mut owners = g_facts.catalog_refs.iter().filter_map(|owner| match owner {
-                        culprit_model::finding::CatalogObjectRef::Table { schema, table } => {
-                            Some((schema.as_str(), table.as_str()))
-                        }
-                        _ => None,
-                    });
                     !g_facts.index_keys.is_empty()
-                        && owners.next() == Some((row.schema(), row.name()))
-                        && owners.next().is_none()
+                        && crate::table_catalog::table_reference(&g_facts.catalog_refs)
+                            == Some((row.schema(), row.name()))
                         && keys.len() >= g_facts.index_keys.len()
                         && keys.iter().zip(&g_facts.index_keys).all(|(a, b)| a.eq_ignore_ascii_case(b))
                 };

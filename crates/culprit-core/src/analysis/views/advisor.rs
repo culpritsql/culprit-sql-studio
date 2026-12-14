@@ -470,6 +470,8 @@ mod tests {
         let mut r = report("pg-demo.report.json");
         let finding = r.findings.iter_mut().find(|f| f.subject.name == "public.orders").unwrap();
         finding.facts.refine_role = Some(FindingRole::OverIndexed);
+        finding.facts.catalog_refs =
+            vec![culprit_model::finding::CatalogObjectRef::Table { schema: "public".into(), table: "orders".into() }];
         let s = &mut r.snapshot;
         s.pressure.as_mut().unwrap().uptime_hours = Some(24.0);
         let table = s.tables.iter_mut().find(|row| row.name == "orders").unwrap();
