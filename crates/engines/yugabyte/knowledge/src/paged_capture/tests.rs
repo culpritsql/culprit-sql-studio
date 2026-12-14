@@ -46,7 +46,7 @@ fn plan_cache_identity_requires_the_same_qualified_node_as_a_statement_read() {
     assert!(decode_retained_plan(&row, NODE, DATABASE + 1, BUDGET).is_err());
 }
 
-struct Capture;
+pub(crate) struct Capture;
 impl culprit_protocol::query_definitions::DefinitionSource for Capture {
     fn scoped_definition(
         &self,
@@ -95,7 +95,10 @@ fn the_plan_receipt_owns_its_node_database_and_independent_counters_even_when_ov
 
 #[test]
 fn the_statement_identity_cannot_borrow_a_different_user_node_or_page_declaration() {
-    use crate::{family::statements::StatementIdentity, statements::local_identity};
+    use crate::{
+        family::statements::{StatementDefinition, StatementIdentity},
+        statements::local_identity,
+    };
     let read = header(PageRead::Definitions);
     let original = StatementDefinition {
         identity: StatementIdentity { database_oid: DATABASE, user_oid: 10, query_id: -42, top_level: Some(false) },
@@ -103,7 +106,9 @@ fn the_statement_identity_cannot_borrow_a_different_user_node_or_page_declaratio
         text_bytes: None,
     };
     let id = local_identity(original.identity, DATABASE, NODE).unwrap();
-    let definition = read.statement(id.clone(), original.clone(), &Capture).unwrap();
+    let bind =
+        |identity| original.clone().capture("database_oid", identity).and_then(|row| read.statement(row, &Capture));
+    let definition = bind(id.clone()).unwrap();
     assert!(definition.is_valid() && definition.matches_source(&Capture).unwrap());
     assert_eq!(definition.identity, id);
     for (field, foreign) in
@@ -111,7 +116,10 @@ fn the_statement_identity_cannot_borrow_a_different_user_node_or_page_declaratio
     {
         let mut changed = id.clone();
         changed.qualifiers.insert(field.into(), foreign.into());
-        assert!(read.statement(changed, original.clone(), &Capture).is_err(), "{field}");
+        assert!(bind(changed).is_err(), "{field}");
     }
-    assert!(header(PageRead::Statements).statement(id, original, &Capture).is_err());
+    let mut extended = id.clone();
+    extended.qualifiers.insert("unrelated".into(), "qualifier".into());
+    assert!(bind(extended).is_err());
+    assert!(header(PageRead::Statements).statement(original.capture("database_oid", id).unwrap(), &Capture).is_err());
 }

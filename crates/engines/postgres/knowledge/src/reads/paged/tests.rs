@@ -92,3 +92,47 @@ fn postgres_operational_page_rejects_relabelled_and_unselected_counter_sets() {
     .unwrap();
     assert!(page.qualify(PageRow::Counters(instance, archiver)).is_err());
 }
+
+struct Capture;
+impl culprit_protocol::query_definitions::DefinitionSource for Capture {
+    fn scoped_definition(
+        &self,
+        domain: &'static str,
+        identity: &impl serde::Serialize,
+    ) -> culprit_model::Result<String> {
+        culprit_protocol::capture_digest(&(domain, identity))
+    }
+}
+
+#[test]
+fn postgres_sql_text_cannot_follow_a_substituted_statement_key() {
+    let meta = metadata(180_000);
+    let page = header(Recipe::Definitions, &meta);
+    let statement = fields(&[
+        ("dbid", Some("16384")),
+        ("userid", Some("10")),
+        ("queryid", Some("-42")),
+        ("toplevel", Some("false")),
+        ("query", Some("select 1")),
+        ("source_text_bytes", Some("8")),
+    ]);
+    let captured = crate::statements::definition(&statement, &meta).unwrap();
+    let key = captured.identity().clone();
+    let positive = page.statement(captured, &Capture).unwrap();
+    assert_eq!(positive.identity, key);
+    let original = crate::family::statements::definition(&statement, "query").unwrap();
+    let bind = |identity| original.clone().capture("dbid", identity).and_then(|row| page.statement(row, &Capture));
+    assert!(positive.is_valid() && positive.matches_source(&Capture).unwrap());
+    assert_eq!(positive.source_text_bytes.as_deref(), Some("8"));
+    for (field, foreign) in
+        [("userid", "11"), ("dbid", "16385"), ("toplevel", "true"), ("postmaster_started_at", "2021-01-01T04:00:00Z")]
+    {
+        let mut changed = key.clone();
+        changed.qualifiers.insert(field.into(), foreign.into());
+        assert!(bind(changed).is_err(), "{field}");
+    }
+    let mut another = key.clone();
+    another.query_id = "-43".into();
+    assert!(bind(another).is_err());
+    assert!(header(Recipe::Statements, &meta).statement(original.capture("dbid", key).unwrap(), &Capture).is_err());
+}

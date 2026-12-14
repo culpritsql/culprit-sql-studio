@@ -442,11 +442,10 @@ pub fn decode_statement_definition(
     row: &impl NativeRow,
     node: &str,
     database_oid: u32,
-) -> Result<(NativeQueryIdentity, family::StatementDefinition)> {
-    let statement = family::identity(row)?;
-    let identity = local_identity(statement, database_oid, node)?;
-    let native = family::definition(row, statement, family::DefinitionColumn::Sql.alias())?;
-    Ok((identity, native))
+) -> Result<family::CapturedStatement> {
+    let statement = family::definition(row, family::DefinitionColumn::Sql.alias())?;
+    let identity = local_identity(statement.identity, database_oid, node)?;
+    statement.capture("database_oid", identity)
 }
 
 #[cfg(test)]

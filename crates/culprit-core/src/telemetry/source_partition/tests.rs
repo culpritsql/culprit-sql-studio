@@ -239,3 +239,57 @@ fn local_resource_header_requires_instance_catalog_authority_but_preserves_node_
         assert_eq!(restored.partition_is_consistent(), expected, "{dataset:?}");
     }
 }
+
+#[test]
+fn a_file_feed_cannot_gain_an_engine_scope_or_hide_its_range_at_partition_admission() {
+    use crate::{
+        facts::{EngineFact, PostgresFact},
+        telemetry::SnapshotCaptureHeader,
+    };
+    use culprit_model::plan::digest;
+    use culprit_protocol::{CollectionTarget, FileFeedPosition, FileFeedRange};
+
+    let resource = SharedResourceIdentity {
+        engine: culprit_portable_roster::engine_ids::POSTGRES,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("log-cluster"),
+        native: NativeIdentity::new("log-instance"),
+    };
+    let range = FileFeedRange {
+        feed_id: digest(b"feed"),
+        previous: None,
+        end: FileFeedPosition {
+            segment: 0,
+            file_id: digest(b"file-id"),
+            offset: 3,
+            anchor: digest(b"abc"),
+            sealed: false,
+        },
+    };
+    let mut source = CollectionDescription {
+        target: CollectionTarget::Shared(resource.clone()),
+        source: range.source_id(),
+        partition: SourcePartition::InstanceLocal { member: Some(resource), epoch: Some("native-start".into()) },
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::Snapshot {
+            snapshot: StateSnapshotDescription {
+                dataset: SnapshotDataset::NativeFailures,
+                observed_from: "2026-11-28T01:00:00Z".into(),
+                observed_until: "2026-11-28T01:00:01Z".into(),
+                records: 0,
+                sources: vec![StateSourceCoverage::collected("native-failures".into(), 0)],
+            },
+            header: Some(SnapshotCaptureHeader::FileFeed(Box::new(range))),
+            scope: None,
+        },
+    };
+    assert!(source.partition_is_consistent());
+    assert!(source.captured_range().is_ok());
+    let SourceObservation::Snapshot { scope, .. } = &mut source.observation else { unreachable!() };
+    *scope = Some(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecoveryScope));
+    let restored: CollectionDescription = serde_json::from_value(serde_json::to_value(&source).unwrap()).unwrap();
+    for invalid in [source, restored] {
+        assert!(!invalid.partition_is_consistent());
+        assert!(invalid.captured_range().is_err());
+    }
+}

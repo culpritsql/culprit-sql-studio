@@ -84,9 +84,6 @@ pub fn counters(row: &Row, layout: &Layout, meta: &Metadata) -> Result<Statement
     decode_statement_counters(row, &layout.0, &meta.node, meta.probe.oid, instruments)
 }
 
-pub fn definition(
-    row: &Row,
-    meta: &Metadata,
-) -> Result<(culprit_model::NativeQueryIdentity, family::StatementDefinition)> {
+pub fn definition(row: &Row, meta: &Metadata) -> Result<family::CapturedStatement> {
     decode_statement_definition(row, &meta.node, meta.probe.oid)
 }
