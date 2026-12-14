@@ -517,7 +517,9 @@ pub fn regression_timeline_message_with<'s, P, C, V: PlanVariantTiming, W>(
     queries: impl Iterator<Item = &'s QueryStat<P, C, V, W>>,
     time_noun: culprit_model::i18n::Message,
 ) -> Option<culprit_model::i18n::Message> {
-    let regression = regression_cases(workload, started_at, queries).into_iter().find(|r| r.query.id == query)?;
+    let selected = workload.query(query)?;
+    let regression =
+        regression_cases(workload, started_at, queries).into_iter().find(|r| std::ptr::eq(r.query, selected))?;
     Some(step_sentence_message(time_noun, &regression, true))
 }
 

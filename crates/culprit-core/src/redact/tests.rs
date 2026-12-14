@@ -1943,6 +1943,13 @@ fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
     masked(&finding, &snapshot);
 
     finding.facts.plan_baseline = None;
+    // A single blank ID cannot narrow the grammar set or authorize a plan.
+    let id = finding.queries[0].id.clone();
+    finding.queries[0].id = "  ".into();
+    snapshot.workload.as_mut().unwrap().queries[index].id = "  ".into();
+    masked(&finding, &snapshot);
+    finding.queries[0].id = id.clone();
+    snapshot.workload.as_mut().unwrap().queries[index].id = id;
     let duplicate = snapshot.queries()[index].clone();
     snapshot.workload.as_mut().unwrap().queries[other] = duplicate;
     // Both rows use SQL Server plans. Only ambiguity can bring PostgreSQL into this mask.
