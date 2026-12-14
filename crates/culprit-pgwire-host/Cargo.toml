@@ -15,6 +15,7 @@ native-test-support = ["culprit-pgwire/native-test-support", "culprit-protocol/n
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false }
 culprit-pgwire.workspace = true
+culprit-driver-stream.workspace = true
 culprit-read.workspace = true
 culprit-protocol.workspace = true
 async-trait.workspace = true

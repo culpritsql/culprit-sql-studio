@@ -15,6 +15,7 @@ use crate::{
     connect::{Connector, Scope},
     rows::Rec,
 };
+use culprit_driver_stream::{RowOutput, next_stream_batch, session::StreamingCursor};
 use culprit_model::Result;
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{
@@ -22,7 +23,7 @@ use culprit_protocol::{
 };
 use culprit_read::{
     ReadBatch, ReadConnectionAttemptRecorder, ReadConnectionRecorder, ReadMetricsRecorder, ReadProgress,
-    ReadTaskOutcome, RowOutput, SettledSession, StreamingCursor, confirm_shutdown, next_stream_batch,
+    ReadTaskOutcome, SettledSession, confirm_shutdown,
 };
 use mysql_async::{Conn, prelude::Queryable};
 use std::{

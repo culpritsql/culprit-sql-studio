@@ -208,7 +208,7 @@ impl Phase<'_> {
         work: impl Future<Output = mysql_async::Result<Result<T>>>,
         mut limits: mpsc::Receiver<CollectionStop>,
         progress: &ReadProgress,
-        retention: culprit_read::RetentionControl,
+        retention: culprit_driver_stream::RetentionControl,
     ) -> Result<T> {
         if let Some(profile) = self.profile {
             profile.ensure_active()?;
@@ -360,7 +360,7 @@ impl Operation for Preview {
                     async { crate::read_result_tracked(client, &sql, self.limit, false, &progress).await.map(Ok) },
                     limits,
                     &progress,
-                    culprit_read::RetentionControl::default(),
+                    culprit_driver_stream::RetentionControl::default(),
                 )
                 .await?
         };

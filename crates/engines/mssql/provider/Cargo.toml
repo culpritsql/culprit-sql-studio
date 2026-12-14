@@ -21,6 +21,7 @@ culprit-mssql-knowledge = { package = "culprit-mssql", path = "../knowledge", fe
 culprit-model.workspace = true
 culprit-protocol.workspace = true
 culprit-plans = { workspace = true, optional = true }
+culprit-driver-stream.workspace = true
 culprit-read.workspace = true
 async-trait.workspace = true
 chrono.workspace = true

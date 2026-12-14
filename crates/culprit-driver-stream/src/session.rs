@@ -1,0 +1,126 @@
+//! Cursor transitions preserve the worker lifetime through the native completion response.
+use culprit_read::ReadBatch;
+use tokio::sync::{mpsc, oneshot};
+
+/// Next transition of an owned [`StreamingCursor`].
+pub enum CursorStep<T> {
+    Batch(ReadBatch<T>),
+    Complete(ReadBatch<T>),
+    ClosedPrematurely,
+}
+
+/// Owns the cancellation sender and batch receiver of an active streaming query across provider `ReadSession`s.
+pub struct StreamingCursor<T> {
+    generation: Option<u64>,
+    _owner: oneshot::Sender<()>,
+    receiver: mpsc::Receiver<ReadBatch<T>>,
+}
+
+impl<T> StreamingCursor<T> {
+    pub fn new(owner: oneshot::Sender<()>, receiver: mpsc::Receiver<ReadBatch<T>>, generation: Option<u64>) -> Self {
+        Self { generation, _owner: owner, receiver }
+    }
+
+    pub fn generation(&self) -> Option<u64> {
+        self.generation
+    }
+
+    pub async fn recv(&mut self) -> CursorStep<T> {
+        match self.receiver.recv().await {
+            Some(batch) if !batch.complete => CursorStep::Batch(batch),
+            Some(batch) => CursorStep::Complete(batch),
+            None => CursorStep::ClosedPrematurely,
+        }
+    }
+}
+
+/// Advance a session's `Option<StreamingCursor<T>>` by one batch while keeping `_owner` alive across `$finish_active`.
+#[macro_export]
+macro_rules! next_stream_batch {
+    ($slot:expr, $finish_active:expr, $invalid_page:expr) => {{
+        let step = $slot.as_mut().ok_or_else(|| $invalid_page)?.recv().await;
+        match step {
+            $crate::session::CursorStep::Batch(batch) => Ok(batch),
+            $crate::session::CursorStep::Complete(batch) => {
+                let finished = $finish_active;
+                $slot.take();
+                finished?;
+                Ok(batch)
+            }
+            $crate::session::CursorStep::ClosedPrematurely => {
+                let finished = $finish_active;
+                $slot.take();
+                finished?;
+                Err($invalid_page)
+            }
+        }
+    }};
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::error_detail::CollectionStop;
+
+    #[tokio::test]
+    async fn streaming_cursor_settles_worker_on_final_batch_and_premature_close() {
+        let (owner, _rx) = oneshot::channel();
+        let (tx, rx) = mpsc::channel(2);
+        tx.send(ReadBatch { rows: vec![1], complete: false }).await.unwrap();
+        tx.send(ReadBatch { rows: vec![2], complete: true }).await.unwrap();
+        drop(tx);
+
+        let mut slot = Some(StreamingCursor::new(owner, rx, Some(7)));
+        assert_eq!(slot.as_ref().unwrap().generation(), Some(7));
+
+        let first: std::result::Result<ReadBatch<i32>, CollectionStop> = async {
+            next_stream_batch!(slot, async { Ok::<(), CollectionStop>(()) }.await, CollectionStop::InvalidPage)
+        }
+        .await;
+        assert_eq!(first.unwrap().rows, vec![1]);
+        assert!(slot.is_some());
+
+        let mut settled = false;
+        let second: std::result::Result<ReadBatch<i32>, CollectionStop> = async {
+            next_stream_batch!(
+                slot,
+                async {
+                    settled = true;
+                    Ok::<(), CollectionStop>(())
+                }
+                .await,
+                CollectionStop::InvalidPage
+            )
+        }
+        .await;
+        assert_eq!(second.unwrap().rows, vec![2]);
+        assert!(settled);
+        assert!(slot.is_none());
+    }
+
+    #[tokio::test]
+    async fn premature_close_settles_before_releasing_the_worker_and_rejects_the_page() {
+        let (owner, mut cancelled) = oneshot::channel();
+        let (sender, receiver) = mpsc::channel::<ReadBatch<i32>>(1);
+        let mut slot = Some(StreamingCursor::new(owner, receiver, None));
+        drop(sender);
+
+        let mut settled = false;
+        let result: std::result::Result<ReadBatch<i32>, CollectionStop> = async {
+            next_stream_batch!(
+                slot,
+                {
+                    assert!(matches!(cancelled.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+                    settled = true;
+                    Ok::<(), CollectionStop>(())
+                },
+                CollectionStop::InvalidPage
+            )
+        }
+        .await;
+        assert!(settled);
+        assert!(matches!(result, Err(CollectionStop::InvalidPage)));
+        assert!(slot.is_none());
+        assert!(matches!(cancelled.try_recv(), Err(oneshot::error::TryRecvError::Closed)));
+    }
+}

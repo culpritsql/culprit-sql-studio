@@ -17,6 +17,7 @@ use output::Output;
 pub(crate) use output::ReadBatch;
 use std::{sync::Arc, time::Duration};
 
+use culprit_driver_stream::{RetentionControl, next_stream_batch, session::StreamingCursor};
 use culprit_model::Result;
 #[cfg(test)]
 use culprit_model::{Error, ErrorCode};
@@ -127,7 +128,7 @@ pub(crate) struct ReadSession {
     acquiring: bool,
     cancellation_confirmed: bool,
     metrics: crate::read_metrics::Metrics,
-    streaming: Option<culprit_read::StreamingCursor<Rec>>,
+    streaming: Option<StreamingCursor<Rec>>,
     connection_generation: u64,
     connection_work: Option<culprit_read::ReadConnectionRecorder>,
     first_query_attempt: Option<culprit_read::ReadConnectionAttemptRecorder>,
@@ -299,17 +300,17 @@ impl ReadSession {
         if self.script.is_some() {
             let (owner, generation) =
                 self.start_scripted_stream(sql, parameters, row_limit, self.budget.total_bytes as usize, output)?;
-            self.streaming = Some(culprit_read::StreamingCursor::new(owner, receiver, generation));
+            self.streaming = Some(StreamingCursor::new(owner, receiver, generation));
             return Ok(());
         }
         let owner = self
             .start(sql, parameters, row_limit, self.budget.total_bytes as usize, output, QueryDispatch::Monitoring)
             .await?;
-        self.streaming = Some(culprit_read::StreamingCursor::new(owner, receiver, Some(self.connection_generation)));
+        self.streaming = Some(StreamingCursor::new(owner, receiver, Some(self.connection_generation)));
         Ok(())
     }
     pub(crate) async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
-        culprit_read::next_stream_batch!(
+        next_stream_batch!(
             self.streaming,
             self.finish_active().await.map(|_| ()),
             ReadError::Stopped(CollectionStop::InvalidPage)
@@ -575,7 +576,7 @@ async fn finish_or_interrupt(
     work: impl std::future::Future<Output = ReadResult<Vec<Rec>>>,
     timeout: Duration,
     cancelled: tokio::sync::oneshot::Receiver<()>,
-    retention: culprit_read::RetentionControl,
+    retention: RetentionControl,
 ) -> ReadOutcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     let started = AtomicBool::new(false);
@@ -1010,7 +1011,7 @@ mod tests {
             async { panic!("a cancelled request must never start") },
             Duration::from_secs(5),
             cancelled,
-            culprit_read::RetentionControl::default(),
+            RetentionControl::default(),
         )
         .await;
         assert!(matches!(outcome, ReadOutcome::QuiescentStop(CollectionStop::Cancelled)));
@@ -1030,9 +1031,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
             drop(owner);
         });
-        let outcome =
-            finish_or_interrupt(work, Duration::from_secs(5), cancelled, culprit_read::RetentionControl::default())
-                .await;
+        let outcome = finish_or_interrupt(work, Duration::from_secs(5), cancelled, RetentionControl::default()).await;
         assert!(completed.load(std::sync::atomic::Ordering::SeqCst));
         assert!(matches!(outcome, ReadOutcome::QuiescentStop(CollectionStop::Cancelled)));
     }
@@ -1045,13 +1044,9 @@ mod tests {
             drop(owner);
         });
         let started = Instant::now();
-        let outcome = finish_or_interrupt(
-            std::future::pending(),
-            Duration::from_secs(5),
-            cancelled,
-            culprit_read::RetentionControl::default(),
-        )
-        .await;
+        let outcome =
+            finish_or_interrupt(std::future::pending(), Duration::from_secs(5), cancelled, RetentionControl::default())
+                .await;
         assert!(matches!(outcome, ReadOutcome::NeedsAttention(ReadError::Stopped(CollectionStop::Cancelled))));
         assert_eq!(started.elapsed(), Duration::from_millis(10) + CANCELLATION_DRAIN_GRACE);
     }
@@ -1075,8 +1070,7 @@ mod tests {
                 Err(ReadError::Source(Error::new(ErrorCode::QueryFailed, "private-late-protocol-error-canary")))
             };
             let outcome =
-                finish_or_interrupt(work, Duration::from_secs(5), cancelled, culprit_read::RetentionControl::default())
-                    .await;
+                finish_or_interrupt(work, Duration::from_secs(5), cancelled, RetentionControl::default()).await;
             let accounting = crate::read_metrics::requested(&outcome);
             assert_eq!(accounting.stop_cause, request_cancellation.then_some(CollectionStop::Cancelled));
             assert_eq!(accounting.cancelled, request_cancellation);

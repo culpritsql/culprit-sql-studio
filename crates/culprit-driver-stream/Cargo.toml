@@ -1,0 +1,18 @@
+[package]
+name = "culprit-driver-stream"
+description = "Bounded native row delivery and cursor lifetime for streaming database drivers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+culprit-model = { path = "../culprit-model", default-features = false }
+culprit-read.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+futures-util.workspace = true
