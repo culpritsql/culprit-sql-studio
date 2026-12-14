@@ -467,6 +467,50 @@ fn original_parameter_lookup_evidence_survives_redaction_and_a_saved_plan_roundt
     assert_eq!(lookup_insight(&restored).nodes, vec![2, 1, 0]);
 }
 
+fn parameterized_scan(predicate: &str) -> Plan {
+    let mut scan_node = measured(4, "Clustered Index Scan", NodeKind::Scan, 50_000.0, 1.0, 1.0);
+    scan_node.predicate = Some(predicate.into());
+    scan_node.facts_mut().parallel_operator = Some(false);
+    scan_node.facts_mut().serial_execution_count = Some("1".into());
+    let mut rows = parameterized_seek().root.facts().access_rows.unwrap();
+    rows.estimated_per_execution = Some(50_000.0);
+    rows.actual_total = Some(50_000.0);
+    scan_node.facts_mut().access_rows = Some(rows);
+    let mut selective_scan = actual(ids::MSSQL, scan_node, 400.0);
+    selective_scan.facts_mut().parameter_context = Some(PlanParameterContext {
+        retrieved_from_cache: Some(true),
+        parameters: vec![PlanParameter { integer_values_equal: Some(false), ..parameter("@customer") }],
+        uses: vec![],
+        issues: vec![PlanParameterIssue::UnsupportedUse],
+    });
+    selective_scan
+}
+
+#[test]
+fn selective_scan_needs_the_parameter_token_not_a_literal_comment_or_qualified_column() {
+    use culprit_mssql_portable::plan::{RetainedParameterMechanism, retained_parameter_mechanism};
+
+    for predicate in ["[customer]=[@customer]", "[customer]=@customer"] {
+        let plan = parameterized_scan(predicate);
+        assert_eq!(
+            retained_parameter_mechanism(crate::fixture_admission::admit_plan(&plan)),
+            Some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes: [4].into() }),
+            "{predicate}"
+        );
+    }
+
+    for predicate in [
+        "[customer]=N'@customer'",
+        "[customer]=1 /* [@customer] */",
+        "[customer]=[orders].[@customer]",
+        "[customer]=[other @customer column]",
+        "[customer]=[@customer",
+    ] {
+        let plan = parameterized_scan(predicate);
+        assert_eq!(retained_parameter_mechanism(crate::fixture_admission::admit_plan(&plan)), None, "{predicate}");
+    }
+}
+
 #[test]
 fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_selective_scan_and_healthy_controls() {
     use culprit_mssql_portable::plan::{RetainedParameterMechanism, retained_parameter_mechanism};
@@ -494,21 +538,7 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
     });
     assert_eq!(retained_parameter_mechanism(crate::fixture_admission::admit_plan(&healthy_seek)), None);
 
-    let mut scan_node = measured(4, "Clustered Index Scan", NodeKind::Scan, 50_000.0, 1.0, 1.0);
-    scan_node.predicate = Some("[dbo].[orders].[customer]=[@customer]".into());
-    scan_node.facts_mut().parallel_operator = Some(false);
-    scan_node.facts_mut().serial_execution_count = Some("1".into());
-    let mut rows = seek.root.facts().access_rows.unwrap();
-    rows.estimated_per_execution = Some(50_000.0);
-    rows.actual_total = Some(50_000.0);
-    scan_node.facts_mut().access_rows = Some(rows);
-    let mut selective_scan = actual(ids::MSSQL, scan_node, 400.0);
-    selective_scan.facts_mut().parameter_context = Some(PlanParameterContext {
-        retrieved_from_cache: Some(true),
-        parameters: vec![PlanParameter { integer_values_equal: Some(false), ..parameter("@customer") }],
-        uses: vec![],
-        issues: vec![PlanParameterIssue::UnsupportedUse],
-    });
+    let selective_scan = parameterized_scan("[dbo].[orders].[customer]=[@customer]");
     assert_eq!(
         retained_parameter_mechanism(crate::fixture_admission::admit_plan(&selective_scan)),
         Some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes: [4].into() })
