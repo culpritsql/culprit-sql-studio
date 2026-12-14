@@ -762,7 +762,7 @@ fn an_exact_job_reference_cannot_authorize_an_unrelated_timeline_claim() {
     for field in ["table", "object", "after"] {
         let mut changed = event.clone();
         match field {
-            "table" => changed.table = Some("unrelated_table".into()),
+            "table" => changed.table = Some(culprit_model::events::EventTable::new("public", "unrelated_table")),
             "object" => changed.object = Some("unrelated_object".into()),
             "after" => changed.after = Some(snapshot.taken_at.clone()),
             _ => unreachable!(),

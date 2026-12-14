@@ -3,7 +3,7 @@ use culprit_model::events::{around_then, link};
 use super::ChangeEvent;
 use crate::{JobExecutionEvent, JobExecutionIdentity, JobExecutionReference};
 use culprit_model::changes::{ChangeStatus, QueryChange};
-use culprit_model::events::{EventKind, EventSource};
+use culprit_model::events::{EventKind, EventSource, EventTable};
 use culprit_model::plan::digest;
 use culprit_model::t;
 use culprit_model::{JobExecutionStatus, reports::jobs::JobAcquisitionReference};
@@ -114,7 +114,7 @@ fn local_history_cannot_impersonate_a_utc_event_or_acquire_current_table_authori
     assert!(!local.job_execution_is_valid());
     assert!(in_range(vec![local], 0.0, f64::MAX).is_empty());
     let mut named = original.clone();
-    named.table = Some("public.orders".into());
+    named.table = Some(EventTable::new("public", "orders"));
     assert!(!named.job_execution_is_valid());
     let mut no_metadata = original.clone();
     no_metadata.job_execution = None;
@@ -165,7 +165,7 @@ fn overlap_is_a_weak_context_link_even_for_a_matching_current_procedure() {
         context: vec![],
     };
     let (score, relation) =
-        link(&event, &query, &["public.orders".into()], None, (event.start(), event.end())).unwrap();
+        link(&event, &query, &[EventTable::new("public", "orders")], None, (event.start(), event.end())).unwrap();
     assert_eq!(score, 0.2);
     assert!(!relation.strong);
     assert_eq!(relation.why, t!("core.events.why.job_execution"));
