@@ -7,7 +7,6 @@ use super::{
     CollectionDescription, ExecutionProfileCase, SourceReadExecutionScope, SourceReadFocus, TelemetryRecord,
     current_execution_profile_result,
 };
-use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer};
 use culprit_model::plan::{DefinitionPayload, digest};
 use culprit_mssql::request_work::execution_profile::MssqlExecutionRelationalInputs;
 use culprit_mssql::request_work::{
@@ -60,6 +59,7 @@ mod tests {
         ExecutionProfileCase, ExportedRecord, SourceReadExecutionScope, current_execution_profile_fixture,
         current_execution_profile_result_with_input_context,
     };
+    use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer};
     use culprit_model::plan::digest;
     use culprit_protocol::DiagnosticEvidenceRef;
 
