@@ -34,6 +34,15 @@ pub struct CapturedStreamRows {
     pub rows: u32,
 }
 
+impl CapturedStreamRows {
+    /// Omitted streams supply no evidence. A selected stream must occur once
+    /// with its native population, even if a body or an entire batch is missing.
+    pub fn agrees_with(&self, selected: impl IntoIterator<Item = (TelemetryStream, u32)>) -> bool {
+        let mut matching = selected.into_iter().filter(|(stream, _)| *stream == self.stream);
+        matching.next().is_none_or(|(_, rows)| rows == self.rows && matching.next().is_none())
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]

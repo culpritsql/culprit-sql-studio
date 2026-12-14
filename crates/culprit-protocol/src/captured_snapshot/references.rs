@@ -63,12 +63,8 @@ impl CapturedReadRef {
         let scope_id = S::Record::receipt_scope_id(source)?;
         let population = S::Record::declared_population(source);
         if capture_digest(source)? != self.source_sha256
-            || self.streams.iter().any(|selected| {
-                !streams.contains(&selected.stream)
-                    || population
-                        .as_ref()
-                        .is_some_and(|declared| declared.stream == selected.stream && declared.rows != selected.rows)
-            })
+            || self.streams.iter().any(|selected| !streams.contains(&selected.stream))
+            || population.is_some_and(|native| !native.agrees_with(self.streams.iter().map(|s| (s.stream, s.rows))))
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
