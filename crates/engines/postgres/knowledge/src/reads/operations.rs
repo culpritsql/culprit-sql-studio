@@ -4,8 +4,7 @@ use crate::scan::ScanOperations;
 use crate::scan_counters::*;
 use crate::scan_sources as sources;
 use culprit_model::Coverage;
-use culprit_protocol::text_query::QueryRead;
-use culprit_protocol::text_query::query;
+use culprit_protocol::text_query::{QueryRead, query, query_one};
 
 pub async fn collect(client: &mut impl QueryRead, version: u32, database: &str) -> (ScanOperations, Coverage) {
     let mut coverage = Coverage::default();
@@ -36,10 +35,20 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, database: &str) 
     {
         operations.counters.extend(rows.iter().filter_map(|row| standby_conflicts(row, database)));
     }
-    if let Some(sql) = checksum_query(version)
-        && let Ok(rows) = query(client, &sql).await
-    {
-        operations.counters.extend(rows.iter().filter_map(|row| checksum_failures(row, database)));
+    if let Some(sql) = checksum_query(version) {
+        let reading = query_one(client, &sql)
+            .await
+            .and_then(|row| row.as_ref().map(|row| checksum_failures(row, database)).transpose());
+        if let Some(counter) = coverage.read(&sources::CHECKSUM_FAILURES, reading) {
+            // A measured zero completes the read. Only a recorded failure belongs in the incident list.
+            coverage.completed(&sources::CHECKSUM_FAILURES, usize::from(counter.is_some()));
+            operations.counters.extend(counter.filter(|counter| counter.count > 0.0));
+        }
+    } else {
+        coverage.not_applicable(
+            &sources::CHECKSUM_FAILURES,
+            culprit_model::message!("provider.postgres.coverage.checksum_failures"),
+        );
     }
     if version >= 100_000 {
         let result = query(client, &crate::catalog_scan::sequence_query(None)).await.and_then(|rows| {

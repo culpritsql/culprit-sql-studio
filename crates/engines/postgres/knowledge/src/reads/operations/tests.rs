@@ -50,3 +50,56 @@ async fn pre_twelve_skips_the_checksum_read_and_records_it_as_inapplicable() {
     assert!(outcome.reason.is_some());
     assert!(!notes.iter().any(|note| note.collector == CHECKSUM_FAILURES.name));
 }
+
+fn checksum_row(count: Option<&str>, last_at: Option<&str>) -> Row {
+    Row::from_fields([
+        ("count".into(), count.map(str::to_owned)),
+        ("since".into(), Some("2026-10-11T12:30:45.000001Z".into())),
+        ("last_at".into(), last_at.map(str::to_owned)),
+    ])
+}
+
+#[tokio::test]
+async fn checksum_coverage_distinguishes_empty_measured_zero_and_recorded_events() {
+    const LAST: &str = "2026-10-12T12:30:45.000001Z";
+    for (rows, state, expected_failure) in [
+        (vec![], SourceState::Empty, false),
+        (vec![checksum_row(Some("0"), None)], SourceState::Collected, false),
+        (vec![checksum_row(Some("4"), Some(LAST))], SourceState::Collected, true),
+    ] {
+        let (operations, coverage) = with_checksum_read(120_000, Some(Ok(rows))).await;
+        let (_, _, notes, outcomes) = coverage.into_parts();
+        assert_eq!(source_outcome(&outcomes, CHECKSUM_FAILURES.name).unwrap().state, state);
+        assert!(notes.iter().all(|note| note.collector != CHECKSUM_FAILURES.name));
+        let failures: Vec<_> =
+            operations.counters.iter().filter(|entry| entry.kind == OperationalCounterKind::ChecksumFailures).collect();
+        if expected_failure {
+            assert_eq!(failures.len(), 1);
+            let failure = failures[0];
+            assert_eq!(failure.count, 4.0);
+            assert_eq!(failure.subject, "shop");
+            assert_eq!(failure.scope, culprit_model::resources::FileScope::Database);
+            assert_eq!(failure.since.as_deref(), Some("2026-10-11T12:30:45.000001Z"));
+            assert_eq!(failure.last_event_at.as_deref(), Some(LAST));
+        } else {
+            assert!(failures.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn invalid_or_duplicate_checksum_rows_are_unavailable_not_an_empty_success() {
+    for rows in [
+        vec![checksum_row(None, None)],
+        vec![checksum_row(Some("-1"), None)],
+        vec![checksum_row(Some("9007199254740993"), None)],
+        vec![checksum_row(Some("4"), Some("not a clock"))],
+        vec![checksum_row(Some("4"), None), checksum_row(Some("4"), None)],
+    ] {
+        let (operations, coverage) = with_checksum_read(120_000, Some(Ok(rows))).await;
+        let (_, _, notes, outcomes) = coverage.into_parts();
+        assert_eq!(source_outcome(&outcomes, CHECKSUM_FAILURES.name).unwrap().state, SourceState::Unavailable);
+        assert!(notes.iter().any(|note| note.collector == CHECKSUM_FAILURES.name));
+        assert_eq!(operations.counters.len(), 1);
+    }
+}
