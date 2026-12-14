@@ -556,17 +556,10 @@ fn redact_snapshot_with<E>(
         }
     }
     if let Some(mut grants) = s.pressure.as_mut().and_then(|pressure| pressure.native.request_memory.take()) {
-        let result = source_labels.project_database_read(
-            &mut grants,
-            &snapshot.server.database,
-            |read, database| read.is_valid_for_database(database),
-            |read, labels| {
-                read.redact_for_sharing(labels, &lookup, |request| {
-                    request.redact_for_grammar(grammar);
-                    redact_activity_context_for_sharing(request, &lookup);
-                });
-            },
-        );
+        let result = grants.share_for_database(&snapshot.server.database, &mut source_labels, &lookup, |request| {
+            request.redact_for_grammar(grammar);
+            redact_activity_context_for_sharing(request, &lookup);
+        });
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::CURRENT_REQUEST_MEMORY,
