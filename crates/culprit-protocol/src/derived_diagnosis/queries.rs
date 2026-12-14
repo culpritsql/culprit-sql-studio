@@ -4,7 +4,7 @@ mod causal;
 use super::validation::{valid_history_statement, valid_receipts, valid_sql_payload};
 use crate::{
     ActivityWaitOwner, DiagnosticEvidenceRef, NativeRecordIdentity,
-    activity::{ActivityLock, ActivitySessionContext, NativeSessionDetails, RequestPoint},
+    activity::{ActivityFrameEvidence, ActivityLock, ActivitySessionContext, NativeSessionDetails, RequestPoint},
 };
 use culprit_model::{
     ActivityKey, Result,
@@ -80,6 +80,19 @@ pub struct DerivedIncidentQuery<Session, Cached> {
     pub sql: DefinitionPayload,
     pub caller: Option<DerivedCaller<Session>>,
     pub evidence: Vec<DiagnosticEvidenceRef>,
+}
+
+impl<N: NativeSessionDetails + Clone, L: ActivityLock, Source> ActivityFrameEvidence<'_, RequestPoint<N, L>, Source> {
+    /// A frame-wide generation refusal also applies to an individually cited
+    /// request. Use the same row for the identity, SQL, caller and receipt.
+    pub fn incident_query<Cached>(&self, key: &ActivityKey) -> Result<Option<DerivedIncidentQuery<N, Cached>>> {
+        let row = self.row(key).ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        if !self.has_session_generation_authority(&key.session) {
+            return Ok(None);
+        }
+        let receipt = row.reference.ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        Ok(Some(DerivedIncidentQuery::from_qualified_request(row.observation, receipt.clone())))
+    }
 }
 
 impl<Session: Clone> DerivedCaller<Session> {

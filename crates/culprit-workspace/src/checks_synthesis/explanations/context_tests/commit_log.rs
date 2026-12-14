@@ -308,6 +308,50 @@ fn replace_first_payload_digest(original: &mut NativeProjection<'_>, digest: Str
 }
 
 #[tokio::test]
+async fn commit_incident_rejects_another_frames_receipts_for_the_same_waiter_and_producer() {
+    use culprit_checks::views::commit_pipeline::incident;
+    use culprit_core::evidence::NativeRange;
+    use culprit_evidence::original_projection::activity::RecordedActivity;
+    use culprit_protocol::derived_diagnosis::explanation::IncidentExplanation;
+
+    let selected = captures(Case::Exact, 1_184_600).await;
+    let other = captures(Case::Exact, 1_184_650).await;
+    let original = selected[0].verified_original().unwrap();
+    let activity = RecordedActivity::bind::<NativeRange>(&original, TelemetryRecord::activity_observation).unwrap();
+    let frame = activity.frame().unwrap();
+    let project = |report| -> culprit_model::Result<IncidentExplanation<culprit_core::DerivedIncidentQuery>> {
+        incident(report, &frame)
+    };
+    let mut report = explain(&selected);
+    let mut foreign = explain(&other);
+    let accepted = project(report.clone()).unwrap();
+    assert_eq!(accepted.affected.len(), 1);
+    assert_eq!(accepted.candidates.len(), 1);
+    assert_eq!(report.actor, foreign.actor);
+    assert_ne!(report.original, foreign.original);
+    assert!(project(foreign.clone()).is_err());
+
+    fn producer(
+        report: &mut CommitPipelineReport,
+    ) -> &mut culprit_protocol::reports::commit_pipeline::CommitPipelineProducerActor {
+        report
+            .increases
+            .iter_mut()
+            .find_map(|increase| match increase {
+                CommitPipelineIncrease::TransactionLogBytes { actor, .. } => actor.as_deref_mut(),
+                CommitPipelineIncrease::CatalogLogAllocationBytes { .. } => None,
+            })
+            .unwrap()
+    }
+    let current = producer(&mut report);
+    let other = producer(&mut foreign);
+    assert_eq!(current.actor, other.actor);
+    assert_ne!(current.reference, other.reference);
+    current.reference = other.reference.clone();
+    assert!(project(report).is_err());
+}
+
+#[tokio::test]
 async fn commit_wait_authority_requires_the_exact_primary_receipt_and_complete_activity_frame() {
     use culprit_core::analysis::commit_pipeline::explain_in;
     let captures = captures(Case::Exact, 1_184_500).await;

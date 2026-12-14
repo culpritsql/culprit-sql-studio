@@ -3,7 +3,9 @@ use super::{
     ActivityFrameEvidence, CommitPipelineFact, CommitPipelineReport, Inputs, NativeProjection, ReplicationObservation,
     ReplicationSnapshot, invalid,
 };
-use culprit_checks::views::commit_pipeline::{Capture, CounterFrames, OperationalSample, admit, examine};
+use culprit_checks::views::commit_pipeline::{
+    Capture, CounterFrames, OperationalSample, admit, examine, record_increases,
+};
 use culprit_evidence::original_projection::commit_pipeline::{CommitSnapshot, SnapshotRows};
 use culprit_model::{Result, locate_error, native_counters::NativeCounterSet, time::ResetMarker};
 use culprit_protocol::{
@@ -94,7 +96,7 @@ pub(super) fn observe(
         }
     }
     if let Some(samples) = samples {
-        super::increases::append(activity, report, &samples)?;
+        record_increases(report, samples.increases(activity)?);
     }
     frames.finish(report)
 }

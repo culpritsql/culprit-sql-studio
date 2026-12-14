@@ -11,19 +11,17 @@ mod job_history;
 pub mod mssql;
 use super::IncidentReferences;
 use super::{
-    DerivedCaller, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport,
-    DiagnosticSignal, ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
+    DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal,
+    ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
 use culprit_evidence::original_projection::admit_originals_in;
 use culprit_model::locate_error;
-use culprit_model::plan::DefinitionPayload;
 use culprit_protocol::DiagnosticLifecycle;
 
 /// The host supplies the query identity union used by the registered engine interpreters.
 pub type Explanation = culprit_protocol::derived_diagnosis::explanation::IncidentExplanation<DerivedIncidentQuery>;
 
-mod commit_pipeline;
 pub(super) mod source_answers;
 #[cfg(test)]
 mod tests;
@@ -130,9 +128,14 @@ impl<'a> IncidentExplanations<'a> {
             None => Explanation::default(),
         };
         source_answers::append(&self.originals, episode, roster, &mut explanation)?;
-        if let Some((basis, _)) = self.originals.resolve(&episode.first)? {
+        if let Some((basis, position)) = self.originals.resolve(&episode.first)? {
             let owner = roster.require(&basis.source().target.engine())?;
-            commit_pipeline::append_in(&self.originals, episode, owner, &mut explanation)?;
+            if let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record
+                && let Some(commit) =
+                    crate::analysis::commit_pipeline::incident_in(self.originals.all(), &episode.first, actor, owner)?
+            {
+                explanation.merge_followup(commit);
+            }
         }
         deduplicate(&mut explanation.candidates)?;
         Ok(explanation)

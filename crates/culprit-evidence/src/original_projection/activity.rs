@@ -4,14 +4,13 @@ use super::{
     references::{ReferencedRows, validate_capture, verified_range},
 };
 use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceFamily};
-use culprit_model::{ActivityKey, Result, error_detail::DeliveryProblem, locate_error};
+use culprit_model::{Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
     ActivityWaitOwner, DiagnosticCaptureRef, TelemetryStream, WindowActivityPoint, WindowNativeClock,
     activity::{
         ActivityFocusSource, ActivityFrameEntry, ActivityFrameEvidence, ActivityFrameRow, ActivityFrameSource,
         ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, RequestPoint, RequestSession,
     },
-    derived_diagnosis::DerivedIncidentQuery,
 };
 
 /// Session counts are distinct, while time maxima range over every measured request.
@@ -129,17 +128,5 @@ where
             self.capture,
             self.points.entries().iter().map(|(row, receipt)| (receipt, *row)),
         )
-    }
-
-    /// A frame-wide generation refusal also applies to an individually cited
-    /// request. Use the same row for the identity, SQL, caller and receipt.
-    pub fn incident_query<Cached>(&self, key: &ActivityKey) -> Result<Option<DerivedIncidentQuery<N, Cached>>> {
-        let frame = self.frame()?;
-        let row = frame.row(key).ok_or_else(|| locate_error!(invalid()))?;
-        if !frame.has_session_generation_authority(&key.session) {
-            return Ok(None);
-        }
-        let receipt = row.reference.ok_or_else(|| locate_error!(invalid()))?;
-        Ok(Some(DerivedIncidentQuery::from_qualified_request(row.observation, receipt.clone())))
     }
 }

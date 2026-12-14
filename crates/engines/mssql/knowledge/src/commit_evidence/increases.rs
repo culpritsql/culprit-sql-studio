@@ -7,14 +7,17 @@ use culprit_model::{
     Counter, SourceState, StateSourceCoverage,
     time::{ObservationBounds, parse_utc_instant},
 };
-use culprit_protocol::reports::commit_pipeline::CommitPipelineIncrease;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext};
+use culprit_protocol::{
+    activity::{ActivityFrameEvidence, ActivityLock, ActivityPoint, ActivitySession},
+    reports::commit_pipeline::CommitPipelineIncrease,
+};
 
 use crate::operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction};
 use crate::storage_file_census;
 
 mod producers;
-pub use producers::{LogIncreases, ProducerFrame};
+use producers::LogIncreases;
 
 struct Point<'a, Value> {
     capture: &'a DiagnosticCaptureRef,
@@ -67,7 +70,10 @@ impl<'a> LogSamples<'a> {
         Some(LogCapture { samples: self, original, context })
     }
 
-    pub fn increases(&self) -> LogIncreases<'_> {
+    pub fn increases<S: ActivitySession, L: ActivityLock, Source>(
+        &self,
+        frame: &ActivityFrameEvidence<'_, ActivityPoint<S, L>, Source>,
+    ) -> culprit_model::Result<impl Iterator<Item = CommitPipelineIncrease>> {
         let mut pending = LogIncreases::new(&self.primary);
         let mut transactions = BTreeMap::<_, Vec<_>>::new();
         for (position, row) in self.transactions.iter().enumerate() {
@@ -87,7 +93,8 @@ impl<'a> LogSamples<'a> {
                 bytes,
             });
         }
-        pending
+        pending.observe(frame)?;
+        Ok(pending.finish())
     }
 }
 
