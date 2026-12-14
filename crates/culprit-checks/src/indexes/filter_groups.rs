@@ -15,12 +15,22 @@ use culprit_model::{EngineRefusal, Result, Roster};
 use culprit_model::{format, t};
 
 pub struct PlanReading<'a, Q> {
-    pub position: usize,
-    pub query: &'a Q,
-    pub input: culprit_plans::insights::PlanInput<'a>,
+    position: usize,
+    query: &'a Q,
+    input: culprit_plans::insights::PlanInput<'a>,
 }
 
-impl<P, C, V, W> PlanReading<'_, QueryStat<P, C, V, W>> {
+impl<'a, P, C, V, W> PlanReading<'a, QueryStat<P, C, V, W>> {
+    /// The plan owner identifies its monitoring statements. The workload owner
+    /// still defines the statement counters and their measurement window.
+    pub fn application(
+        position: usize,
+        query: &'a QueryStat<P, C, V, W>,
+        input: culprit_plans::insights::PlanInput<'a>,
+    ) -> Option<Self> {
+        (!input.policy().is_monitoring_text(&query.text)).then_some(Self { position, query, input })
+    }
+
     /// A heavy statement needs only its own admitted plan. Grouping by table
     /// and keys must not borrow a node from a different statement.
     pub fn indexable_nodes(
@@ -30,10 +40,7 @@ impl<P, C, V, W> PlanReading<'_, QueryStat<P, C, V, W>> {
         catalog: &impl ScanCatalog,
         permits_table: impl Fn(&str, &str) -> bool,
     ) -> Vec<u32> {
-        let admitted =
-            culprit_check_kit::statement_handle::app_queries_with_profile(std::slice::from_ref(self.query), profile)
-                .map(|query| PlanReading { position: self.position, query, input: self.input });
-        select(admitted, workload, profile, catalog, permits_table)
+        select(std::iter::once(self), workload, profile, catalog, permits_table)
             .into_iter()
             .flat_map(|group| group.queries)
             .map(|scan| scan.node.id)
@@ -134,6 +141,7 @@ impl ScanGroup<'_> {
 pub struct PreparedScans<'a> {
     catalog: AdmittedCatalog<'a>,
     groups: Vec<ScanGroup<'a>>,
+    full_scan_queries: Vec<&'a QueryStat>,
 }
 
 impl<'a> PreparedScans<'a> {
@@ -150,17 +158,30 @@ impl<'a> PreparedScans<'a> {
         let support = profile.check_support();
         let workload = catalog.base().fields().workload.as_ref();
         if workload.is_none() || !(support.index_usage_or_filtered || support.scan_heavy) {
-            return Ok(Self { catalog, groups: Vec::new() });
+            return Ok(Self { catalog, groups: Vec::new(), full_scan_queries: Vec::new() });
         }
         let mut readings = Vec::new();
-        for (position, query) in scan.application_queries() {
-            let Some(plan) = &query.plan else { continue };
-            let policy = roster.require(&plan.engine)?.plan_policy();
-            let input = culprit_plans::insights::PlanInput::for_policy(plan, policy);
-            readings.push(PlanReading { position, query, input });
+        let mut full_scan_queries = Vec::new();
+        let plans = culprit_model::CheckPlans::new(roster);
+        for (position, query) in scan.base().queries().iter().enumerate() {
+            if let Some(plan) = &query.plan {
+                let policy = roster.require(&plan.engine)?.plan_policy();
+                let input = culprit_plans::insights::PlanInput::for_policy(plan, policy);
+                let Some(reading) = PlanReading::application(position, query, input) else { continue };
+                readings.push(reading);
+            } else if !support.scan_heavy || scan.application_query_profile(position, plans).is_none() {
+                continue;
+            }
+            if support.scan_heavy {
+                full_scan_queries.push(query);
+            }
         }
         let groups = select(readings.into_iter(), workload, profile, &catalog, permits_table);
-        Ok(Self { catalog, groups })
+        Ok(Self { catalog, groups, full_scan_queries })
+    }
+
+    pub(super) fn full_scan_queries(&self) -> impl Iterator<Item = &'a QueryStat> + '_ {
+        self.full_scan_queries.iter().copied()
     }
 
     pub fn catalog(&self) -> &AdmittedCatalog<'a> {

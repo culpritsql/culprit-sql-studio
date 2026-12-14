@@ -118,10 +118,14 @@ impl Context<'_> {
         if let Some(input) = plan {
             let context = crate::plan_runs::query_run_context(query, self.profile.statement_metrics().reads);
             proof.cheap_plan = crate::plan_runs::runs_cheaply_with_context(input, &context);
-            proof.indexable_scans = crate::indexes::filter_groups::PlanReading { position, query, input }
-                .indexable_nodes(self.snapshot.workload.as_ref(), self.profile, self.catalog, |schema, table| {
-                    self.support.permits_table(schema, table)
-                });
+            if let Some(reading) = crate::indexes::filter_groups::PlanReading::application(position, query, input) {
+                proof.indexable_scans = reading.indexable_nodes(
+                    self.snapshot.workload.as_ref(),
+                    self.profile,
+                    self.catalog,
+                    |schema, table| self.support.permits_table(schema, table),
+                );
+            }
         }
         proof.kind = Some(statement_kind(&query.text, self.profile, plan));
         proof.verb = culprit_check_kit::statement_handle::first_verb(culprit_model::sql::main_statement(&query.text))

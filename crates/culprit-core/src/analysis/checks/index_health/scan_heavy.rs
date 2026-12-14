@@ -1,13 +1,11 @@
 //! Supply admitted statement and timing facts to the portable table scan diagnosis.
 use super::{Capability, Category, CheckInfo, Finding};
+#[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::indexes::diagnosis;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::analysis::support::{check_monitoring_query, check_queries_touching, query_handle_of};
 use culprit_checks::indexes::scan_heavy as portable;
-use culprit_model::catalog::TableStat as PortableTable;
 use culprit_model::t;
-use culprit_model::workload::QueryStat as PortableQuery;
 
 const ID: &str = "scan-heavy";
 
@@ -35,42 +33,14 @@ fn run(
     scan: &culprit_check_kit::Scan<'_>,
 ) -> culprit_model::error::Result<Vec<Finding>> {
     let scans = diagnosis::admitted_scans(source, scan)?;
-    let diagnosis = bind(source, &scans);
+    let diagnosis = bind(&scans);
     Ok(culprit_checks::analyze(scan, source.roster(), &[&diagnosis])?.into_iter().map(Finding::from).collect())
 }
 
 pub(crate) fn bind<'a>(
-    source: crate::ResolvedSnapshot<'a>,
     scans: &'a culprit_checks::indexes::filter_groups::PreparedScans<'a>,
-) -> portable::ScanHeavyCheck<'a, impl portable::Measurements> {
-    let snapshot = source.wire();
-    let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
-    let plans = crate::CheckEngines::Admitted(source.roster()).plans();
-    portable::ScanHeavyCheck::bind(
-        scans,
-        Measurements { snapshot, access, plans },
-        culprit_model::CheckId::parse(ID).expect("declared check ID"),
-    )
-}
-
-struct Measurements<'a> {
-    snapshot: &'a Snapshot,
-    access: culprit_model::engine_access::EngineAccess,
-    plans: culprit_model::engine_access::CheckPlans<'a>,
-}
-
-impl portable::Measurements for Measurements<'_> {
-    fn touching(&self, table: &PortableTable) -> Vec<portable::TableRead> {
-        let grammar = self.access.grammar();
-        check_queries_touching(self.snapshot, &table.schema, &table.name, grammar, Some(self.plans))
-            .filter(|row| !check_monitoring_query(row.query, row.plan, self.access.profile()))
-            .map(|row| portable::TableRead { position: row.position, access: row.access })
-            .collect()
-    }
-
-    fn handle(&self, query: &PortableQuery) -> culprit_check_kit::statement_handle::Handle {
-        query_handle_of(query)
-    }
+) -> portable::ScanHeavyCheck<'a> {
+    portable::ScanHeavyCheck::bind(scans, culprit_model::CheckId::parse(ID).expect("declared check ID"))
 }
 
 #[cfg(test)]
@@ -92,23 +62,7 @@ mod tests {
 
     #[test]
     fn a_late_foreign_statement_position_refuses_the_whole_scan_measurement() {
-        use super::{PortableQuery, PortableTable, portable};
-        use culprit_check_kit::{
-            Check, Contributions, Scan,
-            statement_handle::{Handle, TableAccess},
-        };
-
-        struct Reads([usize; 2]);
-
-        impl portable::Measurements for Reads {
-            fn touching(&self, _: &PortableTable) -> Vec<portable::TableRead> {
-                self.0.map(|position| portable::TableRead { position, access: TableAccess::PlanScan }).into()
-            }
-
-            fn handle(&self, query: &PortableQuery) -> Handle {
-                super::query_handle_of(query)
-            }
-        }
+        use culprit_check_kit::{Check, Contributions, Scan};
 
         let mut snapshot = frequent_table_scans();
         for query in &mut snapshot.workload.as_mut().unwrap().queries {
@@ -122,10 +76,17 @@ mod tests {
         let scans = super::diagnosis::admitted_scans(source, &scan).unwrap();
         let statement_count = scan.base().queries().len();
         assert!(statement_count >= 2);
-        let check =
-            |last| portable::ScanHeavyCheck::bind(&scans, Reads([0, last]), culprit_model::CheckId::parse(ID).unwrap());
-        assert!(check(1).run(&scan).is_ok());
-        assert!(check(statement_count).run(&scan).is_err());
+        let check = super::bind(&scans);
+        assert!(check.run(&scan).is_ok());
+
+        // A missing final observation cannot borrow the prepared reads of the longer scan.
+        let mut shortened = snapshot.clone();
+        shortened.workload.as_mut().unwrap().queries.pop();
+        let other = crate::ResolvedSnapshot::resolve(&shortened, &roster).unwrap();
+        let inputs = crate::analysis::portable::ScanInputs::new(other).unwrap();
+        let incomplete = Scan::open(inputs.base(), other.engine(), &contributions).unwrap();
+        assert_eq!(incomplete.base().queries().len(), statement_count - 1);
+        assert!(check.run(&incomplete).is_err());
     }
 
     #[test]

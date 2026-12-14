@@ -175,6 +175,27 @@ fn admitted_plan_policy_alone_selects_the_parent_for_a_filtered_partition_scan()
 }
 
 #[test]
+fn filtered_scan_selection_uses_the_admitted_plan_owners_monitoring_rules() {
+    let source = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    let roster = culprit_portable_roster::builtin_roster();
+    let plans = crate::CheckEngines::Admitted(&roster).plans();
+    let mut query = source.queries().iter().find(|q| q.plan.is_some()).unwrap().clone();
+    let local = query.plan.clone().unwrap();
+    let imported = crate::analysis::plan_fixture::for_owner(&local, culprit_portable_roster::engine_ids::MSSQL);
+    for (text, postgres) in
+        [("SELECT * FROM sys.objects WHERE object_id = 42", true), ("SELECT * FROM pg_catalog.pg_class", false)]
+    {
+        query.text = text.into();
+        for (plan, expected) in [(&local, postgres), (&imported, !postgres)] {
+            query.plan = Some(plan.clone());
+            let input = crate::analysis::support::check_query_plan(&query, Some(plans)).unwrap();
+            let reading = culprit_checks::indexes::filter_groups::PlanReading::application(0, &query, input.portable());
+            assert_eq!(reading.is_some(), expected, "{text}");
+        }
+    }
+}
+
+#[test]
 fn single_statement_selection_matches_the_catalog_scan_and_excludes_monitoring() {
     use crate::analysis::indexes::{IndexCatalogRows, scan_groups};
     use crate::analysis::support::check_query_plan;
@@ -204,12 +225,13 @@ fn single_statement_selection_matches_the_catalog_scan_and_excludes_monitoring()
                 },
             )
         };
-        assert_eq!(select(PlanReading { position, query, input: plan.portable() }), expected);
+        let selected = PlanReading::application(position, query, plan.portable()).map(select).unwrap_or_default();
+        assert_eq!(selected, expected);
         if !expected.is_empty() {
             let mut monitor = query.clone();
             monitor.text = "SELECT * FROM pg_catalog.pg_class".into();
             let input = check_query_plan(&monitor, Some(plans)).unwrap();
-            assert!(select(PlanReading { position, query: &monitor, input: input.portable() }).is_empty());
+            assert!(PlanReading::application(position, &monitor, input.portable()).is_none());
         }
     }
 }

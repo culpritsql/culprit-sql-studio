@@ -721,29 +721,18 @@ mod tests {
     #[test]
     fn a_digest_lists_the_heaviest_queries_first() {
         let r = report();
-        let d = {
-            let report: &crate::Report = &r;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
-            crate::analysis::digest_in(&crate::ResolvedReport::resolve(report, &roster).unwrap(), None, 3, 2).unwrap()
-        };
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedReport::resolve(&r, &roster).unwrap();
+        let d = crate::analysis::digest_in(&source, None, 3, 2).unwrap();
         assert_eq!(d.top_queries.len(), 2);
         assert!(d.top_queries[0].total_ms >= d.top_queries[1].total_ms);
-        let heaviest = {
-            let snapshot: &crate::SnapshotDraft = &r.snapshot;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            let owner = roster.require(&snapshot.server.engine).unwrap();
-            crate::analysis::support::app_queries_in(
-                snapshot,
-                culprit_model::engine_access::EngineAccess::admitted(owner),
-            )
-        }
-        .max_by(|a, b| a.total_time_ms.total_cmp(&b.total_time_ms))
-        .expect("a query");
+        let heaviest = crate::analysis::support::app_queries_in(&r.snapshot, source.snapshot().access())
+            .max_by(|a, b| a.total_time_ms.total_cmp(&b.total_time_ms))
+            .expect("a query");
         let first = &d.top_queries[0];
         assert_eq!(first.id, heaviest.id);
-        assert_eq!(first.label, crate::analysis::support::query_handle(heaviest));
+        let rules = source.policies().plan_for_engine(source.snapshot().engine());
+        assert_eq!(first.label, rules.query_handle_of(heaviest).words());
         assert!(first.db_time_share.is_some_and(|s| s > 0.0 && s <= 1.0));
         assert!(!first.statement.contains('\n') && first.statement.chars().count() <= STATEMENT_CHARS);
         // Every finding about it, by subject or by the queries it names.
