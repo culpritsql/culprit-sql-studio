@@ -2,7 +2,7 @@
 use crate::family::iso_seconds;
 use crate::row_helpers::{flag, opt_text, string};
 use crate::scan::CatalogChange;
-use culprit_model::period::epoch;
+use culprit_model::{events::EventTable, period::epoch};
 use culprit_protocol::NativeRow;
 
 pub const RECORDED_MAX_INDEXES: usize = 200;
@@ -47,7 +47,7 @@ pub fn recorded_indexes_sql() -> String {
 
 pub fn decode_index_created(row: &impl NativeRow) -> Option<CatalogChange> {
     let at = opt_text(row, "at")?;
-    let table = format!("{}.{}", string(row, "schema"), string(row, "table_name"));
+    let table = EventTable::new(string(row, "schema"), string(row, "table_name"));
     let index = string(row, "index_name");
     Some(CatalogChange::IndexCreated { at, table, index })
 }

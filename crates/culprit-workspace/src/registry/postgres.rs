@@ -160,3 +160,33 @@ mod fixtures;
 
 #[cfg(test)]
 mod scan;
+
+#[test]
+fn dated_postgres_indexes_keep_the_original_schema_table_and_index_boundaries() {
+    use culprit_core::facts::postgres::bind_catalog_change;
+    use culprit_model::events::EventTable;
+    use culprit_postgres_knowledge::interactive::decode_index_created;
+
+    let event = |schema: &str, table: &str, index: &str| {
+        let row = fixtures::row(&[
+            ("schema", Some(schema)),
+            ("table_name", Some(table)),
+            ("index_name", Some(index)),
+            ("at", Some("2026-01-01T00:00:00Z")),
+        ]);
+        bind_catalog_change(decode_index_created(&row).unwrap())
+    };
+
+    let ordinary = event("public", "orders", "idx_orders_date");
+    assert_eq!(ordinary.id, "index:public.orders.idx_orders_date:2026-01-01T00:00:00Z");
+    let schema = event("sales.eu", "orders", "recent");
+    let table = event("sales", "eu.orders", "recent");
+    let index = event("sales", "eu", "orders.recent");
+    assert_ne!(schema.id, table.id);
+    assert_ne!(table.id, index.id);
+    assert_ne!(schema.id, index.id);
+    assert_eq!(schema.table, Some(EventTable::new("sales.eu", "orders")));
+    assert_eq!(table.table, Some(EventTable::new("sales", "eu.orders")));
+    assert_eq!(index.table, Some(EventTable::new("sales", "eu")));
+    assert_eq!(index.object.as_deref(), Some("orders.recent"));
+}
