@@ -6,11 +6,11 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use super::{capture_page_waits, wait_focus_from};
 use crate::registry::mssql::MssqlBinding;
 use culprit_core::{
-    TelemetryProvider,
+    Observation, ObservationBody, TelemetryProvider,
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
-use culprit_model::identity::NativeIdentity;
+use culprit_model::{CaptureIdentity, identity::NativeIdentity, resources::SequenceCapacity};
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native};
 use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
 
@@ -101,4 +101,46 @@ async fn focused_wait_capture_binds_original_focus_scope_through_installed_bindi
     assert_eq!(records.len(), 1);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_page_authority(&described, records.into_iter().next().unwrap());
+}
+
+#[tokio::test]
+async fn page_wait_population_rejects_an_unrelated_body_under_the_same_source_and_key() {
+    let row = native::page_wait(42, "PAGELATCH_EX", "7:1:4144");
+    let (source, mut pages) = capture_page_waits(native::coordinator_replies(vec![row])).await;
+    let page = pages.pop().unwrap();
+    let record = Observation::engine_sample(
+        source.source.clone(),
+        page.key().unwrap(),
+        EngineFact::Mssql(MssqlFact::PageWait(Box::new(page))),
+    );
+    assert_page_authority(&source, TelemetryRecord::Operational(record));
+}
+
+fn assert_page_authority(source: &CollectionDescription, record: TelemetryRecord) {
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&source.target.engine()).unwrap();
+    let capture = CaptureIdentity { observation_id: "page-authority".into(), revision: None };
+    let exported = ExportedRecord::new_in(source, &capture, record, owner).unwrap();
+    exported.record.validate_retained_native_row(source).unwrap();
+
+    let TelemetryRecord::Operational(row) = exported.record else { panic!("expected page wait") };
+    let unrelated = Observation::sample(
+        row.source,
+        row.key,
+        ObservationBody::Sequence(SequenceCapacity {
+            name: "order_no".into(),
+            table: None,
+            current: "5".into(),
+            increment: "1".into(),
+            minimum: "1".into(),
+            maximum: "100".into(),
+            cycles: false,
+            allocated: true,
+        }),
+    );
+    assert!(unrelated.is_valid());
+    let substituted = TelemetryRecord::Operational(unrelated);
+    assert!(ExportedRecord::new_in(source, &capture, substituted.clone(), owner).is_err());
+    assert!(substituted.validate_retained_native_row(source).is_err());
 }
