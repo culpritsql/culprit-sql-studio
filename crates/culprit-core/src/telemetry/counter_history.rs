@@ -257,8 +257,7 @@ impl CounterIncidentFrame {
                 Ok(Some(Self::Postgres(AdjacentCounters::new(scope, bounds, readings))))
             }
             CounterHistorySource::MysqlOperational => {
-                let readings = mysql::operational_readings(header, rows)?;
-                Ok(Some(Self::MysqlOperational(AdjacentCounters::new(scope, bounds, readings))))
+                Self::from_operational_capture(scope, bounds, header, rows).map(Some)
             }
         }
     }
