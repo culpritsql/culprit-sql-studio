@@ -236,40 +236,6 @@ impl<Read> YugabyteFact<Read> {
         }
     }
 
-    pub fn is_valid_sample(&self) -> bool {
-        match self {
-            Self::Termination(point) => point.is_valid(),
-            Self::MaintenanceProgress(point) => point.is_valid(),
-            Self::ActivityHistory(_)
-            | Self::TerminationHistory(_)
-            | Self::NodeResources(_)
-            | Self::MaintenanceProgressRead(_) => false,
-        }
-    }
-
-    pub fn matches_sample_key(&self, key: &str) -> bool {
-        match self {
-            Self::Termination(point) => point.key().is_ok_and(|expected| expected == key),
-            Self::MaintenanceProgress(point) => point.key().is_ok_and(|expected| expected == key),
-            _ => false,
-        }
-    }
-
-    pub fn matches_sample_source(&self, source: &str) -> bool {
-        match self {
-            Self::Termination(_) => source == YB_TERMINATED_QUERIES_SOURCE,
-            Self::MaintenanceProgress(point) => point.is_valid(),
-            _ => false,
-        }
-    }
-
-    pub fn default_sample_scope(&self) -> MeasurementScope {
-        match self {
-            Self::Termination(_) => MeasurementScope::Server,
-            _ => MeasurementScope::Database,
-        }
-    }
-
     pub fn is_operational_health(&self) -> bool {
         false
     }
@@ -441,6 +407,34 @@ impl<Read> YugabyteFact<Read> {
     }
 }
 
+impl<Read> culprit_protocol::SamplePayload for YugabyteFact<Read> {
+    fn sample_scope(&self) -> MeasurementScope {
+        match self {
+            Self::Termination(_) => MeasurementScope::Server,
+            _ => MeasurementScope::Database,
+        }
+    }
+
+    fn valid_sample_from(&self, source: &str) -> bool {
+        match self {
+            Self::Termination(point) => source == YB_TERMINATED_QUERIES_SOURCE && point.is_valid(),
+            Self::MaintenanceProgress(point) => point.is_valid(),
+            Self::ActivityHistory(_)
+            | Self::TerminationHistory(_)
+            | Self::NodeResources(_)
+            | Self::MaintenanceProgressRead(_) => false,
+        }
+    }
+
+    fn matches_sample_key(&self, key: &str) -> bool {
+        match self {
+            Self::Termination(point) => point.key().is_ok_and(|expected| expected == key),
+            Self::MaintenanceProgress(point) => point.key().is_ok_and(|expected| expected == key),
+            _ => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,9 +469,10 @@ mod tests {
             ),
         );
         let replayed: YugabyteFact<()> = serde_json::from_str(&wire).unwrap();
+        use culprit_protocol::SamplePayload;
         assert!(replayed.matches_sample_key(key));
-        assert!(replayed.matches_sample_source(YB_TERMINATED_QUERIES_SOURCE));
-        assert!(!replayed.matches_sample_source(YB_SERVERS_METRICS_SOURCE));
+        assert!(replayed.valid_sample_from(YB_TERMINATED_QUERIES_SOURCE));
+        assert!(!replayed.valid_sample_from(YB_SERVERS_METRICS_SOURCE));
         assert!(!replayed.is_operational_health());
         assert!(replayed.commit_context_summary().is_none());
 

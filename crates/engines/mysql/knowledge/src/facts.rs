@@ -99,18 +99,6 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         }
     }
 
-    pub fn is_valid_sample(&self) -> bool {
-        match self {
-            Self::MysqlErrorLog(obs) => obs.is_valid(),
-            Self::MysqlScheduledEvent(point) => point.is_valid(),
-            Self::MysqlGroupReplication(point) => point.is_valid(),
-            Self::MariadbGalera(point) => point.is_valid(),
-            Self::SessionMemory(obs) => obs.is_valid(),
-            Self::CurrentRequestWork(point) => point.is_valid(),
-            _ => false,
-        }
-    }
-
     /// Only the registered instance sources produce these live samples. A retained
     /// error log can also be qualified by its enclosing import, outside this path.
     pub fn instance_record(&self) -> culprit_model::Result<(&'static str, String)> {
@@ -136,37 +124,11 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         }
     }
 
-    pub fn matches_sample_key(&self, key: &str) -> bool {
-        self.sample_key().is_ok_and(|expected| expected == key)
-    }
-
-    pub fn matches_sample_source(&self, source: &str) -> bool {
-        match self {
-            Self::MysqlErrorLog(_) => true,
-            Self::MysqlScheduledEvent(_) => source == crate::jobs::SOURCE,
-            Self::MysqlGroupReplication(point) => source == point.source(),
-            Self::MariadbGalera(point) => source == point.source(),
-            Self::SessionMemory(obs) => obs.source == source,
-            Self::CurrentRequestWork(point) => point.is_valid(),
-            _ => false,
-        }
-    }
-
     pub fn redact_sample(&mut self) {
         match self {
             Self::MysqlErrorLog(obs) => obs.redact(),
             Self::CurrentRequestWork(obs) => obs.redact(culprit_mysql_portable::PROFILE.grammar()),
             _ => {}
-        }
-    }
-
-    pub fn default_sample_scope(&self) -> MeasurementScope {
-        match self {
-            Self::MysqlErrorLog(_)
-            | Self::MysqlGroupReplication(_)
-            | Self::MariadbGalera(_)
-            | Self::SessionMemory(_) => MeasurementScope::Server,
-            _ => MeasurementScope::Database,
         }
     }
 
@@ -229,5 +191,33 @@ impl<Row: ScheduledEventRecord, Read, Focus> MysqlFact<Row, Read, Focus> {
             Self::ScheduledEvents { snapshot, read_complete } => snapshot.is_valid_read(*read_complete),
             _ => false,
         }
+    }
+}
+
+impl<Row, Read, Focus> culprit_protocol::SamplePayload for MysqlFact<Row, Read, Focus> {
+    fn sample_scope(&self) -> MeasurementScope {
+        match self {
+            Self::MysqlErrorLog(_)
+            | Self::MysqlGroupReplication(_)
+            | Self::MariadbGalera(_)
+            | Self::SessionMemory(_) => MeasurementScope::Server,
+            _ => MeasurementScope::Database,
+        }
+    }
+
+    fn valid_sample_from(&self, source: &str) -> bool {
+        match self {
+            Self::MysqlErrorLog(obs) => obs.is_valid(),
+            Self::MysqlScheduledEvent(point) => source == crate::jobs::SOURCE && point.is_valid(),
+            Self::MysqlGroupReplication(point) => source == point.source() && point.is_valid(),
+            Self::MariadbGalera(point) => source == point.source() && point.is_valid(),
+            Self::SessionMemory(obs) => obs.source == source && obs.is_valid(),
+            Self::CurrentRequestWork(point) => point.is_valid(),
+            _ => false,
+        }
+    }
+
+    fn matches_sample_key(&self, key: &str) -> bool {
+        self.sample_key().is_ok_and(|expected| expected == key)
     }
 }

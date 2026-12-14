@@ -216,36 +216,15 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn is_valid_sample(&self) -> bool {
+    /// Select the physical sample owner once. SQLite currently contributes snapshot facts only.
+    pub(crate) fn sample_payload(&self) -> Option<&dyn culprit_protocol::SamplePayload> {
         match self {
-            Self::Mssql(fact) => fact.is_valid_sample(),
-            Self::Postgres(fact) => fact.is_valid_sample(),
-            Self::Mysql(fact) => fact.is_valid_sample(),
-            Self::Yugabyte(fact) => fact.is_valid_sample(),
-            Self::Clickhouse(fact) => fact.is_valid_sample(),
-            Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn matches_sample_key(&self, key: &str) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.matches_sample_key(key),
-            Self::Postgres(fact) => fact.matches_sample_key(key),
-            Self::Mysql(fact) => fact.matches_sample_key(key),
-            Self::Yugabyte(fact) => fact.matches_sample_key(key),
-            Self::Clickhouse(fact) => fact.matches_sample_key(key),
-            Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn matches_sample_source(&self, source: &str) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.matches_sample_source(source),
-            Self::Postgres(fact) => fact.matches_sample_source(source),
-            Self::Mysql(fact) => fact.matches_sample_source(source),
-            Self::Yugabyte(fact) => fact.matches_sample_source(source),
-            Self::Clickhouse(fact) => fact.matches_sample_source(source),
-            Self::Sqlite(_) => false,
+            Self::Mssql(fact) => Some(fact),
+            Self::Postgres(fact) => Some(fact),
+            Self::Mysql(fact) => Some(fact),
+            Self::Yugabyte(fact) => Some(fact),
+            Self::Clickhouse(fact) => Some(fact),
+            Self::Sqlite(_) => None,
         }
     }
 
@@ -274,17 +253,6 @@ impl EngineFact {
             Self::Yugabyte(_) | Self::Sqlite(_) => {}
         }
         fields.into_references()
-    }
-
-    pub(crate) fn default_sample_scope(&self) -> culprit_model::MeasurementScope {
-        match self {
-            Self::Mssql(fact) => fact.default_sample_scope(),
-            Self::Postgres(fact) => fact.default_sample_scope(),
-            Self::Mysql(fact) => fact.default_sample_scope(),
-            Self::Yugabyte(fact) => fact.default_sample_scope(),
-            Self::Clickhouse(fact) => fact.default_sample_scope(),
-            Self::Sqlite(_) => culprit_model::MeasurementScope::Database,
-        }
     }
 
     pub fn is_jobs_scope(&self) -> bool {

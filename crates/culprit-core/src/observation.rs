@@ -99,7 +99,7 @@ impl Observation {
     }
 
     pub fn sample(source: impl Into<SourceId>, key: impl Into<String>, body: ObservationBody) -> Self {
-        let scope = body.default_sample_scope();
+        let scope = body.sample_scope();
         Self { source: source.into(), key: key.into(), scope, identity: None, window: None, coverage: None, body }
     }
 
@@ -206,21 +206,23 @@ impl Observation {
     }
 
     pub fn is_valid_sample(&self) -> bool {
-        if matches!(&self.body, ObservationBody::StatementCounters(_)) {
-            return self.statement_point().is_some();
-        }
-        self.observed_sample().is_valid()
-            && self.body.is_valid_sample()
-            && match &self.body {
-                ObservationBody::DeclaredSample(sample) => {
-                    sample.coordinates() == (self.source.as_str(), self.key.as_str())
-                        && self.scope == MeasurementScope::Database
-                        && self.identity.is_none()
-                        && self.window.is_none()
-                        && self.coverage.is_none()
-                }
-                body => body.matches_sample_key(&self.key) && body.matches_sample_source(&self.source),
+        let sample = self.observed_sample();
+        match &self.body {
+            ObservationBody::StatementCounters(_) => self.statement_point().is_some(),
+            ObservationBody::Engine(fact) => {
+                fact.sample_payload().is_some_and(|owner| sample.matches_payload(self.scope, owner))
             }
+            ObservationBody::DeclaredSample(point) => {
+                sample.is_valid()
+                    && point.is_valid()
+                    && point.coordinates() == (self.source.as_str(), self.key.as_str())
+                    && self.scope == MeasurementScope::Database
+                    && self.identity.is_none()
+                    && self.window.is_none()
+                    && self.coverage.is_none()
+            }
+            body => sample.is_valid() && self.scope == body.sample_scope() && body.accepts_portable_sample(&sample),
+        }
     }
 }
 
@@ -319,7 +321,7 @@ impl ObservationBody {
         }
     }
 
-    pub(crate) fn default_sample_scope(&self) -> MeasurementScope {
+    fn sample_scope(&self) -> MeasurementScope {
         match self {
             Self::OperationalSpace(space) => match space.scope {
                 FileScope::Database => MeasurementScope::Database,
@@ -328,33 +330,31 @@ impl ObservationBody {
             Self::CounterSample(sample) => sample.scope,
             Self::StatementCounters(sample) => sample.scope,
             Self::CounterSet(set) => set.scope,
-            Self::Engine(fact) => fact.default_sample_scope(),
+            Self::CatalogCounters(point) => point.counters.scope,
+            Self::RuntimeDistribution(point) => point.scope,
+            Self::Engine(fact) => fact.sample_payload().map_or(MeasurementScope::Unknown, |owner| owner.sample_scope()),
             _ => MeasurementScope::Database,
         }
     }
 
-    pub fn is_valid_sample(&self) -> bool {
-        let name = |value: &str| value.len() <= 2048;
+    fn accepts_portable_sample(&self, sample: &culprit_protocol::ObservedSample<'_>) -> bool {
+        let source = sample.source.as_str();
+        let same_key = |key: Result<String>| key.is_ok_and(|value| value == sample.key);
         match self {
-            Self::OperationalSpace(space) => space.is_valid(),
-            Self::Sequence(sequence) => {
-                name(&sequence.name)
-                    && sequence.table.as_deref().is_none_or(name)
-                    && [&sequence.current, &sequence.increment, &sequence.minimum, &sequence.maximum]
-                        .into_iter()
-                        .all(|value| value.len() <= 40 && value.parse::<i128>().is_ok())
-            }
+            Self::OperationalSpace(space) => space.is_valid() && space.matches_sample_source(source),
+            Self::Sequence(sequence) => sequence.is_valid_sample(),
             Self::CounterSample(counter) => counter.is_valid(),
-            Self::StatementCounters(counters) => counters.is_valid(),
-            Self::RuntimeDistribution(obs) => obs.is_valid(),
-            Self::DiagnosticRevision(revision) => revision.is_valid(),
-            Self::DeclaredSample(sample) => sample.is_valid(),
+            Self::RuntimeDistribution(point) => point.distribution.source == source && same_key(point.key()),
+            Self::DiagnosticRevision(revision) => revision.id == sample.key && revision.is_valid(),
             Self::CounterSet(counters) => {
-                culprit_mssql::resources::counter_samples::counter_set_has_valid_payload(counters)
+                same_key(counters.key())
+                    && culprit_mssql::resources::counter_samples::counter_set_matches_source(counters, source)
             }
-            Self::CatalogCounters(counters) => counters.is_valid(),
-            Self::Engine(fact) => fact.is_valid_sample(),
-            Self::Space(_)
+            Self::CatalogCounters(point) => point.is_valid() && same_key(point.catalog.key()),
+            Self::StatementCounters(_)
+            | Self::Engine(_)
+            | Self::DeclaredSample(_)
+            | Self::Space(_)
             | Self::Counter(_)
             | Self::LogFailure(_)
             | Self::IndexUsageScope(_)
@@ -368,31 +368,6 @@ impl ObservationBody {
     /// These samples use a provider-supplied key rather than a key derived from their payload.
     pub(crate) fn has_provider_sample_key(&self) -> bool {
         matches!(self, Self::OperationalSpace(_) | Self::Sequence(_) | Self::CounterSample(_))
-    }
-
-    pub(crate) fn matches_sample_key(&self, key: &str) -> bool {
-        let expected = match self {
-            Self::Engine(fact) => return fact.matches_sample_key(key),
-            Self::CounterSet(counters) => counters.key(),
-            Self::CatalogCounters(counters) => counters.catalog.key(),
-            Self::StatementCounters(counters) => counters.key(),
-            Self::RuntimeDistribution(obs) => obs.key(),
-            Self::DiagnosticRevision(revision) => Ok(revision.id.clone()),
-            _ => return self.has_provider_sample_key(),
-        };
-        expected.is_ok_and(|expected| expected == key)
-    }
-
-    pub(crate) fn matches_sample_source(&self, source: &str) -> bool {
-        match self {
-            Self::Engine(fact) => fact.matches_sample_source(source),
-            Self::CounterSet(sample) => {
-                culprit_mssql::resources::counter_samples::counter_set_matches_source(sample, source)
-            }
-            Self::OperationalSpace(space) => space.matches_sample_source(source),
-            Self::RuntimeDistribution(obs) => obs.distribution.source == source,
-            _ => self.is_valid_sample(),
-        }
     }
 
     pub(crate) fn redact_sample(&mut self, profile: &culprit_model::Profile) {

@@ -192,7 +192,8 @@ fn sqlite_file_health_keeps_its_current_wire_tag_and_cannot_be_a_publication_hea
     assert_eq!(serde_json::to_value(&fact).unwrap(), wire);
     assert_eq!(fact.as_file_health().unwrap().wal_bytes, Some(0.0));
     assert_eq!(fact.singleton_envelope(), Some(("wal_file", culprit_model::MeasurementScope::Database)));
-    assert!(!fact.is_valid_sample());
+    assert!(fact.sample_payload().is_none());
+    assert!(!Observation::engine_sample("wal_file", "health", fact.clone()).is_valid_sample());
     let source = SourceObservation::Snapshot {
         snapshot: StateSnapshotDescription {
             dataset: SnapshotDataset::Operational,

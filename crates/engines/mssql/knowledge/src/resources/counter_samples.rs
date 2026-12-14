@@ -9,7 +9,7 @@ use super::processor::{
 use crate::resources::numa_nodes::NumaNodeRead;
 use culprit_model::native_counters::NativeCounterSet;
 
-pub fn counter_set_has_valid_payload(sample: &NativeCounterSet) -> bool {
+fn counter_set_has_valid_payload(sample: &NativeCounterSet) -> bool {
     sample.is_valid()
         && (!cpu_pool_candidate(sample) || MssqlCpuPoolPoint::from_sample(sample).is_ok())
         && (!cpu_history_candidate(sample) || MssqlCpuHistoryPoint::from_sample(sample).is_ok())
@@ -18,6 +18,9 @@ pub fn counter_set_has_valid_payload(sample: &NativeCounterSet) -> bool {
 }
 
 pub fn counter_set_matches_source(sample: &NativeCounterSet, source: &str) -> bool {
+    if !counter_set_has_valid_payload(sample) {
+        return false;
+    }
     if cpu_pool_candidate(sample) {
         source == MSSQL_CPU_POOLS_SOURCE
     } else if cpu_history_candidate(sample) {
@@ -29,7 +32,7 @@ pub fn counter_set_matches_source(sample: &NativeCounterSet, source: &str) -> bo
     } else if process_cpu_candidate(sample) {
         source == PROCESSOR_TOPOLOGY_SOURCE
     } else {
-        counter_set_has_valid_payload(sample)
+        true
     }
 }
 

@@ -510,52 +510,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
         }
     }
 
-    pub fn is_valid_sample(&self) -> bool {
-        match self {
-            Self::ReadableSecondaryRecovery(point) => point.is_valid(),
-            Self::MssqlDatabaseFile(file) => file.is_valid(),
-            Self::DatabaseProperties(point) => point.is_valid(),
-            Self::MssqlInstanceResources(point) => point.is_valid(),
-            Self::MssqlWorkerStarvation(point) => point.is_valid(),
-            Self::MssqlCurrentExecutionProfile(point) => point.is_valid(),
-            Self::MssqlOutOfMemory(obs) => obs.is_valid(),
-            Self::MssqlExtendedEvent(obs) => obs.is_valid(),
-            Self::MssqlAgentJob(point) => point.is_valid(),
-            Self::MssqlAgentStep(point) => point.is_valid(),
-            Self::MssqlAgentHistory(point) => point.is_valid(),
-            Self::MssqlAgentContext(point) => point.is_valid(),
-            Self::MssqlCdc(point) => point.is_valid(),
-            Self::MssqlChangeFeed(point) => point.is_valid(),
-            Self::MssqlBackupHistory(point) => point.is_valid(),
-            Self::MssqlColumnstoreRowgroup(point) => point.is_valid(),
-            Self::MssqlTableMemory(point) => point.is_valid(),
-            Self::MssqlFullTextPopulation(point) => point.is_valid(),
-            Self::MssqlCleanupHorizon(horizon) => horizon.is_valid(),
-            Self::MssqlPersistentVersionStore(store) => store.is_valid(),
-            Self::MssqlStatementGrants(grants) => grants.is_valid(),
-            Self::MssqlCacheEntryMemory(entry) => entry.is_valid(),
-            Self::MssqlIndexOperations(index) => index.is_valid(),
-            Self::MssqlTable(table) => table.is_valid(),
-            Self::MssqlStatistics(statistics) => statistics.is_valid(),
-            Self::MssqlIndex(index) => index.is_valid(),
-            Self::MssqlMissingIndex(index) => index.is_valid(),
-            Self::MssqlQueryCompilation(compilation) => compilation.is_valid(),
-            Self::HyperscaleLogComponent(point) => point.is_valid(),
-            Self::MssqlCachedRuntime(runtime) => runtime.is_valid(),
-            Self::CompilerWaiter(waiter) => waiter.is_valid(),
-            Self::PageWait(obs) => obs.is_valid(),
-            Self::PageWaitWriters(obs) => obs.is_valid(),
-            Self::PageTaskHolders(obs) => obs.is_valid(),
-            Self::TaskSpace(obs) => obs.is_valid(),
-            Self::ConfiguredLogRateLimits(point) => point.is_valid(),
-            Self::ExecutionGrant(grant) => grant.is_valid(),
-            Self::Queue(queue) => queue.is_valid(),
-            Self::FileIo(counters) => counters.is_valid(),
-            Self::CurrentRequestWork(point) => point.is_valid(),
-            _ => false,
-        }
-    }
-
     /// The sample carries its own key unless its source supplies a separate envelope key.
     pub fn sample_key(&self) -> culprit_model::Result<String> {
         match self {
@@ -596,51 +550,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
             Self::ExecutionGrant(grant) => grant.key(),
             Self::CurrentRequestWork(point) => point.key(),
             _ => Err(crate::row::invalid_data()),
-        }
-    }
-
-    pub fn matches_sample_key(&self, key: &str) -> bool {
-        match self {
-            Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) | Self::Queue(_) | Self::FileIo(_) => {
-                true
-            }
-            _ => self.sample_key().is_ok_and(|expected| expected == key),
-        }
-    }
-
-    pub fn matches_sample_source(&self, source: &str) -> bool {
-        match self {
-            Self::ReadableSecondaryRecovery(_) => source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE,
-            Self::MssqlCdc(point) => source == point.source(),
-            Self::MssqlChangeFeed(point) => source == point.source(),
-            Self::MssqlBackupHistory(_) => source == crate::backup_history::SOURCE,
-            Self::MssqlColumnstoreRowgroup(_) => source == crate::columnstore_rowgroups::SOURCE,
-            Self::MssqlTableMemory(_) => source == crate::operations::table_memory::MSSQL_TABLE_MEMORY_SOURCE,
-            Self::MssqlFullTextPopulation(_) => {
-                source == crate::operations::full_text_populations::MSSQL_FULL_TEXT_POPULATIONS_SOURCE
-            }
-            Self::MssqlAgentJob(_) => source == crate::agent_jobs::JOBS,
-            Self::MssqlAgentStep(_) => source == crate::agent_jobs::STEPS,
-            Self::MssqlAgentHistory(_) => source == crate::agent_jobs::HISTORY,
-            Self::MssqlAgentContext(_) => source == crate::agent_jobs::CONTEXT,
-            Self::CompilerWaiter(_) => source == crate::read_sources::query_store::COMPILATION_GATEWAYS.id,
-            Self::MssqlWorkerStarvation(_) => source == crate::read_sources::activity::WORKER_QUEUE.id,
-            Self::MssqlCurrentExecutionProfile(_) => {
-                source == crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE
-            }
-            Self::HyperscaleLogComponent(_) => {
-                source == crate::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE
-            }
-            Self::DatabaseProperties(_) => source == crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
-            Self::MssqlDatabaseFile(_) => source == crate::pressure_checks::allocation::FILE_CAPACITY_SOURCE,
-            Self::MssqlInstanceResources(_) => source == crate::resources::instance::INSTANCE_RESOURCES_SOURCE,
-            Self::PageWait(obs) => obs.source == source,
-            Self::PageTaskHolders(point) => point.page.as_ref().is_none_or(|page| page.source == source),
-            Self::PageWaitWriters(point) => point.page.as_ref().is_none_or(|page| page.source == source),
-            Self::TaskSpace(obs) => obs.source == source,
-            Self::ConfiguredLogRateLimits(_) => source == crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE,
-            Self::ExecutionGrant(grant) => grant.source == source,
-            _ => self.is_valid_sample(),
         }
     }
 
@@ -1069,23 +978,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
         matches!(self, Self::MssqlAgentJobsScope { .. })
     }
 
-    pub fn default_sample_scope(&self) -> culprit_model::MeasurementScope {
-        use culprit_model::MeasurementScope;
-        match self {
-            Self::MssqlInstanceResources(_)
-            | Self::MssqlWorkerStarvation(_)
-            | Self::MssqlOutOfMemory(_)
-            | Self::MssqlExtendedEvent(_)
-            | Self::MssqlAgentJob(_)
-            | Self::MssqlAgentStep(_)
-            | Self::MssqlAgentHistory(_)
-            | Self::MssqlAgentContext(_)
-            | Self::CompilerWaiter(_)
-            | Self::TaskSpace(_) => MeasurementScope::Server,
-            _ => MeasurementScope::Database,
-        }
-    }
-
     pub fn is_operational_health(&self) -> bool {
         false
     }
@@ -1167,6 +1059,106 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
             Self::MssqlTuningRecommendation(v) => v.redact_for_grammar(grammar),
             Self::MssqlTuningQueryHint(v) => v.redact_for_grammar(grammar),
             _ => {}
+        }
+    }
+}
+
+impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session> culprit_protocol::SamplePayload
+    for MssqlFact<RequestPoint<NativeSession, Lock>, Source, Row, Session>
+{
+    fn sample_scope(&self) -> culprit_model::MeasurementScope {
+        use culprit_model::MeasurementScope;
+        match self {
+            Self::MssqlInstanceResources(_)
+            | Self::MssqlWorkerStarvation(_)
+            | Self::MssqlOutOfMemory(_)
+            | Self::MssqlExtendedEvent(_)
+            | Self::MssqlAgentJob(_)
+            | Self::MssqlAgentStep(_)
+            | Self::MssqlAgentHistory(_)
+            | Self::MssqlAgentContext(_)
+            | Self::CompilerWaiter(_)
+            | Self::TaskSpace(_) => MeasurementScope::Server,
+            _ => MeasurementScope::Database,
+        }
+    }
+
+    fn valid_sample_from(&self, source: &str) -> bool {
+        match self {
+            Self::ReadableSecondaryRecovery(point) => {
+                source == culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE && point.is_valid()
+            }
+            Self::MssqlDatabaseFile(file) => {
+                source == crate::pressure_checks::allocation::FILE_CAPACITY_SOURCE && file.is_valid()
+            }
+            Self::DatabaseProperties(point) => {
+                source == crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE && point.is_valid()
+            }
+            Self::MssqlInstanceResources(point) => {
+                source == crate::resources::instance::INSTANCE_RESOURCES_SOURCE && point.is_valid()
+            }
+            Self::MssqlWorkerStarvation(point) => {
+                source == crate::read_sources::activity::WORKER_QUEUE.id && point.is_valid()
+            }
+            Self::MssqlCurrentExecutionProfile(point) => {
+                source == crate::request_work::execution_profile::CURRENT_EXECUTION_PROFILE_SOURCE && point.is_valid()
+            }
+            Self::MssqlOutOfMemory(obs) => obs.is_valid(),
+            Self::MssqlExtendedEvent(obs) => obs.is_valid(),
+            Self::MssqlAgentJob(point) => source == crate::agent_jobs::JOBS && point.is_valid(),
+            Self::MssqlAgentStep(point) => source == crate::agent_jobs::STEPS && point.is_valid(),
+            Self::MssqlAgentHistory(point) => source == crate::agent_jobs::HISTORY && point.is_valid(),
+            Self::MssqlAgentContext(point) => source == crate::agent_jobs::CONTEXT && point.is_valid(),
+            Self::MssqlCdc(point) => source == point.source() && point.is_valid(),
+            Self::MssqlChangeFeed(point) => source == point.source() && point.is_valid(),
+            Self::MssqlBackupHistory(point) => source == crate::backup_history::SOURCE && point.is_valid(),
+            Self::MssqlColumnstoreRowgroup(point) => source == crate::columnstore_rowgroups::SOURCE && point.is_valid(),
+            Self::MssqlTableMemory(point) => {
+                source == crate::operations::table_memory::MSSQL_TABLE_MEMORY_SOURCE && point.is_valid()
+            }
+            Self::MssqlFullTextPopulation(point) => {
+                source == crate::operations::full_text_populations::MSSQL_FULL_TEXT_POPULATIONS_SOURCE
+                    && point.is_valid()
+            }
+            Self::MssqlCleanupHorizon(horizon) => horizon.is_valid(),
+            Self::MssqlPersistentVersionStore(store) => store.is_valid(),
+            Self::MssqlStatementGrants(grants) => grants.is_valid(),
+            Self::MssqlCacheEntryMemory(entry) => entry.is_valid(),
+            Self::MssqlIndexOperations(index) => index.is_valid(),
+            Self::MssqlTable(table) => table.is_valid(),
+            Self::MssqlStatistics(statistics) => statistics.is_valid(),
+            Self::MssqlIndex(index) => index.is_valid(),
+            Self::MssqlMissingIndex(index) => index.is_valid(),
+            Self::MssqlQueryCompilation(compilation) => compilation.is_valid(),
+            Self::HyperscaleLogComponent(point) => {
+                source == crate::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE
+                    && point.is_valid()
+            }
+            Self::MssqlCachedRuntime(runtime) => runtime.is_valid(),
+            Self::CompilerWaiter(waiter) => {
+                source == crate::read_sources::query_store::COMPILATION_GATEWAYS.id && waiter.is_valid()
+            }
+            Self::PageWait(obs) => obs.source == source && obs.is_valid(),
+            Self::PageWaitWriters(obs) => obs.page.as_ref().is_none_or(|page| page.source == source) && obs.is_valid(),
+            Self::PageTaskHolders(obs) => obs.page.as_ref().is_none_or(|page| page.source == source) && obs.is_valid(),
+            Self::TaskSpace(obs) => obs.source == source && obs.is_valid(),
+            Self::ConfiguredLogRateLimits(point) => {
+                source == crate::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE && point.is_valid()
+            }
+            Self::ExecutionGrant(grant) => grant.source == source && grant.is_valid(),
+            Self::Queue(queue) => queue.is_valid(),
+            Self::FileIo(counters) => counters.is_valid(),
+            Self::CurrentRequestWork(point) => point.is_valid(),
+            _ => false,
+        }
+    }
+
+    fn matches_sample_key(&self, key: &str) -> bool {
+        match self {
+            Self::MssqlCleanupHorizon(_) | Self::MssqlPersistentVersionStore(_) | Self::Queue(_) | Self::FileIo(_) => {
+                true
+            }
+            _ => self.sample_key().is_ok_and(|expected| expected == key),
         }
     }
 }
