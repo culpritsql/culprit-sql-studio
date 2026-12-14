@@ -3,9 +3,9 @@
 use culprit_check_kit::{CheckDecl, SignalGradeKind};
 use culprit_model::finding::Finding;
 use culprit_model::i18n::{self, Message};
-use culprit_model::resources::{Pressure, Signal, SignalRule, SignalStatus};
+use culprit_model::resources::{Signal, SignalStatus};
 use culprit_model::workload::RATE_MIN_HOURS;
-use culprit_model::{CheckId, MeasurementScope, Profile, ServerInfo, Severity, SignalScope, message, t};
+use culprit_model::{CheckId, Engine, MeasurementScope, ServerInfo, Severity, SignalScope, message, t};
 
 /// Keep available timestamps inside the requested interval. Deadlocks without a
 /// recorded time still belong to their measured history.
@@ -37,34 +37,32 @@ pub fn select_measurements<M>(
 }
 
 /// Queue and cleanup grades use the final findings, including their amount, scope and confidence rules.
-pub fn grade_signals<'a>(
+pub fn grade_signals<'a, Facts: 'a>(
+    owner: Engine,
     signals: &mut [Signal],
     checks: &[&CheckDecl],
-    findings: impl Fn(&CheckId) -> Vec<(Severity, &'a str)>,
+    findings: impl Iterator<Item = &'a Finding<Facts>> + Clone,
 ) {
     for signal in signals {
-        let graded = graded_check(&signal.key, checks);
-        let evidence = graded.map(|(check, _)| findings(check)).unwrap_or_default();
-        apply_grade(signal, graded.map(|(_, kind)| kind), evidence.into_iter());
-    }
-}
-
-/// The portable dashboard phase uses the check registration, independent of presentation text.
-pub fn grade_portable_findings(pressure: &mut Pressure, findings: &[Finding], checks: &[&CheckDecl]) {
-    for signal in &mut pressure.signals {
-        let graded = graded_check(&signal.key, checks);
+        let graded = owner
+            .spec()
+            .signal_rule(&signal.key)
+            .and_then(|_| graded_check(&signal.key, checks.iter().copied().filter(|check| check.applies(owner))));
         let check = graded.map(|(id, _)| id);
         let evidence = findings
-            .iter()
+            .clone()
             .filter(|finding| check == Some(&finding.check) && finding.is_actionable())
             .map(|finding| (finding.severity, finding.title.as_str()));
         apply_grade(signal, graded.map(|(_, kind)| kind), evidence);
     }
 }
 
-pub fn graded_check<'a>(key: &str, checks: &[&'a CheckDecl]) -> Option<(&'a CheckId, SignalGradeKind)> {
+fn graded_check<'a>(
+    key: &str,
+    checks: impl IntoIterator<Item = &'a CheckDecl>,
+) -> Option<(&'a CheckId, SignalGradeKind)> {
     checks
-        .iter()
+        .into_iter()
         .find(|check| check.graded_signal.as_ref().is_some_and(|grade| grade.key.as_str() == key))
         .map(|check| (&check.id, check.signal_grade_kind))
 }
@@ -113,25 +111,21 @@ pub(crate) fn finding_status(severity: Option<Severity>, baseline: SignalStatus)
     }
 }
 
-/// Normalize counter explanations, measurement scopes, labels, and queue grades on pressure signals
-/// using the engine-declared [`SignalRule`] tables supplied by the host.
+/// Apply the admitted source's vocabulary and scope rules to live and restored measurements.
 pub fn normalize_pressure_signals(
     signals: &mut Vec<Signal>,
     uptime_hours: Option<f64>,
     server: &ServerInfo,
-    profile: &Profile,
-    drop_shared_instance_keys: bool,
-    rules: &[&[SignalRule]],
+    owner: Engine,
 ) {
-    let find_rule = |key: &str| rules.iter().flat_map(|list| list.iter()).find(|rule| rule.key == key);
-    if drop_shared_instance_keys {
-        // There is no database-scoped equivalent of instance-only server counters.
-        signals.retain(|s| !find_rule(&s.key).is_some_and(|rule| rule.shared_instance_only));
-    }
+    let profile = owner.spec();
+    signals.retain(|s| {
+        !profile.signal_rule(&s.key).and_then(|rule| rule.unavailable_on).is_some_and(|platform| server.on(platform))
+    });
     let counted = uptime_hours.is_some_and(|h| h >= RATE_MIN_HOURS);
     for s in signals {
         s.render_messages();
-        let rule = find_rule(&s.key);
+        let rule = profile.signal_rule(&s.key);
         if let Some(label_key) = rule.and_then(|rule| rule.label) {
             let label = Message::catalog(label_key, &[]);
             s.label_message = if s.measurement_scope == Some(MeasurementScope::Server) {
@@ -185,7 +179,7 @@ mod tests {
         let key = decl.graded_signal.as_ref().expect("declared graded signal").key.as_str();
         let declarations = [&decl];
         let mut signal = Signal::new(key, "test", 4.0, SignalUnit::Count, SignalScope::Now);
-        assert_eq!(graded_check(&signal.key, &declarations), Some((&declarations[0].id, SignalGradeKind::Queue)));
+        assert_eq!(graded_check(&signal.key, declarations), Some((&declarations[0].id, SignalGradeKind::Queue)));
         apply_grade(&mut signal, Some(SignalGradeKind::Queue), [(Severity::Medium, "observed queue")].into_iter());
         assert_eq!(signal.status, SignalStatus::Watch);
         assert_eq!(signal.healthy.as_deref(), Some("observed queue"));

@@ -47,7 +47,7 @@ fn explain(label: String, capture: Option<InspectedCaptureManifest>) -> Result<L
         connection,
         bytes_read: capture.bytes_read(),
         report: HistoricalSourceOverhead::Available { manifest_sha256: original.manifest_sha256.clone(), report },
-        original: RecordedSourceAcquisition::Captured { original },
+        original: RecordedSourceAcquisition::Captured { read: original },
         route: capture.binding().cloned(),
     })
 }

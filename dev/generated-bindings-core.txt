@@ -8,7 +8,6 @@ ActivityReferenceCoverage.ts
 AdviceDisposition.ts AdviceFacts.ts
 ApplicationAdvice.ts AutomaticTuningOption.ts
 CachedPlanIdentity.ts
-CapturedSourceAcquisition.ts
 CatalogObjectRef.ts Category.ts CategoryCount.ts
 CleanupHolder.ts
 CollectedCacheEntryMemoryAnalysis.ts CollectedCachedPlanAnalysis.ts
@@ -18,7 +17,6 @@ CollectedJobsAnalysis.ts
 CollectedMaintenanceBlockingAnalysis.ts
 CollectedPageServerReadsAnalysis.ts
 CollectedPageWaitAnalysis.ts
-CollectedSourceOverheadAnalysis.ts
 CollectionDescription.ts
 CollectionResource.ts CollectionStatus.ts
 CommitPipelineFact.ts
@@ -41,7 +39,6 @@ Finding.ts FindingBloat.ts FindingCause.ts FindingFacts.ts FindingLargeRows.ts
 FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommendation.ts FindingRole.ts
 FindingRuntimeVariation.ts FixActionKind.ts FocusedRecipeKind.ts
 ForcedPlan.ts ForeignKeyIndex.ts
-HistoricalSourceOverhead.ts
 HyperscaleLogComponentRead.ts Impact.ts
 ImportedNativeEvents.ts IncidentAnalysisContext.ts IncidentDatabaseSelector.ts IncidentEvidenceAvailability.ts
 IncidentEvidenceRelationship.ts
@@ -83,7 +80,6 @@ RecipeQualificationState.ts
 RecipeQualificationSummary.ts RecipeSelector.ts RecommendedIndex.ts
 RecordedExecutionFocus.ts RecordedExecutionLookup.ts
 RecordedProviderAcquisition.ts
-RecordedSourceAcquisition.ts
 ReferenceCoverage.ts
 Replica.ts ReplicaCondition.ts ReplicaRole.ts
 ReplicationFact.ts
@@ -104,8 +100,6 @@ SessionActionRoute.ts
 SessionNativeContext.ts
 SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
 Snapshot.ts NativeDataset.ts
-SourceAcquisitionSeal.ts
-SourceOverheadCaptureSummary.ts SourceOverheadReport.ts
 SourceReadAnswer.ts SourceReadFocus.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts
 SpacePart.ts SpaceUsage.ts

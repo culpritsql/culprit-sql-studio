@@ -438,6 +438,11 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     signal_scope,
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        signal_rules: &[
+            culprit_model::resources::SignalRule::SESSION_LENGTH,
+            culprit_model::resources::SignalRule::SESSIONS_ABANDONED,
+            culprit_model::resources::SignalRule::NEW_CONNECTIONS,
+        ],
         constraints: Some(&CONSTRAINT_GUIDANCE),
         scoped_signal_label: family::scoped_signal_label,
         storage_file_label: profile::storage_file_name,

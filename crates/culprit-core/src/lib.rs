@@ -172,7 +172,7 @@ pub use crate::reports::{
 pub use crate::runtime_population::{PopulationAcquisition, PopulationSnapshots};
 pub use crate::source_acquisition::{
     CapturedSourceAcquisition, HistoricalSourceOverhead, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition,
-    SourceAcquisitionSeal, append_source_acquisition,
+    SourceAcquisitionSeal,
 };
 pub use crate::verification::compare_reports;
 pub use crate::waits::{Pressure, WaitSample};

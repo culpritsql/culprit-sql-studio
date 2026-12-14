@@ -386,6 +386,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     signal_scope: |_, _| MeasurementScope::Database,
     #[cfg(feature = "native-profile")]
     native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
+        signal_rules: &[],
         constraints: None,
         scoped_signal_label: |_, _| None,
         storage_file_label: storage_file_name,

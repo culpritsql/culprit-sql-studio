@@ -43,7 +43,7 @@ fn failed_route_history_keeps_original_clocks_unknown_identity_and_cost_qualific
     let mut snapshot = snapshot();
     snapshot.identity = None;
     snapshot.connection = "another-current-route".into();
-    snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Captured { original: original() }]);
+    snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Captured { read: original() }]);
     let original = snapshot.source_acquisitions_vec();
     let reports = explain(&snapshot);
     let [HistoricalSourceOverhead::Available { report, .. }] = reports.as_slice() else { panic!() };
@@ -66,7 +66,7 @@ fn tampered_or_provisional_saved_metadata_cannot_become_available_or_borrow_a_pe
             _ => first.seal = SourceAcquisitionSeal::Provisional,
         }
         let mut snapshot = snapshot();
-        snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Captured { original: first }]);
+        snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Captured { read: first }]);
         let reports = explain(&snapshot);
         assert!(
             matches!(reports.as_slice(),[HistoricalSourceOverhead::Unavailable{reason}]
@@ -83,14 +83,14 @@ fn conflicts_after_a_presentation_prefix_withdraw_all_matching_copies_and_overfl
     let second =
         Box::new(CapturedSourceAcquisition::captured(first.manifest_sha256.clone(), first.seal, changed).unwrap());
     let mut snapshot = snapshot();
-    snapshot.push_source_acquisition(RecordedSourceAcquisition::Captured { original: first });
+    snapshot.push_source_acquisition(RecordedSourceAcquisition::Captured { read: first });
     for item in std::iter::repeat_n(
         RecordedSourceAcquisition::Unavailable { reason: message!("view.source_overhead.initial_missing") },
         MAX_RECORDED_SOURCE_ACQUISITIONS + 1,
     ) {
         snapshot.push_source_acquisition(item);
     }
-    snapshot.push_source_acquisition(RecordedSourceAcquisition::Captured { original: second });
+    snapshot.push_source_acquisition(RecordedSourceAcquisition::Captured { read: second });
     let before = serde_json::to_value(snapshot.source_acquisitions_vec()).unwrap();
     let reports = explain(&snapshot);
     assert_eq!(reports.len(), MAX_RECORDED_SOURCE_ACQUISITIONS + 1);
@@ -104,7 +104,7 @@ fn sharing_withdraws_each_indivisible_input_and_reanalysis_keeps_no_hash_body_or
     let mut snapshot = snapshot();
     let original = original();
     let digest = original.manifest_sha256.clone();
-    snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Captured { original }]);
+    snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Captured { read: original }]);
     let shared = {
         let snapshot: &crate::SnapshotDraft = &snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

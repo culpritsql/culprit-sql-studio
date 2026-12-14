@@ -24,8 +24,6 @@ pub use dialect::{
     quote_event_session_identifier, quote_unicode_string,
 };
 pub use profile::{PLAN_POLICY, PRIMARY_PRODUCT, PROFILE};
-#[cfg(feature = "native-profile")]
-pub use signal_rules::SIGNAL_RULES;
 #[cfg(not(target_arch = "wasm32"))]
 pub use sql_helpers::mssql_statistics_target;
 

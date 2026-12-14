@@ -518,9 +518,10 @@ impl crate::SnapshotDraft {
     }
 
     pub fn append_source_acquisition(&mut self, original: Box<crate::CapturedSourceAcquisition>) -> Result<()> {
-        let mut list = self.source_acquisitions_vec();
-        crate::append_source_acquisition(&mut list, original)?;
-        self.set_source_acquisitions(list);
+        let next = RecordedSourceAcquisition::prepare_append(self.source_acquisitions(), original)?;
+        if let Some(record) = next {
+            self.push_source_acquisition(record);
+        }
         Ok(())
     }
 

@@ -66,10 +66,6 @@ impl NativeEngineSpec for Mysql {
         }
     }
 
-    fn signal_rules(&self) -> &'static [culprit_model::resources::SignalRule] {
-        culprit_mysql_portable::SIGNAL_RULES
-    }
-
     fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
         Some(culprit_mysql_portable::REQUIRED_FOREIGN_KEY_NOTE)
     }
