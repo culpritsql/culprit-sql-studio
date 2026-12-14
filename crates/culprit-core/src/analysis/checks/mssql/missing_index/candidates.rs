@@ -2,7 +2,7 @@
 use super::check_query_plan;
 use crate::SnapshotDraft as Snapshot;
 use culprit_model::{catalog::MissingIndex, engine_access::CheckPlans, workload::QueryStat};
-use culprit_mssql::optimizer_requests::Candidate;
+use culprit_mssql::optimizer_requests::{Candidate, workload::RequestWorkload};
 
 pub(crate) fn permits_table_advice(snapshot: &Snapshot, schema: &str, name: &str) -> bool {
     culprit_mssql::optimizer_requests::permits_table_advice(
@@ -26,21 +26,23 @@ pub(crate) fn merge_candidates(snapshot: &Snapshot) -> Vec<Candidate> {
 }
 
 /// Keep the position of each query from the paired workload when consulting native plans.
-pub(super) fn asking_queries<'a, P, C, V, W>(
+pub(super) fn request_workload<'a, P, C, V, W>(
     queries: &'a [QueryStat<P, C, V, W>],
     snapshot: &'a Snapshot,
-    candidate: &Candidate,
     plans: CheckPlans<'_>,
-) -> Vec<&'a QueryStat<P, C, V, W>> {
-    candidate.linked_queries(&snapshot.server.database, queries, |position| {
-        let query = snapshot.queries().get(position)?;
-        Some(check_query_plan(query, Some(plans))?.wire().index_hints.as_slice())
+) -> RequestWorkload<'a, QueryStat<P, C, V, W>> {
+    RequestWorkload::observe(&snapshot.server.database, queries, |position, query| {
+        let native = snapshot.queries().get(position)?;
+        if native.id != query.id || native.query_hash != query.query_hash {
+            return None;
+        }
+        Some(check_query_plan(native, Some(plans))?.wire().index_hints.as_slice())
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::asking_queries;
+    use super::request_workload;
     use culprit_model::plan::PlanIndexHint;
     use culprit_portable_roster::engine_ids;
 
@@ -139,6 +141,46 @@ mod tests {
     }
 
     #[test]
+    fn repeated_optimizer_lookups_share_one_admission_and_preserve_original_statement_order() {
+        let (mut snapshot, candidate) = optimizer_workload("abc");
+        let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+        queries[1].query_hash = Some("abc".into());
+        let mut admissions = Vec::new();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let workload = culprit_mssql::optimizer_requests::workload::RequestWorkload::observe(
+            &snapshot.server.database,
+            snapshot.queries(),
+            |position, query| {
+                admissions.push(position);
+                Some(super::check_query_plan(query, Some(plans))?.wire().index_hints.as_slice())
+            },
+        );
+        let rows = snapshot.queries();
+        for _ in 0..3 {
+            let linked = workload.asking(&candidate);
+            assert_eq!(
+                linked.iter().map(|query| &query.id).collect::<Vec<_>>(),
+                [&rows[1].id, &rows[2].id, &rows[0].id]
+            );
+        }
+        assert_eq!(admissions, (0..rows.len()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_reordered_statement_cannot_borrow_a_native_plan_hint_by_ordinal() {
+        let (snapshot, candidate) = optimizer_workload("abc");
+        let pair = snapshot.checked_pair().unwrap();
+        let mut reordered = pair.base().queries().to_vec();
+        reordered.swap(0, 1);
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+        let plans = crate::CheckEngines::Admitted(&roster).plans();
+        let matches = request_workload(&reordered, &snapshot, plans).asking(&candidate);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].id, snapshot.queries()[2].id);
+    }
+
+    #[test]
     fn a_missing_hash_cannot_attribute_an_optimizer_request_to_an_unrelated_statement() {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let plans = crate::CheckEngines::Admitted(&roster).plans();
@@ -147,7 +189,7 @@ mod tests {
             let queries = &mut snapshot.workload.as_mut().unwrap().queries;
             queries[2].query_hash = Some(hash.into());
             queries[2].plan = None;
-            let linked = asking_queries(snapshot.queries(), &snapshot, &candidate, plans);
+            let linked = request_workload(snapshot.queries(), &snapshot, plans).asking(&candidate);
             assert_eq!(linked.len(), 1, "{hash:?} cannot be a workload identity");
             assert_eq!(linked[0].id, snapshot.queries()[0].id, "keep the independently admitted plan");
         }
@@ -166,8 +208,8 @@ mod tests {
                     Some(culprit_model::SqlIdent::new(database).unwrap());
             });
             let pair = observed.checked_pair().unwrap();
-            let native = asking_queries(observed.queries(), &observed, &candidate, plans);
-            let portable = asking_queries(pair.base().queries(), &observed, &candidate, plans);
+            let native = request_workload(observed.queries(), &observed, plans).asking(&candidate);
+            let portable = request_workload(pair.base().queries(), &observed, plans).asking(&candidate);
             let mut expected = vec![&observed.queries()[2].id];
             if local {
                 expected.push(&observed.queries()[0].id);
@@ -183,15 +225,15 @@ mod tests {
         let pair = snapshot.checked_pair().unwrap();
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let plans = crate::CheckEngines::Admitted(&roster).plans();
-        let native = asking_queries(snapshot.queries(), &snapshot, &candidate, plans);
-        let portable = asking_queries(pair.base().queries(), &snapshot, &candidate, plans);
+        let native = request_workload(snapshot.queries(), &snapshot, plans).asking(&candidate);
+        let portable = request_workload(pair.base().queries(), &snapshot, plans).asking(&candidate);
         let expected = [&snapshot.queries()[2].id, &snapshot.queries()[0].id];
         assert_eq!(native.iter().map(|query| &query.id).collect::<Vec<_>>(), expected);
         assert_eq!(portable.iter().map(|query| &query.id).collect::<Vec<_>>(), expected);
 
         let other = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
         let excluded = crate::CheckEngines::Admitted(&other).plans();
-        let linked = asking_queries(pair.base().queries(), &snapshot, &candidate, excluded);
+        let linked = request_workload(pair.base().queries(), &snapshot, excluded).asking(&candidate);
         assert_eq!(linked.len(), 1);
         assert_eq!(linked[0].id, snapshot.queries()[2].id);
     }
