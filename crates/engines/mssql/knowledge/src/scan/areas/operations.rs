@@ -12,8 +12,7 @@ pub async fn collect(
     server: &ServerInfo,
     identity: Option<&DatabaseIdentity>,
 ) -> OperationalScan {
-    let budget = culprit_protocol::CollectionBudget { total_timeout_ms: 120_000, ..crate::scan::application_budget() };
-    let mut reader = sessions.open(budget);
+    let mut reader = sessions.operations();
     collect_with(&mut reader, probe, target, server, identity).await
 }
 pub async fn collect_with<R: crate::session::SqlServerSession>(

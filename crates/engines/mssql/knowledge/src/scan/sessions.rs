@@ -3,14 +3,9 @@ use crate::session::SqlServerSession;
 use culprit_protocol::CollectionBudget;
 
 const APPLICATION_PAGE_BYTES: u32 = 8 * 1024 * 1024;
-const QUERY_STORE_TIMEOUT_MS: u32 = 120_000;
 
 pub fn application_budget() -> CollectionBudget {
     CollectionBudget { page_bytes: APPLICATION_PAGE_BYTES, ..Default::default() }
-}
-
-pub fn query_store_budget() -> CollectionBudget {
-    CollectionBudget { total_timeout_ms: QUERY_STORE_TIMEOUT_MS, ..application_budget() }
 }
 
 /// The driver supplies lazy sessions for the original endpoint. Each read must await
@@ -25,8 +20,11 @@ pub trait ScanSessions: Sync {
         self.open(application_budget())
     }
 
+    fn resource_history(&self) -> Self::Session;
+
     #[cfg(feature = "plan-codecs")]
-    fn query_store(&self) -> crate::query_store::reads::reader::Reader<Self::Session> {
-        crate::query_store::reads::reader::Reader::new(self.open(query_store_budget()))
-    }
+    fn operations(&self) -> Self::Session;
+
+    #[cfg(feature = "plan-codecs")]
+    fn query_store(&self) -> crate::query_store::reads::reader::Reader<Self::Session>;
 }

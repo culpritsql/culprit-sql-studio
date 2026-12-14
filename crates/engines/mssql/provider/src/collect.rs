@@ -1,6 +1,6 @@
 //! The host schedules independent reads on separate pooled sessions.
 //! The pool must still confirm shutdown before the readings can leave the driver.
-use crate::{MssqlProvider, probe, read::ReadSession};
+use crate::{MssqlProvider, execution, probe, query_store, read::ReadSession};
 use culprit_model::{Result, snapshot_options::SnapshotOptions};
 use culprit_mssql_knowledge::scan::{MssqlAcquisition, acquisition::ScanRequest};
 
@@ -26,6 +26,15 @@ impl culprit_mssql_knowledge::scan::ScanSessions for Scan<'_> {
     type Session = ReadSession;
     fn open(&self, budget: culprit_protocol::CollectionBudget) -> Self::Session {
         ReadSession::new(self.0.pool.clone(), budget)
+    }
+    fn query_store(&self) -> query_store::reader::Reader<Self::Session> {
+        query_store::reader::open(self.0.pool.clone())
+    }
+    fn operations(&self) -> Self::Session {
+        self.open(execution::operations_budget())
+    }
+    fn resource_history(&self) -> Self::Session {
+        self.open(execution::resource_history_budget())
     }
     fn endpoint(&self) -> (&str, u16) {
         (&self.0.endpoint_host, self.0.endpoint_port)
