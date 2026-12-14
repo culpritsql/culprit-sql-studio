@@ -12,7 +12,9 @@ use culprit_core::{
 };
 use culprit_model::{CaptureIdentity, identity::NativeIdentity, resources::SequenceCapacity};
 use culprit_mssql_provider::native_test_support::scripted::{self, page_targets as native};
-use culprit_protocol::{CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream};
+use culprit_protocol::{
+    CollectionBudget, CollectionSubject, SourceShutdown, TelemetryStream, captured_snapshot::CapturedPopulation,
+};
 
 #[tokio::test]
 async fn bound_coordinator_and_task_page_wait_snapshots_redact_private_sql_literals() {
@@ -125,6 +127,7 @@ fn assert_page_authority(source: &CollectionDescription, record: TelemetryRecord
     exported.record.validate_retained_native_row(source).unwrap();
 
     let TelemetryRecord::Operational(row) = exported.record else { panic!("expected page wait") };
+    source.validate_population([&row], true).unwrap();
     let unrelated = Observation::sample(
         row.source,
         row.key,
@@ -140,6 +143,7 @@ fn assert_page_authority(source: &CollectionDescription, record: TelemetryRecord
         }),
     );
     assert!(unrelated.is_valid());
+    assert!(source.validate_population([&unrelated], true).is_err());
     let substituted = TelemetryRecord::Operational(unrelated);
     assert!(ExportedRecord::new_in(source, &capture, substituted.clone(), owner).is_err());
     assert!(substituted.validate_retained_native_row(source).is_err());
