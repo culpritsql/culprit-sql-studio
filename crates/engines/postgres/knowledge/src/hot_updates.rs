@@ -90,25 +90,16 @@ fn cold_updates_from<'s>(
             let hot = s.hot_updates?;
             let ratio = hot / updates;
             // A table without indexes has no entries to rewrite: a non-HOT update there costs what a HOT one does.
-            let indexes = catalog
-                .iter()
-                .filter(|index| {
-                    index.schema.eq_ignore_ascii_case(&t.schema) && index.table.eq_ignore_ascii_case(&t.name)
-                })
-                .count();
+            // The catalogs already report resolved names. Quoted siblings can differ in case alone.
+            let indexes = catalog.iter().filter(|index| index.schema == t.schema && index.table == t.name).count();
             (ratio < 0.5 && indexes > 0).then_some((t, s, updates, hot, ratio, indexes))
         })
         .map(|(t, s, updates, hot, ratio, indexes)| {
             let cold = updates - hot;
             let fillfactor = s.fillfactor.unwrap_or(100.0);
             let moved = s.new_page_updates.map(|n| (n / cold.max(1.0)).min(1.0));
-            let referencing: Vec<&ForeignKey> = foreign_keys
-                .iter()
-                .copied()
-                .filter(|fk| {
-                    fk.ref_schema.eq_ignore_ascii_case(&t.schema) && fk.ref_table.eq_ignore_ascii_case(&t.name)
-                })
-                .collect();
+            let referencing: Vec<&ForeignKey> =
+                foreign_keys.iter().copied().filter(|fk| fk.ref_schema == t.schema && fk.ref_table == t.name).collect();
             let children: Vec<String> = referencing
                 .iter()
                 .map(|fk| format!("{}.{}", fk.schema, fk.table))
