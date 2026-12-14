@@ -1070,6 +1070,53 @@ fn untrusted_constraints_group_per_table() {
 }
 
 #[test]
+fn postgres_constraint_advice_needs_one_observed_server_setting_to_claim_all_tables() {
+    let mut pg = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    pg.constraints = vec![ConstraintIssue {
+        schema: "public".into(),
+        table: "orders".into(),
+        name: "orders_total_check".into(),
+        kind: ConstraintKind::Check,
+        disabled: false,
+        inheritance_child: false,
+    }];
+    let setting = |value: &str, scope: &str| culprit_model::catalog::Setting {
+        name: "constraint_exclusion".into(),
+        value: value.into(),
+        scope: scope.into(),
+        default_value: Some("on".into()),
+    };
+    let summary = |snapshot: &Snapshot| {
+        let findings = crate::analysis::checks::test_kit_run(&UntrustedConstraintCheck, snapshot);
+        assert_eq!(findings.len(), 1);
+        findings[0].summary.clone()
+    };
+    for value in ["on", "TRUE", " yes ", "1"] {
+        pg.settings = vec![setting(value, "server")];
+        assert!(summary(&pg).contains("applies to every table"), "{value}");
+    }
+    let mut second = setting("off", "server");
+    second.name.make_ascii_uppercase();
+    for settings in [
+        vec![],
+        vec![setting("", "server")],
+        vec![setting("unknown", "server")],
+        vec![setting("on", "session")],
+        vec![setting("off", "server")],
+        vec![setting("partition", "server")],
+        vec![setting("on", "server"), second],
+    ] {
+        pg.settings = settings;
+        assert!(summary(&pg).contains("SET NOT NULL"));
+        pg.settings.reverse();
+        assert!(summary(&pg).contains("SET NOT NULL"));
+    }
+    pg.constraints[0].inheritance_child = true;
+    pg.settings = vec![setting("partition", "server")];
+    assert!(summary(&pg).contains("applies to this inheritance child"));
+}
+
+#[test]
 fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_promises() {
     let mut s = snapshot_with(culprit_portable_roster::engine_ids::YUGABYTE);
     s.constraints = vec![ConstraintIssue {
