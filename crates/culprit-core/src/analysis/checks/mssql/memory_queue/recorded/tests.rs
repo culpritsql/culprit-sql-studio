@@ -326,13 +326,12 @@ fn the_pipeline_keeps_native_positive_evidence_without_an_unrelated_aggregate_si
 fn an_independent_aggregate_queue_never_supplies_severity_time_or_sql_authority() {
     let mut snapshot =
         snapshot(vec![grant("41", ExecutionGrantState::Waiting), grant("42", ExecutionGrantState::Granted)]);
-    snapshot.pressure.as_mut().unwrap().signals.push(culprit_model::resources::Signal::new(
-        culprit_model::resources::signal_id::MEMORY_GRANTS_PENDING,
-        "aggregate",
-        20.0,
-        culprit_model::resources::SignalUnit::Count,
-        culprit_model::waits::SignalScope::Now,
-    ));
+    snapshot
+        .pressure
+        .as_mut()
+        .unwrap()
+        .signals
+        .push(culprit_mssql::resources::scan_pressure::signals::pending_grants_signal(20.0));
     let native = finding_at_point(&snapshot).unwrap();
     let all = super::super::memory_queue(&snapshot);
     assert_eq!(all.len(), 2, "independent populations cannot be joined by matching counts or a scan container");

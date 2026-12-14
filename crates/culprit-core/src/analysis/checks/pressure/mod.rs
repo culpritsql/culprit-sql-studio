@@ -2,8 +2,9 @@
 //! back, results the application reads slowly, cloud tier limits, forced checkpoints and row-lock waits. Pure functions
 //! of the snapshot's waits, pressure signals and resource samples.
 
-pub(crate) use crate::Pressure;
-pub(crate) use crate::{Finding, SnapshotDraft as Snapshot};
+pub(crate) use crate::Finding;
+#[cfg(test)]
+pub(crate) use crate::{Pressure, SnapshotDraft as Snapshot};
 #[cfg(test)]
 pub(crate) use culprit_model::finding::Confidence;
 pub(crate) use culprit_model::finding::{Category, CheckInfo};
@@ -79,13 +80,17 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
 #[cfg(test)]
 pub(crate) const MINUTE_MS: f64 = 60_000.0;
 
-pub(crate) fn pressure(snapshot: &Snapshot) -> Option<&Pressure> {
-    snapshot.pressure.as_ref()
-}
-
-pub(crate) fn signal(snapshot: &Snapshot, key: &str) -> Option<f64> {
-    let key = culprit_model::MetricKey::parse(key).ok()?;
-    pressure(snapshot)?.signal(&key).map(|s| s.value)
+#[cfg(test)]
+fn startup_wait(
+    key: &'static str,
+    milliseconds: f64,
+    scope: culprit_model::MeasurementScope,
+) -> culprit_model::resources::Signal {
+    use culprit_model::resources::Signal;
+    Signal {
+        measurement_scope: Some(scope),
+        ..Signal::new(key, key, milliseconds, SignalUnit::Milliseconds, culprit_model::SignalScope::SinceStartup)
+    }
 }
 
 /// Normalize counters and their periods before checks; queue/cleanup grades then follow the final findings.

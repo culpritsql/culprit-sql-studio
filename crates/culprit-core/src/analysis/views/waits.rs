@@ -65,23 +65,15 @@ fn explain_observations(
     let engine = source.engine();
     let profile = engine.spec();
     let spec = crate::native_spec(engine);
-    let pending_memory_grants = snapshot
-        .pressure
-        .as_ref()
-        .and_then(|p| {
-            p.signal(&culprit_model::MetricKey::from_static(culprit_model::resources::signal_id::MEMORY_GRANTS_PENDING))
-        })
-        .map(|s| s.value);
     culprit_checks::views::waits::explain(WaitsInput {
         engine,
         server: &snapshot.server,
         waits,
         workload: snapshot.workload.as_ref(),
         display_workload: display.workload.as_ref(),
-        uptime_hours: snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
+        pressure: snapshot.pressure.as_ref().map(|pressure| &pressure.base),
         native_wait_mechanism: &|native_type| spec.wait_rules().mechanism(native_type),
         plan_rules: source.policies().plan_for_engine(engine),
-        pending_memory_grants,
         activity: activity(display, profile),
         engine_notes: &|scope| {
             (spec.waits().report_notes)(culprit_check_kit::wait_policy::WaitReportInput {

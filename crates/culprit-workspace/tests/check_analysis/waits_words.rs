@@ -117,13 +117,16 @@ compilation: Inspect compilation counts, plan reuse and native cache evidence be
 
     let mut s = snapshot("mssql-demo.json");
     s.waits = vec![wait("Network", 1000.0), wait("Memory", 800.0)];
-    s.pressure.get_or_insert_with(Default::default).signals.push(Signal::new(
-        culprit_model::resources::signal_id::MEMORY_GRANTS_PENDING,
-        "Grants pending",
-        3.0,
-        SignalUnit::Count,
-        SignalScope::Now,
-    ));
+    s.pressure.get_or_insert_with(Default::default).signals.push(Signal {
+        measurement_scope: Some(culprit_model::MeasurementScope::Database),
+        ..Signal::new(
+            culprit_model::resources::signal_id::MEMORY_GRANTS_PENDING,
+            "Grants pending",
+            3.0,
+            SignalUnit::Count,
+            SignalScope::Now,
+        )
+    });
     let w = s.workload.as_mut().unwrap();
     for q in w.queries.iter_mut().take(2) {
         q.rows = Some(q.executions * 50_000.0);

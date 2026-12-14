@@ -3,7 +3,7 @@
 use culprit_check_kit::{CheckDecl, SignalGradeKind};
 use culprit_model::finding::Finding;
 use culprit_model::i18n::{self, Message};
-use culprit_model::resources::{Signal, SignalStatus};
+use culprit_model::resources::{Pressure, Signal, SignalStatus};
 use culprit_model::workload::RATE_MIN_HOURS;
 use culprit_model::{CheckId, Engine, MeasurementScope, ServerInfo, Severity, SignalScope, message, t};
 
@@ -39,21 +39,22 @@ pub fn select_measurements<M>(
 /// Queue and cleanup grades use the final findings, including their amount, scope and confidence rules.
 pub fn grade_signals<'a, Facts: 'a>(
     owner: Engine,
-    signals: &mut [Signal],
+    pressure: &mut Pressure,
     checks: &[&CheckDecl],
     findings: impl Iterator<Item = &'a Finding<Facts>> + Clone,
 ) {
-    for signal in signals {
-        let graded = owner
-            .spec()
-            .signal_rule(&signal.key)
-            .and_then(|_| graded_check(&signal.key, checks.iter().copied().filter(|check| check.applies(owner))));
-        let check = graded.map(|(id, _)| id);
+    for rule in owner.spec().signal_rules() {
+        let Some((check, kind)) = graded_check(rule.key, checks.iter().copied().filter(|check| check.applies(owner)))
+        else {
+            continue;
+        };
+        let Ok(key) = culprit_model::MetricKey::parse(rule.key) else { continue };
+        let Some(signal) = pressure.signal_mut(&key) else { continue };
         let evidence = findings
             .clone()
-            .filter(|finding| check == Some(&finding.check) && finding.is_actionable())
+            .filter(|finding| check == &finding.check && finding.is_actionable())
             .map(|finding| (finding.severity, finding.title.as_str()));
-        apply_grade(signal, graded.map(|(_, kind)| kind), evidence);
+        apply_grade(signal, kind, evidence);
     }
 }
 
@@ -67,39 +68,26 @@ fn graded_check<'a>(
         .map(|check| (&check.id, check.signal_grade_kind))
 }
 
-pub fn apply_grade<'a>(
-    signal: &mut Signal,
-    grade_kind: Option<SignalGradeKind>,
-    findings: impl Iterator<Item = (Severity, &'a str)>,
-) {
-    if let Some((status, healthy)) = signal_grade(signal.value, signal.scope, grade_kind, findings) {
-        signal.status = status;
-        if let Some(healthy) = healthy {
-            signal.healthy = Some(healthy);
-        }
+fn apply_grade<'a>(signal: &mut Signal, kind: SignalGradeKind, findings: impl Iterator<Item = (Severity, &'a str)>) {
+    if signal.scope == SignalScope::Cumulative
+        || (kind == SignalGradeKind::Queue && signal.current_database_queue().is_none())
+    {
+        signal.status = SignalStatus::Info;
+        return;
     }
-}
-
-pub fn signal_grade<'a>(
-    value: f64,
-    scope: SignalScope,
-    grade_kind: Option<SignalGradeKind>,
-    findings: impl Iterator<Item = (Severity, &'a str)>,
-) -> Option<(SignalStatus, Option<String>)> {
-    if scope == SignalScope::Cumulative {
-        return Some((SignalStatus::Info, None));
-    }
-    let kind = grade_kind?;
     let cleanup = kind == SignalGradeKind::CleanupHolder;
-    if value == 0.0 && !cleanup {
-        return Some((SignalStatus::Good, Some(t!("health.queue_empty"))));
+    if signal.value == 0.0 && !cleanup {
+        signal.status = SignalStatus::Good;
+        signal.healthy = Some(t!("health.queue_empty"));
+        return;
     }
     let (severity, title) =
         findings.fold((None, None), |(max, first), (severity, title)| (max.max(Some(severity)), first.or(Some(title))));
-    let baseline = if value == 0.0 { SignalStatus::Good } else { SignalStatus::Info };
-    let status = finding_status(severity, baseline);
-    let healthy = title.map(str::to_owned).or_else(|| cleanup.then(|| t!("health.cleanup_holder")));
-    Some((status, healthy))
+    let baseline = if signal.value == 0.0 { SignalStatus::Good } else { SignalStatus::Info };
+    signal.status = finding_status(severity, baseline);
+    if let Some(healthy) = title.map(str::to_owned).or_else(|| cleanup.then(|| t!("health.cleanup_holder"))) {
+        signal.healthy = Some(healthy);
+    }
 }
 
 /// Only a material finding upgrades a measured signal to a warning.
@@ -112,18 +100,13 @@ pub(crate) fn finding_status(severity: Option<Severity>, baseline: SignalStatus)
 }
 
 /// Apply the admitted source's vocabulary and scope rules to live and restored measurements.
-pub fn normalize_pressure_signals(
-    signals: &mut Vec<Signal>,
-    uptime_hours: Option<f64>,
-    server: &ServerInfo,
-    owner: Engine,
-) {
+pub fn normalize_pressure_signals(pressure: &mut Pressure, server: &ServerInfo, owner: Engine) {
     let profile = owner.spec();
-    signals.retain(|s| {
+    pressure.signals.retain(|s| {
         !profile.signal_rule(&s.key).and_then(|rule| rule.unavailable_on).is_some_and(|platform| server.on(platform))
     });
-    let counted = uptime_hours.is_some_and(|h| h >= RATE_MIN_HOURS);
-    for s in signals {
+    let counted = pressure.uptime_hours.is_some_and(|h| h >= RATE_MIN_HOURS);
+    for s in &mut pressure.signals {
         s.render_messages();
         let rule = profile.signal_rule(&s.key);
         if let Some(label_key) = rule.and_then(|rule| rule.label) {
@@ -158,10 +141,18 @@ pub fn normalize_pressure_signals(
         if s.scope == SignalScope::Cumulative || (s.scope == SignalScope::SinceStartup && !counted) {
             s.status = SignalStatus::Info;
         }
-        if s.scope == SignalScope::Now && rule.is_some_and(|rule| rule.watch_nonzero_now) && s.value > 0.0 {
+        if rule.is_some_and(|rule| rule.watch_nonzero_now) {
+            s.status = SignalStatus::Info;
+        }
+    }
+    for rule in profile.signal_rules().iter().filter(|rule| rule.watch_nonzero_now) {
+        if let Ok(key) = culprit_model::MetricKey::parse(rule.key)
+            && let Some(signal) = pressure.signal_mut(&key)
+            && signal.current_database_queue().is_some_and(|count| count > 0.0)
+        {
             // One observed queue is worth a look, not proof of sustained starvation.
-            s.status = SignalStatus::Watch;
-            s.healthy = Some(t!("health.queue_now"));
+            signal.status = SignalStatus::Watch;
+            signal.healthy = Some(t!("health.queue_now"));
         }
     }
 }
@@ -179,16 +170,17 @@ mod tests {
         let key = decl.graded_signal.as_ref().expect("declared graded signal").key.as_str();
         let declarations = [&decl];
         let mut signal = Signal::new(key, "test", 4.0, SignalUnit::Count, SignalScope::Now);
+        signal.measurement_scope = Some(culprit_model::MeasurementScope::Database);
         assert_eq!(graded_check(&signal.key, declarations), Some((&declarations[0].id, SignalGradeKind::Queue)));
-        apply_grade(&mut signal, Some(SignalGradeKind::Queue), [(Severity::Medium, "observed queue")].into_iter());
+        apply_grade(&mut signal, SignalGradeKind::Queue, [(Severity::Medium, "observed queue")].into_iter());
         assert_eq!(signal.status, SignalStatus::Watch);
         assert_eq!(signal.healthy.as_deref(), Some("observed queue"));
         signal.value = 0.0;
-        apply_grade(&mut signal, Some(SignalGradeKind::Queue), [(Severity::High, "earlier queue")].into_iter());
+        apply_grade(&mut signal, SignalGradeKind::Queue, [(Severity::High, "earlier queue")].into_iter());
         assert_eq!(signal.status, SignalStatus::Good);
         assert_eq!(signal.healthy.as_deref(), Some(t!("health.queue_empty").as_str()));
         signal.scope = SignalScope::Cumulative;
-        apply_grade(&mut signal, Some(SignalGradeKind::Queue), [(Severity::High, "cumulative queue")].into_iter());
+        apply_grade(&mut signal, SignalGradeKind::Queue, [(Severity::High, "cumulative queue")].into_iter());
         assert_eq!(signal.status, SignalStatus::Info);
     }
 }

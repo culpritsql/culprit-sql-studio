@@ -105,16 +105,43 @@ pub fn resource_signals(summary: &crate::resources::reads::history::Summary) -> 
     signals
 }
 
+fn database_queue(key: &'static str, label: Message, count: f64) -> Signal {
+    Signal {
+        measurement_scope: Some(culprit_model::MeasurementScope::Database),
+        ..Signal::new(key, label, count, SignalUnit::Count, SignalScope::Now)
+    }
+}
+
 /// Queries waiting for a memory grant at the scan's instant.
 pub fn pending_grants_signal(pending: f64) -> Signal {
-    Signal::new(
+    database_queue(
         culprit_model::resources::signal_id::MEMORY_GRANTS_PENDING,
         message!("provider.mssql.signal.grants_pending"),
         pending,
-        SignalUnit::Count,
-        SignalScope::Now,
     )
     .with_context(message!("provider.mssql.signal.grants_pending.healthy"))
+}
+
+/// Only an explicitly clocked wait total can use this server's uptime. The native
+/// clearable DMV totals below carry their own cumulative scope.
+pub(crate) fn startup_wait_ms(
+    server: &culprit_model::ServerInfo,
+    pressure: &culprit_model::resources::Pressure,
+    key: &'static str,
+) -> Option<f64> {
+    use culprit_model::MeasurementScope;
+    let reading = pressure.signal(&culprit_model::MetricKey::from_static(key))?;
+    let scope = if server.on(culprit_model::Platform::AzureSqlDatabase) {
+        MeasurementScope::Database
+    } else {
+        MeasurementScope::Server
+    };
+    (reading.scope == SignalScope::SinceStartup
+        && reading.measurement_scope == Some(scope)
+        && reading.unit == SignalUnit::Milliseconds
+        && reading.value.is_finite()
+        && reading.value >= 0.0)
+        .then_some(reading.value)
 }
 
 /// Recorded cumulative waits retain their totals and shares, without an unproved counter lifetime or rate.
@@ -155,34 +182,27 @@ pub fn wait_total_signals(totals: &WaitTotals, azure: bool) -> Vec<Signal> {
 
 /// Requests in this database waiting for a worker at the scan's instant.
 pub fn threadpool_now_signal(waiting: f64) -> Signal {
-    Signal::new(
+    database_queue(
         culprit_model::resources::signal_id::THREADPOOL_WAITING,
         message!("provider.mssql.signal.threadpool_waiting"),
         waiting,
-        SignalUnit::Count,
-        SignalScope::Now,
     )
     .with_context(message!("provider.mssql.signal.threadpool_waiting.healthy"))
 }
 
 pub fn compilation_waiting_signal(waiting: f64, minimum_wait_ms: u32) -> Signal {
-    Signal {
-        measurement_scope: Some(culprit_model::MeasurementScope::Database),
-        ..Signal::new(
-            culprit_model::resources::signal_id::COMPILATION_WAITING,
-            message!(
-                "provider.mssql.signal.compilation_waiting",
-                minimum = MessageValue::Duration(f64::from(minimum_wait_ms))
-            ),
-            waiting,
-            SignalUnit::Count,
-            SignalScope::Now,
-        )
-        .with_context(message!(
-            "provider.mssql.signal.compilation_waiting.context",
+    database_queue(
+        culprit_model::resources::signal_id::COMPILATION_WAITING,
+        message!(
+            "provider.mssql.signal.compilation_waiting",
             minimum = MessageValue::Duration(f64::from(minimum_wait_ms))
-        ))
-    }
+        ),
+        waiting,
+    )
+    .with_context(message!(
+        "provider.mssql.signal.compilation_waiting.context",
+        minimum = MessageValue::Duration(f64::from(minimum_wait_ms))
+    ))
 }
 
 /// tempdb's version store, which open snapshot transactions keep from shrinking.

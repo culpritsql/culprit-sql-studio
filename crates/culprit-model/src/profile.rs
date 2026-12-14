@@ -1446,8 +1446,13 @@ impl Profile {
     }
 
     #[cfg(feature = "native-profile")]
+    pub fn signal_rules(&self) -> &'static [crate::resources::SignalRule] {
+        self.reporting.native_readings.map_or(&[], |readings| readings.signal_rules)
+    }
+
+    #[cfg(feature = "native-profile")]
     pub fn signal_rule(&self, key: &str) -> Option<&'static crate::resources::SignalRule> {
-        self.reporting.native_readings?.signal_rules.iter().find(|rule| rule.key == key)
+        self.signal_rules().iter().find(|rule| rule.key == key)
     }
 
     #[cfg(feature = "native-profile")]

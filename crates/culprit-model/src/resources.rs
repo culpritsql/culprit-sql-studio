@@ -415,6 +415,17 @@ pub struct Signal {
 }
 
 impl Signal {
+    /// An instantaneous queue depth counts requests in this database. Totals and
+    /// observations shared with other databases cannot prove the queue is empty.
+    pub fn current_database_queue(&self) -> Option<f64> {
+        (self.scope == SignalScope::Now
+            && self.measurement_scope == Some(crate::MeasurementScope::Database)
+            && self.unit == SignalUnit::Count
+            && self.value >= 0.0
+            && self.value.fract() == 0.0)
+            .then_some(self.value)
+    }
+
     pub fn new(
         key: &str,
         label: impl Into<crate::i18n::Message>,
@@ -590,8 +601,20 @@ pub struct Pressure {
 }
 
 impl Pressure {
+    /// The order of duplicate observations cannot determine which value is authoritative.
+    fn signal_index(&self, key: &crate::MetricKey) -> Option<usize> {
+        let mut positions = self.signals.iter().enumerate().filter(|(_, s)| s.key == key.as_str());
+        let (index, _) = positions.next()?;
+        positions.next().is_none().then_some(index)
+    }
+
     pub fn signal(&self, key: &crate::MetricKey) -> Option<&Signal> {
-        self.signals.iter().find(|s| s.key == key.as_str())
+        self.signals.get(self.signal_index(key)?)
+    }
+
+    pub fn signal_mut(&mut self, key: &crate::MetricKey) -> Option<&mut Signal> {
+        let index = self.signal_index(key)?;
+        self.signals.get_mut(index)
     }
 }
 
