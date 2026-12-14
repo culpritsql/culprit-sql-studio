@@ -1,88 +1,83 @@
 //! The page report determines which authenticated activity frame and earlier page point are needed.
 //! Storage supplies those originals. Local and recovered records go through the same proof.
-use super::{ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, DeliveryProblem, Result};
-use crate::telemetry::{DiagnosticReport, NativeDiagnosticReport};
-use crate::telemetry::{PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus, TelemetryRecord};
+use super::super::ReportRows;
+use super::{ActivityFrameEvidence, CollectionDescription, DeliveryProblem, Result};
+use crate::telemetry::{ActivityObservation, TelemetryRecord};
+use crate::{
+    Observation, ObservationBody,
+    facts::EngineFact,
+    telemetry::{DiagnosticEpisode, DiagnosticSignal, NativeDiagnosticReport, SourceObservation},
+};
+use culprit_mssql::diagnostic_report::{PageEvidence, ReportObservation};
 use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_protocol::diagnostic_revision::RevisionEpisode;
 
-pub struct ReportActivityEvidence<'a> {
-    pub activity: &'a DiagnosticEvidenceRef,
-    pub related: Option<&'a DiagnosticEvidenceRef>,
-    proof: PageProof<'a>,
-}
-
-enum PageProof<'a> {
-    Wait {
+impl DiagnosticEpisode {
+    pub(in crate::telemetry::diagnostics) fn native_report_rows<'a>(
+        &self,
+        report: &'a NativeDiagnosticReport,
         source: &'a CollectionDescription,
-        page: &'a PageWaitObservation,
-        participant: &'a ActivityRequestFocus,
-        contexts: &'a [DiagnosticEvidenceRef],
-    },
-    Writers {
-        focus: &'a PageWaitWriterFocus,
-        contexts: &'a [DiagnosticEvidenceRef],
-    },
-    Holders(&'a PageTaskHolderFocus),
-}
-
-impl DiagnosticReport {
-    pub fn required_activity_evidence<'a>(
-        &'a self,
-        source: &'a CollectionDescription,
-        record: &'a TelemetryRecord,
-    ) -> Result<Option<ReportActivityEvidence<'a>>> {
-        let integrity = || DeliveryProblem::Integrity.error();
-        let evidence = match self {
-            Self::Native(NativeDiagnosticReport::PageWait { blocking_contexts, .. }) => {
-                let focus = &source.focused_page_wait().ok_or_else(integrity)?.focus.participant;
-                let page = record.operational().and_then(|row| row.body.page_wait()).ok_or_else(integrity)?;
-                ReportActivityEvidence {
-                    activity: &focus.parent,
-                    related: None,
-                    proof: PageProof::Wait { source, page, participant: focus, contexts: blocking_contexts },
-                }
-            }
-            Self::Native(NativeDiagnosticReport::PageWaitWriters { blocking_contexts, .. }) => {
-                let focus = source.page_wait_writer_focus().ok_or_else(integrity)?;
-                ReportActivityEvidence {
-                    activity: &focus.waiter.participant().parent,
-                    related: Some(&focus.page),
-                    proof: PageProof::Writers { focus, contexts: blocking_contexts },
-                }
-            }
-            Self::Native(NativeDiagnosticReport::PageTaskHolders { .. }) => {
-                let focus = source.page_task_holder_focus().ok_or_else(integrity)?;
-                ReportActivityEvidence {
-                    activity: &focus.participant.parent,
-                    related: Some(&focus.page),
-                    proof: PageProof::Holders(focus),
-                }
-            }
-            Self::Blocking { .. }
-            | Self::OriginalObservation { .. }
-            | Self::Native(NativeDiagnosticReport::RequestMemory { .. })
-            | Self::Native(NativeDiagnosticReport::CompilationAdmission { .. })
-            | Self::CurrentRequestWork { .. } => return Ok(None),
+        point: &'a Observation,
+    ) -> Option<ReportRows<'a>> {
+        let DiagnosticSignal::Mssql(signal) = &self.signal else { return None };
+        let SourceObservation::Snapshot { header: None, snapshot, scope: Some(EngineFact::Mssql(scope)) } =
+            &source.observation
+        else {
+            return None;
         };
-        Ok(Some(evidence))
+        let ObservationBody::Engine(EngineFact::Mssql(observation)) = &point.body else { return None };
+        if !snapshot.accepts(point.stream(), &point.source)
+            || !point.is_valid()
+            || !source.observation.covers_request()
+            || !scope.scope_activity_focus()?.matches_capture_scope(source)
+            || !self.is_valid()
+        {
+            return None;
+        }
+        let rows = scope.report_observation(
+            observation,
+            report,
+            signal,
+            self.native_report(),
+            &self.history(),
+            &source.snapshot_read_context().ok()?,
+        )?;
+        Some(match rows {
+            ReportObservation::Page(proof) => ReportRows::Page(ReportActivityEvidence { source, proof }),
+            ReportObservation::CompilationAdmission => ReportRows::CompilationAdmission,
+            ReportObservation::RequestMemory => ReportRows::RequestMemory,
+        })
     }
 }
 
+pub struct ReportActivityEvidence<'a> {
+    source: &'a CollectionDescription,
+    proof: PageEvidence<'a, ActivityObservation>,
+}
+
 impl ReportActivityEvidence<'_> {
+    pub fn activity(&self) -> &DiagnosticEvidenceRef {
+        self.proof.activity()
+    }
+
+    pub fn related_page(&self) -> Option<&DiagnosticEvidenceRef> {
+        self.proof.related_page()
+    }
+
     pub fn verify(
         &self,
         frame: &ActivityFrameEvidence<'_>,
         related: Option<(&CollectionDescription, &TelemetryRecord)>,
     ) -> Result<()> {
         let matches = match (&self.proof, related) {
-            (PageProof::Wait { source, page, participant, contexts }, None) => {
-                let participation = crate::page_wait_blocking_participation(source, page, participant, frame)?;
+            (PageEvidence::Wait { page, participant, contexts }, None) => {
+                let participation = crate::page_wait_blocking_participation(self.source, page, participant, frame)?;
                 contexts.iter().eq(participation.references())
             }
-            (PageProof::Writers { focus, contexts }, Some((source, row))) => {
+            (PageEvidence::Writers { focus, contexts }, Some((source, row))) => {
                 *contexts == source.writer_blocking_contexts(focus, row, frame)?
             }
-            (PageProof::Holders(focus), Some((source, row))) => source.authenticates_task_holder(focus, row, frame),
+            (PageEvidence::Holders(focus), Some((source, row))) => source.authenticates_task_holder(focus, row, frame),
             _ => false,
         };
         matches.then_some(()).ok_or_else(|| DeliveryProblem::Integrity.error())

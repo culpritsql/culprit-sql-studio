@@ -22,6 +22,17 @@ pub trait Measurements: Send + Sync {
     fn touching(&self, key: &ForeignKey) -> Vec<KeyRead>;
 }
 
+/// Missing measurements cannot prove rates. Contradictory catalog rows
+/// cannot identify either endpoint of a relationship at all.
+pub(crate) fn observed_keys<'a>(
+    keys: &'a [ForeignKey],
+    constraints: &'a [culprit_model::catalog::ConstraintIssue],
+    ambiguous: impl Fn(&str, &str) -> bool,
+) -> impl Iterator<Item = &'a ForeignKey> {
+    enforced_foreign_keys(keys, constraints)
+        .filter(move |key| !ambiguous(&key.schema, &key.table) && !ambiguous(&key.ref_schema, &key.ref_table))
+}
+
 pub struct ForeignKeyCheck<'a, M> {
     catalog: AdmittedCatalog<'a>,
     host: M,
@@ -53,7 +64,10 @@ impl<'a, M: Measurements> Diagnosis for ForeignKeyCheck<'a, M> {
         let base = self.catalog.base;
         let fields = base.fields();
         let host = &self.host;
-        let enforced: Vec<_> = enforced_foreign_keys(&fields.foreign_keys, &fields.constraints).collect();
+        let enforced: Vec<_> = observed_keys(&fields.foreign_keys, &fields.constraints, |schema, table| {
+            base.table_match(Some(schema), table) == Some(culprit_model::catalog::TableMatch::Ambiguous)
+        })
+        .collect();
         let unindexed = self.catalog.review.unindexed_keys(
             enforced.iter().copied(),
             |key| host.catalog_for_key(key),

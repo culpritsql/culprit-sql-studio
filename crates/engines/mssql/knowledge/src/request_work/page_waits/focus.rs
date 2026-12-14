@@ -5,7 +5,9 @@ use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_protocol::{DiagnosticEvidenceRef, NativeRecordIdentity, request_work::RequestOrigin};
 use culprit_protocol::{
     StateSnapshotDescription,
-    activity::{ActivityLock, ActivityWaitFocus, RequestPoint, RequestSession},
+    activity::{
+        ActivityFocusSource, ActivityFrameEvidence, ActivityLock, ActivityWaitFocus, RequestPoint, RequestSession,
+    },
 };
 
 pub mod holders;
@@ -13,48 +15,10 @@ mod plan;
 pub mod writers;
 
 /// The host binds the page row and original Activity receipt to its authenticated native capture.
-pub trait PageCapture<Row>: culprit_protocol::activity::ActivityFocusSource {
+pub trait PageCapture<Row>: ActivityFocusSource {
     fn contains_page(&self, row: &PageWaitObservation<Row>, reference: &DiagnosticEvidenceRef) -> bool;
     fn activity_receipt(&self) -> Option<&culprit_protocol::DiagnosticCaptureRef>;
     fn observed_role(&self) -> Result<Option<bool>>;
-}
-
-/// A current request id is insufficient. Every actor needs an established generation and a retained receipt.
-pub trait PageActivityFrame<Row> {
-    fn activity_source(&self) -> &impl culprit_protocol::activity::ActivityFocusSource;
-    fn page_activity(&self) -> crate::page_wait_blocking::OriginalFrame<'_, Row>;
-}
-
-impl<Row: culprit_protocol::activity::ActivityFrameEntry, Source: culprit_protocol::activity::ActivityFocusSource>
-    PageActivityFrame<Row> for culprit_protocol::activity::ActivityFrameEvidence<'_, Row, Source>
-{
-    fn activity_source(&self) -> &impl culprit_protocol::activity::ActivityFocusSource {
-        self.source()
-    }
-    fn page_activity(&self) -> crate::page_wait_blocking::OriginalFrame<'_, Row> {
-        crate::page_wait_blocking::OriginalFrame {
-            source: self.source_name(),
-            native: self.native(),
-            context: self.context(),
-            index: self.index(),
-            references: self.references(),
-            read_complete: self.read_complete(),
-        }
-    }
-}
-
-impl<N: RequestSession, L: ActivityLock> crate::page_wait_blocking::OriginalFrame<'_, RequestPoint<N, L>> {
-    fn matches_participant(
-        &self,
-        source: &impl culprit_protocol::activity::ActivityFocusSource,
-        focus: &culprit_protocol::activity::ActivityRequestFocus<RequestPoint<N, L>>,
-    ) -> bool
-    where
-        RequestPoint<N, L>: PartialEq,
-    {
-        self.established_request(&focus.original.key)
-            .is_some_and(|(row, receipt)| focus.matches_parent(source, row, receipt))
-    }
 }
 
 struct MappedWait<'a> {

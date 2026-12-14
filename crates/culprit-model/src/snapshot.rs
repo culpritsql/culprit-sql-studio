@@ -7,7 +7,7 @@ use crate::{
     CollectorNote, Coverage, DatabaseIdentity, Result, ServerInfo, SourceOutcome, UtcInstant,
     catalog::{
         ColumnHistogram, ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, MissingIndex, Setting, StatisticsInfo,
-        TableStat,
+        TableMatch, TableStat,
     },
     resources::{CountBaseline, DeadlockReport, Pressure, ScanRequestSummary, SizeBaseline},
     waits::WaitStat,
@@ -107,11 +107,13 @@ impl SnapshotBase {
         self.fields
     }
 
+    pub fn table_match(&self, schema: Option<&str>, table: &str) -> Option<TableMatch> {
+        TableMatch::find(self.fields.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str())), schema, table)
+    }
+
     pub fn table(&self, schema: &str, table: &str) -> Option<&TableStat> {
-        self.fields
-            .tables
-            .iter()
-            .find(|row| row.schema.eq_ignore_ascii_case(schema) && row.name.eq_ignore_ascii_case(table))
+        let position = self.table_match(Some(schema), table)?.position()?;
+        self.fields.tables.get(position)
     }
 
     pub fn indexes_on<'a>(&'a self, schema: &'a str, table: &'a str) -> impl Iterator<Item = &'a IndexStat> + 'a {

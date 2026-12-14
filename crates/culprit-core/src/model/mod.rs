@@ -71,6 +71,14 @@ mod telemetry_model {
         pub mssql: Option<MssqlTableExt>,
     }
     impl TableStat {
+        pub(crate) fn lookup(tables: &[Self], schema: &str, name: &str) -> Option<culprit_model::catalog::TableMatch> {
+            culprit_model::catalog::TableMatch::find(
+                tables.iter().map(|t| (t.schema.as_str(), t.name.as_str())),
+                Some(schema),
+                name,
+            )
+        }
+
         pub fn mssql_mut(&mut self) -> &mut MssqlTableExt {
             self.mssql.get_or_insert_with(MssqlTableExt::default)
         }
@@ -327,7 +335,7 @@ mod telemetry_model {
         }
 
         pub fn table(&self, schema: &str, name: &str) -> Option<&TableStat> {
-            self.tables.iter().find(|t| t.schema.eq_ignore_ascii_case(schema) && t.name.eq_ignore_ascii_case(name))
+            self.tables.get(TableStat::lookup(&self.tables, schema, name)?.position()?)
         }
 
         pub fn indexes_on<'a>(&'a self, schema: &'a str, table: &'a str) -> impl Iterator<Item = &'a IndexStat> + 'a {

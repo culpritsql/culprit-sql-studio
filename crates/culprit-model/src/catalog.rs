@@ -63,6 +63,36 @@ pub struct TableStat<Storage = TableStorage> {
     pub definition: Option<String>,
 }
 
+/// Ambiguity proves presence, but cannot select one row or authorize a specific action.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TableMatch {
+    Unique(usize),
+    Ambiguous,
+}
+
+impl TableMatch {
+    /// Resolve separate catalog components without parsing their display name.
+    /// Case-insensitive lookups must not select the first of several matches.
+    pub fn find<'a>(
+        names: impl Iterator<Item = (&'a str, &'a str)>,
+        schema: Option<&str>,
+        table: &str,
+    ) -> Option<Self> {
+        let mut matches = names.enumerate().filter(|(_, (owner, name))| {
+            name.eq_ignore_ascii_case(table) && schema.is_none_or(|schema| owner.eq_ignore_ascii_case(schema))
+        });
+        let (position, _) = matches.next()?;
+        Some(if matches.next().is_none() { Self::Unique(position) } else { Self::Ambiguous })
+    }
+
+    pub fn position(self) -> Option<usize> {
+        match self {
+            Self::Unique(position) => Some(position),
+            Self::Ambiguous => None,
+        }
+    }
+}
+
 impl<Storage> TableStat<Storage> {
     /// Rebind only the storage detail while keeping the observed columns and their original values.
     pub fn map_storage<T>(self, project: impl FnOnce(Storage) -> T) -> TableStat<T> {

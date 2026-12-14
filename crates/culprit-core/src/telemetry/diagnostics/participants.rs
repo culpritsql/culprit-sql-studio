@@ -1,56 +1,60 @@
 //! A report authenticates its complete row population before the caller resolves any earlier captures.
-use super::{CollectionDescription, DiagnosticEpisode, DiagnosticReport, Result, TelemetryRecord};
+use super::{
+    CollectionDescription, DiagnosticEpisode, DiagnosticReport, ReportActivityEvidence, ReportRows, Result,
+    TelemetryRecord,
+};
 use crate::telemetry::DiagnosticOriginalRow;
-use crate::telemetry::NativeDiagnosticReport;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::DiagnosticEvidenceRef;
 
 impl DiagnosticReport {
-    /// Only return the primary observation after the entire result is accounted for.
-    /// Any earlier Activity or page evidence still belongs to the storage owner.
+    /// Only expose the earlier evidence needed by this result after its complete row population has been checked.
     pub fn verify_focused_rows<'r>(
-        &self,
+        &'r self,
         episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
+        source: &'r CollectionDescription,
         rows: &[DiagnosticOriginalRow<'r>],
-    ) -> Result<&'r TelemetryRecord> {
+    ) -> Result<Option<ReportActivityEvidence<'r>>> {
         let primary = rows.iter().find(|row| row.reference == self.evidence()).ok_or_else(|| {
             culprit_model::locate_error!(
                 DeliveryProblem::Integrity.error(),
                 "delivery.diagnostic_recovery.participant.report_row_present"
             )
         })?;
-        if !self.is_valid() || !self.matches_record(episode, source, primary.record) {
-            return Err(culprit_model::locate_error!(
-                DeliveryProblem::Integrity.error(),
-                "delivery.diagnostic_recovery.participant.report_matches_observation"
-            ));
-        }
-        let valid = match self {
-            Self::OriginalObservation { .. } => false,
-            Self::CurrentRequestWork { .. }
-            | Self::Native(
-                NativeDiagnosticReport::PageWait { .. }
-                | NativeDiagnosticReport::PageWaitWriters { .. }
-                | NativeDiagnosticReport::PageTaskHolders { .. },
-            ) => {
-                rows.len() == 1
-                    && source.observation.covers_request()
-                    && source.observation.snapshot().is_some_and(|snapshot| snapshot.records == 1)
-                    && primary.reference.validate_canonical_record(source, primary.record).is_ok()
+        let population =
+            self.report_rows(episode, source, primary.record).filter(|_| self.is_valid()).ok_or_else(|| {
+                culprit_model::locate_error!(
+                    DeliveryProblem::Integrity.error(),
+                    "delivery.diagnostic_recovery.participant.report_matches_observation"
+                )
+            })?;
+        let valid = match population {
+            ReportRows::Original => false,
+            ReportRows::CurrentRequestWork | ReportRows::Page(_) => {
+                if rows.len() != 1
+                    || !source.observation.covers_request()
+                    || source.observation.snapshot().is_none_or(|snapshot| snapshot.records != 1)
+                    || primary.reference.validate_canonical_record(source, primary.record).is_err()
+                {
+                    return Err(DeliveryProblem::Integrity.error());
+                }
+                if let ReportRows::Page(proof) = population {
+                    return Ok(Some(proof));
+                }
+                true
             }
-            Self::Blocking { .. } => {
+            ReportRows::Blocking => {
                 self.matches_blocking_input(episode, source, select(rows, TelemetryRecord::activity_observation)?)
             }
-            Self::Native(NativeDiagnosticReport::RequestMemory { .. }) => self.matches_request_memory_input(
+            ReportRows::RequestMemory => self.matches_request_memory_input(
                 source,
                 select(rows, |record| record.operational()?.body.execution_grant())?,
             ),
-            Self::Native(NativeDiagnosticReport::CompilationAdmission { .. }) => {
+            ReportRows::CompilationAdmission => {
                 self.matches_compiler_admission_input(source, select(rows, TelemetryRecord::operational)?)
             }
         };
-        valid.then_some(primary.record).ok_or_else(|| DeliveryProblem::Integrity.error())
+        valid.then_some(None).ok_or_else(|| DeliveryProblem::Integrity.error())
     }
 }
 

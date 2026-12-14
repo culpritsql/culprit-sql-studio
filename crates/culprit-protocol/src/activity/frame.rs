@@ -150,6 +150,19 @@ impl<'a, Row: ActivityFrameEntry, Source> ActivityFrameEvidence<'a, Row, Source>
         self.index.by_key().get(key).map(|observation| self.wrap(observation))
     }
 
+    /// A complete read, qualified owner and an established generation are required
+    /// before an original row and its receipt can authorize a follow-up.
+    pub fn established_row(&self, key: &ActivityKey) -> Option<(&'a Row, &'a DiagnosticEvidenceRef)> {
+        if !self.read_complete()
+            || !self.context().has_qualified_local_owner()
+            || !self.has_session_generation_authority(&key.session)
+        {
+            return None;
+        }
+        let row = self.row(key)?;
+        Some((row.observation, row.reference?))
+    }
+
     /// Every returned row belongs to this one validated read and keeps its own optional original receipt.
     pub fn rows(&self) -> impl Iterator<Item = ActivityFrameRow<'a, Row>> + '_ {
         self.index.by_key().values().map(|observation| self.wrap(observation))

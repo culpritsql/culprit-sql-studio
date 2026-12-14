@@ -150,7 +150,7 @@ fn table_gone(
             if table.starts_with(['#', '@']) {
                 return None;
             }
-            snapshot.table(&schema, &table).is_none().then(|| format!("{schema}.{table}"))
+            crate::TableStat::lookup(&snapshot.tables, &schema, &table).is_none().then(|| format!("{schema}.{table}"))
         },
     )
 }

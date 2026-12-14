@@ -23,17 +23,29 @@ use culprit_model::{
     workload::QueryStat,
 };
 
-fn node_table(object: &str) -> &str {
-    object.rsplit('.').next().unwrap_or(object).trim_matches(|character| matches!(character, '`' | '"' | '[' | ']'))
+fn observed_position(base: &SnapshotBase, target: &culprit_model::PlanRelationName) -> Option<usize> {
+    let schema = if target.schema.is_none() && target.catalog.is_none() {
+        None
+    } else {
+        Some(culprit_check_kit::index_findings::relation_target_in(&base.fields().server.database, target)?.0)
+    };
+    base.table_match(schema, target.relation.as_str())?.position()
 }
 
 pub fn histogram_steps(base: &SnapshotBase, query: &str, plan: &PortablePlan) -> Vec<HistogramStep> {
-    let nodes = plan.nodes();
-    let tables: std::collections::BTreeSet<_> = nodes
-        .iter()
-        .filter_map(|node| node.object.as_deref())
-        .map(|object| node_table(object).to_ascii_lowercase())
+    if plan.engine != crate::ID || base.fields().server.engine != plan.engine {
+        return Vec::new();
+    }
+    let nodes: Vec<_> = plan
+        .nodes()
+        .into_iter()
+        .filter_map(|node| {
+            let position = observed_position(base, node.names.relation.as_ref()?)?;
+            Some((node, position))
+        })
         .collect();
+    let Some((_, first)) = nodes.first() else { return Vec::new() };
+    let one_table = nodes.iter().all(|(_, position)| position == first);
     let lower = query.to_ascii_lowercase().replace('`', "");
     let ordering_clauses = ["order by", "group by"]
         .iter()
@@ -41,18 +53,14 @@ pub fn histogram_steps(base: &SnapshotBase, query: &str, plan: &PortablePlan) ->
         .collect::<Vec<_>>();
     nodes
         .into_iter()
-        .filter_map(|node| {
-            let object = node_table(node.object.as_deref()?);
-            let table = base.fields().tables.iter().find(|table| table.name.eq_ignore_ascii_case(object))?;
+        .filter_map(|(node, position)| {
+            let table = &base.fields().tables[position];
             let predicate =
                 node.predicate.as_deref()?.replace('`', "").replace("TIMESTAMP'", "'").replace("DATE'", "'");
             let columns = predicate_columns(&predicate);
             let facts = node.facts();
             let ordering_columns = base
-                .fields()
-                .indexes
-                .iter()
-                .filter(|index| index.table.eq_ignore_ascii_case(object))
+                .indexes_on(&table.schema, &table.name)
                 .filter_map(|index| index.key_names().first().map(|name| (*name).to_owned()))
                 .filter(|column| ordering_clauses.iter().any(|text| mentions_word(text, &column.to_ascii_lowercase())))
                 .collect();
@@ -64,7 +72,7 @@ pub fn histogram_steps(base: &SnapshotBase, query: &str, plan: &PortablePlan) ->
                 index_key_parts: facts.used_key_parts.clone(),
                 estimated_filtered_percent: facts.estimated_filtered_percent,
                 conditions: culprit_model::plan::condition_count(&predicate),
-                one_table_scan: tables.len() == 1 && node.kind == NodeKind::Scan,
+                one_table_scan: one_table && node.kind == NodeKind::Scan,
                 has_possible_key: !facts.possible_index_names.is_empty(),
                 ordering_columns,
             })
@@ -143,12 +151,14 @@ impl Diagnosis for HistogramDiagnosis {
         });
         Ok(cases
             .into_iter()
-            .map(|case| {
-                let subject_key = format!("{}.{}", case.schema, case.table);
+            .filter_map(|case| {
+                let table = scan.base().table(&case.schema, &case.table)?;
+                let subject_key = table.qualified();
                 let subject = Subject { kind: SubjectKind::Table, name: subject_key.clone() };
                 let facts = FindingFacts {
                     focuses_plan_view: true,
                     histogram_columns: case.columns.clone(),
+                    catalog_refs: vec![table.into()],
                     ..Default::default()
                 };
                 let impact = case.impact.as_ref().map_or_else(ImpactEvidence::default, |impact| ImpactEvidence {
@@ -196,7 +206,7 @@ impl Diagnosis for HistogramDiagnosis {
                     impact: case.impact,
                     handles,
                 };
-                Decision {
+                Some(Decision {
                     case,
                     subject_key,
                     subject,
@@ -204,7 +214,7 @@ impl Diagnosis for HistogramDiagnosis {
                     facts,
                     rate_basis: Default::default(),
                     tense: Default::default(),
-                }
+                })
             })
             .collect())
     }
@@ -254,14 +264,17 @@ pub struct HistogramCatalog<'s> {
 impl HistogramCatalog<'_> {
     fn leads_index(&self, step: &HistogramStep, column: &str) -> bool {
         self.indexes.iter().any(|index| {
-            index.table.eq_ignore_ascii_case(&step.table)
+            index.schema.eq_ignore_ascii_case(&step.schema)
+                && index.table.eq_ignore_ascii_case(&step.table)
                 && index.key_names().first().is_some_and(|key| key.eq_ignore_ascii_case(column))
         })
     }
 
-    fn has_histogram(histograms: &[ColumnHistogram], table: &str, column: &str) -> bool {
+    fn has_histogram(histograms: &[ColumnHistogram], step: &HistogramStep, column: &str) -> bool {
         histograms.iter().any(|histogram| {
-            histogram.table.eq_ignore_ascii_case(table) && histogram.column.eq_ignore_ascii_case(column)
+            histogram.schema.eq_ignore_ascii_case(&step.schema)
+                && histogram.table.eq_ignore_ascii_case(&step.table)
+                && histogram.column.eq_ignore_ascii_case(column)
         })
     }
 }
@@ -319,7 +332,7 @@ pub fn decide_missing_histograms<'s>(
                 .iter()
                 .filter(|column| {
                     !catalog.leads_index(step, column)
-                        && !HistogramCatalog::has_histogram(histograms, &step.table, column)
+                        && !HistogramCatalog::has_histogram(histograms, step, column)
                         && !step.index_key_parts.iter().any(|key| key.eq_ignore_ascii_case(column))
                 })
                 .collect::<Vec<_>>();

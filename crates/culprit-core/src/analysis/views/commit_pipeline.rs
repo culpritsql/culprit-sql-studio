@@ -37,8 +37,8 @@ impl Original<'_> {
         }
         let mut ordinals = BTreeSet::new();
         for row in &self.rows {
-            if row.reference.capture_ref() != *self.original
-                || !ordinals.insert((row.reference.batch_id.clone(), row.reference.row_ordinal))
+            if !row.reference.belongs_to(self.original)
+                || !ordinals.insert((&row.reference.batch_id, row.reference.row_ordinal))
             {
                 return Err(locate_error!(invalid()));
             }
@@ -99,31 +99,26 @@ pub fn explain_in(
         return Err(locate_error!(invalid()));
     }
     let mut captures = BTreeSet::new();
+    let mut selected = None;
     for original in originals {
-        original.validate()?;
         if !captures.insert(original.original.key()?) {
             return Err(locate_error!(invalid()));
         }
+        if primary.belongs_to(original.original) {
+            selected = Some(original);
+        } else {
+            original.validate()?;
+        }
     }
-    let selected = originals.iter().filter(|original| *original.original == primary.capture_ref()).collect::<Vec<_>>();
-    let [original] = selected.as_slice() else { return Err(locate_error!(invalid())) };
-    let row = original.rows.iter().find(|row| row.reference == *primary).ok_or_else(|| locate_error!(invalid()))?;
-    let TelemetryRecord::Activity(actor) = row.record else { return Err(locate_error!(invalid())) };
+    // Activity admission checks every original row, including canonical payload,
+    // capture membership and ordinal uniqueness, before resolving the primary.
+    let original = selected.ok_or_else(|| locate_error!(invalid()))?;
     let rows = original.activity_rows()?;
     let frame = ActivityFrameEvidence::new(original.source, &rows, original.read_complete)?;
+    let primary = Primary::from_frame(&frame, primary)?;
     engine.require_owner(original.source.target.engine())?;
     let owner = crate::native_spec(engine.resolved());
-    let mut report = Primary {
-        primary,
-        native: frame.native(),
-        actor,
-        context: frame.context().clone(),
-        read_complete: frame.read_complete(),
-        frame_qualified: frame.is_qualified(),
-        session_qualified: frame.has_session_generation_authority(&actor.key.session),
-        observed_rows: rows.len(),
-    }
-    .report(|native| owner.wait_rules().commit_stage(native))?;
+    let mut report = primary.report(|native| owner.wait_rules().commit_stage(native))?;
     let frames = facts::observe(originals, &mut report, engine.resolved())?;
     frames.finish(&mut report)?;
     render(&mut report, CommitPipelineFact::describe);

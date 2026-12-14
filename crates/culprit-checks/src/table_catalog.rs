@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 
 use culprit_check_kit::statement_handle::write_destination;
+use culprit_model::catalog::TableMatch;
 use culprit_model::finding::CatalogObjectRef;
 use culprit_model::plan::{NodeKind, PortablePlan};
 use culprit_model::sql::{ReadDestination, read_destination_for_grammar};
@@ -23,15 +24,25 @@ pub(crate) fn table_reference(references: &[CatalogObjectRef]) -> Option<(&str, 
     owners.next().is_none().then_some(owner)
 }
 
-pub(crate) fn folded_key(schema: &str, name: &str) -> TableKey {
-    (schema.to_ascii_lowercase(), name.to_ascii_lowercase())
+/// A quiet parent can be recorded alongside an unindexed child. The key
+/// identifies the child regardless of the order of the supporting rows.
+pub(crate) fn foreign_key_table(references: &[CatalogObjectRef]) -> Option<(&str, &str)> {
+    let mut keys = references.iter().filter_map(|reference| match reference {
+        CatalogObjectRef::ForeignKey { schema, table, .. } => Some((schema.as_str(), table.as_str())),
+        _ => None,
+    });
+    let Some(child) = keys.next() else { return table_reference(references) };
+    let recorded = references.iter().any(|reference| {
+        matches!(
+            reference,
+            CatalogObjectRef::Table { schema, table } if (schema.as_str(), table.as_str()) == child
+        )
+    });
+    (keys.next().is_none() && recorded).then_some(child)
 }
 
-/// Ambiguity proves presence, but cannot select one row or authorize a specific action.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum TableMatch {
-    Unique(usize),
-    Ambiguous,
+pub(crate) fn folded_key(schema: &str, name: &str) -> TableKey {
+    (schema.to_ascii_lowercase(), name.to_ascii_lowercase())
 }
 
 pub(crate) struct TableCatalogIndex {
@@ -112,7 +123,8 @@ impl<'a> StatementTables<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TableCatalogIndex, TableMatch, folded_key};
+    use super::{TableCatalogIndex, folded_key};
+    use culprit_model::catalog::TableMatch;
 
     #[test]
     fn ambiguous_tables_prove_presence_but_only_a_unique_component_match_selects_a_row() {

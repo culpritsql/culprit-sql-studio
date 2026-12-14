@@ -1,6 +1,8 @@
 //! SQL Server’s focused diagnostic answers retain the exact page, participant and memory receipts.
 //! A writer or holder is never inferred from an unrelated observation with a similar name.
 mod focused;
+mod observation;
+pub use observation::{PageEvidence, ReportObservation};
 mod page_waits;
 
 use crate::{

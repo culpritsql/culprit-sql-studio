@@ -153,6 +153,7 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                 spill_covering_sort(&spilled, f_entry, findings)
             }
             Policy::ForeignKey if f_facts.refine_role == Some(FindingRole::UnindexedForeignKey) => {
+                let Some(table) = super::table_subject(f_entry) else { continue };
                 let cols = &f_facts.index_keys;
                 if cols.is_empty() {
                     continue;
@@ -161,10 +162,9 @@ pub fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
                     .iter()
                     .enumerate()
                     .filter(|(_, g_entry)| {
-                        let g = g_entry.finding();
                         let g_facts = g_entry.facts();
                         if !matches!(g_facts.refine_role, Some(FindingRole::MissingIndex | FindingRole::FilteredScan))
-                            || !g.subject.name.eq_ignore_ascii_case(&f.subject.name)
+                            || super::table_subject(*g_entry) != Some(table)
                         {
                             return false;
                         }

@@ -432,18 +432,17 @@ impl Files {
             }
             return Ok(());
         }
-        let primary = report
+        if let Some(required) = report
             .verify_focused_rows(episode, source, &input.original_rows())
-            .map_err(|_| locate_error!(integrity()))?;
-        if let Some(required) =
-            report.required_activity_evidence(source, primary).map_err(|_| locate_error!(integrity()))?
+            .map_err(|_| locate_error!(integrity()))?
         {
-            let parent = self.diagnostic_input(&required.activity.capture.observation_id, input.controller_version)?;
-            if parent.parent != required.activity.capture_ref() {
+            let parent =
+                self.diagnostic_input(&required.activity().capture.observation_id, input.controller_version)?;
+            if parent.parent != required.activity().capture_ref() {
                 return Err(locate_error!(integrity()));
             }
             let frame = parent.activity_frame()?;
-            let related = required.related.map(|reference| self.diagnostic_reference(reference)).transpose()?;
+            let related = required.related_page().map(|reference| self.diagnostic_reference(reference)).transpose()?;
             required
                 .verify(&frame, related.as_ref().map(|(source, row)| (source, &row.record)))
                 .map_err(|_| locate_error!(integrity()))?;

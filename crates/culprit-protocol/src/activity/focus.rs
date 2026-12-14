@@ -192,6 +192,19 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         }
     }
 
+    /// A qualified original capture must contain this same participant and parent receipt.
+    pub fn matches_frame(
+        &self,
+        frame: &super::ActivityFrameEvidence<'_, RequestPoint<N, L>, impl ActivityFocusSource>,
+    ) -> bool
+    where
+        RequestPoint<N, L>: PartialEq,
+    {
+        frame
+            .established_row(&self.original.key)
+            .is_some_and(|(row, receipt)| self.matches_parent(frame.source(), row, receipt))
+    }
+
     /// The caller resolves the exact receipt through the outbox/recovery owner before invoking this comparison.
     pub fn matches_parent(
         &self,

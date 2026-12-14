@@ -1,8 +1,5 @@
 //! SQL Server diagnostic state, recovery proof, and report input checks.
-use super::{
-    ActivityRequestFocus, CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticSignal, Result,
-    SourceObservation,
-};
+use super::{CollectionDescription, DiagnosticEpisode, DiagnosticFocus, DiagnosticSignal, Result, SourceObservation};
 use crate::telemetry::{ActivityFrameEvidence, FocusedRecipeKind, MssqlDiagnosticFocus, RecipeSelector};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::{PageInvestigation, PagePrerequisite};

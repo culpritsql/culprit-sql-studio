@@ -5,14 +5,14 @@ use crate::indexes::{
     catalog::SearchIndex,
     filter_groups::{ScanCatalog, ScanGroup, selected_queries},
     filtered_scan::{disabled_leading_index, leading_index},
-    foreign_keys::{Measurements, parent_quiet, quiet_parent_sentence},
+    foreign_keys::{Measurements, observed_keys, parent_quiet, quiet_parent_sentence},
     wording::IndexWriteCost,
 };
 use crate::refine::{RefinableFinding, RefineTable};
 use crate::workload_evidence::RecordedStatements;
 use culprit_check_kit::{
     IndexTarget,
-    index_findings::{enforced_foreign_keys, lower_set, table_row_writes, table_writes_per_day},
+    index_findings::{lower_set, table_row_writes, table_writes_per_day},
     workload_finding::query_impact,
 };
 use culprit_model::{
@@ -225,7 +225,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         links: &impl FindingLinks,
     ) -> usize {
         let missing = self.catalog.unindexed_keys(
-            enforced_foreign_keys(self.catalog.foreign_keys, constraints),
+            observed_keys(self.catalog.foreign_keys, constraints, |schema, table| self.tables.ambiguous(schema, table)),
             |key| measurements.catalog_for_key(key),
             |key| self.tables.unique(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
         );

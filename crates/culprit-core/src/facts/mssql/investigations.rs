@@ -90,16 +90,6 @@ impl ObservationBody {
         }
     }
 
-    pub(crate) fn page_wait_writers(&self) -> Option<&PageWaitWriterObservation> {
-        let Self::Engine(EngineFact::Mssql(MssqlFact::PageWaitWriters(point))) = self else { return None };
-        Some(point)
-    }
-
-    pub(crate) fn page_task_holders(&self) -> Option<&PageTaskHolderObservation> {
-        let Self::Engine(EngineFact::Mssql(MssqlFact::PageTaskHolders(point))) = self else { return None };
-        Some(point)
-    }
-
     pub fn execution_grant(&self) -> Option<&ExecutionGrantObservation> {
         match self {
             Self::Engine(EngineFact::Mssql(MssqlFact::ExecutionGrant(grant))) => Some(grant),
