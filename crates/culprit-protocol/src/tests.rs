@@ -443,6 +443,7 @@ fn export_protocol_declarations() {
     diagnostic_revision::DiagnosticInvestigationEvent::<()>::export(&config).unwrap();
     diagnostic_revision::EpisodeHistory::<(), (), (), ()>::export(&config).unwrap();
     diagnostic_revision::DiagnosticRevision::<(), ()>::export(&config).unwrap();
+    diagnostic_revision::DiagnosticReport::<(), ()>::export(&config).unwrap();
     DiagnosticCheckpoint::<()>::export(&config).unwrap();
     DiagnosticCheckpointPart::<()>::export(&config).unwrap();
     source_observation::SourceObservation::<(), (), (), (), (), (), ()>::export(&config).unwrap();

@@ -291,6 +291,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     SourceAcquisitionSeal CapturedSourceAcquisition SourceOverheadCaptureSummary SourceOverheadReport
     CollectedSourceOverheadAnalysis HistoricalSourceOverhead
     RecordedProviderAcquisition ProviderAcquisitionReport ObservedProbeAttempt ObservedScanAttempt
+    DiagnosticReport
     HeadKind
 """.split())
 

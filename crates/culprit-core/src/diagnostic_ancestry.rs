@@ -14,12 +14,6 @@ impl DiagnosticReferences for DiagnosticSignal {
     }
 }
 
-impl DiagnosticReferences for DiagnosticReport {
-    fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
-        Self::references(self)
-    }
-}
-
 impl DiagnosticReferences for SourceReadFocus {
     fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         Self::references(self)

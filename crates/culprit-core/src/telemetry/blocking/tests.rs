@@ -488,19 +488,20 @@ fn a_genuinely_qualified_original_plans_one_question_and_retains_every_explanati
     assert!(episode.recovery.is_none());
     assert_eq!(episode.first, result.focus.parent);
     let report = episode.report.as_ref().unwrap();
-    assert!(report.matches_blocking_input(episode, &source, references.iter().zip(&rows)));
-    assert!(report.matches_blocking_input(episode, &source, references.iter().zip(&rows).rev()));
+    assert!(episode.matches_blocking_input(&source, references.iter().zip(&rows)));
+    assert!(episode.matches_blocking_input(&source, references.iter().zip(&rows).rev()));
     let mut repeated = report.clone();
     let crate::telemetry::DiagnosticReport::Blocking { participants, .. } = &mut repeated else { panic!() };
     participants.push(participants[0].clone());
     assert!(!repeated.is_valid());
-    assert!(!repeated.matches_blocking_input(episode, &source, references.iter().zip(&rows)));
+    let mut substituted = episode.clone();
+    substituted.report = Some(repeated);
+    assert!(!substituted.matches_blocking_input(&source, references.iter().zip(&rows)));
     assert_eq!(report.references().count(), 2);
     assert!(update.revisions[0].inputs.contains(&result.focus.parent));
     assert!(references.iter().all(|reference| update.revisions[0].inputs.contains(reference)));
     assert!(
-        report.matches_observation(
-            episode,
+        episode.report_matches_observation(
             &source,
             &ExportedRecord::new_in(
                 &source,
@@ -579,7 +580,7 @@ fn final_disappearance_and_unknown_owners_preserve_owed_history_without_recovery
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Partial);
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
     assert!(episode.recovery.is_none());
-    assert!(episode.report.as_ref().unwrap().matches_blocking_input(episode, &source, references.iter().zip(&rows)));
+    assert!(episode.matches_blocking_input(&source, references.iter().zip(&rows)));
     let graph = {
         let frame = &ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
         crate::blocking::analyze_activity_in(

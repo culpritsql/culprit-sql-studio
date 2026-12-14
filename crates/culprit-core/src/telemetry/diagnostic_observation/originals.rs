@@ -227,9 +227,7 @@ impl DiagnosticOriginalEvidence {
                 && self.pressure.as_ref().and_then(|frame| frame.persisting(trigger)) == Some(observation);
         }
         let Some(group) = episode.signal.key().ok().and_then(|key| self.groups.get(&key)) else { return false };
-        verdict.is_none_or(|reason| group.verdict == Some(reason))
-            && &group.observation == observation
-            && &group.peers == peers
+        *verdict == group.verdict && &group.observation == observation && &group.peers == peers
     }
     pub fn recovery_proof(&self, episode: &DiagnosticEpisode) -> Option<DiagnosticRecoveryProof> {
         let DiagnosticSignal::OriginalObservation { condition, native_key } = &episode.signal else { return None };

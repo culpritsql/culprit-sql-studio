@@ -31,7 +31,7 @@ DiagnosticCaptureRef.ts
 DiagnosticEpisode.ts DiagnosticEvidenceRef.ts DiagnosticFocus.ts
 DiagnosticInvestigationIntent.ts DiagnosticInvestigationLineage.ts
 DiagnosticOriginalCondition.ts
-DiagnosticReport.ts DiagnosticSignal.ts DiagnosticSourceKind.ts
+DiagnosticSignal.ts DiagnosticSourceKind.ts
 DistributionPopulation.ts
 ElapsedTimeExplanation.ts EngineFact.ts
 FileFeedPosition.ts FileFeedRange.ts

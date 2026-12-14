@@ -326,14 +326,15 @@ async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_option
     let TelemetryRecord::Replication(row) = &mut generic_error.record else { unreachable!() };
     let ReplicationFact::Native(point) = &mut row.fact else { unreachable!() };
     point.measurements.properties.remove(MysqlPurgedGtids::PROPERTY);
-    assert!(!report.matches_observation(&revision.episode, original.source(), &generic_error));
+    assert!(!revision.episode.report_matches_observation(original.source(), &generic_error));
 
-    let mut legacy = serde_json::to_value(report).unwrap();
-    assert!(legacy.as_object_mut().unwrap().remove("verdict").is_some());
-    let legacy: DiagnosticReport = serde_json::from_value(legacy).unwrap();
-    assert!(legacy.matches_observation(&revision.episode, original.source(), &generic_error));
+    let mut generic = revision.episode.clone();
+    let mut without_reason = serde_json::to_value(report).unwrap();
+    assert!(without_reason.as_object_mut().unwrap().remove("verdict").is_some());
+    generic.report = Some(serde_json::from_value(without_reason).unwrap());
+    assert!(generic.report_matches_observation(original.source(), &generic_error));
     // The same generic answer cannot erase a specific verdict present in the sealed source.
-    assert!(!legacy.matches_observation(&revision.episode, original.source(), original.records()[0].row()));
+    assert!(!generic.report_matches_observation(original.source(), original.records()[0].row()));
 
     let payload = serde_json::to_vec(revision).unwrap();
     let restored: DiagnosticRevision = serde_json::from_slice(&payload).unwrap();
