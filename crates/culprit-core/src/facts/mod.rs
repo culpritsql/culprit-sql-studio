@@ -610,7 +610,7 @@ impl EngineFact {
     pub(crate) fn redact_for_sharing(
         &mut self,
         grammar: &culprit_model::dialect::grammar::GrammarProfile,
-        database: &str,
+        database: &culprit_model::DatabaseIdentity,
         obs_source: &mut culprit_protocol::ObservedSourceId,
         sources: &mut crate::redact::SourceLabels<'_, '_>,
         lookup: &culprit_model::StampLookup<'_>,

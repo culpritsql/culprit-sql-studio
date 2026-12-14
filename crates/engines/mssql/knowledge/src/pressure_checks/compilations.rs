@@ -36,7 +36,7 @@ pub fn bind<'a, Row: CompilationSample>(
     scan: &Scan<'a>,
     plans: CheckPlans<'_>,
 ) -> (CompilationQueueDiagnosis<'a>, CompilationPolicyDiagnosis<'a>) {
-    let captured = read.filter(|read| read.is_valid() && read.fits_database(database)).and_then(|read| {
+    let captured = read.filter(|read| read.is_valid_for_database(database)).and_then(|read| {
         let source = scan.base().source_outcome(&read.source);
         let cases = bind_cases(read.observations.iter(), None, source).ok()?;
         Some((read, source, cases))

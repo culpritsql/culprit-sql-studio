@@ -265,16 +265,11 @@ fn redact_snapshot_with<E>(
     // The statement roster owns its outer observation label and publishes it with the native rows below.
     let statement_work = s.take_statement_work();
     let mut withheld_after_scrub = Vec::new();
+    let database = snapshot.database_identity();
     let mut observations = std::mem::take(&mut s.observations);
     observations.retain_mut(|obs| match &mut obs.body {
         crate::ObservationBody::Engine(fact) => {
-            match fact.redact_for_sharing(
-                grammar,
-                &snapshot.server.database,
-                &mut obs.source,
-                &mut source_labels,
-                &lookup,
-            ) {
+            match fact.redact_for_sharing(grammar, &database, &mut obs.source, &mut source_labels, &lookup) {
                 FactShareDisposition::Keep => true,
                 FactShareDisposition::OutsideSnapshot => false,
                 FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
