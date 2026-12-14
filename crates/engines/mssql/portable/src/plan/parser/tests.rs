@@ -447,6 +447,44 @@ fn rejects_documents_without_plans() {
     assert!(parse("not xml").is_err());
 }
 
+fn costly_lookup() -> String {
+    ESTIMATED.replace(r#"EstimateRebinds="39""#, r#"EstimateRebinds="3999""#)
+}
+
+#[test]
+fn a_lookup_cannot_hide_a_distinct_or_unaddressed_index_request() {
+    use crate::plan::{MssqlPlanRule, PLAN_HOOKS};
+    use culprit_model::plan::{ContributionInput, PlanViewContext};
+
+    let context = PlanViewContext { measurement: None, runs: None, insights: None };
+    let lookup = costly_lookup();
+    for (reason, xml) in [
+        ("no lookup advice", ESTIMATED.to_owned()),
+        ("another database", lookup.replacen(r#"Database="[shop]""#, r#"Database="[archive]""#, 1)),
+        ("another schema", lookup.replacen(r#"Schema="[dbo]""#, r#"Schema="[audit]""#, 1)),
+        ("additional columns", lookup.replace(r#"Name="[Body]""#, r#"Name="[Kind]""#)),
+        (
+            "different access",
+            lookup.replacen(
+                r#"<Object Database="[shop]" Schema="[dbo]""#,
+                r#"<Object Database="[shop]" Schema="[audit]""#,
+                1,
+            ),
+        ),
+        ("different key", lookup.replace(r#"Name="[CustomerId]""#, r#"Name="[Status]""#)),
+    ] {
+        let plan = parse(&xml).unwrap();
+        let input = ContributionInput { plan: plan.portable(), policy: &crate::PLAN_POLICY, context: &context };
+        let mut insights = Vec::new();
+        (PLAN_HOOKS.unwrap().insights)(input, plan.native(), &mut insights).unwrap();
+        assert_eq!(
+            insights.iter().filter(|row| row.rule == MssqlPlanRule::MissingIndexHint.id()).count(),
+            1,
+            "{reason}"
+        );
+    }
+}
+
 #[test]
 fn the_owner_hook_uses_the_admitted_plan_and_refuses_a_foreign_plan() {
     use crate::plan::{MssqlPlanRule, PLAN_HOOKS};
@@ -454,11 +492,12 @@ fn the_owner_hook_uses_the_admitted_plan_and_refuses_a_foreign_plan() {
 
     let context = PlanViewContext { measurement: None, runs: None, insights: None };
     let hook = PLAN_HOOKS.unwrap().insights;
-    let estimate = parse(ESTIMATED).unwrap();
+    let estimate = parse(&costly_lookup()).unwrap();
     let input = |plan| ContributionInput { plan, policy: &crate::PLAN_POLICY, context: &context };
     let mut insights = Vec::new();
     // The existing lookup would propose the same keys, suppressing the duplicate hint.
     hook(input(estimate.portable()), estimate.native(), &mut insights).unwrap();
+    assert!(insights.iter().any(|row| row.rule == MssqlPlanRule::KeyLookups.id()));
     assert!(!insights.iter().any(|row| row.rule == MssqlPlanRule::MissingIndexHint.id()));
 
     let plan = parse(&ESTIMATED.replace("Lookup=\"1\"", "Lookup=\"0\"")).unwrap();
