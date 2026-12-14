@@ -673,7 +673,9 @@ async fn standalone_output_reports_require_the_original_reservation_subject_even
     let engine = culprit_model::engine_access::EngineAccess::admitted(
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
     );
-    let report = |saved| culprit_core::analysis::output_grant_retention::explain(saved, &read, None, engine);
+    let report = |saved: &OutputGrantRetentionAnswer| {
+        culprit_core::analysis::output_grant_retention::explain(saved, &read, None, engine)
+    };
     assert_eq!(report(&answer).unwrap().status, OutputGrantRetentionStatus::Observed);
     exchange_answer_roles(&mut answer);
     assert!(report(&answer).is_err(), "a genuine peer receipt was accepted as the subject");
