@@ -1,11 +1,21 @@
 //! Historical acquisition summaries are reworded without joining any current database/workload identity.
-use crate::{
-    HistoricalSourceOverhead, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition, SnapshotDraft as Snapshot,
-};
+use culprit_check_kit::acquisition::ExplainNativeWork;
 use culprit_model::{i18n::MessageValue, message};
+use culprit_protocol::{
+    read_metrics::NativeSummary,
+    source_overhead::{
+        HistoricalSourceOverhead, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition, SourceAcquisitionSeal,
+    },
+};
+use serde::Serialize;
 
-pub(super) fn explain(snapshot: &Snapshot) -> Vec<HistoricalSourceOverhead> {
-    let originals = RecordedSourceAcquisition::replay(snapshot.source_acquisitions());
+pub fn history<'a, Summary>(
+    records: impl IntoIterator<Item = &'a RecordedSourceAcquisition<Summary>>,
+) -> Vec<HistoricalSourceOverhead<Summary>>
+where
+    Summary: NativeSummary + ExplainNativeWork + Serialize + Clone + PartialEq + 'a,
+{
+    let originals = RecordedSourceAcquisition::replay(records);
     let count = originals.len();
     let mut reports = originals
         .into_iter()
@@ -17,9 +27,9 @@ pub(super) fn explain(snapshot: &Snapshot) -> Vec<HistoricalSourceOverhead> {
                     HistoricalSourceOverhead::Unavailable { reason: reason.render() }
                 }
                 RecordedSourceAcquisition::Captured { read: original }
-                    if original.seal == crate::SourceAcquisitionSeal::Sealed =>
+                    if original.seal == SourceAcquisitionSeal::Sealed =>
                 {
-                    crate::analysis::source_overhead::explain_recorded(original)
+                    super::explain_recorded(original)
                         .map(|report| HistoricalSourceOverhead::Available {
                             manifest_sha256: original.manifest_sha256.clone(),
                             report: Box::new(report),
@@ -42,8 +52,6 @@ pub(super) fn explain(snapshot: &Snapshot) -> Vec<HistoricalSourceOverhead> {
     }
     reports
 }
-fn invalid() -> HistoricalSourceOverhead {
+fn invalid<Summary>() -> HistoricalSourceOverhead<Summary> {
     HistoricalSourceOverhead::Unavailable { reason: message!("view.source_overhead.invalid_saved").render() }
 }
-#[cfg(test)]
-mod tests;

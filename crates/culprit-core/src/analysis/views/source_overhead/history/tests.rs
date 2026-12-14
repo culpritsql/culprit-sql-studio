@@ -1,7 +1,9 @@
-use super::{
-    HistoricalSourceOverhead, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition, Snapshot, explain, message,
-};
+use super::super::explain_snapshot as explain;
 use crate::{CapturedSourceAcquisition, SourceAcquisitionSeal, SourceOverheadCaptureSummary, telemetry::*};
+use crate::{
+    HistoricalSourceOverhead, MAX_RECORDED_SOURCE_ACQUISITIONS, RecordedSourceAcquisition, SnapshotDraft as Snapshot,
+};
+use culprit_model::message;
 use culprit_model::{CaptureIdentity, CaptureRevision, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::CollectionStatus;
 fn snapshot() -> Snapshot {

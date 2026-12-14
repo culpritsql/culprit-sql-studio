@@ -1,11 +1,21 @@
 //! Client-observed work for capture and ordinary provider reads. Native cost has its own owner.
-use culprit_model::reports::{
-    provider_acquisition::ReadWorkExplanation, source_overhead::SourceNativeIntervalExplanation,
+use culprit_check_kit::acquisition::ExplainNativeWork;
+use culprit_model::{
+    Result, error_detail::DeliveryProblem, format, locate_error, reports::provider_acquisition::ReadWorkExplanation, t,
 };
-use culprit_model::{format, t};
-use culprit_protocol::{CollectionStatus, ReadConnectionWork, ReadQueryMetrics};
+use culprit_protocol::{
+    CollectionStatus,
+    read_metrics::{NativeSummary, NativeWork, ReadWorkSummary},
+    source_overhead::{
+        CapturedSourceAcquisition, SourceAcquisitionSeal, SourceOverheadCaptureSummary, SourceOverheadEvidence,
+        SourceOverheadReport,
+    },
+};
+use serde::Serialize;
 
 mod connections;
+mod history;
+pub use history::history;
 pub mod provider;
 
 #[derive(Clone, Copy)]
@@ -14,29 +24,41 @@ enum WorkScope {
     Provider,
 }
 
-/// Borrow only the client inputs. A native interval arrives already interpreted by its engine.
-pub struct Work<'a> {
-    pub connection: Option<&'a ReadConnectionWork>,
-    pub active_tasks: u32,
-    pub untracked_tasks: u32,
-    pub templates: &'a [ReadQueryMetrics],
-    pub native_interval: Option<SourceNativeIntervalExplanation>,
-}
-
-#[derive(Clone, Copy)]
-pub enum CaptureOrigin {
+enum CaptureOrigin {
     Direct,
     SealedLocal,
     ProvisionalLocal,
 }
 
-pub fn capture(
-    metrics: Option<Work<'_>>,
-    status: &CollectionStatus,
-    source_queries: Option<u32>,
+pub fn explain<Native: NativeWork>(
+    evidence: &SourceOverheadEvidence<Native::Source, Native>,
+) -> Result<SourceOverheadReport<Native::Summary>>
+where
+    Native::Summary: ExplainNativeWork,
+{
+    report(evidence.summary()?, CaptureOrigin::Direct)
+}
+
+/// A historical original never borrows identity or clocks from a current scan.
+pub fn explain_recorded<Summary>(original: &CapturedSourceAcquisition<Summary>) -> Result<SourceOverheadReport<Summary>>
+where
+    Summary: NativeSummary + ExplainNativeWork + Serialize + Clone,
+{
+    if !original.is_valid() {
+        return Err(locate_error!(DeliveryProblem::Integrity.error()));
+    }
+    let origin = match original.seal {
+        SourceAcquisitionSeal::Sealed => CaptureOrigin::SealedLocal,
+        SourceAcquisitionSeal::Provisional => CaptureOrigin::ProvisionalLocal,
+    };
+    report(original.summary.clone(), origin)
+}
+
+fn report<Summary: ExplainNativeWork>(
+    evidence: SourceOverheadCaptureSummary<Summary>,
     origin: CaptureOrigin,
-) -> ReadWorkExplanation {
-    let mut work = explain_work(metrics, WorkScope::Capture);
+) -> Result<SourceOverheadReport<Summary>> {
+    let work = explain_work(evidence.read_metrics.as_ref(), WorkScope::Capture)?;
     let mut limitations = vec![
         t!("view.source_overhead.limit.client"),
         t!("view.source_overhead.limit.window"),
@@ -45,10 +67,10 @@ pub fn capture(
     if work.native_interval.is_none() {
         limitations.push(t!("view.source_overhead.limit.native"));
     }
-    if source_queries.is_none() {
+    if evidence.source_queries.is_none() {
         limitations.push(t!("view.source_overhead.limit.total"));
     }
-    if *status != CollectionStatus::Complete {
+    if evidence.status != CollectionStatus::Complete {
         limitations.push(t!("view.source_overhead.limit.incomplete"));
     }
     limitations.extend(work.limitations);
@@ -59,19 +81,29 @@ pub fn capture(
     if matches!(origin, CaptureOrigin::ProvisionalLocal) {
         limitations.push(t!("view.source_overhead.limit.provisional"));
     }
-    work.limitations = limitations;
-    work
+    Ok(SourceOverheadReport {
+        connection_work: work.connection_work,
+        evidence,
+        template_order: work.template_order,
+        title: t!("view.source_overhead.title"),
+        summary: work.summary,
+        limitations,
+        native_interval: work.native_interval,
+    })
 }
 
-fn explain_work(metrics: Option<Work<'_>>, scope: WorkScope) -> ReadWorkExplanation {
+fn explain_work<Summary: ExplainNativeWork>(
+    metrics: Option<&ReadWorkSummary<Summary>>,
+    scope: WorkScope,
+) -> Result<ReadWorkExplanation> {
     let Some(metrics) = metrics else {
-        return ReadWorkExplanation {
+        return Ok(ReadWorkExplanation {
             summary: t!("view.source_overhead.summary.not_recorded"),
             template_order: Vec::new(),
             connection_work: None,
             native_interval: None,
             limitations: Vec::new(),
-        };
+        });
     };
     let mut limitations = Vec::new();
     if metrics.active_tasks > 0 {
@@ -103,11 +135,15 @@ fn explain_work(metrics: Option<Work<'_>>, scope: WorkScope) -> ReadWorkExplanat
         templates = format::digits(metrics.templates.len().to_string()),
         completed = format::digits(completed.to_string())
     );
-    ReadWorkExplanation {
+    Ok(ReadWorkExplanation {
         summary,
         template_order: order,
-        connection_work: metrics.connection.map(|connection| connections::explain(connection, scope)),
-        native_interval: metrics.native_interval,
+        connection_work: metrics.connection_work.as_deref().map(|connection| connections::explain(connection, scope)),
+        native_interval: metrics
+            .native_session_work
+            .as_deref()
+            .map(ExplainNativeWork::explain_native_interval)
+            .transpose()?,
         limitations,
-    }
+    })
 }

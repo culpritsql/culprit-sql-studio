@@ -7,9 +7,9 @@ use culprit_model::reports::source_overhead::SourceNativeIntervalExplanation;
 use culprit_model::{format, t};
 use culprit_protocol::read_metrics::NativeSummary;
 
-impl NativeSessionReadSummary {
+impl culprit_check_kit::acquisition::ExplainNativeWork for NativeSessionReadSummary {
     /// Only a settled observation can present native deltas. A provisional clock remains visible.
-    pub fn explanation(&self) -> culprit_model::Result<SourceNativeIntervalExplanation> {
+    fn explain_native_interval(&self) -> culprit_model::Result<SourceNativeIntervalExplanation> {
         if !self.is_valid() {
             return Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
         }
