@@ -4,31 +4,17 @@ use crate::analysis::checks::context::CheckContext;
 
 #[cfg(test)]
 use super::IndexStat;
-use super::{
-    Capability, Category, CheckInfo, Finding, Fix, IndexCatalogRows, Snapshot, check_query_plan, large_includes_in,
-    widen_fix_in,
-};
+use super::{CheckInfo, Finding, Fix, IndexCatalogRows, Snapshot, check_query_plan, large_includes_in, widen_fix_in};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::{filter_groups::ScanGroup, filtered_scan as portable};
 use culprit_model::t;
 
-const ID: &str = "filtered-scan";
-
-fn declared_id() -> culprit_model::CheckId {
-    culprit_model::CheckId::parse(ID).expect("declared check ID")
-}
-
 pub fn filtered_scan_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    let crate::CheckEngines::Admitted(roster) = engines;
-    let declaration = portable::declaration(declared_id());
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        category: Category::Indexes,
-        title: t!("check.filtered_scan.info.title"),
-        description: t!("check.filtered_scan.info.description"),
-        engines: roster.engines().filter(|owner| declaration.applies(*owner)).map(|owner| owner.id()).collect(),
-        requires: vec![Capability::QueryPlans],
-    }
+    portable::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.filtered_scan.info.title"),
+        t!("check.filtered_scan.info.description"),
+    )
 }
 
 check!(
@@ -45,7 +31,7 @@ pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         super::diagnosis::run_registered(
-            ID,
+            portable::DECLARATION.id.as_str(),
             snapshot,
             culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),
@@ -99,7 +85,7 @@ pub(crate) fn disabled_leading_index<'a>(
 }
 
 pub(crate) fn filtered_scan_finding_id(group: &ScanGroup<'_>) -> Option<culprit_model::FindingId> {
-    portable::filtered_scan_finding_id(&declared_id(), group)
+    portable::filtered_scan_finding_id(group)
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
@@ -110,7 +96,7 @@ pub(crate) fn bind_filtered<'a>(
     source: crate::ResolvedSnapshot<'a>,
     scans: &'a culprit_checks::indexes::filter_groups::PreparedScans<'a>,
 ) -> portable::FilteredCheck<'a, impl portable::Measurements> {
-    portable::FilteredCheck::bind(scans, source.policies(), PreparedFilter { source }, declared_id())
+    portable::FilteredCheck::bind(scans, source.policies(), PreparedFilter { source })
 }
 
 struct PreparedFilter<'a> {

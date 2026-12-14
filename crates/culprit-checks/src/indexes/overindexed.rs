@@ -24,8 +24,9 @@ impl IndexWrites {
     }
 }
 
-pub(super) fn declaration(id: culprit_model::CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Indexes);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(culprit_model::CheckId::parse("over-indexed").expect("declared check ID"), Category::Indexes);
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().over_indexed);
     declaration.capabilities = &[Capability::TableStats];
     declaration.requires = &[
@@ -34,7 +35,7 @@ pub(super) fn declaration(id: culprit_model::CheckId) -> CheckDecl {
     ];
     declaration.refine_role = Some(culprit_model::finding::FindingRole::OverIndexed);
     declaration
-}
+});
 
 pub struct OverIndexed<'s> {
     period: CounterPeriod,

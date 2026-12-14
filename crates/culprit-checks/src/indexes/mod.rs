@@ -12,17 +12,17 @@ use culprit_model::{
     Capability, EngineOwners, EngineRefusal, Fix, Result, Severity, SnapshotBase, SourceState, Unit, format, key,
     message, t,
 };
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 pub mod catalog;
-mod duplicate;
+pub mod duplicate;
 pub mod filter_groups;
 pub mod filtered_scan;
 pub mod foreign_keys;
 pub(crate) mod insert;
 pub mod notes;
 pub mod overindexed;
-mod overlap;
+pub mod overlap;
 pub mod remedy;
 pub mod scan_heavy;
 pub mod unused;
@@ -59,12 +59,12 @@ pub enum CatalogRule {
 }
 
 impl CatalogRule {
-    pub fn declaration(self, id: culprit_model::CheckId) -> CheckDecl {
+    fn declaration(self) -> &'static CheckDecl {
         match self {
-            Self::Duplicate => duplicate::declaration(id),
-            Self::Overlapping => overlap::declaration(id),
-            Self::OverIndexed => overindexed::declaration(id),
-            Self::Unused => unused::declaration(id),
+            Self::Duplicate => &duplicate::DECLARATION,
+            Self::Overlapping => &overlap::DECLARATION,
+            Self::OverIndexed => &overindexed::DECLARATION,
+            Self::Unused => &unused::DECLARATION,
         }
     }
 }
@@ -215,12 +215,11 @@ impl<'a> AdmittedCatalog<'a> {
 pub struct CatalogCheck<'a> {
     catalog: AdmittedCatalog<'a>,
     rule: CatalogRule,
-    declaration: CheckDecl,
 }
 
 impl<'a> CatalogCheck<'a> {
-    pub fn bind(catalog: AdmittedCatalog<'a>, rule: CatalogRule, id: culprit_model::CheckId) -> Self {
-        Self { catalog, rule, declaration: rule.declaration(id) }
+    pub fn bind(catalog: AdmittedCatalog<'a>, rule: CatalogRule) -> Self {
+        Self { catalog, rule }
     }
 }
 
@@ -235,7 +234,7 @@ impl<'a> Diagnosis for CatalogCheck<'a> {
     type Case<'s> = CatalogCase<'a>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        self.rule.declaration()
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

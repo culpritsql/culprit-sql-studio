@@ -25,11 +25,15 @@ pub struct InvalidIndexFacts {
 pub struct InvalidIndexCheck<'a> {
     base: &'a SnapshotBase,
     facts: Contributed<InvalidIndexFacts>,
-    declaration: CheckDecl,
+    declaration: &'static CheckDecl,
 }
 
 impl<'a> InvalidIndexCheck<'a> {
-    pub fn bind(base: &'a SnapshotBase, facts: Contributed<InvalidIndexFacts>, declaration: CheckDecl) -> Self {
+    pub fn bind(
+        base: &'a SnapshotBase,
+        facts: Contributed<InvalidIndexFacts>,
+        declaration: &'static CheckDecl,
+    ) -> Self {
         Self { base, facts, declaration }
     }
 }
@@ -38,7 +42,7 @@ impl<'a> Diagnosis for InvalidIndexCheck<'a> {
     type Case<'s> = IndexCase<InvalidIndex<'a>>;
 
     fn declaration(&self) -> &CheckDecl {
-        &self.declaration
+        self.declaration
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

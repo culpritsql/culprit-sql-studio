@@ -6,8 +6,9 @@ pub fn unread_subject_key(schema: &str, table: &str) -> String {
     format!("{schema}.{table}")
 }
 
-pub(super) fn declaration(id: culprit_model::CheckId) -> CheckDecl {
-    let mut declaration = CheckDecl::new(id, Category::Indexes);
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration =
+        CheckDecl::new(culprit_model::CheckId::parse("unused-index").expect("declared check ID"), Category::Indexes);
     declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage_or_filtered);
     declaration.capabilities = &[Capability::IndexUsage];
     declaration.requires = &[
@@ -16,7 +17,7 @@ pub(super) fn declaration(id: culprit_model::CheckId) -> CheckDecl {
     ];
     declaration.index_advice = Some(culprit_model::finding::IndexAdviceRole::Cleanup);
     declaration
-}
+});
 
 pub struct UnreadIndexes<'s> {
     period: CounterPeriod,

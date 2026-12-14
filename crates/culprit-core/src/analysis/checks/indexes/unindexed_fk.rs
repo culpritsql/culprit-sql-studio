@@ -1,6 +1,6 @@
 //! Supply admitted relation, plan, and counter evidence to the portable foreign-key rule.
 
-use super::{Capability, Category, CheckInfo, Finding, Snapshot, diagnosis};
+use super::{CheckInfo, Finding, Snapshot, diagnosis};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::foreign_keys as portable;
@@ -9,23 +9,12 @@ use culprit_model::EngineId;
 use culprit_model::catalog::ForeignKey;
 use culprit_model::t;
 
-const ID: &str = "unindexed-fk";
-
-fn declared_id() -> culprit_model::CheckId {
-    culprit_model::CheckId::parse(ID).expect("declared check ID")
-}
-
 pub fn unindexed_fk_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    let crate::CheckEngines::Admitted(roster) = engines;
-    let declaration = portable::declaration(declared_id());
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        category: Category::Indexes,
-        title: t!("check.unindexed_fk.info.title"),
-        description: t!("check.unindexed_fk.info.description"),
-        engines: roster.engines().filter(|owner| declaration.applies(*owner)).map(|owner| owner.id()).collect(),
-        requires: vec![Capability::TableStats],
-    }
+    portable::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.unindexed_fk.info.title"),
+        t!("check.unindexed_fk.info.description"),
+    )
 }
 
 check!(
@@ -42,13 +31,7 @@ pub(crate) fn bind_foreign_keys<'a>(
     source: crate::ResolvedSnapshot<'a>,
     catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
 ) -> impl culprit_check_kit::Check + 'a {
-    portable::ForeignKeyCheck::bind(
-        catalog,
-        foreign_key_coverage(source),
-        source.plans(),
-        declared_id(),
-        source.policies(),
-    )
+    portable::ForeignKeyCheck::bind(catalog, foreign_key_coverage(source), source.plans(), source.policies())
 }
 
 pub(crate) fn foreign_key_coverage<'a>(
@@ -62,7 +45,7 @@ pub(crate) fn foreign_key_coverage<'a>(
 }
 
 pub(crate) fn unindexed_fk_finding_id(key: &ForeignKey) -> Option<culprit_model::FindingId> {
-    portable::unindexed_fk_finding_id(&declared_id(), key)
+    portable::unindexed_fk_finding_id(key)
 }
 
 /// The unindexed-fk findings of `snapshot`: its cases, each worded.
@@ -73,7 +56,7 @@ pub(crate) fn unindexed_fk(snapshot: &Snapshot) -> Vec<Finding> {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         super::diagnosis::run_registered(
-            ID,
+            portable::DECLARATION.id.as_str(),
             snapshot,
             culprit_model::engine_access::EngineAccess::admitted(owner),
             crate::CheckEngines::Admitted(&roster).plans(),

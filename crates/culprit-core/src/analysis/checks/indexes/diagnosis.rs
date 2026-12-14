@@ -1,7 +1,7 @@
 //! Adapter for the index diagnoses during the split between portable and native catalog evidence.
 
 use crate::{Finding, IndexStat, SnapshotDraft as Snapshot};
-use culprit_check_kit::{self as kit, CheckDecl, Scan};
+use culprit_check_kit::{self as kit, Scan};
 use culprit_model::engine_access::EngineAccess;
 #[cfg(test)]
 use {crate::CheckEngines, culprit_model::engine_access::CheckPlans};
@@ -103,9 +103,8 @@ pub(crate) fn admitted_catalog<'a>(
 pub(crate) fn catalog_check(
     context: &super::super::context::CheckContext<'_>,
     rule: culprit_checks::indexes::CatalogRule,
-    declaration: CheckDecl,
 ) -> kit::Result<Vec<Finding>> {
-    let check = culprit_checks::indexes::CatalogCheck::bind(context.catalog()?, rule, declaration.id);
+    let check = culprit_checks::indexes::CatalogCheck::bind(context.catalog()?, rule);
     context.evaluate(&check)
 }
 
@@ -128,7 +127,7 @@ pub(crate) fn run_registered(
 #[cfg(test)]
 mod tests {
     use super::{CheckEngines, EngineAccess, Scan, Snapshot, admitted_catalog, run_registered};
-    use crate::analysis::{index_health, indexes};
+    use crate::analysis::indexes;
     use culprit_check_kit as kit;
     use culprit_check_kit::Contributions;
 
@@ -316,15 +315,9 @@ mod tests {
         let incomplete = crate::ResolvedSnapshot::resolve(&incomplete, &roster).unwrap();
         assert!(admitted_catalog(incomplete, &scan).is_err());
         use culprit_checks::indexes::{CatalogCheck, CatalogRule};
-        let duplicate =
-            CatalogCheck::bind(admitted.clone(), CatalogRule::Duplicate, indexes::duplicate_index_declaration().id);
-        let overlap = CatalogCheck::bind(
-            admitted.clone(),
-            CatalogRule::Overlapping,
-            index_health::overlapping_index_declaration().id,
-        );
-        let over_indexed =
-            CatalogCheck::bind(admitted.clone(), CatalogRule::OverIndexed, index_health::over_indexed_declaration().id);
+        let duplicate = CatalogCheck::bind(admitted.clone(), CatalogRule::Duplicate);
+        let overlap = CatalogCheck::bind(admitted.clone(), CatalogRule::Overlapping);
+        let over_indexed = CatalogCheck::bind(admitted.clone(), CatalogRule::OverIndexed);
         let filtered = indexes::filtered_scan::bind_filtered(resolved, scans);
         let unused = indexes::unused_index::bind_unused(resolved, scans).unwrap();
         let foreign_key = indexes::unindexed_fk::bind_foreign_keys(resolved, admitted.clone());

@@ -1,29 +1,18 @@
 #[cfg(test)]
 use super::Snapshot;
-use super::{Capability, Category, CheckInfo, Finding, IndexStat};
+use super::{CheckInfo, Finding, IndexStat};
 use crate::analysis::checks::context::CheckContext;
 use crate::analysis::checks::indexes::diagnosis::{catalog_check, index_subject_key};
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_checks::indexes::CatalogRule;
 use culprit_model::t;
 
-const ID: &str = "duplicate-index";
-
-pub(crate) fn duplicate_index_declaration() -> culprit_check_kit::CheckDecl {
-    CatalogRule::Duplicate.declaration(culprit_model::CheckId::parse(ID).expect("declared check ID"))
-}
-
 pub fn duplicate_index_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
-    let crate::CheckEngines::Admitted(roster) = engines;
-    let declaration = duplicate_index_declaration();
-    CheckInfo {
-        id: culprit_model::CheckId::parse(ID).expect("declared check ID"),
-        title: t!("check.duplicate_index.info.title"),
-        category: Category::Indexes,
-        engines: roster.engines().filter(|owner| declaration.applies(*owner)).map(|owner| owner.id()).collect(),
-        requires: vec![Capability::TableStats],
-        description: t!("check.duplicate_index.info.description"),
-    }
+    culprit_checks::indexes::duplicate::DECLARATION.info(
+        engines.roster().engines(),
+        t!("check.duplicate_index.info.title"),
+        t!("check.duplicate_index.info.description"),
+    )
 }
 
 check!(
@@ -33,11 +22,11 @@ check!(
 );
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    catalog_check(context, CatalogRule::Duplicate, duplicate_index_declaration())
+    catalog_check(context, CatalogRule::Duplicate)
 }
 
 pub(crate) fn duplicate_index_finding_id(index: &IndexStat) -> Option<culprit_model::FindingId> {
-    culprit_model::FindingId::new(&duplicate_index_declaration().id, &index_subject_key(index)).ok()
+    culprit_model::FindingId::new(&culprit_checks::indexes::duplicate::DECLARATION.id, &index_subject_key(index)).ok()
 }
 
 /// The duplicate-index findings of `snapshot`: its cases, each worded.

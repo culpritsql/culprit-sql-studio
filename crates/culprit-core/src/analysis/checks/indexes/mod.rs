@@ -2,8 +2,8 @@
 pub(crate) use crate::analysis::support::counters_may_be_reset;
 pub(crate) use crate::analysis::support::{check_query_plan, large_includes_in};
 pub(crate) use crate::{Finding, IndexStat, SnapshotDraft as Snapshot};
-pub(crate) use culprit_model::finding::{Category, CheckInfo};
-pub(crate) use culprit_model::{Capability, Fix, t};
+pub(crate) use culprit_model::finding::CheckInfo;
+pub(crate) use culprit_model::{Fix, t};
 
 pub(crate) mod catalog;
 pub(crate) mod diagnosis;
@@ -18,9 +18,9 @@ mod unused_index;
 pub(crate) mod wording;
 
 pub(crate) use crate::analysis::checks::mssql::missing_index::MissingIndexCheck;
-pub(crate) use duplicate_index::{DuplicateIndexCheck, duplicate_index_finding_id};
 #[cfg(test)]
-pub(crate) use duplicate_index::{duplicate_index, duplicate_index_declaration};
+pub(crate) use duplicate_index::duplicate_index;
+pub(crate) use duplicate_index::{DuplicateIndexCheck, duplicate_index_finding_id};
 #[cfg(test)]
 pub(crate) use filtered_scan::filtered_scan;
 pub use filtered_scan::mark_measured_kept;
