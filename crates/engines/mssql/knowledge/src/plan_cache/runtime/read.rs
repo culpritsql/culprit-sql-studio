@@ -58,21 +58,34 @@ impl CacheRead {
         sample: culprit_protocol::ObservedSample<'_>,
     ) -> bool {
         use crate::facts::MssqlFact;
-        let declared = source.cache_read();
         let point = match fact {
             Some(MssqlFact::MssqlCachedRuntime(_)) => Self::Runtime,
             Some(MssqlFact::MssqlStatementGrants(_)) => Self::StatementGrants,
-            _ => return declared.is_none(),
+            _ => return source.cache_read().is_none(),
         };
-        declared == Some(point)
+        point.accepts_sample(source, sample)
+    }
+
+    fn accepts_sample(self, source: &impl StatementSource, sample: culprit_protocol::ObservedSample<'_>) -> bool {
+        source.cache_read() == Some(self)
             && source.plain_cache_header()
             && sample.is_plain_at(culprit_model::MeasurementScope::Database)
-            && point.accepts_point_source(source, sample.source.as_str())
+            && self.accepts_point_source(source, sample.source.as_str())
     }
 }
 
 pub trait RuntimeSample: SnapshotSample {
     fn cached_runtime(&self) -> Option<&CachedStatementRuntime>;
+}
+
+/// A statement owns its identity, clock and source coverage. A direct native
+/// read must reject the same competing envelope claims as an exported read.
+pub fn runtime_point<'a>(
+    source: &impl StatementSource,
+    row: &'a impl RuntimeSample,
+) -> Option<&'a CachedStatementRuntime> {
+    (row.is_valid() && CacheRead::Runtime.accepts_sample(source, row.sample_identity()))
+        .then(|| row.cached_runtime())?
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -163,7 +176,7 @@ where
             return false;
         }
         let rows = observations.into_iter().map(|row| {
-            if !row.is_valid() || row.cached_runtime().is_none() {
+            if runtime_point(description, row).is_none() {
                 return Err(culprit_model::locate_error!(invalid()));
             }
             let sample = row.sample_identity();
