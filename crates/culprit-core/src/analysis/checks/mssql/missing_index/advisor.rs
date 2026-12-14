@@ -50,7 +50,10 @@ fn bind(
         snapshot.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
         snapshot.tuning.as_ref(),
     );
-    let table = snapshot.table(&candidate.schema, &candidate.table);
+    let table = match crate::TableStat::lookup(&snapshot.tables, &candidate.schema, &candidate.table) {
+        Some(found) => snapshot.tables.get(found.position()?),
+        None => None,
+    };
     let filter = FilteredIndex::for_request(
         &candidate,
         snapshot.indexes.iter().map(|index| &index.base),

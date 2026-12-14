@@ -133,7 +133,7 @@ impl<'a> IndexCatalogRows<'a> {
     }
 
     pub fn table(self, schema: &str, table: &str) -> Option<&'a crate::TableStat> {
-        self.tables.iter().find(|row| row.schema.eq_ignore_ascii_case(schema) && row.name.eq_ignore_ascii_case(table))
+        self.tables.get(crate::TableStat::lookup(self.tables, schema, table)?.position()?)
     }
 
     pub fn rows(self, schema: &str, table: &str) -> Option<f64> {

@@ -78,6 +78,10 @@ fn qualify<'a>(
     group: &'a ScanGroup<'a>,
 ) -> Option<FilteredScan<'a>> {
     let base = catalog.base;
+    let observed = match base.table_match(Some(&group.schema), &group.table) {
+        Some(found) => base.fields().tables.get(found.position()?),
+        None => None,
+    };
     let mut queries = Vec::with_capacity(group.queries.len());
     let mut time_ms = 0.0;
     for scan in &group.queries {
@@ -150,7 +154,7 @@ fn qualify<'a>(
         ))
     };
     Some(FilteredScan {
-        catalog_rows: base.table(&group.schema, &group.table).and_then(|row| row.rows),
+        observed,
         between_scans: BetweenScans::new(
             fields.workload.as_ref().filter(|w| !w.is_windowed()).map(|w| w.source_message()),
         ),
@@ -224,7 +228,7 @@ enum Remedy<'a> {
 
 /// A full scan of a large table that keeps few rows by a filter no index leads with, and what its finding concludes.
 pub struct FilteredScan<'s> {
-    catalog_rows: Option<f64>,
+    observed: Option<&'s culprit_model::catalog::TableStat>,
     between_scans: BetweenScans,
     remedy: Remedy<'s>,
     group: &'s ScanGroup<'s>,
@@ -261,6 +265,9 @@ fn decision<'s>(s: FilteredScan<'s>) -> Decision<IndexCase<FilteredScan<'s>>> {
     let table_name = format!("{}.{}", g.schema, g.table);
     let key = culprit_check_kit::index_columns_subject_key(&table_name, &g.keys);
     let mut decision = IndexDecision::new(key, subject(SubjectKind::Table, &table_name));
+    if let Some(table) = s.observed {
+        decision.facts.catalog_refs = vec![table.into()];
+    }
     decision.facts.focuses_plan_view = true;
     decision.facts.workload_dependency = Some(WorkloadDependency::CurrentStatements);
     decision.facts.index_keys = g.keys.clone();
@@ -312,7 +319,7 @@ fn word_filtered_scan(s: &FilteredScan<'_>, host: &dyn Measurements) -> Words {
             table = &table_name,
             predicate = g.predicate.trim()
         ),
-        g.row_basis(s.catalog_rows),
+        g.row_basis(s.observed.and_then(|table| table.rows)),
         match &s.remedy {
             Remedy::Restore { name, .. } => {
                 t!("check.filtered_scan.summary.disabled", index = *name, keys = &key_text, tense = tense)
