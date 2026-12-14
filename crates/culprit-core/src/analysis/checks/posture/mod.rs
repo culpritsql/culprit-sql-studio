@@ -4,7 +4,7 @@ use crate::SnapshotDraft as Snapshot;
 use culprit_checks::posture::{Measurements, PostureInput};
 use culprit_model::SnapshotBase;
 
-fn project<'a>(snapshot: &Snapshot, base: &'a SnapshotBase) -> PostureInput<'a> {
+pub(super) fn project<'a>(snapshot: &Snapshot, base: &'a SnapshotBase) -> PostureInput<'a> {
     PostureInput::bind(
         base,
         snapshot.posture().map(|posture| Measurements {
@@ -39,15 +39,3 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
     &backup_retention_short::BackupRetentionShortCheck,
     &integrity_check_overdue::IntegrityCheckOverdueCheck,
 ];
-
-pub(crate) fn portable<'a>(snapshot: &Snapshot, base: &'a SnapshotBase) -> Vec<Box<dyn culprit_check_kit::Check + 'a>> {
-    let input = project(snapshot, base);
-    vec![
-        Box::new(public_endpoint::bind(input.clone())),
-        Box::new(unencrypted_connections::bind(input.clone())),
-        Box::new(password_auth_enabled::bind(input.clone())),
-        Box::new(audit_disabled::bind(input.clone())),
-        Box::new(backup_retention_short::bind(input.clone())),
-        Box::new(integrity_check_overdue::bind(input)),
-    ]
-}

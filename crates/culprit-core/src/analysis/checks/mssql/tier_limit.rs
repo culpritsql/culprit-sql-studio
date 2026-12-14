@@ -1,8 +1,8 @@
 //! Register the SQL Server owner's tier limit diagnosis.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::Scan;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, t};
 use culprit_mssql::pressure_checks::tier_limit::TierLimitDiagnosis;
@@ -30,8 +30,8 @@ pub(crate) fn bind() -> TierLimitDiagnosis {
     TierLimitDiagnosis::new(CheckId::parse(ID).expect("declared check ID"))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind())
 }
 
 #[cfg(test)]

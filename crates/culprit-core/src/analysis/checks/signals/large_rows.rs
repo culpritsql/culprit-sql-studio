@@ -1,10 +1,10 @@
 //! Bind table advice to the same admitted scan and policies as the workload checks.
 
 use super::{Category, CheckInfo, Finding, t};
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 #[cfg(test)]
 use crate::{QueryStat, SnapshotDraft as Snapshot};
-use culprit_check_kit::Scan;
 use culprit_checks::large_rows::LargeRowsDiagnosis;
 
 const ID: &str = "large-rows";
@@ -38,8 +38,8 @@ pub(crate) fn bind<'a>(
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.base()))
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 //! Register the portable runtime-variation finding with qualified native compilation context.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::runtime_variation::ParameterSensitiveDiagnosis;
 use culprit_model::finding::{Category, CheckInfo};
@@ -43,11 +43,8 @@ pub(crate) fn bind<'a>(source: crate::ResolvedSnapshot<'a>, base: &'a SnapshotBa
     )
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind(source, scan.base())])?
-        .into_iter()
-        .map(Finding::from)
-        .collect())
+fn run(context: &CheckContext<'_>) -> Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.base()))
 }
 
 fn threshold_ms(value: &str) -> Option<f64> {

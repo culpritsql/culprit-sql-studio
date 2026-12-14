@@ -1617,7 +1617,8 @@ fn large_rows_flags_json_column_on_large_postgres_tables() {
     let slots = culprit_check_kit::Contributions::default();
     let scan = inputs.scan(&slots).unwrap();
     let diagnosis = super::large_rows::bind(source, scan.base());
-    let custom = crate::analysis::checks::findings_from_diagnosis(source, &scan, &diagnosis).unwrap();
+    let custom =
+        crate::analysis::checks::context::CheckContext::new(source, &scan).unwrap().evaluate(&diagnosis).unwrap();
     assert!(custom.iter().all(|finding| finding.id != f.id), "the caller omitted this engine's JSON policy");
 }
 

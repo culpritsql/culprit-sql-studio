@@ -145,15 +145,6 @@ impl NativeEngineSpec for Yugabyte {
         qualified_query_retries(query).is_some_and(|(_, _, counts)| counts.total.is_some())
     }
 
-    fn prepared_owner_checks<'a>(
-        &self,
-        source: crate::ResolvedSnapshot<'a>,
-        scan: &culprit_check_kit::Scan<'a>,
-        _catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
-    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        Ok(vec![Box::new(retry_diagnosis(source, scan))])
-    }
-
     fn table_ddl_source(
         &self,
         table: &crate::TableStat,

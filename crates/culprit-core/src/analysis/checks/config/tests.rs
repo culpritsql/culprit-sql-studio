@@ -57,7 +57,7 @@ fn check_config(snapshot: &Snapshot) -> Vec<crate::Finding> {
     let source = crate::ResolvedSnapshot::open(snapshot, &roster, owner).unwrap();
     let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
     let contributions = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
-    crate::analysis::checks::config::run(source, &inputs.scan(&contributions).unwrap()).unwrap()
+    super::run(&super::CheckContext::new(source, &inputs.scan(&contributions).unwrap()).unwrap()).unwrap()
 }
 
 fn buffer_pool_finding(snapshot: &Snapshot) -> Option<Finding> {

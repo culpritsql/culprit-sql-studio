@@ -1,7 +1,8 @@
 //! Register the live compiler queue diagnosis separately from historical policy.
+
+use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use crate::{Finding, ResolvedSnapshot};
-use culprit_check_kit::Scan;
 use culprit_model::{
     finding::{Category, CheckInfo},
     resources::signal_id,
@@ -28,9 +29,8 @@ check!(
     }],
 );
 
-fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    let (queue, _) = super::compilation_policy::bind(source, scan);
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &queue)
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&context.compilation().0)
 }
 
 #[cfg(test)]

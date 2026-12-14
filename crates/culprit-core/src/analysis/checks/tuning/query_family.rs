@@ -1,5 +1,6 @@
 //! Bind the portable family check and its optional owner plan-cache diagnosis in one registry slot.
 
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, ResolvedSnapshot};
 use culprit_check_kit::evidence::requirements::QueryMeasure;
@@ -34,9 +35,8 @@ pub fn query_family_info(engines: crate::CheckEngines<'_>) -> CheckInfo {
 
 check!(QueryFamilyCheck: query_family_info, kit = run, evidence = &[Evidence::Query(QueryMeasure::FamiliesOrPlanCache)]);
 
-fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    let binding = bind(source, scan.base());
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&binding])?.into_iter().map(Finding::from).collect())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.base()))
 }
 
 pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &'a SnapshotBase) -> FamilyChecks<'a> {
@@ -131,7 +131,7 @@ mod tests {
             let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
             let contributions = culprit_check_kit::Contributions::default();
             let scan = inputs.scan(&contributions).unwrap();
-            super::run(source, &scan).unwrap()
+            super::run(&super::CheckContext::new(source, &scan).unwrap()).unwrap()
         };
         let portable = culprit_check_kit::engine_policy::AnalysisPolicies::default();
         assert_eq!(diagnose(source).len(), 1);

@@ -1,9 +1,10 @@
 //! Bind page-latch measurements to their index positions and the native counter clock.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::analysis::support::{counter_days_since, counter_rate_per_day_since};
-use culprit_check_kit::{Contributed, Scan};
+use culprit_check_kit::Contributed;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{SnapshotBase, t};
 use culprit_mssql::pressure_checks::page_latch::{PageLatchDiagnosis, PageLatchReading};
@@ -56,6 +57,6 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     PageLatchDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), readings))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.base()))
 }

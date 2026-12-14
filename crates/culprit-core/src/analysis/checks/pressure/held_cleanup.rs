@@ -3,8 +3,9 @@
 use super::{Category, CheckInfo, Finding, t};
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::{Contributed, Scan};
+use culprit_check_kit::Contributed;
 use culprit_model::SnapshotBase;
 use std::sync::LazyLock;
 
@@ -45,8 +46,8 @@ pub(crate) fn bind(
     ))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base())?)
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.base())?)
 }
 
 #[cfg(test)]

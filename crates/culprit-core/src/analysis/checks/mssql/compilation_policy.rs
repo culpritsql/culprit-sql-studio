@@ -1,4 +1,6 @@
 //! Bind one original Query Store population to the two compiler diagnoses.
+
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, ResolvedSnapshot, source_id};
 use culprit_check_kit::Scan;
@@ -43,9 +45,8 @@ pub(crate) fn bind<'a>(
     )
 }
 
-fn run(source: ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    let (_, policy) = bind(source, scan);
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &policy)
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&context.compilation().1)
 }
 
 #[cfg(test)]

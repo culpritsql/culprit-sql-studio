@@ -1,5 +1,7 @@
 //! Register SQL Server's Query Store regression diagnosis.
+
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_model::{
@@ -27,11 +29,8 @@ check!(
     evidence = &[Evidence::Query(QueryMeasure::PlanVariants)],
 );
 
-fn run(
-    source: crate::ResolvedSnapshot<'_>,
-    scan: &culprit_check_kit::Scan<'_>,
-) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &PlanRegression::bind(scan.base()))
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&PlanRegression::bind(context.base()))
 }
 
 #[cfg(test)]
@@ -47,7 +46,7 @@ mod tests {
         let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
         let contributions = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
         let scan = culprit_checks::open_scan(&roster, inputs.base(), &contributions).unwrap();
-        let mut findings = run(resolved, &scan).unwrap();
+        let mut findings = run(&crate::analysis::checks::context::CheckContext::new(resolved, &scan).unwrap()).unwrap();
         findings.iter_mut().find(|f| f.id == "plan-regression:8").unwrap().facts.plan_timeline.take().unwrap()
     }
 
@@ -126,7 +125,7 @@ mod tests {
             let inputs = crate::analysis::portable::ScanInputs::new(resolved).unwrap();
             let slots = inputs.contributions(&culprit_check_kit::Contributions::default()).unwrap();
             let scan = culprit_checks::open_scan(&roster, inputs.base(), &slots).unwrap();
-            let findings = run(resolved, &scan).unwrap();
+            let findings = run(&crate::analysis::checks::context::CheckContext::new(resolved, &scan).unwrap()).unwrap();
             let regression = findings.iter().find(|f| f.id == "plan-regression:8").unwrap();
             assert!(regression.facts.nothing_to_check.is_none());
             snapshot.tables.reverse();

@@ -1,5 +1,6 @@
 //! Bind measured waits and the original native memory queue point to the owner diagnosis.
 
+use crate::analysis::checks::context::CheckContext;
 use culprit_model::{
     engine_access::EngineAccess,
     finding::{Category, CheckInfo},
@@ -8,7 +9,7 @@ use culprit_model::{
 
 use crate::analysis::checks::pressure::*;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::{Contributed, Scan};
+use culprit_check_kit::Contributed;
 pub(crate) use culprit_mssql::memory_queue::DECLARATION;
 use culprit_mssql::memory_queue::MemoryQueueDiagnosis;
 
@@ -41,8 +42,8 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::Sn
     MemoryQueueDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), point))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.base()))
 }
 
 #[cfg(test)]

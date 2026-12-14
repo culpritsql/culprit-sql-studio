@@ -1,8 +1,9 @@
 //! Project qualified cluster status into its owner diagnosis.
 
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
 use crate::{Finding, SnapshotDraft as Snapshot};
-use culprit_check_kit::{Contributed, Scan};
+use culprit_check_kit::Contributed;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, SnapshotBase, t};
 use culprit_mysql_knowledge::checks::ClusterHealthDiagnosis;
@@ -33,8 +34,8 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
     ClusterHealthDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), health))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base()))
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.base()))
 }
 
 #[cfg(test)]

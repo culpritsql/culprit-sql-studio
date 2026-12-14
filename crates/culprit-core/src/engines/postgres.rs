@@ -131,27 +131,6 @@ impl NativeEngineSpec for Postgres {
         }
     }
 
-    fn prepared_owner_checks<'a>(
-        &self,
-        source: crate::ResolvedSnapshot<'a>,
-        _scan: &culprit_check_kit::Scan<'a>,
-        catalog: culprit_checks::indexes::AdmittedCatalog<'a>,
-    ) -> culprit_model::error::Result<Vec<Box<dyn culprit_check_kit::Check + 'a>>> {
-        use crate::analysis::checks::postgres::{
-            dead_rows, jit_overhead, multixact_age, parallel_worker_shortfall, table_bloat, xid_age,
-        };
-        let base = catalog.base();
-        Ok(vec![
-            Box::new(xid_age::bind(source, base)),
-            Box::new(jit_overhead::bind()),
-            Box::new(culprit_postgres_knowledge::hot_updates::HotUpdatesDiagnosis::default()),
-            Box::new(table_bloat::bind(source, base)),
-            Box::new(multixact_age::bind(source, base)),
-            Box::new(dead_rows::bind(source, base)),
-            Box::new(parallel_worker_shortfall::bind()),
-        ])
-    }
-
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(culprit_postgres_knowledge::catalog_scan::archive::Archive::default())
     }

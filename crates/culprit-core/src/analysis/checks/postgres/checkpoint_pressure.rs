@@ -1,8 +1,8 @@
 //! Register the PostgreSQL owner's checkpoint diagnosis and retain the acquisition assessment.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::Scan;
 use culprit_model::finding::{Category, CheckInfo};
 use culprit_model::{CheckId, t};
 use culprit_postgres_knowledge::checkpoint_pressure::CheckpointPressureDiagnosis;
@@ -33,11 +33,8 @@ check!(
     }],
 );
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&*CHECKPOINT_DIAGNOSIS])?
-        .into_iter()
-        .map(Finding::from)
-        .collect())
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&*CHECKPOINT_DIAGNOSIS)
 }
 
 #[cfg(test)]
@@ -48,5 +45,5 @@ pub(crate) fn checkpoint_pressure(snapshot: &crate::SnapshotDraft) -> Vec<Findin
     let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
     let slots = culprit_check_kit::Contributions::default();
     let scan = inputs.scan(&slots).unwrap();
-    run(source, &scan).unwrap()
+    run(&crate::analysis::checks::context::CheckContext::new(source, &scan).unwrap()).unwrap()
 }

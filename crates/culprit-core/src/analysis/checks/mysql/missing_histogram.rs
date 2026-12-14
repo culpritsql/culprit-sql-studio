@@ -1,9 +1,10 @@
 //! Bind the histogram owner's typed plan evidence to this admitted acquisition.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
+use culprit_check_kit::Contributed;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
-use culprit_check_kit::{Contributed, Scan};
 use culprit_model::{
     SnapshotBase,
     finding::{Category, CheckInfo},
@@ -38,8 +39,8 @@ pub(crate) fn bind(
     Ok(HistogramDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), evidence)))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> culprit_model::error::Result<Vec<Finding>> {
-    crate::analysis::checks::findings_from_diagnosis(source, scan, &bind(source, scan.base())?)
+fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
+    context.evaluate(&bind(context.source, context.base())?)
 }
 
 #[cfg(test)]

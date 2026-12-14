@@ -1,8 +1,8 @@
 //! Register the portable network-wait diagnosis against admitted application statements.
 
 use crate::Finding;
+use crate::analysis::checks::context::CheckContext;
 use crate::analysis::evidence::Requirement as Evidence;
-use culprit_check_kit::Scan;
 use culprit_check_kit::evidence::requirements::QueryMeasure;
 use culprit_checks::network_wait::NetworkWaitDiagnosis;
 use culprit_model::finding::{Category, CheckInfo};
@@ -32,8 +32,8 @@ pub(crate) fn bind() -> NetworkWaitDiagnosis {
     NetworkWaitDiagnosis::bind(CheckId::parse(ID).expect("declared check ID"))
 }
 
-fn run(source: crate::ResolvedSnapshot<'_>, scan: &Scan<'_>) -> Result<Vec<Finding>> {
-    Ok(culprit_checks::analyze(scan, source.roster(), &[&bind()])?.into_iter().map(Finding::from).collect())
+fn run(context: &CheckContext<'_>) -> Result<Vec<Finding>> {
+    context.evaluate(&bind())
 }
 
 #[cfg(test)]
@@ -42,7 +42,8 @@ pub(crate) fn network_wait(snapshot: &crate::SnapshotDraft) -> Vec<Finding> {
     let source = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
     let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
     let contributions = culprit_check_kit::Contributions::default();
-    run(source, &inputs.scan(&contributions).unwrap()).unwrap()
+    run(&crate::analysis::checks::context::CheckContext::new(source, &inputs.scan(&contributions).unwrap()).unwrap())
+        .unwrap()
 }
 
 #[cfg(test)]
