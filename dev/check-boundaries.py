@@ -2463,16 +2463,53 @@ def check_declaration_bodies(module):
             yield (*owner, method[1]), body, end, False
 
 
+TYPED_CHECK_FAMILY = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckId\s*>")
+TYPED_CHECK_ARGUMENT = re.compile(
+    rf"\bCheckDecl\s*::\s*new\s*\(\s*({PATH.pattern})\s*\.\s*clone\s*\(\s*\)\s*,"
+)
+
+
+def declaration_crate(manifest):
+    data = tomllib.loads(manifest.read_text())
+    return data.get("lib", {}).get("name") or data["package"]["name"].replace("-", "_")
+
+
+def check_kit_families(crates, rust):
+    """Shared finding namespaces are typed IDs, distinct from an engine's check policy."""
+    families = {}
+    manifest = crates / "culprit-check-kit/Cargo.toml"
+    if not manifest.is_file():
+        return families
+    package = declaration_crate(manifest)
+    for path, code in rust.under(manifest.parent / "src"):
+        if "CheckId" not in code:
+            continue
+        for module in rust.modules[path]:
+            for family in TYPED_CHECK_FAMILY.finditer(module.surface):
+                initializer = lazy_check_initializer(module.syntax, family)
+                if not initializer:
+                    continue
+                start, end = initializer
+                body = module.body[start:end - 1]
+                identity = re.fullmatch(
+                    r'\s*\|\s*\|\s*CheckId::parse\(\s*"([a-z0-9_-]+)"\s*\)\s*\.\s*'
+                    r'(?:unwrap\(\)|expect\("[^"]*"\))\s*', body,
+                )
+                key = (package, *module.name, family[1])
+                families[key] = identity[1] if identity and key not in families else None
+    return families
+
+
 def check_declarations(crates, rust):
     """Resolve portable and native declaration IDs by package, module and type."""
     constants_by_path, declarations = {}, {}
+    families = check_kit_families(crates, rust)
     manifests = [
         *(crates / "culprit-checks").glob("Cargo.toml"),
         *(crates / "engines").glob("*/knowledge/Cargo.toml"),
     ]
     for manifest in sorted(manifests):
-        data = tomllib.loads(manifest.read_text())
-        package = data.get("lib", {}).get("name") or data["package"]["name"].replace("-", "_")
+        package = declaration_crate(manifest)
         for path, code in rust.under(manifest.parent / "src"):
             if "CheckDecl" not in code and "const" not in code:
                 continue
@@ -2484,6 +2521,9 @@ def check_declarations(crates, rust):
                     constants_by_path[key] = value if key not in constants_by_path else None
                 for name, body, end, is_static in check_declaration_bodies(module):
                     identity = declared_check_id(module.body[body:end], constants.get)
+                    shared = TYPED_CHECK_ARGUMENT.findall(module.syntax, body, end)
+                    if shared:
+                        identity = families.get(path_parts(shared[0])) if len(shared) == 1 and not identity else None
                     key = (package, *module.name, *name)
                     if key in declarations or not identity:
                         declarations[key] = None
