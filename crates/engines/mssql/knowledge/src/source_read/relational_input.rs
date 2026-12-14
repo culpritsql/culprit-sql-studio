@@ -57,6 +57,15 @@ pub enum RelationalInputSelection {
 }
 
 impl RelationalInputSelection {
+    /// A replaced plan still produced a native definition, even when its original
+    /// cached inputs cannot be used. Only a genuinely empty response has none.
+    pub fn expects_definition(&self) -> bool {
+        match self {
+            Self::Observed { .. } | Self::IncarnationChanged => true,
+            Self::NotObserved => false,
+        }
+    }
+
     /// A reused locator may identify a new cache entry. Only the exact incarnation and query hash
     /// retain a proof about this request's selected plan.
     pub fn from_retained(

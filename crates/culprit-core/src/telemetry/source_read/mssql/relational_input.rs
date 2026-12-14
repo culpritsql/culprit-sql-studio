@@ -2,7 +2,7 @@
 //! never becomes that request's execution, runtime values or a harmful-reuse verdict.
 
 use super::TelemetryRecord;
-use crate::telemetry::source_read::invalid;
+use crate::telemetry::source_read::{answer::snapshot::SourceReadSnapshot, invalid};
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, ObjectDefinitionFact, SourceReadFocus, SourceReadPrerequisite,
     SourceReadQuestion,
@@ -23,9 +23,6 @@ impl SourceReadFocus {
         capture: &DiagnosticCaptureRef,
         rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
     ) -> Result<RelationalInputAnswer> {
-        let SourceReadPrerequisite::Mssql(proof) = &self.prerequisite else {
-            return Err(culprit_model::locate_error!(invalid()));
-        };
         let result = self.snapshot_result(
             SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext),
             original_source,
@@ -34,7 +31,16 @@ impl SourceReadFocus {
             capture,
             rows,
         )?;
-        let selected = match result.optional_record()? {
+        result.relational_input(self)
+    }
+}
+
+impl SourceReadSnapshot<'_> {
+    pub(super) fn relational_input(self, focus: &SourceReadFocus) -> Result<RelationalInputAnswer> {
+        let SourceReadPrerequisite::Mssql(proof) = &focus.prerequisite else {
+            return Err(culprit_model::locate_error!(invalid()));
+        };
+        let selected = match self.optional_record()? {
             Some((receipt, TelemetryRecord::ObjectDefinition(definition))) => {
                 let ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlRetainedPlan(retained),
@@ -42,7 +48,7 @@ impl SourceReadFocus {
                 else {
                     return Err(culprit_model::locate_error!(invalid()));
                 };
-                if !retained_plan_proofs_match(retained, source) {
+                if !retained_plan_proofs_match(retained, self.source) {
                     return Err(culprit_model::locate_error!(invalid()));
                 }
                 Some((receipt, retained.as_ref()))
@@ -50,7 +56,7 @@ impl SourceReadFocus {
             None => None,
             _ => return Err(culprit_model::locate_error!(invalid())),
         };
-        RelationalInputAnswer::from_retained(result.receipts, proof, selected)
+        RelationalInputAnswer::from_retained(self.receipts, proof, selected)
     }
 }
 

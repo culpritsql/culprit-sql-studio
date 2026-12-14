@@ -1,12 +1,13 @@
 //! Authenticate the historical runtime receipt and the selected compilation capture before
 //! binding their retained native query candidates.
 use super::TelemetryRecord;
-use crate::telemetry::source_read::invalid;
+use crate::telemetry::source_read::{answer::snapshot::SourceReadSnapshot, invalid};
 use crate::telemetry::{
     CollectionDescription, ExportedRecord, SourceReadFocus, SourceReadPrerequisite, SourceReadQuestion,
     compilation_counter_point,
 };
 use culprit_model::error::Result;
+use culprit_mssql::query_store::compilation::baseline::CompilationCounterPoint;
 use culprit_mssql::source_read::query_compilation::{QueryCompilationAnswer, QueryCompilationSelection};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
@@ -50,11 +51,12 @@ impl SourceReadFocus {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let history = original_source.query_history().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
-        let candidates = result.points().map(|candidate| {
-            let (receipt, point) = candidate?;
-            Ok((receipt, compilation_counter_point(point)?))
-        });
-        let selection = QueryCompilationSelection::from_candidates(query, capture, result.records, candidates)?;
+        let selection = QueryCompilationSelection::from_candidates(
+            query,
+            capture,
+            result.records,
+            result.compilation_candidates(),
+        )?;
         QueryCompilationAnswer::from_runtime(
             result.receipts,
             &original_source.source,
@@ -62,6 +64,17 @@ impl SourceReadFocus {
             runtime,
             selection,
         )
+    }
+}
+
+impl<'a> SourceReadSnapshot<'a> {
+    pub(super) fn compilation_candidates(
+        &self,
+    ) -> impl Iterator<Item = Result<(&'a DiagnosticEvidenceRef, CompilationCounterPoint)>> + '_ {
+        self.points().map(|candidate| {
+            let (receipt, point) = candidate?;
+            Ok((receipt, compilation_counter_point(point)?))
+        })
     }
 }
 

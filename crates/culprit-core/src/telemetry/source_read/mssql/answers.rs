@@ -1,11 +1,14 @@
-use crate::telemetry::{SourceReadFocus, SourceReadPrerequisite};
+use crate::telemetry::source_read::invalid;
+use crate::telemetry::{CollectionDescription, ExportedRecord, SourceReadFocus, SourceReadPrerequisite};
 use culprit_model::i18n::Message;
+use culprit_model::{Result, locate_error};
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_mssql::source_read::relational_input::RelationalInputAnswer;
 use culprit_mssql::source_read::workers::WorkerStarvationAnswer;
 use culprit_mssql::source_read::{query_compilation::QueryCompilationAnswer, temporary::TemporaryResourceAnswer};
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_protocol::DiagnosticEvidenceRef;
 
 native_answers!(MssqlAnswer, MssqlQuestion, capture_only = [HyperscaleLogComponents],
     TemporaryResources(TemporaryResourceAnswer) => TemporarySpaceContributors(temporary_resource_answer),
@@ -29,9 +32,38 @@ impl MssqlAnswer {
             Self::OutputGrantRetention(answer) => focus.matches_output_grant_answer(answer),
         }
     }
-}
 
-impl MssqlAnswer {
+    /// The caller has checked the exact response header and coverage against the
+    /// focus. Check what that response proves even if the trigger is unavailable.
+    /// The original basis is carried through unchanged, never reissued.
+    pub(crate) fn verify_reopened_selection(
+        &self,
+        focus: &SourceReadFocus,
+        source: &CollectionDescription,
+        rows: &[(&DiagnosticEvidenceRef, &ExportedRecord)],
+        complete: bool,
+    ) -> Result<()> {
+        let response = focus.response_snapshot(self.original().1.clone(), source, self.result(), rows, complete)?;
+        let matches = match self {
+            Self::QueryCompilation(answer) => {
+                return answer.verify_selection(response.records, complete, response.compilation_candidates());
+            }
+            Self::TemporaryResources(answer) => {
+                return answer.verify_selection(response.records, complete, &response.task_rows()?);
+            }
+            Self::OutputGrantRetention(answer) => {
+                let request = focus.output_request().ok_or_else(|| locate_error!(invalid()))?;
+                return answer.verify_selection(request, response.records, complete, &response.grant_rows()?);
+            }
+            Self::RelationalInputs(answer) if response.missing_singleton() => answer.selection.expects_definition(),
+            Self::WorkerStarvation(_) | Self::CurrentExecutionProfile(_) if response.missing_singleton() => true,
+            Self::RelationalInputs(answer) => response.relational_input(focus)? == **answer,
+            Self::WorkerStarvation(answer) => response.worker_starvation()? == **answer,
+            Self::CurrentExecutionProfile(answer) => response.current_execution_profile(focus)? == **answer,
+        };
+        matches.then_some(()).ok_or_else(|| locate_error!(invalid()))
+    }
+
     pub(crate) fn history_next_step(&self) -> Option<Message> {
         matches!(self, Self::TemporaryResources(_)).then(culprit_mssql::incident_history::temporary_resource_followup)
     }
