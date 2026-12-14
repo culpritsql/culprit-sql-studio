@@ -17,7 +17,7 @@ use super::{
 /// Per-index lock counters from an earlier scan. Missing indexes, a restart or counters that shrink do not establish
 /// zero activity. A provider without per-index lock counters supplies no baseline.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct ContentionBaseline {
     pub taken_at: String,
     pub indexes: BTreeMap<String, IndexLockCounts>,
@@ -28,7 +28,7 @@ pub struct ContentionBaseline {
 
 /// The lock escalations an earlier scan counted, separately from timed lock waits.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct EscalationBaseline {
     /// When the earlier scan was taken (UTC, ISO 8601).
     pub taken_at: String,

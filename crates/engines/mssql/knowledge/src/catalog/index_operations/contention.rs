@@ -7,7 +7,7 @@ pub mod workload;
 
 /// Lock and latch waits on one index since its metadata was last loaded (SQL Server sys.dm_db_index_operational_stats).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct IndexContention {
     /// The native compute member that owns these counters. A database, endpoint or a separate probe cannot
     /// establish this identity. Missing ownership preserves the point, but cannot establish a cross-scan delta.

@@ -24,7 +24,7 @@ use super::buffer;
 pub const PLAN_WIRE_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, TS, EngineOwners)]
-#[engine_owners(api = crate, owner = Self::claimed_owner, validate = Self::validate_owner_walk)]
+#[engine_owners(api = crate, attachment = Self::claimed_owner, validate = Self::validate_owner_walk)]
 #[ts(rename = "Plan", type = "Plan", concrete(F = super::NoNativePlanFacts))]
 pub struct PlanWire<F: NativePlanFacts> {
     plan_version: u32,
@@ -260,13 +260,13 @@ impl<F: NativePlanFacts> PlanWire<F> {
 }
 
 impl<F: NativePlanFacts> PlanWire<F> {
-    fn claimed_owner(&self) -> Option<EngineId> {
-        Some(self.engine_id().clone())
+    fn claimed_owner(&self) -> EngineId {
+        self.engine_id().clone()
     }
 
     fn validate_owner_walk(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
         visitor.check_depth(self.portable.fits_owner_operator_budget(visitor.remaining_depth()))?;
-        visitor.in_owner(self.claimed_owner(), |visitor| F::claim_portable_owners(&self.portable, visitor))
+        F::claim_portable_owners(&self.portable, visitor)
     }
 }
 

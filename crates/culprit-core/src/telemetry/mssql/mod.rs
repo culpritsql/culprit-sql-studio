@@ -33,7 +33,6 @@ mod page_waits;
 mod pool_current;
 pub(in crate::telemetry) mod request_resources;
 mod selected;
-mod storage;
 mod suspect_pages;
 mod table_memory;
 pub(in crate::telemetry) mod worker_starvation;
@@ -65,7 +64,6 @@ pub use page_waits::{
 };
 pub use pool_current::mssql_pool_current_authority;
 pub use request_resources::{ExecutionGrantObservation, RequestMemorySnapshot, request_memory_acquisition_context};
-pub(crate) use storage::database_file_fits_source;
 pub use suspect_pages::{retained_suspect_pages, suspect_page_context, suspect_page_observation, suspect_page_sample};
 pub(crate) use suspect_pages::{
     retained_suspect_pages_from_captured, selected_description as selected_suspect_pages_description,

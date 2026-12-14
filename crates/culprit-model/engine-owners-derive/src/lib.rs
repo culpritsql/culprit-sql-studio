@@ -19,6 +19,8 @@ struct Options {
     id: Option<Path>,
     generic_id: bool,
     owner: Option<Path>,
+    source: Option<Path>,
+    attachment: Option<Path>,
     fixed: Option<Path>,
     context: Option<Path>,
     validate: Option<Path>,
@@ -36,6 +38,10 @@ impl Options {
                 } else if meta.path.is_ident("generic_id") && !options.generic_id {
                     options.generic_id = true;
                     return Ok(());
+                } else if meta.path.is_ident("source") {
+                    &mut options.source
+                } else if meta.path.is_ident("attachment") {
+                    &mut options.attachment
                 } else if meta.path.is_ident("owner") {
                     &mut options.owner
                 } else if meta.path.is_ident("fixed") {
@@ -81,10 +87,16 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
     let options = Options::parse(&input.attrs)?;
     let api = options.api.unwrap_or_else(|| parse_quote!(::culprit_model));
     if (options.generic_id && options.id.is_some())
-        || [options.owner.is_some(), options.fixed.is_some(), options.context.is_some()]
-            .into_iter()
-            .filter(|classified| *classified)
-            .count()
+        || [
+            options.owner.is_some(),
+            options.fixed.is_some(),
+            options.context.is_some(),
+            options.source.is_some(),
+            options.attachment.is_some(),
+        ]
+        .into_iter()
+        .filter(|classified| *classified)
+        .count()
             > 1
     {
         return Err(syn::Error::new(name.span(), "conflicting EngineOwners type attributes"));
@@ -127,7 +139,8 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
         Data::Union(_) => return Err(syn::Error::new(name.span(), "EngineOwners requires a struct or enum")),
     };
 
-    // Validate in the enclosing scope before this record can establish a new owner.
+    // Validate against the enclosing scope unless this is an independent attachment.
+    // The attachment's validator and all of its descendants see its own source.
     let validate = options.validate.map(|validate| quote!(#validate(self, __visitor)?;));
     let fixed_owner = options
         .fixed
@@ -137,13 +150,21 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
         .owner
         .map(|owner| quote!(#owner(self)))
         .or_else(|| fixed_owner.as_ref().map(|_| quote!(<Self as #api::EngineOwners<#id>>::FIXED_OWNER)));
-    let body = if let Some(owner) = owner { quote!(__visitor.in_owner(#owner, |__visitor| { #walk })) } else { walk };
+    let body = if let Some(attachment) = options.attachment {
+        quote!(__visitor.in_attachment(#attachment(self), |__visitor| { #validate #walk }))
+    } else if let Some(source) = options.source {
+        quote!(#validate __visitor.in_source(#source(self), |__visitor| { #walk }))
+    } else if let Some(owner) = owner {
+        quote!(#validate __visitor.in_owner(#owner, |__visitor| { #walk }))
+    } else {
+        quote!(#validate #context #walk)
+    };
     Ok(quote! {
         impl #impl_generics #api::EngineOwners<#id> for #name #type_generics #where_clause {
             #fixed_owner
 
             fn visit_engine_owners(&self, __visitor: &mut #api::OwnerVisitor<'_, #id>) -> #api::OwnerWalkResult {
-                __visitor.descend(|__visitor| { #validate #context #body })
+                __visitor.descend(|__visitor| { #body })
             }
         }
     })

@@ -12,7 +12,9 @@ use crate::sources;
 use culprit_model::{ObservationBounds, SharedResourceKind, StateSourceCoverage};
 use culprit_model::{Result, Source};
 use culprit_model::{error_detail::DeliveryProblem, resources::OpenTransaction};
-use culprit_protocol::{CollectionStop, NativeReadContext, SourcePartition};
+use culprit_protocol::{
+    CollectionStop, CollectionTarget, DatasetFields, NativeReadContext, SourcePartition, StateSnapshotDescription,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CleanupFamily {
@@ -68,7 +70,6 @@ pub const MAX_READER_QUERIES: u32 = 2 * AUTHORITY_QUERIES + MAX_FAMILY_QUERIES +
 
 /// A single cleanup read can carry one horizon and one measurement from each
 /// version store. A missing row is independent of the other sources' outcomes.
-#[derive(Default)]
 pub struct RetainedCleanup<'a> {
     horizon: Option<&'a MssqlCleanupHorizon>,
     tempdb_bytes: Option<f64>,
@@ -76,7 +77,33 @@ pub struct RetainedCleanup<'a> {
 }
 
 impl<'a> RetainedCleanup<'a> {
-    pub fn record(&mut self, source: &str, sample: Option<CleanupPoint<'a>>) -> Result<()> {
+    /// A dedicated read requires the originating instance and epoch even if
+    /// every point is missing. A database Operational read can also carry other sources.
+    pub fn from_snapshot<D>(
+        target: &CollectionTarget,
+        partition: &SourcePartition,
+        snapshot: &StateSnapshotDescription<DatasetFields<D>>,
+        rows: impl IntoIterator<Item = (&'a str, Option<CleanupPoint<'a>>)>,
+    ) -> Result<Self> {
+        let eligible = match snapshot.dataset {
+            DatasetFields::Cleanup => {
+                crate::dataset::IncidentFamily::Cleanup.qualify(target, partition).is_ok()
+                    && snapshot.sources.iter().all(|entry| CleanupFamily::declared(&entry.source).is_some())
+            }
+            DatasetFields::Operational => target.engine() == crate::ID && target.database().is_some(),
+            _ => false,
+        };
+        if !eligible {
+            return Err(DeliveryProblem::Integrity.error());
+        }
+        let mut read = Self { horizon: None, tempdb_bytes: None, persistent: false };
+        for (source, point) in rows {
+            read.record(source, point)?;
+        }
+        Ok(read)
+    }
+
+    fn record(&mut self, source: &str, sample: Option<CleanupPoint<'a>>) -> Result<()> {
         match (CleanupFamily::declared(source), sample) {
             (Some(CleanupFamily::Horizon), Some(CleanupPoint::Horizon(point))) if self.horizon.is_none() => {
                 self.horizon = Some(point);
@@ -102,6 +129,33 @@ pub enum CleanupPoint<'a> {
     Horizon(&'a MssqlCleanupHorizon),
     Tempdb(f64),
     Persistent,
+}
+
+impl CleanupPoint<'_> {
+    pub fn from_gauge(
+        point: &culprit_protocol::ObservedSample<'_>,
+        gauge: &culprit_model::native_counters::NativeCounterSample,
+    ) -> Option<Self> {
+        if point.source.as_str() != CleanupFamily::Tempdb.source().name
+            || point.key != gauge.key
+            || !point.is_plain_at(gauge.scope)
+        {
+            return None;
+        }
+        version_store::bytes(gauge).map(Self::Tempdb)
+    }
+
+    /// A positive byte count is independent database context. A matching
+    /// horizon, on its own, cannot stand in for the measured gauge.
+    pub fn supports(&self, transaction: &OpenTransaction) -> bool {
+        match self {
+            Self::Horizon(point) => {
+                point.oldest_confirmed.as_ref().is_some_and(|owner| owner.session.id == transaction.session)
+            }
+            Self::Tempdb(bytes) => *bytes > 0.0 && transaction.held_bytes == Some(*bytes),
+            Self::Persistent => false,
+        }
+    }
 }
 
 pub struct Capture {
@@ -196,13 +250,6 @@ impl FrozenDeclaration for Capture {
         Ok(true)
     }
 }
-pub fn has_local_cleanup_owner(context: &NativeReadContext) -> bool {
-    context.target.engine() == crate::ID
-        && context.has_qualified_local_owner()
-        && matches!(context.partition, SourcePartition::InstanceLocal { member: Some(ref member), .. }
-            if member.kind == SharedResourceKind::Instance)
-}
-
 pub fn cleanup_read_context(before: &Context, observed_until: &str) -> Result<NativeReadContext> {
     let partition = if before.is_qualified() { before.source_partition()? } else { SourcePartition::Target };
     let context = NativeReadContext {

@@ -446,7 +446,7 @@ pub struct PlanIndexHint {
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
-#[engine_owners(api = crate)]
+#[engine_owners(api = crate, attachment = Self::attachment_owner)]
 pub struct PortablePlan {
     pub engine: EngineId,
     pub kind: PlanKind,
@@ -482,6 +482,10 @@ pub fn too_deep() -> crate::Error {
 }
 
 impl PortablePlan {
+    fn attachment_owner(&self) -> EngineId {
+        self.engine.clone()
+    }
+
     /// Estimated bytes per row returned by the top operator.
     pub fn output_row_bytes(&self) -> Option<f64> {
         self.root.facts().estimated_row_bytes.filter(|width| width.is_finite() && *width > 0.0)

@@ -121,8 +121,7 @@ impl<'a> CleanupCapture<'a> {
         holder.source == source
             && holder.identity.id == source
             && holder.is_valid()
-            && holder.fits_database_capture(self.database)
-            && self.bounds.contains(&holder.observed_at)
+            && holder.captured_in(self.database, &self.bounds)
             && holder.key().is_ok_and(|observed| observed == key)
     }
 

@@ -200,7 +200,7 @@ use ts_rs::TS;
 /// Database plan-cache footprint. The single-use subset contains only Adhoc entries with usecounts=1.
 /// This is a cache lookup count, not an execution count; parameterized Prepared entries are excluded.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct PlanCacheUse {
     pub single_use_plans: f64,
     pub single_use_bytes: f64,

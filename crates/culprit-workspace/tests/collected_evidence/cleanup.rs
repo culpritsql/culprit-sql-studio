@@ -161,6 +161,35 @@ async fn unavailable_cleanup_sources_still_need_their_native_owner_and_declared_
 }
 
 #[tokio::test]
+async fn an_embedded_cleanup_source_needs_the_original_inventory_when_it_has_no_holders() {
+    let (mut source, mut records) = cleanup_evidence(CleanupCase::QualifiedEmptyRetention);
+    let [TelemetryRecord::Operational(point)] = records.as_mut_slice() else { unreachable!() };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(
+        culprit_core::facts::PostgresFact::RetentionCoverage(coverage),
+    )) = &mut point.body
+    else {
+        unreachable!()
+    };
+    let embedded = "embedded-cleanup-transactions";
+    let name = &mut coverage.native_sources[0];
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+    let alias = snapshot.sources.iter_mut().find(|entry| entry.source == *name).unwrap();
+    alias.source = embedded.into();
+    *name = embedded.into();
+    point.key = coverage.key().unwrap();
+
+    let family = culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples;
+    let valid = Fixture::new(source.clone(), records.clone()).await;
+    let read = collected_resources::cleanup(&valid.read_families(&[family]).await).unwrap();
+    assert!(read.report.sources.iter().any(|entry| entry.source == embedded));
+
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
+    snapshot.sources.iter_mut().find(|entry| entry.source == embedded).unwrap().source = "different-view".into();
+    let invalid = Fixture::new(source, records).await;
+    assert!(collected_resources::cleanup(&invalid.read_families(&[family]).await).is_err());
+}
+
+#[tokio::test]
 async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrelated_fact_families() {
     let (original, records) = cleanup_evidence(CleanupCase::LocalLoggedGenerator);
     let family = culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples;
@@ -264,7 +293,14 @@ async fn local_cleanup_intake_refuses_unqualified_members_target_scope_and_unrel
                 snapshot.sources.iter_mut().find(|source| source.source == source_id::VERSION_STORE).unwrap().source =
                     row.source.to_string();
             }
-            "scope" => counter.scope = culprit_model::MeasurementScope::Server,
+            "scope" => {
+                counter.scope = culprit_model::MeasurementScope::Server;
+                assert!(!row.is_valid(), "a server gauge cannot be carried by a database envelope");
+                let record = TelemetryRecord::Operational(row.clone());
+                assert!(ExportedRecord::new(&original, capture.capture(), record).is_err());
+                // A coherent server envelope still cannot supply the database version gauge.
+                row.scope = culprit_model::MeasurementScope::Server;
+            }
             "unit" => counter.unit = CounterUnit::Bytes,
             "native-name" => counter.native_name = "different_native_counter".into(),
             _ => unreachable!(),

@@ -19,7 +19,7 @@ impl TelemetryRecord {
     ) -> Result<Self> {
         self.require_declaration(source)?;
         self.normalize_for_source(source, profile)?;
-        require_rule(self.is_valid(), || locate_error!(invalid_page(), "telemetry.export.normalized_record_valid"))?;
+        self.require_valid_record()?;
         Ok(self)
     }
 
@@ -27,7 +27,12 @@ impl TelemetryRecord {
     /// without re-exporting, redacting or modifying the authenticated payload.
     pub fn validate_retained_native_row(&self, source: &CollectionDescription) -> Result<()> {
         self.require_declaration(source)?;
-        self.require_source(source)
+        self.require_source(source)?;
+        self.require_valid_record()
+    }
+
+    fn require_valid_record(&self) -> Result<()> {
+        require_rule(self.is_valid(), || locate_error!(invalid_page(), "telemetry.export.normalized_record_valid"))
     }
 
     fn require_declaration(&self, source: &CollectionDescription) -> Result<()> {

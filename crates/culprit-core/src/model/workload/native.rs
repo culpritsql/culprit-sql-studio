@@ -31,7 +31,7 @@ pub struct QueryNative {
 /// A native companion cannot be swapped between the captured plan slots of a query.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, culprit_model::EngineOwners)]
 #[serde(deny_unknown_fields)]
-#[engine_owners(owner = Self::owner)]
+#[engine_owners(attachment = Self::owner)]
 pub struct PlanAttachment {
     binding: Digest,
     facts: AnyNativePlan,
@@ -77,8 +77,8 @@ impl PlanAttachment {
         Ok(())
     }
 
-    fn owner(&self) -> Option<culprit_model::EngineId> {
-        Some(self.facts.owner().clone())
+    fn owner(&self) -> culprit_model::EngineId {
+        self.facts.owner().clone()
     }
 }
 

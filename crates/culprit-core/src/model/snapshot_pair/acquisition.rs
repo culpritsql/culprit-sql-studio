@@ -1,11 +1,8 @@
 use culprit_clickhouse_knowledge::evidence::ClickHouseAcquisition;
 use culprit_sqlite_knowledge::scan::SqliteAcquisition;
 
-use crate::{QueryNative, ResolvedSnapshot, SnapshotDraft, SnapshotNative, WorkloadNative};
-use culprit_model::{
-    EngineId, EngineOwners, OwnerVisitor, ResolvedEngine, ResolvedServer, Roster, error::Result,
-    error_detail::CollectionStop,
-};
+use crate::{ResolvedSnapshot, SnapshotDraft};
+use culprit_model::{ResolvedEngine, ResolvedServer, Roster, error::Result, error_detail::CollectionStop};
 use culprit_portable_roster::engine_ids;
 
 use super::Snapshot;
@@ -36,7 +33,6 @@ impl SnapshotAcquisition {
             return Err(CollectionStop::InvalidPage.error());
         }
         let snapshot = Snapshot::try_from(draft)?;
-        require_source_ownership(snapshot.native())?;
         Ok(Self(Acquisition::Checked(Box::new(snapshot))))
     }
 
@@ -45,7 +41,6 @@ impl SnapshotAcquisition {
         if snapshot.native().owner != engine_ids::MSSQL {
             return Err(CollectionStop::InvalidPage.error());
         }
-        require_source_ownership(snapshot.native())?;
         Ok(Self(Acquisition::Checked(Box::new(snapshot))))
     }
 
@@ -79,59 +74,6 @@ impl SnapshotAcquisition {
         let draft = snapshot.into_draft()?;
         ResolvedSnapshot::open(&draft, roster, owner)?;
         Ok(draft)
-    }
-}
-
-/// The native evidence belongs to the source. Attached plans are independently admitted by the host.
-fn require_source_ownership(native: &SnapshotNative) -> Result<()> {
-    let SnapshotNative {
-        owner,
-        observations,
-        suspect_pages,
-        native_workload_selector,
-        population_properties,
-        workload,
-        tables,
-        indexes,
-        resource_measurements,
-        wait_categories,
-        pressure,
-        plan_cache,
-        tuning,
-        escalations_before,
-        compilations_before,
-        contention_before,
-        redaction_stamps,
-    } = native;
-    let WorkloadNative { population_properties: workload_properties, queries } = workload;
-    let query_facts = queries
-        .values()
-        .map(|QueryNative { direct_plan: _, history_plan: _, costs, wait_categories, variant_page_server_reads }| {
-            (costs, wait_categories, variant_page_server_reads)
-        })
-        .collect::<Vec<_>>();
-    let claims = SourceNativeClaims {
-        owner,
-        facts: (
-            (observations, suspect_pages, native_workload_selector, population_properties),
-            (tables, indexes, resource_measurements, wait_categories),
-            (pressure, plan_cache, tuning, redaction_stamps),
-            ((escalations_before, compilations_before, contention_before), workload_properties, query_facts),
-        ),
-    };
-    OwnerVisitor::walk(&claims, &mut |id| id == owner).map_err(|_| CollectionStop::InvalidPage.error())
-}
-
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
-struct SourceNativeClaims<'a, T: EngineOwners<EngineId>> {
-    owner: &'a EngineId,
-    facts: T,
-}
-
-impl<T: EngineOwners<EngineId>> SourceNativeClaims<'_, T> {
-    fn admission_owner(&self) -> Option<EngineId> {
-        Some(self.owner.clone())
     }
 }
 

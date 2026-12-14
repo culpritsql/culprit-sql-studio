@@ -41,6 +41,7 @@ mod workload_rows;
 
 /// Native facts as received from one snapshot owner. Indexed companions address original row positions.
 #[derive(Clone, Debug, culprit_model::EngineOwners)]
+#[engine_owners(source = Self::admission_owner)]
 pub struct SnapshotNative {
     pub owner: EngineId,
     pub observations: Vec<Observation>,
@@ -81,6 +82,10 @@ pub struct IndexNative {
 }
 
 impl SnapshotNative {
+    fn admission_owner(&self) -> EngineId {
+        self.owner.clone()
+    }
+
     pub fn empty(owner: EngineId) -> Self {
         Self {
             owner,
@@ -148,15 +153,15 @@ impl SnapshotNative {
 
 /// A checked pair. Editing an intake draft requires assembling a fresh pair before it becomes saved evidence.
 #[derive(Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
+#[engine_owners(source = Self::admission_owner)]
 pub struct Snapshot {
     base: SnapshotBase,
     native: SnapshotNative,
 }
 
 impl Snapshot {
-    fn admission_owner(&self) -> Option<EngineId> {
-        Some(self.native.owner.clone())
+    fn admission_owner(&self) -> EngineId {
+        self.native.owner.clone()
     }
 
     pub fn from_parts(base: SnapshotBase, native: SnapshotNative) -> Result<Self> {

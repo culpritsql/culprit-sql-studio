@@ -1644,6 +1644,19 @@ class ArchitectureCeilingTests(unittest.TestCase):
         return next(sites for name, owner, _, sites in BOUNDARIES.architecture_ceilings(self.root)
                     if owner == scope and name == rule)
 
+    def native_declarations(self, **identities):
+        """One typed declaration per owner, addressable by testdb_knowledge::NAME."""
+        root = "crates/engines/testdb/knowledge"
+        self.write(f"{root}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
+        return self.write(f"{root}/src/lib.rs", "".join(
+            f'pub static {name}: LazyLock<CheckDecl> = LazyLock::new(|| '
+            f'CheckDecl::new(CheckId::parse("{identity}").unwrap(), category, text));\n'
+            for name, identity in identities.items()
+        ))
+
+    def check_owners(self):
+        return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
+
     def test_only_workspace_ingress_mints_keyed_labels_and_receipts(self):
         self.write("crates/culprit-workspace/src/redaction_ingress.rs", r'''
             use sha2::Sha256;
@@ -2638,8 +2651,9 @@ class ArchitectureCeilingTests(unittest.TestCase):
     def test_final_layout_checks_both_analysis_roots(self):
         core = "crates/culprit-core/src/analysis"
         checks = "crates/culprit-checks/src"
+        self.native_declarations(HEALTH="health")
         self.write(f"{core}/checks/health.rs",
-                   'check!(Health: info, kit = run, evidence = &[]); fn info() -> CheckInfo { CheckInfo { id: "health".into() } }')
+                   'check!(Health: testdb_knowledge::HEALTH, kit = run, evidence = &[]);')
         for source in (core, checks):
             with self.subTest(source=source):
                 read = self.write(f"{source}/pipeline.rs", 'fn read(f: &Finding) { f.id.starts_with("health:"); }')
@@ -2746,11 +2760,12 @@ class ArchitectureCeilingTests(unittest.TestCase):
 
     def test_round2_registration_delimiters_keep_the_foreign_check_id(self):
         owner = "crates/culprit-checks/src/checks/mssql/heap_table.rs"
-        declaration = 'fn heap_table_info() -> CheckInfo { CheckInfo { id: "heap-table".into() } }\n'
+        self.native_declarations(HEAP="heap-table")
+        declaration = 'use testdb_knowledge::HEAP;\n'
         self.write("crates/culprit-workspace/src/lib.rs", 'fn review(f: &Finding) -> bool { f.id.starts_with("heap-table:") }')
         for opening, closing in (("{", "}"), ("[", "];"), ("(", ");")):
             with self.subTest(delimiter=opening):
-                self.write(owner, declaration + f"check! {opening}HeapTableCheck: heap_table_info, kit = run, evidence = &[]{closing}")
+                self.write(owner, declaration + f"check! {opening}HeapTableCheck: HEAP, kit = run, evidence = &[]{closing}")
                 with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
                     BOUNDARIES.verify_ceilings(self.root)
         for unsupported in ("check! {unrecognized}", "check! [@unknown]", "check! invalid"):
@@ -2759,14 +2774,13 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, r"heap_table\.rs:2.*unrecognized production check registration"):
                     BOUNDARIES.verify_ceilings(self.root)
 
-    def test_roster_check_metadata_preserves_foreign_check_id_detection(self):
+    def test_imported_check_metadata_preserves_foreign_check_id_detection(self):
         owner = "crates/culprit-checks/src/checks/mssql/heap_table.rs"
-        self.write(owner, '''
-            fn heap_table_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-                CheckInfo { id: culprit_core::CheckId::parse("heap-table").expect("declared check ID") }
-            }
-            check!(HeapTableCheck: heap_table_info, kit = run, evidence = &[]);
-        ''')
+        self.native_declarations(HEAP="heap-table")
+        self.write(owner, """
+            use testdb_knowledge::HEAP;
+            check!(HeapTableCheck: HEAP, kit = run, evidence = &[]);
+        """)
         self.write("crates/culprit-workspace/src/lib.rs", 'fn review(f: &Finding) -> bool { f.id.starts_with("heap-table:") }')
         with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
             BOUNDARIES.verify_ceilings(self.root)
@@ -2787,14 +2801,10 @@ class ArchitectureCeilingTests(unittest.TestCase):
             });
         """)
         registration = self.write("crates/culprit-core/src/analysis/checks/capacity.rs", """
-            fn capacity_info() -> CheckInfo { testdb_knowledge::POLICY.info(roster, title, words) }
-            check!(CapacityCheck: capacity_info, kit = run, evidence = &[]);
+            check!(CapacityCheck: testdb_knowledge::POLICY, kit = run, evidence = &[]);
         """)
 
-        def owners():
-            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
-
-        self.assertEqual(owners(), {"finite-table": {registration}})
+        self.assertEqual(self.check_owners(), {"finite-table": {registration}})
         for source, before, replacement in (
             (family, "pub mod capacity", "pub mod other"),
             (family, "LazyLock<CheckId>", "LazyLock<String>"),
@@ -2806,9 +2816,10 @@ class ArchitectureCeilingTests(unittest.TestCase):
         ):
             with self.subTest(replacement=replacement):
                 original = source.read_text()
+                self.assertIn(before, original)
                 source.write_text(original.replace(before, replacement))
-                with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
-                    owners()
+                with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
+                    self.check_owners()
                 source.write_text(original)
 
     def test_graded_signals_follow_only_the_imported_static_check_declaration(self):
@@ -2828,61 +2839,51 @@ class ArchitectureCeilingTests(unittest.TestCase):
         """)
         registration = self.write("crates/culprit-core/src/analysis/checks/rates.rs", """
             use culprit_checks::rates::POLICY as GRADED;
-            fn portable_info() -> CheckInfo { GRADED.info(roster, title, words) }
-            fn queue_info() -> CheckInfo { culprit_checks::queue::POLICY.info(roster, title, words) }
-            check!(PortableCheck: portable_info, kit = run, evidence = &[]);
-            check!(QueueCheck: queue_info, kit = run, evidence = &[]);
+            check!(PortableCheck: GRADED, kit = run, evidence = &[]);
+            check!(QueueCheck: culprit_checks::queue::POLICY, kit = run, evidence = &[]);
         """)
 
-        def owners():
-            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
-
-        self.assertEqual(owners(), {"portable-churn": {registration}, "queue": {registration}})
+        self.assertEqual(self.check_owners(), {"portable-churn": {registration}, "queue": {registration}})
         BOUNDARIES.verify_ceilings(self.root)
         for source, before, replacement in (
             (owner, "pub static POLICY", "#[cfg(test)] pub static POLICY"),
             (owner, "LazyLock<CheckDecl>", "LazyLock<Other>"),
             (owner, "pub mod rates", "pub mod different"),
             (registration, "queue::POLICY", "unrelated::POLICY"),
-            (registration, "GRADED.info", "GRADED().info"),
             (registration, "as GRADED;", "as GRADED; use culprit_checks::queue::POLICY as GRADED;"),
         ):
             with self.subTest(replacement=replacement):
                 original = source.read_text()
+                self.assertIn(before, original)
                 source.write_text(original.replace(before, replacement))
-                with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
-                    owners()
+                with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
+                    self.check_owners()
                 source.write_text(original)
 
     def test_registrations_share_kit_declarations_without_accepting_other_crates(self):
         self.write("crates/culprit-check-kit/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
         owner = self.write("crates/culprit-check-kit/src/settings.rs", """
-            pub fn configuration() -> CheckDecl {
-                CheckDecl::new(CheckId::parse("config").unwrap(), Category::Configuration)
-            }
+            pub static CONFIGURATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+                CheckDecl::new(CheckId::parse("config").unwrap(), Category::Configuration, text)
+            });
         """)
         registration = self.write("crates/culprit-core/src/analysis/checks/config.rs", """
-            fn config_info() -> CheckInfo {
-                culprit_check_kit::settings::configuration().info(roster, title, words)
-            }
-            check!(ConfigCheck: config_info, kit = run, evidence = &[]);
+            check!(ConfigCheck: culprit_check_kit::settings::CONFIGURATION, kit = run, evidence = &[]);
         """)
 
-        def owners():
-            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
-
-        self.assertEqual(owners(), {"config": {registration}})
+        self.assertEqual(self.check_owners(), {"config": {registration}})
         BOUNDARIES.verify_ceilings(self.root)
         for source, before, replacement in (
-            (owner, "pub fn configuration", "#[cfg(test)] pub fn configuration"),
+            (owner, "pub static CONFIGURATION", "#[cfg(test)] pub static CONFIGURATION"),
             (registration, "culprit_check_kit", "external_kit"),
             (registration, "settings::", "workload_family::"),
         ):
             with self.subTest(replacement=replacement):
                 original = source.read_text()
+                self.assertIn(before, original)
                 source.write_text(original.replace(before, replacement))
-                with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
-                    owners()
+                with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
+                    self.check_owners()
                 source.write_text(original)
 
     def test_only_the_registered_constructor_argument_can_parse_a_declared_check_id(self):
@@ -2891,19 +2892,16 @@ class ArchitectureCeilingTests(unittest.TestCase):
             pub mod rates {
                 const ID: &str = "portable-churn";
                 pub struct Churn;
-                impl Churn {
-                    pub fn declaration() -> CheckDecl {
-                        let mut policy = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), category);
-                        policy.requires = &[Requirement::Rates];
-                        policy
-                    }
-                }
+                pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| {
+                    let mut policy = CheckDecl::new(CheckId::parse(ID).expect("declared check ID"), category, text);
+                    policy.requires = &[Requirement::Rates];
+                    policy
+                });
             }
         """)
         self.write("crates/culprit-core/src/analysis/checks/rates.rs", """
-            use culprit_checks::rates::Churn;
-            fn portable_info() -> CheckInfo { Churn::declaration().info(roster, title, words) }
-            check!(PortableCheck: portable_info, kit = run, evidence = &[]);
+            use culprit_checks::rates::POLICY;
+            check!(PortableCheck: POLICY, kit = run, evidence = &[]);
         """)
         original = owner.read_text()
         BOUNDARIES.verify_ceilings(self.root)
@@ -2931,113 +2929,134 @@ class ArchitectureCeilingTests(unittest.TestCase):
         portable = self.write(f"{checks}/src/lib.rs", """
             pub mod rates {
                 const ID: &str = "portable-churn";
-                pub struct Churn<'scan>(&'scan SnapshotBase);
-                impl<'scan> Churn<'scan> {
-                    pub fn declaration() -> CheckDecl { CheckDecl::new(CheckId::parse(ID).unwrap(), category) }
-                }
+                pub static CHURN: LazyLock<CheckDecl> =
+                    LazyLock::new(|| CheckDecl::new(CheckId::parse(ID).unwrap(), category, text));
             }
         """)
         native_owner = self.write(f"{native}/src/lib.rs", """
             pub mod rates {
-                pub struct Churn<'scan>(&'scan Observation);
-                impl Churn<'_> {
-                    pub fn declaration() -> CheckDecl { kit::declared("native-churn", category) }
-                }
-                pub fn declaration() -> CheckDecl { kit::declared("native-queue", category) }
+                pub static CHURN: LazyLock<CheckDecl> =
+                    LazyLock::new(|| CheckDecl::new(CheckId::parse("native-churn").unwrap(), category, text));
+                pub static QUEUE: LazyLock<CheckDecl> =
+                    LazyLock::new(|| CheckDecl::new(CheckId::parse("native-queue").unwrap(), category, text));
             }
         """)
         registration = self.write("crates/culprit-core/src/analysis/checks/rates.rs", """
-            use culprit_checks::rates::Churn;
-            use testdb_knowledge::rates::{self as database, Churn as NativeChurn};
-            fn portable_info() -> CheckInfo { Churn::declaration().info(roster, title, words) }
-            fn native_info() -> CheckInfo { NativeChurn::declaration().info(roster, title, words) }
-            fn queue_info() -> CheckInfo { database::declaration().info(roster, title, words) }
-            check!(PortableCheck: portable_info, kit = run, evidence = &[]);
-            check!(NativeCheck: native_info, kit = run, evidence = &[]);
-            check!(QueueCheck: queue_info, kit = run, evidence = &[]);
+            use culprit_checks::rates::CHURN;
+            use testdb_knowledge::rates::{self as database, CHURN as NativeChurn};
+            check!(PortableCheck: CHURN, kit = run, evidence = &[]);
+            check!(NativeCheck: NativeChurn, kit = run, evidence = &[]);
+            check!(QueueCheck: database::QUEUE, kit = run, evidence = &[]);
         """)
 
-        def owners():
-            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
-
-        self.assertEqual(owners(), {
+        self.assertEqual(self.check_owners(), {
             "portable-churn": {registration}, "native-churn": {registration}, "native-queue": {registration},
         })
         for source, before, replacement in (
-            (portable, "impl<'scan> Churn", "impl<'scan> Different"),
-            (native_owner, "impl Churn", "impl ForeignTrait for Churn"),
-            (registration, "use culprit_checks::rates::Churn;",
-             "use culprit_checks::rates::Churn; use testdb_knowledge::rates::Churn;"),
-            (registration, "database::declaration()", "unrelated::declaration()"),
-            (native_owner, "pub fn declaration()", "#[cfg(test)] pub fn declaration()"),
+            (portable, "pub static CHURN", "pub static DIFFERENT"),
+            (native_owner, "pub static CHURN", "pub static OTHER"),
+            (registration, "use culprit_checks::rates::CHURN;",
+             "use culprit_checks::rates::CHURN; use testdb_knowledge::rates::CHURN;"),
+            (registration, "database::QUEUE", "unrelated::QUEUE"),
+            (native_owner, "pub static QUEUE", "#[cfg(test)] pub static QUEUE"),
         ):
             with self.subTest(replacement=replacement):
                 original = source.read_text()
+                self.assertIn(before, original)
                 source.write_text(original.replace(before, replacement))
-                with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
-                    owners()
+                with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
+                    self.check_owners()
                 source.write_text(original)
 
-    def test_native_registration_follows_the_imported_type_and_its_own_declaration(self):
-        knowledge = "crates/engines/testdb/knowledge"
-        self.write(f"{knowledge}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
-        owner = self.write(f"{knowledge}/src/lib.rs", """
-            pub struct Churn;
-            impl Churn {
-                pub fn declaration() -> CheckDecl { kit::declared("connection-churn", Category::Signals) }
-            }
-            pub struct Other;
-            impl Other {
-                pub fn declaration() -> CheckDecl { kit::declared("other-check", Category::Signals) }
-            }
-        """)
+    def test_native_registration_follows_the_imported_declaration_and_its_own_identity(self):
+        owner = self.native_declarations(CHURN="connection-churn", OTHER="other-check")
         registered = self.write("crates/culprit-core/src/analysis/checks/native.rs", """
-            use testdb_knowledge::{Churn as Registered, Other};
-            fn native_info() -> CheckInfo { Registered::declaration().info(roster, title, words) }
-            check!(NativeCheck: native_info, kit = run, evidence = &[]);
+            use testdb_knowledge::{CHURN as Registered, OTHER};
+            check!(NativeCheck: Registered, kit = run, evidence = &[]);
         """)
-        def check_owners():
-            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
-        self.assertEqual(check_owners(), {"connection-churn": {registered}})
-        owner.write_text(owner.read_text().replace('impl Churn', 'impl Missing'))
-        with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
-            check_owners()
+        self.assertEqual(self.check_owners(), {"connection-churn": {registered}})
+        owner.write_text(owner.read_text().replace('static CHURN', 'static MISSING'))
+        with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
+            self.check_owners()
+
+    def test_same_alias_in_inline_modules_selects_only_its_registered_owner(self):
+        self.native_declarations(READ="catalog-read", WRITE="catalog-write")
+        bindings = self.write("crates/culprit-core/src/analysis/checks/catalog.rs", """
+            mod first {
+                use testdb_knowledge::READ as OWNER;
+                check!(Read: OWNER, kit = run, evidence = &[]);
+            }
+            mod second {
+                use testdb_knowledge::WRITE as OWNER;
+                check!(Write: OWNER, kit = run, evidence = &[]);
+            }
+            #[cfg(test)]
+            mod fixture { check!(Test: missing, kit = run, evidence = &[]); }
+        """)
+        self.assertEqual(self.check_owners(), {"catalog-read": {bindings}, "catalog-write": {bindings}})
+        bindings.write_text(bindings.read_text().replace("use testdb_knowledge::WRITE as OWNER;", ""))
+        with self.assertRaisesRegex(RuntimeError, r"catalog\.rs:8 cannot identify the registered CheckDecl OWNER"):
+            self.check_owners()
+
+    def test_each_registered_check_has_exactly_one_identity_even_across_aliases(self):
+        owner = self.native_declarations(FIRST="connection-churn", SECOND="statement-churn")
+        checks = "crates/culprit-core/src/analysis/checks"
+        first = self.write(f"{checks}/first.rs", """
+            use testdb_knowledge::FIRST as Owner;
+            check!(First: Owner, kit = run, evidence = &[]);
+        """)
+        second = self.write(f"{checks}/second.rs",
+                            "check!(Second: testdb_knowledge::SECOND, kit = run, evidence = &[]);")
+        self.assertEqual(self.check_owners(), {"connection-churn": {first}, "statement-churn": {second}})
+        for path, replacement in (
+            (owner, owner.read_text().replace("statement-churn", "connection-churn")),
+            (second, second.read_text().replace("SECOND", "FIRST")),
+            (first, first.read_text() + "check!(Other: Owner, kit = other, evidence = &[]);"),
+            (first, first.read_text() + "check!(Other: testdb_knowledge::FIRST, kit = other, evidence = &[]);"),
+        ):
+            with self.subTest(replacement=replacement):
+                original = path.read_text()
+                path.write_text(replacement)
+                with self.assertRaisesRegex(RuntimeError, "duplicate registered check"):
+                    self.check_owners()
+                path.write_text(original)
 
     def test_native_registration_follows_only_the_imported_constant_in_its_declaring_module(self):
         knowledge = "crates/engines/testdb/knowledge"
         self.write(f"{knowledge}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
         self.write(f"{knowledge}/src/lib.rs", 'pub mod queries; pub mod locks;')
-        owner = self.write(f"{knowledge}/src/queries.rs", 'pub const ID: &str = "query-regression";')
-        self.write(f"{knowledge}/src/locks.rs", 'pub const ID: &str = "lock-delay";')
+        policy = (
+            "pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| "
+            "CheckDecl::new(CheckId::parse(ID).unwrap(), category, text));"
+        )
+        owner = self.write(f"{knowledge}/src/queries.rs", 'pub const ID: &str = "query-regression";' + policy)
+        self.write(f"{knowledge}/src/locks.rs", 'pub const ID: &str = "lock-delay";' + policy)
         registered = self.write("crates/culprit-core/src/analysis/checks/native.rs", """
-            use testdb_knowledge::{queries::{ID as REGRESSION, Other}, locks as waits};
-            fn query_info() -> CheckInfo { CheckInfo { id: culprit_model::CheckId::parse(REGRESSION).unwrap() } }
-            fn lock_info() -> CheckInfo { CheckInfo { id: CheckId::parse(waits::ID).unwrap() } }
-            check!(QueryCheck: query_info, kit = run, evidence = &[]);
-            check!(LockCheck: lock_info, kit = run, evidence = &[]);
+            use testdb_knowledge::{queries::{POLICY as REGRESSION, Other}, locks as waits};
+            check!(QueryCheck: REGRESSION, kit = run, evidence = &[]);
+            check!(LockCheck: waits::POLICY, kit = run, evidence = &[]);
         """)
-        def check_owners():
-            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
-        self.assertEqual(check_owners(), {"query-regression": {registered}, "lock-delay": {registered}})
-        owner.write_text('pub const ID: &str = "slow-plan";')
-        self.assertEqual(check_owners(), {"slow-plan": {registered}, "lock-delay": {registered}})
-        owner.write_text('pub fn unrelated() { const ID: &str = "decoy"; }')
-        with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
-            check_owners()
+        self.assertEqual(self.check_owners(), {"query-regression": {registered}, "lock-delay": {registered}})
+        owner.write_text('pub const ID: &str = "slow-plan";' + policy)
+        self.assertEqual(self.check_owners(), {"slow-plan": {registered}, "lock-delay": {registered}})
+        owner.write_text('pub fn unrelated() { const ID: &str = "decoy"; }' + policy)
+        with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
+            self.check_owners()
 
-    def test_native_registration_refuses_ambiguous_imports_of_one_constant(self):
+    def test_native_registration_refuses_ambiguous_imports_of_one_policy(self):
         knowledge = "crates/engines/testdb/knowledge"
         self.write(f"{knowledge}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
         self.write(f"{knowledge}/src/lib.rs", 'pub mod first; pub mod second;')
         for module in ("first", "second"):
-            self.write(f"{knowledge}/src/{module}.rs", f'pub const ID: &str = "{module}";')
+            self.write(f"{knowledge}/src/{module}.rs",
+                       f'pub static POLICY: LazyLock<CheckDecl> = LazyLock::new(|| '
+                       f'CheckDecl::new(CheckId::parse("{module}").unwrap(), category, text));')
         self.write("crates/culprit-core/src/analysis/checks/native.rs", """
-            use testdb_knowledge::{first::ID, second::ID};
-            fn check_info() -> CheckInfo { CheckInfo { id: CheckId::parse(ID).unwrap() } }
-            check!(NativeCheck: check_info, kit = run, evidence = &[]);
+            use testdb_knowledge::{first::POLICY, second::POLICY};
+            check!(NativeCheck: POLICY, kit = run, evidence = &[]);
         """)
-        with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
-            BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
+        with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
+            self.check_owners()
 
     def test_round2_typescript_division_and_regex_keep_executable_code(self):
         branch = "engine === 'postgres'"
@@ -3204,13 +3223,15 @@ class ArchitectureCeilingTests(unittest.TestCase):
         checks = "crates/culprit-checks/src/checks/"
         self.write("crates/culprit-checks/src/lib.rs", "mod checks;")
         self.write(checks + "mod.rs", "mod words; mod deadlocks;")
-        self.write(checks + "deadlocks.rs", 'check!(D: info, kit = run, evidence = &[]); fn info() -> CheckInfo { CheckInfo { id: "deadlocks".into() } }')
+        self.native_declarations(DEADLOCKS="deadlocks")
+        self.write(checks + "deadlocks.rs", 'check!(D: testdb_knowledge::DEADLOCKS, kit = run, evidence = &[]);')
         self.write(checks + "words.rs", 'fn shared() { f.id.starts_with("deadlocks:"); }')
         self.assertEqual(len(self.measured("culprit-checks", "other check-ID or rule operation")), 1)
 
     def test_review_identity_joins_constants_and_patterns(self):
+        self.native_declarations(DEADLOCKS="deadlocks")
         self.write("crates/culprit-checks/src/checks/deadlocks.rs",
-                   'check!(D: info, kit = run, evidence = &[]); fn info() -> CheckInfo { CheckInfo { id: "deadlocks".into() } }')
+                   'check!(D: testdb_knowledge::DEADLOCKS, kit = run, evidence = &[]);')
         constants = 'const PREFIX: &str = "deadlocks:"; const ID: &str = "deadlocks:shop"; const RULE: &str = "spill";'
         cases = [
             ("f.check == assessment.check", 0), ("map.insert(f.check.as_str(), 0)", 0),
@@ -3475,7 +3496,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
             list(BOUNDARIES.architecture_ceilings(self.root, strict()))
         self.write("crates/culprit-checks/src/lib.rs", "mod checks;")
         self.write("crates/culprit-checks/src/checks/mod.rs", "check!(Deadlocks: missing, kit = run, evidence = &[]);")
-        with self.assertRaisesRegex(RuntimeError, "missing registered CheckInfo functions"):
+        with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
             BOUNDARIES.check_owners(self.root / "crates", strict())
         self.write("crates/culprit-core/src/lib.rs", "mod engines;")
         self.write("crates/culprit-core/src/engines/mod.rs", "trait Unrelated {}")
@@ -3501,29 +3522,32 @@ class ArchitectureCeilingTests(unittest.TestCase):
             self.assertEqual(BOUNDARIES.DATASET_EMISSION.findall(input_text), [])
 
     def test_check_owner_recognizes_typed_declaration_ids(self):
-        forms = (
-            ('const ID: &str = "owned-check";',
-             'CheckInfo { id: culprit_model::CheckId::parse(ID).unwrap() }'),
-            ('static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| kit::declared("owned-check", category, owners));',
-             'CheckInfo { id: DECLARATION.id.clone() }'),
-            ('fn declaration() -> CheckDecl { CheckDecl::new(CheckId::parse("owned-check").unwrap(), category) }',
-             'declaration().info()'),
-        )
-        for declaration, body in forms:
-            with self.subTest(declaration=declaration):
-                source = f"{declaration}\nfn example_info() -> CheckInfo {{ {body} }}\n"
-                start = source.index("{", source.index("fn example_info"))
-                syntax = BOUNDARIES.mask_tokens(source, literals=True)
-                self.assertEqual(
-                    BOUNDARIES.check_info_identity(source, syntax, start + 1, len(source)), "owned-check"
-                )
+        owner = self.native_declarations(POLICY="owned-check")
+        declaration = owner.read_text()
+        registered = self.write("crates/culprit-core/src/analysis/checks/owner.rs",
+                                "check!(Detector: testdb_knowledge::POLICY, kit = run, evidence = &[]);")
+        for form in (
+            declaration,
+            'const ID: &str = "owned-check";' + declaration.replace('parse("owned-check")', 'parse(ID)'),
+            declaration.replace("CheckId::parse", "culprit_model::CheckId::parse"),
+        ):
+            with self.subTest(declaration=form):
+                owner.write_text(form)
+                self.assertEqual(self.check_owners(), {"owned-check": {registered}})
+        for legacy_callback in (
+            'fn POLICY() -> CheckInfo { CheckInfo { id: CheckId::parse("owned-check").unwrap() } }',
+            'fn POLICY() -> CheckDecl { CheckDecl::new(CheckId::parse("owned-check").unwrap(), category, text) }',
+            'fn POLICY() -> CheckInfo { DIFFERENT.info(roster) }',
+        ):
+            with self.subTest(callback=legacy_callback):
+                owner.write_text(legacy_callback)
+                with self.assertRaisesRegex(RuntimeError, "cannot identify the registered CheckDecl"):
+                    self.check_owners()
 
     def test_only_the_declaring_check_owns_its_id(self):
         owner = "crates/culprit-checks/src/checks/example/mod.rs"
-        declaration = '''
-            check!(Detector: detector_info, kit = run, evidence = &[]);
-            fn detector_info() -> CheckInfo { CheckInfo { id: "catalog-pressure".into() } }
-        '''
+        self.native_declarations(PRESSURE="catalog-pressure", OTHER="other")
+        declaration = "check!(Detector: testdb_knowledge::PRESSURE, kit = run, evidence = &[]);"
         own_uses = '''
             fn parse(f: &Finding) {
                 f.id.strip_prefix("catalog-pressure:");
@@ -3537,20 +3561,23 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write("crates/culprit-checks/src/views/catalog_pressure.rs", "crate::checks::example::parse(f);")
         with patch.object(BOUNDARIES, "CHECK_ID_CEILINGS", {"culprit-checks": (0, 0)}):
             BOUNDARIES.verify_ceilings(self.root)
-            self.write("crates/culprit-checks/src/checks/other.rs", declaration.replace("catalog-pressure", "other"))
+            self.write("crates/culprit-checks/src/checks/other.rs", declaration.replace("PRESSURE", "OTHER"))
             self.write(owner, declaration + own_uses + '\nfn bad() { format!("other:{}", subject); }')
             with self.assertRaisesRegex(RuntimeError, r'(?s)1 other check-ID or rule operation.*example/mod.rs:.*format!\("other:'):
                 BOUNDARIES.verify_ceilings(self.root)
 
     def test_check_registered_with_shared_id_still_counts_external_string_links(self):
         source = "crates/culprit-core/src/analysis"
-        self.write(f"{source}/checks/identities.rs", 'pub(crate) const ID: &str = "owned-check";')
-        self.write(f"{source}/checks/example.rs", '''
-            static DECLARATION: LazyLock<CheckDecl> =
-                LazyLock::new(|| kit::declaration(crate::analysis::checks::identities::ID, category, caps, requirements));
-            fn info() -> CheckInfo { CheckInfo { id: DECLARATION.id.clone() } }
-            check!(Detector: info, kit = run, evidence = &[]);
-        ''')
+        self.write("crates/culprit-check-kit/Cargo.toml", '[package]\nname = "culprit-check-kit"\n')
+        self.write("crates/culprit-check-kit/src/lib.rs", """
+            pub static ID: LazyLock<CheckId> = LazyLock::new(|| CheckId::parse("owned-check").unwrap());
+        """)
+        native = self.native_declarations(POLICY="owned-check")
+        native.write_text(native.read_text().replace(
+            'CheckId::parse("owned-check").unwrap()', 'culprit_check_kit::ID.clone()'
+        ))
+        self.write(f"{source}/checks/example.rs",
+                   "check!(Detector: testdb_knowledge::POLICY, kit = run, evidence = &[]);")
         view = self.write(f"{source}/views/example.rs",
                           'fn link() { FindingId::parse("owned-check:table"); }')
         with self.assertRaisesRegex(RuntimeError, r"(?s)1 other check-ID or rule operation.*views/example.rs"):
@@ -3567,8 +3594,9 @@ class ArchitectureCeilingTests(unittest.TestCase):
         BOUNDARIES.verify_ceilings(self.root)
 
     def test_each_check_id_operation_in_each_crate_crosses_its_bound(self):
+        self.native_declarations(HEALTH="health")
         self.write("crates/culprit-checks/src/checks/health.rs",
-                   'check!(Health: info, kit = run, evidence = &[]); fn info() -> CheckInfo { CheckInfo { id: "health".into() } }')
+                   'check!(Health: testdb_knowledge::HEALTH, kit = run, evidence = &[]);')
         operations = ('finding.check == "health"', 'finding.check != "health"', 'match finding.check.as_str() { "health" => true, _ => false }', 'finding.id == "health:shop"',
                       'finding.id != "health:shop"', 'finding.id.as_str() == "health:shop"',
                       'finding.id.starts_with("health:")', 'id.strip_prefix(\n"health:")', 'format!(r#"health:{}"#, name)',
@@ -5488,11 +5516,14 @@ class SemanticBoundaryTests(unittest.TestCase):
 
     def test_check_registrations_require_kit_and_evidence(self):
         owner = Path("crates/culprit-core/src/analysis/checks/mod.rs")
-        accepted = "check!(ThirdParty: describe, kit = owner::run, evidence = &[Observation])"
-        self.assertEqual(BOUNDARIES.check_registrations(owner, accepted), {"describe": 0})
+        accepted = "check!(ThirdParty: owner::POLICY, kit = owner::run, evidence = &[Observation])"
+        self.assertEqual(BOUNDARIES.check_registrations(owner, accepted), {"owner::POLICY": 0})
         for rejected in (
             "ThirdParty: describe, decide = choose, render = word, case<'s> = Case<'s>",
             "ThirdParty: describe, kit = owner::run",
+            "ThirdParty: GRADED(), kit = owner::run, evidence = &[]",
+            "ThirdParty: owner::POLICY, kit = run, evidence = ",
+            "ThirdParty: owner::POLICY.info(), kit = owner::run, evidence = &[]",
             "@requirements",
             "@info $info, $engines, roster",
             "@decide $decide, $snapshot, $context, admitted",

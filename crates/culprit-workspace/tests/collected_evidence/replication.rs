@@ -24,6 +24,53 @@ fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Repl
     ReplicationSnapshot::from_source(source, rows).unwrap()
 }
 
+#[test]
+fn the_covered_replication_view_cannot_belong_to_another_engine_even_without_rows() {
+    use culprit_portable_roster::engine_ids::{MYSQL, POSTGRES};
+    let mut admitted = Vec::new();
+    for (case, other) in [
+        (ReplicationCase::PostgresSender, MYSQL),
+        (ReplicationCase::MySqlChannel, POSTGRES),
+        (ReplicationCase::Unavailable, MYSQL),
+        (ReplicationCase::MssqlAvailabilityGroup, POSTGRES),
+    ] {
+        let (mut source, records) = replication_evidence(case);
+        let valid = snapshot(&source, &records);
+        assert!(valid.is_valid());
+        assert!(valid.observations.iter().all(|row| row.fits_source(&source)));
+        let culprit_protocol::CollectionTarget::Database(target) = &mut source.target else { unreachable!() };
+        target.engine = other;
+        assert!(source.partition_is_consistent());
+        if valid.observations.iter().any(|row| row.fits_source(&source)) {
+            admitted.push((case, "row"));
+        }
+        if ReplicationSnapshot::from_source(&source, valid.observations).is_ok() {
+            admitted.push((case, "read"));
+        }
+        if ReplicationSnapshot::from_source(&source, Vec::new()).is_ok() {
+            admitted.push((case, "header"));
+        }
+    }
+    assert!(admitted.is_empty(), "replication evidence crossed native owners: {admitted:?}");
+}
+
+#[test]
+fn availability_and_geo_points_cannot_exchange_their_declared_sources() {
+    for case in [ReplicationCase::MssqlAvailabilityGroup, ReplicationCase::MssqlGeoLink] {
+        let (source, records) = replication_evidence(case);
+        let mut read = snapshot(&source, &records);
+        assert!(read.is_valid());
+        let [first, second] = read.sources.as_mut_slice() else { unreachable!() };
+        std::mem::swap(&mut first.source, &mut second.source);
+        for row in &mut read.observations {
+            row.source = if row.source == first.source { second.source.clone() } else { first.source.clone() };
+        }
+        assert!(!read.observations.is_empty());
+        assert!(!read.is_valid_read(false), "{case:?}");
+        assert!(read.observations.iter().all(|row| !row.fits_source(&source)));
+    }
+}
+
 #[tokio::test]
 async fn all_native_replication_cases_reuse_the_pure_report_and_exact_verified_source_without_recovery_reads() {
     for (source, records) in replication_evidence_cases() {

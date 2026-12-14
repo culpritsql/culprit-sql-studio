@@ -121,6 +121,7 @@ pub struct OwnerVisitor<'a, Id> {
     record: &'a mut dyn FnMut(Claim<'_, Id>) -> OwnerWalkResult,
     remaining: u16,
     declared_source: Option<Id>,
+    bound_source: Option<Id>,
     error: Option<OwnerWalkError>,
 }
 
@@ -151,15 +152,26 @@ impl<'a, Id> OwnerVisitor<'a, Id> {
                 || (id.clone(), (identity, check)),
             ),
         };
-        let mut visitor =
-            OwnerVisitor { record: &mut record, remaining: MAX_OWNER_DEPTH, declared_source: None, error: None };
+        let mut visitor = OwnerVisitor {
+            record: &mut record,
+            remaining: MAX_OWNER_DEPTH,
+            declared_source: None,
+            bound_source: None,
+            error: None,
+        };
         let result = value.visit_engine_owners(&mut visitor);
         visitor.error.map_or(result, Err)?;
         Ok(claims)
     }
 
-    pub fn claim(&mut self, id: &Id) -> OwnerWalkResult {
+    pub fn claim(&mut self, id: &Id) -> OwnerWalkResult
+    where
+        Id: PartialEq,
+    {
         self.ensure_running()?;
+        if self.bound_source.as_ref().is_some_and(|source| source != id) {
+            return self.stop(OwnerWalkError::InvalidContext);
+        }
         (self.record)(Claim::Owner(id)).or_else(|error| self.stop(error))
     }
 
@@ -205,9 +217,40 @@ impl<'a, Id> OwnerVisitor<'a, Id> {
         (self.record)(Claim::SourceCheck(id, (identity, descriptor.check))).or_else(|error| self.stop(error))
     }
 
-    pub fn in_owner(&mut self, id: Option<Id>, visit: impl FnOnce(&mut Self) -> OwnerWalkResult) -> OwnerWalkResult {
+    /// A snapshot's native descendants belong to the same source, including nested records that
+    /// declare their own owner. Claiming a different engine inside this scope is a structural error.
+    pub fn in_source(&mut self, id: Id, visit: impl FnOnce(&mut Self) -> OwnerWalkResult) -> OwnerWalkResult
+    where
+        Id: Clone + Eq,
+    {
+        self.claim(&id)?;
+        let enclosing = self.bound_source.replace(id.clone());
+        let result = self.visit_owner(id, visit);
+        self.bound_source = enclosing;
+        result
+    }
+
+    /// An independently parsed attachment has its own source. Its owner still requires roster admission.
+    pub fn in_attachment(&mut self, id: Id, visit: impl FnOnce(&mut Self) -> OwnerWalkResult) -> OwnerWalkResult
+    where
+        Id: Clone + Eq,
+    {
+        let enclosing = self.bound_source.take();
+        let result = self.in_source(id, visit);
+        self.bound_source = enclosing;
+        result
+    }
+
+    pub fn in_owner(&mut self, id: Option<Id>, visit: impl FnOnce(&mut Self) -> OwnerWalkResult) -> OwnerWalkResult
+    where
+        Id: PartialEq,
+    {
         let Some(id) = id else { return visit(self) };
         self.claim(&id)?;
+        self.visit_owner(id, visit)
+    }
+
+    fn visit_owner(&mut self, id: Id, visit: impl FnOnce(&mut Self) -> OwnerWalkResult) -> OwnerWalkResult {
         let enclosing = self.declared_source.replace(id);
         let result = visit(self);
         self.declared_source = enclosing;
@@ -556,9 +599,42 @@ mod tests {
     }
 
     #[test]
+    fn a_source_constrains_nested_owners_and_restores_its_scope_after_an_attachment() {
+        #[derive(EngineOwners)]
+        #[engine_owners(api = crate, id = FixtureId, source = Self::owner)]
+        struct Source(Attachment, FixtureId);
+
+        impl Source {
+            fn owner(&self) -> FixtureId {
+                FixtureId::First
+            }
+        }
+
+        #[derive(EngineOwners)]
+        #[engine_owners(api = crate, id = FixtureId, attachment = Self::owner)]
+        struct Attachment(FixtureId);
+        impl Attachment {
+            fn owner(&self) -> FixtureId {
+                FixtureId::Second
+            }
+        }
+        let valid = Source(Attachment(FixtureId::Second), FixtureId::First);
+        let claims = OwnerVisitor::collect(&valid).unwrap();
+        assert_eq!(claims.owners(), &[FixtureId::First, FixtureId::Second]);
+        assert_eq!(OwnerVisitor::walk(&valid, &mut |id| id == &FixtureId::First), Err(OwnerWalkError::Refused));
+        for invalid in [
+            Source(Attachment(FixtureId::First), FixtureId::First),
+            Source(Attachment(FixtureId::Second), FixtureId::Second),
+        ] {
+            assert_eq!(OwnerVisitor::walk(&invalid, &mut |_| true), Err(OwnerWalkError::InvalidContext));
+        }
+    }
+
+    #[test]
     fn restores_the_record_owner_after_visiting_a_child() {
         let mut record = |_: Claim<'_, FixtureId>| Ok(());
-        let mut visitor = OwnerVisitor { record: &mut record, remaining: 3, declared_source: None, error: None };
+        let mut visitor =
+            OwnerVisitor { record: &mut record, remaining: 3, declared_source: None, bound_source: None, error: None };
         visitor
             .in_owner(Some(FixtureId::First), |visitor| {
                 visitor.in_owner(Some(FixtureId::Second), |visitor| {

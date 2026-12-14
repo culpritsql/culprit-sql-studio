@@ -27,6 +27,8 @@ pub struct StorageCapture<'a> {
 }
 
 pub trait StorageSource {
+    /// An acquisition page can prove a lower clock bound, but never a complete read.
+    fn opening_storage_window(&self) -> Option<(&CollectionTarget, &str)>;
     fn storage_capture(&self) -> Result<StorageCapture<'_>>;
 }
 
@@ -134,7 +136,34 @@ pub struct StorageObservationRow<'a> {
     pub row: StorageRow<'a>,
 }
 
+impl OperationalSpace {
+    pub fn fits_source(&self, source: &impl StorageSource) -> bool {
+        StorageRow::OperationalSpace(self).fits_source(source)
+    }
+}
+
 impl<'a> StorageRow<'a> {
+    pub(crate) fn fits_source(self, source: &impl StorageSource) -> bool {
+        if let Some((target, observed_from)) = source.opening_storage_window() {
+            return self.fits_owner(target, None)
+                && ObservationBounds::new(observed_from, self.observed_at()).is_some();
+        }
+        let Ok(read) = source.storage_capture() else { return false };
+        let Some(bounds) = ObservationBounds::new(&read.context.observed_from, &read.context.observed_until) else {
+            return false;
+        };
+        self.fits_window(read.target, Some(&read.context), Some(&bounds))
+    }
+
+    fn fits_window(
+        self,
+        target: &CollectionTarget,
+        native: Option<&NativeReadContext>,
+        bounds: Option<&ObservationBounds>,
+    ) -> bool {
+        self.fits_owner(target, native) && bounds.is_none_or(|window| window.contains(self.observed_at()))
+    }
+
     pub fn observed_at(self) -> &'a str {
         match self {
             Self::DatabaseFile(file) => &file.observed_at,
@@ -144,7 +173,7 @@ impl<'a> StorageRow<'a> {
 
     /// The acquisition-time page has no closing clock. The instance log cannot be
     /// accepted from it until a native read establishes the original shared owner.
-    pub fn fits_owner(self, target: &CollectionTarget, native: Option<&NativeReadContext>) -> bool {
+    fn fits_owner(self, target: &CollectionTarget, native: Option<&NativeReadContext>) -> bool {
         match self {
             Self::DatabaseFile(file) => file.fits_target(target),
             Self::OperationalSpace(space) => {
@@ -194,10 +223,7 @@ pub fn is_valid<'a>(
     for observation in observations {
         let Some(point) = observation else { return false };
         let Some(count) = counts.get_mut(point.source) else { return false };
-        if !keys.insert((point.source, point.key))
-            || !point.row.fits_owner(target, native)
-            || bounds.as_ref().is_some_and(|window| !window.contains(point.row.observed_at()))
-        {
+        if !keys.insert((point.source, point.key)) || !point.row.fits_window(target, native, bounds.as_ref()) {
             return false;
         }
         *count += 1;
