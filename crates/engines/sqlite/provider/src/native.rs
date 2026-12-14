@@ -1,5 +1,4 @@
 //! Native SQL is shared by app projections and bounded export. No page scan or application statement execution.
-pub(crate) mod state;
 use culprit_model::{Error, Result};
 #[cfg(test)]
 use culprit_protocol::read_metrics::ClientReadMetrics;
