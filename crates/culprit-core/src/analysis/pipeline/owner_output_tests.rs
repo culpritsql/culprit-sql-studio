@@ -212,6 +212,10 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     assert_eq!(assessment.statements.len(), 19);
     assert!(assessment.per_day.is_none(), "a short observation cannot establish daily rates");
     analyzer.revision = None;
+    // The old joined display key could not distinguish periods inside identifiers.
+    // These five accesses must retain catalog spelling, query order and operators on replay.
+    assert_eq!(admitted.summary.index_usage.len(), 5);
+    assert_eq!(admitted.summary.index_usage, report.summary.index_usage);
     // The catalog evidence for these checks survives storage and presentation.
     for (id, schema, table) in [
         ("filtered-scan:public.orders(customer_id)", "public", "orders"),
@@ -226,13 +230,13 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     }
     assert_eq!(
         culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "39ee1b7c9835e2e1ead0a01ec9bd3bdf8aca13014f225916971c8f56811e58b9"
+        "d5f5942b6222cc2fc22cddb02debb68f6c51ff3836cfa5b18a1819e624e357da"
     );
     // Pin presentation independently from the storage layout of the advice parts.
     let target = culprit_model::AdvicePresentation::granted_for(owner);
     let presented = culprit_model::present_json_string(&admitted, target).unwrap();
     assert_eq!(
         culprit_model::plan::digest(presented.as_bytes()),
-        "278cf10f2d7656c79f73134f7e3ec5fa5e4fec0a6b6125621262d2f9fbc7d0db"
+        "3d04ea6bb6acce46535cb88ba7e34600005245d892b8a5111b74840c11a6e560"
     );
 }
