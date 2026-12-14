@@ -131,19 +131,17 @@ async fn original_observation_checks_native_dataset_and_siblings_before_admissio
             foreign.key.clone(),
             foreign.body.clone(),
         ));
-        let capture = if replace_selected {
-            // The selected replacement has the same owner and the wrong dataset.
-            archive(malformed).await
-        } else {
-            ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(
-                source.clone(),
-                malformed,
-                seq,
-                "2020-01-01T12:00:00Z",
-                &[EvidenceFamily::OperationalSamples],
-            )
-            .await
-        };
+        use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
+        let refusal = if replace_selected { OriginalRefusal::UnscopedSample } else { OriginalRefusal::ForeignOwner };
+        let capture = ReadOnlyFixture::capture_selected_for_refusal(
+            source.clone(),
+            malformed,
+            seq,
+            "2020-01-01T12:00:00Z",
+            &[EvidenceFamily::OperationalSamples],
+            refusal,
+        )
+        .await;
         let original = capture.verified_original().unwrap();
         let key = if replace_selected { &foreign.key } else { selected };
         let selected =
