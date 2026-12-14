@@ -129,7 +129,7 @@ fn two_part_relation_owners_remove_the_database_from_a_collector_note() {
 
 #[test]
 fn shared_envelopes_keep_valid_sample_coordinates_without_accepting_arbitrary_slot_metadata() {
-    use crate::operations::IndexUsageScope;
+    use culprit_model::catalog::IndexUsageScope;
     use culprit_model::resources::SequenceCapacity;
     let mut slot = observation(PRIVATE);
     slot.body = ObservationBody::IndexUsageScope(IndexUsageScope::AllReadMembers);

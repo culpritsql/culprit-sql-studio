@@ -235,7 +235,7 @@ fn index_recommendation(kind: &str) -> TuningRecommendation {
 
 #[test]
 fn native_drop_only_adds_advice_for_an_index_the_catalog_does_not_already_cover() {
-    use crate::operations::IndexUsageScope;
+    use culprit_model::catalog::IndexUsageScope;
     let mut snapshot = snapshot();
     snapshot.set_index_usage_scope(Some(IndexUsageScope::AllReadMembers));
     snapshot.tuning.as_mut().unwrap().recommendations = vec![index_recommendation("DropIndex")];
@@ -311,7 +311,7 @@ fn database_wide_index_recommendations_do_not_borrow_selected_group_queries_or_c
 
 #[test]
 fn native_drop_recommendation_cannot_bypass_all_read_member_usage_coverage() {
-    use crate::operations::IndexUsageScope;
+    use culprit_model::catalog::IndexUsageScope;
     let mut snapshot = snapshot();
     snapshot.tuning.as_mut().unwrap().recommendations = vec![index_recommendation("DropIndex")];
     // Positive local use avoids the ordinary unused-index route; this is specifically the native recommendation.

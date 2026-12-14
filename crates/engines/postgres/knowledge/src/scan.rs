@@ -1,5 +1,6 @@
 //! Portable scan fields and the PostgreSQL originals known before host plan composition.
 pub mod pressure;
+use culprit_model::catalog::IndexUsageScope;
 use std::collections::BTreeMap;
 
 use culprit_model::{
@@ -41,6 +42,9 @@ pub struct PostgresScanParts {
 }
 
 impl PostgresAcquisition {
+    /// Index counters describe the connected member, even when other members serve reads.
+    pub const INDEX_USAGE_SCOPE: IndexUsageScope = IndexUsageScope::ConnectedMember;
+
     pub fn new(
         base: SnapshotBase,
         hypertables: BTreeMap<(String, String), HypertableStorage>,
