@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { indexNotes, indexUsage } from "../lib/index-usage";
 import { reviewed } from "./ui-engine-reviewed";
 import { countSites, inventory, violations } from "./ui-engine-boundary";
 
@@ -7,6 +8,26 @@ test("generic TypeScript stays within the reviewed engine-name counts", () => {
   const files = new Set([...Object.keys(actual), ...Object.keys(reviewed)]);
   const failures = [...files].flatMap((file) => violations(file, actual[file] ?? {}, reviewed[file] ?? {}));
   expect(failures.join("\n")).toBe("");
+});
+
+test("the schema panel joins recorded index evidence without access to plans or display keys", () => {
+  // Keep the input minimal so widening it to require a workload or plan breaks the type check.
+  const query = { id: "q", text: "select 1" };
+  Object.defineProperty(query, "plan", { get() { throw new Error("plan display fields cannot supply index evidence"); } });
+  const recorded = { schema: "a.b", table: "c", index: "ix" };
+  const entry = { ...recorded, query_id: query.id, ops: ["Seek"] };
+  const note = { ...recorded, tone: "low" as const, text: "note", finding: null };
+  const selected = { schema: "a.b", table: "c", name: "ix" };
+  const other = { schema: "a", table: "b.c", name: "ix" };
+  const uses = indexUsage([entry], [query]);
+  const notes = indexNotes([note]);
+  expect(uses(selected).map((use) => use.ops)).toEqual([["Seek"]]);
+  expect(notes(selected)).toEqual([note]);
+  expect(uses(other)).toEqual([]);
+  expect(notes(other)).toEqual([]);
+  for (const absent of [undefined, []]) {
+    expect(indexUsage(absent, [query])(selected)).toEqual([]);
+  }
 });
 
 test("the detail payload determines ownership, including arrays and shared report families", () => {

@@ -1,6 +1,5 @@
 import { ArrowRight, ChevronRight } from "lucide-react";
 import { Fragment, useId, useMemo, useState } from "react";
-import type { IndexNote } from "../../gen/IndexNote";
 import type { IndexStat } from "../../gen/IndexStat";
 import type { Report } from "../../gen/Report";
 import type { TableStat } from "../../gen/TableStat";
@@ -8,7 +7,7 @@ import { engineFacts } from "../../lib/engines";
 import { bytes, count, oneLine } from "../../lib/format";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
-import { indexKey, indexUsage, plannedQueryCount } from "../../lib/index-usage";
+import { indexNotes, indexUsage } from "../../lib/index-usage";
 import { setState } from "../../lib/store";
 import { enginePanels, NativeSchemaIndexRows } from "../engine-panels";
 
@@ -18,20 +17,14 @@ export function Indexes({ report, table, indexes }: { report: Report; table: Tab
   const IndexKeyDetail = enginePanels(engine)?.SchemaIndexKeyDetail;
   const sourceState = report.snapshot.sources?.find((source) => source.source === SOURCE_IDS.INDEXES)?.state ?? null;
   const usageId = useId();
-  const usage = useMemo(() => indexUsage(report), [report]);
+  const queries = report.snapshot.workload?.queries;
+  const usesOf = useMemo(() => indexUsage(report.summary.index_usage, queries), [report.summary.index_usage, queries]);
   const [open, setOpen] = useState<string | null>(null);
-  const planned = plannedQueryCount(report);
+  const planned = queries?.filter((q) => q.plan).length ?? 0;
   const hasUsage = indexes.some((index) => index.reads != null || index.writes != null);
   // What the counters cover and what each index's counters say, as the index checks decide them.
   const sinceText = report.summary.index_counting;
-  const notesOf = useMemo(() => {
-    const byIndex = new Map<string, IndexNote[]>();
-    for (const note of report.summary.index_notes) {
-      const key = indexKey(note.schema, note.table, note.index);
-      byIndex.set(key, [...(byIndex.get(key) ?? []), note]);
-    }
-    return (i: IndexStat) => byIndex.get(indexKey(i.schema, i.table, i.name)) ?? [];
-  }, [report]);
+  const notesOf = useMemo(() => indexNotes(report.summary.index_notes), [report.summary.index_notes]);
   const biggest = Math.max(1, ...indexes.map((i) => i.size_bytes ?? 0));
   if (indexes.length === 0)
     return (
@@ -69,7 +62,7 @@ export function Indexes({ report, table, indexes }: { report: Report; table: Tab
           <tbody>
             {indexes.map((i, position) => {
               const usesId = `${usageId}-${position}`;
-              const uses = usage.get(indexKey(i.schema, i.table, i.name)) ?? [];
+              const uses = usesOf(i);
               const expanded = open === i.name && uses.length > 0;
               const reads = i.reads ?? 0;
               const writes = i.writes ?? 0;
