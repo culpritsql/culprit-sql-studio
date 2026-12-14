@@ -6,8 +6,8 @@ use super::{
 use crate::telemetry::OperationalSpaceExt;
 use culprit_model::plan::digest;
 use culprit_model::resources::FileScope;
-use culprit_mssql::resources::space::OperationalSpace;
-use culprit_mssql::resources::space::SpaceAllocationKind;
+use culprit_mssql::operations::storage::OperationalSample;
+use culprit_mssql::resources::space::{OperationalSpace, SpaceAllocationKind, SpaceReading};
 
 fn source() -> CollectionDescription {
     let owner = SharedResourceIdentity {
@@ -28,17 +28,17 @@ fn source() -> CollectionDescription {
 }
 
 fn row() -> crate::Observation {
-    let mut row = rows().remove(0);
-    row.source = crate::source_id::LOG_CAPACITY.into();
-    row.key = "shared-tempdb-log".into();
-    let crate::ObservationBody::OperationalSpace(space) = &mut row.body else { unreachable!() };
+    let crate::ObservationBody::OperationalSpace(mut space) = rows().remove(0).body else { unreachable!() };
     space.population = StoragePopulation::SharedTempdbTransactionLog;
     space.kind = FileKind::Log;
     space.scope = FileScope::Server;
     space.database = None;
     space.native_name = Some("tempdb".into());
     space.parts.clear();
-    row
+    crate::Observation::allocation_sample(
+        crate::source_id::LOG_CAPACITY,
+        SpaceReading { key: "shared-tempdb-log".into(), space },
+    )
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn raw_shared_log_refuses_other_families_even_with_coherently_changed_original_c
 
 #[test]
 fn shared_log_cannot_borrow_a_data_population_application_database_or_collector_clock() {
-    for invalid in ["kind", "scope", "database", "parts", "source", "collector"] {
+    for invalid in ["kind", "scope", "database", "parts", "source", "sample-scope", "collector"] {
         let mut row = row();
         let space = row_space_mut(&mut row);
         match invalid {
@@ -165,6 +165,10 @@ fn shared_log_cannot_borrow_a_data_population_application_database_or_collector_
         }
         if invalid == "source" {
             row.source = crate::source_id::TEMP_CAPACITY.into();
+        }
+        if invalid == "sample-scope" {
+            row.scope = culprit_model::MeasurementScope::Database;
+            assert!(!row.is_valid());
         }
         let read = StorageRead::from_source(&source(), vec![row.clone()], true);
         if invalid == "collector" {
