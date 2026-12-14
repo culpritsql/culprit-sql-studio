@@ -6,7 +6,6 @@ use culprit_evidence::original_projection::state::CapturedRows;
 mod mssql;
 use super::{
     AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
-    source_id,
 };
 use crate::{Pressure, Report, telemetry::*};
 use culprit_evidence::original_projection::analysis::report_limitations;

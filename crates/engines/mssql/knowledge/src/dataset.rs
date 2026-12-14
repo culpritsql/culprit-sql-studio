@@ -16,6 +16,8 @@ pub enum UnscopedRead {
     Refused,
     Processor(ProcessorRead),
     RequestMeasurement,
+    NativeMeasurement,
+    PlanCacheSummary,
     ChangeCapture(MssqlChangeCaptureFamily),
     Standard,
 }
@@ -116,6 +118,12 @@ impl DatasetRules for MssqlDataset {
                 UnscopedRead::Refused
             }
             Self::CurrentRequestMemory | Self::TaskSpace => UnscopedRead::RequestMeasurement,
+            Self::HyperscaleLogComponents
+            | Self::QueryCompilation
+            | Self::IndexOperations
+            | Self::MissingIndexes
+            | Self::MemoryFailures => UnscopedRead::NativeMeasurement,
+            Self::PlanCacheSummary => UnscopedRead::PlanCacheSummary,
             Self::ProcessCpu => UnscopedRead::Processor(ProcessorRead::ProcessCpu),
             Self::NumaNodes => UnscopedRead::Processor(ProcessorRead::NumaNodes),
             Self::Cdc => UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::Cdc),

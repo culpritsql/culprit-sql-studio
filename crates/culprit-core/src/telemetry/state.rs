@@ -70,7 +70,11 @@ impl NativeDataset {
                 match dataset.unscoped_read(&source.target, plain) {
                     UnscopedRead::Refused => Some(false),
                     UnscopedRead::Processor(read) => Some(source.matches_processor_read(read)),
-                    UnscopedRead::ChangeCapture(_) | UnscopedRead::RequestMeasurement | UnscopedRead::Standard => None,
+                    UnscopedRead::ChangeCapture(_)
+                    | UnscopedRead::RequestMeasurement
+                    | UnscopedRead::NativeMeasurement
+                    | UnscopedRead::PlanCacheSummary
+                    | UnscopedRead::Standard => None,
                 }
             }
             Self::Mysql(dataset) => dataset.partition_verdict(),
@@ -91,6 +95,13 @@ impl NativeDataset {
             UnscopedRead::RequestMeasurement => row.native_fact().is_some_and(|point| {
                 source.source_read_context().is_ok_and(|context| point.matches_request_measurement(dataset, &context))
             }),
+            UnscopedRead::NativeMeasurement => row
+                .native_fact()
+                .is_some_and(|point| point.matches_native_measurement(dataset, &source.target, &row.sample_identity())),
+            UnscopedRead::PlanCacheSummary => {
+                source.target.database().is_some()
+                    && culprit_mssql::plan_cache::summary::PlanCacheSummary::accepts_row(row)
+            }
             UnscopedRead::Standard => return None,
         };
         Some(accepted)
