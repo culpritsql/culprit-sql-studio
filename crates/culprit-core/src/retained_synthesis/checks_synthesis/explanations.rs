@@ -224,10 +224,7 @@ fn blocking_impl(
         culprit_core::analysis::focused_blocking::report_and_frame(source, &rows, complete, engine.roster())?;
     let (_, result) = source.observation.focused_blocking_result().ok_or_else(|| locate_error!(invalid()))?;
     let actors = super::causal_actors::blocking(&frame, &report, result)?;
-    let closure = culprit_checks::views::focused_blocking::FocusedClosure {
-        frame: crate::analysis::views::activity_read(&frame),
-        result,
-    };
+    let closure = culprit_checks::views::focused_blocking::FocusedClosure { frame: &frame, result };
     let owner = engine.owner();
     let mut explanation = closure.incident(report, owner.spec(), |head, wait, lock| {
         crate::engines::native_spec(owner).focused_lock_guidance(head, wait, lock)
