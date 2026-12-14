@@ -12,6 +12,7 @@ import { api, errorMessage, type ApiError } from "../lib/api";
 import { ago, bytes, count, percent, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { language as selectedLanguage, t, useLanguage } from "../lib/i18n";
+import { tableKey } from "../lib/schema-model";
 import { setState } from "../lib/store";
 import { Sql } from "@culpritsql/plan-viewer";
 import { copyAndTell } from "../lib/clipboard";
@@ -69,22 +70,15 @@ function tableKind(kind: TableAdvice["kind"]): { label: string; icon: ReactNode 
   }
 }
 
-function sqlOf(item: Item): string | null {
-  if (item.kind === "add") return item.candidate.sql;
-  if (item.kind === "cleanup") return item.cleanup.sql;
-  return item.table.sql;
+function adviceOf(item: Item): IndexCandidate | IndexCleanup | TableAdvice {
+  if (item.kind === "add") return item.candidate;
+  if (item.kind === "cleanup") return item.cleanup;
+  return item.table;
 }
 
-function findingOf(item: Item): string | null {
-  if (item.kind === "add") return item.candidate.finding_id;
-  if (item.kind === "cleanup") return item.cleanup.finding_id;
-  return item.table.finding_id;
-}
-
-function tableOf(item: Item): string {
-  if (item.kind === "add") return `${item.candidate.schema}.${item.candidate.table}`;
-  if (item.kind === "cleanup") return `${item.cleanup.schema}.${item.cleanup.table}`;
-  return `${item.table.schema}.${item.table.table}`;
+export function advisorTableKey(item: Item): string {
+  const { schema, table } = adviceOf(item);
+  return tableKey({ schema, name: table });
 }
 
 /**
@@ -163,9 +157,9 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
     ArrowDown: () => setFocus((f) => Math.min(items.length - 1, f + 1)),
     ArrowUp: () => setFocus((f) => Math.max(0, f - 1)),
     Enter: () => current && toggle(current.key),
-    c: () => current && void copy(sqlOf(current)),
-    o: () => current && openFinding(findingOf(current)),
-    t: () => current && onOpenTable(tableOf(current)),
+    c: () => current && void copy(adviceOf(current).sql),
+    o: () => current && openFinding(adviceOf(current).finding_id),
+    t: () => current && onOpenTable(advisorTableKey(current)),
   });
 
   useEffect(() => {
@@ -263,9 +257,9 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
                   onFocus: () => setFocus(index),
                   expanded: open.has(item.key),
                   onToggle: () => (toggle(item.key), setFocus(index)),
-                  onCopy: () => void copy(sqlOf(item)),
-                  onFinding: () => openFinding(findingOf(item)),
-                  onTable: () => onOpenTable(tableOf(item)),
+                  onCopy: () => void copy(adviceOf(item).sql),
+                  onFinding: () => openFinding(adviceOf(item).finding_id),
+                  onTable: () => onOpenTable(advisorTableKey(item)),
                   onQuery: openQuery,
                 };
                 if (item.kind === "add") return <CandidateRow key={item.key} c={item.candidate} rank={item.rank} {...props} />;
