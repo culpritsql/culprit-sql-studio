@@ -279,11 +279,40 @@ fn purged_gtid_warning_belongs_to_the_reporting_server_and_identifies_no_channel
     }
 }
 
-#[test]
-fn native_failure_snapshots_require_a_single_unambiguous_source_envelope() {
+fn mysql_snapshot_with_failures() -> crate::SnapshotDraft {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
     snapshot.set_native_failures_fact(Some(mysql_evidence(vec![row(2, None)]))).unwrap();
+    snapshot
+}
+
+#[test]
+fn replacing_native_failures_with_another_engines_read_preserves_the_original() {
+    let mut snapshot = mysql_snapshot_with_failures();
+    let saved = snapshot.observations.clone();
+    assert!(snapshot.set_native_failures_fact(Some(postgres_evidence(vec![]))).is_err());
+    assert_eq!(snapshot.observations, saved);
+}
+
+#[test]
+fn clearing_another_engines_failure_slot_cannot_erase_the_current_read() {
+    let mut snapshot = mysql_snapshot_with_failures();
+    let saved = snapshot.observations.clone();
+    crate::facts::mssql::set_extended_events(&mut snapshot, None);
+    assert_eq!(snapshot.observations, saved);
+}
+
+#[test]
+fn a_draft_never_lends_a_foreign_failure_read_before_admission() {
+    let mut snapshot = mysql_snapshot_with_failures();
+    snapshot.server.engine = culprit_portable_roster::engine_ids::POSTGRES;
+    assert!(snapshot.native_failures_fact().is_err());
+    assert!(crate::facts::mysql::error_log(&snapshot).is_none());
+}
+
+#[test]
+fn native_failure_snapshots_require_a_single_unambiguous_source_envelope() {
+    let mut snapshot = mysql_snapshot_with_failures();
     let first = snapshot.observations.last().unwrap().clone();
     assert!(snapshot.checked_pair().is_ok());
 
