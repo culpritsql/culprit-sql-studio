@@ -30,7 +30,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
         crate::capture_fixture_roster()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.provider
             .as_telemetry()
             .expect("installed MySQL reader")

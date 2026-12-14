@@ -217,10 +217,13 @@ fn reader_for(
         active,
     )
 }
-async fn read_all(source: &mut impl TelemetrySource) -> Result<Vec<TelemetryRecord>> {
+async fn read_all(source: &mut impl CaptureSource<BuiltinCaptureFiles>) -> Result<Vec<TelemetryRecord>> {
     read_stream(source, TelemetryStream::SettingObservations).await
 }
-async fn read_stream(source: &mut impl TelemetrySource, stream: TelemetryStream) -> Result<Vec<TelemetryRecord>> {
+async fn read_stream(
+    source: &mut impl CaptureSource<BuiltinCaptureFiles>,
+    stream: TelemetryStream,
+) -> Result<Vec<TelemetryRecord>> {
     let mut records = vec![];
     let mut cursor = None;
     loop {

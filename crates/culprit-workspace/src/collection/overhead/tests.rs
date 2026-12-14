@@ -39,7 +39,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for FailingSour
         crate::capture_fixture_roster()
     }
 
-    async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, _: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(Self {
             unconfirmed: self.unconfirmed,
@@ -50,7 +50,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for FailingSour
 }
 
 #[async_trait::async_trait]
-impl TelemetrySource for FailingSource {
+impl CaptureSource<BuiltinCaptureFiles> for FailingSource {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let attempt = self.connections.begin();
@@ -213,7 +213,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for PendingOpen
         crate::capture_fixture_roster()
     }
 
-    async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, _: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.entered.notify_one();
         std::future::pending().await
     }

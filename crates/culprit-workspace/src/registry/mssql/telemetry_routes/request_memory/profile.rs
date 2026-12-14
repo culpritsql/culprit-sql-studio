@@ -27,7 +27,7 @@ fn azure_replies(native: NativeRow, final_context: NativeRow) -> Replies {
     ]
 }
 
-async fn grant(source: &mut dyn TelemetrySource, description: &CollectionDescription) -> ExecutionGrantObservation {
+async fn grant(source: &mut TelemetrySource, description: &CollectionDescription) -> ExecutionGrantObservation {
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {

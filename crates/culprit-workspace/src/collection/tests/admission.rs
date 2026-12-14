@@ -157,7 +157,7 @@ impl UnusedSecrets {
 }
 struct ProviderProbe(Arc<Boundaries>);
 impl culprit_core::TelemetryProvider for ProviderProbe {
-    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<dyn TelemetrySource>> {
+    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         input.require_ordinary()?;
         self.0.sources.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(SourceProbe(self.0.clone())))
@@ -193,7 +193,7 @@ impl Provider for ProviderProbe {
 }
 struct SourceProbe(Arc<Boundaries>);
 #[async_trait::async_trait]
-impl TelemetrySource for SourceProbe {
+impl CaptureSource<BuiltinCaptureFiles> for SourceProbe {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.0.descriptions.fetch_add(1, Ordering::SeqCst);
         Err(unused())

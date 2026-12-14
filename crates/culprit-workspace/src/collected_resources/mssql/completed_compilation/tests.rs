@@ -40,7 +40,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Frame {
         crate::capture_fixture_roster()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         Ok(Box::new(FrozenSource::new(self.clone(), request)?))
     }
 }

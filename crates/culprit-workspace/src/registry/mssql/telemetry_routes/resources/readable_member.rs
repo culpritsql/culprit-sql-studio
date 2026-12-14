@@ -77,7 +77,7 @@ fn replies(role: i64) -> Replies {
     ]
 }
 
-async fn page(source: &mut dyn TelemetrySource) -> culprit_model::Result<Vec<TelemetryRecord>> {
+async fn page(source: &mut TelemetrySource) -> culprit_model::Result<Vec<TelemetryRecord>> {
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::ResourceSamples, None).await?
     else {

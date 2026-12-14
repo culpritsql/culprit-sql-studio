@@ -55,7 +55,7 @@ impl Fixture {
         conn.execute_batch(&format!("PRAGMA journal_mode={journal}; CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT CHECK(length(name)>0)); CREATE INDEX ix_name ON items(name); INSERT INTO items(name) VALUES ('private-value'); ANALYZE;")).unwrap();
         Self(path)
     }
-    fn source(&self, request: &CollectionRequest) -> Box<dyn TelemetrySource> {
+    fn source(&self, request: &CollectionRequest) -> Box<TelemetrySource> {
         open(&ConnectionSpec { database: Some(self.0.to_string_lossy().into()), ..Default::default() })
             .unwrap()
             .telemetry_source(culprit_core::TelemetryRequest::Ordinary(request))

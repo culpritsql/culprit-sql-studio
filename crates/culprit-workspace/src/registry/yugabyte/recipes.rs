@@ -26,11 +26,7 @@ fn selector(route: Route) -> RecipeSelector {
         _ => RecipeSelector::Collection(collection(route)),
     }
 }
-fn open_route(
-    route: Route,
-    driver: &YugabyteProvider,
-    request: &CollectionRequest,
-) -> Result<Box<dyn TelemetrySource>> {
+fn open_route(route: Route, driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
     match route {
         Route::Activity => {
             let reader = culprit_core::read_adapter::BoundFrozenReader::new(
@@ -82,7 +78,7 @@ pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
     REGISTRATIONS.iter().map(bind_descriptor).collect()
 }
 
-pub(crate) fn open(driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub(crate) fn open(driver: &YugabyteProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
     let registration =

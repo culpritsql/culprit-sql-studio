@@ -26,6 +26,8 @@ mod archive_selector;
 mod budget;
 mod capture;
 mod capture_files;
+mod capture_source;
+pub use capture_source::{CaptureSource, SourceDomain};
 mod capture_headers;
 pub mod capture_history;
 pub mod capture_references;

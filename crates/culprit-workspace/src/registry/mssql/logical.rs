@@ -15,7 +15,7 @@ impl MssqlBinding {
         read: LogicalRead,
         request: &CollectionRequest,
         profile: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<dyn TelemetrySource>> {
+    ) -> Result<Box<TelemetrySource>> {
         let guard = builtin_guard(request, profile)?;
         let (binding, focus) = LogicalBinding::admit(request, read)?;
         let native = self.0.open_logical(read, &request.budget, focus, guard.clone())?;
@@ -26,7 +26,7 @@ impl MssqlBinding {
     pub(in crate::registry) fn qualification_source(
         &self,
         request: &CollectionRequest,
-    ) -> Result<Box<dyn TelemetrySource>> {
+    ) -> Result<Box<TelemetrySource>> {
         let read = LogicalRead::QueryCompilation;
         if request.collection()
             != culprit_core::telemetry::TelemetryCollection::Snapshot(culprit_core::telemetry::SnapshotDataset::Native(

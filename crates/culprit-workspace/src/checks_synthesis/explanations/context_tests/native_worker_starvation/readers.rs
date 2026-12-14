@@ -72,7 +72,7 @@ pub(super) async fn start(
         starved_probe_shutdown,
     })
 }
-async fn warm_activity(mut source: Box<dyn TelemetrySource>) -> Result<(CollectionDescription, u32)> {
+async fn warm_activity(mut source: Box<TelemetrySource>) -> Result<(CollectionDescription, u32)> {
     let result = async {
         let description = source.describe().await?;
         source.read_page(TelemetryStream::ActivityObservations, None).await?;

@@ -318,16 +318,16 @@ fn pressure() -> NativeRow {
 fn open_traced(
     replies: Vec<Reply>,
     req: &CollectionRequest,
-) -> (Box<dyn TelemetrySource>, std::sync::Arc<scripted::ReadTrace>) {
+) -> (Box<TelemetrySource>, std::sync::Arc<scripted::ReadTrace>) {
     let (provider, trace) = scripted::provider("fixture.invalid", 1433, Some(7), replies).unwrap();
     (MssqlBinding(provider).telemetry_source(culprit_core::TelemetryRequest::Ordinary(req)).unwrap(), trace)
 }
 
-fn open(replies: Vec<Reply>, req: &CollectionRequest) -> Box<dyn TelemetrySource> {
+fn open(replies: Vec<Reply>, req: &CollectionRequest) -> Box<TelemetrySource> {
     open_traced(replies, req).0
 }
 
-fn source(edition: i64, data: Vec<Reply>) -> Box<dyn TelemetrySource> {
+fn source(edition: i64, data: Vec<Reply>) -> Box<TelemetrySource> {
     let mut replies = authority(edition, BEFORE);
     if edition == 5 {
         replies.push(Ok(vec![pressure()]));
@@ -341,7 +341,7 @@ fn source(edition: i64, data: Vec<Reply>) -> Box<dyn TelemetrySource> {
     open(replies, &request())
 }
 
-async fn drain(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
+async fn drain(source: &mut TelemetrySource) -> Vec<TelemetryRecord> {
     let mut rows = Vec::new();
     let mut cursor = None;
     loop {

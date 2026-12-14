@@ -1,9 +1,9 @@
 use super::{
-    CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection, CollectionStop,
-    CollectionSubject, DatabaseIdentity, FROM, MeasurementScope, NativeIdentity, NativePagedCapture, PageBinding,
-    PagedSnapshotDescription, ReadBatch, ReadWorkMetrics, Reader, Result, Row, SnapshotDataset, SnapshotRecheck,
-    SnapshotRecord, SnapshotSource, SourceCompletion, SourceObservation, SourcePartition, SourceShutdown,
-    TelemetryRecord, TelemetrySource, TelemetryStream, UNTIL, batch,
+    CaptureSource, CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionSelection,
+    CollectionStop, CollectionSubject, DatabaseIdentity, FROM, MeasurementScope, NativeIdentity, NativePagedCapture,
+    PageBinding, PagedSnapshotDescription, ReadBatch, ReadWorkMetrics, Reader, Result, Row, SnapshotDataset,
+    SnapshotRecheck, SnapshotRecord, SnapshotSource, SourceCompletion, SourceObservation, SourcePartition,
+    SourceShutdown, TelemetryRecord, TelemetryStream, UNTIL, batch,
 };
 use crate::telemetry::{NativeSettingsContext, NativeSettingsFormat};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};

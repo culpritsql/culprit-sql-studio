@@ -58,7 +58,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for AdmittedFac
     fn admission_window(&self) -> Option<CollectionAdmissionWindow> {
         Some(self.window)
     }
-    async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, _: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.probe.open_calls.fetch_add(1, Ordering::SeqCst);
         self.probe.opened.notify_one();
         if !self.authentication_delay.is_zero() {
@@ -69,7 +69,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for AdmittedFac
     }
 }
 #[async_trait::async_trait]
-impl TelemetrySource for PendingSource {
+impl CaptureSource<BuiltinCaptureFiles> for PendingSource {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.probe.native_reads.fetch_add(1, Ordering::SeqCst);
         self.probe.active_read.store(true, Ordering::SeqCst);

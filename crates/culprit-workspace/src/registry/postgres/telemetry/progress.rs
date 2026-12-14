@@ -7,7 +7,7 @@ use culprit_core::read_adapter::{
     BoundFrozenReader, FrozenSource, bind_postgres_focused_frame, postgres_progress_focus,
 };
 
-pub(crate) fn source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub(crate) fn source(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
     open(driver, request, None)
 }
 
@@ -15,7 +15,7 @@ pub(crate) fn profile_source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     admission: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     let (mode, _) = postgres_progress_focus(request)?;
     let expected = match mode {
         FocusedProgress::CurrentWork => current_work_budget(&request.budget),
@@ -31,7 +31,7 @@ fn open(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     profile: Option<culprit_read::NativeProfileGuard>,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     request.validate()?;
     request.subject.require_database()?;
     let (mode, focus) = postgres_progress_focus(request)?;
@@ -50,7 +50,7 @@ fn open(
 pub(crate) fn fixture_source(
     io: crate::registry::postgres::fixtures::Reader,
     request: &CollectionRequest,
-) -> Box<dyn TelemetrySource> {
+) -> Box<TelemetrySource> {
     let (mode, focus) = postgres_progress_focus(request).unwrap();
     let reader = ProgressReader::fixture(io, mode, focus.request_origin().into_owned(), request.budget.clone());
     Box::new(FrozenSource::new(BoundFrozenReader::new(Box::new(reader), bind_postgres_focused_frame), request).unwrap())
@@ -119,7 +119,7 @@ mod tests {
         assert_eq!(source.close().await, SourceShutdown::Unconfirmed);
     }
 
-    fn frozen(io: NativeReader) -> Box<dyn TelemetrySource> {
+    fn frozen(io: NativeReader) -> Box<TelemetrySource> {
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::focused_request_snapshot(

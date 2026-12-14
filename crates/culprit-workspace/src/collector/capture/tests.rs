@@ -30,12 +30,12 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
         crate::collector::capture::test_capture_admission()
     }
 
-    async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, _: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         Ok(Box::new(Source(self.0.clone())))
     }
 }
 #[async_trait::async_trait]
-impl TelemetrySource for Source {
+impl CaptureSource<BuiltinCaptureFiles> for Source {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.0.entered.notify_one();
         Ok(CollectionDescription {

@@ -6,11 +6,11 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{SourceShutdown, TelemetryStream};
 
 pub(super) struct ProfileSource {
-    source: Box<dyn TelemetrySource>,
+    source: Box<TelemetrySource>,
     admission: SourceProfileAdmission,
 }
 impl ProfileSource {
-    pub fn new(source: Box<dyn TelemetrySource>, admission: SourceProfileAdmission) -> Self {
+    pub fn new(source: Box<TelemetrySource>, admission: SourceProfileAdmission) -> Self {
         Self { source, admission }
     }
     fn check_approval(&self) -> Result<()> {
@@ -18,7 +18,7 @@ impl ProfileSource {
     }
 }
 #[async_trait::async_trait]
-impl TelemetrySource for ProfileSource {
+impl CaptureSource<BuiltinCaptureFiles> for ProfileSource {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.check_approval()?;
         self.source.describe().await

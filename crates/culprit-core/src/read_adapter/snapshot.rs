@@ -62,7 +62,7 @@ impl<R: NativePagedCapture, B: PageBinding<R>> SnapshotSource<R, B> {
     }
 }
 #[async_trait::async_trait]
-impl<R, B> TelemetrySource for SnapshotSource<R, B>
+impl<R, B> CaptureSource<BuiltinCaptureFiles> for SnapshotSource<R, B>
 where
     R: NativePagedCapture,
     B: PageBinding<R>,

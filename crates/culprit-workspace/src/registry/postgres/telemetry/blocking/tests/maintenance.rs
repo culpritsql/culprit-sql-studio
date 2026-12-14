@@ -36,7 +36,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ProgressFac
         crate::collector::capture::test_capture_admission()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         Ok(crate::registry::postgres::telemetry::progress::fixture_source(
             self.0.lock().unwrap().take().unwrap(),
             request,
@@ -53,7 +53,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ActivityFac
         crate::collector::capture::test_capture_admission()
     }
 
-    async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         Ok(crate::registry::postgres::telemetry::activity::fixture_source(
             self.0.lock().unwrap().take().unwrap(),
             request,

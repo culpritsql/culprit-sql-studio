@@ -36,7 +36,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for FixtureSour
         crate::collector::capture::test_capture_admission()
     }
 
-    async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, _: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         let (mut description, records) = crate::fixture_admission::recorded::statement_work_original();
         if matches!(self.refusal, Refusal::Description) {
             description.observation = SourceObservation::paged(PagedSnapshotDescription {
@@ -49,7 +49,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for FixtureSour
     }
 }
 #[async_trait]
-impl TelemetrySource for Reader {
+impl CaptureSource<BuiltinCaptureFiles> for Reader {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         Ok(self.description.clone())
     }

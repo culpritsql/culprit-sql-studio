@@ -43,7 +43,7 @@ pub(in crate::registry::mssql) fn profile_source(
     binding: &MssqlBinding,
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     let selector = profile.selector();
     let (_, read) = PROFILE_READS
         .iter()

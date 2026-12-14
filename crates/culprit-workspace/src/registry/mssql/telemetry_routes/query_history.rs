@@ -239,7 +239,7 @@ pub(super) fn lengths(row: &NativeRow) -> NativeRow {
     NativeRow::of(&refs)
 }
 
-pub(super) async fn drain_history(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
+pub(super) async fn drain_history(source: &mut TelemetrySource) -> Vec<TelemetryRecord> {
     let mut all = Vec::new();
     for stream in [
         TelemetryStream::QueryRuntime,

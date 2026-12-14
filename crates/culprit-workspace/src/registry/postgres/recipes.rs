@@ -82,7 +82,7 @@ impl Route {
         driver: &PostgresProvider,
         request: &CollectionRequest,
         profile: &SourceProfileAdmission,
-    ) -> Result<Box<dyn TelemetrySource>> {
+    ) -> Result<Box<TelemetrySource>> {
         match self {
             Self::Activity => activity::profile_source(driver, request, profile),
             Self::Snapshot(recipe @ (Recipe::Settings | Recipe::Statements)) => {
@@ -96,7 +96,7 @@ impl Route {
             _ => Err(unsupported()),
         }
     }
-    fn open(self, driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    fn open(self, driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         match self {
             Self::Jobs => job_source(driver, request),
             Self::Activity => activity::source(driver, request),
@@ -113,7 +113,7 @@ pub(super) fn snapshot_source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     recipe: Recipe,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     snapshot_source_with_profile(driver, request, recipe, None)
 }
 pub(super) fn snapshot_source_with_profile(
@@ -121,7 +121,7 @@ pub(super) fn snapshot_source_with_profile(
     request: &CollectionRequest,
     recipe: Recipe,
     profile: Option<ReadProfile>,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     let (guard, required_major) = ReadProfile::into_reader(profile);
     let reader = driver.read_pages(recipe, request.subject.clone(), request.budget.clone(), guard, required_major?);
     Ok(Box::new(bound_source(reader, request)?))
@@ -270,7 +270,7 @@ pub(crate) fn profile_source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
-) -> Result<Box<dyn TelemetrySource>> {
+) -> Result<Box<TelemetrySource>> {
     request.validate()?;
     let registration = REGISTRATIONS
         .iter()
@@ -295,7 +295,7 @@ pub(super) fn collections_for(resource: &SharedResourceIdentity) -> Vec<Telemetr
         .collect()
 }
 
-pub(crate) fn open(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+pub(crate) fn open(driver: &PostgresProvider, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
     request.validate()?;
     if matches!(&request.subject, CollectionSubject::Shared { resource } if resource.engine != engine_ids::POSTGRES) {
         return Err(unsupported());

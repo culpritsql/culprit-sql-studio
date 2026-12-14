@@ -129,7 +129,7 @@ impl culprit_core::TelemetryProvider for PostgresBinding {
     fn telemetry_source(
         &self,
         input: culprit_core::TelemetryRequest<'_>,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+    ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
         use culprit_core::TelemetryRequest;
         match input {
             TelemetryRequest::Ordinary(request) => recipes::open(&self.0, request),

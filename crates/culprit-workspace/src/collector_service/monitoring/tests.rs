@@ -61,7 +61,7 @@ struct NativeProvider {
     native: Arc<NativeState>,
 }
 impl culprit_core::TelemetryProvider for NativeProvider {
-    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<dyn TelemetrySource>> {
+    fn telemetry_source(&self, input: culprit_core::TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         let open = |request: &CollectionRequest| {
             assert!(self.fixture.source.matches_request(request).is_ok());
             self.fixture.telemetry_source()
@@ -105,7 +105,7 @@ impl Provider for NativeProvider {
     }
 }
 struct ProfileRead {
-    source: Box<dyn TelemetrySource>,
+    source: Box<TelemetrySource>,
     profile: SourceProfileAdmission,
     native: Arc<NativeState>,
 }
@@ -118,7 +118,7 @@ impl ProfileRead {
     }
 }
 #[async_trait::async_trait]
-impl TelemetrySource for ProfileRead {
+impl CaptureSource<BuiltinCaptureFiles> for ProfileRead {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         self.verify_owner()?;
         self.native.source_queries.fetch_add(1, Ordering::SeqCst);

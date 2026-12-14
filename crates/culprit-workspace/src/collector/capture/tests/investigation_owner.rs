@@ -84,7 +84,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for AdmittedQue
         self.boundaries.owner_reads.fetch_add(1, Ordering::SeqCst);
         Some(&self.intent)
     }
-    async fn open(&self, _: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
+    async fn open(&self, _: &CollectionRequest) -> Result<Box<TelemetrySource>> {
         self.boundaries.opens.fetch_add(1, Ordering::SeqCst);
         let manifest = initial_manifest(&self.output);
         assert_owner(&manifest, &self.intent);
@@ -108,7 +108,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for AdmittedQue
     }
 }
 #[async_trait::async_trait]
-impl TelemetrySource for FailingSource {
+impl CaptureSource<BuiltinCaptureFiles> for FailingSource {
     async fn describe(&mut self) -> Result<CollectionDescription> {
         let manifest = initial_manifest(&self.output);
         assert_owner(&manifest, &self.question);

@@ -4,14 +4,13 @@ use super::{
     Result, SourceCompletion, SourceObservation, TelemetryCollection, TelemetryRecord,
 };
 use culprit_model::error_detail::CollectionStop;
-use culprit_protocol::CaptureFileDomain;
+use culprit_protocol::{CaptureFileDomain, SourceDomain};
 use culprit_protocol::{CollectedFile, CollectionBudget, TelemetryStream};
 
 pub struct BuiltinCaptureFiles;
 
-impl CaptureFileDomain for BuiltinCaptureFiles {
+impl SourceDomain for BuiltinCaptureFiles {
     type Request = CollectionRequest;
-    type Investigation = DiagnosticInvestigationLineage;
     type Description = CollectionDescription;
     type Row = TelemetryRecord;
     type ReadMetrics = ReadWorkMetrics;
@@ -25,16 +24,24 @@ impl CaptureFileDomain for BuiltinCaptureFiles {
         request.validate()
     }
 
+    fn source_streams(request: &CollectionRequest) -> &'static [TelemetryStream] {
+        request.collection().source_streams()
+    }
+
+    fn describe(request: &CollectionRequest, description: &CollectionDescription) -> Result<()> {
+        description.matches_request(request)
+    }
+}
+
+impl CaptureFileDomain for BuiltinCaptureFiles {
+    type Investigation = DiagnosticInvestigationLineage;
+
     fn streams(request: &CollectionRequest) -> &'static [TelemetryStream] {
         request.collection().streams()
     }
 
     fn is_snapshot(request: &CollectionRequest) -> bool {
         matches!(request.selection, CollectionSelection::Snapshot { .. })
-    }
-
-    fn describe(request: &CollectionRequest, description: &CollectionDescription) -> Result<()> {
-        description.matches_request(request)
     }
 
     fn validate_investigation(request: &CollectionRequest, investigation: &DiagnosticInvestigationLineage) -> bool {

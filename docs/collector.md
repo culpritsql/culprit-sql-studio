@@ -233,7 +233,7 @@ to the capabilities enabled for the host.
 |---|---|
 | Engine knowledge | Declares the read, its SQL, typed rows, units and evidence rules |
 | Provider native reader | Acquires the declared rows and owns paging, native scope, cancellation and settlement |
-| `TelemetrySource` / `SourceFactory` | Describe and read one bounded native observation; settle cancellation |
+| `CaptureSource` / `SourceFactory` | Describe and read one bounded native observation; settle cancellation |
 | `FleetBackend` / `FleetRunner` | Source authentication, static assignments, due work, backfill and coverage gaps |
 | `Outbox` | Exclusive local ownership, capture revisions, private files, quota and diagnostic working sets |
 | Shared diagnostic worker | Analyze sealed native inputs, retain episode lifecycle and analysis status, and commit separate diagnostic captures |

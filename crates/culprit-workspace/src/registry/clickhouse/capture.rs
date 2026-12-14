@@ -23,7 +23,7 @@ impl TelemetryProvider for ClickHouseBinding {
     fn telemetry_source(
         &self,
         input: culprit_core::TelemetryRequest<'_>,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+    ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
         use culprit_core::TelemetryRequest;
         match input {
             TelemetryRequest::Ordinary(request) => self.capture(request, None),
@@ -65,7 +65,7 @@ impl TelemetryProvider for ClickHouseBinding {
 }
 
 impl ClickHouseBinding {
-    fn capture(&self, request: &CollectionRequest, approval: Option<ReadApproval>) -> Result<Box<dyn TelemetrySource>> {
+    fn capture(&self, request: &CollectionRequest, approval: Option<ReadApproval>) -> Result<Box<TelemetrySource>> {
         request.validate()?;
         if !telemetry_recipes().iter().any(|recipe| recipe.accepts(request)) {
             return Err(Error::new(ErrorCode::Unsupported, message!("collection.unsupported")));

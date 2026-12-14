@@ -24,7 +24,7 @@ pub type RecipeQualificationFactory = Arc<
     dyn Fn(
             &ConnectionSpec,
             &culprit_core::telemetry::CollectionRequest,
-        ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>>
+        ) -> Result<Box<culprit_core::telemetry::TelemetrySource>>
         + Send
         + Sync,
 >;
@@ -175,7 +175,7 @@ impl ProviderRegistration {
         provider: &dyn Provider,
         request: &CollectionRequest,
         profile: &SourceProfileAdmission,
-    ) -> Result<Box<dyn TelemetrySource>> {
+    ) -> Result<Box<TelemetrySource>> {
         self.validate_profile(request, profile)?;
         let source =
             provider.telemetry()?.telemetry_source(culprit_core::TelemetryRequest::Profiled { request, profile })?;
@@ -295,7 +295,7 @@ impl ProviderRegistration {
         &self,
         spec: &ConnectionSpec,
         request: &culprit_core::telemetry::CollectionRequest,
-    ) -> Result<Box<dyn culprit_core::telemetry::TelemetrySource>> {
+    ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
         self.qualification_factory
             .as_ref()
             .ok_or_else(|| Error::invalid(culprit_model::t!("engine.registry.invalid_qualification")))?(

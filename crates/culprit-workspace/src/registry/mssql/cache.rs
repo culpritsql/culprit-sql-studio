@@ -11,7 +11,7 @@ impl MssqlBinding {
         read: CacheRead,
         request: &CollectionRequest,
         admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<dyn TelemetrySource>> {
+    ) -> Result<Box<TelemetrySource>> {
         if admission.is_some() {
             require_retained_cache_budget(&request.budget)?;
         }

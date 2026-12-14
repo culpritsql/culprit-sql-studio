@@ -153,7 +153,7 @@ fn query_store_options_row(wait_capture: bool, capture_policy: bool) -> NativeRo
     ])
 }
 
-pub(super) async fn drain_stream(source: &mut dyn TelemetrySource, stream: TelemetryStream) -> Vec<TelemetryRecord> {
+pub(super) async fn drain_stream(source: &mut TelemetrySource, stream: TelemetryStream) -> Vec<TelemetryRecord> {
     let mut cursor = None;
     let mut records = Vec::new();
     loop {

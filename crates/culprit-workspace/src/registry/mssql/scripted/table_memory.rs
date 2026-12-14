@@ -17,7 +17,7 @@ fn replies() -> Replies {
     selected_object_replies(rows::target_row(), rows::row())
 }
 
-async fn single_page(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
+async fn single_page(source: &mut TelemetrySource) -> Vec<TelemetryRecord> {
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {
