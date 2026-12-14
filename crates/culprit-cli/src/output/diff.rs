@@ -1,7 +1,7 @@
 use culprit_core::Changes;
 use culprit_model::changes::{Period, short_time};
 use culprit_model::reports::drift::{Drift, DriftKind, DriftPresence, DriftSide};
-use culprit_model::{changes::ChangeStatus, format, t};
+use culprit_model::{Roster, changes::ChangeStatus, format, t};
 use culprit_plans::{ChangeKind, PlanDiff};
 use culprit_workspace::presentation::mask::IdentityMasker;
 use serde_json::json;
@@ -13,8 +13,9 @@ const CHANGE_QUERY_CHARS: usize = 100;
 pub(super) fn changes_json(
     c: &Changes,
     masker: &IdentityMasker<'_>,
+    roster: &Roster,
 ) -> culprit_model::error::Result<serde_json::Value> {
-    let projected = super::disclosure::changes(c, None, masker)?;
+    let projected = super::disclosure::changes(c, None, masker, roster)?;
     Ok(json!(projected))
 }
 
@@ -60,9 +61,9 @@ impl Out {
         drift: &Drift,
         left: &IdentityMasker<'_>,
         right: &IdentityMasker<'_>,
+        roster: &Roster,
     ) -> culprit_model::error::Result<()> {
-        let drift = &super::disclosure::drift(drift, left, right)?;
-        let roster = culprit_portable_roster::builtin_roster();
+        let drift = &super::disclosure::drift(drift, left, right, roster)?;
         let policy = culprit_model::AdvicePresentation::redacted_for(roster.require(&drift.a.engine)?);
         if self.format == Format::Json {
             self.json(&culprit_model::present_json_value(drift, policy)?);
@@ -119,12 +120,17 @@ impl Out {
         Ok(())
     }
 
-    pub fn changes(&self, c: &Changes, masker: &IdentityMasker<'_>) -> culprit_model::error::Result<()> {
+    pub fn changes(
+        &self,
+        c: &Changes,
+        masker: &IdentityMasker<'_>,
+        roster: &Roster,
+    ) -> culprit_model::error::Result<()> {
         if self.format == Format::Json {
-            self.json(&changes_json(c, masker)?);
+            self.json(&changes_json(c, masker, roster)?);
             return Ok(());
         }
-        let c = super::disclosure::changes(c, Some(CHANGE_QUERY_CHARS), masker)?;
+        let c = super::disclosure::changes(c, Some(CHANGE_QUERY_CHARS), masker, roster)?;
         let span = |p: &Period| format!("{} → {}", short_time(&p.start), short_time(&p.end));
         println!("{}", self.paint(BOLD, &t!("cli.changes.title", connection = &c.connection)));
         let periods = t!("cli.changes.periods", recent = span(&c.recent), baseline = span(&c.baseline));
@@ -192,11 +198,13 @@ fn human_changes_keep_whole_query_tokens_and_the_same_masks_as_json() {
         "long_column".repeat(8)
     );
     changes.queries[0].text = sql;
-    let shown = super::disclosure::changes(&changes, Some(CHANGE_QUERY_CHARS), &IdentityMasker::unstamped()).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let shown =
+        super::disclosure::changes(&changes, Some(CHANGE_QUERY_CHARS), &IdentityMasker::unstamped(), &roster).unwrap();
     let preview = &shown.queries[0].text;
     assert!(preview.contains("shop.orders") && preview.ends_with('…'), "{preview}");
     assert!(!preview.contains("long_col") && preview.chars().count() <= CHANGE_QUERY_CHARS);
-    let json = changes_json(&changes, &IdentityMasker::unstamped()).unwrap();
+    let json = changes_json(&changes, &IdentityMasker::unstamped(), &roster).unwrap();
     let complete = json["queries"][0]["text"].as_str().unwrap();
     assert!(complete.contains(&"long_column".repeat(8)));
     for secret in ["private-value", "hidden_database", "123456"] {
