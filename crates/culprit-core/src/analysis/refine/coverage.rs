@@ -1,6 +1,6 @@
 //! Core fixture tests for portable coverage refinement rules in `culprit_checks::refine::coverage`.
 
-use super::{Finding, FindingCause, RefineFixture, Severity, SubjectKind, lifecycle, support, with_context};
+use super::{Finding, FindingCause, RefineFixture, Severity, SubjectKind, lifecycle, support, with_profile};
 use crate::SnapshotDraft as Snapshot;
 pub(super) use culprit_checks::refine::RefinePolicy::Coverage as Rule;
 use culprit_checks::refine::coverage::Decision;
@@ -16,7 +16,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
     let owner = roster.require(&s.server.engine).unwrap();
     let access = culprit_model::engine_access::EngineAccess::admitted(owner);
     let plans = crate::CheckEngines::Admitted(&roster).plans();
-    with_context(s, access.profile(), Some(access), Some(plans), |cx| {
+    with_profile(s, access.profile(), Some(access), Some(plans), None, |cx| {
         culprit_checks::refine::coverage::decide(policy, cx, findings)
     })
 }

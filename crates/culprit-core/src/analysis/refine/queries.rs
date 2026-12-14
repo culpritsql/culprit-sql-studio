@@ -1,6 +1,6 @@
 //! Core fixture tests for portable query refinement rules in `culprit_checks::refine::queries`.
 
-use super::{Finding, RefineFixture, Severity, SubjectKind, support, with_context};
+use super::{Finding, RefineFixture, Severity, SubjectKind, support, with_profile};
 use crate::SnapshotDraft as Snapshot;
 pub(super) use culprit_checks::refine::RefinePolicy::Queries as Rule;
 pub(super) use culprit_checks::refine::queries::{Policy, add_metrics};
@@ -13,7 +13,7 @@ fn timeline(
     named: bool,
     access: culprit_model::engine_access::EngineAccess,
 ) -> Option<String> {
-    with_context(s, access.profile(), Some(access), None, |cx| {
+    with_profile(s, access.profile(), Some(access), None, None, |cx| {
         culprit_checks::refine::queries::timeline(cx, source, named)
     })
 }

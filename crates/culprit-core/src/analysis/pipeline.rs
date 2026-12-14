@@ -430,13 +430,8 @@ impl Pipeline {
             roster.admit_value(&emitted)?;
             findings.extend(emitted);
         }
-        let mut refinement = crate::analysis::refine::with_context(
-            &snapshot,
-            engine.profile(),
-            Some(engine),
-            Some(engines.plans()),
-            |cx| refine_all(cx, &mut findings, roster),
-        )?;
+        let mut refinement =
+            crate::analysis::refine::with_context(source, &scan, |cx| refine_all(cx, &mut findings, roster))?;
         for rule in &self.refine_extensions {
             let decisions = rule.refine_traced_in(&snapshot, &mut findings, engine, engines);
             roster.admit_value(&(&findings, &decisions))?;

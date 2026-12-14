@@ -1,6 +1,6 @@
 //! Core fixture tests for portable lifecycle refinement rules in `culprit_checks::refine::lifecycle`.
 
-use super::{Finding, RefineFixture, Severity, SubjectKind, core_snapshot, support, with_context};
+use super::{Finding, RefineFixture, Severity, SubjectKind, core_snapshot, support, with_profile};
 use crate::SnapshotDraft as Snapshot;
 pub(super) use culprit_checks::refine::RefinePolicy::Lifecycle as Rule;
 pub(super) use culprit_checks::refine::lifecycle::Policy;
@@ -40,7 +40,7 @@ impl Decision {
         let owner = roster.require(&s.server.engine).unwrap();
         let access = culprit_model::engine_access::EngineAccess::admitted(owner);
         let portable = self.to_portable();
-        with_context(s, access.profile(), Some(access), None, |cx| portable.render(cx, f));
+        with_profile(s, access.profile(), Some(access), None, None, |cx| portable.render(cx, f));
     }
 }
 
@@ -55,7 +55,7 @@ fn decide(
     profile: impl Fn() -> &'static culprit_model::Profile,
     plans: Option<culprit_model::engine_access::CheckPlans<'_>>,
 ) -> Vec<Decision> {
-    with_context(s, profile(), None, plans, |cx| {
+    with_profile(s, profile(), None, plans, None, |cx| {
         culprit_checks::refine::lifecycle::decide(policy, cx, findings)
             .into_iter()
             .map(Decision::from_portable)
