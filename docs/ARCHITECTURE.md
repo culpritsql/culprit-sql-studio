@@ -119,7 +119,8 @@ shows every required and optional workspace dependency. Refresh it with
 | [`culprit-model`](../crates/culprit-model), [`culprit-engine-owners-derive`](../crates/culprit-model/engine-owners-derive) | Portable values and a typed ownership traversal. The derive runs on the build host. |
 | [`culprit-portable-roster`](../crates/culprit-portable-roster), [`crates/engines`](../crates/engines) | Shipped portable registrations and owner crates. PostgreSQL and YugabyteDB share a family crate for shared portable policy. |
 | [`culprit-plans`](../crates/culprit-plans), [`culprit-wasm`](../crates/culprit-wasm) | Registered plan, deadlock and event readers, generic plan analysis and explicit-clock exports. WASM exposes the plan operations to the browser. |
-| [`culprit-protocol`](../crates/culprit-protocol), [`culprit-read`](../crates/culprit-read) | Typed capture contracts, bounded delivery and settlement. |
+| [`culprit-protocol`](../crates/culprit-protocol), [`culprit-read`](../crates/culprit-read) | Typed capture contracts, admission, page lifecycle and settlement. |
+| [`culprit-driver-stream`](../crates/culprit-driver-stream) | Bounded row delivery, backpressure and cursor cleanup for the SQL Server and MySQL drivers and the PostgreSQL wire host. |
 | [`culprit-pgwire`](../crates/culprit-pgwire) | Shared wire transport for PostgreSQL and YugabyteDB. It owns the connection driver, route lease, notice count and read cancellation. Its workspace dependencies are Model, Protocol and Read. |
 | [`culprit-pgwire-host`](../crates/culprit-pgwire-host) | Adapts the admitted provider session to the transport. The selected provider supplies the statement suffix, planning policy and decoder. The host checks ownership before it sends planner work. |
 | [`culprit-admission`](../crates/culprit-admission), [`culprit-auth`](../crates/authentication/culprit-auth) | Typed admission at saved and live boundaries, and authentication services provided by a host. |
@@ -1651,20 +1652,22 @@ separately by the [final architecture gate](#native-service-graph).
 
 ### Combined architecture measurements
 
-At `eb921eb28`, the 61 workspace packages have 293 direct runtime or build dependency pairs,
-including 36 optional pairs. Cargo resolved 690 packages and 2,641 runtime or build pairs with
+At `d377ec0d9`, the 62 workspace packages have 298 direct runtime or build dependency pairs,
+including 36 optional pairs. Cargo resolved 691 packages and 2,646 runtime or build pairs with
 all features enabled. The [dependency guide](DEPENDENCIES.md) lists the direct edges. The
 [measurement commands](../dev/architecture-metrics.md) describe how to reproduce these results.
 
 | Measurement | Result and scope |
 |---|---|
-| Engine names | The production walk found no engine spellings in CLI, MCP, desktop, Archive Web, Plans or WASM. It found 5,939 in 507 Core files, 1,478 in 124 Workspace files and 13 in two Model files. A spelling can refer to a catalog key, a registration or a decision. Review what the code does before moving it. |
-| Core size | The same walk counted 47,059 nonblank production code lines in 768 files, excluding tests, comments, documentation and literal contents. This includes engine bindings. The review below distinguishes those bindings from decisions that belong elsewhere. |
+| Engine names | The production walk found no engine spellings in CLI, MCP, desktop, Archive Web, Plans or WASM. It found 5,928 in 505 Core files, 1,478 in 124 Workspace files and 13 in two Model files. A spelling can refer to a catalog key, a registration or a decision. Review what the code does before moving it. |
+| Core size | The same walk counted 46,720 nonblank production code lines in 768 files, excluding tests, comments, documentation and literal contents. This includes engine bindings. The review below distinguishes those bindings from decisions that belong elsewhere. |
 | Live controls across all six engines | A one-line change to a live timeout, SQL size limit or query count used to recheck seven packages. Each edit now rechecks only the selected provider, Workspace, CLI and MCP. Core, Archive Web, Knowledge and the other five providers stay fresh. |
-| Native reader | A one-line change to a read buffer rechecked 14 packages, down from 30. Services that only need cancellation now use Tokio's cancellation token directly. This removes 13 direct workspace dependencies on Read. |
+| Native reader | Removing 13 direct dependencies on Read reduced the measured rebuild for a buffer change from 30 packages to 14. Services that only need cancellation use Tokio's cancellation token directly. |
+| Driver stream | The buffer subsequently moved to [Driver Stream](../crates/culprit-driver-stream/src/lib.rs). Only three packages can import it directly. The graph reaches ten possible rebuilds including Driver Stream and desktop. Core, Archive Web, SQLite and ClickHouse are outside that set. |
 
 The provider probes compare `1c0a4dc49` with `456f6a908`. The reader probes compare
-`e6c1cfc80` with `2186bebaa`. Every warm workspace check reused all 403 compiler artifacts
+`e6c1cfc80` with `2186bebaa`, before the driver stream split. The ten packages above
+come from the current dependency graph. Every warm workspace check reused all 403 compiler artifacts
 with desktop excluded. These measurements describe compiler work. Use targeted tests for
 behavior and the combined workspace checks for integration.
 

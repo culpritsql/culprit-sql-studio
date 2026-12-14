@@ -87,11 +87,15 @@ behavioral tests when the change is ready. A focused check cannot measure worksp
 ### Checking native read isolation
 
 Repeat the workspace experiment with `BUFFERED_BATCHES` in
-`crates/culprit-read/src/lib.rs` temporarily changed from 1 to 2. Compare the receipts
-with `--rebuild culprit-read`. The edit rechecked 30 packages on `e6c1cfc80` and 14 on
+`crates/culprit-driver-stream/src/lib.rs` temporarily changed from 1 to 2. Compare
+the receipts with `--rebuild culprit-driver-stream`. Only SQL Server, MySQL and the
+PostgreSQL wire host should import the package directly. Core, Archive Web, SQLite
+and ClickHouse should stay fresh.
+
+Before the split the buffer lived in `crates/culprit-read/src/lib.rs`. The historical
+`--rebuild culprit-read` comparison rechecked 30 packages on `e6c1cfc80` and 14 on
 `2186bebaa`. The latter run took longer locally (10.61 seconds versus 7.46).
-The package sets show which consumers no longer compile the reader. Measure
-timing separately on the machine used for development.
+Measure timing separately on the machine used for development.
 
 ## External dependency atlas
 
