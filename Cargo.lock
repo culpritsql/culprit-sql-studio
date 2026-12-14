@@ -1290,6 +1290,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-driver-stream"
+version = "0.6.5"
+dependencies = [
+ "culprit-model",
+ "culprit-read",
+ "futures-util",
+ "tokio",
+]
+
+[[package]]
 name = "culprit-engine-owners-derive"
 version = "0.6.5"
 dependencies = [
@@ -1407,6 +1417,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "culprit-admission",
+ "culprit-driver-stream",
  "culprit-model",
  "culprit-mssql",
  "culprit-mssql-portable",
@@ -1454,6 +1465,7 @@ name = "culprit-mysql-provider"
 version = "0.6.5"
 dependencies = [
  "async-trait",
+ "culprit-driver-stream",
  "culprit-model",
  "culprit-mysql-knowledge",
  "culprit-mysql-portable",
@@ -1584,6 +1596,7 @@ name = "culprit-pgwire-host"
 version = "0.6.5"
 dependencies = [
  "async-trait",
+ "culprit-driver-stream",
  "culprit-model",
  "culprit-pgwire",
  "culprit-postgres-portable",
@@ -1735,7 +1748,6 @@ dependencies = [
  "chrono",
  "culprit-model",
  "culprit-protocol",
- "futures-util",
  "serde",
  "tokio",
 ]
