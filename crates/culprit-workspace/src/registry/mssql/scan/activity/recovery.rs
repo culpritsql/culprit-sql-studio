@@ -192,7 +192,7 @@ fn redo_row(at: &str) -> NativeRow {
     ])
 }
 
-async fn recovery_request() -> CollectionRequest {
+async fn recovery_request(statement: &str) -> CollectionRequest {
     let roster = culprit_portable_roster::builtin_roster();
     let owner =
         native::original_owner(instance_metadata(), instance_epoch(100), read_only_authority("2020-01-01T06:00:00Z"))
@@ -214,7 +214,7 @@ async fn recovery_request() -> CollectionRequest {
     focus.source = culprit_core::source_id::SESSIONS.into();
     focus.original.database = owner.target.database().map(|database| database.database.clone());
     focus.original_observed_at = "2020-01-01T05:59:59Z".into();
-    let statement_identity = NativeIdentity::new("AABB")
+    let statement_identity = NativeIdentity::new(statement)
         .qualified("native_object", "sys.dm_exec_requests.sql_handle")
         .qualified("statement_start_offset", "0")
         .qualified("statement_end_offset", "-1")
@@ -348,7 +348,7 @@ async fn read_recovery(
 
 #[tokio::test]
 async fn bound_recovery_point_exposes_native_blocking_readers_and_rejects_defects() {
-    let request = recovery_request().await;
+    let request = recovery_request("AABB").await;
     let point = read_recovery(&request, None).await.unwrap();
     assert!(point.context.target.database().unwrap().incarnation.is_none());
     assert_eq!(point.native_blocking_readers().len(), 1);
@@ -364,4 +364,21 @@ async fn bound_recovery_point_exposes_native_blocking_readers_and_rejects_defect
             }
         }
     }
+}
+
+#[tokio::test]
+async fn a_recovery_reader_cannot_relabel_the_selected_statement_with_another_valid_receipt() {
+    use culprit_core::facts::mssql::{bind_recovery_capture, recovery_request as native_request};
+    let selected = recovery_request("AABB").await;
+    let other = recovery_request("CCDD").await;
+    let (origin, scope) = native_request(&selected).unwrap();
+    native_request(&other).unwrap();
+    let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), recovery_replies(None)).unwrap();
+    let reader = driver.open_recovery(origin, scope, &selected.budget, None).unwrap();
+    let mut source = bind_recovery_capture(reader, &other).unwrap();
+    let described = source.describe().await;
+    assert_eq!(source.query_count(), 14);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(trace.close_count(), 1);
+    assert!(described.is_err());
 }
