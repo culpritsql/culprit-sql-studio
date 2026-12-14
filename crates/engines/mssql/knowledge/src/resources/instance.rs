@@ -1,4 +1,5 @@
 //! One native shared-instance resource point. Acquisition, admission and historical attribution remain separate.
+use crate::{facts::MssqlFact, operations::current::points::CurrentPoint};
 use culprit_model::{Error, Result, SharedResourceKind, StateSourceCoverage, plan::digest, time::ObservationBounds};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext};
 use serde::{Deserialize, Serialize};
@@ -90,6 +91,20 @@ pub struct MssqlIoWaitPoint {
     pub unknown_durations: u32,
     /// Current native task wait, including signal wait. This is not storage service time or request duration.
     pub longest_wait_ms: Option<String>,
+}
+
+impl CurrentPoint for MssqlInstanceResourceObservation {
+    const SOURCE: &'static str = INSTANCE_RESOURCES_SOURCE;
+
+    fn select<Request, Source, Row, Session>(fact: &MssqlFact<Request, Source, Row, Session>) -> Option<&Self> {
+        let MssqlFact::MssqlInstanceResources(point) = fact else { return None };
+        Some(point)
+    }
+
+    fn matches_read(&self, context: Option<&NativeReadContext>, coverage: &StateSourceCoverage) -> bool {
+        (!coverage.complete_scope || self.has_complete_population())
+            && context.map_or_else(|| self.is_valid(), |context| self.matches_context(context))
+    }
 }
 
 impl MssqlInstanceResourceObservation {
@@ -218,23 +233,13 @@ pub struct InstanceResourceRead {
 
 impl InstanceResourceRead {
     pub fn is_valid(&self) -> bool {
-        let retained = u32::from(self.observation.is_some());
         self.context.is_valid()
             && self.context.native().is_none_or(|context| {
                 matches!(&context.target, CollectionTarget::Shared(resource) if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance)
             })
-            && self.source.source == INSTANCE_RESOURCES_SOURCE
-            && self.source.is_valid()
-            && self.source.state != culprit_model::SourceState::Empty
-            && self.source.records <= 1
-            && retained <= self.source.records
-            && (!self.read_complete || retained == self.source.records)
-            && self.observation.as_deref().is_none_or(|point| {
-                point.is_valid()
-                    && matches!(self.source.state, culprit_model::SourceState::Collected | culprit_model::SourceState::Partial)
-                    && (!self.source.complete_scope || point.has_complete_population())
-                    && self.context.native().is_none_or(|context| point.matches_context(context))
-            })
+            && MssqlInstanceResourceObservation::valid_population(
+                self.context.native(), &self.source, self.observation.as_deref(), self.read_complete,
+            )
     }
 }
 
