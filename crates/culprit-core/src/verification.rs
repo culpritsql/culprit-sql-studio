@@ -78,6 +78,26 @@ mod counter_verification_tests {
     }
 
     #[test]
+    fn ambiguous_assessments_never_prove_absence_in_either_order() {
+        let mut report: Report =
+            serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+        let mut assessment = report.assessments.first().unwrap().clone();
+        let check = assessment.check.clone();
+        assessment.status = culprit_model::check_evidence::CheckStatus::Assessed;
+        assessment.reason = None;
+        report.locked.clear();
+        report.assessments = vec![assessment.clone()];
+        assert!(report.check_absence_problem(&check).is_none());
+        assessment.status = culprit_model::check_evidence::CheckStatus::Unavailable;
+        report.assessments.push(assessment);
+        for _ in 0..2 {
+            assert!(report.check_absence_problem(&check).is_some());
+            assert!(report.finding_absence_problem("id", &check, &[]).is_some());
+            report.assessments.reverse();
+        }
+    }
+
+    #[test]
     fn a_query_subject_without_links_still_requires_statement_history() {
         let mut before: Report =
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
@@ -131,7 +151,7 @@ mod counter_verification_tests {
         before.findings.truncate(1);
         let finding = &mut before.findings[0];
         finding.verification_basis = culprit_model::finding::VerificationBasis::Rescan;
-        let check = finding.check.to_string();
+        let check = finding.check.clone();
         let mut after = before.clone();
         after.findings.clear();
         for status in [

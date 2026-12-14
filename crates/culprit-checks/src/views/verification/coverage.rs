@@ -26,6 +26,10 @@ impl Coverage<'_> {
     /// Why a missing finding cannot establish a clean result for this check. A partial source can still yield
     /// positive findings, so a `Findings` assessment with a reason retains that incomplete-evidence account.
     pub fn check_absence_problem(&self, check: &str) -> Option<String> {
+        self.query_coverage_problem(check, &[])
+    }
+
+    fn query_coverage_problem(&self, check: &str, queries: &[&str]) -> Option<String> {
         if let Some(lock) = self.locked.iter().find(|l| l.check.id.as_str() == check) {
             let names: Vec<_> = lock.missing.iter().copied().map(self.capability_label).collect();
             return Some(if names.is_empty() {
@@ -34,10 +38,18 @@ impl Coverage<'_> {
                 t!("model.absence.needs", capabilities = culprit_model::format::list(&names))
             });
         }
-        let Some(assessment) = self.assessments.iter().find(|a| a.check == check) else {
+        let Some(assessment) = CheckAssessment::unique(self.assessments, check) else {
             return Some(t!("model.absence.check_not_run"));
         };
-
+        // A partial assessment can still establish the precise statements that were observed.
+        if !queries.is_empty() && !assessment.assessed_queries.is_empty() {
+            if queries.iter().any(|q| !assessment.assessed_queries.iter().any(|id| id == q)) {
+                return Some(t!("model.absence.statement_unmeasured"));
+            }
+            if matches!(assessment.status, CheckStatus::InsufficientEvidence | CheckStatus::Findings) {
+                return None;
+            }
+        }
         match assessment.status {
             CheckStatus::Unavailable | CheckStatus::InsufficientEvidence => {
                 Some(assessment.reason.clone().unwrap_or_else(|| t!("model.absence.evidence_incomplete")))
@@ -60,7 +72,7 @@ impl Coverage<'_> {
             // This bypasses only the missing historical comparison, never a locked, unrun or failed check.
             if queries != [baseline.query.as_str()]
                 || self.locked.iter().any(|l| l.check.id.as_str() == check)
-                || !self.assessments.iter().any(|a| a.check == check && a.status != CheckStatus::Unavailable)
+                || CheckAssessment::unique(self.assessments, check).is_none_or(|a| a.status == CheckStatus::Unavailable)
             {
                 return Some(t!("model.absence.plan_regression_unassessed"));
             }
@@ -71,21 +83,7 @@ impl Coverage<'_> {
             }
             .or_else(|| self.refinement_absence_problem(finding));
         }
-        if self.assessments.iter().any(|a| {
-            a.check == check
-                && !a.assessed_queries.is_empty()
-                && queries.iter().any(|q| !a.assessed_queries.iter().any(|id| id == q))
-        }) {
-            return Some(t!("model.absence.statement_unmeasured"));
-        }
-        let measured = !queries.is_empty()
-            && !self.locked.iter().any(|l| l.check.id.as_str() == check)
-            && self.assessments.iter().any(|a| {
-                a.check == check
-                    && matches!(a.status, CheckStatus::InsufficientEvidence | CheckStatus::Findings)
-                    && queries.iter().all(|q| a.assessed_queries.iter().any(|id| id == q))
-            });
-        self.check_absence_problem(check).filter(|_| !measured).or_else(|| self.refinement_absence_problem(finding))
+        self.query_coverage_problem(check, queries).or_else(|| self.refinement_absence_problem(finding))
     }
 
     fn refinement_absence_problem(&self, finding: &str) -> Option<String> {

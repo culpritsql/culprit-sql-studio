@@ -173,7 +173,7 @@ pub fn detect<Slot, Output: culprit_model::EngineOwners<culprit_model::EngineId>
             continue;
         }
         let mut assessment = CheckAssessment {
-            check: info.id.into_string(),
+            check: info.id,
             title: info.title,
             status: CheckStatus::Assessed,
             reason: None,
@@ -209,7 +209,7 @@ fn missing_capabilities_assessment(
         .collect::<Vec<_>>()
         .join(" ");
     let assessment = CheckAssessment {
-        check: info.id.to_string(),
+        check: info.id.clone(),
         title: info.title.clone(),
         status: CheckStatus::Unavailable,
         reason: Some(reason),
@@ -274,7 +274,7 @@ pub fn finalize_check_assessments<T, Facts>(
     portable: impl Fn(&T) -> &Finding<Facts>,
 ) {
     for assessment in assessments {
-        if findings.iter().any(|f| *portable(f).check == *assessment.check) {
+        if findings.iter().any(|f| portable(f).check == assessment.check) {
             assessment.status = CheckStatus::Findings;
         }
     }

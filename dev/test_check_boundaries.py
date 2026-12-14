@@ -4114,6 +4114,39 @@ class ArchitectureCeilingTests(unittest.TestCase):
             with self.subTest(spelling=spelling):
                 self.assertIsNotNone(checker.NATIVE_ENGINE_OR_PRODUCT.fullmatch(spelling))
 
+    def test_core_report_bindings_cannot_choose_an_engine_or_reconstruct_view_decisions(self):
+        for module, call, reason in (
+            ("finding.rs", "culprit_mssql::plan_replacement::recovery_problem(b, w, s)", "engine policy"),
+            ("verification/state.rs", "use culprit_mysql_knowledge as native;", "engine policy"),
+            ("analysis/summary.rs", "crate::facts::sqlite::label()", "engine policy"),
+            ("verification.rs", "use culprit_model::reports::verification::VerifyStatus as Result;", "report decision"),
+            ("helper.rs", "VerifiedFinding { id, status }", "report decision"),
+            ("analysis/derived.rs", "PlanIndexUse { schema, table, index, query_id, ops }", "report decision"),
+            ("finding.rs", 't!("model.absence.capability_missing")', "report wording"),
+            ("verification.rs", 't!(concat!("model.", "verify.newly_reported"))', "report wording"),
+        ):
+            with self.subTest(module=module, call=call):
+                source = self.write(f"crates/culprit-core/src/{module}", call)
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    BOUNDARIES.verify_core_report_bindings(self.root, BOUNDARIES.RustSources(self.root))
+                source.unlink()
+
+    def test_core_can_bind_portable_verification_and_ask_the_selected_owner_for_evidence(self):
+        self.write("crates/culprit-core/src/verification.rs", '''
+            /// SQL Server measurement identity is supplied by the selected owner.
+            fn bind() {
+                let explanation = "VerifyStatus::Fixed";
+                pair.verify(ids, evidence);
+                native_spec_for_id(id).plan_recovery(baseline, snapshot);
+            }
+            #[cfg(test)]
+            fn evidence_cases() { assert_eq!(verify(), VerifyStatus::Fixed); }
+        ''')
+        self.write("crates/culprit-core/src/engines/mssql.rs", '''
+            fn owner() { culprit_mssql::plan_replacement::recovery_problem(b, w, s); }
+        ''')
+        BOUNDARIES.verify_core_report_bindings(self.root, BOUNDARIES.RustSources(self.root))
+
     def test_shared_analysis_gets_native_settings_and_labels_from_the_owner(self):
         for package in ("culprit-core/src/analysis", "culprit-checks/src", "culprit-check-kit/src"):
             shared = self.write(f"crates/{package}/bindings.rs", "")
