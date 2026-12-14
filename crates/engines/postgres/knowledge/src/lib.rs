@@ -108,13 +108,13 @@ macro_rules! reads {
 use culprit_model::catalog_key;
 
 reads! {
-    HeapStorage(maintenance::HeapStorage) => ("table storage", catalog_key!("provider.postgres.source.table_storage"), &[]),
+    HeapStorage(maintenance::HeapStorage) => (culprit_model::coverage::sources::TABLE_STORAGE, catalog_key!("provider.postgres.source.table_storage"), &[]),
     Freeze(maintenance::FreezeAge) => ("multixacts", catalog_key!("provider.postgres.source.multixacts"), &[]),
-    Wal(maintenance::WalCounters) => ("file latency", catalog_key!("provider.postgres.source.file_latency"), &[]),
+    Wal(maintenance::WalCounters) => (culprit_model::coverage::sources::FILE_LATENCY, catalog_key!("provider.postgres.source.file_latency"), &[]),
     Checkpoints(maintenance::Checkpoints) => ("checkpoints", catalog_key!("provider.postgres.source.checkpoints"), &[]),
     Archiver(maintenance::ArchiveCounters) => ("archiver", catalog_key!("provider.postgres.source.archiver"), &[]),
-    Replication(replication::ReplicationRow) => ("replication", catalog_key!("provider.postgres.source.replication"), &[]),
-    Autovacuum(maintenance::AutovacuumWorker) => ("open transactions", catalog_key!("provider.postgres.source.open_transactions"), &[]),
+    Replication(replication::ReplicationRow) => (culprit_model::coverage::sources::REPLICATION, catalog_key!("provider.postgres.source.replication"), &[]),
+    Autovacuum(maintenance::AutovacuumWorker) => (culprit_model::coverage::sources::OPEN_TRANSACTIONS, catalog_key!("provider.postgres.source.open_transactions"), &[]),
     CronJobs(maintenance::CronJob) => ("pg-cron-jobs", catalog_key!("provider.postgres.source.jobs"), &[]),
     ContinuousAggregates(timescale::jobs::ContinuousAggregateRow) => (timescale::jobs::CONTINUOUS_AGGREGATES.name, timescale::jobs::CONTINUOUS_AGGREGATES.reads, &[]),
     Hypertables(timescale::Hypertable) => ("timescale-hypertables", catalog_key!("provider.postgres.source.hypertables"), &[culprit_model::Capability::TableStats, culprit_model::Capability::Statistics, culprit_model::Capability::IndexUsage]),

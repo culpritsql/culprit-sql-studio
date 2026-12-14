@@ -331,6 +331,45 @@ pub const SOURCES: &[Source] = &[INVENTORY, Source::QUERY_LOG];
         with self.assertRaisesRegex(ValueError, "missing parent source UNKNOWN"):
             self.owner_errors("postgres", exports)
 
+    def test_native_declarations_resolve_shared_names_through_the_model(self):
+        declarations = {
+            "culprit_mssql::read_sources::catalog::TABLES.id": (
+                "mssql/knowledge/src/read_sources.rs",
+                "pub mod catalog { pub const TABLES: super::SourceDeclaration = source!(NAME, label); }",
+            ),
+            "culprit_mysql_knowledge::reads::sources::TABLES.name": (
+                "mysql/knowledge/src/reads/sources.rs",
+                "pub const TABLES: Source = Source { name: NAME, reads: label, delivers: &[] };",
+            ),
+            "culprit_sqlite_knowledge::reads::TABLES": (
+                "sqlite/knowledge/src/reads.rs",
+                "pub const TABLES: &str = NAME;",
+            ),
+            "culprit_postgres_knowledge::scan_sources::TABLES.name": (
+                "postgres-family/knowledge/src/lib.rs",
+                """macro_rules! reads {
+    () => { impl FamilyRead { fn source(self) -> Source { match self { Self::$kind => Source { name: $name } } } } };
+}
+reads! { Tables(Row) => (NAME, label, &[]) }
+""",
+            ),
+        }
+        engines = Path("crates/engines")
+        self.write(engines / "postgres/knowledge/src/scan_sources.rs",
+                   "pub const TABLES: Source = FamilyRead::Tables.source();")
+        source = "culprit_model::coverage::sources::TABLES"
+        for path, (module, text) in declarations.items():
+            with self.subTest(path=path):
+                coverage = f"pub mod source_id {{ pub const TABLES: &str = {path}; pub const ALL: &[&str] = &[TABLES]; }}"
+                registered = CHECK.core_catalog(coverage)
+                self.write(engines / module, text.replace("NAME", source))
+                for value in ("tables", "changed-name"):
+                    self.write(CHECK.MODEL_COVERAGE, f'pub mod sources {{ pub const TABLES: &str = "{value}"; }}')
+                    self.assertEqual(CHECK.shared_source_values(self.root, coverage, registered, {}), {f'"{value}"'})
+                self.write(engines / module, text.replace("NAME", source + "_ABSENT"))
+                with self.assertRaisesRegex(ValueError, "cannot resolve source ID"):
+                    CHECK.shared_source_values(self.root, coverage, registered, {})
+
     def test_core_scan_ids_follow_the_selected_engine_and_the_observed_native_selector(self):
         for engine, read in (("postgres", "PostgresRead"), ("yugabyte", "DocdbRead")):
             with self.subTest(engine=engine):

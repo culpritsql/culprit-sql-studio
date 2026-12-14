@@ -22,6 +22,7 @@ SOURCE = r"(?:(?:culprit_core|culprit_model)\s*::\s*)?Source"
 SOURCE_LIST = rf"&\s*\[\s*{SOURCE}\s*\]"
 STR = r"&\s*str"
 ID_LITERAL = re.compile(r'"[\w .-]+"')
+MODEL_SOURCE = re.compile(r"culprit_model::coverage::sources::(\w+)")
 
 
 def constant_values(text, rust_type):
@@ -148,8 +149,10 @@ def read_module(base, *modules):
     return mask_tokens(path.read_text(encoding="utf-8"))
 
 
-def literal_id(expression, constants):
+def literal_id(expression, constants, *, root=None):
     value = constants.get(expression, expression)
+    if root is not None and (common := MODEL_SOURCE.fullmatch(value)):
+        value = model_source_constants(root).get(common[1], value)
     if not ID_LITERAL.fullmatch(value) or not value[1:-1].strip():
         raise ValueError(f"cannot resolve source ID {expression} to a declared literal")
     return value
@@ -222,13 +225,13 @@ def resolve_export(root, owner, path, seen=()):
                 raise ValueError(f"missing parent source {name}")
             raise ValueError(f"cannot resolve source ID {symbol}")
         read = scan_id_reader(root, owner) if modules == ["scan_sources"] else descriptor_id
-        return literal_id(read(declarations[name], {}), string_constants(text))
+        return literal_id(read(declarations[name], {}), string_constants(text), root=root)
     constants = string_constants(text)
     if symbol in constants:
         value = constants[symbol]
         if parent := re.fullmatch(r"super::(\w+\.name)", value):
             return resolve_export(root, owner, (*modules[:-1], parent[1]), (*seen, path))
-        return literal_id(symbol, constants)
+        return literal_id(symbol, constants, root=root)
     for exported, alias in source_imports(text, public_only=True):
         if alias == symbol:
             target = exported[1:] if exported[0] == "crate" else (*modules, *exported)
@@ -244,7 +247,7 @@ def shared_id(root, constants, reference):
         expression = value.removeprefix("culprit_mssql::")
         if not expression.startswith("read_sources::"):
             expression = f"crate::{expression}"
-        return owner_id(expression, "", owner)
+        return owner_id(root, expression, "", owner)
     if value in constants or ID_LITERAL.fullmatch(value):
         return literal_id(value, constants)
     crate, *path = value.split("::")
@@ -287,14 +290,14 @@ def check_owner_ids(ids):
         owners[identity] = name
 
 
-def owner_id(expression, value, owner):
+def owner_id(root, expression, value, owner):
     # Check only the owner declaration forms used by the source inventories.
     if match := re.fullmatch(r"read_sources::(\w+)::(\w+)\.id", expression):
         body = item_body(read_module(owner, "read_sources"), rf"\bmod\s+{match[1]}\s*\{{")
         declarations = {name: value for name, value, _ in constant_values(body, r"super::SourceDeclaration")}
-        declared = re.fullmatch(r'source!\s*\(\s*("[^"]+")\s*,.*\)', declarations.get(match[2], ""), re.S)
+        declared = re.fullmatch(r"source!\s*\(\s*([^,]+),.*\)", declarations.get(match[2], ""), re.S)
         if declared:
-            return literal_id(declared[1], {})
+            return literal_id(declared[1].strip(), {}, root=root)
     if match := re.fullmatch(r"crate::((?:\w+::)+)(\w+)", expression):
         modules = match[1].removesuffix("::").split("::")
         return literal_id(match[2], string_constants(read_module(owner, *modules)))
@@ -315,7 +318,7 @@ def imports(text, prefix):
     return {name: line for name in paths(match[1])}
 
 
-def declared_read_ids(owner, enum):
+def declared_read_ids(root, owner, enum):
     """Use the declared native selector's actual name in the source-producing macro."""
     lib = read_module(owner, "lib")
     declaration = item_body(lib, r"\bmacro_rules!\s*reads\s*\{")
@@ -327,7 +330,10 @@ def declared_read_ids(owner, enum):
     for _, entry in comma_separated(entries):
         if not entry.strip():
             continue
-        match = re.fullmatch(r'\s*(\w+)\([^()]*\)\s*=>\s*\(\s*("[^"]+"|(?:\w+::)+\w+\.name)\s*,.*\)\s*', entry, re.S)
+        match = re.fullmatch(
+            rf'\s*(\w+)\([^()]*\)\s*=>\s*\(\s*("[^"]+"|(?:\w+::)+\w+\.name|{MODEL_SOURCE.pattern})\s*,.*\)\s*',
+            entry, re.S,
+        )
         if not match or match[1] in ids:
             raise ValueError(f"invalid or duplicate {enum} read declaration")
         expression = match[2]
@@ -337,7 +343,7 @@ def declared_read_ids(owner, enum):
             if name not in sources:
                 raise ValueError(f"{enum} read references an undeclared source {expression}")
             expression = descriptor_id(sources[name], {})
-        ids[match[1]] = literal_id(expression, {})
+        ids[match[1]] = literal_id(expression, {}, root=root)
     return ids
 
 
@@ -357,7 +363,7 @@ def scan_id_reader(root, owner):
             if enum not in owners:
                 raise ValueError(f"unknown source selector owner {enum}")
             if enum not in selectors:
-                selectors[enum] = declared_read_ids(owners[enum], enum)
+                selectors[enum] = declared_read_ids(root, owners[enum], enum)
             if selector not in selectors[enum]:
                 raise ValueError(f"unknown source selector {enum}::{selector}")
             return selectors[enum][selector]
@@ -381,7 +387,7 @@ def check_scan_sources(root, owner, descriptors, shared_ids):
     def verify_id(name, expression, _value):
         if reference := re.fullmatch(r"crate::(\w+)::(\w+)", expression):
             expression = literal_id(reference[2], string_constants(read_module(owner, reference[1])))
-        resolved = literal_id(expression, {})
+        resolved = literal_id(expression, {}, root=root)
         if name not in imported and resolved not in shared_ids:
             raise ValueError(f"uses {resolved}, which is missing from core's source catalog")
         return resolved
@@ -431,7 +437,7 @@ def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
                 if match := re.fullmatch(r"(crate::jobs|super)::(\w+)", expression):
                     module = {"crate::jobs": "jobs", "super": "reads"}[match[1]]
                     return literal_id(match[2], string_constants(read_module(owner, module)))
-                return literal_id(expression, {})
+                return literal_id(expression, {}, root=root)
 
             yield from check_list(root, sources, read_module(owner, "reads", "sources"), mysql_id, descriptors,
                                   reexported=exported.keys())
@@ -442,7 +448,7 @@ def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
             members = paths(array_items(reads, "SOURCES", SOURCE_LIST))
             for missing in sorted(declared.keys() - members):
                 yield f"{path}: owner inventory SOURCES omits {missing}"
-            check_owner_ids([literal_id(descriptor_id(declared.get(member, member), descriptors), constants)
+            check_owner_ids([literal_id(descriptor_id(declared.get(member, member), descriptors), constants, root=root)
                              for member in sorted(members)])
             for name, _, line in constant_values(text, SOURCE):
                 yield f"{path}:{line}: {name} redeclares a source outside its owner"
@@ -466,7 +472,7 @@ def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
                     if expression.startswith("crate::read_sources::"):
                         expression = expression.removeprefix("crate::")
                     resolved = (literal_id(expression, {}) if ID_LITERAL.fullmatch(expression)
-                                else owner_id(expression, value, owner))
+                                else owner_id(root, expression, value, owner))
                     if resolved not in shared_ids:
                         raise ValueError(f"uses {expression}, which is missing from core's source catalog")
                     return resolved
@@ -480,7 +486,7 @@ def check_provider(root, sources_file, core_ids, descriptors, shared_ids):
                     if expression.startswith("read_sources::") and not re.search(
                             r"use\s+crate::read_sources\s*;", text):
                         raise ValueError("read_sources must be imported from the SQL Server knowledge crate")
-                    known = owner_id(expression, value, owner) in shared_ids
+                    known = owner_id(root, expression, value, owner) in shared_ids
                 else:
                     known = provider_id(expression, sources_file) in core_ids
                 if not known:

@@ -27,7 +27,7 @@ pub struct SourceDeclaration {
 }
 
 macro_rules! source {
-    ($id:literal, $message:expr) => {
+    ($id:expr, $message:expr) => {
         super::SourceDeclaration { id: $id, reads: $message }
     };
 }
@@ -53,12 +53,16 @@ pub mod catalog {
         source!("database scoped settings", culprit_model::catalog_key!("provider.mssql.source.scoped_settings"));
     pub const SERVER_SETTINGS: super::SourceDeclaration =
         source!("server settings", culprit_model::catalog_key!("provider.mssql.source.server_settings"));
-    pub const SETTINGS: super::SourceDeclaration =
-        source!("settings", culprit_model::catalog_key!("provider.mssql.source.settings"));
+    pub const SETTINGS: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::SETTINGS,
+        culprit_model::catalog_key!("provider.mssql.source.settings")
+    );
     pub const INDEX_CONTENTION: super::SourceDeclaration =
         source!("index contention", culprit_model::catalog_key!("provider.mssql.source.index_contention"));
-    pub const CONSTRAINTS: super::SourceDeclaration =
-        source!("constraints", culprit_model::catalog_key!("provider.mssql.source.constraints"));
+    pub const CONSTRAINTS: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::CONSTRAINTS,
+        culprit_model::catalog_key!("provider.mssql.source.constraints")
+    );
     pub const COLUMNSTORE_ROWGROUPS: super::SourceDeclaration =
         source!("columnstore rowgroups", culprit_model::catalog_key!("provider.mssql.source.columnstore_rowgroups"));
 
@@ -74,15 +78,23 @@ pub mod catalog {
     pub const MISSING_INDEXES_RECIPE: super::Recipe = super::Recipe::new("mssql.missing-indexes", 3);
 
     pub const TABLES: super::SourceDeclaration =
-        source!("tables", culprit_model::catalog_key!("provider.mssql.source.tables"));
-    pub const INDEXES: super::SourceDeclaration =
-        source!("indexes", culprit_model::catalog_key!("provider.mssql.source.indexes"));
-    pub const COLUMNS: super::SourceDeclaration =
-        source!("columns", culprit_model::catalog_key!("provider.mssql.source.columns"));
-    pub const FOREIGN_KEYS: super::SourceDeclaration =
-        source!("foreign_keys", culprit_model::catalog_key!("provider.mssql.source.foreign_keys"));
-    pub const STATISTICS: super::SourceDeclaration =
-        source!("statistics", culprit_model::catalog_key!("provider.mssql.source.statistics"));
+        source!(culprit_model::coverage::sources::TABLES, culprit_model::catalog_key!("provider.mssql.source.tables"));
+    pub const INDEXES: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::INDEXES,
+        culprit_model::catalog_key!("provider.mssql.source.indexes")
+    );
+    pub const COLUMNS: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::COLUMNS,
+        culprit_model::catalog_key!("provider.mssql.source.columns")
+    );
+    pub const FOREIGN_KEYS: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::FOREIGN_KEYS,
+        culprit_model::catalog_key!("provider.mssql.source.foreign_keys")
+    );
+    pub const STATISTICS: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::STATISTICS,
+        culprit_model::catalog_key!("provider.mssql.source.statistics")
+    );
     pub const CHECK_CONSTRAINTS: super::SourceDeclaration =
         source!("check_constraints", culprit_model::catalog_key!("provider.mssql.source.check_constraints"));
     pub const PARTITIONS: super::SourceDeclaration =
@@ -91,8 +103,10 @@ pub mod catalog {
         source!("triggers", culprit_model::catalog_key!("provider.mssql.source.triggers"));
     pub const OBJECTS: super::SourceDeclaration =
         source!("objects", culprit_model::catalog_key!("provider.mssql.source.objects"));
-    pub const SEQUENCE_CAPACITY: super::SourceDeclaration =
-        source!("sequence_capacity", culprit_model::catalog_key!("provider.mssql.source.sequence_capacity"));
+    pub const SEQUENCE_CAPACITY: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::SEQUENCE_CAPACITY,
+        culprit_model::catalog_key!("provider.mssql.source.sequence_capacity")
+    );
     pub const MISSING_INDEXES: super::SourceDeclaration =
         source!("missing_indexes", culprit_model::catalog_key!("provider.mssql.source.missing_indexes"));
 }
@@ -110,8 +124,10 @@ pub mod query_store {
         source!("forced plans", culprit_model::catalog_key!("provider.mssql.source.forced_plans"));
     pub const QUERY_HINTS: super::SourceDeclaration =
         source!("query hints", culprit_model::catalog_key!("provider.mssql.source.query_hints"));
-    pub const QUERY_COSTS: super::SourceDeclaration =
-        source!("query costs", culprit_model::catalog_key!("provider.mssql.source.query_costs"));
+    pub const QUERY_COSTS: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::QUERY_COSTS,
+        culprit_model::catalog_key!("provider.mssql.source.query_costs")
+    );
     pub const QUERY_HISTORY_RECIPE: super::Recipe = super::Recipe::new("mssql.query-history", 8);
     pub const QUERY_COMPILATION_RECIPE: super::Recipe = super::Recipe::new("mssql.query-compilation", 6);
     pub const CACHED_RUNTIME_RECIPE: super::Recipe = super::Recipe::new("mssql.cached-runtime", 4);
@@ -123,8 +139,10 @@ pub mod query_store {
         source!("query_store", culprit_model::catalog_key!("provider.mssql.source.query_store"));
     pub const QUERY_COMPILATION: super::SourceDeclaration =
         source!("query compilation", culprit_model::catalog_key!("provider.mssql.source.query_compilation"));
-    pub const QUERY_WAITS: super::SourceDeclaration =
-        source!("query_waits", culprit_model::catalog_key!("provider.mssql.source.query_waits"));
+    pub const QUERY_WAITS: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::QUERY_WAITS,
+        culprit_model::catalog_key!("provider.mssql.source.query_waits")
+    );
     pub const QUERY_STORE_SETTINGS: super::SourceDeclaration =
         source!("query store settings", culprit_model::catalog_key!("provider.mssql.source.query_store_settings"));
     pub const PLAN_CACHE: super::SourceDeclaration =
@@ -142,8 +160,10 @@ pub mod activity {
         "mssql-current-request-work",
         culprit_model::catalog_key!("provider.mssql.source.current_request_work")
     );
-    pub const OPEN_TRANSACTIONS: super::SourceDeclaration =
-        source!("open transactions", culprit_model::catalog_key!("provider.mssql.source.open_transactions"));
+    pub const OPEN_TRANSACTIONS: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::OPEN_TRANSACTIONS,
+        culprit_model::catalog_key!("provider.mssql.source.open_transactions")
+    );
     pub const WAIT_TOTALS: super::SourceDeclaration =
         source!("wait totals", culprit_model::catalog_key!("provider.mssql.source.wait_totals"));
     pub const PAGE_WAIT_TARGETS: super::SourceDeclaration =
@@ -165,7 +185,7 @@ pub mod activity {
     pub const STATEMENT_GRANTS_RECIPE: super::Recipe = super::Recipe::new("mssql.statement-grants", 3);
 
     pub const WAITS: super::SourceDeclaration =
-        source!("waits", culprit_model::catalog_key!("provider.mssql.source.waits"));
+        source!(culprit_model::coverage::sources::WAITS, culprit_model::catalog_key!("provider.mssql.source.waits"));
     pub const PENDING_GRANTS: super::SourceDeclaration =
         source!("memory grants", culprit_model::catalog_key!("provider.mssql.source.pending_grants"));
 }
@@ -197,8 +217,10 @@ pub mod resources {
     pub const SCHEDULERS: super::SourceDeclaration =
         source!("schedulers", culprit_model::catalog_key!("provider.mssql.source.schedulers"));
 
-    pub const FILE_LATENCY: super::SourceDeclaration =
-        source!("file latency", culprit_model::catalog_key!("provider.mssql.source.file_latency"));
+    pub const FILE_LATENCY: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::FILE_LATENCY,
+        culprit_model::catalog_key!("provider.mssql.source.file_latency")
+    );
 
     pub const TEMP_CAPACITY: super::SourceDeclaration =
         source!("temp_capacity", culprit_model::catalog_key!("provider.mssql.source.temp_capacity"));
@@ -264,8 +286,10 @@ pub mod replication {
     pub const READABLE_SECONDARY_RECOVERY_RECIPE: super::Recipe =
         super::Recipe::new("mssql.readable-secondary-recovery", 1);
 
-    pub const REPLICATION: super::SourceDeclaration =
-        source!("replication", culprit_model::catalog_key!("provider.mssql.source.replication"));
+    pub const REPLICATION: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::REPLICATION,
+        culprit_model::catalog_key!("provider.mssql.source.replication")
+    );
     pub const AVAILABILITY_GROUP_STATE: super::SourceDeclaration = source!(
         "availability-group-state",
         culprit_model::catalog_key!("provider.mssql.source.availability_group_state")
@@ -275,6 +299,8 @@ pub mod replication {
 }
 
 pub mod native_failures {
-    pub const NATIVE_FAILURES: super::SourceDeclaration =
-        source!("native failures", culprit_model::catalog_key!("provider.mssql.source.native_failures"));
+    pub const NATIVE_FAILURES: super::SourceDeclaration = source!(
+        culprit_model::coverage::sources::NATIVE_FAILURES,
+        culprit_model::catalog_key!("provider.mssql.source.native_failures")
+    );
 }

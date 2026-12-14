@@ -29,8 +29,11 @@ pub const INDEXES: Source = Source { delivers: &[Capability::IndexUsage], ..Fami
 pub const COLUMNS: Source = FamilyRead::Columns.source();
 pub const FOREIGN_KEYS: Source = FamilyRead::ForeignKeys.source();
 /// pg_settings: the settings checks read, and what changed them.
-pub const SETTINGS: Source =
-    Source { name: "settings", reads: culprit_model::key!("provider.postgres.source.settings"), delivers: &[] };
+pub const SETTINGS: Source = Source {
+    name: culprit_model::coverage::sources::SETTINGS,
+    reads: culprit_model::key!("provider.postgres.source.settings"),
+    delivers: &[],
+};
 /// pg_stat_database: cache hits, temp files, commits and rollbacks, deadlocks, and how long they have counted.
 pub const DATABASE_STATS: Source = Source {
     name: "database statistics",
@@ -52,8 +55,11 @@ pub const CLEANUP_PREPARED: Source = Source {
     delivers: &[],
 };
 /// Planning, JIT and WAL per statement (pg_stat_statements' newer columns).
-pub const QUERY_COSTS: Source =
-    Source { name: "query costs", reads: culprit_model::key!("provider.postgres.source.query_costs"), delivers: &[] };
+pub const QUERY_COSTS: Source = Source {
+    name: culprit_model::coverage::sources::QUERY_COSTS,
+    reads: culprit_model::key!("provider.postgres.source.query_costs"),
+    delivers: &[],
+};
 /// HOT and new-page updates, fillfactor and the bloat estimate per table.
 pub const TABLE_STORAGE: Source = PostgresRead::HeapStorage.source();
 /// CHECK constraints added NOT VALID.

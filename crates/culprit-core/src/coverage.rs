@@ -16,9 +16,10 @@ pub mod source_id {
         CATALOG, COLUMNS, DEADLOCKS, FOREIGN_KEYS, HISTOGRAMS, INDEXES, QUERY_COSTS, QUERY_ERRORS, QUERY_WAITS,
         SETTINGS, STATISTICS, TABLE_STORAGE, TABLES, WORKLOAD,
     };
+    pub use culprit_model::coverage::sources::{
+        CONSTRAINTS, NATIVE_FAILURES, OPEN_TRANSACTIONS, REPLICATION, SEQUENCE_CAPACITY, SIZES, WAITS,
+    };
     use culprit_protocol::READABLE_SECONDARY_RECOVERY_SOURCE as READABLE_SECONDARY_RECOVERY;
-    pub const SIZES: &str = "sizes";
-    pub const CONSTRAINTS: &str = "constraints";
     pub const CHECK_CONSTRAINTS: &str = culprit_mssql::read_sources::catalog::CHECK_CONSTRAINTS.id;
     pub const OBJECTS: &str = culprit_mssql::read_sources::catalog::OBJECTS.id;
     pub const TRIGGERS: &str = culprit_mssql::read_sources::catalog::TRIGGERS.id;
@@ -77,7 +78,6 @@ pub mod source_id {
     pub const QUERY_STORE_SETTINGS: &str = culprit_mssql::read_sources::query_store::QUERY_STORE_SETTINGS.id;
     pub const ADVICE_SETTINGS: &str = culprit_postgres_knowledge::scan_sources::ADVICE_SETTINGS.name;
     pub const SERVER_VARIABLES: &str = culprit_mysql_knowledge::reads::sources::SERVER_VARIABLES.name;
-    pub const WAITS: &str = "waits";
     pub const WAIT_TOTALS: &str = culprit_mssql::read_sources::activity::WAIT_TOTALS.id;
     pub const GLOBAL_STATUS: &str = culprit_mysql_knowledge::reads::sources::GLOBAL_STATUS.name;
     pub const PROCESSOR_TOPOLOGY: &str = culprit_mssql::resources::processor::PROCESSOR_TOPOLOGY_SOURCE;
@@ -87,7 +87,6 @@ pub mod source_id {
     pub const MEMORY_CLERKS: &str = culprit_mssql::read_sources::resources::MEMORY_CLERKS.id;
     pub const TEMPDB_METADATA_MEMORY: &str = culprit_mssql::read_sources::resources::TEMPDB_METADATA_MEMORY.id;
     pub const MEMORY_FAILURES: &str = culprit_mssql::read_sources::resources::MEMORY_FAILURES.id;
-    pub const NATIVE_FAILURES: &str = "native failures";
     pub const SCHEDULERS: &str = culprit_mssql::read_sources::resources::SCHEDULERS.id;
     pub const SHARED_MEMORY_ALLOCATIONS: &str = culprit_postgres_knowledge::scan::SHARED_MEMORY_ALLOCATIONS;
     pub const SHARED_RESOURCE_DETAILS: &str = culprit_model::Source::SHARED_RESOURCE_DETAILS.name;
@@ -106,7 +105,6 @@ pub mod source_id {
     pub const POOL_RESOURCES: &str = culprit_mssql::read_sources::resources::POOL_RESOURCES.id;
     pub const RESOURCE_USE: &str = culprit_mssql::read_sources::resources::RESOURCE_USE.id;
     pub const CHECKPOINTS: &str = culprit_postgres_knowledge::scan_sources::CHECKPOINTS.name;
-    pub const OPEN_TRANSACTIONS: &str = "open transactions";
     pub const CLEANUP_SLOTS: &str = culprit_postgres_knowledge::scan_sources::CLEANUP_SLOTS.name;
     pub const CLEANUP_PREPARED: &str = culprit_postgres_knowledge::scan_sources::CLEANUP_PREPARED.name;
     pub const PENDING_GRANTS: &str = culprit_mssql::read_sources::activity::PENDING_GRANTS.id;
@@ -124,7 +122,6 @@ pub mod source_id {
     pub const SESSIONS: &str = culprit_protocol::activity::ACTIVITY_SESSIONS_SOURCE;
     pub const CONNECTIONS: &str = culprit_mysql_knowledge::reads::sources::CONNECTIONS.name;
     pub const LOGINS: &str = culprit_mssql::read_sources::resources::LOGINS.id;
-    pub const REPLICATION: &str = "replication";
     pub const MSSQL_AVAILABILITY_GROUP_STATE: &str =
         culprit_mssql::read_sources::replication::AVAILABILITY_GROUP_STATE.id;
     pub const MSSQL_GEO_REPLICATION_LINKS: &str = culprit_mssql::read_sources::replication::GEO_REPLICATION_LINKS.id;
@@ -134,7 +131,6 @@ pub mod source_id {
     pub const FILE_CAPACITY: &str = culprit_mssql::pressure_checks::allocation::FILE_CAPACITY_SOURCE;
     pub const TEMP_CAPACITY: &str = culprit_mssql::read_sources::resources::TEMP_CAPACITY.id;
     pub const SUSPECT_PAGES: &str = culprit_mssql::suspect_pages::SOURCE;
-    pub const SEQUENCE_CAPACITY: &str = "sequence_capacity";
     pub const MULTIXACTS: &str = culprit_postgres_knowledge::scan_sources::MULTIXACTS.name;
     pub const ARCHIVER: &str = culprit_postgres_knowledge::scan_sources::ARCHIVER.name;
     pub const SUBSCRIPTION_ERRORS: &str = culprit_postgres_knowledge::scan_sources::SUBSCRIPTION_ERRORS.name;

@@ -11,10 +11,10 @@ use ts_rs::TS;
 
 use crate::{ID, catalog, file, invalid};
 
-pub const CATALOG: &str = "catalog";
-pub const STATISTICS: &str = "statistics";
-pub const SIZES: &str = "sizes";
-pub const SETTINGS: &str = "settings";
+pub const CATALOG: &str = culprit_model::coverage::sources::CATALOG;
+pub const STATISTICS: &str = culprit_model::coverage::sources::STATISTICS;
+pub const SIZES: &str = culprit_model::coverage::sources::SIZES;
+pub const SETTINGS: &str = culprit_model::coverage::sources::SETTINGS;
 pub const QUERY_LOG: &str = "query log";
 pub const WAL_FILE: &str = "wal_file";
 pub const SCHEMA_SOURCE: &str = "sqlite_schema";
