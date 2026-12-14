@@ -68,6 +68,29 @@ mod tests {
     }
 
     #[test]
+    fn a_measured_profile_cannot_authorize_a_changed_recipe_with_the_same_receipt() {
+        let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
+        let request = fixture.request();
+        let context = fixture.source.activity_read_context().unwrap();
+        let profile = baseline_profile_expectation(&request, &context, || true);
+        let receipt = profile.qualification().unwrap();
+        let mut recipe = RecipeDescriptor {
+            id: receipt.recipe_id.clone(),
+            version: receipt.recipe_version,
+            purpose: receipt.purpose,
+            selector: receipt.selector.clone(),
+            subjects: vec![culprit_protocol::recipes::RecipeSubject::Database],
+            budget: receipt.tested_budget.clone(),
+            admission: RecipeAdmission::Measured(Box::new(receipt.clone())),
+        };
+        assert!(recipe.is_valid());
+        assert!(profile.matches_recipe(&recipe));
+        recipe.version += 1;
+        assert!(!recipe.is_valid());
+        assert!(!profile.matches_recipe(&recipe));
+    }
+
+    #[test]
     fn formatting_an_admission_cannot_poll_or_retire_its_shared_approval() {
         let fixture = QualificationFixture::baseline_activity(QualificationFixtureCase::Approve);
         let request = fixture.request();
