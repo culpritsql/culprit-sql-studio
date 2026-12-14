@@ -20,12 +20,18 @@ impl SingleSource<'_> {
         }
         let context = self.description.snapshot_read_context()?;
         let tasks = self
-            .rows
-            .into_iter()
+            .input
+            .rows()
+            .iter()
             .map(|row| row.body.task_allocation().ok_or_else(|| locate_error!(invalid())))
             .collect::<Result<Vec<_>>>()?;
-        culprit_mssql::request_work::task_space::report::explain_capture(&tasks, &self.outcome, &context, self.access)
-            .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))
+        culprit_mssql::request_work::task_space::report::explain_capture(
+            &tasks,
+            &self.input.outcome()?,
+            &context,
+            self.access,
+        )
+        .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))
     }
 
     pub(in crate::retained_synthesis) fn request_memory(self) -> Result<MemoryParticipantsReport> {
@@ -33,12 +39,13 @@ impl SingleSource<'_> {
             .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))?;
         self.access.require_owner(context.target.engine())?;
         let grants = self
-            .rows
-            .into_iter()
+            .input
+            .rows()
+            .iter()
             .map(|row| row.body.execution_grant().ok_or_else(|| locate_error!(invalid())))
             .collect::<Result<Vec<_>>>()?;
         culprit_core::analysis::request_memory::RequestMemoryEvidence { context: &context, observations: &grants }
-            .explain_capture(&self.outcome, self.access)
+            .explain_capture(&self.input.outcome()?, self.access)
             .map_err(|cause| crate::retained_synthesis::remap_integrity(&cause, |error| locate_error!(error)))
     }
 }
@@ -112,13 +119,13 @@ impl MssqlCaptureAnalysis {
                 ))))
             }
             MssqlCaptureAnalysis::Compilation => {
-                let SingleSource { rows, outcome, .. } = SingleSource::local(read, access)?;
+                let input = SingleSource::local(read, access)?.input;
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Compilation(Box::new(
                     culprit_core::analysis::compilation::explain(CompilationEvidence {
                         engine: access,
                         context: Some(&context),
-                        observations: &rows,
-                        source: Some(&outcome),
+                        observations: input.rows(),
+                        source: Some(&input.outcome()?),
                         definitions: None,
                     })?,
                 ))))
