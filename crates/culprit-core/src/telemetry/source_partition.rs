@@ -8,7 +8,7 @@ use super::{
 use culprit_model::{coverage::StateSourceCoverage, identity::SharedResourceKind, valid_digest};
 use culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE;
 use culprit_protocol::connection_control::COLLECTOR_CONNECTION_SOURCE;
-use culprit_protocol::{ActivityPopulation, CollectionTarget, SampleHistoryHeader, SourcePartition};
+use culprit_protocol::{ActivityPopulation, CollectionTarget, SourcePartition};
 
 impl CollectionDescription {
     /// A shared pool Operational snapshot needs its native authority even when no rows are read.
@@ -40,28 +40,6 @@ impl CollectionDescription {
         self.partition.is_qualified_for(&self.target)
     }
 
-    /// Contradictory observation carriers are invalid independently of native interpretation.
-    pub(super) fn has_conflicting_observation_shape(&self) -> bool {
-        matches!(
-            &self.observation,
-            SourceObservation::Snapshot {
-                header: Some(
-                    SnapshotCaptureHeader::Acquisition { .. }
-                        | SnapshotCaptureHeader::FocusedRequest(_)
-                        | SnapshotCaptureHeader::LocalResource { .. }
-                ),
-                scope: Some(_),
-                ..
-            } | SourceObservation::PagedSnapshot {
-                header: None | Some(PagedCaptureHeader::Acquisition { .. }),
-                scope: Some(_),
-                ..
-            } | SourceObservation::Activity { header: None, scope: Some(_), .. }
-                | SourceObservation::EventHistory { scope: Some(_), .. }
-                | SourceObservation::SampleHistory { header: SampleHistoryHeader::BoundedSource { .. }, scope: None }
-        )
-    }
-
     /// An unknown local member preserves partial native points. It cannot publish complete current heads,
     /// authorize absence, or provide a stable native definition/history namespace.
     pub fn partition_is_consistent(&self) -> bool {
@@ -81,7 +59,7 @@ impl CollectionDescription {
         if !self.partition.is_valid_for(&self.target) {
             return false;
         }
-        if self.has_conflicting_observation_shape() {
+        if self.observation.has_conflicting_scope() {
             return false;
         }
         if let Some(valid) = super::snapshot_acquisition::source_is_consistent(self) {
