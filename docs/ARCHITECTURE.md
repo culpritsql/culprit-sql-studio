@@ -1651,15 +1651,15 @@ separately by the [final architecture gate](#native-service-graph).
 
 ### Combined architecture measurements
 
-At `e04ed22cb`, the 61 workspace packages have 293 direct runtime or build dependency pairs,
-including 33 optional pairs. Cargo resolved 690 packages and 2,641 runtime or build pairs with
+At `eb921eb28`, the 61 workspace packages have 293 direct runtime or build dependency pairs,
+including 36 optional pairs. Cargo resolved 690 packages and 2,641 runtime or build pairs with
 all features enabled. The [dependency guide](DEPENDENCIES.md) lists the direct edges. The
 [measurement commands](../dev/architecture-metrics.md) describe how to reproduce these results.
 
 | Measurement | Result and scope |
 |---|---|
-| Engine names | The production walk found no engine spellings in CLI, MCP, desktop, Archive Web, Plans or WASM. It found 5,961 in 509 Core files, 1,478 in 124 Workspace files and 13 in two Model files. A spelling can refer to a catalog key, a registration or a decision. Review what the code does before moving it. |
-| Core size | The same walk counted 47,176 nonblank production code lines in 770 files, excluding tests, comments, documentation and literal contents. This includes engine bindings. The review below distinguishes those bindings from decisions that belong elsewhere. |
+| Engine names | The production walk found no engine spellings in CLI, MCP, desktop, Archive Web, Plans or WASM. It found 5,939 in 507 Core files, 1,478 in 124 Workspace files and 13 in two Model files. A spelling can refer to a catalog key, a registration or a decision. Review what the code does before moving it. |
+| Core size | The same walk counted 47,059 nonblank production code lines in 768 files, excluding tests, comments, documentation and literal contents. This includes engine bindings. The review below distinguishes those bindings from decisions that belong elsewhere. |
 | Live controls across all six engines | A one-line change to a live timeout, SQL size limit or query count used to recheck seven packages. Each edit now rechecks only the selected provider, Workspace, CLI and MCP. Core, Archive Web, Knowledge and the other five providers stay fresh. |
 | Native reader | A one-line change to a read buffer rechecked 14 packages, down from 30. Services that only need cancellation now use Tokio's cancellation token directly. This removes 13 direct workspace dependencies on Read. |
 
@@ -1682,6 +1682,7 @@ lists the questions to ask. These examples show what stays shared and where to m
 | Change | Owner and verification |
 |---|---|
 | An engine exposes a new measurement | Its provider reads it. Knowledge validates identity, scope, units, coverage and reset. Check a complete read, a partial read and a read carrying another source's identity. Replay must preserve each outcome. |
+| An engine exposes a setting or a native source label | [MySQL Knowledge](../crates/engines/mysql/knowledge/src/settings.rs) accepts one server threshold and converts seconds to milliseconds. [SQL Server Knowledge](../crates/engines/mssql/knowledge/src/wait_policy.rs) identifies the interval store. Core supplies the admitted owner's policy. Test duplicate rows, missing evidence and a second engine with the same input. |
 | A reader is cancelled or expires | [Read](../crates/culprit-read/src/snapshot.rs) owns the page lifecycle. The engine supplies the native operation and the binding to its result. Check cancellation while waiting and at the final page. |
 | A report needs a different row order | [Evidence](../crates/culprit-evidence/src/original_projection/state.rs) authenticates the stream and original ordinals before any grouping or display limit. The report owner orders the admitted rows. Two originals claiming one position must fail. |
 | A diagnostic signal ends | The engine interprets recovery evidence. [Protocol](../crates/culprit-protocol/src/diagnostic_revision/history.rs) owns the episode history and checks the transition. A replay must require the same observations and capture clocks as a live update. |
@@ -1693,6 +1694,9 @@ Core, the concrete roster, engine codecs, Knowledge and providers. The browser i
 all six portable engines. The composition roots can name their implementations. When a binding
 starts interpreting a counter or deciding which evidence is sufficient, move that rule to its owner
 and verify all consumers through the same declaration.
+The checker rejects direct native setting lookups and provider message keys in shared analysis.
+Common wire markers such as the replica role come from the model catalog. A source scan can
+flag a dependency on a name. The owner tests establish which observations justify a conclusion.
 
 ## Why this shape
 
