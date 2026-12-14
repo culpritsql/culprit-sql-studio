@@ -378,6 +378,31 @@ fn secondary_capture_is_readable_without_borrowing_primary_store_capacity() {
 
 // C7: managed services refuse ALTER SYSTEM and SET GLOBAL; the advice names their control instead.
 #[test]
+fn postgres_timing_advice_requires_one_explicitly_disabled_server_setting() {
+    let mut pg = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    let warns = |snapshot: &Snapshot| found(&check_config(snapshot), "config:track_io_timing").is_some();
+    for unknown in ["", "future_mode", "enabled"] {
+        set(&mut pg, "track_io_timing", unknown);
+        assert!(!warns(&pg), "{unknown:?}");
+    }
+    set(&mut pg, "track_io_timing", "off");
+    assert!(warns(&pg));
+    let setting = pg.settings.last_mut().unwrap();
+    setting.scope = "session".into();
+    assert!(!warns(&pg));
+    set(&mut pg, "track_io_timing", "no");
+    pg.settings.push(Setting {
+        name: "TRACK_IO_TIMING".into(),
+        value: "on".into(),
+        scope: "server".into(),
+        default_value: None,
+    });
+    assert!(!warns(&pg));
+    pg.settings.reverse();
+    assert!(!warns(&pg));
+}
+
+#[test]
 fn settings_on_managed_services_name_the_platform_control() {
     let mut pg = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
     set(&mut pg, "track_io_timing", "off");

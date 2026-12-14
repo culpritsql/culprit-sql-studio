@@ -363,6 +363,37 @@ fn admitted_clickhouse_dashboard_distinguishes_empty_replication_from_unreadable
 }
 
 #[test]
+fn storage_and_waits_only_call_out_a_known_disabled_server_timer() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+    let mut snapshot = crate::analysis::waits::snapshot_with(engine.id().clone());
+    snapshot.waits.clear();
+    snapshot.pressure = None;
+    let mut report = crate::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
+    let check = |report: &Report, disabled: bool| {
+        let source = crate::ResolvedReport::resolve(report, &roster).unwrap();
+        assert!(source.snapshot().waits().is_none());
+        let dashboard = dashboard_in(&source);
+        let tile = |key| dashboard.tiles.iter().find(|tile| tile.key == key).unwrap();
+        assert_eq!(tile(TileKey::Waits).fix_sql.is_some(), disabled);
+        assert_eq!(tile(TileKey::Storage).takeaway == t!("view.dashboard.storage.postgres_untimed"), disabled);
+    };
+    let position = report.snapshot.settings.iter().position(|row| row.name == "track_io_timing").unwrap();
+    report.snapshot.settings[position].value = "off".into();
+    check(&report, true);
+    report.snapshot.settings[position].scope = "session".into();
+    check(&report, false);
+    report.snapshot.settings[position].scope = "server".into();
+    let mut overriding = report.snapshot.settings[position].clone();
+    overriding.name = "TRACK_IO_TIMING".into();
+    overriding.value = "on".into();
+    report.snapshot.settings.push(overriding);
+    check(&report, false);
+    report.snapshot.settings.reverse();
+    check(&report, false);
+}
+
+#[test]
 fn query_store_capacity_warning_requires_the_settings_owner() {
     use culprit_model::catalog::Setting;
     use culprit_mssql::query_store::settings::{CLEANUP_MODE, MAX_SIZE_MB, SIZE_MB};
