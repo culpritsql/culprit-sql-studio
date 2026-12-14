@@ -1,16 +1,15 @@
 //! Normalize exported rows and enforce the source's admission rules.
 use super::{
-    ActivityCaptureHeader, ActivityObservation, CollectionDescription, DiagnosticCheckpointPart, FocusedSnapshotHeader,
-    Observation, ObservationBody, PagedCaptureHeader, PagedSnapshotDescription, Result, SnapshotCaptureHeader,
-    SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord, invalid_page, require_rule,
-    unscoped_operational_row_fits,
+    CollectionDescription, DiagnosticCheckpointPart, FocusedSnapshotHeader, Observation, ObservationBody,
+    PagedCaptureHeader, PagedSnapshotDescription, Result, SnapshotCaptureHeader, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription, TelemetryRecord, invalid_page, require_rule, unscoped_operational_row_fits,
 };
 use crate::telemetry::WaitCounterBinding;
 use culprit_model::locate_error;
 use culprit_model::{plan::DefinitionPayload, time::canonical_time};
 use culprit_mssql::query_store::page_server_reads::matches_declaration;
-use culprit_protocol::TelemetryStream;
 use culprit_protocol::source_read::ReadQuestion;
+use culprit_protocol::{TelemetryStream, activity::ActivityFrameSource};
 
 impl TelemetryRecord {
     pub(super) fn into_export(
@@ -83,7 +82,7 @@ impl TelemetryRecord {
             })?,
             Self::PlanDefinition(row) => row.require_source(source)?,
             Self::ResourceSample(row) => row.require_source(source)?,
-            Self::Activity(row) => validate_activity(row, source)?,
+            Self::Activity(row) => source.validate_activity_row(row)?,
             Self::DiagnosticCheckpoint(row) => validate_checkpoint(row, source)?,
             Self::Deadlock(row) => {
                 require_rule(source.observation.events().is_some_and(|history| history.accepts(&row.at)), || {
@@ -152,37 +151,6 @@ impl TelemetryRecord {
         }
         Ok(())
     }
-}
-
-fn validate_activity(row: &ActivityObservation, source: &CollectionDescription) -> Result<()> {
-    require_rule(source.observation.activity().is_some(), || {
-        locate_error!(invalid_page(), "telemetry.export.activity_source_present")
-    })?;
-    require_rule(source.accepts_activity_locks(row), || {
-        locate_error!(invalid_page(), "telemetry.export.activity_locks_match_source")
-    })?;
-    match &source.observation {
-        SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } => {
-            require_rule(result.accepts_row(row), || {
-                locate_error!(invalid_page(), "telemetry.export.focused_blocking_row_matches")
-            })?;
-        }
-        SourceObservation::Activity {
-            header: Some(ActivityCaptureHeader::SourceRead(_)), scope: Some(scope), ..
-        } => {
-            require_rule(scope.accepts_activity_row(row), || {
-                locate_error!(invalid_page(), "telemetry.export.source_read_activity_row_matches")
-            })?;
-        }
-        SourceObservation::Activity { header: None, scope: None, .. } => {}
-        _ => {
-            return Err(locate_error!(invalid_page(), "telemetry.export.activity_source_shape_supported"));
-        }
-    }
-    require_rule(source.accepts_activity_scope(row), || {
-        locate_error!(invalid_page(), "telemetry.export.activity_row_matches_scope")
-    })?;
-    Ok(())
 }
 
 fn validate_checkpoint(row: &DiagnosticCheckpointPart, source: &CollectionDescription) -> Result<()> {
