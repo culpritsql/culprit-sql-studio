@@ -17,6 +17,15 @@ use crate::{
     UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
 };
 
+/// An engine can supply a counter period that uptime alone cannot describe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CounterStartOverride {
+    /// The source does not date resets. Index age is bounded by consecutive observations.
+    ObservedOnly(CatalogKey<'static>),
+    /// A measured period takes precedence over this description of an unknown start.
+    WhenDurationUnknown(CatalogKey<'static>),
+}
+
 pub struct Profile {
     pub id: &'static EngineId,
     pub debug_name: &'static str,
@@ -619,7 +628,7 @@ pub struct ReportingProfile {
     pub statement_digests_reset_with_table_counters: bool,
     pub per_node_index_usage_resets: bool,
     pub counter_reset_basis: CounterResetBasis,
-    pub unknown_counter_start_key: fn(ServerPolicyInput<'_>) -> Option<&'static str>,
+    pub counter_start_override: fn(ServerPolicyInput<'_>) -> Option<CounterStartOverride>,
     pub many_keys_phrase: fn(&str) -> String,
     pub bulk_insert_phrase: TextSpec,
     pub sequence_allocation_advice: fn(ServerPolicyInput<'_>) -> SequenceAllocationAdvice,
@@ -1557,8 +1566,8 @@ impl Profile {
         self.reporting.counter_reset_basis
     }
 
-    pub fn unknown_counter_start_key(&self, server: ServerPolicyInput<'_>) -> Option<&'static str> {
-        (self.reporting.unknown_counter_start_key)(server)
+    pub fn counter_start_override(&self, server: ServerPolicyInput<'_>) -> Option<CounterStartOverride> {
+        (self.reporting.counter_start_override)(server)
     }
 
     pub fn many_keys_phrase(&self, verb: &str) -> String {

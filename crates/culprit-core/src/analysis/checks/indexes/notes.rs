@@ -390,6 +390,7 @@ mod tests {
         s.indexes = vec![small_fk];
         say("fk", &s);
         s.server.engine = culprit_portable_roster::engine_ids::MYSQL;
+        s.server.product = "MariaDB 11.8.9".into();
         say("fk mysql", &s);
 
         let mut s = snapshot(10);

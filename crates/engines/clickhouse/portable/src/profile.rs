@@ -539,7 +539,7 @@ static REPORTING: ReportingProfile = ReportingProfile {
     statement_digests_reset_with_table_counters: false,
     per_node_index_usage_resets: false,
     counter_reset_basis: CounterResetBasis::ServerRestart,
-    unknown_counter_start_key: |_| None,
+    counter_start_override: |_| None,
     many_keys_phrase,
     bulk_insert_phrase: TextSpec { key: catalog_key!("provider.clickhouse.batch"), args: &[] },
     sequence_allocation_advice,
