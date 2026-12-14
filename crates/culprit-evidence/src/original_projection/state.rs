@@ -417,16 +417,7 @@ pub fn record_sources<'a>(
     }
     for (entry, count) in population.into_source_counts() {
         let outcome = read_outcome(entry, count, read_complete)?;
-        if let Some(existing) =
-            sources.iter_mut().find(|row| culprit_model::coverage::same_source(&row.source, &entry.source))
-        {
-            existing.state = outcome.state;
-            if outcome.reason.is_some() || matches!(outcome.state, SourceState::Collected | SourceState::Empty) {
-                existing.reason = outcome.reason;
-            }
-        } else {
-            sources.push(outcome);
-        }
+        super::coverage::RetainedCoverage::record(sources, outcome);
     }
     Ok(())
 }

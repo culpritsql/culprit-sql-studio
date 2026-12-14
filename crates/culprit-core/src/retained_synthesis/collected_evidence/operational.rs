@@ -5,8 +5,8 @@ use crate::evidence::{NativeProjection, NativeRange};
 use culprit_evidence::original_projection::state::CapturedRows;
 mod mssql;
 use super::{
-    AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, SourceOutcome, SourceState, catalogs,
-    finish_retained_report, invalid, source_id,
+    AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, SourceState, catalogs, finish_retained_report,
+    invalid, source_id,
 };
 use crate::{Pressure, Report, telemetry::*};
 use culprit_evidence::original_projection::analysis::report_limitations;
@@ -137,22 +137,6 @@ pub(crate) fn analyze_operational_original_registered(
         &mut limitations,
     );
     Ok(RetainedOperationalAnalysis { report, limitations, measured })
-}
-
-fn record_posture_collected(snapshot: &mut Snapshot) {
-    if let Some(existing) =
-        snapshot.sources.iter_mut().find(|entry| entry.source == culprit_model::posture::POSTURE_SOURCE)
-    {
-        existing.state = SourceState::Collected;
-        existing.reason = None;
-    } else {
-        snapshot.sources.push(SourceOutcome {
-            source: culprit_model::SourceId::parse(culprit_model::posture::POSTURE_SOURCE)
-                .expect("a valid source identifier"),
-            state: SourceState::Collected,
-            reason: None,
-        });
-    }
 }
 
 fn populate_deadlocks(

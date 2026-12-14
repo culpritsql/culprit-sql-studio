@@ -15,6 +15,23 @@ pub struct RetainedCoverage {
 }
 
 impl RetainedCoverage {
+    /// Replace the placeholder in declaration order. Coverage and its explanation
+    /// come from the same observation, including when a native read was partial.
+    pub fn record(sources: &mut Vec<SourceOutcome>, outcome: SourceOutcome) {
+        if let Some(existing) =
+            sources.iter_mut().find(|row| culprit_model::coverage::same_source(&row.source, &outcome.source))
+        {
+            existing.state = outcome.state;
+            existing.reason = outcome.reason;
+        } else {
+            sources.push(outcome);
+        }
+    }
+
+    pub fn record_posture(sources: &mut Vec<SourceOutcome>) -> Result<()> {
+        record_measurement(sources, culprit_model::posture::POSTURE_SOURCE, false)
+    }
+
     pub fn for_analysis<P, C, V, W>(
         database: &DatabaseIdentity,
         workload: Option<&Workload<P, C, V, W>>,
@@ -36,17 +53,17 @@ impl RetainedCoverage {
             .collect::<Result<Vec<_>>>()?;
         let mut capabilities = Vec::new();
         if let Some(workload) = workload {
-            record(&mut sources, WORKLOAD, partial)?;
+            record_measurement(&mut sources, WORKLOAD, partial)?;
             if workload.queries.iter().any(|query| query.waits_coverage.is_some()) {
                 let complete = workload.queries.iter().all(|query| {
                     query.waits_coverage.as_ref().is_some_and(|coverage| coverage.complete && coverage.is_valid())
                 });
-                record(&mut sources, QUERY_WAITS, !complete)?;
+                record_measurement(&mut sources, QUERY_WAITS, !complete)?;
             }
             if workload.queries.iter().any(|query| query.plan.is_some()) {
                 capabilities.push(Capability::QueryPlans);
                 if let Some(source) = retained_plans {
-                    record(&mut sources, source.name, true)?;
+                    record_measurement(&mut sources, source.name, true)?;
                 }
             }
         }
@@ -72,15 +89,9 @@ impl RetainedCoverage {
     }
 }
 
-/// Preserve the owner's declared order when a placeholder becomes measured.
-fn record(sources: &mut Vec<SourceOutcome>, id: &str, partial: bool) -> Result<()> {
+fn record_measurement(sources: &mut Vec<SourceOutcome>, id: &str, partial: bool) -> Result<()> {
     let state = if partial { SourceState::Partial } else { SourceState::Collected };
     let reason = partial.then(|| message!("engine.collected_analysis.partial_workload").into());
-    if let Some(source) = sources.iter_mut().find(|source| source.source == id) {
-        source.state = state;
-        source.reason = reason;
-    } else {
-        sources.push(SourceOutcome { source: SourceId::parse(id)?, state, reason });
-    }
+    RetainedCoverage::record(sources, SourceOutcome { source: SourceId::parse(id)?, state, reason });
     Ok(())
 }
