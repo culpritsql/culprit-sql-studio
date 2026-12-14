@@ -753,26 +753,10 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn tuning_key(&self) -> String {
+    pub(crate) fn tuning_evidence(&self) -> Option<culprit_mssql::workload_advice::capture::TuningEvidence<'_>> {
         match self {
-            Self::Mssql(fact) => fact.tuning_key(),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => {
-                String::new()
-            }
-        }
-    }
-
-    pub(crate) fn tuning_attribution_is_complete(&self) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.tuning_attribution_is_complete(),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
-        }
-    }
-
-    pub(crate) fn is_valid_tuning_fact(&self) -> bool {
-        match self {
-            Self::Mssql(fact) => fact.is_valid_tuning_fact(),
-            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+            Self::Mssql(fact) => fact.tuning_evidence(),
+            Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 

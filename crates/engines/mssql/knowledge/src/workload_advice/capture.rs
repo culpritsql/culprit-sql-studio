@@ -22,7 +22,7 @@ impl TuningSource {
     }
     pub fn has_complete_attribution(self, scope: &QueryStoreScope, rows: &[TuningRow]) -> bool {
         (!matches!(self, Self::Recommendations | Self::ForcedPlans) || attributed(scope))
-            && rows.iter().all(|row| row.evidence().attribution_is_complete())
+            && rows.iter().map(TuningRow::evidence).all(|row| row.reader() == self && row.attribution_is_complete())
     }
 }
 fn attributed(scope: &QueryStoreScope) -> bool {
@@ -66,6 +66,26 @@ pub enum TuningEvidence<'a> {
     Hint(&'a NativeQueryHint),
 }
 impl TuningEvidence<'_> {
+    pub fn reader(self) -> TuningSource {
+        match self {
+            Self::Option(_) => TuningSource::Options,
+            Self::Recommendation(_) => TuningSource::Recommendations,
+            Self::ForcedPlan(_) => TuningSource::ForcedPlans,
+            Self::Hint(_) => TuningSource::Hints,
+        }
+    }
+
+    /// Embedded readers may supply their own labels. A declared native view
+    /// can only identify its own row family, even when counts happen to agree.
+    pub fn is_valid_for(self, source: &str) -> bool {
+        culprit_model::ids::valid_evidence_key(source)
+            && TuningSource::ALL
+                .into_iter()
+                .find(|reader| reader.source().name == source)
+                .is_none_or(|reader| reader == self.reader())
+            && self.is_valid()
+    }
+
     pub fn key(self) -> String {
         match self {
             Self::Option(v) => format!("option:{}", v.name),
@@ -179,6 +199,20 @@ mod tests {
             is_executable: Some(true),
             is_revertable: Some(true),
         }
+    }
+
+    #[test]
+    fn only_a_hints_reader_can_claim_native_hint_rows_and_custom_labels_stay_distinct() {
+        let hint =
+            TuningRow::Hint(Box::new(sample_hint(DefinitionPayload::for_native_display("OPTION (MAXDOP 2)".into()))));
+        let evidence = hint.evidence();
+        for reader in TuningSource::ALL {
+            let expected = reader == TuningSource::Hints;
+            assert_eq!(evidence.is_valid_for(reader.source().name), expected);
+            assert_eq!(reader.has_complete_attribution(&QueryStoreScope::Local, std::slice::from_ref(&hint)), expected,);
+        }
+        assert!(evidence.is_valid_for("embedded-hints"));
+        assert!(!evidence.is_valid_for(""));
     }
 
     #[test]
