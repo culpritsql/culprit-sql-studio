@@ -479,8 +479,11 @@ fn project_summary(
             *note = None;
         }
     }
-    for PlanIndexUse { key, query_id: _, ops: _ } in index_usage {
-        *key = masker.mask_if(policy, SensitiveKind::NativeIdentity, key);
+    for PlanIndexUse { schema, table, index, query_id: _, ops } in index_usage {
+        *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
+        *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
+        *index = masker.mask_if(policy, SensitiveKind::NativeIdentity, index);
+        mask_strings(ops, policy);
     }
     Ok(())
 }

@@ -27,7 +27,12 @@ pub fn summarize_in(snapshot: &Snapshot, findings: &[Finding], engine: culprit_m
         index_counting: crate::analysis::indexes::notes::index_counting(snapshot, engine),
         foreign_key_indexes: crate::analysis::indexes::notes::foreign_key_indexes(snapshot, engine),
         table_ddls: crate::snapshot_table_ddls_for(snapshot, engine),
-        index_usage: crate::snapshot_index_usage(snapshot),
+        index_usage: culprit_checks::summary::index_usage(
+            engine,
+            &snapshot.server.database,
+            snapshot.indexes.iter().map(|index| &index.base),
+            snapshot.queries(),
+        ),
     };
     culprit_checks::summary::summarize(input, findings.iter().map(|finding| &finding.base))
 }
@@ -270,9 +275,10 @@ mod window_tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::summarize_in(snapshot, &[], culprit_model::engine_access::EngineAccess::admitted(owner))
         };
-        let expected_key = crate::canonical_index_key(&target_idx.schema, &target_idx.table, &target_idx.name);
-        let matched = summary.index_usage.iter().find(|u| u.key == expected_key && u.query_id == q_id);
-        assert!(matched.is_some(), "unqualified plan object must resolve to schema.table.index: {expected_key}");
-        assert_eq!(matched.unwrap().ops, vec!["Index Scan".to_string()]);
+        let matched = summary.index_usage.iter().find(|usage| usage.query_id == q_id).unwrap();
+        assert_eq!(matched.schema, target_idx.schema);
+        assert_eq!(matched.table, target_idx.table);
+        assert_eq!(matched.index, target_idx.name);
+        assert_eq!(matched.ops, ["Index Scan"]);
     }
 }

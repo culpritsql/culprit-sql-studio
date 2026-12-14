@@ -57,7 +57,7 @@ pub use dialect::snapshot_table_ddls_for;
 pub use engines::ResolvedConnection;
 pub use engines::{NativeEngineSpec, native_spec};
 pub use engines::{ResolvedReport, ResolvedSnapshot};
-pub use finding::{Finding, Report, canonical_index_key, snapshot_index_usage};
+pub use finding::{Finding, Report};
 pub use model::{
     IndexNative, IndexStat, LiveState, PlanAttachment, PlanHistory, PlanVariant, QueryCostsNative, QueryNative,
     QueryStat, ResourceSample, SNAPSHOT_FORMAT, SessionActionRequest, SessionActionRoute, Snapshot,

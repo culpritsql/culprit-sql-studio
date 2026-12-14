@@ -5,15 +5,18 @@ pub(crate) mod findings;
 pub mod workload;
 
 use self::findings::{FindingSummary, MIN_HEADLINE_SHARE};
+use crate::plan_catalog::{CatalogIndex, CatalogIndexes};
 use culprit_check_kit::workload_finding::summary_window_with;
-use culprit_model::catalog::TableDdl;
+use culprit_model::catalog::{IndexStat, TableDdl};
 use culprit_model::finding::{
     CategoryCount, Finding, ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid, SeverityCount, Summary,
 };
 use culprit_model::i18n::{CatalogKey, Message, MessageValue};
+use culprit_model::plan::{NativePlanFacts, PlanWire};
 use culprit_model::snapshot_options::SnapshotOptions;
-use culprit_model::workload::{PER_DAY_MIN_HOURS, StatementCost, Workload};
-use culprit_model::{Capability, Profile, message};
+use culprit_model::workload::{PER_DAY_MIN_HOURS, QueryStat, StatementCost, Workload};
+use culprit_model::{Capability, EngineAccess, Profile, message};
+use std::collections::HashMap;
 
 /// Borrowed portable inputs needed to assemble a [`Summary`] without binding to Core's snapshot wrapper.
 pub struct SummaryInput<'a, P, C, V, W> {
@@ -122,6 +125,53 @@ pub fn summarize<'a, P, C, V, W, Facts: 'a>(
         takeaway_message,
         no_workload_message: input.no_workload_message,
     }
+}
+
+/// Preserve workload ranking and the order in which distinct operations first
+/// touched each catalog index. Display labels never identify an access.
+pub fn index_usage<'a, F: NativePlanFacts, C, V, W>(
+    owner: EngineAccess,
+    database: &'a str,
+    indexes: impl Iterator<Item = &'a IndexStat>,
+    queries: &[QueryStat<PlanWire<F>, C, V, W>],
+) -> Vec<PlanIndexUse> {
+    let owner = owner.id();
+    let mut plans: Vec<_> = queries
+        .iter()
+        .filter_map(|query| {
+            let plan = query.plan.as_ref()?.portable();
+            (plan.engine == owner).then_some((query, plan))
+        })
+        .collect();
+    if plans.is_empty() {
+        return Vec::new();
+    }
+    plans.sort_by(|(left, _), (right, _)| right.total_time_ms.total_cmp(&left.total_time_ms));
+    let catalog = CatalogIndexes::new(database, indexes.map(CatalogIndex::from));
+    let mut uses = Vec::new();
+    for (query, plan) in plans {
+        let mut positions = HashMap::new();
+        for node in plan.nodes() {
+            let Some(index) = catalog.observed_index(node) else { continue };
+            let identity = (index.schema, index.table, index.name);
+            let position = positions.entry(identity).or_insert_with(|| {
+                let position = uses.len();
+                uses.push(PlanIndexUse {
+                    schema: index.schema.to_owned(),
+                    table: index.table.to_owned(),
+                    index: index.name.to_owned(),
+                    query_id: query.id.clone(),
+                    ops: Vec::new(),
+                });
+                position
+            });
+            let ops = &mut uses[*position].ops;
+            if !ops.contains(&node.op) {
+                ops.push(node.op.clone());
+            }
+        }
+    }
+    uses
 }
 
 /// What Culprit's scans measured of the statements they did (`Summary::over_scans`), as every surface states it.
