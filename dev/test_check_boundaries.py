@@ -2771,6 +2771,61 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "culprit-workspace: 1 other check-ID"):
             BOUNDARIES.verify_ceilings(self.root)
 
+    def test_check_registration_follows_only_the_imported_portable_or_native_declaration(self):
+        checks = "crates/culprit-checks"
+        native = "crates/engines/testdb/knowledge"
+        self.write(f"{checks}/Cargo.toml", '[package]\nname = "culprit-checks"\n')
+        self.write(f"{native}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')
+        portable = self.write(f"{checks}/src/lib.rs", """
+            pub mod rates {
+                const ID: &str = "portable-churn";
+                pub struct Churn<'scan>(&'scan SnapshotBase);
+                impl<'scan> Churn<'scan> {
+                    pub fn declaration() -> CheckDecl { CheckDecl::new(CheckId::parse(ID).unwrap(), category) }
+                }
+            }
+        """)
+        native_owner = self.write(f"{native}/src/lib.rs", """
+            pub mod rates {
+                pub struct Churn<'scan>(&'scan Observation);
+                impl Churn<'_> {
+                    pub fn declaration() -> CheckDecl { kit::declared("native-churn", category) }
+                }
+                pub fn declaration() -> CheckDecl { kit::declared("native-queue", category) }
+            }
+        """)
+        registration = self.write("crates/culprit-core/src/analysis/checks/rates.rs", """
+            use culprit_checks::rates::Churn;
+            use testdb_knowledge::rates::{self as database, Churn as NativeChurn};
+            fn portable_info() -> CheckInfo { Churn::declaration().info(roster, title, words) }
+            fn native_info() -> CheckInfo { NativeChurn::declaration().info(roster, title, words) }
+            fn queue_info() -> CheckInfo { database::declaration().info(roster, title, words) }
+            check!(PortableCheck: portable_info, kit = run, evidence = &[]);
+            check!(NativeCheck: native_info, kit = run, evidence = &[]);
+            check!(QueueCheck: queue_info, kit = run, evidence = &[]);
+        """)
+
+        def owners():
+            return BOUNDARIES.check_owners(self.root / "crates", BOUNDARIES.RustSources(self.root))
+
+        self.assertEqual(owners(), {
+            "portable-churn": {registration}, "native-churn": {registration}, "native-queue": {registration},
+        })
+        for source, before, replacement in (
+            (portable, "impl<'scan> Churn", "impl<'scan> Different"),
+            (native_owner, "impl Churn", "impl ForeignTrait for Churn"),
+            (registration, "use culprit_checks::rates::Churn;",
+             "use culprit_checks::rates::Churn; use testdb_knowledge::rates::Churn;"),
+            (registration, "database::declaration()", "unrelated::declaration()"),
+            (native_owner, "pub fn declaration()", "#[cfg(test)] pub fn declaration()"),
+        ):
+            with self.subTest(replacement=replacement):
+                original = source.read_text()
+                source.write_text(original.replace(before, replacement))
+                with self.assertRaisesRegex(RuntimeError, "cannot identify the CheckInfo id"):
+                    owners()
+                source.write_text(original)
+
     def test_native_registration_follows_the_imported_type_and_its_own_declaration(self):
         knowledge = "crates/engines/testdb/knowledge"
         self.write(f"{knowledge}/Cargo.toml", '[package]\nname = "testdb-knowledge"\n')

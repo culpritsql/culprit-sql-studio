@@ -2406,10 +2406,30 @@ def check_registrations(path, syntax):
     return registered
 
 
-def native_check_declarations(crates, rust):
-    """Index native IDs and inherent CheckDecl constructors by their full Rust paths."""
+LIFETIME_PARAMETERS = r"<\s*'\w+(?:\s*,\s*'\w+)*\s*,?\s*>"
+INHERENT_IMPL = re.compile(
+    rf"\bimpl(?:\s*{LIFETIME_PARAMETERS}\s*|\s+)({PATH.pattern})(?:\s*{LIFETIME_PARAMETERS})?\s*\{{"
+)
+CHECK_DECLARATION_FUNCTION = re.compile(r"\bfn\s+(\w+)\s*\(\s*\)\s*->\s*(?:\w+::)*CheckDecl\s*\{")
+
+
+def check_declaration_scopes(module):
+    """Only module-level or inherent constructors can declare a shipped diagnosis."""
+    yield (), 0, module.surface
+    for implementation in INHERENT_IMPL.finditer(module.surface):
+        start = implementation.end()
+        stop = after_balanced(module.syntax, start, BRACES, "{") - 1
+        yield path_parts(implementation[1]), start, module_surface(module.syntax[start:stop])
+
+
+def check_declarations(crates, rust):
+    """Resolve portable and native declaration IDs by package, module and type."""
     constants_by_path, methods = {}, {}
-    for manifest in sorted((crates / "engines").glob("*/knowledge/Cargo.toml")):
+    manifests = [
+        *(crates / "culprit-checks").glob("Cargo.toml"),
+        *(crates / "engines").glob("*/knowledge/Cargo.toml"),
+    ]
+    for manifest in sorted(manifests):
         data = tomllib.loads(manifest.read_text())
         package = data.get("lib", {}).get("name") or data["package"]["name"].replace("-", "_")
         for path, code in rust.under(manifest.parent / "src"):
@@ -2421,15 +2441,12 @@ def native_check_declarations(crates, rust):
                     constants[name] = value if name not in constants else None
                     key = (package, *module.name, name)
                     constants_by_path[key] = value if key not in constants_by_path else None
-                for implementation in re.finditer(r"\bimpl\s+(\w+)\s*\{", module.surface):
-                    start = implementation.end()
-                    stop = after_balanced(module.syntax, start, BRACES, "{") - 1
-                    methods_surface = module_surface(module.syntax[start:stop])
-                    for method in re.finditer(r"\bfn\s+(\w+)\s*\(\s*\)\s*->\s*CheckDecl\s*\{", methods_surface):
+                for owner, start, surface in check_declaration_scopes(module):
+                    for method in CHECK_DECLARATION_FUNCTION.finditer(surface):
                         body = start + method.end()
                         end = after_balanced(module.syntax, body, BRACES, "{")
                         identity = declared_check_id(module.body[body:end], constants.get)
-                        key = (package, *module.name, implementation[1], method[1])
+                        key = (package, *module.name, *owner, method[1])
                         methods[key] = identity if key not in methods else None
     return constants_by_path, methods
 
@@ -2450,7 +2467,7 @@ def imported_check_values(module, values):
 
 def check_owners(crates, rust):
     owners = {}
-    native_constants, methods = native_check_declarations(crates, rust)
+    declared_constants, methods = check_declarations(crates, rust)
     for source in analysis_sources(crates):
         files = list(rust.under(source / "checks"))
         # An explicit crate path can name shared check identity data. This still attributes
@@ -2474,7 +2491,7 @@ def check_owners(crates, rust):
                 constants, owner_methods = qualified_constants, {}
                 if module and "::" in body[info.end():end]:
                     if CHECK_ID_CONSTANT.search(syntax, info.end(), end):
-                        constants = qualified_constants | imported_check_values(module, native_constants)
+                        constants = qualified_constants | imported_check_values(module, declared_constants)
                     else:
                         owner_methods = imported_check_values(module, methods)
                 identity = check_info_identity(body, syntax, info.end(), end, constants, owner_methods)
@@ -3275,7 +3292,7 @@ PROFILE_FACET_REFS = {
     "catalog": "&CATALOG", "capabilities": "&CAPABILITIES", "reporting": "&REPORTING",
 }
 RECORD_CONSTRUCTION = re.compile(rf"({PATH.pattern})\s*\{{")
-INHERENT_IMPL = re.compile(rf"\bimpl\s+({PATH.pattern})(?:\s*<\s*'\w+\s*>)?\s*\{{")
+
 IMPL_PATH = rf"(?:::\s*)?{PATH.pattern}"
 TRAIT_IMPL = re.compile(rf"\bimpl\s*(?:<[^{{;]*?>\s*)?({IMPL_PATH})\s+for\s+({IMPL_PATH})\b")
 SIMPLE_TYPE_ALIAS = re.compile(rf"{TYPE_ALIAS.pattern}\s*=\s*({IMPL_PATH})\s*;")
