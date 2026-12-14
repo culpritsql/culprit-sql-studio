@@ -15,8 +15,6 @@ use crate::{
     reads::source_id,
 };
 
-pub const CHECK_ID: &str = "clickhouse-health";
-
 pub fn title() -> String {
     t!("provider.clickhouse.check")
 }

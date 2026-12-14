@@ -16,9 +16,9 @@ use culprit_model::{
 use crate::evidence::{ClickHouseIncident, ClickHouseObservation, ClickHousePartsMinute, ClickHouseReplicationTask};
 
 static OWNERS: &[EngineId] = &[culprit_clickhouse_portable::ID];
-static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration =
-        CheckDecl::new(CheckId::parse(super::CHECK_ID).expect("a valid check id"), Category::Maintenance);
+        CheckDecl::new(CheckId::parse("clickhouse-health").expect("a valid check id"), Category::Maintenance);
     declaration.applicability = Applicability::Engines(OWNERS);
     declaration.dashboard_slot = Some(DashboardSignalSlot::ColumnarHealth);
     // The host qualifies source coverage before publishing a negative assessment.
@@ -27,10 +27,6 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 });
 
 pub const SOURCES: &[&str] = crate::evidence::CLICKHOUSE_INCIDENT_SOURCES;
-
-pub fn declaration() -> &'static CheckDecl {
-    &DECLARATION
-}
 
 pub fn bind<'a>(origin: SectionProvenance, points: Vec<&'a ClickHouseObservation>) -> impl Check + 'a {
     HealthDiagnosis { evidence: Contributed::new(origin, points) }
@@ -44,7 +40,7 @@ impl Diagnosis for HealthDiagnosis<'_> {
     type Case<'s> = Case;
 
     fn declaration(&self) -> &CheckDecl {
-        declaration()
+        &DECLARATION
     }
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {

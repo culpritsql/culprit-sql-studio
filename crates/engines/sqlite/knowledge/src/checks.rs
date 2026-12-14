@@ -7,20 +7,17 @@ pub use config::ConfigDiagnosis;
 #[cfg(test)]
 pub(crate) use config::words as config_words;
 
-mod diagnoses;
-pub use diagnoses::{
-    WAL_EVIDENCE_SOURCES, bind_logged_errors, bind_wal, logged_errors_declaration, logged_errors_description,
-    logged_errors_title, wal_declaration, wal_description, wal_title,
-};
+pub mod diagnoses;
 
 use culprit_check_kit::Words;
 use culprit_model::{
-    CheckId, EngineOwners, Fix, Severity, UtcInstant,
+    CheckId, Fix, Severity, UtcInstant,
     catalog::{IndexStat, TableStat},
     finding::{Actionability, Subject, SubjectKind},
     format,
     measurement::CounterReading,
     t,
+    workload::LoggedFailure,
 };
 
 const FREE_BYTES_AT_LEAST: f64 = 16.0 * 1024.0 * 1024.0;
@@ -29,11 +26,8 @@ const LARGE_TABLE_ROWS: f64 = 10_000.0;
 const WAL_BYTES_AT_LEAST: f64 = 64.0 * 1024.0 * 1024.0;
 const WAL_GROWTH_AT_LEAST: f64 = 16.0 * 1024.0 * 1024.0;
 
-const WAL_CHECK: &str = "sqlite-wal";
-pub const CHECKS: &[&str] = &["config", "logged-errors", WAL_CHECK];
-
 pub fn supports_wal_finding(check: &CheckId) -> bool {
-    check.as_str() == WAL_CHECK
+    check == &diagnoses::WAL.id
 }
 
 fn subject(kind: SubjectKind, name: impl Into<String>) -> Subject {
@@ -65,18 +59,8 @@ pub fn decide_wal<'s>(
     assess_wal(bytes, earlier)
 }
 
-#[derive(Clone, Copy, EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub struct LogFailureReading<'s> {
-    pub query_id: &'s str,
-    pub code: &'s str,
-    pub statement: &'s str,
-    pub count: f64,
-    pub last_at: Option<&'s str>,
-}
-
 pub struct LoggedError<'s> {
-    pub failure: LogFailureReading<'s>,
+    pub failure: &'s LoggedFailure,
     code: ErrorCode,
     critical: bool,
 }
@@ -95,17 +79,13 @@ impl LoggedError<'_> {
     }
 }
 
-pub fn assess_log_failure(
-    failure: LogFailureReading<'_>,
-    now: Option<f64>,
-    window_seconds: f64,
-) -> Option<LoggedError<'_>> {
+pub fn assess_log_failure(failure: &LoggedFailure, now: Option<f64>, window_seconds: f64) -> Option<LoggedError<'_>> {
     if !failure.count.is_finite() || failure.count <= 0.0 {
         return None;
     }
-    let last = failure.last_at.and_then(format::epoch_seconds);
+    let last = failure.last_at.as_deref().and_then(format::epoch_seconds);
     let recent = now.zip(last).is_some_and(|(now, at)| at <= now && at >= now - window_seconds);
-    let code = ErrorCode::of(failure.code);
+    let code = ErrorCode::of(&failure.code);
     let critical = recent && matches!(code, ErrorCode::Full | ErrorCode::Storage | ErrorCode::Allocation);
     Some(LoggedError { failure, code, critical })
 }
@@ -273,12 +253,12 @@ impl ErrorCode {
 pub fn logged_error_words(error: &LoggedError<'_>) -> Words {
     let e = error.failure;
     let count = format::count(e.count);
-    let dated = match e.last_at {
+    let dated = match e.last_at.as_deref() {
         Some(at) => t!("check.logged_errors.summary.latest", at = at),
         None => t!("check.logged_errors.summary.undated"),
     };
     Words {
-        title: t!("check.logged_errors.title", code = e.code, count = count.clone()),
+        title: t!("check.logged_errors.title", code = &e.code, count = count.clone()),
         summary: [
             error.code.why(),
             t!("check.logged_errors.summary.records"),

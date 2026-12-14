@@ -3,40 +3,12 @@
 
 use super::{NativeEngineSpec, OperationalDashboard};
 
-use crate::analysis::DeclaredScanCheck;
 use crate::facts::sqlite::selected;
 use crate::retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection};
-use culprit_sqlite_knowledge::{checks, guidance};
+use culprit_sqlite_knowledge::guidance;
 use culprit_sqlite_portable as portable;
 
 pub(super) struct Sqlite;
-
-pub(crate) static WAL_CHECK: DeclaredScanCheck = DeclaredScanCheck {
-    declaration: checks::wal_declaration,
-    title: checks::wal_title,
-    description: checks::wal_description,
-    sources: checks::WAL_EVIDENCE_SOURCES,
-    observed: |snapshot| crate::facts::sqlite::file_health(snapshot).is_some_and(|sample| sample.wal_bytes.is_some()),
-    bind: |origin, snapshot| Box::new(checks::bind_wal(origin, crate::facts::sqlite::file_health(snapshot))),
-};
-
-pub(crate) static LOGGED_ERRORS_CHECK: DeclaredScanCheck = DeclaredScanCheck {
-    declaration: checks::logged_errors_declaration,
-    title: checks::logged_errors_title,
-    description: checks::logged_errors_description,
-    sources: &[],
-    observed: |snapshot| snapshot.log_failures().next().is_some(),
-    bind: |origin, snapshot| {
-        let failures = snapshot.log_failures().map(|row| checks::LogFailureReading {
-            query_id: &row.query_id,
-            code: &row.code,
-            statement: &row.statement,
-            count: row.count,
-            last_at: row.last_at.as_deref(),
-        });
-        Box::new(checks::bind_logged_errors(origin, failures.collect()))
-    },
-};
 
 pub(crate) const SQLITE_FILE_READ: CaptureRegistration = CaptureRegistration {
     claims: culprit_sqlite_knowledge::reads::claims,
@@ -156,6 +128,3 @@ impl NativeEngineSpec for Sqlite {
         guidance::table_ddl_source(table.is_virtual())
     }
 }
-
-#[cfg(test)]
-mod tests;
