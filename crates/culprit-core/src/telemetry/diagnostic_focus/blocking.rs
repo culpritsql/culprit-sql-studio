@@ -63,7 +63,7 @@ impl DiagnosticReport {
     pub fn matches_blocking_input<'a>(
         &self,
         episode: &DiagnosticEpisode,
-        source: &CollectionDescription,
+        source: &'a CollectionDescription,
         rows: impl ExactSizeIterator<Item = (&'a DiagnosticEvidenceRef, &'a ActivityObservation)> + Clone,
     ) -> bool {
         let Self::Blocking { observation, participants } = self else { return false };
