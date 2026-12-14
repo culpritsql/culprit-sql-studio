@@ -501,7 +501,8 @@ fn catalog_queries_are_excluded_only_by_the_engine_that_owns_their_names() {
     ] {
         snapshot.workload.as_mut().unwrap().queries[0].text = sql.into();
         for owner in roster.engines() {
-            let admitted = crate::analysis::support::indexed_app_queries(&snapshot, owner.spec()).count();
+            let admitted =
+                culprit_check_kit::statement_handle::indexed_app_queries(snapshot.queries(), owner.spec()).count();
             assert_eq!(admitted, usize::from(!owners.contains(&owner.id().as_str())), "{sql} on {}", owner.id());
         }
     }

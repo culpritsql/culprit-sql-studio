@@ -9,6 +9,12 @@ use culprit_model::workload::{QueryStat, Workload};
 
 type LinkedQueries<'a, Query> = Option<Vec<&'a Query>>;
 
+/// Display text may be masked and native lookup rights removed. The original
+/// position, statement key, and plan selection must still identify the row.
+pub(crate) fn same_display_key<P, C, V, W>(query: &QueryStat<P, C, V, W>, display: &QueryStat<P, C, V, W>) -> bool {
+    display.id == query.id && display.query_hash == query.query_hash && display.plan_id == query.plan_id
+}
+
 pub(crate) struct RecordedStatements<'a, P, C, V, W> {
     pub(crate) workload: Option<&'a Workload<P, C, V, W>>,
     pub(crate) complete: bool,
