@@ -213,6 +213,9 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
     if matches!(row.body, ObservationBody::DeclaredSample(_)) {
         return Ok(());
     }
+    require_rule(source.accepts_cache_point(row), || {
+        locate_error!(invalid_page(), "telemetry.export.cached_sample_matches")
+    })?;
     if let ObservationBody::Engine(fact) = &row.body {
         fact.require_catalog_dataset(source.observation.snapshot_dataset())?;
     }

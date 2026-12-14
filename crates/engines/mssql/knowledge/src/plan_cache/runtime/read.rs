@@ -1,13 +1,13 @@
 //! Per-entry cache reads keep their original native or captured owner, never a query-hash aggregate.
 use super::CachedStatementRuntime;
 use crate::facts::snapshot::SnapshotSample;
+use crate::plan_capture::cache::CacheRead;
 use culprit_model::{
     CaptureIdentity, Error, Result, SourceContinuity, ids::valid_evidence_key as valid_key, plan::digest, valid_digest,
 };
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::source_observation::CollectionSource;
 use culprit_protocol::{
-    CollectionStop, CollectionTarget, DatasetFields, DiagnosticEvidenceRef, SourcePartition, StateSnapshotDescription,
-    canonical_time,
+    CollectionStop, CollectionTarget, DiagnosticEvidenceRef, SourcePartition, StateSnapshotDescription, canonical_time,
     captured_snapshot::{CapturedSnapshotOrigin, CapturedSnapshotRead, CapturedSource, population},
 };
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ use ts_rs::TS;
 /// The snapshot keeps its tagged dataset for hashing. Only the engine projection
 /// may select a cache dataset, including shared retained definitions.
 pub struct StatementSnapshot<'a, D> {
+    pub selection: CacheRead,
     pub snapshot: &'a StateSnapshotDescription<D>,
     pub target: &'a CollectionTarget,
     pub partition: &'a SourcePartition,
@@ -24,11 +25,49 @@ pub struct StatementSnapshot<'a, D> {
     pub plain: bool,
 }
 
-pub trait StatementSource: CapturedSource {
+pub trait StatementSource: CapturedSource + CollectionSource {
     type Dataset: Serialize;
     fn statement_snapshot(&self) -> Option<StatementSnapshot<'_, Self::Dataset>>;
-    fn cache_dataset(dataset: &Self::Dataset) -> Option<DatasetFields<MssqlDataset>>;
-    fn partition_is_consistent(&self) -> bool;
+    /// The same native selection identifies both an open page and a completed snapshot.
+    fn cache_read(&self) -> Option<CacheRead>;
+    fn plain_cache_header(&self) -> bool;
+}
+
+impl CacheRead {
+    /// Runtime observations can name a different physical source from the logical reader.
+    /// Statement grants are an instance-local read with a fixed, single native source.
+    pub(in crate::plan_cache) fn accepts_point_source(self, source: &impl CollectionSource, original: &str) -> bool {
+        let (target, partition) = source.target_partition();
+        valid_cache_target(target)
+            && match self {
+                Self::Runtime => true,
+                Self::StatementGrants => {
+                    source.source_name() == self.name()
+                        && original == self.source()
+                        && matches!(partition, SourcePartition::InstanceLocal { .. })
+                }
+                Self::Definitions | Self::RetainedPlans => false,
+            }
+    }
+
+    /// Check in both directions. A cache dataset cannot carry unrelated measurements,
+    /// and a cache point cannot move to another stream with the same physical label.
+    pub fn accepts_operational<Request, Source, Row, Session>(
+        source: &impl StatementSource,
+        fact: Option<&crate::facts::MssqlFact<Request, Source, Row, Session>>,
+        sample: culprit_protocol::ObservedSample<'_>,
+    ) -> bool {
+        use crate::facts::MssqlFact;
+        let declared = source.cache_read();
+        let point = match fact {
+            Some(MssqlFact::MssqlCachedRuntime(_)) => Self::Runtime,
+            Some(MssqlFact::MssqlStatementGrants(_)) => Self::StatementGrants,
+            _ => return declared.is_none(),
+        };
+        declared == Some(point)
+            && source.plain_cache_header()
+            && point.accepts_point_source(source, sample.source.as_str())
+    }
 }
 
 pub trait RuntimeSample: SnapshotSample {
@@ -185,19 +224,17 @@ pub enum StatementInput {
 }
 
 impl StatementInput {
-    fn classify<S: StatementSource>(read: &StatementSnapshot<'_, S::Dataset>) -> Option<Self> {
-        match S::cache_dataset(&read.snapshot.dataset)? {
-            DatasetFields::Native(MssqlDataset::CachedRuntime) => Some(Self::Runtime),
-            DatasetFields::Native(MssqlDataset::CachedDefinitions) | DatasetFields::RetainedPlans => {
-                Some(Self::Definitions)
-            }
-            _ => None,
+    fn classify(read: CacheRead) -> Option<Self> {
+        match read {
+            CacheRead::Runtime => Some(Self::Runtime),
+            CacheRead::Definitions | CacheRead::RetainedPlans => Some(Self::Definitions),
+            CacheRead::StatementGrants => None,
         }
     }
 
     pub fn snapshot<S: StatementSource>(self, source: &S) -> Option<StatementSnapshot<'_, S::Dataset>> {
         let read = source.statement_snapshot()?;
-        (read.plain && Self::classify::<S>(&read)? == self).then_some(read)
+        (read.plain && Self::classify(read.selection)? == self).then_some(read)
     }
 }
 
@@ -206,7 +243,7 @@ pub fn cached_statement_read_key<S: StatementSource>(read_id: &str, description:
     let read = description.statement_snapshot().ok_or_else(|| culprit_model::locate_error!(invalid()))?;
     let snapshot = read.snapshot;
     if !valid_digest(read_id)
-        || StatementInput::classify::<S>(&read).is_none()
+        || StatementInput::classify(read.selection).is_none()
         || !read.is_valid()
         || !description.partition_is_consistent()
     {
