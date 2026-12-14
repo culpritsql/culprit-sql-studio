@@ -630,6 +630,35 @@ async fn database_capture_rejects_foreign_unlabelled_and_other_scope_holders_eve
 }
 
 #[tokio::test]
+async fn grouped_cleanup_readings_require_the_original_scope_and_canonical_envelope() {
+    use collected_resources::cleanup::from_original;
+    use culprit_core::evidence::OriginalProjectionRecord;
+
+    for case in [CleanupCase::LocalLoggedGenerator, CleanupCase::TiedRetention] {
+        let (source, rows) = cleanup_evidence(case);
+        let capture = Fixture::new(source, rows)
+            .await
+            .read_families(&[culprit_evidence::analytical::evidence::EvidenceFamily::OperationalSamples])
+            .await;
+        let original = capture.verified_original().unwrap();
+        from_original(&original).unwrap();
+        let mut switched = original.clone();
+        switched.receipt.source_scope_id = digest(b"another-retention-scope");
+        assert!(switched.receipt.is_valid());
+        let accepted_scope = from_original(&switched).is_ok();
+
+        let row = &original.rows[0];
+        let mut changed = row.row().clone();
+        changed.representation_version += 1;
+        let mut rehashed = original.clone();
+        rehashed.rows[0] =
+            OriginalProjectionRecord::new(&changed, row.row_ordinal(), changed.payload_sha256().unwrap());
+        let accepted_export = from_original(&rehashed).is_ok();
+        assert_eq!((accepted_scope, accepted_export), (false, false), "{case:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_replication_slot_capture_cannot_supply_a_session_horizon() {
     let (source, mut records) = cleanup_evidence(CleanupCase::TiedRetention);
     let TelemetryRecord::Operational(row) = &mut records[1] else { unreachable!() };

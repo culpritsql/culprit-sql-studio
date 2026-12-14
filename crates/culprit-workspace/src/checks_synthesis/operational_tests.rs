@@ -1621,6 +1621,16 @@ fn retained_deadlock_synthesis_classifies_once_and_strips_database_qualifiers() 
             &culprit_portable_roster::builtin_roster(),
         )
         .unwrap();
+    let mut repeated_stream = db_basis.clone();
+    repeated_stream.streams.push(repeated_stream.streams[0]);
+    assert!(
+        culprit_core::retained_synthesis::checks_synthesis::explanations::original_observation_in(
+            &repeated_stream,
+            0,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .is_err()
+    );
     let reference = db_basis.reference(0).unwrap();
     assert_eq!(incident_explanation.affected.len(), 1);
     assert_eq!(incident_explanation.candidates.len(), 1);
