@@ -135,7 +135,8 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
         })
         .collect();
     snapshot
-        .set_jobs_fact(Some(culprit_core::facts::EngineFact::jobs_from_source(&source, observations, true).unwrap()));
+        .set_jobs_fact(Some(culprit_core::facts::EngineFact::jobs_from_source(&source, observations, true).unwrap()))
+        .unwrap();
     let owner = ws.roster().require(&snapshot.server.engine).unwrap();
     let mut report: Report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
     // Keep an independent reference to the original grant before dropping the saved

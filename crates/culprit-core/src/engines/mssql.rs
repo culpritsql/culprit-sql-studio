@@ -290,18 +290,19 @@ impl NativeEngineSpec for Mssql {
         Some(culprit_mssql::catalog::EDITOR_CATALOG)
     }
 
-    fn statistics_storage_warning(
+    fn operational_dashboard(
         &self,
-        settings: &[culprit_model::catalog::Setting],
-    ) -> Option<culprit_model::i18n::Message> {
-        culprit_mssql::query_store::settings::storage_warning(settings)
-    }
-
-    fn operational_dashboard(&self) -> OperationalDashboard {
-        OperationalDashboard::ReplicaLag {
-            empty_status: culprit_model::reports::dashboard::TileStatus::Good,
-            empty_message: key!("view.dashboard.replication.none_mssql"),
-        }
+        input: &OperationalDashboard<'_>,
+    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
+        let mut tiles = input.readings.replica_lag(
+            &input.findings,
+            Some(crate::source_id::PERFORMANCE_COUNTERS),
+            culprit_model::reports::dashboard::TileStatus::Good,
+            key!("view.dashboard.replication.none_mssql"),
+        );
+        tiles.connection_source = Some(crate::source_id::LOGINS);
+        tiles.statistics_warning = culprit_mssql::query_store::settings::storage_warning(input.readings.settings);
+        tiles
     }
 
     fn observe_request_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {

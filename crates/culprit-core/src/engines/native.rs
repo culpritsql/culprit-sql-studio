@@ -1,6 +1,6 @@
 use super::OperationalDashboard;
 use culprit_model::Engine;
-use culprit_model::reports::dashboard::{Tile, TileStatus};
+use culprit_model::reports::dashboard::TileStatus;
 use culprit_protocol::editor::EditorCatalogQueries;
 use culprit_protocol::scan_sources::{OptionalSources, ScanSources};
 
@@ -219,28 +219,16 @@ pub trait NativeEngineSpec: Send + Sync {
 
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy;
 
-    fn operational_dashboard(&self) -> OperationalDashboard {
-        OperationalDashboard::ReplicaLag {
-            empty_status: TileStatus::Unavailable,
-            empty_message: culprit_model::key!("view.dashboard.replication.unreadable"),
-        }
-    }
-
-    /// The admitted engine decides whether its workload capture is at risk of running out of space.
-    fn statistics_storage_warning(
+    fn operational_dashboard(
         &self,
-        _settings: &[culprit_model::catalog::Setting],
-    ) -> Option<culprit_model::i18n::Message> {
-        None
-    }
-
-    fn native_operational_tiles(
-        &self,
-        _snapshot: &crate::SnapshotDraft,
-        _findings: &culprit_checks::views::dashboard::evidence::DashboardFindings<'_>,
-        _profile: &culprit_model::Profile,
-    ) -> Option<(Tile, Tile)> {
-        None
+        input: &OperationalDashboard<'_>,
+    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
+        input.readings.replica_lag(
+            &input.findings,
+            None,
+            TileStatus::Unavailable,
+            culprit_model::key!("view.dashboard.replication.unreadable"),
+        )
     }
 
     fn bind_scan_checks<'a>(

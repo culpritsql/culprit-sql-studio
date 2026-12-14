@@ -27,7 +27,7 @@ fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Snap
         })
         .collect();
     let fact = culprit_core::facts::NativeFailureRead::bind(source).unwrap().restore(&observations).unwrap();
-    snapshot.set_native_failures_fact(Some(fact));
+    snapshot.set_native_failures_fact(Some(fact)).unwrap();
     snapshot.sources.retain(|source| source.source.as_str() != native.sources[0].source);
     snapshot.sources.push(SourceOutcome {
         source: culprit_model::SourceId::parse(&native.sources[0].source).expect("a valid source identifier"),

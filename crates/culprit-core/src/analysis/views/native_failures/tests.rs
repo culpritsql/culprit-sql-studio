@@ -283,20 +283,23 @@ fn purged_gtid_warning_belongs_to_the_reporting_server_and_identifies_no_channel
 fn native_failure_snapshots_require_a_single_unambiguous_source_envelope() {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
-    snapshot.set_native_failures_fact(Some(mysql_evidence(vec![row(2, None)])));
+    snapshot.set_native_failures_fact(Some(mysql_evidence(vec![row(2, None)]))).unwrap();
     let first = snapshot.observations.last().unwrap().clone();
     assert!(snapshot.checked_pair().is_ok());
 
+    let saved = snapshot.observations.clone();
+    assert!(snapshot.set_jobs_fact(Some(mysql_evidence(vec![]))).is_err());
+    assert_eq!(snapshot.observations, saved);
     let mut relabelled = snapshot.clone();
     relabelled.observations.last_mut().unwrap().source = "different-source".into();
     assert!(relabelled.checked_pair().is_err());
-    assert!(relabelled.native_failures_fact().is_none());
+    assert!(relabelled.native_failures_fact().is_err());
 
-    snapshot.set_native_failures_fact(Some(mysql_evidence(vec![row(3, None)])));
+    snapshot.set_native_failures_fact(Some(mysql_evidence(vec![row(3, None)]))).unwrap();
     snapshot.observations.push(first);
     for _ in 0..2 {
         assert!(snapshot.checked_pair().is_err());
-        assert!(snapshot.native_failures_fact().is_none());
+        assert!(snapshot.native_failures_fact().is_err());
         snapshot.observations.reverse();
     }
 }
@@ -319,16 +322,16 @@ fn sharing_projects_native_failure_sources_through_the_same_label_as_the_outer_o
         }
         assert!(fact.is_valid_native_failures_read());
         let mut original: crate::SnapshotDraft = serde_json::from_str(fixture).unwrap();
-        original.set_native_failures_fact(Some(fact.clone()));
+        original.set_native_failures_fact(Some(fact.clone())).unwrap();
         crate::redact::stamp_snapshot_for_test(&mut original);
 
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-        let retained = shared.native_failures_fact().unwrap();
+        let retained = shared.native_failures_fact().unwrap().unwrap();
         assert!(retained.is_valid_native_failures_read());
         let label = primary_source(retained).unwrap();
         assert_ne!(label, PRIVATE);
         assert!(shared.observations.iter().any(|row| row.source == label && row.body.engine_fact() == Some(retained)));
         assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
-        assert_eq!(original.native_failures_fact(), Some(&fact));
+        assert_eq!(original.native_failures_fact().unwrap(), Some(&fact));
     }
 }

@@ -190,6 +190,7 @@ impl Snapshot {
         {
             return Err(invalid_pair());
         }
+        crate::facts::validate_snapshot_facts(&native.observations)?;
         validate_suspect_pages(&fields.server, fields.identity.as_ref(), native.suspect_pages.as_ref())?;
         if let Some(catalog) = &fields.runtime_populations {
             culprit_protocol::runtime_population::NativeRuntimePopulationCatalog::from_catalog(

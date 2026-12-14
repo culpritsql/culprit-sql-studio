@@ -95,15 +95,8 @@ impl Observation {
         Self { source: source.into(), key: String::new(), scope, identity: None, window: None, coverage: None, body }
     }
 
-    pub(crate) fn is_snapshot_envelope(&self, fact: &EngineFact) -> bool {
-        fact.singleton_envelope().is_some_and(|(source, scope)| {
-            self.source == source
-                && self.scope == scope
-                && self.key.is_empty()
-                && self.identity.is_none()
-                && self.window.is_none()
-                && self.coverage.is_none()
-        })
+    pub(crate) fn is_snapshot_envelope(&self, source: &str, scope: MeasurementScope) -> bool {
+        self.source == source && self.scope == scope && self.key.is_empty() && self.observed_sample().is_plain()
     }
 
     pub fn sample(source: impl Into<SourceId>, key: impl Into<String>, body: ObservationBody) -> Self {

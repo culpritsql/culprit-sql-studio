@@ -250,7 +250,7 @@ pub fn signal_item(sig: &Signal) -> TileItem {
     item
 }
 
-pub struct ConnectionsTileInput<'a> {
+pub(super) struct ConnectionsTileInput<'a> {
     pub signals: Option<&'a [Signal]>,
     pub server_version: &'a str,
     pub profile: &'a Profile,
@@ -260,7 +260,7 @@ pub struct ConnectionsTileInput<'a> {
     pub detail_signal_keys: &'a [&'a str],
 }
 
-pub fn connections(input: ConnectionsTileInput<'_>) -> Tile {
+pub(super) fn connections(input: ConnectionsTileInput<'_>) -> Tile {
     let find_signal = |key: &MetricKey| input.signals.and_then(|s| s.iter().find(|sig| sig.key == key.as_str()));
     let rate = find_signal(&MetricKey::from_static(signal_id::NEW_CONNECTIONS));
     let used = find_signal(&MetricKey::from_static(signal_id::CONNECTIONS));
@@ -326,20 +326,16 @@ pub fn lag_text(r: &Replica) -> String {
         .unwrap_or_else(|| t!("view.dashboard.replication.in_sync"))
 }
 
-pub struct ReplicationTileInput<'a> {
-    pub replicas: &'a [Replica],
-    pub server: &'a ServerInfo,
-    pub profile: &'a Profile,
-    pub empty_status: TileStatus,
-    pub empty_message: &'a str,
-    pub collector_note: Option<String>,
-    pub findings: &'a DashboardFindings<'a>,
-}
-
-pub fn replication(input: ReplicationTileInput<'_>) -> Tile {
-    let family = family_in(input.server, input.profile);
-    if input.replicas.is_empty() {
-        if let Some(note) = input.collector_note {
+pub(super) fn replication(
+    readings: &super::evidence::DashboardReadings<'_>,
+    findings: &DashboardFindings<'_>,
+    empty_status: TileStatus,
+    empty_message: &str,
+) -> Tile {
+    let family = family_in(readings.server, readings.access.profile());
+    let replicas = readings.pressure.map_or(&[][..], |pressure| pressure.replicas.as_slice());
+    if replicas.is_empty() {
+        if let Some(note) = readings.collector_note(&[culprit_model::coverage::sources::REPLICATION]) {
             let mut tile = Tile::new(
                 TileKey::Replication,
                 TileStatus::Unavailable,
@@ -348,25 +344,17 @@ pub fn replication(input: ReplicationTileInput<'_>) -> Tile {
             tile.detail = Some(note);
             return tile;
         }
-        return Tile::new(
-            TileKey::Replication,
-            input.empty_status,
-            i18n::t(input.empty_message, &[("family", family.into())]),
-        );
+        return Tile::new(TileKey::Replication, empty_status, i18n::t(empty_message, &[("family", family.into())]));
     }
-    let (status, takeaway) = match input.findings.worst(DashboardSignalSlot::ReplicaLag) {
+    let (status, takeaway) = match findings.worst(DashboardSignalSlot::ReplicaLag) {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None => (
             TileStatus::Info,
-            t!(
-                "view.dashboard.replication.recorded",
-                n = input.replicas.len(),
-                count = input.replicas.len().to_string()
-            ),
+            t!("view.dashboard.replication.recorded", n = replicas.len(), count = replicas.len().to_string()),
         ),
     };
     let mut tile = Tile::new(TileKey::Replication, status, takeaway);
-    let mut rows: Vec<&Replica> = input.replicas.iter().collect();
+    let mut rows: Vec<&Replica> = replicas.iter().collect();
     rows.sort_by(|a, b| {
         b.lag_seconds
             .unwrap_or(0.0)
@@ -384,15 +372,14 @@ pub fn replication(input: ReplicationTileInput<'_>) -> Tile {
             };
             let mut item = TileItem::new(ItemKind::Signal, r.name.clone(), label);
             item.value = Some(lag_text(r));
-            item.status =
-                Some(input.findings.replica_severity(&r.name).map(severity_status).unwrap_or(TileStatus::Info));
+            item.status = Some(findings.replica_severity(&r.name).map(severity_status).unwrap_or(TileStatus::Info));
             item
         })
         .collect();
     tile
 }
 
-pub fn logged_errors_tile(total: f64, findings: &DashboardFindings<'_>) -> Tile {
+pub(super) fn logged_errors_tile(total: f64, findings: &DashboardFindings<'_>) -> Tile {
     let findings = findings.slot(DashboardSignalSlot::LoggedErrors);
     let worst = findings.iter().filter(|f| f.actionable).max_by_key(|f| f.severity);
     let mut tile = Tile::new(
@@ -423,14 +410,14 @@ pub fn logged_errors_tile(total: f64, findings: &DashboardFindings<'_>) -> Tile 
     tile
 }
 
-pub struct FailuresTileInput<'a, P, C, V, W> {
+pub(super) struct FailuresTileInput<'a, P, C, V, W> {
     pub queries: &'a DashboardQueries<'a, P, C, V, W>,
     pub server: &'a ServerInfo,
     pub profile: &'a Profile,
     pub findings: &'a DashboardFindings<'a>,
 }
 
-pub fn failures<P, C: AsRef<culprit_model::workload::QueryCosts>, V, W>(
+pub(super) fn failures<P, C: AsRef<culprit_model::workload::QueryCosts>, V, W>(
     input: FailuresTileInput<'_, P, C, V, W>,
 ) -> Tile {
     let family = family_in(input.server, input.profile);
@@ -518,7 +505,7 @@ pub struct LockedCheckSummary<'a> {
     pub missing: &'a [Capability],
 }
 
-pub struct StatisticsTileInput<'a, P, C, V, W> {
+pub(super) struct StatisticsTileInput<'a, P, C, V, W> {
     pub server: &'a ServerInfo,
     pub workload: Option<&'a Workload<P, C, V, W>>,
     pub profile: &'a Profile,
@@ -530,7 +517,7 @@ pub struct StatisticsTileInput<'a, P, C, V, W> {
     pub slow_log_note: Option<String>,
 }
 
-pub fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>) -> Tile {
+pub(super) fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>) -> Tile {
     let profile = input.profile;
     let locked = input.locked.len();
     let mut tile = match input.workload {

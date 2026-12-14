@@ -1,5 +1,6 @@
 //! PostgreSQL and TimescaleDB native facts (`PostgresFact`).
 
+use crate::facts::singleton::{is_maintenance, snapshot_field};
 use crate::telemetry::NativeDataset;
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead;
 use culprit_postgres_knowledge::{
@@ -244,28 +245,10 @@ impl From<PostgresSettingsRead> for Observation {
     }
 }
 
-pub fn settings_read(snapshot: &Snapshot) -> Option<&PostgresSettingsRead> {
-    snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::SettingsRead(v))) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-#[cfg(test)]
-pub fn settings_read_mut(snapshot: &mut Snapshot) -> Option<&mut PostgresSettingsRead> {
-    snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::SettingsRead(v))) => Some(v.as_mut()),
-        _ => None,
-    })
-}
-
-#[cfg(test)]
-pub fn set_settings_read(snapshot: &mut Snapshot, value: Option<Box<PostgresSettingsRead>>) {
-    snapshot.replace_singleton(
-        |fact| matches!(fact, EngineFact::Postgres(PostgresFact::SettingsRead(_))),
-        value.map(PostgresFact::SettingsRead),
-    );
-}
+snapshot_field!(Postgres, PostgresFact::SettingsRead(PostgresSettingsRead) => settings_read,
+    edit #[cfg(test)] settings_read_mut,
+    set #[cfg(test)] set_settings_read(Box<PostgresSettingsRead>)
+);
 
 pub fn multixacts(snapshot: &Snapshot) -> impl Iterator<Item = &FreezeAge> {
     snapshot.observations.iter().filter_map(|obs| match &obs.body {
@@ -293,43 +276,30 @@ pub fn set_multixacts(snapshot: &mut Snapshot, ages: Vec<FreezeAge>) {
 }
 
 pub fn timescale_jobs(snapshot: &Snapshot) -> Option<(&TimescaleJobsSnapshot, bool)> {
-    snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete })) => {
+    match snapshot.jobs_fact().ok()?? {
+        EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete }) => {
             Some((snapshot.as_ref(), *read_complete))
         }
         _ => None,
-    })
+    }
 }
 
 #[cfg(test)]
 pub fn set_timescale_jobs(snapshot: &mut Snapshot, value: Option<(Box<TimescaleJobsSnapshot>, bool)>) {
     snapshot.replace_singleton(
-        |fact| matches!(fact, EngineFact::Postgres(PostgresFact::TimescaleJobs { .. })),
+        EngineFact::is_jobs_fact,
         value.map(|(snapshot, read_complete)| PostgresFact::TimescaleJobs { snapshot, read_complete }),
     );
 }
 
-pub fn log_failures(snapshot: &Snapshot) -> Option<&PostgresLogFailuresSnapshot> {
-    snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::LogFailures(v))) => Some(v.as_ref()),
-        _ => None,
-    })
-}
+snapshot_field!(Postgres, PostgresFact::LogFailures(PostgresLogFailuresSnapshot) => log_failures,
+    via EngineFact::is_native_failures_fact
+);
 
-pub fn maintenance_progress_read(snapshot: &Snapshot) -> Option<&MaintenanceProgressSnapshot> {
-    snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgressRead(v))) => Some(v.as_ref()),
-        _ => None,
-    })
-}
-
-#[cfg(test)]
-pub fn set_maintenance_progress_read(snapshot: &mut Snapshot, value: Option<MaintenanceProgressSnapshot>) {
-    snapshot.replace_singleton(
-        |fact| matches!(fact, EngineFact::Postgres(PostgresFact::MaintenanceProgressRead(_))),
-        value.map(|v| PostgresFact::MaintenanceProgressRead(Box::new(v))),
-    );
-}
+snapshot_field!(Postgres, PostgresFact::MaintenanceProgressRead(MaintenanceProgressSnapshot) => maintenance_progress_read,
+    via is_maintenance,
+    set #[cfg(test)] set_maintenance_progress_read(MaintenanceProgressSnapshot)
+);
 
 pub fn focused_blocking_with_maintenance_progress(
     snapshot: ActivitySnapshotDescription,

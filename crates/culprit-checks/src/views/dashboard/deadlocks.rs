@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Ability, Error, Profile, ServerInfo, catalog_key,
+    Ability, EngineAccess, ServerInfo, catalog_key,
     deadlock::{Deadlock, DeadlockPattern, DeadlockReport},
     finding::DashboardSignalSlot,
     format, t,
@@ -14,26 +14,25 @@ use culprit_model::reports::dashboard::{
     ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus, last,
 };
 
-pub struct DeadlocksTileInput<'a> {
+pub(super) struct DeadlocksTileInput<'a> {
     pub deadlocks: Option<&'a DeadlockReport>,
     pub server: &'a ServerInfo,
     pub taken_at: &'a str,
-    pub profile: &'a Profile,
+    pub access: EngineAccess,
     pub collector_note: Option<String>,
     pub findings: &'a DashboardFindings<'a>,
-    pub refused: &'a dyn Fn(Ability) -> Error,
 }
 
-pub fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
+pub(super) fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
     let finding_id = input.findings.slot(DashboardSignalSlot::Deadlocks).first().map(|finding| finding.id);
     let max_actionable_severity = input.findings.worst(DashboardSignalSlot::Deadlocks).map(|finding| finding.severity);
-    let profile = input.profile;
+    let profile = input.access.profile();
     let family = family_in(input.server, profile);
     let Some(d) = input.deadlocks else {
         if profile.abilities().sessions && !profile.abilities().deadlocks {
             let mut tile =
                 Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, t!("view.dashboard.deadlocks.unavailable"));
-            let refusal = (input.refused)(Ability::Deadlocks);
+            let refusal = input.access.refused(Ability::Deadlocks);
             tile.detail = Some(match refusal.hint {
                 Some(hint) => [refusal.message, hint].join(" "),
                 None => refusal.message,

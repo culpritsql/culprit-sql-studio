@@ -18,7 +18,10 @@ pub mod mysql;
 mod observation;
 pub mod postgres;
 pub mod recorded;
+mod singleton;
 pub mod sqlite;
+use singleton::SnapshotSlot;
+pub(crate) use singleton::validate_snapshot_facts;
 mod synthesis;
 use culprit_protocol::collection_selection::SelectionTarget;
 use culprit_protocol::source_observation::SampleScope;
@@ -405,15 +408,35 @@ impl EngineFact {
         }
     }
 
+    /// Slot identity is independent of the recorded source label. Different
+    /// engines can supply a schedule, failure log or maintenance read, but the
+    /// snapshot has just one place for each of those assessments.
+    fn snapshot_binding(&self) -> Option<(SnapshotSlot, &str, culprit_model::MeasurementScope)> {
+        use std::mem::discriminant;
+        let (native, (source, scope)) = match self {
+            Self::Mssql(fact) => (SnapshotSlot::Mssql(discriminant(fact)), fact.singleton_envelope()?),
+            Self::Postgres(fact) => (SnapshotSlot::Postgres(discriminant(fact)), fact.singleton_envelope()?),
+            Self::Mysql(fact) => (SnapshotSlot::Mysql(discriminant(fact)), fact.singleton_envelope()?),
+            Self::Yugabyte(fact) => {
+                (SnapshotSlot::Yugabyte(discriminant(fact)), fact.singleton_envelope(|read| &read.source)?)
+            }
+            Self::Clickhouse(_) => return None,
+            Self::Sqlite(fact) => (SnapshotSlot::Sqlite(discriminant(fact)), fact.singleton_envelope()),
+        };
+        let slot = if self.is_jobs_fact() {
+            SnapshotSlot::Jobs
+        } else if self.is_native_failures_fact() {
+            SnapshotSlot::NativeFailures
+        } else if self.maintenance_progress().is_some() {
+            SnapshotSlot::Maintenance
+        } else {
+            native
+        };
+        Some((slot, source, scope))
+    }
+
     pub fn singleton_envelope(&self) -> Option<(&str, culprit_model::MeasurementScope)> {
-        match self {
-            Self::Mssql(fact) => fact.singleton_envelope(),
-            Self::Postgres(fact) => fact.singleton_envelope(),
-            Self::Mysql(fact) => fact.singleton_envelope(),
-            Self::Yugabyte(fact) => fact.singleton_envelope(|read| &read.source),
-            Self::Clickhouse(_) => None,
-            Self::Sqlite(fact) => Some(fact.singleton_envelope()),
-        }
+        self.snapshot_binding().map(|(_, source, scope)| (source, scope))
     }
 
     pub(crate) fn accepts_resource_sample(
@@ -766,8 +789,8 @@ impl Snapshot {
             counters: self.counters().collect(),
             sequences: self.sequences().collect(),
             multixacts: self.observations.iter().filter_map(|obs| obs.body.engine_fact()?.as_multixact()).collect(),
-            sqlite: self.observations.iter().find_map(|obs| obs.body.engine_fact()?.as_file_health()),
-            cluster: self.observations.iter().find_map(|obs| obs.body.engine_fact()?.as_cluster_health()),
+            sqlite: sqlite::file_health(self),
+            cluster: mysql::cluster_health(self),
         }
     }
 
@@ -785,58 +808,6 @@ impl Snapshot {
     /// An explicit unavailable/not-applicable source still counts as assessed; it never becomes successful evidence.
     pub fn native_failure_diagnostics_assessed(&self) -> bool {
         crate::SnapshotOptIn::NativeFailures.is_assessed(self)
-    }
-
-    /// Borrow whichever maintenance-progress snapshot this snapshot carries.
-    pub fn maintenance_progress(&self) -> Option<&crate::telemetry::MaintenanceProgressSnapshot> {
-        self.observations.iter().find_map(|obs| obs.body.engine_fact()?.maintenance_progress())
-    }
-
-    /// A scheduler capture occupies exactly one unkeyed slot. Its envelope must
-    /// agree with its native owner before any caller can rely on the payload.
-    pub fn jobs_fact(&self) -> culprit_model::Result<Option<&EngineFact>> {
-        let mut jobs = self.observations.iter().filter_map(|row| {
-            let fact = row.body.engine_fact().filter(|fact| fact.is_jobs_fact())?;
-            Some((row, fact))
-        });
-        let Some((row, fact)) = jobs.next() else { return Ok(None) };
-        if jobs.next().is_some() || !row.is_snapshot_envelope(fact) {
-            return Err(culprit_model::EngineRefusal::InvalidSource.into());
-        }
-        Ok(Some(fact))
-    }
-
-    pub fn jobs_fact_mut(&mut self) -> Option<&mut EngineFact> {
-        self.jobs_fact().ok()??;
-        self.observations.iter_mut().find_map(|obs| obs.body.engine_fact_mut().filter(|fact| fact.is_jobs_fact()))
-    }
-
-    /// A snapshot holds at most one entry for the selected slot. Its native owner
-    /// provides the source and scope for both initial capture and replay.
-    fn replace_singleton(&mut self, matches: fn(&EngineFact) -> bool, value: Option<impl Into<EngineFact>>) {
-        self.observations.retain(|row| !row.body.engine_fact().is_some_and(matches));
-        if let Some(fact) = value.map(Into::into).filter(matches)
-            && let Some((source, scope)) = fact.singleton_envelope()
-        {
-            self.observations.push(Observation::new(source.to_owned(), scope, ObservationBody::Engine(fact)));
-        }
-    }
-
-    pub fn set_jobs_fact(&mut self, value: Option<EngineFact>) {
-        self.replace_singleton(EngineFact::is_jobs_fact, value);
-    }
-
-    /// Borrow whichever retained native-failures fact this snapshot carries.
-    pub fn native_failures_fact(&self) -> Option<&EngineFact> {
-        self.observations.iter().find_map(|obs| obs.body.engine_fact().filter(|fact| fact.is_native_failures_fact()))
-    }
-
-    pub fn set_native_failures_fact(&mut self, value: Option<EngineFact>) {
-        self.replace_singleton(EngineFact::is_native_failures_fact, value);
-    }
-
-    pub fn maintenance_progress_mut(&mut self) -> Option<&mut crate::telemetry::MaintenanceProgressSnapshot> {
-        self.observations.iter_mut().find_map(|obs| obs.body.engine_fact_mut()?.maintenance_progress_mut())
     }
 
     pub fn render_observation_messages(&mut self) {

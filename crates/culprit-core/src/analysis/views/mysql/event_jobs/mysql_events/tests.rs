@@ -196,10 +196,12 @@ fn shared_section_preserves_the_native_wording_and_source_without_inventing_a_ru
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
     snapshot.server.database = target.database.clone();
     snapshot.bind_identity(target);
-    snapshot.set_jobs_fact(Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::ScheduledEvents {
-        snapshot: Box::new(read),
-        read_complete: true,
-    })));
+    snapshot
+        .set_jobs_fact(Some(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::ScheduledEvents {
+            snapshot: Box::new(read),
+            read_complete: true,
+        })))
+        .unwrap();
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap();
     let owner = roster.require(&culprit_portable_roster::engine_ids::MYSQL).unwrap();
     let report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();

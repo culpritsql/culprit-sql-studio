@@ -92,11 +92,26 @@ impl NativeEngineSpec for Yugabyte {
         Some(culprit_yugabyte_knowledge::family::catalog::EDITOR_CATALOG)
     }
 
-    fn operational_dashboard(&self) -> OperationalDashboard {
-        OperationalDashboard::ReplicaLag {
-            empty_status: culprit_model::reports::dashboard::TileStatus::Unavailable,
-            empty_message: key!("view.dashboard.replication.yugabyte"),
+    fn operational_dashboard(
+        &self,
+        input: &OperationalDashboard<'_>,
+    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
+        let mut tiles = input.readings.replica_lag(
+            &input.findings,
+            None,
+            culprit_model::reports::dashboard::TileStatus::Unavailable,
+            key!("view.dashboard.replication.yugabyte"),
+        );
+        let snapshot = input.source.wire();
+        if input.readings.pressure.is_none_or(|pressure| pressure.signals.is_empty())
+            && let Some(nodes) =
+                culprit_yugabyte_knowledge::dashboard::nodes(snapshot.node_resources(), input.readings.sources)
+        {
+            tiles.health = culprit_checks::views::dashboard::health::attach_operational(&input.findings, nodes);
         }
+        tiles.failures =
+            culprit_yugabyte_knowledge::dashboard::terminations(snapshot.termination_history(), input.readings.sources);
+        tiles
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {

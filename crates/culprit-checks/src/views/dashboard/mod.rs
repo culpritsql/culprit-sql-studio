@@ -8,6 +8,7 @@ use culprit_model::{
     t,
 };
 
+pub mod assembly;
 pub mod database_time;
 pub mod deadlocks;
 pub mod evidence;

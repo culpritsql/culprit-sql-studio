@@ -1,9 +1,8 @@
-use super::{
-    Pressure, Result, StorageRead, TelemetryRecord, invalid, record_posture_collected, set_source_state, source_id,
-};
+use super::{Pressure, Result, StorageRead, TelemetryRecord, invalid, set_source_state, source_id};
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
+use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::finding::OperationalEvidence;
 use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::{finding::FindingCause, locate_error};
@@ -33,7 +32,7 @@ fn populate_backup_history(
             measured.record(FindingCause::FullBackupAge, position);
         }
         snapshot.posture_or_insert_default().last_full_backup_days = Some(age.days);
-        record_posture_collected(snapshot);
+        RetainedCoverage::record_posture(&mut snapshot.sources)?;
     }
     Ok(())
 }
@@ -76,20 +75,21 @@ fn populate_wait_counters(
     snapshot: &mut Snapshot,
     measured: &mut OperationalEvidence,
 ) -> Result<()> {
-    let mut rows = Vec::with_capacity(original.records().len());
+    let read = original
+        .source()
+        .retained_wait_counters(CapturedRows::from_original(original)?, original.is_read_complete())?;
+    // The report uses native order. Finding links index the supplied capture.
     for (position, row) in original.records().iter().enumerate() {
         let TelemetryRecord::WaitCounter(obs) = &row.row().record else { return Err(locate_error!(invalid())) };
         if culprit_mssql::activity::waits::supports_synchronous_refresh(obs) {
             measured.record(FindingCause::SynchronousStatisticsRefresh, position);
         }
-        rows.push(obs.clone());
     }
-    let read = original.source().wait_counter_snapshot(rows, original.is_read_complete())?;
     let checked = crate::telemetry::checked_wait_counters(&read, &snapshot.server.engine)
         .ok_or_else(|| locate_error!(invalid()))?;
     snapshot.waits = culprit_mssql::activity::waits::database_waits(&checked)?;
-    for coverage in &read.sources {
-        set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
+    for outcome in culprit_checks::views::wait_counters::source_outcomes(&checked)? {
+        RetainedCoverage::record(&mut snapshot.sources, outcome);
     }
     snapshot.pressure.get_or_insert_with(Pressure::default).native.wait_counters = Some(Box::new(read));
     Ok(())
@@ -139,7 +139,7 @@ impl Snapshot {
         if let Some(days) = properties.retained_integrity_check_days() {
             measured.record(FindingCause::IntegrityCheckAge, position);
             self.posture_or_insert_default().last_integrity_check_days = Some(days);
-            record_posture_collected(self);
+            RetainedCoverage::record_posture(&mut self.sources)?;
         }
         Ok(())
     }
