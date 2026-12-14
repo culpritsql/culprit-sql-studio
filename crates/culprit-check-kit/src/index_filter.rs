@@ -154,11 +154,23 @@ pub fn compared_to(
 /// Every equality must be supplied by a real operand of the statement, in every supported reading.
 pub fn matches(grammar: &GrammarProfile, table: &str, filter: &str, text: &str) -> bool {
     let Some(conditions) = filter_equalities(filter) else { return false };
-    every_reading(grammar, text, |statement| {
-        conditions
-            .iter()
-            .all(|(column, literal)| statement.compared_to(table, column, |value| same_literal(value, literal)))
-    })
+    matches_predicate(grammar, table, text, &conditions, same_literal)
+}
+
+/// A single reading must prove every operand. Parse each statement once per grammar mode.
+pub fn matches_predicate(
+    grammar: &GrammarProfile,
+    table: &str,
+    text: &str,
+    conditions: &[(String, String)],
+    matches: impl Fn(&str, &str) -> bool,
+) -> bool {
+    !conditions.is_empty()
+        && every_reading(grammar, text, |statement| {
+            conditions
+                .iter()
+                .all(|(column, literal)| statement.compared_to(table, column, |value| matches(value, literal)))
+        })
 }
 
 /// Known predicate terms from sharing take precedence over a scrubbed SQL display.
@@ -166,10 +178,13 @@ pub fn captured_equalities(
     facts: Option<&culprit_model::catalog::IndexFilterFacts>,
     filter: Option<&str>,
 ) -> Option<Vec<(String, String)>> {
-    match facts {
-        Some(facts) => facts.equalities.clone(),
-        None => filter.and_then(filter_equalities),
-    }
+    let filter = filter.filter(|sql| !sql.trim().is_empty())?;
+    let terms = match facts {
+        Some(facts) => facts.equalities.clone()?,
+        None => filter_equalities(filter)?,
+    };
+    (!terms.is_empty() && terms.iter().all(|(column, value)| !column.trim().is_empty() && !value.trim().is_empty()))
+        .then_some(terms)
 }
 
 /// A filter as people read it: "is_deleted = 0", or the definition without its brackets.
