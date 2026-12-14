@@ -378,6 +378,29 @@ mod tests {
     }
 
     #[test]
+    fn only_a_visible_online_scheduler_with_a_positive_typed_worker_queue_can_trigger_followup() {
+        use crate::resources::schedulers::positive_worker_queue;
+
+        let mut row = sample(0);
+        row.properties.insert("is_online".into(), "1".into());
+        assert!(!positive_worker_queue(&row), "the scheduler is hidden");
+        row.properties.insert("status".into(), "VISIBLE ONLINE".into());
+        assert!(positive_worker_queue(&row));
+        row.properties.insert("is_online".into(), "0".into());
+        assert!(!positive_worker_queue(&row), "the online flag is required");
+
+        row.properties.insert("is_online".into(), "1".into());
+        row.counters.iter_mut().find(|c| c.key == "work_queue_count").unwrap().value = MeasurementValue::count(0);
+        assert!(!positive_worker_queue(&row));
+        row.counters.retain(|c| c.key != "work_queue_count");
+        assert!(!positive_worker_queue(&row), "an undeclared gap is malformed");
+        row.properties.insert("native_null_columns".into(), r#"["work_queue_count"]"#.into());
+        assert!(!positive_worker_queue(&row), "native null supplies no positive count");
+        row.properties.insert("work_queue_count".into(), "2".into());
+        assert!(!positive_worker_queue(&row), "text cannot replace a counter");
+    }
+
+    #[test]
     fn native_null_column_unavailability_and_measured_zero_have_different_typed_output() {
         let mut sample = sample(0);
         sample.properties.remove("failed_to_create_worker");
