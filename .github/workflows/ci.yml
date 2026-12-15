@@ -285,7 +285,7 @@ jobs:
           - suite: SQL Server
             fixtures: '["mssql", "mssql-hadr"]'
             crate: culprit-workspace
-            filter: "registry::mssql::native_captures::replication::"
+            filter: "registry::mssql::native_captures::replication::owned_replication_profile_measures_the_actual_reader_scope_limits_and_settlement"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

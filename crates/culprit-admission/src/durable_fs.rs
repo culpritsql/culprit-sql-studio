@@ -605,6 +605,7 @@ mod tests {
         assert!(own_file(&permissive_lock).is_err(), "own_file must refuse 0o644 lock file");
     }
 
+    #[cfg(unix)]
     fn process_fs_lock() -> &'static std::sync::Mutex<()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         &LOCK

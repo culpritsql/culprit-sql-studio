@@ -383,9 +383,11 @@ mod tests {
         assert!(!error.message.contains(canary), "{error}");
     }
 
+    #[cfg(unix)]
     const UNREADABLE: &str = "This project file could not be read, so nothing was written.";
     const REJECTED: &str = "This project file could not be used, so nothing was written.";
 
+    #[cfg(unix)]
     fn assert_refusal(dir: &Path, error: &Error) {
         assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, UNREADABLE, "refusal must be the catalog sentence");
@@ -395,6 +397,7 @@ mod tests {
         assert!(!rendered.contains(&*dir.display().to_string()), "{rendered}");
     }
 
+    #[cfg(unix)]
     fn assert_nothing_new(dir: &Path) {
         assert!(!dir.join("AGENTS.md").exists(), "AGENTS.md was written");
         assert!(!dir.join(".claude").exists(), "SKILL.md was written");

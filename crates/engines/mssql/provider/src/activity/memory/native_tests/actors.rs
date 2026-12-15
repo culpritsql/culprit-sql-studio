@@ -56,10 +56,16 @@ impl FixtureRequest {
             let outcome = AssertUnwindSafe(async {
                 owned_case::require_active(&cancellation)?;
                 let mut stream = client.simple_query(WORKLOAD).await.map_err(map_error)?;
-                let first = stream.try_next().await.map_err(map_error)?;
-                let mut rows = u32::from(matches!(first, Some(tiberius::QueryItem::Row(_))));
-                if rows == 1 {
-                    let _ = first_row_tx.send(());
+                let mut rows = 0u32;
+                while let Some(item) = stream.try_next().await.map_err(map_error)? {
+                    if matches!(item, tiberius::QueryItem::Row(_)) {
+                        rows = 1;
+                        let _ = first_row_tx.send(());
+                        break;
+                    }
+                }
+                if rows == 0 {
+                    return Err(invalid_data());
                 }
                 receive.await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
                 while let Some(item) = stream.try_next().await.map_err(map_error)? {

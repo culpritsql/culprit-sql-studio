@@ -128,6 +128,7 @@ pub struct AzureCredential {
     audiences: Mutex<BTreeMap<Audience, AudienceCache>>,
 }
 /// Exhaustive check (no wildcard arm): adding a secret-bearing variant forces a compile error here and enforces `0o077 == 0`.
+#[cfg(unix)]
 fn config_carries_secret(config: &IdentityConfig) -> bool {
     match config {
         IdentityConfig::WorkloadIdentity { .. } => false,
