@@ -1,11 +1,8 @@
-//! Existing PostgreSQL structured decoder, isolated from the source-free XML intake.
+//! Connection-free PostgreSQL structured log intake, delegating framing and decoding to knowledge via Core.
 
-#[cfg(feature = "postgres")]
 use super::*;
-#[cfg(feature = "postgres")]
-use culprit_postgres_provider::structured_logs::{self, ParsedLogBatch, PostgresLogFormat};
+use culprit_core::facts::postgres::{PostgresLogFormat, decode_offline_postgres_logs};
 
-#[cfg(feature = "postgres")]
 pub(super) fn decode(input: &[u8], format: NativeLogFormat, limits: NativeLogLimits, complete: bool) -> DecodedLog {
     let format = match format {
         NativeLogFormat::PostgresJson => PostgresLogFormat::Json,
@@ -15,70 +12,13 @@ pub(super) fn decode(input: &[u8], format: NativeLogFormat, limits: NativeLogLim
             unreachable!("closed MSSQL Extended Events dispatch")
         }
     };
-    let parsed = if complete {
-        structured_logs::parse(input, format, limits)
-    } else {
-        structured_logs::parse_prefix(input, format, limits).map(|page| page.batch)
-    };
-    match parsed {
-        Ok(batch) => safe_rows(batch),
-        Err(problem) => DecodedLog::stopped(problem, ImportedLogRows::Postgres(vec![])),
-    }
-}
-#[cfg(feature = "postgres")]
-fn safe_rows(batch: ParsedLogBatch) -> DecodedLog {
-    let mut issues = batch.issues;
-    let mut observations = vec![];
-    for row in batch.records {
-        let position = row.position;
-        match row.into_observation() {
-            Ok(row) => observations.push(row),
-            Err(_) => issues.push(NativeLogIssue { position, problem: NativeLogProblem::NativeShape }),
-        }
-    }
-    issues.sort_by_key(|issue| issue.position);
+    let batch = decode_offline_postgres_logs(input, format, limits, complete);
     DecodedLog {
-        observations: ImportedLogRows::Postgres(observations),
-        issues,
+        observations: ImportedLogRows::Postgres(batch.observations),
+        issues: batch.issues,
         stopped: batch.stopped,
         records_examined: batch.records_examined,
         non_failure_records: batch.non_failure_records,
         native_events: None,
     }
-}
-
-#[cfg(feature = "postgres")]
-pub(super) fn into_evidence(
-    observations: Vec<structured_logs::PostgresLogFailureObservation>,
-    source: String,
-    observed_from: String,
-    observed_until: String,
-) -> culprit_core::facts::EngineFact {
-    use culprit_core::facts::{EngineFact, PostgresFact};
-    use culprit_model::native_failures::NativeFailureBatch;
-
-    EngineFact::Postgres(PostgresFact::LogFailures(Box::new(NativeFailureBatch {
-        source,
-        observed_from,
-        observed_until,
-        resource: None,
-        observations,
-    })))
-}
-
-pub(super) fn project(
-    evidence: &mut culprit_core::facts::EngineFact,
-    disclosure: culprit_model::AdviceDisclosure,
-) -> culprit_model::error::Result<()> {
-    use culprit_core::facts::{EngineFact, PostgresFact};
-    let EngineFact::Postgres(PostgresFact::LogFailures(input)) = evidence else {
-        return Err(super::invalid_capture());
-    };
-    if input.resource.is_some() {
-        return Err(super::invalid_capture());
-    }
-    if !disclosure.allows_original() {
-        input.redact_for_sharing();
-    }
-    Ok(())
 }

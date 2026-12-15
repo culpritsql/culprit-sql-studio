@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use culprit_core::{BlockNode, Changes, Finding, LiveState, QueryStat, Report, Workload};
+use culprit_core::{Changes, Finding, LiveState, QueryStat, Report, Workload};
 use culprit_model::events::qualified_subject;
 use culprit_model::{
     SensitiveKind,
@@ -19,7 +19,6 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::PlanView;
-use culprit_protocol::Session;
 #[cfg(test)]
 use culprit_workspace::AgentAccess;
 use culprit_workspace::presentation::{
@@ -116,7 +115,12 @@ pub fn findings(
     let locked: Vec<Value> = report
         .locked
         .iter()
-        .map(|l| json!({ "check": l.check.title, "needs": l.missing.iter().copied().map(culprit_core::engines::recorded_capability_label).collect::<Vec<_>>() }))
+        .map(|l| {
+            json!({
+                "check": l.check.title,
+                "needs": l.missing.iter().map(|c| c.label_for_in(engine)).collect::<Vec<_>>(),
+            })
+        })
         .collect();
     json!({
         "scan": scan_header(report, engine, policy, masker),
@@ -200,7 +204,7 @@ fn query_row(w: &Workload, q: &QueryStat, policy: SqlDisclosure) -> Value {
         "db_time_pct": pct(cost.share),
         // Per day only where its runs came that way, over 20 hours or more; null for a burst or a few runs, with the
         // measured runs and their window.
-        "runs_per_day": scans.map(|s| s.per_day(s.runs)).or_else(|| w.runs_per_day_of(q)).map(|v| round(v, 1)),
+        "runs_per_day": cost.runs_per_day.map(|v| round(v, 1)),
         "runs": round(q.executions, 0),
         // How often it ran in words, as the brief says it: a burst by when it ran ("750 runs on Oct 11, 15:51–15:55
         // UTC"), never a rate a day.
@@ -234,7 +238,7 @@ pub fn top_queries(
             .no_workload
             .as_deref()
             .map(|text| policy.opaque(text).to_owned())
-            .unwrap_or_else(|| "This scan has no query history.".into());
+            .unwrap_or_else(|| culprit_model::t!("model.no_query_history"));
         return json!({ "scan": scan_header(report, engine, policy, masker), "queries": [], "note": note });
     };
     json!({
@@ -465,7 +469,11 @@ fn plan_with_insights(view: PlanView<'_>, found: &culprit_model::plan::PlanInsig
             "slowest_operator_ms": summary.slowest_ms.map(|v| round(v, 1)),
             "worst_estimate_operator": summary.worst_estimate_node,
             "worst_estimate_factor": summary.worst_estimate.map(|v| round(v, 1)),
-            "shares": if culprit_model::plan::actual::self_times(plan).is_some() { "share of the time" } else { "share of the estimated cost" },
+            "shares": if culprit_model::plan::actual::self_times(plan).is_some() {
+                culprit_model::t!("mcp.plan.shares_time")
+            } else {
+                culprit_model::t!("mcp.plan.shares_estimated_cost")
+            },
             "last_ran": plan.facts().last_run_at,
         });
     }
@@ -560,29 +568,7 @@ fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, pol
 }
 
 pub(super) fn redact_live_statements(live: &mut LiveState, policy: SqlDisclosure) {
-    fn redact_session(session: &mut Session, policy: SqlDisclosure) {
-        if let Some(sql) = &mut session.sql {
-            *sql = policy.sql(sql).into_owned();
-        }
-    }
-
-    fn redact_node(node: &mut BlockNode, policy: SqlDisclosure) {
-        if let Some(session) = &mut node.context {
-            redact_session(session, policy);
-        }
-        for child in &mut node.children {
-            redact_node(child, policy);
-        }
-    }
-
-    for session in &mut live.sessions {
-        redact_session(session, policy);
-    }
-    if let Some(blocking) = &mut live.blocking {
-        for chain in &mut blocking.chains {
-            redact_node(&mut chain.tree, policy);
-        }
-    }
+    culprit_workspace::presentation::disclosure::redact_live_statements(live, policy);
 }
 
 pub fn live(live: &LiveState, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
@@ -622,26 +608,7 @@ fn selected_tables<'a>(
     wanted: &str,
     owner: culprit_model::ResolvedEngine,
 ) -> Vec<&'a culprit_core::TableStat> {
-    let exact: Vec<_> = tables
-        .iter()
-        .filter(|table| {
-            qualified_subject(&table.schema, &table.name) == wanted || qualified_subject("", &table.name) == wanted
-        })
-        .collect();
-    if !exact.is_empty() {
-        return exact;
-    }
-    let Some(parts) = culprit_model::dialect::catalog_identifier_parts_for_grammar(owner.grammar(), wanted) else {
-        return Vec::new();
-    };
-    tables
-        .iter()
-        .filter(|table| match parts.as_slice() {
-            [name] => name.could_name(&table.name),
-            [schema, name] => schema.could_name(&table.schema) && name.could_name(&table.name),
-            _ => false,
-        })
-        .collect()
+    culprit_model::catalog::select_tables_by(tables, wanted, owner.grammar(), |table| (&table.schema, &table.name))
 }
 
 pub fn tables(
@@ -986,57 +953,37 @@ pub fn events(log: &culprit_workspace::EventLog, policy: SqlDisclosure, masker: 
 
 /// Each metric as average, worst and limit rather than every point; the episodes carry the times.
 pub fn cloud(s: &culprit_model::cloud::CloudSignals, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
-    let metrics: Vec<Value> = s
+    let mut projected = s.clone();
+    culprit_workspace::presentation::disclosure::cloud_signals(&mut projected, policy, masker);
+    let metrics: Vec<Value> = projected
         .series
         .iter()
-        .filter(|m| !m.points.is_empty())
-        .map(|m| {
-            let values: Vec<f64> = m.points.iter().map(|p| p.value).collect();
-            let mean = values.iter().sum::<f64>() / values.len() as f64;
-            let worst = if m.floor {
-                values.iter().copied().fold(f64::INFINITY, f64::min)
-            } else {
-                values.iter().copied().fold(f64::NEG_INFINITY, f64::max)
-            };
-            let latest = m.points.last().map(|p| round(p.value, 2));
-            json!({
+        .filter_map(|m| {
+            let stats = m.summary_stats()?;
+            Some(json!({
                 "metric": m.metric,
-                "label": policy.opaque(&m.label),
+                "label": m.label,
                 "unit": m.unit,
-                "avg": round(mean, 2),
-                if m.floor { "min" } else { "max" }: round(worst, 2),
-                "latest": latest,
+                "avg": round(stats.mean, 2),
+                if m.floor { "min" } else { "max" }: round(stats.worst, 2),
+                "latest": round(stats.latest, 2),
                 "limit": m.limit.map(|l| round(l, 2)),
-                "limit_label": m.limit_label.as_deref().map(|label| policy.opaque(label)),
-            })
-        })
-        .collect();
-    let episodes: Vec<Value> = s
-        .episodes
-        .iter()
-        .map(|ep| {
-            if policy.allows_original() {
-                json!(ep)
-            } else {
-                let mut redacted = ep.clone();
-                redacted.title = policy.opaque(&redacted.title).to_owned();
-                redacted.detail = policy.opaque(&redacted.detail).to_owned();
-                json!(redacted)
-            }
+                "limit_label": m.limit_label,
+            }))
         })
         .collect();
     json!({
-        "provider": s.provider,
-        "service": s.service,
-        "resource": masker.mask_if(policy, SensitiveKind::HostEndpoint, &s.resource),
-        "tier": s.tier.as_deref().map(|tier| policy.opaque(tier)),
-        "start": s.start,
-        "end": s.end,
-        "period_seconds": s.period_seconds,
-        "summary": policy.opaque(&s.summary),
-        "episodes": episodes,
+        "provider": projected.provider,
+        "service": projected.service,
+        "resource": projected.resource,
+        "tier": projected.tier,
+        "start": projected.start,
+        "end": projected.end,
+        "period_seconds": projected.period_seconds,
+        "summary": projected.summary,
+        "episodes": projected.episodes,
         "metrics": metrics,
-        "notes": s.notes.iter().map(|note| policy.opaque(note)).collect::<Vec<_>>(),
+        "notes": projected.notes,
     })
 }
 

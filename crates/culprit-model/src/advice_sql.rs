@@ -2220,6 +2220,10 @@ mod tests {
             explain_aggregate_run_variation: false,
             retains_statement_family_entries: false,
             monitoring: crate::MonitoringProfile::EMPTY,
+            session_states: &[],
+            is_public_progress_phase: crate::profile::no_public_progress_text,
+            is_public_progress_phase_basis: crate::profile::no_public_progress_text,
+            is_public_progress_wait: crate::profile::no_public_progress_text,
         };
         static PRODUCTS: [crate::products::ProductDescriptor; 1] = [crate::products::ProductDescriptor {
             id: "advice-test",

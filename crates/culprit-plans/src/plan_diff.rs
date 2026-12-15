@@ -1098,6 +1098,35 @@ fn initial(op: &str) -> &'static str {
     if op.chars().next().is_some_and(|c| "AEIOUaeiou".contains(c)) { "vowel" } else { "consonant" }
 }
 
+/// Summarize the primary access or operator change between two plans, humanizing generated primary-key names
+/// through `a`'s dialect using `primary_key_label`.
+pub fn what_differs_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    a: &PlanWire<F>,
+    b: &PlanWire<F>,
+    scope: PlanScope<'_, F, E>,
+    primary_key_label: &str,
+) -> culprit_model::error::Result<Option<String>> {
+    let [admitted_a, _] = scope.open_pair(a, b)?;
+    let diff = crate::compare_in(
+        (a, &t!("core.plan_diff.name.plan_a")),
+        (b, &t!("core.plan_diff.name.plan_b")),
+        crate::CompareCatalogs::default(),
+        scope,
+    )?;
+    Ok(diff
+        .changes
+        .iter()
+        .find(|c| c.kind == ChangeKind::Access)
+        .or_else(|| diff.changes.iter().find(|c| c.kind == ChangeKind::Operator))
+        .map(|c| {
+            culprit_model::dialect::humanize_generated_constraints_with_dialect(
+                admitted_a.policy().dialect(),
+                &c.title,
+                primary_key_label,
+            )
+        }))
+}
+
 #[cfg(test)]
 #[test]
 fn export_types() {

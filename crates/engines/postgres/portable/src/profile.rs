@@ -100,6 +100,24 @@ const READ_PER_RUN_KEY: &str = key!("common.metric.pages_read_per_run");
 const PRESERVES_INDEX_NAME_CASE: bool = false;
 const REQUIRES_SHARDING_FOR_INDEX_CATALOG: bool = false;
 
+#[cfg(feature = "native-profile")]
+fn is_public_postgres_progress_basis(basis: &str) -> bool {
+    const VIEWS: &[&str] = &[
+        "pg_stat_progress_vacuum",
+        "pg_stat_progress_analyze",
+        "pg_stat_progress_cluster",
+        "pg_stat_progress_create_index",
+        "pg_stat_progress_copy",
+        "pg_stat_progress_basebackup",
+    ];
+    VIEWS.iter().any(|&view| basis == t!("provider.postgres.progress.basis", view = view))
+}
+
+#[cfg(not(feature = "native-profile"))]
+fn is_public_postgres_progress_basis(_: &str) -> bool {
+    false
+}
+
 pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
         public_editions: &[],
@@ -107,6 +125,21 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
         check_family: None,
         saved_product: None,
         external_history_hint: None,
+        url_schemes: &["postgres:", "postgresql:", "jdbc:postgresql:"],
+        semicolon_jdbc_schemes: &[],
+        jtds_jdbc_schemes: &[],
+        supports_libpq_properties: true,
+        supports_ado_server_properties: false,
+        ado_host_keyword_selects_engine: true,
+        compatible_wire_engines: &[],
+        inferred_host_suffixes: &[],
+        inferred_host_tokens: &["postgres"],
+        passwordless_cloud_host_promotes_to_entra: false,
+        ads_default_provider: false,
+        ads_providers: &["PGSQL", "POSTGRES", "POSTGRESQL"],
+        dbeaver_matches_driver: |driver| driver.contains("postgres"),
+        datagrip_matches_driver: |driver| driver.contains("postgres"),
+        parse_server_endpoint: None,
     },
     selection_aliases: &[],
     connection_options: &[
@@ -616,6 +649,10 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     explain_aggregate_run_variation: true,
     retains_statement_family_entries: true,
     monitoring: PLAN_POLICY.monitoring,
+    session_states: family::SESSION_STATES,
+    is_public_progress_phase: family::is_public_maintenance_phase,
+    is_public_progress_phase_basis: is_public_postgres_progress_basis,
+    is_public_progress_wait: family::is_public_progress_wait,
 };
 
 pub static PROFILE: Profile = Profile {

@@ -286,6 +286,14 @@ impl<Facts> Finding<Facts> {
     pub fn metric(&self, key: &MetricKey) -> Option<&Metric> {
         self.metrics.iter().find(|metric| metric.is(key.as_str()))
     }
+
+    /// Typed diagnostic rule identifier (`facts.rule_id` when populated, falling back to `self.check`).
+    pub fn rule_id(&self) -> &str
+    where
+        Facts: RecordedFindingMessages,
+    {
+        self.facts.finding_rule_id().unwrap_or_else(|| self.check.as_str())
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]

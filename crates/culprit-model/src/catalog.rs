@@ -97,6 +97,50 @@ impl TableMatch {
     }
 }
 
+/// Resolve a user-supplied table selector against `tables`: exact display-name match (`schema.name` or `name`)
+/// first, then grammar-aware SQL identifier parts.
+pub fn select_tables_by<'a, T>(
+    tables: &'a [T],
+    wanted: &str,
+    grammar: &crate::GrammarProfile,
+    identity: impl Fn(&T) -> (&str, &str),
+) -> Vec<&'a T> {
+    use crate::events::qualified_subject;
+    let exact: Vec<_> = tables
+        .iter()
+        .filter(|table| {
+            let (schema, name) = identity(table);
+            qualified_subject(schema, name) == wanted || qualified_subject("", name) == wanted
+        })
+        .collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    let Some(parts) = crate::dialect::catalog_identifier_parts_for_grammar(grammar, wanted) else {
+        return Vec::new();
+    };
+    tables
+        .iter()
+        .filter(|table| {
+            let (schema, name) = identity(table);
+            match parts.as_slice() {
+                [only] => only.could_name(name),
+                [wanted_schema, wanted_name] => wanted_schema.could_name(schema) && wanted_name.could_name(name),
+                _ => false,
+            }
+        })
+        .collect()
+}
+
+/// Resolve a user-supplied table selector against [`TableStat`] measurements.
+pub fn selected_tables<'a, Storage>(
+    tables: &'a [TableStat<Storage>],
+    wanted: &str,
+    grammar: &crate::GrammarProfile,
+) -> Vec<&'a TableStat<Storage>> {
+    select_tables_by(tables, wanted, grammar, |table| (&table.schema, &table.name))
+}
+
 impl<Storage> TableMeasurements<Storage> {
     /// Rebind only the storage detail while keeping the observed columns and their original values.
     pub fn map_storage<T>(self, project: impl FnOnce(Storage) -> T) -> TableStat<T> {

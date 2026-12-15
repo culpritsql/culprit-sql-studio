@@ -50,17 +50,7 @@ fn dashboard_live_reply(
     roster: &culprit_model::Roster,
     reply: culprit_core::DashboardLive,
 ) -> Result<culprit_model::PresentedJson> {
-    roster.admit_value(&reply)?;
-    if let Some(live) = &reply.live {
-        let expected = &reply.dashboard.engine;
-        let targets = [
-            live.activity_census.as_ref().map(|census| &census.source.target),
-            live.session_census.as_ref().map(|census| &census.context.target),
-        ];
-        if targets.into_iter().flatten().any(|target| &target.engine() != expected) {
-            return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
-        }
-    }
+    culprit_workspace::validate_dashboard_live(roster, &reply)?;
     granted(roster, &reply)
 }
 /// Where the latest scan's database time went, by wait category with the queries behind each.

@@ -220,6 +220,47 @@ pub struct TableFullTextReport {
     pub limitations: Vec<String>,
 }
 
+#[cfg(feature = "native-profile")]
+impl TableFullTextReport {
+    /// Canonical catalog-state limitation strings for a full-text table report.
+    pub fn state_limitations(source_state: Option<SourceState>, read_complete: Option<bool>) -> Vec<String> {
+        let mut limitations = Vec::new();
+        if source_state.is_none() {
+            limitations.push(culprit_model::t!("view.table_full_text.limit.source_unknown"));
+        }
+        if source_state == Some(SourceState::Partial) {
+            limitations.push(culprit_model::t!("view.table_full_text.limit.partial"));
+        }
+        if read_complete == Some(false) {
+            limitations.push(culprit_model::t!("view.table_full_text.limit.read"));
+        }
+        limitations
+    }
+
+    /// Project `(source_reason, limitations)` for disclosure without discarding Knowledge's `limitations` list.
+    pub fn disclosed_source_and_limitations(
+        &self,
+        policy: culprit_model::disclosure::SqlDisclosure,
+    ) -> (Option<culprit_model::i18n::ReportText>, Vec<String>) {
+        if policy.allows_original() {
+            (self.source_reason.clone(), self.limitations.clone())
+        } else {
+            let known = Self::state_limitations(self.source_state, self.read_complete);
+            let mut limitations: Vec<String> = self
+                .limitations
+                .iter()
+                .map(|text| if known.contains(text) { text.clone() } else { policy.opaque(text).to_owned() })
+                .collect();
+            for item in known {
+                if !limitations.contains(&item) {
+                    limitations.push(item);
+                }
+            }
+            (None, limitations)
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
@@ -256,6 +297,54 @@ pub struct TableTemporalReport {
     pub qualification: String,
     pub entries: Vec<TableTemporalEntry>,
     pub limitations: Vec<String>,
+}
+
+#[cfg(feature = "native-profile")]
+impl TableTemporalReport {
+    /// Canonical catalog-state limitation strings for a temporal table report.
+    pub fn state_limitations(source_state: Option<SourceState>, read_complete: Option<bool>) -> Vec<String> {
+        let mut limitations = vec![culprit_model::t!("view.table_temporal.limit.history")];
+        if let Some(qualification) = table_source_qualification(source_state) {
+            limitations.push(qualification);
+        }
+        if read_complete == Some(false) {
+            limitations.push(culprit_model::t!("view.table_temporal.limit.read"));
+        }
+        limitations
+    }
+
+    /// Project `(source_reason, limitations)` for disclosure without discarding Knowledge's `limitations` list.
+    pub fn disclosed_source_and_limitations(
+        &self,
+        policy: culprit_model::disclosure::SqlDisclosure,
+    ) -> (Option<culprit_model::i18n::ReportText>, Vec<String>) {
+        if policy.allows_original() {
+            (self.source_reason.clone(), self.limitations.clone())
+        } else {
+            let known = Self::state_limitations(self.source_state, self.read_complete);
+            let mut limitations: Vec<String> = self
+                .limitations
+                .iter()
+                .map(|text| if known.contains(text) { text.clone() } else { policy.opaque(text).to_owned() })
+                .collect();
+            for item in known {
+                if !limitations.contains(&item) {
+                    limitations.push(item);
+                }
+            }
+            (None, limitations)
+        }
+    }
+}
+
+/// Qualification note for the `tables` catalog source state shared across MSSQL table catalog projections.
+#[cfg(feature = "native-profile")]
+pub fn table_source_qualification(state: Option<SourceState>) -> Option<String> {
+    match state {
+        Some(SourceState::Partial) => Some(culprit_model::t!("view.table_catalog.partial")),
+        None => Some(culprit_model::t!("view.table_catalog.unknown_source")),
+        _ => None,
+    }
 }
 
 /// Availability of a selected native catalog projection, independent of presence, configuration or health.

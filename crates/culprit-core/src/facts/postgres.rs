@@ -94,6 +94,7 @@ pub(super) trait PostgresRecords {
     ) -> bool;
     fn snapshot_collection(&self, snapshot: &StateSnapshotDescription) -> TelemetryCollection;
     fn snapshot_scope_covers_request(&self, snapshot: &StateSnapshotDescription) -> bool;
+    fn project_unowned_failures(&mut self, disclosure: culprit_model::AdviceDisclosure) -> bool;
 }
 
 impl PostgresRecords for PostgresFact {
@@ -221,6 +222,19 @@ impl PostgresRecords for PostgresFact {
             PostgresFact::TimescaleJobsScope { metadata } => timescale_metadata_matches_snapshot(metadata, snapshot),
             _ => false,
         }
+    }
+
+    fn project_unowned_failures(&mut self, disclosure: culprit_model::AdviceDisclosure) -> bool {
+        let PostgresFact::LogFailures(input) = self else {
+            return false;
+        };
+        if input.resource.is_some() {
+            return false;
+        }
+        if !disclosure.allows_original() {
+            input.redact_for_sharing();
+        }
+        true
     }
 }
 
@@ -461,4 +475,55 @@ impl From<crate::telemetry::PostgresReadableSecondaryRecoveryPoint> for EngineFa
     fn from(point: crate::telemetry::PostgresReadableSecondaryRecoveryPoint) -> Self {
         PostgresFact::ReadableSecondaryRecovery(Box::new(point)).into()
     }
+}
+
+pub use culprit_postgres_knowledge::native_failures::structured_logs::{
+    DecodedOfflineLogBatch, PostgresLogFailureObservation as OfflinePostgresLogObservation, PostgresLogFormat,
+    decode_offline_batch as decode_offline_postgres_logs,
+};
+
+/// Build and validate an unowned PostgreSQL offline log-failures fact without exposing `EngineFact` variant assembly.
+pub fn unowned_log_failures_fact(
+    observations: Vec<PostgresLogFailureObservation>,
+    source: String,
+    observed_from: String,
+    observed_until: String,
+) -> Option<EngineFact> {
+    let fact =
+        EngineFact::Postgres(PostgresFact::LogFailures(Box::new(culprit_model::native_failures::NativeFailureBatch {
+            source,
+            observed_from,
+            observed_until,
+            resource: None,
+            observations,
+        })));
+    fact.is_valid_native_failures_read().then_some(fact)
+}
+
+/// Decode one file-feed page of PostgreSQL structured logs into operational telemetry records (`Issue 5`).
+pub fn decode_postgres_log_feed_page(
+    format: PostgresLogFormat,
+    bytes: &[u8],
+    eof: bool,
+    limits: culprit_model::plan::NativeLogLimits,
+    epoch_rfc3339: &str,
+    row_source: &str,
+) -> culprit_model::error::Result<(Vec<TelemetryRecord>, usize)> {
+    let (observations, consumed) = culprit_postgres_knowledge::native_failures::structured_logs::decode_feed_page(
+        format,
+        bytes,
+        eof,
+        limits,
+        epoch_rfc3339,
+    )?;
+    let mut records = Vec::with_capacity(observations.len());
+    for row in observations {
+        let key = row.key()?;
+        records.push(TelemetryRecord::Operational(Observation::sample(
+            row_source,
+            key,
+            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::PostgresLog(Box::new(row)))),
+        )));
+    }
+    Ok((records, consumed))
 }

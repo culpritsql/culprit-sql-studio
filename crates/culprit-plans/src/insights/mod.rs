@@ -172,6 +172,16 @@ impl<'a> PlanInput<'a> {
     }
 }
 
+/// Downgrade structural-only plan insights when no matched statement execution metrics exist:
+/// every item's severity drops to [`Severity::Low`], executable `fix_sql` is withheld, and `scan_context` is marked.
+pub fn structural_fallback_insights(mut items: Vec<PlanInsight>, note: String) -> PlanInsights {
+    for item in &mut items {
+        item.severity = Severity::Low;
+        item.fix_sql = None;
+    }
+    PlanInsights { scan_context: Some(true), items, note: Some(note) }
+}
+
 pub fn annotate_in(view: PlanInput<'_>) -> PlanInsights {
     annotation_for(view)
 }

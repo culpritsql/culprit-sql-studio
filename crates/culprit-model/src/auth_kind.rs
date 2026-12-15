@@ -82,6 +82,18 @@ impl AuthKind {
     pub fn unsupported_error(&self) -> Error {
         Error::new(ErrorCode::Unsupported, format!("Unsupported authentication method: {}", self.as_str()))
     }
+
+    /// Localized display label for built-in authentication kinds, falling back to the canonical slug for custom providers.
+    #[cfg(not(culprit_browser_catalog))]
+    pub fn label(&self) -> String {
+        match self.as_str() {
+            "entra" => crate::t!("cli.auth.entra"),
+            "aws-iam" => crate::t!("cli.auth.aws_iam"),
+            "password" => crate::t!("cli.auth.password"),
+            "none" => crate::t!("cli.auth.none"),
+            other => other.to_owned(),
+        }
+    }
 }
 
 impl Default for AuthKind {

@@ -39,7 +39,7 @@ use culprit_protocol::{CollectionStop, SampleHistoryHeader};
 use culprit_sqlite_knowledge::evidence::SqliteFact;
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 pub use mssql::MssqlFact;
-use mssql::{MssqlCaptureFact, MssqlReportFact, sharing::SharedSnapshot};
+use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact, sharing::SharedSnapshot};
 pub use mysql::MysqlFact;
 use mysql::MysqlRecords;
 pub use postgres::PostgresFact;
@@ -1032,6 +1032,24 @@ impl SelectionTarget<crate::telemetry::ActivityObservation> for EngineFact {
         match self {
             Self::Mssql(fact) => fact.selection_requires_authenticated_parent(),
             Self::Mysql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
+        }
+    }
+}
+
+impl EngineFact {
+    /// Verify and project an unowned offline native-failures batch (`PostgresLog` or `ExtendedEvents`) for display.
+    pub fn project_unowned_native_failures(
+        &mut self,
+        expected_engine: &culprit_model::EngineId,
+        disclosure: culprit_model::AdviceDisclosure,
+    ) -> bool {
+        if &self.engine() != expected_engine {
+            return false;
+        }
+        match self {
+            Self::Mssql(fact) => fact.project_unowned_failures(disclosure),
+            Self::Postgres(fact) => fact.project_unowned_failures(disclosure),
+            Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => false,
         }
     }
 }

@@ -67,6 +67,7 @@ pub use rules::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use rules::{RetainedParameterMechanism, retained_parameter_mechanism};
 pub use type_schema::*;
+pub use view::project_current_type_schema_json;
 #[cfg(feature = "plan-codecs")]
 pub use xml_failure::XmlFailure;
 

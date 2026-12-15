@@ -113,6 +113,10 @@ pub struct FindingFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plan_baseline: Option<crate::reports::digest::PlanBaseline>,
+    /// Typed diagnostic rule identifier when a check emits sub-rules (such as `sql-lint:<rule>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rule_id: Option<String>,
 }
 
 /// Recorded catalog messages for finding prose and metric texts so redaction masks arguments by their declared kind.
@@ -314,11 +318,19 @@ impl From<FindingMessageError> for crate::Error {
 /// Expose portable recorded finding messages from a finding's `Facts` payload for wire-read validation.
 pub trait RecordedFindingMessages {
     fn finding_messages(&self) -> Option<&FindingMessages>;
+
+    fn finding_rule_id(&self) -> Option<&str> {
+        None
+    }
 }
 
 impl RecordedFindingMessages for FindingFacts {
     fn finding_messages(&self) -> Option<&FindingMessages> {
         Some(&self.messages)
+    }
+
+    fn finding_rule_id(&self) -> Option<&str> {
+        self.rule_id.as_deref()
     }
 }
 
@@ -511,6 +523,19 @@ pub struct StatementEvidence {
     pub start: usize,
     pub end: usize,
     pub line: usize,
+}
+
+pub type StatementSpan = StatementEvidence;
+
+impl StatementEvidence {
+    /// Resolve the 1-based line number in `sql` when its UTF-16 slice `[start..end]` still matches `self.sql`.
+    pub fn locate_line(&self, sql: &str) -> Option<usize> {
+        if self.end < self.start {
+            return None;
+        }
+        let units: Vec<u16> = sql.encode_utf16().skip(self.start).take(self.end - self.start).collect();
+        (units.len() == self.end - self.start && String::from_utf16_lossy(&units) == self.sql).then_some(self.line)
+    }
 }
 
 /// Why a finding's verify step says there is nothing to check for now ([`FindingFacts::nothing_to_check`]).
@@ -1429,5 +1454,43 @@ mod tests {
                 "non-JSON serialization with {over_size} entries must fail"
             );
         }
+    }
+
+    #[test]
+    fn statement_span_locate_line_validates_utf16_slice_and_finding_rule_id_falls_back_to_check() {
+        let header = "-- 😀\nSELECT 1;\n";
+        let stmt = "CREATE INDEX idx_orders ON orders (created_at);";
+        let sql = format!("{header}{stmt}\n");
+        let start = header.encode_utf16().count();
+        let span = StatementSpan { sql: stmt.into(), start, end: start + stmt.encode_utf16().count(), line: 3 };
+        assert_eq!(span.locate_line(&sql), Some(3));
+        assert_eq!(span.locate_line(&format!("-- shift\n{sql}")), None);
+
+        let check = crate::CheckId::parse("sql-lint").unwrap();
+        let id = crate::FindingId::new(&check, "blocking-index:orders").unwrap();
+        let mut finding = crate::finding::Finding {
+            id,
+            check,
+            category: crate::finding::Category::Indexes,
+            severity: crate::Severity::Medium,
+            actionability: Default::default(),
+            confidence: crate::finding::Confidence::High,
+            title: "title".into(),
+            summary: "summary".into(),
+            subject: crate::finding::Subject { kind: crate::finding::SubjectKind::Table, name: "orders".into() },
+            impact: Default::default(),
+            metrics: Vec::new(),
+            queries: Vec::new(),
+            fix: None,
+            verify: Vec::new(),
+            verification_basis: Default::default(),
+            caveats: Vec::new(),
+            last_seen: None,
+            inactive: false,
+            facts: FindingFacts::default(),
+        };
+        assert_eq!(finding.rule_id(), "sql-lint");
+        finding.facts.rule_id = Some("sql-lint:blocking-index".into());
+        assert_eq!(finding.rule_id(), "sql-lint:blocking-index");
     }
 }

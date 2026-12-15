@@ -9,7 +9,6 @@ pub enum SessionIdFormat {
     NativeIdAndGeneration,
 }
 
-#[cfg(feature = "native-profile")]
 impl SessionIdFormat {
     pub fn display(self, id: &str, generation: &str) -> String {
         match self {

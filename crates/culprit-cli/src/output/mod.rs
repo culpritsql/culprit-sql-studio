@@ -391,13 +391,7 @@ impl Out {
         }
         for &(d, owner) in found {
             let env = environment_word(d.environment);
-            let auth = match d.auth.as_str() {
-                "entra" => t!("cli.auth.entra"),
-                "aws-iam" => t!("cli.auth.aws_iam"),
-                "password" => t!("cli.auth.password"),
-                "none" => t!("cli.auth.none"),
-                other => other.to_owned(),
-            };
+            let auth = d.auth.label();
             let status = match (&d.saved_as, saved.iter().any(|s| s.name == d.alias)) {
                 (Some(name), _) => self.paint(DIM, &t!("cli.saved_as", name = name)),
                 (None, true) => self.paint(GREEN, &t!("cli.saved")),
@@ -739,25 +733,10 @@ impl Out {
         }
         let list: Vec<&Finding> = active.iter().chain(stopped.iter()).copied().collect();
         if !report.assessments.is_empty() {
-            let assessed = report
-                .assessments
-                .iter()
-                .filter(|a| a.status == culprit_model::check_evidence::CheckStatus::Assessed)
-                .count();
-            let limited = report
-                .assessments
-                .iter()
-                .filter(|a| {
-                    matches!(
-                        a.status,
-                        culprit_model::check_evidence::CheckStatus::Unavailable
-                            | culprit_model::check_evidence::CheckStatus::InsufficientEvidence
-                    ) || (a.status == culprit_model::check_evidence::CheckStatus::Findings && a.reason.is_some())
-                })
-                .count();
+            let counts = culprit_model::check_evidence::assessment_counts(&report.assessments);
             let coverage = format!(
                 "{} {}",
-                t!("cli.findings.coverage", assessed = assessed, limited = limited),
+                t!("cli.findings.coverage", assessed = counts.assessed, limited = counts.limited),
                 t!("cli.findings.coverage_json")
             );
             println!("\n{}", self.paint(DIM, &coverage));
@@ -859,11 +838,10 @@ impl Out {
             let short = preview.split_whitespace().collect::<Vec<_>>().join(" ");
             // A burst, or fewer runs than days, has no rate a day: when it ran is said after the statement.
             let burst = w.cadence(q).is_burst();
-            let runs = match w.scans_of(q).filter(|_| !burst) {
-                Some(s) => Some(s.per_day(s.runs)),
-                None if short_window && !burst => Some(q.executions),
-                None => w.runs_per_day_of(q),
-            };
+            let runs = w
+                .cost_of(q)
+                .runs_per_day
+                .or_else(|| (short_window && !burst && w.observed_activity(q).is_none()).then_some(q.executions));
             let ran =
                 if runs.is_none() { self.paint(DIM, &format!("  ({})", w.how_often_of(q))) } else { String::new() };
             println!(
@@ -977,10 +955,7 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
         "db_time_share": w.map(|w| w.statement_share(q)),
         // Per day only from a day's worth of history (20 hours); `runs` and `window_hours` are what was measured.
         // Null for a burst or fewer runs than days, said in `how_often` by when it ran.
-        "runs_per_day": w.and_then(|w| match w.scans_of(q).filter(|_| !w.cadence(q).is_burst()) {
-            Some(s) => Some(s.per_day(s.runs)),
-            None => w.runs_per_day_of(q),
-        }),
+        "runs_per_day": w.and_then(|w| w.cost_of(q).runs_per_day),
         "how_often": w.map(|w| w.cost_of(q).runs),
         "window_hours": w.and_then(|w| w.measurement_hours()),
         "measured_over": w.and_then(|w| w.scans_of(q)).map(|s| s.phrase()),

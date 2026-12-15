@@ -45,7 +45,9 @@ impl SourceLabelPolicy for CoreSourceLabelPolicy<'_> {
     }
 
     fn transaction_states(&self) -> &'static [&'static str] {
-        self.native.transaction_states()
+        self.native
+            .record_profile()
+            .map_or_else(|| self.native.transaction_states(), |profile| profile.session_states())
     }
 
     fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {

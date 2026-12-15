@@ -52,3 +52,47 @@ impl CheckAssessment {
         matches.next().is_none().then_some(assessment)
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AssessmentCounts {
+    pub assessed: usize,
+    pub limited: usize,
+}
+
+/// Count checks assessed clean (`Assessed`) vs checks limited by unavailable or insufficient evidence.
+pub fn assessment_counts(assessments: &[CheckAssessment]) -> AssessmentCounts {
+    let mut counts = AssessmentCounts::default();
+    for assessment in assessments {
+        match assessment.status {
+            CheckStatus::Assessed => counts.assessed += 1,
+            CheckStatus::Unavailable | CheckStatus::InsufficientEvidence => counts.limited += 1,
+            CheckStatus::Findings | CheckStatus::NotApplicable => {}
+        }
+    }
+    counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CheckId;
+
+    #[test]
+    fn assessment_counts_separates_clean_assessed_from_evidence_limited_checks() {
+        let item = |id: &str, status| CheckAssessment {
+            check: CheckId::parse(id).unwrap(),
+            title: id.into(),
+            status,
+            reason: None,
+            assessed_queries: Vec::new(),
+        };
+        let list = [
+            item("a", CheckStatus::Assessed),
+            item("b", CheckStatus::Findings),
+            item("c", CheckStatus::Unavailable),
+            item("d", CheckStatus::InsufficientEvidence),
+            item("e", CheckStatus::NotApplicable),
+        ];
+        assert_eq!(assessment_counts(&list), AssessmentCounts { assessed: 1, limited: 2 });
+    }
+}

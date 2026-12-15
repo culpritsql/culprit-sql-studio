@@ -526,6 +526,111 @@ pub fn scoped_signal_label(_: &str, _: culprit_model::SignalScope) -> Option<cul
     None
 }
 
+/// Closed set of PostgreSQL and YSQL `pg_stat_activity.state` session/transaction states safe for disclosure.
+pub const SESSION_STATES: &[&str] =
+    &["active", "idle", "idle in transaction", "idle in transaction (aborted)", "fastpath function call", "disabled"];
+
+const PUBLIC_LOCK_EVENTS: &[&str] = &[
+    "relation",
+    "extend",
+    "page",
+    "tuple",
+    "transactionid",
+    "virtualxid",
+    "speculative token",
+    "object",
+    "userlock",
+    "advisory",
+    "frozenid",
+    "applytransaction",
+];
+
+pub const MAINTENANCE_COMMANDS: &[&str] = &[
+    "VACUUM",
+    "VACUUM FULL",
+    "ANALYZE",
+    "CLUSTER",
+    "CREATE INDEX",
+    "CREATE INDEX CONCURRENTLY",
+    "REINDEX",
+    "REINDEX CONCURRENTLY",
+    "COPY FROM",
+    "COPY TO",
+    "BASE BACKUP",
+];
+
+pub const MAINTENANCE_PHASES: &[&str] = &[
+    "initializing",
+    "scanning heap",
+    "vacuuming indexes",
+    "vacuuming heap",
+    "cleaning up indexes",
+    "truncating heap",
+    "performing final cleanup",
+    "acquiring sample rows",
+    "acquiring inherited sample rows",
+    "computing statistics",
+    "computing extended statistics",
+    "finalizing analyze",
+    "seq scanning heap",
+    "index scanning heap",
+    "sorting tuples",
+    "writing new heap",
+    "swapping relation files",
+    "rebuilding index",
+    "waiting for writers before build",
+    "building index",
+    "building index: initializing",
+    "building index: scanning table",
+    "building index: sorting live tuples",
+    "building index: loading tuples in tree",
+    "waiting for writers before validation",
+    "index validation: scanning index",
+    "index validation: sorting tuples",
+    "index validation: scanning table",
+    "waiting for old snapshots",
+    "waiting for readers before marking dead",
+    "waiting for readers before dropping",
+    "waiting for checkpoint to finish",
+    "estimating backup size",
+    "streaming database files",
+    "waiting for wal archiving to finish",
+    "transferring wal files",
+    "backfilling",
+];
+
+/// Closed built-in PostgreSQL / YSQL PascalCase wait-event identifier (`ClientWrite`, `DataFileRead`, `WALWrite`).
+pub fn is_pascal_wait_event(event: &str) -> bool {
+    !event.is_empty()
+        && event.len() <= 48
+        && event.as_bytes()[0].is_ascii_uppercase()
+        && event.bytes().all(|b| b.is_ascii_alphanumeric())
+        && event.bytes().any(|b| b.is_ascii_lowercase())
+}
+
+/// Closed PostgreSQL `wait_event_type: wait_event` validator that withholds custom extension tranches and object names.
+pub fn is_public_progress_wait(wait: &str) -> bool {
+    let Some((kind, event)) = wait.split_once(": ") else {
+        return false;
+    };
+    match kind {
+        "Lock" => PUBLIC_LOCK_EVENTS.contains(&event),
+        "Activity" | "BufferPin" | "Client" | "IO" | "IPC" | "LWLock" | "Timeout" => is_pascal_wait_event(event),
+        _ => false,
+    }
+}
+
+/// Closed PostgreSQL `pg_stat_progress_*` phase validator (`<COMMAND>: <phase>` or `<phase>`).
+pub fn is_public_maintenance_phase(phase: &str) -> bool {
+    if MAINTENANCE_PHASES.contains(&phase) {
+        return true;
+    }
+    let Some((command, step)) = phase.split_once(": ") else {
+        return false;
+    };
+    MAINTENANCE_COMMANDS.contains(&command) && MAINTENANCE_PHASES.contains(&step)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

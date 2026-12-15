@@ -980,11 +980,19 @@ impl FileIo {
     }
 
     pub fn avg_read_ms(&self) -> Option<f64> {
-        self.read_ms.filter(|_| self.reads > 0.0).map(|ms| ms / self.reads)
+        self.read_ms
+            .filter(|ms| {
+                self.context.is_valid() && self.reads.is_finite() && self.reads > 0.0 && ms.is_finite() && *ms >= 0.0
+            })
+            .map(|ms| ms / self.reads)
     }
 
     pub fn avg_write_ms(&self) -> Option<f64> {
-        self.write_ms.filter(|_| self.writes > 0.0).map(|ms| ms / self.writes)
+        self.write_ms
+            .filter(|ms| {
+                self.context.is_valid() && self.writes.is_finite() && self.writes > 0.0 && ms.is_finite() && *ms >= 0.0
+            })
+            .map(|ms| ms / self.writes)
     }
 }
 

@@ -18,28 +18,32 @@ use ts_rs::TS;
 /// Decoded rows from one explicitly selected input. No supplied file claims a shared resource.
 pub enum ImportedLogRows {
     Mssql(Vec<MssqlExtendedEventObservation>),
-    #[cfg(feature = "postgres")]
-    Postgres(Vec<culprit_postgres_provider::structured_logs::PostgresLogFailureObservation>),
+    Postgres(Vec<culprit_core::facts::postgres::OfflinePostgresLogObservation>),
 }
 
 impl ImportedLogRows {
     pub fn is_empty(&self) -> bool {
         match self {
             Self::Mssql(rows) => rows.is_empty(),
-            #[cfg(feature = "postgres")]
             Self::Postgres(rows) => rows.is_empty(),
         }
     }
 
     pub fn into_evidence(self, source: String, observed_from: String, observed_until: String) -> Option<EngineFact> {
-        let evidence = match self {
-            Self::Mssql(observations) => mssql::into_evidence(observations, source, observed_from, observed_until),
-            #[cfg(feature = "postgres")]
-            Self::Postgres(observations) => {
-                postgres::into_evidence(observations, source, observed_from, observed_until)
-            }
-        };
-        evidence.is_valid_native_failures_read().then_some(evidence)
+        match self {
+            Self::Mssql(observations) => culprit_core::facts::mssql::unowned_extended_events_fact(
+                observations,
+                source,
+                observed_from,
+                observed_until,
+            ),
+            Self::Postgres(observations) => culprit_core::facts::postgres::unowned_log_failures_fact(
+                observations,
+                source,
+                observed_from,
+                observed_until,
+            ),
+        }
     }
 }
 
@@ -53,6 +57,13 @@ pub enum NativeLogFormat {
     MssqlExtendedEventsXml,
     /// Explicit binary SQL Server Extended Events (.xel) artifact; XML text is refused on this route.
     MssqlExtendedEventsXel,
+}
+
+impl NativeLogFormat {
+    /// Typed refusal when an embedding host disables or refuses a native log format.
+    pub fn unsupported_error(self) -> Error {
+        Error::new(ErrorCode::Unsupported, t!("native_logs.unsupported_format"))
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -127,10 +138,10 @@ pub fn prepare_presentation(
         || analysis.native_events.as_ref().is_some_and(|events| {
             events.deadlocks.iter().any(|entry| entry.graph.advice_engine().is_some_and(|id| id != input.engine))
         })
+        || !analysis.evidence.project_unowned_native_failures(input.engine, disclosure)
     {
         return Err(invalid_capture());
     }
-    (input.project)(&mut analysis.evidence, disclosure)?;
     Ok((analysis, culprit_model::AdvicePresentation::for_owner(disclosure, owner)))
 }
 
@@ -277,18 +288,7 @@ struct DecodedLog {
     non_failure_records: u32,
     native_events: Option<ImportedNativeEvents>,
 }
-impl DecodedLog {
-    fn stopped(problem: NativeLogProblem, observations: ImportedLogRows) -> Self {
-        Self {
-            observations,
-            issues: vec![],
-            stopped: Some(problem),
-            records_examined: 0,
-            non_failure_records: 0,
-            native_events: None,
-        }
-    }
-}
+
 fn decode(
     input: &[u8],
     format: NativeLogFormat,
@@ -296,24 +296,11 @@ fn decode(
     complete: bool,
     artifact: &str,
 ) -> Result<DecodedLog> {
-    match format {
-        NativeLogFormat::MssqlExtendedEventsXml => Ok(mssql::decode(input, limits, artifact)),
-        NativeLogFormat::MssqlExtendedEventsXel => Ok(mssql::decode_xel(input, limits, artifact)),
-        _ => decode_postgres(input, format, limits, complete),
-    }
-}
-#[cfg(feature = "postgres")]
-fn decode_postgres(
-    input: &[u8],
-    format: NativeLogFormat,
-    limits: NativeLogLimits,
-    complete: bool,
-) -> Result<DecodedLog> {
-    Ok(postgres::decode(input, format, limits, complete))
-}
-#[cfg(not(feature = "postgres"))]
-fn decode_postgres(_: &[u8], _: NativeLogFormat, _: NativeLogLimits, _: bool) -> Result<DecodedLog> {
-    Err(Error::new(ErrorCode::Unsupported, t!("native_logs.unsupported_format")))
+    Ok(match format {
+        NativeLogFormat::MssqlExtendedEventsXml => mssql::decode(input, limits, artifact),
+        NativeLogFormat::MssqlExtendedEventsXel => mssql::decode_xel(input, limits, artifact),
+        _ => postgres::decode(input, format, limits, complete),
+    })
 }
 fn read_bounded(reader: &mut impl Read, limit: usize, operation: &OperationHandle) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -356,5 +343,20 @@ fn read_failed(error: std::io::Error) -> Error {
 
 #[cfg(test)]
 mod event_tests;
-#[cfg(all(test, feature = "postgres"))]
+#[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod boundary_tests {
+    #[test]
+    fn native_logs_submodules_contain_zero_provider_imports_or_engine_fact_matches() {
+        for (name, source) in [
+            ("formats.rs", include_str!("native_logs/formats.rs")),
+            ("postgres.rs", include_str!("native_logs/postgres.rs")),
+            ("mssql.rs", include_str!("native_logs/mssql.rs")),
+        ] {
+            assert!(!source.contains("EngineFact"), "{name} must not match or construct EngineFact");
+            assert!(!source.contains("_provider"), "{name} must not import any provider crate");
+        }
+    }
+}

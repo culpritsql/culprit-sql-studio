@@ -99,6 +99,26 @@ mod telemetry_cloud {
             self.floor = true;
             self
         }
+
+        /// Aggregate `(mean, worst, latest)` over non-empty series points (`worst` is minimum when `floor` is true, else maximum).
+        pub fn summary_stats(&self) -> Option<CloudSeriesStats> {
+            let latest = self.points.last()?.value;
+            let count = self.points.len() as f64;
+            let sum: f64 = self.points.iter().map(|p| p.value).sum();
+            let worst = if self.floor {
+                self.points.iter().map(|p| p.value).fold(f64::INFINITY, f64::min)
+            } else {
+                self.points.iter().map(|p| p.value).fold(f64::NEG_INFINITY, f64::max)
+            };
+            Some(CloudSeriesStats { mean: sum / count, worst, latest })
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct CloudSeriesStats {
+        pub mean: f64,
+        pub worst: f64,
+        pub latest: f64,
     }
 
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -567,8 +587,8 @@ mod telemetry_cloud {
 }
 
 pub use telemetry_cloud::{
-    CloudLimitKind, CloudPoint, CloudSeries, CloudSignals, CloudUnit, Rule, ThrottleEpisode, ThrottleKind, episodes,
-    gp2_baseline_iops, rds_cpu_baseline, rds_vcpus, sum_series, summarize,
+    CloudLimitKind, CloudPoint, CloudSeries, CloudSeriesStats, CloudSignals, CloudUnit, Rule, ThrottleEpisode,
+    ThrottleKind, episodes, gp2_baseline_iops, rds_cpu_baseline, rds_vcpus, sum_series, summarize,
 };
 
 /// The episodes as timeline events, so they line up with deploys, schema changes and query regressions.

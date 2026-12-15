@@ -178,7 +178,16 @@ pub async fn cloud(ws: &Workspace, args: PeriodArgs, out: &Out) -> Result<u8> {
     if request.start.is_none() && request.hours.is_none() {
         request.hours = Some(24.0);
     }
-    let signals = ws.timeline().cloud(&args.connection, &request).await?;
+    let source = ws.require_local_saved_report(&args.connection)?;
+    let info = ws.connections().get(&args.connection)?;
+    let owner = ws.roster().require(&info.engine)?;
+    let mut signals = ws.timeline().cloud(&args.connection, &request).await?;
+    let masker = source.identity_masker()?;
+    culprit_workspace::presentation::disclosure::cloud_signals(
+        &mut signals,
+        culprit_model::disclosure::SqlDisclosure::redacted(owner),
+        &masker,
+    );
     if out.format() == Format::Json {
         out.value(&json!(signals));
         return Ok(0);
@@ -200,10 +209,9 @@ fn print_cloud(s: &CloudSignals, out: &Out) {
         println!();
     }
     for series in &s.series {
-        let values: Vec<f64> = series.points.iter().map(|p| p.value).collect();
-        if values.is_empty() {
+        let Some(stats) = series.summary_stats() else {
             continue;
-        }
+        };
         let show = |v: f64| match series.unit {
             CloudUnit::Percent => t!("common.percent", n = format!("{v:.0}")),
             CloudUnit::Ms => format::duration(v),
@@ -213,19 +221,14 @@ fn print_cloud(s: &CloudSignals, out: &Out) {
             CloudUnit::Iops | CloudUnit::Sessions if v < 10.0 => format::digits(format!("{v:.1}")),
             CloudUnit::Iops | CloudUnit::Sessions => format::count(v),
         };
-        let mean = values.iter().sum::<f64>() / values.len() as f64;
-        let (worst_word, worst) = if series.floor {
-            (t!("cli.cloud.min"), values.iter().copied().fold(f64::INFINITY, f64::min))
-        } else {
-            (t!("cli.cloud.max"), values.iter().copied().fold(f64::NEG_INFINITY, f64::max))
-        };
+        let worst_word = if series.floor { t!("cli.cloud.min") } else { t!("cli.cloud.max") };
         let limit = series.limit_label.as_deref().map(|l| format!(" · {l}")).unwrap_or_default();
         println!(
             "  {:<24} {} {:<10} {worst_word} {}{}",
             series.label,
             t!("cli.cloud.avg"),
-            show(mean),
-            show(worst),
+            show(stats.mean),
+            show(stats.worst),
             out.dim(&limit)
         );
     }

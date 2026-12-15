@@ -1,55 +1,28 @@
 //! Publish shared cluster evidence through the admitted report's owner.
 
-use std::{collections::BTreeMap, fmt::Write};
+use std::fmt::Write;
 
-use culprit_core::{ResolvedSnapshot, SnapshotDraft, facts::yugabyte, source_id};
-use culprit_model::{format, t, wire_name};
-use culprit_portable_roster::engine_ids;
-use culprit_yugabyte_portable::reports::{NodeResource, NodeResources, QueryTermination, TerminationHistory};
+use culprit_core::{
+    ResolvedSnapshot,
+    facts::yugabyte::{ClusterWaitsData, ClusterWaitsSource, cluster_waits},
+};
+use culprit_model::{format, t};
 use serde_json::{Value, json};
 
-const DISPLAY_ROWS: usize = 12;
-
-enum Source<'a, T> {
-    Measured(&'a T),
-    Unavailable(String),
-    Missing,
-}
-
-fn select<'a, T>(snapshot: &'a SnapshotDraft, value: Option<&'a T>, source: &str) -> Source<'a, T> {
-    match (value, snapshot.source_problem(&[source])) {
-        (Some(value), _) => Source::Measured(value),
-        (None, Some(reason)) => Source::Unavailable(reason),
-        (None, None) => Source::Missing,
-    }
-}
-
-pub struct ClusterWaits<'a> {
-    nodes: Source<'a, NodeResources>,
-    terminations: Source<'a, TerminationHistory>,
-    activity_unavailable: Option<String>,
-}
+pub struct ClusterWaits<'a>(ClusterWaitsData<'a>);
 
 impl<'a> ClusterWaits<'a> {
     pub fn from_snapshot(snapshot: &ResolvedSnapshot<'a>) -> Self {
-        if snapshot.engine().id() != engine_ids::YUGABYTE {
-            return Self { nodes: Source::Missing, terminations: Source::Missing, activity_unavailable: None };
-        }
-        let wire = snapshot.wire();
-        Self {
-            nodes: select(wire, yugabyte::node_resources(wire), source_id::DOCDB_NODE_RESOURCES),
-            terminations: select(wire, yugabyte::termination_history(wire), source_id::DOCDB_TERMINATIONS),
-            activity_unavailable: wire.source_problem(&[source_id::DOCDB_ACTIVITY_HISTORY]),
-        }
+        Self(cluster_waits(snapshot))
     }
 
     pub(super) fn activity_unavailable(&self) -> Option<&str> {
-        self.activity_unavailable.as_deref()
+        self.0.activity_unavailable.as_deref()
     }
 
     pub fn termination_text(&self) -> String {
         let mut text = String::new();
-        if let Source::Measured(history) = &self.terminations {
+        if let ClusterWaitsSource::Measured(history) = &self.0.terminations {
             let n = history.events.len();
             writeln!(
                 text,
@@ -65,7 +38,7 @@ impl<'a> ClusterWaits<'a> {
                 if history.partial { t!("cli.waits.partial") } else { String::new() }
             )
             .expect("writing to a String");
-            for event in shown_terminations(history) {
+            for event in history.shown_events() {
                 let node = event.node.clone().unwrap_or_else(|| t!("cli.unknown"));
                 let query = event.query_id.clone().unwrap_or_else(|| t!("cli.waits.unresolved"));
                 writeln!(
@@ -78,13 +51,13 @@ impl<'a> ClusterWaits<'a> {
                 )
                 .expect("writing to a String");
             }
-            if shown_terminations(history).count() < history.events.len() {
+            if history.shown_events().count() < history.events.len() {
                 writeln!(text, "  {}", t!("cli.waits.first_records")).expect("writing to a String");
             }
             for note in &history.notes {
                 writeln!(text, "  {note}").expect("writing to a String");
             }
-        } else if let Source::Unavailable(reason) = &self.terminations {
+        } else if let ClusterWaitsSource::Unavailable(reason) = &self.0.terminations {
             writeln!(text, "{}", t!("cli.waits.terminations_unavailable", reason = reason))
                 .expect("writing to a String");
         }
@@ -93,7 +66,7 @@ impl<'a> ClusterWaits<'a> {
 
     pub fn node_resources_text(&self) -> String {
         let mut text = String::new();
-        if let Source::Measured(resources) = &self.nodes {
+        if let ClusterWaitsSource::Measured(resources) = &self.0.nodes {
             writeln!(
                 text,
                 "\n{}",
@@ -110,7 +83,7 @@ impl<'a> ClusterWaits<'a> {
                 Some(culprit_yugabyte_portable::reports::MemoryLimit::Bytes(n)) => format::bytes(n),
                 None => t!("cli.unknown"),
             };
-            for node in shown_nodes(resources) {
+            for node in resources.shown_nodes() {
                 if !node.available {
                     writeln!(text, "  {}: {}", node.node, t!("cli.waits.node_unavailable"))
                         .expect("writing to a String");
@@ -135,7 +108,7 @@ impl<'a> ClusterWaits<'a> {
                     writeln!(text, "    {}: {tracked}", memory.name).expect("writing to a String");
                 }
             }
-            if shown_nodes(resources).count() < resources.nodes.len() {
+            if resources.shown_nodes().count() < resources.nodes.len() {
                 writeln!(text, "  {}", t!("cli.waits.first_nodes")).expect("writing to a String");
             }
             if resources.partial {
@@ -144,58 +117,26 @@ impl<'a> ClusterWaits<'a> {
             for note in &resources.notes {
                 writeln!(text, "  {note}").expect("writing to a String");
             }
-        } else if let Source::Unavailable(reason) = &self.nodes {
+        } else if let ClusterWaitsSource::Unavailable(reason) = &self.0.nodes {
             writeln!(text, "{}", t!("cli.waits.resources_unavailable", reason = reason)).expect("writing to a String");
         }
         text
     }
 
     pub fn write_json(&self, output: &mut Value) {
-        match &self.nodes {
-            Source::Measured(resources) => {
-                let nodes = shown_nodes(resources).collect::<Vec<_>>();
-                output["node_resources"] = json!({
-                    "source": resources.source, "observed_from": resources.observed_from,
-                    "observed_until": resources.observed_until, "nodes_expected": resources.nodes_expected,
-                    "nodes_retained": resources.nodes.len(),
-                    "nodes_available": resources.nodes.iter().filter(|node| node.available).count(),
-                    "nodes_presented": nodes.len(), "partial": resources.partial, "notes": resources.notes,
-                    "nodes": nodes,
-                });
+        match &self.0.nodes {
+            ClusterWaitsSource::Measured(resources) => {
+                output["node_resources"] = json!(resources.summary());
             }
-            Source::Unavailable(reason) => output["node_resources_unavailable"] = json!(reason),
-            Source::Missing => {}
+            ClusterWaitsSource::Unavailable(reason) => output["node_resources_unavailable"] = json!(reason),
+            ClusterWaitsSource::Missing => {}
         }
-        match &self.terminations {
-            Source::Measured(history) => {
-                let mut by_reason = BTreeMap::new();
-                for event in &history.events {
-                    *by_reason.entry(wire_name(&event.reason)).or_insert(0usize) += 1;
-                }
-                output["terminations"] = json!({
-                    "source": history.source, "requested_start": history.requested_start,
-                    "requested_end": history.requested_end, "scope": history.scope, "nodes": history.nodes,
-                    "visibility": history.visibility, "partial": history.partial, "notes": history.notes,
-                    "records_retained": history.events.len(), "by_reason": by_reason,
-                    "events": shown_terminations(history).collect::<Vec<_>>(),
-                });
+        match &self.0.terminations {
+            ClusterWaitsSource::Measured(history) => {
+                output["terminations"] = json!(history.summary());
             }
-            Source::Unavailable(reason) => output["terminations_unavailable"] = json!(reason),
-            Source::Missing => {}
+            ClusterWaitsSource::Unavailable(reason) => output["terminations_unavailable"] = json!(reason),
+            ClusterWaitsSource::Missing => {}
         }
     }
-}
-
-/// Keep unavailable nodes visible even when the retained inventory exceeds the display bound.
-fn shown_nodes(resources: &NodeResources) -> impl Iterator<Item = &NodeResource> {
-    resources
-        .nodes
-        .iter()
-        .filter(|node| !node.available)
-        .chain(resources.nodes.iter().filter(|node| node.available))
-        .take(DISPLAY_ROWS)
-}
-
-fn shown_terminations(history: &TerminationHistory) -> impl Iterator<Item = &QueryTermination> {
-    history.events.iter().take(DISPLAY_ROWS)
 }

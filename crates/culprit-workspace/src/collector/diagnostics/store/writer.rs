@@ -342,10 +342,10 @@ impl Files {
                     return Err(locate_error!(integrity()));
                 }
                 if let DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } = proof {
-                    let Some(result) = current.source.focused_page_wait() else {
+                    let Some(participant) = current.source.focused_wait_participant() else {
                         return Err(locate_error!(integrity()));
                     };
-                    self.verify_focus_parent(&result.focus.participant)?;
+                    self.verify_focus_parent(participant)?;
                     if !revision.inputs.contains(parent) {
                         return Err(locate_error!(integrity()));
                     }
@@ -543,18 +543,6 @@ fn validate_new_episode(
     {
         return Err(locate_error!(integrity()));
     }
-    if episode.signal.task_point().is_some() {
-        let frame = original.ok_or_else(|| locate_error!(integrity()))?;
-        let DiagnosticFocusPlan::Ready(focus) =
-            plan_page_task_holder_focus(&input.source, &row.row.record, &row.reference, frame)?
-        else {
-            return Err(locate_error!(integrity()));
-        };
-        if !episode.matches_focus(&focus) || episode.scope != frame.source().diagnostic_scope()? {
-            return Err(locate_error!(integrity()));
-        }
-    } else if episode.scope != input.source.diagnostic_scope()? {
-        return Err(locate_error!(integrity()));
-    }
+    episode.verify_new_episode_scope(&input.source, &row.row.record, &row.reference, original)?;
     Ok(())
 }

@@ -626,15 +626,21 @@ impl<P, C, V, W> Workload<P, C, V, W> {
     pub fn cost_of(&self, q: &QueryStat<P, C, V, W>) -> StatementCost {
         let scans = self.scans_of(q);
         let activity = self.observed_activity(q);
+        let burst = matches!(self.cadence(q), Cadence::Burst { .. });
         let (runs, counted) = match &scans {
-            Some(s) if !matches!(self.cadence(q), Cadence::Burst { .. }) => (s.runs_phrase(), s.runs),
+            Some(s) if !burst => (s.runs_phrase(), s.runs),
             _ => (self.how_often_of(q), q.executions),
+        };
+        let runs_per_day = if activity.is_some() || burst {
+            None
+        } else {
+            scans.as_ref().map(|s| s.per_day(s.runs)).or_else(|| self.runs_per_day_of(q))
         };
         StatementCost {
             query: q.id.clone(),
             share: self.statement_share(q),
             runs: activity.as_ref().map_or(runs, StatementActivity::runs_phrase),
-            runs_per_day: if activity.is_some() { None } else { self.runs_per_day_of(q) },
+            runs_per_day,
             counted: activity.as_ref().map_or(counted, |a| a.runs),
             mean_ms: self.statement_mean_ms(q),
             over: scans.map(|s| s.phrase()),
