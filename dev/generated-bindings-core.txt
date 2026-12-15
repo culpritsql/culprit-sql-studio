@@ -38,9 +38,6 @@ FindingLockWait.ts FindingLogWrite.ts FindingPlanChange.ts FindingPlanRecommenda
 FindingRuntimeVariation.ts FixActionKind.ts FocusedRecipeKind.ts
 ForcedPlan.ts ForeignKeyIndex.ts
 HyperscaleLogComponentRead.ts Impact.ts
-IncidentAnalysisContext.ts IncidentDatabaseSelector.ts IncidentEvidenceAvailability.ts
-IncidentEvidenceRelationship.ts
-IncidentReadGap.ts IncidentReadReport.ts
 IndexFilterFacts.ts IndexNote.ts IndexStat.ts
 JobEntry.ts JobEntryKind.ts
 JobExecutionDiagnostics.ts JobExecutionIdentity.ts

@@ -594,6 +594,12 @@ fn export_protocol_declarations() {
     WindowWaitDelta::export(&config).unwrap();
     WindowWaitInterval::export(&config).unwrap();
     DiagnosticAncestryRole::export(&config).unwrap();
+    crate::IncidentAnalysisContext::<()>::export(&config).unwrap();
+    crate::IncidentDatabaseSelector::export(&config).unwrap();
+    crate::IncidentEvidenceAvailability::export(&config).unwrap();
+    crate::IncidentEvidenceRelationship::<(), ()>::export(&config).unwrap();
+    crate::IncidentReadGap::export(&config).unwrap();
+    crate::IncidentReadReport::<(), (), (), (), ()>::export(&config).unwrap();
     WindowOriginalTime::export(&config).unwrap();
     WindowRowTime::export(&config).unwrap();
     WindowRowPlacement::export(&config).unwrap();

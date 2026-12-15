@@ -9,6 +9,15 @@ use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::admission::CompilerAdmissionReport;
 
+pub fn compiler_admission_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedResourceAnalysis<CompilerAdmissionReport>> {
+    roster.require(&capture.source().target.engine())?;
+    super::super::admit_selected(capture, roster)?;
+    compiler_admission(capture)
+}
+
 pub fn compiler_admission(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<CompilerAdmissionReport>> {
     let dataset =
         capture.source().observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?.dataset;

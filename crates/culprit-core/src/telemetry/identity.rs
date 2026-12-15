@@ -175,7 +175,6 @@ impl TelemetryRecord {
 mod tests {
     mod wire;
     use super::{CaptureIdentity, CollectionDescription, ExportedRecord, TelemetryRecord};
-    use crate::telemetry::DatabaseIdentityExt;
     use culprit_model::identity::DatabaseIdentity;
     use culprit_model::time::ObservationBounds;
     use culprit_model::time::canonical_time;

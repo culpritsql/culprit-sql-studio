@@ -28,7 +28,7 @@ pub use crate::local_capture_analysis::mysql::{galera, galera_in, group_replicat
 pub use blocking::blocking_in;
 mod cached_plans;
 pub use cached_plans::{cached_plans_in, explain_cached_plan_original_in};
-pub use mssql::cache_entry_memory::cache_entry_memory;
+pub use mssql::cache_entry_memory::{cache_entry_memory, cache_entry_memory_in};
 pub mod cleanup;
 pub use cleanup::{cleanup, cleanup_in};
 pub use mssql::compilation::compilation_in;
@@ -36,16 +36,18 @@ pub use mssql::completed_spills::{completed_spills, completed_spills_in};
 pub use mssql::instance_resources::{
     instance_resources, instance_resources_in, process_cpu_interval, process_cpu_interval_in,
 };
-pub use mssql::suspect_pages::suspect_pages;
-pub use mssql::tuning::tuning;
+pub use mssql::suspect_pages::{suspect_pages, suspect_pages_in};
+pub use mssql::tuning::{tuning, tuning_in};
 mod memory_clerks;
 pub use memory_clerks::{memory_clerks, memory_clerks_in};
 mod counter_ratios;
-pub use counter_ratios::counter_ratios;
-pub use mssql::compiler_admission::compiler_admission;
+pub use counter_ratios::{counter_ratios, counter_ratios_in};
+pub use mssql::compiler_admission::{compiler_admission, compiler_admission_in};
 pub use mssql::wait_counters::{wait_counters, wait_counters_in};
 mod focused_requests;
-pub use focused_requests::{current_request_work, maintenance_progress};
+pub use focused_requests::{
+    current_request_work, current_request_work_in, maintenance_progress, maintenance_progress_in,
+};
 mod maintenance_blocking;
 pub use maintenance_blocking::maintenance_blocking_in;
 pub mod jobs;
@@ -54,23 +56,23 @@ mod replication;
 pub use replication::explain_read as explain_replication_read;
 pub use replication::{replication, replication_in};
 mod counters;
-pub use counters::{connection_outcomes, statement_work_in};
-pub use mssql::hyperscale_log_components::hyperscale_log_components;
+pub use counters::{connection_outcomes, connection_outcomes_in, statement_work_in};
+pub use mssql::hyperscale_log_components::{hyperscale_log_components, hyperscale_log_components_in};
 mod maintenance;
 pub use maintenance::maintenance;
 pub use mssql::page_waits::page_waits_in;
 pub use mssql::request_memory::request_memory_in;
 pub use mysql::session_memory::{session_memory, session_memory_in};
 pub mod page_server_reads;
-pub use page_server_reads::page_server_reads;
+pub use page_server_reads::{page_server_reads, page_server_reads_in};
 pub mod query_wait_fragments;
-pub use query_wait_fragments::query_wait_fragments;
+pub use query_wait_fragments::{query_wait_fragments, query_wait_fragments_in};
 mod query_runtime_fragments;
-pub use mssql::page_followup::{page_task_holders, page_wait_writers};
-pub use mssql::statement_grants::statement_grants;
+pub use mssql::page_followup::{page_task_holders, page_task_holders_in, page_wait_writers};
+pub use mssql::statement_grants::{statement_grants, statement_grants_in};
 pub use mssql::task_space::task_space_in;
 pub use mysql::runtime_distributions::{runtime_distributions, runtime_distributions_in};
-pub use query_runtime_fragments::query_runtime_fragments;
+pub use query_runtime_fragments::{query_runtime_fragments, query_runtime_fragments_in};
 
 /// Catalog details from the same verified original used for historical analysis.
 pub fn catalog_section_in(capture: &EvidenceCapture, roster: &Roster) -> Result<culprit_model::GenericSection> {
@@ -136,6 +138,6 @@ mod storage;
 pub use session_census::{session_census, session_census_in};
 pub use storage::{storage, storage_in};
 
-pub use mssql::pool_settings::pool_settings;
+pub use mssql::pool_settings::{pool_settings, pool_settings_in};
 
-pub use mssql::managed_instance_resources::managed_instance_resources;
+pub use mssql::managed_instance_resources::{managed_instance_resources, managed_instance_resources_in};

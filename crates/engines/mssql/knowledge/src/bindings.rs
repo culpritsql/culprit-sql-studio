@@ -131,7 +131,6 @@ fn export_engine_declarations() {
     crate::resources::session_read::MssqlSessionReadInterval::export(&config).unwrap();
     crate::resources::session_read::MssqlSessionReadPoint::export(&config).unwrap();
     crate::resources::session_read::NativeReadOwnerBinding::export(&config).unwrap();
-    crate::resources::session_read::NativeReadSettlement::export(&config).unwrap();
     crate::resources::session_read::NativeReadWorkIssue::export(&config).unwrap();
     crate::resources::session_read::NativeReadWorkState::export(&config).unwrap();
     crate::resources::session_read::NativeSessionIntervalSummary::export(&config).unwrap();

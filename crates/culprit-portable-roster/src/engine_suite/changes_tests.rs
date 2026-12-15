@@ -1,6 +1,5 @@
 use crate as culprit_portable_roster;
 use culprit_model::changes::compare_in;
-type Changes = culprit_model::changes::Changes<()>;
 use culprit_model::changes::{
     ChangeStatus, CompareOptions, Period, PeriodData, PeriodStats, QueryPeriods, headline_in,
 };

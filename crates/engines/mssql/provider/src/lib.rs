@@ -74,6 +74,7 @@ mod local_source;
 mod memory_clerks;
 #[cfg(test)]
 mod memory_failures;
+#[cfg(test)]
 mod missing_indexes;
 #[cfg(any(test, feature = "native-test-support"))]
 mod native_counter_fields;

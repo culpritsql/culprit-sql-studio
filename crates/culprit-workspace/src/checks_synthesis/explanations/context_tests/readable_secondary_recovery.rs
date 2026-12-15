@@ -199,10 +199,12 @@ async fn reopened_recovery_points_cannot_be_omitted_when_the_basis_expires() {
     for (index, case) in [Case::PostgresRelation, Case::MssqlRedo].into_iter().enumerate() {
         let (_, result, saved) = scenario(case, 963_040 + index as u64 * 10).await;
         assert_reopened_response(saved, &result, |answer| {
-            let SourceReadAnswer::ReadableSecondaryRecovery(recovery) = answer else { panic!() };
-            assert_eq!(recovery.source_state, SourceState::Partial);
-            recovery.observation.take().unwrap();
-            assert!(recovery.is_valid());
+            {
+                let SourceReadAnswer::ReadableSecondaryRecovery(recovery) = answer else { panic!() };
+                assert_eq!(recovery.source_state, SourceState::Partial);
+                recovery.observation.take().unwrap();
+            }
+            assert!(answer.is_valid());
         });
     }
 }
@@ -215,15 +217,19 @@ async fn a_detached_secondary_answer_cannot_reassign_the_only_point_to_a_later_o
         let (_, _, episode) = scenario(case, 963_060 + index as u64 * 10).await;
         let mut stage = episode.source_reads.get(SourceReadQuestion::ReadableSecondaryRecovery).unwrap().clone();
         assert!(stage.is_valid());
-        let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!("expected an answer") };
-        let SourceReadAnswer::ReadableSecondaryRecovery(recovery) = answer.as_mut() else {
-            panic!("expected secondary evidence")
-        };
-        let point = recovery.observation.as_mut().unwrap();
-        assert_eq!(point.row_ordinal, 0);
-        point.row_ordinal = 1;
-        assert!(point.belongs_to(&recovery.result));
-        assert!(!recovery.is_valid(), "{case:?} recovery is a singleton");
+        {
+            let SourceReadStageState::Answered { answer } = &mut stage.state else { panic!("expected an answer") };
+            {
+                let SourceReadAnswer::ReadableSecondaryRecovery(recovery) = answer.as_mut() else {
+                    panic!("expected secondary evidence")
+                };
+                let point = recovery.observation.as_mut().unwrap();
+                assert_eq!(point.row_ordinal, 0);
+                point.row_ordinal = 1;
+                assert!(point.belongs_to(&recovery.result));
+            }
+            assert!(!answer.is_valid(), "{case:?} recovery is a singleton");
+        }
         assert!(!stage.is_valid());
         let wire = serde_json::to_vec(&[stage]).unwrap();
         assert!(serde_json::from_slice::<SourceReadStages>(&wire).is_err());
@@ -240,25 +246,31 @@ async fn restored_secondary_answers_cannot_replace_the_readers_process_or_origin
         assert!(original.is_valid());
         for change in ["process", "clock"] {
             let mut stored = original.clone();
-            let SourceReadStageState::Answered { answer } = &mut stored.state else { panic!("expected an answer") };
-            let SourceReadAnswer::ReadableSecondaryRecovery(recovery) = answer.as_mut() else {
-                panic!("expected secondary evidence")
-            };
-            match change {
-                "process" => {
-                    // Both endpoints still agree with each other, but no longer with the authenticated request.
-                    for context in [&mut recovery.basis_context, &mut recovery.result_context] {
-                        let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else { panic!() };
-                        *epoch = Some("different-generation".into());
+            {
+                let SourceReadStageState::Answered { answer } = &mut stored.state else { panic!("expected an answer") };
+                {
+                    let SourceReadAnswer::ReadableSecondaryRecovery(recovery) = answer.as_mut() else {
+                        panic!("expected secondary evidence")
+                    };
+                    match change {
+                        "process" => {
+                            // Both endpoints still agree with each other, but no longer with the authenticated request.
+                            for context in [&mut recovery.basis_context, &mut recovery.result_context] {
+                                let SourcePartition::InstanceLocal { epoch, .. } = &mut context.partition else {
+                                    panic!()
+                                };
+                                *epoch = Some("different-generation".into());
+                            }
+                        }
+                        "clock" => {
+                            recovery.basis_context.observed_from = "1999-01-01T10:00:00Z".into();
+                            recovery.basis_context.observed_until = "1999-01-01T10:00:01Z".into();
+                        }
+                        _ => unreachable!(),
                     }
                 }
-                "clock" => {
-                    recovery.basis_context.observed_from = "1999-01-01T10:00:00Z".into();
-                    recovery.basis_context.observed_until = "1999-01-01T10:00:01Z".into();
-                }
-                _ => unreachable!(),
+                assert!(answer.is_valid(), "the two endpoints alone agree");
             }
-            assert!(recovery.is_valid(), "the two endpoints alone agree");
             assert!(!stored.is_valid(), "{case:?} {change}");
             let serialized = serde_json::to_vec(&[stored]).unwrap();
             assert!(serde_json::from_slice::<SourceReadStages>(&serialized).is_err());

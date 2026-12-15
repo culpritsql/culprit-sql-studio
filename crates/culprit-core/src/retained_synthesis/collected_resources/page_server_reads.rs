@@ -7,6 +7,20 @@ use culprit_model::locate_error;
 use culprit_protocol::TelemetryStream;
 use culprit_protocol::captured_snapshot::CapturedReadRef;
 
+pub fn page_server_reads_in(
+    capture: &EvidenceCapture,
+    definitions: Option<&EvidenceCapture>,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedPageServerReadsAnalysis> {
+    roster.require(&capture.source().target.engine())?;
+    super::admit_selected(capture, roster)?;
+    if let Some(definitions) = definitions {
+        roster.require(&definitions.source().target.engine())?;
+        super::admit_selected(definitions, roster)?;
+    }
+    page_server_reads(capture, definitions)
+}
+
 pub fn page_server_reads(
     capture: &EvidenceCapture,
     definitions: Option<&EvidenceCapture>,

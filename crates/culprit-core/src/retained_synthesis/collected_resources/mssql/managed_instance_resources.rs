@@ -6,6 +6,15 @@ use culprit_model::locate_error;
 use culprit_mssql_portable::reports::managed_instance::ManagedInstanceResourceReport;
 use culprit_protocol::TelemetryStream;
 
+pub fn managed_instance_resources_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedResourceAnalysis<Box<ManagedInstanceResourceReport>>> {
+    roster.require(&capture.source().target.engine())?;
+    super::super::admit_selected(capture, roster)?;
+    managed_instance_resources(capture)
+}
+
 pub fn managed_instance_resources(
     capture: &EvidenceCapture,
 ) -> Result<CollectedResourceAnalysis<Box<ManagedInstanceResourceReport>>> {

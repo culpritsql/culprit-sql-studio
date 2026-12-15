@@ -30,10 +30,6 @@ pub mod publication;
 
 use culprit_model::error_detail::CollectionStop;
 pub(crate) use culprit_model::ids::valid_evidence_key as valid_key;
-#[cfg(test)]
-pub(in crate::telemetry) trait ConfiguredConnectionIdentityExt {}
-#[cfg(test)]
-pub(in crate::telemetry) trait DatabaseIdentityExt {}
 
 mod activity;
 mod activity_census;
@@ -44,6 +40,7 @@ mod blocking;
 mod capture_files;
 pub use capture_files::BuiltinCaptureFiles;
 mod captured_operational_read;
+#[cfg(test)]
 mod captured_reference;
 mod captured_snapshot;
 pub use captured_operational_read::{CapturedOperationalRead, RecordedOperationalRead};
@@ -61,7 +58,9 @@ mod diagnostic_focus;
 pub(crate) use diagnostic_focus::MssqlFocusFact;
 mod diagnostic_observation;
 mod diagnostics;
+#[cfg(test)]
 mod discovery;
+#[cfg(test)]
 mod events;
 mod export;
 mod fleet;
@@ -69,6 +68,7 @@ mod focus;
 mod focused_request;
 mod identity;
 mod investigations;
+#[cfg(test)]
 mod io;
 mod jobs;
 mod maintenance_progress;
@@ -102,6 +102,7 @@ pub use mysql::{
     MetadataLockContextDescription, bind_mariadb_thread_group, galera_context, galera_point_fits_source,
     group_point_fits_source, group_replication_context,
 };
+#[cfg(test)]
 mod native_failures;
 mod native_range;
 pub use native_range::NativeRange;
@@ -141,6 +142,7 @@ mod replication_trends;
 mod resources;
 mod retained_actual;
 mod runtime;
+#[cfg(test)]
 mod runtime_distributions;
 mod settings;
 mod source_partition;

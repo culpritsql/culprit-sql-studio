@@ -6,6 +6,20 @@ use culprit_evidence::original_projection::context::from_capture;
 use culprit_mssql::plan_cache::memory::report::CacheEntryPopulation;
 use culprit_mssql_portable::capture::MssqlDataset;
 
+pub fn cache_entry_memory_in(
+    capture: &EvidenceCapture,
+    baseline: Option<&EvidenceCapture>,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedCacheEntryMemoryAnalysis> {
+    roster.require(&capture.source().target.engine())?;
+    super::super::admit_selected(capture, roster)?;
+    if let Some(baseline) = baseline {
+        roster.require(&baseline.source().target.engine())?;
+        super::super::admit_selected(baseline, roster)?;
+    }
+    cache_entry_memory(capture, baseline)
+}
+
 pub fn cache_entry_memory(
     capture: &EvidenceCapture,
     baseline: Option<&EvidenceCapture>,

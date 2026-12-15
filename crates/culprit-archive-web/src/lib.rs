@@ -242,6 +242,7 @@ impl ArchiveWebApp {
                             }
                             respond_result(
                                 async {
+                                    envelope.request.validate()?;
                                     let report = self.incidents.resources(&envelope.request, cancellation).await?;
                                     for resource in &report.resources {
                                         self.roster.require(&resource.engine)?;
@@ -298,6 +299,7 @@ impl ArchiveWebApp {
                             }
                             respond_result(
                                 async {
+                                    envelope.request.validate()?;
                                     let mut report = self.incidents.window(&envelope.request, cancellation).await?;
                                     self.roster.admit_value(&report)?;
                                     let database = Some(envelope.request.resource.database.clone());
@@ -351,6 +353,7 @@ impl ArchiveWebApp {
                             }
                             self.respond_with_plans(
                                 async {
+                                    envelope.request.validate()?;
                                     let mut report = self.incidents.artifacts(&envelope.request, cancellation).await?;
                                     for record in &mut report.records {
                                         disclosure::artifact_plans(

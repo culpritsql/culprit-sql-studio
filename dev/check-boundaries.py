@@ -6866,9 +6866,138 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                                 f"{rel} [{section}.{dep}] sets workspace=true with default-features=false while "
                                 f"[workspace.dependencies.{dep}] enables default features; use an explicit path dependency"
                             )
+    verify_ownership_ratchets(root, rust)
     verify_rust_source_includes(root)
     verify_test_workspaces(root, boundary_source_files(root))
     print("semantic boundaries: FindingFacts, source-IDs, fail-closed archive-web, and profile ratchets verified")
+
+
+def _iter_ratchet_targets(root, specs):
+    for rel in specs:
+        target = root / rel
+        if target.is_file():
+            yield target
+        elif target.is_dir():
+            yield from legacy_rust_files(target)
+
+
+def verify_ownership_ratchets(root=ROOT, rust=None):
+    rust = rust or RustSources(root)
+
+    def check_forbidden(specs, pattern, message_fmt):
+        for path in _iter_ratchet_targets(root, specs):
+            rel = path.relative_to(root).as_posix()
+            syntax = mask_tokens(without_doc_attributes(rust.read(path).code), literals=True)
+            for lineno, line in enumerate(syntax.splitlines(), 1):
+                if match := pattern.search(line):
+                    raise RuntimeError(message_fmt.format(rel=rel, lineno=lineno, token=match[0]))
+
+    # 1. Core analysis/refine.rs and analysis/support/** stay 100% engine-neutral in production code.
+    check_forbidden(
+        ("crates/culprit-core/src/analysis/refine.rs", "crates/culprit-core/src/analysis/support"),
+        re.compile(
+            r"\b(?:engine_ids|SnapshotNative"
+            r"|(?:Postgres|Mysql|Mssql|Yugabyte|ClickHouse|Clickhouse|Sqlite)\w*"
+            r"|culprit_(?:postgres|mysql|mssql|yugabyte|clickhouse|sqlite)\w*)\b"
+        ),
+        "{rel}:{lineno} references engine-specific token {token} in engine-neutral Core refine/support",
+    )
+
+    # 2. Workspace connstr and import resolve engines strictly through Roster profiles.
+    check_forbidden(
+        (
+            "crates/culprit-workspace/src/connstr.rs",
+            "crates/culprit-workspace/src/connstr",
+            "crates/culprit-workspace/src/import.rs",
+            "crates/culprit-workspace/src/import",
+        ),
+        re.compile(r"\b(?:engine_ids|culprit_[a-z0-9_]+_portable)\b"),
+        "{rel}:{lineno} bypasses Roster profiles via {token} in Workspace connstr/import",
+    )
+
+    # 3. Workspace native_logs and file_feeds never import provider crates or match EngineFact directly.
+    check_forbidden(
+        (
+            "crates/culprit-workspace/src/native_logs",
+            "crates/culprit-workspace/src/collector_service/file_feeds.rs",
+            "crates/culprit-workspace/src/collector_service/file_feeds",
+        ),
+        re.compile(r"\b(?:culprit_[a-z0-9_]+_provider|EngineFact)\b"),
+        "{rel}:{lineno} couples Workspace native_logs/file_feeds to {token}",
+    )
+
+    # 4. Collector diagnostics writer and investigation planner stay free of hardcoded MSSQL page-wait coupling.
+    check_forbidden(
+        (
+            "crates/culprit-workspace/src/collector/diagnostics/store/writer.rs",
+            "crates/culprit-workspace/src/collector/fleet/investigations/planning.rs",
+            "crates/culprit-workspace/src/collector/fleet/investigations/planning",
+        ),
+        re.compile(r"\b(?:focused_page_wait|page_wait_writers|plan_page_task_holder_focus)\b"),
+        "{rel}:{lineno} hardcodes MSSQL page-wait coupling {token} in collector diagnostics/fleet",
+    )
+
+    # 5. Workspace archive presentation routes every collected_resources call through Roster admission.
+    archive_pres = root / "crates/culprit-workspace/src/presentation/archive.rs"
+    if archive_pres.is_file():
+        syntax = mask_tokens(without_doc_attributes(rust.read(archive_pres).code), literals=True)
+        for call in re.finditer(r"\bresources::(\w+)\s*\(", syntax):
+            end = after_balanced(syntax, call.end(), PARENTHESES, "(")
+            args = syntax[call.end():end - 1]
+            if not re.search(r"\broster\b", args):
+                lineno = syntax.count("\n", 0, call.start()) + 1
+                raise RuntimeError(
+                    f"crates/culprit-workspace/src/presentation/archive.rs:{lineno} calls "
+                    f"resources::{call[1]} without Roster admission"
+                )
+
+    # 6. Archive-web /api/archive/* POST endpoints validate inputs, admit via Roster, and redact public payloads.
+    archive_lib = root / "crates/culprit-archive-web/src/lib.rs"
+    if archive_lib.is_file():
+        code = without_doc_attributes(rust.read(archive_lib).code)
+        if "fn dispatch_api" in code:
+            syntax = mask_tokens(code, literals=True)
+            arms = {}
+            for route in re.finditer(r'\(\s*"POST"\s*,\s*"(/api/archive/[a-z-]+)"\s*\)\s*=>\s*\{', code):
+                # verify the match pattern itself isn't commented out (opening brace exists at same offset in syntax)
+                if syntax[route.end() - 1] != "{":
+                    continue
+                end = after_balanced(syntax, route.end(), BRACES, "{")
+                arms[route[1]] = syntax[route.end():end - 1]
+            expected_routes = {
+                "/api/archive/fleet",
+                "/api/archive/resources",
+                "/api/archive/incident",
+                "/api/archive/window",
+                "/api/archive/artifacts",
+            }
+            missing = sorted(expected_routes - arms.keys())
+            if missing:
+                raise RuntimeError(f"crates/culprit-archive-web/src/lib.rs missing archive POST route guard(s): {missing}")
+            for endpoint, arm in sorted(arms.items()):
+                if not re.search(r"\.validate\s*\(\s*\)", arm):
+                    raise RuntimeError(f"crates/culprit-archive-web/src/lib.rs {endpoint} must call .validate() on its request")
+                if not re.search(r"\bself\.roster\b", arm):
+                    raise RuntimeError(f"crates/culprit-archive-web/src/lib.rs {endpoint} must enforce self.roster admission")
+            for endpoint in ("/api/archive/incident", "/api/archive/window"):
+                arm = arms[endpoint]
+                if not re.search(r"\bdisclosure::incident_report\s*\(", arm):
+                    raise RuntimeError(f"crates/culprit-archive-web/src/lib.rs {endpoint} must redact via disclosure::incident_report")
+                if not (
+                    re.search(r"\bpresent_json_for_owners\s*\(", arm)
+                    and re.search(r"\bAdviceDisclosure::Redacted\b", arm)
+                ):
+                    raise RuntimeError(
+                        f"crates/culprit-archive-web/src/lib.rs {endpoint} must serialize via present_json_for_owners with AdviceDisclosure::Redacted"
+                    )
+            artifacts_arm = arms["/api/archive/artifacts"]
+            if not (
+                re.search(r"\bdisclosure::artifact_plans\s*\(", artifacts_arm)
+                and re.search(r"\bself\.respond_with_plans\s*\(", artifacts_arm)
+            ):
+                raise RuntimeError(
+                    "crates/culprit-archive-web/src/lib.rs /api/archive/artifacts must redact via disclosure::artifact_plans and respond_with_plans"
+                )
 
 
 def verify_source_only(*, overlay=None):

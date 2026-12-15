@@ -7,6 +7,15 @@ use crate::{
 use culprit_model::GenericSection;
 use culprit_model::locate_error;
 
+pub fn suspect_pages_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedResourceAnalysis<Box<GenericSection>>> {
+    roster.require(&capture.source().target.engine())?;
+    super::super::admit_selected(capture, roster)?;
+    suspect_pages(capture)
+}
+
 pub fn suspect_pages(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<Box<GenericSection>>> {
     let LocalSnapshotReport::Mssql(MssqlSnapshotReport::SuspectPages(report)) = selected_report(capture)? else {
         return Err(locate_error!(invalid()));

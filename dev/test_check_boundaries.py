@@ -7366,6 +7366,114 @@ class NativeFailureTextTests(unittest.TestCase):
                 BOUNDARIES.verify_native_failure_text(root, BOUNDARIES.RustSources(root))
 
 
+class OwnershipRatchetTests(unittest.TestCase):
+    def test_core_refine_and_workspace_ratchets_reject_engine_provider_and_unscoped_archive_regressions(self):
+        cases = (
+            (
+                "crates/culprit-core/src/analysis/refine.rs",
+                "fn bad(s: &SnapshotNative) {}\n",
+                "engine-neutral Core refine/support",
+            ),
+            (
+                "crates/culprit-core/src/analysis/support/handles.rs",
+                "fn bad() { let _ = engine_ids::POSTGRES; }\n",
+                "engine-neutral Core refine/support",
+            ),
+            (
+                "crates/culprit-workspace/src/connstr.rs",
+                "fn bad() { let _ = culprit_mssql_portable::PROFILE; }\n",
+                "bypasses Roster profiles",
+            ),
+            (
+                "crates/culprit-workspace/src/import.rs",
+                "fn bad() { let _ = engine_ids::MSSQL; }\n",
+                "bypasses Roster profiles",
+            ),
+            (
+                "crates/culprit-workspace/src/native_logs/postgres.rs",
+                "fn bad() { use culprit_postgres_provider::structured_logs; }\n",
+                "couples Workspace native_logs/file_feeds",
+            ),
+            (
+                "crates/culprit-workspace/src/native_logs/mssql.rs",
+                "fn bad(f: EngineFact) { let _ = f; }\n",
+                "couples Workspace native_logs/file_feeds",
+            ),
+            (
+                "crates/culprit-workspace/src/collector/diagnostics/store/writer.rs",
+                "fn bad() { let _ = plan_page_task_holder_focus; }\n",
+                "hardcodes MSSQL page-wait coupling",
+            ),
+            (
+                "crates/culprit-workspace/src/presentation/archive.rs",
+                "fn bad(c: &Capture) { let _ = resources::tuning(c); }\n",
+                "calls resources::tuning without Roster admission",
+            ),
+        )
+        for rel, bad_code, expected_error in cases:
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                # Allowed inside #[cfg(test)] or comments/strings:
+                path.write_text(
+                    f"// {bad_code}"
+                    f"const DOC: &str = {json.dumps(bad_code.strip())};\n"
+                    f"#[cfg(test)]\nmod tests {{ {bad_code} }}\n"
+                )
+                BOUNDARIES.verify_ownership_ratchets(root)
+                # Rejected in production code:
+                path.write_text(bad_code)
+                with self.assertRaisesRegex(RuntimeError, expected_error):
+                    BOUNDARIES.verify_ownership_ratchets(root)
+
+    def test_archive_web_post_routes_require_validation_roster_and_redacted_disclosure(self):
+        actual = (BOUNDARIES.ROOT / "crates/culprit-archive-web/src/lib.rs").read_text()
+        mutations = (
+            ("envelope.resource.validate()", "Ok::<(), Error>(())", "/api/archive/incident must call .validate"),
+            (
+                "disclosure::incident_report(\n                                        &mut report,\n                                        &envelope.resource.database,\n                                        &self.roster,\n                                        &[],\n                                    )?;",
+                "// disclosure::incident_report(&mut report, &envelope.resource.database, &self.roster, &[])?;",
+                "/api/archive/incident must redact via disclosure::incident_report",
+            ),
+            (
+                "culprit_model::AdviceDisclosure::Redacted",
+                "/* culprit_model::AdviceDisclosure::Redacted */ culprit_model::AdviceDisclosure::Full",
+                "present_json_for_owners with AdviceDisclosure::Redacted",
+            ),
+            (
+                "self.roster.admit_value(&report)?;",
+                "// self.roster.admit_value(&report)?;",
+                "",  # window still references &self.roster in incident_report & present_json_for_owners, test resources instead:
+            ),
+            (
+                "self.roster.require(&resource.engine)?;",
+                "// self.roster.require(&resource.engine)?;",
+                "/api/archive/resources must enforce self.roster admission",
+            ),
+            (
+                "disclosure::artifact_plans(",
+                "// disclosure::artifact_plans(",
+                "/api/archive/artifacts must redact via disclosure::artifact_plans",
+            ),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "crates/culprit-archive-web/src/lib.rs"
+            target.parent.mkdir(parents=True)
+            target.write_text(actual)
+            BOUNDARIES.verify_ownership_ratchets(root)
+            for needle, replacement, expected in mutations:
+                if not expected:
+                    continue
+                with self.subTest(expected=expected):
+                    mutated = actual.replace(needle, replacement, 1)
+                    self.assertNotEqual(mutated, actual, f"needle not found: {needle}")
+                    target.write_text(mutated)
+                    with self.assertRaisesRegex(RuntimeError, expected):
+                        BOUNDARIES.verify_ownership_ratchets(root)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--wasm-catalog-types"]:
         check_wasm_catalog_types()

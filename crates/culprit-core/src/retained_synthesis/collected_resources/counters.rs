@@ -5,6 +5,15 @@ use culprit_evidence::original_projection::state::reports::{SnapshotSources, inv
 use culprit_model::engine_access::EngineAccess;
 use culprit_protocol::reports::connection_outcome_report::ConnectionOutcomeReport;
 
+pub fn connection_outcomes_in(
+    capture: &EvidenceCapture,
+    roster: &Roster,
+) -> Result<CollectedResourceAnalysis<Box<ConnectionOutcomeReport>>> {
+    roster.require(&capture.source().target.engine())?;
+    super::admit_selected(capture, roster)?;
+    connection_outcomes(capture)
+}
+
 pub fn connection_outcomes(
     capture: &EvidenceCapture,
 ) -> Result<CollectedResourceAnalysis<Box<ConnectionOutcomeReport>>> {

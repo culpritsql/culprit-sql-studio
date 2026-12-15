@@ -373,6 +373,10 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         explain_aggregate_run_variation: false,
         retains_statement_family_entries: false,
         monitoring: culprit_model::MonitoringProfile::EMPTY,
+        session_states: &[],
+        is_public_progress_phase: culprit_model::profile::no_public_progress_text,
+        is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
+        is_public_progress_wait: culprit_model::profile::no_public_progress_text,
     }
 }
 

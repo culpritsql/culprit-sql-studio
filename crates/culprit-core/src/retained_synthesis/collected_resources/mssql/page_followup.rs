@@ -26,6 +26,15 @@ fn selected(
     Ok((context, answer, input.outcome()?))
 }
 
+pub fn page_task_holders_in(
+    capture: &EvidenceCapture,
+    roster: &Roster,
+) -> Result<CollectedResourceAnalysis<PageTaskHolderReport>> {
+    roster.require(&capture.source().target.engine())?;
+    super::super::admit_selected(capture, roster)?;
+    page_task_holders(capture)
+}
+
 pub fn page_task_holders(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<PageTaskHolderReport>> {
     let (context, PageFollowup::Holders { focus, observation }, outcome) =
         selected(capture, MssqlDataset::PageTaskHolders)?

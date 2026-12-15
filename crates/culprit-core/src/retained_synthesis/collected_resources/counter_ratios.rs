@@ -5,6 +5,15 @@ use crate::retained_synthesis::remap_integrity;
 use culprit_model::locate_error;
 use culprit_mssql_portable::reports::performance::CounterRatioReport;
 
+pub fn counter_ratios_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedResourceAnalysis<CounterRatioReport>> {
+    roster.require(&capture.source().target.engine())?;
+    super::admit_selected(capture, roster)?;
+    counter_ratios(capture)
+}
+
 pub fn counter_ratios(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<CounterRatioReport>> {
     let input = CapturedState::selected(capture, SnapshotDataset::Operational, crate::source_id::PERFORMANCE_COUNTERS)?;
     let rows = input.rows();

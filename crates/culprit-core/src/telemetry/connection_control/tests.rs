@@ -1,5 +1,4 @@
 use super::{CollectionDescription, CollectionTarget, SourceObservation};
-use crate::telemetry::ConfiguredConnectionIdentityExt;
 use crate::telemetry::{CollectionRequest, CollectionSelection};
 use culprit_model::SourceContinuity;
 use culprit_model::{CaptureIdentity, error::ErrorCode, error_detail::CollectionStop, plan::digest};

@@ -102,4 +102,8 @@ messages?: FindingMessages,
 /**
  * Earlier fast-plan measurements retained to verify recovery after the plan leaves the selected window.
  */
-plan_baseline?: PlanBaseline, };
+plan_baseline?: PlanBaseline, 
+/**
+ * Typed diagnostic rule identifier when a check emits sub-rules (such as `sql-lint:<rule>`).
+ */
+rule_id?: string, };

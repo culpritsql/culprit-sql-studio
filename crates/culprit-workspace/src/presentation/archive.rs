@@ -95,7 +95,7 @@ pub fn present_captures(
             output.emit(&analysis, || native::page_wait_writers(&analysis.report))?;
         }
         Some(Analysis::PageTaskHolders) => {
-            let analysis = resources::page_task_holders(&capture)?;
+            let analysis = resources::page_task_holders_in(&capture, service.roster())?;
             output.emit(&analysis, || native::page_task_holders(&analysis.report))?;
         }
         Some(Analysis::TaskSpace) => {
@@ -116,7 +116,7 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::CompletedSpills) => {
-            let analysis = resources::completed_spills(&capture, definitions.as_ref())?;
+            let analysis = resources::completed_spills_in(&capture, definitions.as_ref(), service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_projected(
@@ -132,17 +132,17 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::RuntimeFragments) => {
-            let report = resources::query_runtime_fragments(&capture)?;
+            let report = resources::query_runtime_fragments_in(&capture, service.roster())?;
             let fragment = crate::presentation::query_history::Fragment::Runtime(&report);
             output.emit(&fragment.public_json()?, || native::query_history_fragment(fragment))?;
         }
         Some(Analysis::QueryWaitFragments) => {
-            let report = resources::query_wait_fragments(&capture)?;
+            let report = resources::query_wait_fragments_in(&capture, service.roster())?;
             let fragment = crate::presentation::query_history::Fragment::Waits(&report);
             output.emit(&fragment.public_json()?, || native::query_history_fragment(fragment))?;
         }
         Some(Analysis::PageServerReads) => {
-            let analysis = resources::page_server_reads(&capture, definitions.as_ref())?;
+            let analysis = resources::page_server_reads_in(&capture, definitions.as_ref(), service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_projected(
@@ -151,15 +151,15 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::StatementGrants) => {
-            let analysis = resources::statement_grants(&capture)?;
+            let analysis = resources::statement_grants_in(&capture, service.roster())?;
             output.emit(&analysis, || native::statement_grants(&analysis.report))?;
         }
         Some(Analysis::CacheEntryMemory) => {
-            let analysis = resources::cache_entry_memory(&capture, baseline.as_ref())?;
+            let analysis = resources::cache_entry_memory_in(&capture, baseline.as_ref(), service.roster())?;
             output.emit(&analysis, || native::cache_entry_memory(&analysis.report))?;
         }
         Some(Analysis::RuntimeDistributions) => {
-            let analysis = resources::runtime_distributions(&capture)?;
+            let analysis = resources::runtime_distributions_in(&capture, service.roster())?;
             output.emit(&analysis, || native::runtime_distributions(&analysis.report))?;
         }
         Some(Analysis::CachedPlans) => {
@@ -186,7 +186,7 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::CompilerAdmission) => {
-            let analysis = resources::compiler_admission(&capture)?;
+            let analysis = resources::compiler_admission_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
@@ -200,7 +200,7 @@ pub fn present_captures(
             output.emit(&analysis, || native::maintenance(&analysis.report))?;
         }
         Some(Analysis::MaintenanceProgress) => {
-            let analysis = resources::maintenance_progress(&capture)?;
+            let analysis = resources::maintenance_progress_in(&capture, service.roster())?;
             output.emit(&analysis, || native::maintenance_progress(&analysis.report))?;
         }
         Some(Analysis::MaintenanceBlocking) => {
@@ -209,7 +209,7 @@ pub fn present_captures(
             output.emit(&analysis, || native::maintenance_blocking(&analysis.report))?;
         }
         Some(Analysis::CurrentRequestWork) => {
-            let analysis = resources::current_request_work(&capture)?;
+            let analysis = resources::current_request_work_in(&capture, service.roster())?;
             output.emit(&analysis, || native::current_request_work(&analysis.report))?;
         }
         Some(Analysis::Jobs) => {
@@ -248,15 +248,15 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::SessionCensus) => {
-            let analysis = resources::session_census(&capture)?;
+            let analysis = resources::session_census_in(&capture, service.roster())?;
             output.emit(&analysis, || native::session_census(&analysis.report))?;
         }
         Some(Analysis::Storage) => {
-            let analysis = resources::storage(&capture)?;
+            let analysis = resources::storage_in(&capture, service.roster())?;
             output.emit(&analysis, || native::storage(&analysis.report))?;
         }
         Some(Analysis::ManagedInstanceResources) => {
-            let analysis = resources::managed_instance_resources(&capture)?;
+            let analysis = resources::managed_instance_resources_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
@@ -266,7 +266,7 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::InstanceResources) => {
-            let analysis = resources::instance_resources(&capture)?;
+            let analysis = resources::instance_resources_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
@@ -276,7 +276,7 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::IndexedViews) => {
-            let analysis = resources::indexed_views(&capture)?;
+            let analysis = resources::indexed_views_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
@@ -286,7 +286,7 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::IndexConfiguration) => {
-            let analysis = resources::index_configuration(&capture)?;
+            let analysis = resources::index_configuration_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
@@ -296,11 +296,11 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::TableTemporal) => {
-            let analysis = resources::table_temporal(&capture)?;
+            let analysis = resources::table_temporal_in(&capture, service.roster())?;
             output.emit(&analysis, || native::table_temporal(&analysis.report))?;
         }
         Some(Analysis::TableFullText) => {
-            let analysis = resources::table_full_text(&capture)?;
+            let analysis = resources::table_full_text_in(&capture, service.roster())?;
             output.emit(&analysis, || native::table_full_text(&analysis.report))?;
         }
         Some(Analysis::DatabaseProperties) => {
@@ -308,11 +308,11 @@ pub fn present_captures(
             output.emit(&analysis, || native::database_properties(&analysis.report))?;
         }
         Some(Analysis::MemoryClerks) => {
-            let analysis = resources::memory_clerks(&capture)?;
+            let analysis = resources::memory_clerks_in(&capture, service.roster())?;
             output.emit(&analysis, || native::memory_clerks(&analysis.report))?;
         }
         Some(Analysis::GroupReplication) => {
-            let analysis = resources::group_replication(&capture)?;
+            let analysis = resources::group_replication_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
@@ -322,7 +322,7 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::PoolSettings) => {
-            let analysis = resources::pool_settings(&capture)?;
+            let analysis = resources::pool_settings_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
@@ -332,7 +332,7 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::Galera) => {
-            let analysis = resources::galera(&capture)?;
+            let analysis = resources::galera_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
@@ -342,7 +342,7 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::TableMemory) => {
-            let analysis = resources::table_memory(&capture)?;
+            let analysis = resources::table_memory_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
@@ -352,19 +352,19 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::ColumnstoreRowgroups) => {
-            let analysis = resources::columnstore_rowgroups(&capture)?;
+            let analysis = resources::columnstore_rowgroups_in(&capture, service.roster())?;
             output.emit(&analysis, || native::columnstore_rowgroups(&analysis.report))?;
         }
         Some(Analysis::FullTextPopulations) => {
-            let analysis = resources::full_text_populations(&capture)?;
+            let analysis = resources::full_text_populations_in(&capture, service.roster())?;
             output.emit(&analysis, || native::full_text_populations(&analysis.report))?;
         }
         Some(Analysis::BackupHistory) => {
-            let analysis = resources::backup_history(&capture)?;
+            let analysis = resources::backup_history_in(&capture, service.roster())?;
             output.emit(&analysis, || native::backup_history(&analysis.report))?;
         }
         Some(Analysis::ChangeFeed) => {
-            let analysis = resources::change_feed(&capture)?;
+            let analysis = resources::change_feed_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
@@ -374,7 +374,7 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::Cdc) => {
-            let analysis = resources::cdc(&capture)?;
+            let analysis = resources::cdc_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_section(
@@ -384,7 +384,7 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::TempdbMetadataMemory) => {
-            let analysis = resources::tempdb_metadata_memory(&capture)?;
+            let analysis = resources::tempdb_metadata_memory_in(&capture, service.roster())?;
             output.emit(&analysis, || native::tempdb_metadata_memory(&analysis.report))?;
         }
         Some(Analysis::PerformanceCounters) => {
@@ -396,7 +396,7 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::CounterRatios) => {
-            let analysis = resources::counter_ratios(&capture)?;
+            let analysis = resources::counter_ratios_in(&capture, service.roster())?;
             output.emit_section(
                 &analysis.context,
                 || wire::counter_ratios::value(&analysis.report),
@@ -404,11 +404,11 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::HyperscaleLogComponents) => {
-            let analysis = resources::hyperscale_log_components(&capture)?;
+            let analysis = resources::hyperscale_log_components_in(&capture, service.roster())?;
             output.emit(&analysis, || native::hyperscale_log_components(&analysis.report))?;
         }
         Some(Analysis::ConfiguredLogRates) => {
-            let analysis = resources::configured_log_rates(&capture)?;
+            let analysis = resources::configured_log_rates_in(&capture, service.roster())?;
             output.emit_section(
                 &analysis.context,
                 || wire::configured_log_rates::value(&analysis.report),
@@ -416,7 +416,7 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::ConnectionOutcomes) => {
-            let analysis = resources::connection_outcomes(&capture)?;
+            let analysis = resources::connection_outcomes_in(&capture, service.roster())?;
             output.emit_projected(
                 || {
                     let report = wire::connection_outcomes::value(&analysis.report, &analysis.context.range_id)?;
@@ -426,11 +426,11 @@ pub fn present_captures(
             )?;
         }
         Some(Analysis::Tuning) => {
-            let analysis = resources::tuning(&capture)?;
+            let analysis = resources::tuning_in(&capture, service.roster())?;
             output.emit(&analysis, || native::tuning(&analysis.report))?;
         }
         Some(Analysis::Cleanup) => {
-            let analysis = resources::cleanup(&capture)?;
+            let analysis = resources::cleanup_in(&capture, service.roster())?;
             let owner = service.roster().require(&analysis.context.source.target.engine())?;
             let policy = SqlDisclosure::redacted(owner);
             output.emit_section(

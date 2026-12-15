@@ -6,6 +6,15 @@ use crate::telemetry::NativeDataset;
 use culprit_model::locate_error;
 use culprit_mssql::resources::hyperscale_log_components::HyperscaleLogComponentReport;
 use culprit_mssql_portable::capture::MssqlDataset;
+pub fn hyperscale_log_components_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedResourceAnalysis<Box<HyperscaleLogComponentReport>>> {
+    roster.require(&capture.source().target.engine())?;
+    super::super::admit_selected(capture, roster)?;
+    hyperscale_log_components(capture)
+}
+
 pub fn hyperscale_log_components(
     capture: &EvidenceCapture,
 ) -> Result<CollectedResourceAnalysis<Box<HyperscaleLogComponentReport>>> {

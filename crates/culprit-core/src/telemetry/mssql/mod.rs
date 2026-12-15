@@ -24,10 +24,12 @@ mod database_properties {
 }
 mod full_text_populations;
 mod hyperscale_log_components;
+#[cfg(test)]
 mod hyperscale_replicas;
 #[cfg(test)]
 mod indexes;
 mod instance_resources;
+#[cfg(test)]
 mod memory_failures;
 mod page_waits;
 mod pool_current;

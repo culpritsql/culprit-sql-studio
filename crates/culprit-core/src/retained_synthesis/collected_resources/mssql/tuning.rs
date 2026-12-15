@@ -11,6 +11,15 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::tuning::TuningReport;
 use culprit_protocol::SourcePartition;
 
+pub fn tuning_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedResourceAnalysis<TuningReport>> {
+    roster.require(&capture.source().target.engine())?;
+    super::super::admit_selected(capture, roster)?;
+    tuning(capture)
+}
+
 pub fn tuning(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<TuningReport>> {
     if matches!(capture.source().partition, SourcePartition::InstanceLocal { .. }) {
         let original = capture.source().snapshot_read_context()?;

@@ -7,6 +7,15 @@ use culprit_model::locate_error;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::StatementGrantReport;
 
+pub fn statement_grants_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedResourceAnalysis<StatementGrantReport>> {
+    roster.require(&capture.source().target.engine())?;
+    super::super::admit_selected(capture, roster)?;
+    statement_grants(capture)
+}
+
 pub fn statement_grants(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<StatementGrantReport>> {
     let input =
         CapturedState::new(capture, SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::StatementGrants)))?;

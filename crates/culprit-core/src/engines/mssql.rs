@@ -575,7 +575,7 @@ impl NativeEngineSpec for Mssql {
     }
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
-        Some(super::native_policy::mssql())
+        Some(&culprit_mssql_portable::PROFILE)
     }
 
     fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
