@@ -335,6 +335,29 @@ impl Drop for ConnectionWork<'_> {
     }
 }
 
+async fn connect_tcp_stream(
+    dial: &str,
+    #[cfg(any(test, feature = "native-test-support"))] recv_buffer_bytes: Option<u32>,
+) -> std::io::Result<TcpStream> {
+    #[cfg(any(test, feature = "native-test-support"))]
+    if let Some(bytes) = recv_buffer_bytes {
+        let mut last_error = None;
+        for addr in tokio::net::lookup_host(dial).await? {
+            let socket =
+                if addr.is_ipv4() { tokio::net::TcpSocket::new_v4()? } else { tokio::net::TcpSocket::new_v6()? };
+            socket.set_recv_buffer_size(bytes)?;
+            match socket.connect(addr).await {
+                Ok(stream) => return Ok(stream),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        return Err(last_error.unwrap_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::AddrNotAvailable, "no socket addresses resolved")
+        }));
+    }
+    TcpStream::connect(dial).await
+}
+
 async fn open_tcp(
     config: Config,
     endpoint: Option<&ConnectionEndpoint>,
@@ -347,14 +370,23 @@ async fn open_tcp(
     }
     let addr = config.get_addr();
     let dial = endpoint.map_or_else(|| addr.clone(), |endpoint| endpoint.address.to_string());
+    #[cfg(any(test, feature = "native-test-support"))]
+    let recv_buffer_bytes = work.pool.recv_buffer_bytes;
     let tcp = native_phase(attempt, ReadConnectionStage::Transport, async {
-        tokio::time::timeout(TCP_CONNECT_TIMEOUT, TcpStream::connect(&dial))
-            .await
-            .map_err(|_| tiberius::error::Error::Io {
-                kind: std::io::ErrorKind::TimedOut,
-                message: connect_timed_out(&addr),
-            })?
-            .map_err(tiberius::error::Error::from)
+        tokio::time::timeout(
+            TCP_CONNECT_TIMEOUT,
+            connect_tcp_stream(
+                &dial,
+                #[cfg(any(test, feature = "native-test-support"))]
+                recv_buffer_bytes,
+            ),
+        )
+        .await
+        .map_err(|_| tiberius::error::Error::Io {
+            kind: std::io::ErrorKind::TimedOut,
+            message: connect_timed_out(&addr),
+        })?
+        .map_err(tiberius::error::Error::from)
     })
     .await;
     let tcp = match tcp {
@@ -525,6 +557,8 @@ struct IdleClient {
 pub(crate) struct Pool {
     #[cfg(all(feature = "native-test-support", debug_assertions))]
     pub(crate) script: Option<crate::read::scripted::Slot>,
+    #[cfg(any(test, feature = "native-test-support"))]
+    recv_buffer_bytes: Option<u32>,
     config: Config,
     redirect: RedirectPolicy,
     transport: Option<Arc<dyn ConnectionTransport>>,
@@ -538,6 +572,12 @@ impl Pool {
     #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn new(config: Config, transport: Option<Arc<dyn ConnectionTransport>>) -> Self {
         Self::with_owner(config, RedirectPolicy::default(), transport, standalone_owner(), None)
+    }
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub(crate) fn with_recv_buffer_bytes(mut self, bytes: u32) -> Self {
+        self.recv_buffer_bytes = Some(bytes);
+        self
     }
 
     #[cfg(any(test, feature = "native-test-support"))]
@@ -558,6 +598,8 @@ impl Pool {
         Pool {
             #[cfg(all(feature = "native-test-support", debug_assertions))]
             script: None,
+            #[cfg(any(test, feature = "native-test-support"))]
+            recv_buffer_bytes: None,
             config,
             redirect,
             transport,
@@ -1015,6 +1057,18 @@ mod tests {
         server_two.write_all(b"x").await.unwrap();
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(!matches!(monitor_two.peek(&mut probe), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+    }
+    #[tokio::test]
+    async fn bounded_receive_buffer_connects_over_loopback_with_capped_socket_window() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accept = tokio::spawn(async move { listener.accept().await.unwrap() });
+        let stream = connect_tcp_stream(&addr.to_string(), Some(32 * 1024)).await.unwrap();
+        let _peer = accept.await.unwrap();
+        let sock_ref = tokio::net::TcpSocket::from_std_stream(stream.into_std().unwrap());
+        let actual = sock_ref.recv_buffer_size().unwrap();
+        // Linux doubles SO_RCVBUF (64 KiB); macOS lo0 enforces a 20-MSS floor (~319 KiB); both stay << 20 MB.
+        assert!(actual <= 512 * 1024, "expected bounded SO_RCVBUF, got {actual}");
     }
     #[test]
     fn a_server_value_is_present_only_in_the_native_detail() {

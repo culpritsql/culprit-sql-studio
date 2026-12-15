@@ -32,6 +32,10 @@ use tokio_util::sync::CancellationToken;
 
 // The table, finite population, ordering and grant hints are unchanged from the existing reservation fixture.
 const SEED: &str = "CREATE TABLE dbo.request_memory_fixture(id int NOT NULL PRIMARY KEY,payload varchar(2000) NOT NULL);INSERT dbo.request_memory_fixture SELECT TOP(10000) ROW_NUMBER() OVER(ORDER BY a.object_id,b.object_id),REPLICATE('x',2000) FROM sys.all_objects a CROSS JOIN sys.all_objects b";
+// Locking SO_RCVBUF before connect disables Linux tcp_moderate_rcvbuf loopback autotuning so the 20-MB
+// held result stream hits TCP ZeroWindow after ~32 KiB and pins SQL Server in ASYNC_NETWORK_IO.
+const ACTOR_RECV_BUFFER_BYTES: u32 = 32 * 1024;
+const HOLDER_BACKPRESSURE_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
 
 enum AdministrativePurpose {
     Setup,
@@ -148,7 +152,10 @@ impl Fixture {
         let admitted = self.admitted.as_ref().ok_or_else(invalid_data)?;
         for index in 0..MAX_FIXTURE_REQUESTS {
             let route = self.profile.as_ref().ok_or_else(invalid_data)?.route(index)?;
-            self.actor_pools.push(Pool::new(admitted.pool.fixture_config(&database, &route.application), None));
+            self.actor_pools.push(
+                Pool::new(admitted.pool.fixture_config(&database, &route.application), None)
+                    .with_recv_buffer_bytes(ACTOR_RECV_BUFFER_BYTES),
+            );
         }
         self.observer = Some(Arc::new(Pool::new(admitted.pool.fixture_config(&database, "culprit"), None)));
         Ok(())
@@ -430,7 +437,12 @@ impl Fixture {
     pub async fn await_holder_first_row(&mut self) -> Result<()> {
         let cancellation = self.cancellation.clone();
         let holder = self.requests.first_mut().ok_or_else(invalid_data)?;
-        holder.await_first_row(&cancellation).await
+        holder.await_first_row(&cancellation).await?;
+        until_cancelled(&cancellation, async {
+            tokio::time::sleep(HOLDER_BACKPRESSURE_SETTLE).await;
+            Ok(())
+        })
+        .await
     }
 
     pub async fn drain_original_holder(&mut self) -> Result<u32> {
