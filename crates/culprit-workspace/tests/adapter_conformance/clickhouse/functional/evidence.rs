@@ -11,8 +11,7 @@ use culprit_postgres_knowledge::retention::CleanupHorizon;
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
-#[path = "../evidence/suspect_pages/assertions.rs"]
-mod suspect_pages;
+use super::super::evidence::suspect_pages::assertions as suspect_pages;
 
 fn mssql_fixture_grammar() -> &'static culprit_model::dialect::grammar::GrammarProfile {
     let id = culprit_portable_roster::engine_ids::MSSQL;

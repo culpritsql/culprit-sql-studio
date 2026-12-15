@@ -208,8 +208,8 @@ jobs:
         env:
           CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-provider-cost-receipts
         run: |
-          python3 -B dev/smoke-providers.py mssql --test culprit-mssql-provider \
-            conn::native_tests::refused_connection::owned_refused_loopback_preserves_real_admission_and_retires_only_the_sealed_empty_original
+          python3 -B dev/smoke-providers.py mssql --test culprit-workspace \
+            registry::mssql::refused_connection::owned_refused_loopback_preserves_real_admission_and_retires_only_the_sealed_empty_original
       - name: Exercise index catalog scale in a genuinely empty owned database
         if: ${{ !cancelled() && matrix.fixture == 'mssql' }}
         env:
@@ -255,8 +255,8 @@ jobs:
           # Signal the same supervisor after 300 s, then await its existing bounded, exact-owner cleanup.
           # No kill-after shortcut may drop that cleanup; the step ceiling also covers its three 120 s commands.
           timeout --signal=TERM 300s python3 -B dev/smoke-providers.py mssql-agent \
-            --test culprit-mssql-provider jobs::native_tests::owned_agent_metadata_source_roundtrips_without_creating_or_executing_jobs \
-            --test culprit-mssql-provider jobs::native_tests::owned_agent_history_keeps_real_failure_success_and_current_definition_separate_on_the_same_reader
+            --test culprit-workspace registry::mssql::native_captures::jobs::owned_agent_metadata_source_roundtrips_without_creating_or_executing_jobs \
+            --test culprit-workspace registry::mssql::native_captures::jobs::owned_agent_history_keeps_real_failure_success_and_current_definition_separate_on_the_same_reader
       - name: Keep Agent metadata and execution acceptance receipts
         if: always() && matrix.fixture == 'mssql'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

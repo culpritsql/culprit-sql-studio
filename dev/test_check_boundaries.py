@@ -660,9 +660,20 @@ class DependencyBoundaryTests(unittest.TestCase):
             self.assertIn("--no-default-features", adapter)
             self.assertNotIn("--features", adapter)
             for arguments in [default, selected, adapter]:
+                self.assertEqual(arguments[arguments.index("--color") + 1], "never")
                 self.assertEqual(arguments[arguments.index("--edges") + 1], "normal,build")
                 self.assertIn("--locked", arguments)
                 self.assertTrue(run.call_args.kwargs["check"])
+        self.assertEqual(
+            BOUNDARIES.feature_names("browser-catalog \x1b[33m\x1b[2m(*)\x1b[39m\x1b[22m"),
+            {"browser-catalog"},
+        )
+        rules = BOUNDARIES.default_rules()
+        for front_door in ("culprit-app", "culprit-mcp"):
+            self.assertNotIn("async-process", rules[front_door])
+            self.assertLessEqual({"duct", "xshell", "cmd_lib"}, rules[front_door])
+        for non_keychain in ("culprit-core", "culprit-archive-web", "culprit-warehouse", "culprit-collector"):
+            self.assertLessEqual(BOUNDARIES.PROCESS_HELPER_CRATES, rules[non_keychain])
 
     def test_neutral_owner_forbids_source_destination_and_credential_discovery_dependencies(self):
         forbidden = BOUNDARIES.default_rules()["culprit-evidence"]

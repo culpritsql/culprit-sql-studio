@@ -21,7 +21,7 @@ mod queries;
 mod resource_io;
 mod source_overhead;
 mod statement_work;
-mod suspect_pages;
+pub(super) mod suspect_pages;
 use async_trait::async_trait;
 
 use crate::capture_fixtures::Recovery;

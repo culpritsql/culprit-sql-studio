@@ -275,7 +275,7 @@ fn open_temp(path: &Path, mode: &ReplacementMode) -> io::Result<(std::path::Path
             options.mode(mode.open_mode);
         }
         #[cfg(not(unix))]
-        let _ = mode;
+        let _ = mode.open_mode;
         apply_no_follow(&mut options);
         options.open(temporary)
     })

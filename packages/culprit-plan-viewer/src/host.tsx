@@ -14,6 +14,7 @@ import type {
   Engine,
   Guess,
   Plan,
+  PlanIndexHint,
   PlanInsight,
   PlanNode,
   PlanOperatorView,
@@ -529,18 +530,43 @@ export function statedInsightShare(plan: Plan, insight: PlanInsight): number | n
 }
 
 export type PlanRuleInput = PlanRule | (string & {});
-export type PlanInsightInput = Omit<PlanInsight, "rule"> & { rule: PlanRuleInput };
+export type PlanAutomaticIndexInput = Omit<
+  NonNullable<PlanNode["facts"]["automatic_index"]>,
+  "on_catalog_table"
+> & {
+  on_catalog_table?: boolean;
+};
+export type PlanIndexHintInput = Omit<PlanIndexHint, "target"> & {
+  target?: PlanIndexHint["target"];
+};
+export type PlanNodeInput = Omit<PlanNode, "facts" | "children"> & {
+  facts: Omit<PlanNode["facts"], "automatic_index"> & {
+    automatic_index?: PlanAutomaticIndexInput | null;
+  };
+  children: Array<PlanNodeInput>;
+};
+export type PlanInsightInput = Omit<PlanInsight, "rule" | "index_hint"> & {
+  rule: PlanRuleInput;
+  index_hint?: PlanIndexHintInput | null;
+};
 export type PlanInsightsInput = Omit<NonNullable<PortablePlan["insights"]>, "items"> & {
   items: Array<PlanInsightInput>;
 };
 export type PlanViewInput = Omit<PlanViewModel, "insights"> & {
-  insights: Array<Omit<PlanViewModel["insights"][number], "rule"> & { rule: PlanRuleInput }>;
+  insights: Array<
+    Omit<PlanViewModel["insights"][number], "rule" | "index_hint"> & {
+      rule: PlanRuleInput;
+      index_hint?: PlanIndexHintInput | null;
+    }
+  >;
 };
 
 /** Portable plan input accepted by viewer components across current and embedded rule sets. */
-export type PlanInput = Omit<PortablePlan, "insights" | "view"> & {
+export type PlanInput = Omit<PortablePlan, "root" | "index_hints" | "insights" | "view"> & {
   plan_version?: 1;
   native?: AnyNativePlan;
+  root: PlanNodeInput;
+  index_hints: Array<PlanIndexHintInput>;
   insights?: PlanInsightsInput;
   view?: PlanViewInput;
 };

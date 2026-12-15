@@ -246,13 +246,15 @@ async fn prove(fixture: &mut BlockingFixture, completion: Completion) {
     );
     Box::pin(write_receipt(
         &mut outbox,
-        &plan,
-        &events,
-        &history,
-        &incidents,
-        &cancellation,
-        &strict,
-        started.elapsed(),
+        ReceiptContext {
+            plan: &plan,
+            events: &events,
+            history: &history,
+            incidents: &incidents,
+            cancellation: &cancellation,
+            strict: &strict,
+            elapsed: started.elapsed(),
+        },
     ))
     .await;
     drop(outbox);
@@ -321,18 +323,18 @@ fn verify_original(
         },
     )
 }
-async fn write_receipt(
-    outbox: &mut Outbox,
-    plan: &Enrollment,
-    events: &[FleetCollectionEvent],
-    history: &history::NativeHistory,
-    incidents: &[DerivedIncident],
-    cancellation: &serde_json::Value,
-    strict: &ReadWorkMetrics,
+struct ReceiptContext<'a> {
+    plan: &'a Enrollment,
+    events: &'a [FleetCollectionEvent],
+    history: &'a history::NativeHistory,
+    incidents: &'a [DerivedIncident],
+    cancellation: &'a serde_json::Value,
+    strict: &'a ReadWorkMetrics,
     elapsed: Duration,
-) {
+}
+async fn write_receipt(outbox: &mut Outbox, ctx: ReceiptContext<'_>) {
     let mut originals = Vec::new();
-    for event in events {
+    for event in ctx.events {
         let capture = event.capture.as_ref().unwrap();
         let manifest = outbox.verify(&capture.observation_id).await.unwrap();
         assert_eq!(manifest.status, CollectionStatus::Complete);
@@ -361,18 +363,10 @@ async fn write_receipt(
         originals.push(serde_json::json!({"capture":capture,"source":manifest.description,"source_queries_including_setup":manifest.source_queries,"read_metrics":metrics}));
     }
     // Serialization is synchronous and follows all native collection phases: no large JSON state in a login future.
-    receipt(plan, events, history, incidents, cancellation, strict, elapsed, originals);
+    receipt(ctx, originals);
 }
-fn receipt(
-    plan: &Enrollment,
-    events: &[FleetCollectionEvent],
-    history: &history::NativeHistory,
-    incidents: &[DerivedIncident],
-    cancellation: &serde_json::Value,
-    strict: &ReadWorkMetrics,
-    elapsed: Duration,
-    originals: Vec<serde_json::Value>,
-) {
+fn receipt(ctx: ReceiptContext<'_>, originals: Vec<serde_json::Value>) {
+    let ReceiptContext { plan, events, history, incidents, cancellation, strict, elapsed } = ctx;
     owned::write_receipt("automatic-source-incident.json",&serde_json::json!({
         "normal_enrollment":plan.summary,"events":events,"originals":originals,
         "original_incident":history.latest,"retained_revision_references":history.references,

@@ -72,8 +72,7 @@ async fn observe_owned_holder(fixture: &mut PageFixture<'_>) -> Result<NativeHol
     let (original, mut query_count) = capture_gated_original(&mut captures).await?;
     let activity = original.capture_ref()?;
     let original_context = Box::new(original.activity_context()?);
-    let original_requests =
-        original.with_activity_frame(|frame| MssqlDiagnosticFocus::page_wait_task_requests(frame))?;
+    let original_requests = original.with_activity_frame(MssqlDiagnosticFocus::page_wait_task_requests)?;
     captures.verify_retained(&original).await?;
     let selection = culprit_core::facts::mssql::page_wait_tasks_selection(
         activity.clone(),
@@ -222,7 +221,7 @@ fn contains_all_gated_inserts(original: &Captured) -> Result<bool> {
     if !context.has_qualified_local_owner() || context.database_writable.is_none() {
         return Err(invalid("owned original Activity did not qualify its actual member/process/role"));
     }
-    let selected = original.with_activity_frame(|frame| MssqlDiagnosticFocus::page_wait_task_requests(frame))?;
+    let selected = original.with_activity_frame(MssqlDiagnosticFocus::page_wait_task_requests)?;
     let mut counts = [0; WRITER_APPLICATIONS.len()];
     let mut identities = BTreeSet::new();
     for row in &original.records {

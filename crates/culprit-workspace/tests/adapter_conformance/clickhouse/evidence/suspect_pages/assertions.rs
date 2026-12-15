@@ -10,17 +10,19 @@ use culprit_protocol::TelemetryStream;
 use culprit_core::evidence::{CommittedRange, EvidenceCapture};
 use culprit_store_clickhouse::catalog::SchemaCatalog;
 
-pub(super) use crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase as Case;
-pub(super) const STREAM: TelemetryStream = TelemetryStream::OperationalSamples;
-pub(super) const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
-pub(super) const ACQUIRED_AT: &str = "2020-01-01T12:00:00.500000001Z";
-pub(super) const ACTIVE_RETAINED_ROWS: &str = "9007199254740993";
+pub(in crate::adapter_conformance::clickhouse) use crate::capture_fixtures::suspect_pages::SuspectPageHistoryCase as Case;
+pub(in crate::adapter_conformance::clickhouse) const STREAM: TelemetryStream = TelemetryStream::OperationalSamples;
+pub(in crate::adapter_conformance::clickhouse) const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
+pub(in crate::adapter_conformance::clickhouse) const ACQUIRED_AT: &str = "2020-01-01T12:00:00.500000001Z";
+pub(in crate::adapter_conformance::clickhouse) const ACTIVE_RETAINED_ROWS: &str = "9007199254740993";
 
-pub(super) fn budget() -> EvidenceReadBudget {
+pub(in crate::adapter_conformance::clickhouse) fn budget() -> EvidenceReadBudget {
     EvidenceReadBudget { page_rows: 1, ..Default::default() }
 }
 
-pub(super) fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
+pub(in crate::adapter_conformance::clickhouse) fn evidence(
+    case: Case,
+) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (source, mut records) = crate::capture_fixtures::suspect_pages::suspect_page_history_evidence(case);
     if case == Case::Active {
         let [TelemetryRecord::Operational(row)] = records.as_mut_slice() else {
@@ -34,7 +36,7 @@ pub(super) fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecor
     (source, records)
 }
 
-pub(super) fn assert_readback(
+pub(in crate::adapter_conformance::clickhouse) fn assert_readback(
     case: Case,
     capture: &EvidenceCapture,
     source: &CollectionDescription,

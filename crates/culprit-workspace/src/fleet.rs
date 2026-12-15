@@ -18,7 +18,7 @@ impl Workspace {
     /// Validate connection existence, roster admission, installed driver, and `(engine, auth)` compatibility
     /// before resolving any background source credential profile.
     pub(crate) fn validate_target_route(&self, connection: &str) -> Result<crate::store::StoredConnection> {
-        let stored = self.store.get(connection)?;
+        let stored = self.store.get_declared(connection)?;
         let engine = self.roster.require(&stored.engine)?;
         let connections = self.connections();
         connections.registration_in(engine)?;

@@ -24,6 +24,7 @@ use crate::collector::{
     analytical::test_support::native_capture::{Captured, OwnedCaptures},
     capture::SourceFactory,
 };
+use crate::provider::ProviderReads;
 use crate::registry::postgres::PostgresBinding;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::evidence::EvidenceCapture;

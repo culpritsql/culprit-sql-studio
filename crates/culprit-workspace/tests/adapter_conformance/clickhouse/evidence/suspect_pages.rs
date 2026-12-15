@@ -6,7 +6,7 @@ use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_protocol::TelemetryStream;
 use std::sync::atomic::Ordering;
 
-mod assertions;
+pub(in super::super) mod assertions;
 use assertions::{Case, FAMILY, STREAM, assert_readback, budget, evidence};
 
 #[tokio::test]

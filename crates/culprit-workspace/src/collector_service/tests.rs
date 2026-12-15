@@ -583,4 +583,38 @@ fn collector_runtime_credentials_and_synthesizer_are_set_once() {
     assert_eq!(second_synth.code, culprit_model::error::ErrorCode::InvalidInput);
 }
 
+#[test]
+fn offline_validation_accepts_readonly_workspace_without_writing_sidecars_or_state() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = config(root.path());
+    let connections_toml = cfg.workspace.join("connections.toml");
+    let raw_toml = std::fs::read(&connections_toml).unwrap();
+    // Simulate a pure declarative container bind mount (/fixture/workspace/connections.toml only, no sidecars).
+    for entry in std::fs::read_dir(&cfg.workspace).unwrap() {
+        let path = entry.unwrap().path();
+        if path != connections_toml {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    std::fs::write(&connections_toml, raw_toml).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&connections_toml, std::fs::Permissions::from_mode(0o444)).unwrap();
+        std::fs::set_permissions(&cfg.workspace, std::fs::Permissions::from_mode(0o555)).unwrap();
+    }
+    let result = CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster())).validate(&cfg);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&cfg.workspace, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::set_permissions(&connections_toml, std::fs::Permissions::from_mode(0o600));
+    }
+    result.unwrap();
+    let entries: Vec<_> =
+        std::fs::read_dir(&cfg.workspace).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    assert_eq!(entries, ["connections.toml"]);
+    assert!(!cfg.state.exists());
+}
+
 mod profile_resolution;

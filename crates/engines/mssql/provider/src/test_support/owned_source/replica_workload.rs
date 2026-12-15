@@ -109,6 +109,7 @@ pub async fn with_replica_workload<F: Future<Output = Result<()>>>(
         let actor_id = session(&mut actor).await;
         let common = sql(&fixture.database, false);
         let secondary_sql = sql(&fixture.database, true);
+        tokio::time::timeout(COMMAND_TIMEOUT, batch(&mut master, "DBCC FREEPROCCACHE WITH NO_INFOMSGS")).await.unwrap();
         tokio::time::timeout(COMMAND_TIMEOUT, batch(&mut actor, "BEGIN TRANSACTION")).await.unwrap();
         assert_eq!(scalar(&mut actor, &common).await, 1);
         if secondary {

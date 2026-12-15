@@ -204,7 +204,7 @@ def tree_output(package, features, output_format, target=None, *, incoming=False
         selection += ["--target", target]
     scope = ["--workspace", "--invert", package, "--depth", "1"] if incoming else ["--package", package]
     result = subprocess.run(
-        ["cargo", "tree", "--locked", *scope, "--edges", edges,
+        ["cargo", "tree", "--color", "never", "--locked", *scope, "--edges", edges,
          "--prefix", "none", "--format", output_format, *selection], cwd=ROOT, check=True, text=True, capture_output=True)
     return result.stdout.splitlines()
 
@@ -218,8 +218,9 @@ def dependencies(package, features=None, target=None, *, edges="normal,build"):
 
 
 def feature_names(enabled):
-    # Cargo marks repeated nodes after the format string, including after {f}.
-    features = enabled.strip().removesuffix("(*)")
+    # Cargo marks repeated nodes after the format string, including after {f}, and CARGO_TERM_COLOR=always wraps (*) in ANSI SGR codes.
+    clean = re.sub(r"\x1b\[[0-9;]*m", "", enabled)
+    features = clean.strip().removesuffix("(*)")
     return {feature.strip() for feature in features.split(",") if feature.strip()}
 
 
@@ -310,8 +311,14 @@ def default_rules():
     for package in NOTIFICATIONS:
         sibling_sinks = NOTIFICATIONS - {"culprit-notify", package}
         rules[package] = notify_forbidden | sibling_sinks
+    # On Linux, keyring's Secret Service D-Bus backend (zbus) pulls async-process into workspace front doors;
+    # verify_process_spawn_boundary still forbids direct/workspace declarations of async-process everywhere.
+    keychain_front_doors = {"culprit-app", "culprit-mcp"}
     for package in list(rules):
-        rules[package] = rules[package] | PROCESS_HELPER_CRATES
+        forbidden_helpers = (
+            PROCESS_HELPER_CRATES - {"async-process"} if package in keychain_front_doors else PROCESS_HELPER_CRATES
+        )
+        rules[package] = rules[package] | forbidden_helpers
     return rules
 
 

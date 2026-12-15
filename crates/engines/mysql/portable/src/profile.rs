@@ -1156,6 +1156,10 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
         &["DESC"],
         &["SET"],
         &["USE"],
+        &["SHOW", "ALL", "REPLICAS", "STATUS"],
+        &["SHOW", "ALL", "SLAVES", "STATUS"],
+        &["SHOW", "REPLICA", "STATUS"],
+        &["SHOW", "SLAVE", "STATUS"],
         &["SHOW"],
         &["CALL"],
         &["DO"],
@@ -1457,5 +1461,20 @@ mod tests {
         let ca_modes: Vec<_> = tls.modes.iter().filter(|mode| mode.uses_ca).map(|mode| mode.value.as_str()).collect();
         assert_eq!(ca_modes, ["VERIFY_CA", "VERIFY_IDENTITY"]);
         assert!(tls.mode(&tls.default_mode).unwrap().verifies_identity);
+    }
+
+    #[test]
+    fn replication_show_status_leads_preserve_closed_verbs_without_echoing_arguments() {
+        for command in
+            ["SHOW REPLICA STATUS", "SHOW SLAVE STATUS", "SHOW ALL REPLICAS STATUS", "SHOW ALL SLAVES STATUS"]
+        {
+            let redacted = culprit_model::sql::redact_sql_with_grammar(command, &GRAMMAR);
+            assert_eq!(redacted, format!("{command} …"), "{command}");
+        }
+        assert_eq!(
+            culprit_model::sql::redact_sql_with_grammar("SHOW REPLICA STATUS FOR CHANNEL 'secret'", &GRAMMAR),
+            "SHOW REPLICA STATUS …"
+        );
+        assert_eq!(culprit_model::sql::redact_sql_with_grammar("SHOW TABLES LIKE 'secret'", &GRAMMAR), "SHOW …");
     }
 }

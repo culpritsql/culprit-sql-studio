@@ -574,8 +574,6 @@ pub struct PlanIndexColumns {
 pub struct PlanAutomaticIndex {
     /// Only a catalog relation can benefit from a permanent replacement. The node's
     /// decoded relation supplies its identity, including any schema and catalog.
-    #[serde(default)]
-    #[ts(as = "Option<bool>", optional)]
     pub on_catalog_table: bool,
     pub columns: Vec<String>,
 }

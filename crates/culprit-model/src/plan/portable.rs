@@ -438,8 +438,6 @@ pub enum Guess {
 #[engine_owners(api = crate)]
 #[serde(deny_unknown_fields)]
 pub struct PlanIndexHint {
-    #[serde(default)]
-    #[ts(optional = nullable)]
     pub target: Option<PlanRelationName>,
     pub equality: Vec<SqlIdent>,
     pub inequality: Vec<SqlIdent>,
