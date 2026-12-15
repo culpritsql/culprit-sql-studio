@@ -236,8 +236,6 @@ fn mcp_json(existing: Option<&str>, connections: &[String]) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::error::Error;
-
     use super::*;
     use std::fs;
 
@@ -397,7 +395,6 @@ mod tests {
         assert!(!rendered.contains(&*dir.display().to_string()), "{rendered}");
     }
 
-    #[cfg(unix)]
     fn assert_nothing_new(dir: &Path) {
         assert!(!dir.join("AGENTS.md").exists(), "AGENTS.md was written");
         assert!(!dir.join(".claude").exists(), "SKILL.md was written");
