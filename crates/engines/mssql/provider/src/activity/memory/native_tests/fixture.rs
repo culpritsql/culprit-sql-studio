@@ -427,6 +427,12 @@ impl Fixture {
         .await
     }
 
+    pub async fn await_holder_first_row(&mut self) -> Result<()> {
+        let cancellation = self.cancellation.clone();
+        let holder = self.requests.first_mut().ok_or_else(invalid_data)?;
+        holder.await_first_row(&cancellation).await
+    }
+
     pub async fn drain_original_holder(&mut self) -> Result<u32> {
         // This retires the SAME original response and is permitted after cancellation. It starts no SQL
         // and never turns cancellation into accepted intervention evidence.

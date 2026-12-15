@@ -22,6 +22,7 @@ fn session_sql() -> String {
 pub(super) struct FixtureRequest {
     pub session: NativeActivityIdentity,
     pub ready_without_offset: Option<String>,
+    first_row: Option<oneshot::Receiver<()>>,
     release: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<Result<u32>>>,
     completed_rows: Option<u32>,
@@ -49,6 +50,7 @@ impl FixtureRequest {
             }
         };
         let cancellation = cancellation.clone();
+        let (first_row_tx, first_row_rx) = oneshot::channel();
         let (release, receive) = oneshot::channel();
         let task = tokio::spawn(async move {
             let outcome = AssertUnwindSafe(async {
@@ -56,6 +58,9 @@ impl FixtureRequest {
                 let mut stream = client.simple_query(WORKLOAD).await.map_err(map_error)?;
                 let first = stream.try_next().await.map_err(map_error)?;
                 let mut rows = u32::from(matches!(first, Some(tiberius::QueryItem::Row(_))));
+                if rows == 1 {
+                    let _ = first_row_tx.send(());
+                }
                 receive.await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
                 while let Some(item) = stream.try_next().await.map_err(map_error)? {
                     if matches!(item, tiberius::QueryItem::Row(_)) {
@@ -84,10 +89,24 @@ impl FixtureRequest {
         Ok(Self {
             session,
             ready_without_offset: Some(ready),
+            first_row: Some(first_row_rx),
             release: Some(release),
             task: Some(task),
             completed_rows: None,
         })
+    }
+
+    pub async fn await_first_row(&mut self, cancellation: &CancellationToken) -> Result<()> {
+        let Some(first_row) = self.first_row.take() else {
+            return Ok(());
+        };
+        owned_case::until_cancelled(cancellation, async {
+            tokio::time::timeout(CONTROL_TIMEOUT, first_row)
+                .await
+                .map_err(|_| CollectionStop::TimedOut.error())?
+                .map_err(|_| CollectionStop::SourceChanged.error())
+        })
+        .await
     }
 
     pub fn output_is_held(&self) -> bool {
@@ -169,6 +188,7 @@ mod tests {
         FixtureRequest {
             session: NativeActivityIdentity { id: "42".into(), generation: "fixture-owner".into() },
             ready_without_offset: None,
+            first_row: None,
             release: None,
             task: Some(task),
             completed_rows: None,

@@ -495,6 +495,7 @@ impl Store {
         self.load()?.connections.remove(name).ok_or_else(|| connection_not_found(name))
     }
 
+    #[cfg(feature = "collector")]
     pub(crate) fn get_declared(&self, name: &str) -> Result<StoredConnection> {
         self.load_declaration()?.0.connections.remove(name).ok_or_else(|| connection_not_found(name))
     }

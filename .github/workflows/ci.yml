@@ -284,8 +284,8 @@ jobs:
             filter: ""
           - suite: SQL Server
             fixtures: '["mssql", "mssql-hadr"]'
-            crate: culprit-mssql-provider
-            filter: "telemetry::replication::native_tests::"
+            crate: culprit-workspace
+            filter: "registry::mssql::native_captures::replication::"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -315,14 +315,14 @@ jobs:
           subprocess.run(command, check=True)
           PY
       - name: Exercise replication and retained cache populations on the same owned SQL Server AG pair
-        if: ${{ !cancelled() && matrix.crate == 'culprit-mssql-provider' }}
+        if: ${{ !cancelled() && matrix.suite == 'SQL Server' }}
         env:
           CULPRIT_NATIVE_COST_RECEIPT_DIR: ${{ runner.temp }}/native-replication-cost-receipts
         run: |
           docker pull --platform linux/amd64 mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04@sha256:4402d880dd4c34bfa7d8705e56a86cd6c88da80a1f6bbbe741f999e76264a090
           python3 -B dev/smoke-providers.py mssql-replication
       - name: Keep SQL Server native work and cancellation observations
-        if: always() && matrix.crate == 'culprit-mssql-provider'
+        if: always() && matrix.suite == 'SQL Server'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-replication-cost-receipts

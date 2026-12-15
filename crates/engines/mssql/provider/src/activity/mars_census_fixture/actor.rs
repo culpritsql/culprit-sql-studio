@@ -23,6 +23,7 @@ impl ActorTempDir {
             let seq = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = base.join(format!("culprit-mars-actor-{pid}-{stamp}-{seq}"));
             let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(false);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::DirBuilderExt;

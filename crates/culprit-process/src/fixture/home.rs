@@ -49,6 +49,7 @@ fn create_home(tag: &str) -> io::Result<Home> {
     let root = std::env::temp_dir().canonicalize()?;
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     let mut builder = DirBuilder::new();
+    builder.recursive(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
