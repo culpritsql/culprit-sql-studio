@@ -10,10 +10,6 @@ use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef, PublishedResourceCoverage, PublishedResourceGap, PublishedResourcePosition,
     PublishedResourceRequest, PublishedResourceTime, TelemetryStream,
 };
-use culprit_protocol::{
-    WarehouseAnalysisLimitations, WindowJobsPoint, WindowMemoryGrantKind, WindowMemoryGrantPoint,
-    WindowReplicationPoint,
-};
 
 use crate::capture_fixtures::ReadOnlyFixture;
 use culprit_core::{telemetry::*, *};

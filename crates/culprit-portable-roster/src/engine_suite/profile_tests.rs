@@ -266,7 +266,6 @@ fn server(engine: EngineId, product: &str, version: &str, capabilities: Vec<Capa
 use culprit_model::i18n::{Arg, t};
 
 /// A fact the app says: a message key, with the arguments the app gives it.
-
 fn say(text: &str, args: &[(&str, Arg)]) -> String {
     t(text, args)
 }
@@ -274,7 +273,6 @@ fn say(text: &str, args: &[(&str, Arg)]) -> String {
 use culprit_model::Capability;
 
 /// Every word an engine says, one line each.
-
 fn words(owner: culprit_model::ResolvedEngine) -> Vec<String> {
     let engine = owner.id();
     let spec = owner.spec();

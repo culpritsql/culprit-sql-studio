@@ -2,12 +2,12 @@ use super::*;
 use culprit_model::{MeasurementScope, time::ResetMarker};
 use culprit_protocol::wait_semantics::WaitCounterObservation;
 
-use culprit_core::{telemetry::*, *};
+use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
-use culprit_protocol::{WindowJobsPoint, WindowMemoryGrantKind, WindowMemoryGrantPoint, WindowReplicationPoint};
+use culprit_protocol::WindowMemoryGrantKind;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio_util::sync::CancellationToken;
 

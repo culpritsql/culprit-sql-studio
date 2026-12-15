@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::error_detail::CollectionStop;
 
 type Read = CollectionReadFields<(), String>;
 const SAMPLE: TelemetryStream = TelemetryStream::ResourceSamples;

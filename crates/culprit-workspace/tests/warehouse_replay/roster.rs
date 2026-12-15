@@ -22,7 +22,6 @@ use culprit_model::{
     t,
 };
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
-use culprit_protocol::WarehouseAnalysisLimitations;
 use culprit_protocol::{
     ActivityWaitOwner, CollectionTarget, DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS, DefinitionContentKind,
     DiagnosticCaptureRef, PublishedResourceRequest, PublishedResourceWindow, TelemetryStream, WarehouseArtifactQuery,
