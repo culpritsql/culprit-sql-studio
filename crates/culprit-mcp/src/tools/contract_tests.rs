@@ -727,8 +727,22 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
                 assert_eq!(limited["columns"].as_array().unwrap().len(), full["columns"].as_array().unwrap().len());
             }
             "export_finding" => {
-                assert_eq!(limited, full);
+                fn unstamped(text: &str) -> String {
+                    let mut out = text.to_string();
+                    let mut from = 0;
+                    while let Some(at) = out[from..].find("Exported from Culprit on ").map(|at| at + from) {
+                        let start = at + "Exported from Culprit on ".len();
+                        let Some(end) = out[start..].find(" UTC").map(|end| end + start) else { break };
+                        out.replace_range(start..end, "<when>");
+                        from = start;
+                    }
+                    out
+                }
+                assert_eq!(limited["redacted"], full["redacted"]);
+                assert_eq!(limited.as_object().unwrap().len(), full.as_object().unwrap().len());
                 let markdown = limited["markdown"].as_str().unwrap();
+                let full_markdown = full["markdown"].as_str().unwrap();
+                assert_eq!(unstamped(markdown), unstamped(full_markdown));
                 assert!(markdown.contains(public_id));
                 assert!(!markdown.contains(finding_id.as_str()));
             }

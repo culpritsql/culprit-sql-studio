@@ -319,6 +319,7 @@ async fn workspace_wide_lock_or_state_refuses_before_creating_a_route_journal() 
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::StorageFailed);
         assert_eq!(error.hint.as_deref(), Some(culprit_model::t!("collection.admission.unsupported_layout").as_str()));
         assert!(!saved().directory(&root).exists());
+        drop(_previous_owner);
         assert_eq!(fs::read(artifact).unwrap(), bytes);
     }
 }
