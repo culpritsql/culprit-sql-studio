@@ -8,6 +8,144 @@ pub type QueryProgress = culprit_protocol::query_progress::QueryProgress<
 
 pub type RequestPageReport = culprit_mssql_portable::reports::page_reads::PageServerReadExplanation;
 
+/// Validate and present a live [`QueryProgress`] reply under the admitted engine and roster (`W5`).
+pub fn present_query_progress_in(
+    progress: QueryProgress,
+    session: &str,
+    engine: culprit_model::ResolvedEngine,
+    roster: &culprit_model::Roster,
+) -> culprit_model::error::Result<QueryProgress> {
+    present_query_progress_with(progress, session, engine, roster, || {})
+}
+
+/// Variant of [`present_query_progress_in`] allowing callers or unit tests to observe plan-view projection passes.
+pub fn present_query_progress_with(
+    mut progress: QueryProgress,
+    session: &str,
+    engine: culprit_model::ResolvedEngine,
+    roster: &culprit_model::Roster,
+    on_plan_presented: impl FnOnce(),
+) -> culprit_model::error::Result<QueryProgress> {
+    use culprit_model::{EngineRefusal, OwnerVisitor, OwnerWalkError, engine_access::EngineAccess, error::Error, t};
+    use culprit_portable_roster::PlanView;
+
+    let invalid = || Error::invalid(t!("collection.invalid_source"));
+    let walk_error = |error: OwnerWalkError| match error {
+        OwnerWalkError::DepthLimit => Error::from(EngineRefusal::DepthLimit),
+        OwnerWalkError::Refused | OwnerWalkError::InvalidContext | OwnerWalkError::ClaimLimit => {
+            Error::from(EngineRefusal::InvalidSource)
+        }
+    };
+
+    if progress.session != session
+        || progress.estimate.as_ref().is_some_and(|estimate| !(0.0..=1.0).contains(&estimate.fraction()))
+    {
+        return Err(invalid());
+    }
+    if progress
+        .plan
+        .as_ref()
+        .is_some_and(|plan| plan.depth() > usize::from(culprit_model::engine_owners::MAX_OWNER_DEPTH - 3))
+    {
+        return Err(culprit_model::plan::too_deep());
+    }
+    if let Some(point) = &progress.session_context
+        && (!point.is_valid()
+            || point.session != progress.session
+            || progress.current_work.is_some()
+            || progress.plan.is_some()
+            || !progress.nodes.is_empty()
+            || progress.estimate.is_some())
+    {
+        return Err(invalid());
+    }
+    progress.current_work_report = None;
+    progress.page_server_reads_report = None;
+    OwnerVisitor::walk(&progress, &mut |_| true).map_err(walk_error)?;
+
+    let owner = EngineAccess::admitted(engine);
+    owner.require_owner(&progress.engine)?;
+    OwnerVisitor::walk(&(&progress.current_work, &progress.session_context), &mut |id| *id == engine.id())
+        .map_err(walk_error)?;
+
+    let plan_policy = if let Some(plan) = &progress.plan {
+        require_plan_owner(plan)?;
+        if plan.engine_id() != &progress.engine {
+            None
+        } else if let Ok(plan_engine) = roster.resolve(&plan.engine) {
+            roster.admit_value(plan)?;
+            Some(plan_engine.plan_policy())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if plan_policy.is_none() && progress.plan.take().is_some() {
+        progress.request_key = None;
+        progress.nodes.clear();
+    }
+    if progress.session_context.is_some() {
+        progress.request_key = None;
+    }
+
+    if let Some(captured) = &progress.current_work {
+        let profile = engine.spec();
+        let report = crate::analysis::current_request_work::explain(captured, true)?;
+        if report.entries.iter().any(|point| {
+            let s = &point.actor.session;
+            profile.live_session_id(&s.id, &s.generation) != progress.session
+        }) {
+            return Err(invalid());
+        }
+        progress.request_key = if progress.running == Some(true) {
+            report
+                .entries
+                .first()
+                .and_then(|point| captured.context.request_key(&point.actor, &point.statement_identity))
+        } else {
+            None
+        };
+        progress.current_work_report = Some(Box::new(report));
+    }
+
+    if progress.running != Some(true) || progress.session_context.is_some() {
+        progress.page_server_reads = None;
+    } else if let Some(pages) = progress.page_server_reads.as_deref() {
+        progress.page_server_reads_report = Some(Box::new(crate::native_spec(engine).explain_request_pages(pages)?));
+    }
+
+    progress.summarize_nodes();
+    if progress.running != Some(true) {
+        progress.request_key = None;
+        progress.plan = None;
+    }
+    if let (Some(plan), Some(policy)) = (&mut progress.plan, plan_policy) {
+        let view = PlanView::open(plan, policy)?;
+        on_plan_presented();
+        let projected = culprit_plans::view::present_progress_plan_in(
+            crate::analysis::plan_presentation::PlanInput::from_view(view).portable(),
+        );
+        plan.edit_portable(|plan| {
+            plan.view = Some(projected);
+            Ok(())
+        })?;
+    }
+    Ok(progress)
+}
+
+/// Ensure every nested owner claim inside `plan` matches `plan.engine`.
+pub fn require_plan_owner(plan: &culprit_portable_roster::BuiltinPlan) -> culprit_model::error::Result<()> {
+    use culprit_model::{EngineRefusal, OwnerVisitor, OwnerWalkError};
+    OwnerVisitor::walk(plan, &mut |id| *id == plan.engine).map_err(|error| match error {
+        OwnerWalkError::DepthLimit => EngineRefusal::DepthLimit.into(),
+        OwnerWalkError::Refused | OwnerWalkError::InvalidContext | OwnerWalkError::ClaimLimit => {
+            EngineRefusal::InvalidSource.into()
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::QueryProgress;

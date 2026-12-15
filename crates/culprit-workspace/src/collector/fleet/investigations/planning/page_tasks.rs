@@ -3,15 +3,16 @@
 use super::*;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::DiagnosticEvidenceRef;
 
 impl EvidencePlanner<'_> {
-    pub(super) async fn page_tasks(
+    pub(super) async fn original_population_focus(
         &mut self,
         outbox: &mut Outbox,
         target: &FleetTarget,
         episode: &DiagnosticEpisode,
+        reference: &DiagnosticEvidenceRef,
     ) -> Result<Option<Box<DiagnosticFocus>>> {
-        let reference = &episode.first;
         let capture = reference.capture_ref();
         let key = capture.key()?;
         if !self.population_frames.contains_key(&key) {
@@ -34,6 +35,6 @@ impl EvidencePlanner<'_> {
         let input =
             self.population_frames.get(&key).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         let frame = input.activity_frame()?;
-        Ok(writers::ready(episode.plan_page_wait_tasks_focus(&frame)?))
+        Ok(writers::ready(episode.plan_original_population_focus(&frame)?))
     }
 }

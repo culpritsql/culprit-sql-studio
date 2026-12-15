@@ -14,40 +14,13 @@ use culprit_model::{
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
 
 /// The UI never shows raw plan XML/JSON, and on busy databases it is most of a report's size; keep it on disk only.
-fn for_ui(mut report: Report) -> Result<Report> {
-    // Workspace scan/read paths have already run the full analysis and plan presentation pipeline.
-    // Replay evidence stays with the saved report; the UI only needs the prepared view and its provenance.
-    report.evidence = None;
-    if let Some(catalog) = &mut report.snapshot.runtime_populations {
-        population_labels_for_ui(catalog);
-    }
-    if let Some(workload) = report.snapshot.workload.as_mut() {
-        if let Some(catalog) = &mut workload.population_catalog {
-            population_labels_for_ui(catalog);
-        }
-        for query in &mut workload.queries {
-            let retained = query.plan_history.as_mut().and_then(|history| history.captured_plan.as_mut());
-            for plan in query.plan.iter_mut().chain(retained) {
-                plan.edit_portable(|plan| {
-                    plan.raw = None;
-                    Ok(())
-                })?;
-            }
-        }
-    }
-    Ok(report)
+fn for_ui(report: Report) -> Result<Report> {
+    culprit_workspace::report_for_ui(report)
 }
 
 fn present_report(roster: &Roster, report: Report) -> Result<PresentedJson> {
     let display = for_ui(report)?;
     presentation::for_report(roster, &display, &display)
-}
-
-/// Provider messages are rendered by the backend catalog; the app renders their resulting native labels as text.
-fn population_labels_for_ui(catalog: &mut culprit_model::workload::RuntimePopulationCatalog) {
-    for population in &mut catalog.populations {
-        population.label = culprit_model::i18n::Message::Text { text: population.label.render() };
-    }
 }
 /// The workload window the app asked for, in minutes, rejecting zero or above 90 days.
 pub(crate) fn requested_window(window_minutes: Option<u32>) -> Result<Option<u32>> {

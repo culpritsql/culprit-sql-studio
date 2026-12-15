@@ -4,13 +4,9 @@ use super::{
     warehouse::{arguments, check},
     *,
 };
-use culprit_core::WarehouseArtifactReport;
-use culprit_model::error::{Error, Result};
+use culprit_model::error::Error;
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_portable_roster::BuiltinPlan as Plan;
-use culprit_protocol::{
-    DefinitionContentKind, DiagnosticEvidenceRef, WarehouseArtifactQuery, WarehouseArtifactTextRead,
-};
+use culprit_protocol::{DiagnosticEvidenceRef, WarehouseArtifactQuery, WarehouseArtifactTextRead};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) const WAREHOUSE_PLAN_INSIGHTS_TOOL: &str = "warehouse_plan_insights";
@@ -67,35 +63,6 @@ pub(super) fn compare_definition() -> Tool {
     })
 }
 
-fn extract_verified_plan(
-    report: &WarehouseArtifactReport,
-    target_ref: &DiagnosticEvidenceRef,
-) -> Result<(Plan, String, Vec<String>)> {
-    let verified_key =
-        |reference: &DiagnosticEvidenceRef| reference.key().map_err(|_| DeliveryProblem::Integrity.error());
-    let target_key = verified_key(target_ref)?;
-    for record in &report.records {
-        let mut matches_record = false;
-        for reference in std::iter::once(&record.reference).chain(&record.linked_from) {
-            if verified_key(reference)? == target_key {
-                matches_record = true;
-                break;
-            }
-        }
-        if !matches_record {
-            continue;
-        }
-        for artifact in &record.artifacts {
-            if artifact.kind == DefinitionContentKind::Plan
-                && let Some(plan) = &artifact.plan
-            {
-                return Ok(((**plan).clone(), record.collected_until.clone(), artifact.limitations.clone()));
-            }
-        }
-    }
-    Err(Error::not_found(culprit_model::t!("mcp.warehouse_plan.not_found")))
-}
-
 impl CulpritMcp {
     pub(super) async fn warehouse_plan_insights(
         &self,
@@ -121,7 +88,8 @@ impl CulpritMcp {
         if report.query != request {
             return Err(DeliveryProblem::DestinationChanged.error().into());
         }
-        let (plan, collected_until, limitations) = extract_verified_plan(&report, &reference)?;
+        let (plan, collected_until, limitations) =
+            report.verified_plan(&reference, || culprit_model::t!("mcp.warehouse_plan.not_found"))?;
         let view = self.ws.plan_view(&plan)?;
         let policy = culprit_model::disclosure::SqlDisclosure::redacted(view.policy());
         let mut insights_view = crate::view::plan_insights_in(view, policy)?;
@@ -189,8 +157,10 @@ impl CulpritMcp {
             return Err(DeliveryProblem::DestinationChanged.error().into());
         }
 
-        let (plan_a, collected_a, _) = extract_verified_plan(&rep_a, &ref_a)?;
-        let (plan_b, collected_b, _) = extract_verified_plan(&rep_b, &ref_b)?;
+        let (plan_a, collected_a, _) =
+            rep_a.verified_plan(&ref_a, || culprit_model::t!("mcp.warehouse_plan.not_found"))?;
+        let (plan_b, collected_b, _) =
+            rep_b.verified_plan(&ref_b, || culprit_model::t!("mcp.warehouse_plan.not_found"))?;
         if plan_a.engine != plan_b.engine {
             return Err(Error::invalid(culprit_model::t!("mcp.warehouse_plan.engine_mismatch")).into());
         }
@@ -254,7 +224,7 @@ mod tests {
     use super::super::incidents::tests::{Host, body, report, zero_work};
     use super::*;
     use crate::WarehouseDelegation;
-    use culprit_core::{Report, WarehouseArtifactRecord, WarehouseDefinitionArtifact};
+    use culprit_core::{Report, WarehouseArtifactRecord, WarehouseArtifactReport, WarehouseDefinitionArtifact};
     use culprit_model::plan::{DefinitionPayload, NodeKind};
     use culprit_protocol::{
         WarehouseArtifactScope, WarehouseArtifactText, WarehouseFleetFreshness, WarehouseFleetReport,
@@ -400,7 +370,7 @@ mod tests {
         let mut corrupt = target.clone();
         corrupt.manifest_sha256.clear();
         artifact.records[0].linked_from = vec![corrupt, target.clone()];
-        let error = extract_verified_plan(&artifact, &target).unwrap_err();
+        let error = artifact.verified_plan(&target, || culprit_model::t!("mcp.warehouse_plan.not_found")).unwrap_err();
         assert_eq!(json!(error), json!(DeliveryProblem::Integrity.error()));
     }
 

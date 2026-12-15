@@ -199,12 +199,6 @@ fn signal(s: &Signal) -> Value {
 
 /// One file's average latency since startup, in words an agent can quote.
 fn file(f: &FileIo) -> Value {
-    let valid = f.context.is_valid();
-    let avg = |ms: Option<f64>, n: f64| {
-        ms.filter(|ms| valid && n.is_finite() && n > 0.0 && ms.is_finite() && *ms >= 0.0)
-            .map(|ms| ms / n)
-            .map(format::storage_latency)
-    };
     json!({
         "file": f.name,
         "kind": f.kind,
@@ -213,9 +207,9 @@ fn file(f: &FileIo) -> Value {
         "read_accounting": f.context.read,
         "write_accounting": f.context.write,
         "reads": f.reads,
-        "avg_read": avg(f.read_ms, f.reads),
+        "avg_read": f.avg_read_ms().map(format::storage_latency),
         "writes": f.writes,
-        "avg_write": avg(f.write_ms, f.writes),
+        "avg_write": f.avg_write_ms().map(format::storage_latency),
     })
 }
 

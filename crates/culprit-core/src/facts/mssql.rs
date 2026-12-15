@@ -170,6 +170,7 @@ impl culprit_mssql::facts::snapshot::SnapshotSample for crate::Observation {
 
 pub(crate) trait MssqlHostFact {
     fn captured_question(&self) -> Option<crate::telemetry::SourceReadQuestion>;
+    fn project_unowned_failures(&mut self, disclosure: culprit_model::AdviceDisclosure) -> bool;
 }
 
 impl MssqlHostFact for MssqlFact {
@@ -179,6 +180,19 @@ impl MssqlHostFact for MssqlFact {
             Self::ReadableSecondaryRecoveryScope => Some(SourceReadQuestion::ReadableSecondaryRecovery),
             _ => None,
         }
+    }
+
+    fn project_unowned_failures(&mut self, disclosure: culprit_model::AdviceDisclosure) -> bool {
+        let Self::ExtendedEvents(input) = self else {
+            return false;
+        };
+        if input.resource.is_some() {
+            return false;
+        }
+        if !disclosure.allows_original() {
+            input.redact_for_sharing();
+        }
+        true
     }
 }
 
@@ -293,4 +307,37 @@ impl From<crate::telemetry::MssqlReadableSecondaryRecoveryPoint> for EngineFact 
     fn from(point: crate::telemetry::MssqlReadableSecondaryRecoveryPoint) -> Self {
         MssqlFact::ReadableSecondaryRecovery(Box::new(point)).into()
     }
+}
+
+#[cfg(feature = "native-plan-codecs")]
+pub type DecodedImportedMssqlEvents =
+    culprit_mssql::native_failures::extended_events::DecodedImportedEvents<crate::JobExecutionIdentity>;
+
+/// Decode an offline SQL Server Extended Events XML or binary `.xel` buffer without claiming a native feed (`Issue 6`).
+#[cfg(feature = "native-plan-codecs")]
+pub fn decode_imported_extended_events(
+    input: &[u8],
+    limits: culprit_model::plan::NativeLogLimits,
+    artifact: &str,
+    binary_xel: bool,
+) -> DecodedImportedMssqlEvents {
+    culprit_mssql::native_failures::extended_events::decode_imported_events(input, limits, artifact, binary_xel)
+}
+
+/// Build and validate an unowned SQL Server offline Extended Events fact without exposing `EngineFact` variant assembly.
+pub fn unowned_extended_events_fact(
+    observations: Vec<culprit_mssql_portable::plan::MssqlExtendedEventObservation>,
+    source: String,
+    observed_from: String,
+    observed_until: String,
+) -> Option<EngineFact> {
+    let fact =
+        EngineFact::Mssql(MssqlFact::ExtendedEvents(Box::new(culprit_model::native_failures::NativeFailureBatch {
+            source,
+            observed_from,
+            observed_until,
+            resource: None,
+            observations,
+        })));
+    fact.is_valid_native_failures_read().then_some(fact)
 }

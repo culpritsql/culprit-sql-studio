@@ -193,6 +193,7 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &Ident
         index_advice: _,
         signal_slot: _,
         focuses_plan_view: _,
+        rule_id,
         messages: _,
     } = base;
 
@@ -201,6 +202,11 @@ fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &Ident
     *storage_point = None;
     if policy.allows_original() {
         return;
+    }
+    if rule_id.as_deref().is_some_and(|id| {
+        id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+    }) {
+        *rule_id = None;
     }
     *plan_timeline = None;
     *deadlock_group = None;

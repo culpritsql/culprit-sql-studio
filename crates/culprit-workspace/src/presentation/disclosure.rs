@@ -89,35 +89,6 @@ fn bound_page_server_reads(reads: &mut String) {
     }
 }
 
-fn closed_progress_text(text: &str) -> bool {
-    const SESSION: &[&str] = &[
-        "active",
-        "idle",
-        "idle in transaction",
-        "idle in transaction (aborted)",
-        "fastpath function call",
-        "disabled",
-        "running",
-        "suspended",
-        "runnable",
-        "sleeping",
-        "background",
-        "dormant",
-        "pending",
-        "rollback",
-    ];
-    SESSION.iter().any(|known| text.eq_ignore_ascii_case(known))
-}
-
-fn admit_closed_progress_text(value: &mut Option<String>) {
-    if let Some(text) = value
-        && !text.is_empty()
-        && !closed_progress_text(text)
-    {
-        *text = culprit_model::REDACTED_PLACEHOLDER.to_owned();
-    }
-}
-
 fn mask_strings(values: &mut [String], policy: SqlDisclosure) {
     for text in values {
         mask_string(text, policy);
@@ -1106,9 +1077,7 @@ pub fn query_progress(
 
     *session = masker.mask_if(policy, SensitiveKind::SessionId, session);
     withhold_invalid_instant(taken_at);
-    admit_closed_progress_text(state);
-    admit_closed_progress_text(wait);
-    admit_closed_progress_text(phase);
+    culprit_core::redact::redact_query_progress_fields(owner.spec(), state, wait, phase, phase_percent_basis);
     use culprit_protocol::query_progress::StatementEstimate;
     match estimate {
         Some(StatementEstimate::Command { fraction: _, basis }) => {
@@ -1116,7 +1085,6 @@ pub fn query_progress(
         }
         Some(StatementEstimate::OperatorRows { fraction: _ }) | None => {}
     }
-    admit_closed_progress_text(phase_percent_basis);
     if let Some(reads) = page_server_reads {
         bound_page_server_reads(reads);
     }
@@ -1137,6 +1105,101 @@ pub fn query_progress(
     *session_context = None;
     *request_key = masker.mask_opt(policy, SensitiveKind::NativeIdentity, request_key.as_deref());
     Ok(())
+}
+
+/// Shared disclosure projection for [`culprit_model::cloud::CloudSignals`] across CLI and MCP (`D3`).
+pub fn cloud_signals(
+    signals: &mut culprit_model::cloud::CloudSignals,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) {
+    if policy.allows_original() {
+        return;
+    }
+    let culprit_model::cloud::CloudSignals {
+        provider: _,
+        service: _,
+        resource,
+        tier,
+        start,
+        end,
+        period_seconds: _,
+        series,
+        episodes,
+        summary,
+        notes,
+        fetched_at,
+    } = signals;
+    *resource = masker.mask_if(policy, SensitiveKind::HostEndpoint, resource);
+    mask_opt_string(tier, policy);
+    withhold_invalid_instant(start);
+    withhold_invalid_instant(end);
+    withhold_invalid_instant(fetched_at);
+    mask_string(summary, policy);
+    mask_strings(notes, policy);
+    for ep in episodes {
+        let culprit_model::cloud::ThrottleEpisode {
+            kind: _,
+            start,
+            end,
+            metric: _,
+            worst: _,
+            title,
+            said,
+            detail,
+            ongoing: _,
+            status: _,
+        } = ep;
+        withhold_invalid_instant(start);
+        withhold_invalid_instant(end);
+        mask_string(title, policy);
+        mask_string(said, policy);
+        mask_string(detail, policy);
+    }
+    for m in series {
+        let culprit_model::cloud::CloudSeries {
+            metric: _,
+            label,
+            unit: _,
+            points,
+            limit: _,
+            limit_label,
+            floor: _,
+            limit_kind: _,
+        } = m;
+        mask_string(label, policy);
+        mask_opt_string(limit_label, policy);
+        for p in points {
+            withhold_invalid_instant(&mut p.at);
+        }
+    }
+}
+
+/// Redact live session and blocking-tree SQL statements under `policy` (`D6`).
+pub fn redact_live_statements(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
+    fn redact_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure) {
+        if let Some(sql) = &mut session.sql {
+            *sql = policy.sql(sql).into_owned();
+        }
+    }
+
+    fn redact_node(node: &mut culprit_core::BlockNode, policy: SqlDisclosure) {
+        if let Some(session) = &mut node.context {
+            redact_session(session, policy);
+        }
+        for child in &mut node.children {
+            redact_node(child, policy);
+        }
+    }
+
+    for session in &mut live.sessions {
+        redact_session(session, policy);
+    }
+    if let Some(blocking) = &mut live.blocking {
+        for chain in &mut blocking.chains {
+            redact_node(&mut chain.tree, policy);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1292,13 +1355,28 @@ mod tests {
         let mut kept =
             culprit_core::QueryProgress::unobserved("42", culprit_portable_roster::engine_ids::MSSQL, kept_at.into());
         kept.page_server_reads = Some("9007199254740993".into());
-        kept.state = Some("active".into());
+        kept.state = Some("running".into());
         kept.estimate = Some(StatementEstimate::OperatorRows { fraction: 0.42 });
         query_progress(&mut kept, policy, &masker, &roster).unwrap();
         assert_eq!(kept.taken_at, kept_at);
         assert_eq!(kept.page_server_reads.as_deref(), Some("9007199254740993"));
-        assert_eq!(kept.state.as_deref(), Some("active"));
+        assert_eq!(kept.state.as_deref(), Some("running"));
         assert_eq!(kept.estimate.unwrap().basis(), culprit_model::t!("view.progress.weighted_rows"));
+
+        let pg_owner = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
+        let pg_policy = SqlDisclosure::redacted(pg_owner);
+        let mut cross_engine = culprit_core::QueryProgress::unobserved(
+            "42",
+            culprit_portable_roster::engine_ids::POSTGRES,
+            kept_at.into(),
+        );
+        cross_engine.state = Some("running".into());
+        cross_engine.wait = Some("PAGEIOLATCH_SH".into());
+        cross_engine.phase = Some("BACKUP DATABASE".into());
+        query_progress(&mut cross_engine, pg_policy, &masker, &roster).unwrap();
+        assert_eq!(cross_engine.state.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(cross_engine.wait.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(cross_engine.phase.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
 
         let mut disguised =
             culprit_core::QueryProgress::unobserved("42", culprit_portable_roster::engine_ids::MSSQL, kept_at.into());

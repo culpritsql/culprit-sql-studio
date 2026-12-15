@@ -40,6 +40,45 @@ pub use sources::public_source_name;
 pub use visit::visit_snapshot_sensitive;
 pub use wait_counters::redact_wait_stat;
 
+/// Validate a live `QueryProgress::wait` token against the owner's `wait_rules()` and closed public progress wait set.
+/// Prefix-wildcard wait classes in `wait_rules()` cannot admit open database, relation, or file identifiers unless the
+/// owner's closed progress wait predicate also accepts the token.
+pub fn is_public_progress_wait(profile: &culprit_model::Profile, wait: &str) -> bool {
+    let trimmed = wait.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let rules = crate::engines::native_spec_for_id(profile.id).wait_rules();
+    let exact_native_wait = rules.client_output.is_some_and(|w| trimmed.eq_ignore_ascii_case(w))
+        || rules.mechanism(trimmed).is_some()
+        || rules.commit_stage(trimmed).is_some();
+    exact_native_wait || profile.is_public_progress_wait(trimmed)
+}
+
+fn admit_owner_progress_field(value: &mut Option<String>, allow: impl FnOnce(&str) -> bool) {
+    if let Some(text) = value
+        && !text.is_empty()
+        && !allow(text)
+    {
+        *text = culprit_model::REDACTED_PLACEHOLDER.to_owned();
+    }
+}
+
+/// Validate `QueryProgress` `state`, `wait`, `phase`, and `phase_percent_basis` strictly against the owner's declared
+/// session states, `wait_rules()`, and closed progress vocabularies.
+pub fn redact_query_progress_fields(
+    profile: &culprit_model::Profile,
+    state: &mut Option<String>,
+    wait: &mut Option<String>,
+    phase: &mut Option<String>,
+    phase_percent_basis: &mut Option<String>,
+) {
+    admit_owner_progress_field(state, |text| profile.is_public_session_state(text));
+    admit_owner_progress_field(wait, |text| is_public_progress_wait(profile, text));
+    admit_owner_progress_field(phase, |text| profile.is_public_progress_phase(text));
+    admit_owner_progress_field(phase_percent_basis, |text| profile.is_public_progress_phase_basis(text));
+}
+
 use culprit_protocol::redact::FactShareDisposition;
 
 #[cfg(test)]

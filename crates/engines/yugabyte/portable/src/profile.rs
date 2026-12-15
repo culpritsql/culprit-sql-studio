@@ -43,6 +43,57 @@ const READ_PER_RUN_KEY: &str = key!("common.metric.pages_read_per_run");
 const PRESERVES_INDEX_NAME_CASE: bool = false;
 const REQUIRES_SHARDING_FOR_INDEX_CATALOG: bool = true;
 
+fn matches_yugabyte_driver(driver: &str) -> bool {
+    driver.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| part == "ysql" || part.starts_with("yugabyte"))
+}
+
+fn is_public_yugabyte_progress_wait(wait: &str) -> bool {
+    if family::is_public_progress_wait(wait) {
+        return true;
+    }
+    let Some((kind, event)) = wait.split_once(": ") else {
+        return false;
+    };
+    matches!(kind, "YBC" | "CatalogRead" | "TabletServerWait" | "Rpc") && family::is_pascal_wait_event(event)
+}
+
+fn is_public_yugabyte_progress_phase(phase: &str) -> bool {
+    let head = phase.split(" · ").next().unwrap_or(phase);
+    let valid_head = family::is_public_maintenance_phase(head)
+        || matches!(
+            head,
+            "COPY FROM FILE: IN PROGRESS"
+                | "COPY FROM PROGRAM: IN PROGRESS"
+                | "COPY FROM PIPE: IN PROGRESS"
+                | "COPY FROM CALLBACK: IN PROGRESS"
+                | "COPY TO FILE: IN PROGRESS"
+                | "COPY TO PROGRAM: IN PROGRESS"
+                | "COPY TO PIPE: IN PROGRESS"
+                | "COPY TO CALLBACK: IN PROGRESS"
+                | "COPY FROM : IN PROGRESS"
+                | "COPY TO : IN PROGRESS"
+        );
+    valid_head && phase.split(" · ").skip(1).all(is_public_yugabyte_phase_count)
+}
+
+#[cfg(feature = "native-profile")]
+fn is_public_yugabyte_phase_count(segment: &str) -> bool {
+    [
+        catalog_key!("provider.yugabyte.progress.rows_processed"),
+        catalog_key!("provider.yugabyte.progress.rows_estimated"),
+        catalog_key!("provider.yugabyte.progress.copy_rows"),
+        catalog_key!("provider.yugabyte.progress.copy_bytes"),
+        catalog_key!("provider.yugabyte.progress.copy_file"),
+    ]
+    .iter()
+    .any(|&key| culprit_model::i18n::matches_catalog_phrase(key, segment))
+}
+
+#[cfg(not(feature = "native-profile"))]
+fn is_public_yugabyte_phase_count(_: &str) -> bool {
+    false
+}
+
 pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
         public_editions: &[],
@@ -50,6 +101,21 @@ pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
         check_family: None,
         saved_product: None,
         external_history_hint: None,
+        url_schemes: &["yugabyte:", "ysql:", "jdbc:yugabytedb:"],
+        semicolon_jdbc_schemes: &[],
+        jtds_jdbc_schemes: &[],
+        supports_libpq_properties: false,
+        supports_ado_server_properties: false,
+        ado_host_keyword_selects_engine: false,
+        compatible_wire_engines: &["postgres"],
+        inferred_host_suffixes: &[],
+        inferred_host_tokens: &[],
+        passwordless_cloud_host_promotes_to_entra: false,
+        ads_default_provider: false,
+        ads_providers: &["YSQL", "YUGABYTE", "YUGABYTEDB"],
+        dbeaver_matches_driver: matches_yugabyte_driver,
+        datagrip_matches_driver: matches_yugabyte_driver,
+        parse_server_endpoint: None,
     },
     selection_aliases: crate::ALIASES,
     connection_options: &[],
@@ -501,6 +567,10 @@ pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
     explain_aggregate_run_variation: true,
     retains_statement_family_entries: true,
     monitoring: PLAN_POLICY.monitoring,
+    session_states: family::SESSION_STATES,
+    is_public_progress_phase: is_public_yugabyte_progress_phase,
+    is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
+    is_public_progress_wait: is_public_yugabyte_progress_wait,
 };
 
 pub static PROFILE: Profile = Profile {

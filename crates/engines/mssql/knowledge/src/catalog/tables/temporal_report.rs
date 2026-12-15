@@ -2,7 +2,7 @@
 use super::MssqlTableTemporalConfiguration;
 use crate::catalog::MssqlCatalogAvailability;
 use culprit_model::{
-    Result, SourceOutcome, SourceState, catalog_key, format,
+    Result, SourceOutcome, catalog_key, format,
     i18n::{CatalogKey, catalog_key_text},
     locate_error, t,
 };
@@ -85,20 +85,12 @@ pub fn report(
     original: Option<super::TableCatalogOriginal<'_>>,
 ) -> TableTemporalReport {
     let read_complete = original.as_ref().map(|original| original.read_complete);
-    let mut limitations = vec![t!("view.table_temporal.limit.history")];
-    if source.is_none() {
-        limitations.push(t!("view.table_catalog.unknown_source"));
-    }
-    if source.is_some_and(|source| source.state == SourceState::Partial) {
-        limitations.push(t!("view.table_catalog.partial"));
-    }
-    if read_complete == Some(false) {
-        limitations.push(t!("view.table_temporal.limit.read"));
-    }
+    let source_state = source.map(|source| source.state);
+    let limitations = TableTemporalReport::state_limitations(source_state, read_complete);
     TableTemporalReport {
         title: REPORT_TITLE.display(),
         summary: t!("view.table_temporal.summary", count = entries.len()),
-        source_state: source.map(|source| source.state),
+        source_state,
         source_reason: source.and_then(SourceOutcome::report_reason),
         observed_from: original.as_ref().map(|original| original.context.observed_from.clone()),
         observed_until: original.as_ref().map(|original| original.context.observed_until.clone()),

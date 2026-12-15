@@ -1,14 +1,14 @@
 //! SQL Server page-wait writer and task-holder focus planning.
 use super::{
-    ActivityObservation, ActivityRequestFocus, ActivityScopeBasis, CollectionDescription, DiagnosticAnalysisIssue,
-    DiagnosticEpisode, DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal,
-    PageWaitFocusPlan, Result, invalid,
+    ActivityObservation, ActivityRequestFocus, ActivityScopeBasis, CollectionDescription, DiagnosticEpisode,
+    DiagnosticEvidenceRef, DiagnosticFocus, DiagnosticFocusPlan, DiagnosticSignal, PageWaitFocusPlan, Result, invalid,
 };
 use crate::telemetry::{
     ActivityFrameEvidence, ActivityWaitFocus, DiagnosticActivityRow, DiagnosticReport, MssqlDiagnosticFocus,
     MssqlDiagnosticSignal, NativeDiagnosticReport, PageTaskHolderFocus, PageWaitObservation, PageWaitWriterFocus,
     TelemetryRecord,
 };
+use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
 /// Receipt consistency over the exact canonical page row. Its caller authenticates the manifest/storage;
 /// serialization alone cannot grant a native member, original role or a durable capture revision.
@@ -164,5 +164,95 @@ impl DiagnosticEpisode {
             return Err(culprit_model::locate_error!(invalid()));
         }
         plan_page_wait_writer_focus(page_source, record, reference, original, frame)
+    }
+
+    /// Verify a newly opened episode's scope and any paired-activity focus contract (`W9`).
+    pub fn verify_new_episode_scope(
+        &self,
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+        reference: &DiagnosticEvidenceRef,
+        original_activity: Option<&ActivityFrameEvidence<'_>>,
+    ) -> Result<()> {
+        use culprit_model::error_detail::DeliveryProblem;
+        let integrity = || culprit_model::locate_error!(DeliveryProblem::Integrity.error());
+        if self.signal.task_point().is_some() {
+            let frame = original_activity.ok_or_else(integrity)?;
+            let DiagnosticFocusPlan::Ready(focus) = plan_page_task_holder_focus(source, record, reference, frame)?
+            else {
+                return Err(integrity());
+            };
+            if !self.matches_focus(&focus) || self.scope != frame.source().diagnostic_scope()? {
+                return Err(integrity());
+            }
+        } else if self.scope != source.diagnostic_scope()? {
+            return Err(integrity());
+        }
+        Ok(())
+    }
+
+    /// Classify any paired-evidence requirement needed to plan `selector` for this episode (`W9`).
+    pub fn paired_focus_requirement<'a>(
+        &'a self,
+        selector: &crate::telemetry::RecipeSelector,
+    ) -> Option<culprit_protocol::collector_diagnostics::PairedFocusRequirement<'a>> {
+        use culprit_protocol::collector_diagnostics::PairedFocusRequirement;
+        if let Some(point) = self.signal.task_point() {
+            return Some(PairedFocusRequirement::PairedOriginal { primary: point.page, activity_parent: point.parent });
+        }
+        if let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &self.report {
+            return Some(PairedFocusRequirement::FocusedFollowup { observation });
+        }
+        if selector.requires_original_population() {
+            return Some(PairedFocusRequirement::OriginalPopulation { activity_evidence: &self.first });
+        }
+        None
+    }
+
+    /// Plan an original-population investigation from the authenticated trigger Activity frame (`W9`).
+    pub fn plan_original_population_focus(&self, frame: &ActivityFrameEvidence<'_>) -> Result<DiagnosticFocusPlan> {
+        self.plan_page_wait_tasks_focus(frame)
+    }
+
+    /// Plan and verify a paired-original investigation from its primary observation and parent Activity frame (`W9`).
+    pub fn plan_paired_original_focus(
+        &self,
+        primary_source: &CollectionDescription,
+        primary_record: &TelemetryRecord,
+        primary_ref: &DiagnosticEvidenceRef,
+        activity_frame: &ActivityFrameEvidence<'_>,
+    ) -> Result<DiagnosticFocusPlan> {
+        use culprit_model::error_detail::DeliveryProblem;
+        let plan = plan_page_task_holder_focus(primary_source, primary_record, primary_ref, activity_frame)?;
+        if let DiagnosticFocusPlan::Ready(focus) = &plan
+            && !self.matches_focus(focus)
+        {
+            return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
+        }
+        Ok(plan)
+    }
+
+    /// Plan a second-stage followup investigation from a prior focused observation and its parent Activity frame (`W9`).
+    pub fn plan_focused_followup(
+        &self,
+        focused_source: &CollectionDescription,
+        focused_record: &TelemetryRecord,
+        focused_ref: &DiagnosticEvidenceRef,
+        parent_source: &CollectionDescription,
+        parent_frame: &ActivityFrameEvidence<'_>,
+    ) -> Result<DiagnosticFocusPlan> {
+        use culprit_model::error_detail::DeliveryProblem;
+        let Some(result) = focused_source.focused_page_wait() else {
+            return Err(culprit_model::locate_error!(DeliveryProblem::Integrity.error()));
+        };
+        let original = &result.focus.participant;
+        match self.plan_page_wait_writers(focused_source, focused_record, focused_ref, &result.focus, parent_frame)? {
+            DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported) => {
+                // An outside-database or unsupported mapping still owes its original question on a separately
+                // admitted explicit shared owner. It never authorizes a writer lookup or a new database owner.
+                self.plan_focus(parent_source, &original.original, &original.parent)
+            }
+            plan => Ok(plan),
+        }
     }
 }

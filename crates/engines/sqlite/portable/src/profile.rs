@@ -65,6 +65,21 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         external_history_hint: Some(key!("cli.connections.sqlite_history")),
         #[cfg(not(feature = "native-profile"))]
         external_history_hint: None,
+        url_schemes: &[],
+        semicolon_jdbc_schemes: &[],
+        jtds_jdbc_schemes: &[],
+        supports_libpq_properties: false,
+        supports_ado_server_properties: false,
+        ado_host_keyword_selects_engine: false,
+        compatible_wire_engines: &[],
+        inferred_host_suffixes: &[],
+        inferred_host_tokens: &[],
+        passwordless_cloud_host_promotes_to_entra: false,
+        ads_default_provider: false,
+        ads_providers: &[],
+        dbeaver_matches_driver: culprit_model::profile::no_driver_match,
+        datagrip_matches_driver: culprit_model::profile::no_driver_match,
+        parse_server_endpoint: None,
     },
     selection_aliases: &[],
     connection_options: &[],
@@ -447,6 +462,10 @@ static REPORTING: ReportingProfile = ReportingProfile {
     explain_aggregate_run_variation: false,
     retains_statement_family_entries: false,
     monitoring: PLAN_POLICY.monitoring,
+    session_states: &[],
+    is_public_progress_phase: culprit_model::profile::no_public_progress_text,
+    is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
+    is_public_progress_wait: culprit_model::profile::no_public_progress_text,
 };
 
 pub static PROFILE: Profile = Profile {

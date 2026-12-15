@@ -878,5 +878,34 @@ fn require_same_drift_engine(
     Ok(())
 }
 
+/// Strip replay evidence and raw plan XML/JSON and pre-render population labels for UI transport (`D10`).
+pub fn report_for_ui(mut report: Report) -> Result<Report> {
+    fn population_labels_for_ui(catalog: &mut culprit_model::workload::RuntimePopulationCatalog) {
+        for population in &mut catalog.populations {
+            population.label = culprit_model::i18n::Message::Text { text: population.label.render() };
+        }
+    }
+
+    report.evidence = None;
+    if let Some(catalog) = &mut report.snapshot.runtime_populations {
+        population_labels_for_ui(catalog);
+    }
+    if let Some(workload) = report.snapshot.workload.as_mut() {
+        if let Some(catalog) = &mut workload.population_catalog {
+            population_labels_for_ui(catalog);
+        }
+        for query in &mut workload.queries {
+            let retained = query.plan_history.as_mut().and_then(|history| history.captured_plan.as_mut());
+            for plan in query.plan.iter_mut().chain(retained) {
+                plan.edit_portable(|plan| {
+                    plan.raw = None;
+                    Ok(())
+                })?;
+            }
+        }
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests;

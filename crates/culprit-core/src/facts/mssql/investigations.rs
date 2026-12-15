@@ -55,6 +55,11 @@ impl CollectionDescription {
         fact.snapshot_scope_covers_request(self.observation.snapshot()?).then_some(result)
     }
 
+    /// Engine-neutral wait participant focus for `FocusedParticipantGone` recovery verification (`W9`).
+    pub fn focused_wait_participant(&self) -> Option<&ActivityRequestFocus> {
+        self.focused_page_wait().map(|result| &result.focus.participant)
+    }
+
     pub fn page_wait_writer_focus(&self) -> Option<&PageWaitWriterFocus> {
         match self.investigation_snapshot()? {
             MssqlFact::PageWaitWritersScope { focus, .. } => Some(focus),

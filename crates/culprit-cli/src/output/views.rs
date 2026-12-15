@@ -377,10 +377,8 @@ impl Out {
                         culprit_model::actual::NodeState::Done => out.paint(DIM, &t!("cli.progress.state.done")),
                     };
                     let fraction = p.fraction().unwrap_or(0.0);
-                    let over = if let Some((rows, estimate)) =
-                        p.rows.zip(p.est_rows).filter(|(rows, estimate)| *estimate >= 1.0 && *rows > *estimate * 1.5)
-                    {
-                        let factor = t!("common.factor", n = format::count(rows / estimate));
+                    let over = if let Some(ratio) = p.over_estimate_factor() {
+                        let factor = t!("common.factor", n = format::count(ratio));
                         out.paint(YELLOW, &format!(" {}", t!("cli.progress.over_estimate", factor = factor)))
                     } else {
                         String::new()

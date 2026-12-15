@@ -748,6 +748,25 @@ fn refuse_empty(name: &str) -> Result<&str, EmptyIdentifier> {
     if name.is_empty() { Err(EmptyIdentifier) } else { Ok(name) }
 }
 
+/// Replace generated unnamed primary-key constraint tokens in `text` with `primary_key_label` according to `dialect`.
+pub fn humanize_generated_constraints_with_dialect(
+    dialect: &dyn Dialect,
+    text: &str,
+    primary_key_label: &str,
+) -> String {
+    text.split_inclusive(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .map(|part| {
+            let word = part.trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
+            let rest = &part[word.len()..];
+            if dialect.is_generated_primary_key_name(word) {
+                format!("{primary_key_label}{rest}")
+            } else {
+                part.to_owned()
+            }
+        })
+        .collect()
+}
+
 pub trait Dialect: Send + Sync {
     /// A name quoted for a script, with its closing delimiter doubled so a name can never end the quoting early.
     /// An empty name is refused.
@@ -813,6 +832,11 @@ pub trait Dialect: Send + Sync {
     /// Typed product-generated `DROP INDEX` advice.
     fn drop_index_advice(&self, _schema: &str, _table: &str, _index: &str) -> Option<crate::AdviceSql> {
         None
+    }
+
+    /// Whether `name` is an engine-generated unnamed primary-key constraint identifier (e.g. SQL Server `PK__<table>__<hex>`).
+    fn is_generated_primary_key_name(&self, _name: &str) -> bool {
+        false
     }
 
     /// Typed product-generated statistics refresh advice (`ANALYZE`, `UPDATE STATISTICS`, `ANALYZE TABLE`).

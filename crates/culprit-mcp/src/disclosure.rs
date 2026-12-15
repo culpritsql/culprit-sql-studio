@@ -3,7 +3,7 @@
 use culprit_core::{Finding, ResolvedReport};
 use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
 use culprit_model::reports::drift::Drift;
-use culprit_model::{EngineId, ResolvedEngine, Roster, error::Result, t};
+use culprit_model::{EngineId, ResolvedEngine, Roster, error::Result};
 use culprit_workspace::{AgentAccess, agent::AgentConnectionMetadata, presentation::mask::IdentityMasker};
 
 struct CurrentGrant<'a>(&'a AgentConnectionMetadata);
@@ -45,59 +45,5 @@ pub(super) fn finding_markdown(
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Result<String> {
-    use culprit_plans::export::markdown::{code, fence, footer, text};
-    use std::fmt::Write as _;
-
-    if policy.allows_original() {
-        let options = culprit_workspace::export::ExportOptions { redact: false, notes: Vec::new() };
-        return culprit_workspace::export::finding_markdown_in(report, original, &options);
-    }
-
-    let mut finding = original.clone();
-    use culprit_workspace::presentation::findings::{self, FixSql};
-    findings::project_with(&mut finding, policy, FixSql::Unproven, masker)?;
-    let mut out = String::new();
-    let _ = writeln!(out, "## {}\n", text(&finding.title));
-    let severity = match finding.severity {
-        culprit_model::Severity::Low => t!("cli.severity.low"),
-        culprit_model::Severity::Medium => t!("cli.severity.medium"),
-        culprit_model::Severity::High => t!("cli.severity.high"),
-    };
-    let _ = writeln!(out, "{} · {}\n", severity, finding.actionability.label());
-    let _ = writeln!(out, "{}\n", text(&finding.summary));
-    for metric in &finding.metrics {
-        let _ = writeln!(
-            out,
-            "- {}: **{}**",
-            text(&metric.label),
-            text(&culprit_core::analysis::metric_text_in(metric, report.snapshot().policies()))
-        );
-    }
-    out.push('\n');
-    if let Some(workload) = &report.snapshot().wire().workload {
-        for query in finding.queries.iter().filter_map(|link| workload.query(&link.id)).take(3) {
-            let _ = writeln!(out, "**{}**\n", t!("engine.export.query", id = code(&query.id)));
-            fence(&mut out, "sql", &policy.sql(&query.text));
-        }
-    }
-    if let Some(fix) = &finding.fix {
-        let _ = writeln!(out, "**{}** {}\n", t!("engine.export.md.fix"), text(&fix.summary));
-        if let Some(sql) = &fix.sql {
-            fence(&mut out, "sql", &policy.present_suggested(sql)?);
-        }
-    }
-    if !finding.verify.is_empty() {
-        let _ = writeln!(out, "**{}**\n", t!("engine.export.how_to_verify"));
-        for (index, step) in finding.verify.iter().enumerate() {
-            let _ = writeln!(out, "{}. {}", index + 1, text(step));
-        }
-    }
-    if !finding.caveats.is_empty() {
-        let _ = writeln!(out, "**{}**\n", t!("engine.export.before_you_act"));
-        for caveat in &finding.caveats {
-            let _ = writeln!(out, "- {}", text(caveat));
-        }
-    }
-    footer(&mut out, Some(&finding.id), &chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string());
-    Ok(out)
+    culprit_workspace::export::finding_markdown_at_publication(report, original, policy, masker)
 }

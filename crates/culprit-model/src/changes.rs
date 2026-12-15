@@ -787,6 +787,15 @@ pub fn range_times(start: &str, end: &str) -> (String, String) {
     if long { (dated_time(start), dated_time(end)) } else { (short_time(start), short_time(end)) }
 }
 
+pub fn compare_in<Identity>(
+    connection: &str,
+    engine: crate::ResolvedEngine,
+    data: PeriodData,
+    options: &CompareOptions,
+) -> Changes<Identity> {
+    compare_queries(connection, engine, None, data, options)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ChangeRequest, default_starts, epoch, range_times, resolve, resolve_native_default};
@@ -846,13 +855,4 @@ mod tests {
         let (a, b) = range_times("2026-10-11T12:00:00Z", "2026-10-11T18:00:00Z");
         assert_eq!((a.as_str(), b.as_str()), ("Sun 12:00 UTC", "Sun 18:00 UTC"));
     }
-}
-
-pub fn compare_in<Identity>(
-    connection: &str,
-    engine: crate::ResolvedEngine,
-    data: PeriodData,
-    options: &CompareOptions,
-) -> Changes<Identity> {
-    compare_queries(connection, engine, None, data, options)
 }

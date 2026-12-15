@@ -202,6 +202,41 @@ pub struct WarehouseArtifactReport<Plan> {
     pub archive_work: CollectedEvidenceMetrics,
 }
 
+impl<Plan: Clone> WarehouseArtifactReport<Plan> {
+    /// Extract the verified plan artifact matching `target_ref` (directly or via `linked_from`), returning
+    /// `(plan, collected_until, limitations)`. Any unreadable reference is an integrity error.
+    pub fn verified_plan(
+        &self,
+        target_ref: &crate::DiagnosticEvidenceRef,
+        not_found_message: impl FnOnce() -> String,
+    ) -> culprit_model::error::Result<(Plan, String, Vec<String>)> {
+        use culprit_model::{error::Error, error_detail::DeliveryProblem};
+        let verified_key =
+            |reference: &crate::DiagnosticEvidenceRef| reference.key().map_err(|_| DeliveryProblem::Integrity.error());
+        let target_key = verified_key(target_ref)?;
+        for record in &self.records {
+            let mut matches_record = false;
+            for reference in std::iter::once(&record.reference).chain(&record.linked_from) {
+                if verified_key(reference)? == target_key {
+                    matches_record = true;
+                    break;
+                }
+            }
+            if !matches_record {
+                continue;
+            }
+            for artifact in &record.artifacts {
+                if artifact.kind == DefinitionContentKind::Plan
+                    && let Some(plan) = &artifact.plan
+                {
+                    return Ok(((**plan).clone(), record.collected_until.clone(), artifact.limitations.clone()));
+                }
+            }
+        }
+        Err(Error::not_found(not_found_message()))
+    }
+}
+
 /// Semantic content purpose supplied by the ONE typed native payload inventory, never by pointer/text guessing.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

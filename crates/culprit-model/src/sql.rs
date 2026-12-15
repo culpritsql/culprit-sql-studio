@@ -166,6 +166,48 @@ pub fn split_top_level_and(text: &str) -> Vec<&str> {
     parts.into_iter().filter(|p| !p.is_empty()).collect()
 }
 
+/// Extract Marginalia / SqlCommenter `file='...'`, `source='...'`, `filepath='...'`, and `line='...'` provenance tags
+/// from true SQL block comments (`/* ... */`) recognized by `grammar`, ignoring comments disguised inside string
+/// literals, delimited identifiers, or line comments.
+pub fn extract_source_locations(sql: &str, grammar: &crate::dialect::GrammarProfile) -> Vec<String> {
+    let Some(comments) = lexer::block_comments_in_prefix_for_grammar(sql, grammar).ok().flatten() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for raw_comment in comments {
+        let Some(comment) = raw_comment.strip_prefix("/*").and_then(|rest| rest.strip_suffix("*/")) else {
+            continue;
+        };
+        let mut file_val: Option<String> = None;
+        let mut line_val: Option<String> = None;
+        for token in comment.split([',', ' ', '\t', '\n', '\r']) {
+            let token = token.trim();
+            if let Some((k, v)) = token.split_once(['=', ':']) {
+                let key = k.trim().to_ascii_lowercase();
+                let val = v.trim_matches(['\'', '"', '`']).trim();
+                if val.is_empty() || val.len() > 256 || val.chars().any(char::is_control) {
+                    continue;
+                }
+                match key.as_str() {
+                    "file" | "source" | "filepath" => file_val = Some(val.to_owned()),
+                    "line" => line_val = Some(val.to_owned()),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(f) = file_val {
+            let loc = match line_val {
+                Some(l) => format!("{f}:{l}"),
+                None => f,
+            };
+            if !found.contains(&loc) {
+                found.push(loc);
+            }
+        }
+    }
+    found
+}
+
 #[cfg(not(culprit_browser_catalog))]
 mod inspect_ext;
 #[cfg(not(culprit_browser_catalog))]
@@ -191,3 +233,85 @@ pub use predicate::same_predicate;
 pub use preview::{TablePreview, table_preview_sql_for_grammar};
 #[cfg(not(culprit_browser_catalog))]
 pub use session::is_session_statement;
+
+#[cfg(test)]
+mod provenance_tests {
+    use super::extract_source_locations;
+    use crate::dialect::{
+        Backslash, DashCommentRule, DollarQuote, DoubleQuote, GrammarProfile, HashLineComment, IdentifierQuote,
+        LineCommentEnd, PredicateCase, PreviewLimit, RegularIdentifier, SettingTextLiteral, SqlMode,
+    };
+
+    static TEST_GRAMMAR: GrammarProfile = GrammarProfile {
+        editor_batch_word: None,
+        editor_configuration_section: None,
+        strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,
+        modes: &[
+            SqlMode { backslash: Backslash::Escapes, double_quote: DoubleQuote::Identifier },
+            SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier },
+        ],
+        default_double_quote: DoubleQuote::Identifier,
+        default_string_backslash_escapes: false,
+        ansi_quotes_sql_mode: false,
+        accept_bracket_identifiers: false,
+        accept_backtick_identifiers: false,
+        unambiguous_double_quoted_identifiers: true,
+        backtick_identifier_backslash_escapes: false,
+        double_quoted_identifier_backslash_escapes: false,
+        reject_identifier_backslashes_for_catalog_lookup: false,
+        lowercase_bare_catalog_identifiers: true,
+        catalog_identifier_case_may_be_ambiguous: false,
+        statement_word_extra_continue: b"",
+        predicate_case: PredicateCase::FoldAll,
+        bare_predicate_keywords: &[],
+        reserved_identifiers: &[],
+        regular_identifier: RegularIdentifier::ASCII_WORD,
+        dollar_quote: DollarQuote::IdentifierTag,
+        as_dollar_routine_bodies: false,
+        unicode_quotes: None,
+        parenthesized_parameter_prefixes: b"",
+        e_prefixed_string_escapes: true,
+        escape_string_continuation_space: b"",
+        hash_line_comment: HashLineComment::Disabled,
+        slash_line_comments: false,
+        line_comment_end: LineCommentEnd::CrOrLf,
+        read_dash_comment: DashCommentRule::Always,
+        span_dash_comment: DashCommentRule::Always,
+        nested_block_comments: true,
+        executable_comments: false,
+        unclosed_quote_after_separator_is_error: false,
+        fingerprint_named_parameters: b"",
+        fingerprint_dollar_number_parameters: true,
+        fingerprint_fold_unary_sign: true,
+        fingerprint_interval_unit_prefix: None,
+        insert_format_has_raw_payload: false,
+        setting_text_literal: SettingTextLiteral::EscapePrefixRejectNul,
+        preview_limit: PreviewLimit::TrailingLimit,
+        limit_offset_comma: false,
+        counter_return: None,
+        implicit_statement_boundary: None,
+        maintenance: None,
+        redact_template_leads: &["SELECT"],
+        redact_ddl_modifiers: &[],
+        redact_parameter_header: false,
+        redact_explain_forms: &[],
+        redact_explain_paren_options: &[],
+        redact_known_non_template_leads: &[],
+        redact_batch_terminator: None,
+        redact_implicit_boundary_words: &[],
+        redact_implicit_boundary_exceptions: &[],
+        redact_cut_clauses: &[],
+        redact_external_relation_functions: &[],
+        redact_parameter_markers: &[],
+        redact_pattern_operators: &[],
+        two_part_relation_leads_with_database: false,
+        redact_two_part_builtin_qualifiers: &[],
+        compilation_recheck_directive: None,
+    };
+
+    #[test]
+    fn extract_source_locations_ignores_comment_markers_inside_sql_literals_and_line_comments() {
+        let sql = "/* file='app/models/order.rb',line=42 */ SELECT '/* file=fake.rb,line=1 */', \"/* file=ident.rb:9 */\" FROM orders -- /* file=line_comment.rb,line=7 */\n WHERE note = $$/* source=dollar.rb,line=3 */$$";
+        assert_eq!(extract_source_locations(sql, &TEST_GRAMMAR), vec!["app/models/order.rb:42"]);
+    }
+}

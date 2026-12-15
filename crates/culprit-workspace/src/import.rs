@@ -2,7 +2,6 @@
 //! Only metadata is read (engine, host, port, database, user name, sign-in kind, name). Passwords, keychains and credential
 //! stores such as DBeaver's `credentials-config.json` are never opened; imported password connections ask once.
 
-use culprit_portable_roster::engine_ids;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -501,7 +500,7 @@ fn parse_vscode_settings(source: ImportSource, text: &str, file: &str, roster: &
     let mut skipped = Vec::new();
     // Azure Data Studio: provider + options. VS Code mssql: flat profiles.
     for entry in settings.members("datasource.connections").flat_map(Json::items) {
-        let provider = str_at(entry, "providerName").unwrap_or("MSSQL");
+        let provider = str_at(entry, "providerName");
         let options: Vec<&Json> = entry.members("options").collect();
         let (selected, extra): (&Json, &[&Json]) = match options.split_last() {
             Some((last, rest)) => (*last, rest),
@@ -516,7 +515,7 @@ fn parse_vscode_settings(source: ImportSource, text: &str, file: &str, roster: &
         if let Some(c) = ads_profile(
             source,
             file,
-            "MSSQL",
+            None,
             profile,
             &[],
             json_profile_tls(profile, std::iter::empty()),
@@ -578,20 +577,19 @@ fn json_profile_tls<'a>(selected: &'a Json, other: impl Iterator<Item = &'a Json
 fn ads_profile(
     source: ImportSource,
     file: &str,
-    provider: &str,
+    provider: Option<&str>,
     o: &Json,
     extra: &[&Json],
     tls: SourceTls,
     roster: &Roster,
     skipped: &mut Vec<SkippedImport>,
 ) -> Option<SourceCandidate> {
-    let engine = match provider.to_ascii_uppercase().as_str() {
-        "MSSQL" => engine_ids::MSSQL,
-        "PGSQL" | "POSTGRES" | "POSTGRESQL" => engine_ids::POSTGRES,
-        "YSQL" | "YUGABYTE" | "YUGABYTEDB" => engine_ids::YUGABYTE,
-        "MYSQL" => engine_ids::MYSQL,
-        _ => return None,
+    let profile = match provider {
+        Some(name) => connstr::candidate_profiles(Some(roster))
+            .find(|p| p.connection_display().ads_providers.iter().any(|known| known.eq_ignore_ascii_case(name)))?,
+        None => connstr::candidate_profiles(Some(roster)).find(|p| p.connection_display().ads_default_provider)?,
     };
+    let engine = profile.id.clone();
     let origin = first_str(o, &["connectionName", "profileName", "databaseDisplayName"]);
     let (mut spec, mut classifier, admitted) = match str_at(o, "connectionString") {
         Some(cs) => match connstr::parse_for_import_as(cs, Some(engine.clone()), roster).ok()? {
@@ -618,14 +616,15 @@ fn ads_profile(
         None => {
             let server = first_str(o, &["server", "host"])?;
             let admitted = roster.resolve(&engine).ok()?;
-            let mut spec = match engine.as_str() {
-                "mssql" => mssql_server(server)?,
-                _ => ConnectionSpec {
-                    engine: Some(engine.clone()),
-                    host: server.trim().to_string(),
-                    ..Default::default()
-                },
+            let (host, parsed_port) = match admitted.spec().connection_display().parse_server_endpoint {
+                Some(parse_endpoint) => parse_endpoint(server)?,
+                None => {
+                    let host = server.trim();
+                    (!host.is_empty()).then(|| (host.to_string(), None))?
+                }
             };
+            let mut spec =
+                ConnectionSpec { engine: Some(engine.clone()), host, port: parsed_port, ..Default::default() };
             if let Some(port) = o.get("port").and_then(port_of) {
                 spec.port = Some(port);
             }
@@ -670,23 +669,6 @@ fn ads_profile(
         (options_not_imported, unnamed_options_not_imported),
         roster,
     )
-}
-
-/// `tcp:host,1433`, `host,1433` or `host\instance` (named instances need their port).
-fn mssql_server(server: &str) -> Option<ConnectionSpec> {
-    let server = server.trim();
-    let server = server.strip_prefix("tcp:").or_else(|| server.strip_prefix("TCP:")).unwrap_or(server);
-    let (host, port) = match server.rsplit_once(',') {
-        Some((h, p)) => (h.trim(), p.trim().parse::<u16>().ok()),
-        None => (server, None),
-    };
-    let host = host.split('\\').next().unwrap_or(host).trim();
-    (!host.is_empty()).then(|| ConnectionSpec {
-        engine: Some(engine_ids::MSSQL),
-        host: host.to_string(),
-        port,
-        ..Default::default()
-    })
 }
 
 /// VS Code settings allow comments and trailing commas; JSON does not.
@@ -744,13 +726,28 @@ fn strip_jsonc(text: &str) -> String {
 
 // ───────── DBeaver ─────────
 
-fn yugabyte_driver(driver: &str) -> bool {
-    driver.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| part == "ysql" || part.starts_with("yugabyte"))
+fn select_driver_engine(
+    driver: &str,
+    roster: &Roster,
+    matches: impl Fn(&culprit_model::Profile, &str) -> bool,
+) -> Option<EngineId> {
+    let matched: Vec<_> =
+        connstr::candidate_profiles(Some(roster)).filter(|profile| matches(profile, driver)).collect();
+    let chosen = matched
+        .iter()
+        .copied()
+        .find(|candidate| matched.iter().any(|other| candidate.accepts_wire_engine(other.id)))
+        .or_else(|| matched.first().copied())?;
+    Some(chosen.id.clone())
 }
 
-fn jtds_url(url: &str) -> bool {
-    const PREFIX: &str = "jdbc:jtds:sqlserver://";
-    url.get(..PREFIX.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(PREFIX))
+fn jtds_url(url: &str, roster: &Roster) -> bool {
+    connstr::candidate_profiles(Some(roster)).any(|p| {
+        p.connection_display()
+            .jtds_jdbc_schemes
+            .iter()
+            .any(|scheme| url.get(..scheme.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme)))
+    })
 }
 
 fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandidates> {
@@ -763,22 +760,16 @@ fn parse_dbeaver(text: &str, file: &str, roster: &Roster) -> Result<ParsedCandid
         let provider_id = str_at(c, "provider");
         let driver_id = str_at(c, "driver");
         let provider = format!("{} {}", provider_id.unwrap_or(""), driver_id.unwrap_or("")).to_ascii_lowercase();
-        let engine = if yugabyte_driver(&provider) {
-            engine_ids::YUGABYTE
-        } else if provider.contains("postgres") {
-            engine_ids::POSTGRES
-        } else if provider.contains("mysql") || provider.contains("mariadb") {
-            engine_ids::MYSQL
-        } else if provider.contains("sqlserver") || provider.contains("mssql") || provider.contains("azure") {
-            engine_ids::MSSQL
-        } else {
+        let Some(engine) = select_driver_engine(&provider, roster, |profile, text| {
+            (profile.connection_display().dbeaver_matches_driver)(text)
+        }) else {
             continue;
         };
         let Some(cfg) = c.get("configuration") else { continue };
         let manual = str_at(cfg, "configurationType").is_none_or(|t| !t.eq_ignore_ascii_case("url"));
         let url = str_at(cfg, "url").filter(|_| !manual);
         let (mut spec, mut classifier, admitted) = match url {
-            Some(url) if jtds_url(url) => match datagrip_url(url, Some(engine.clone()), roster) {
+            Some(url) if jtds_url(url, roster) => match datagrip_url(url, Some(engine.clone()), roster) {
                 Some(connstr::ImportUrlParse::Parsed(parsed)) => {
                     let Some(final_engine) = parsed.spec.engine.clone() else { continue };
                     let Ok(admitted) = roster.resolve(&final_engine) else { continue };
@@ -924,15 +915,150 @@ fn dbeaver_tls(profile: &Json, selected_url_active: bool) -> SourceTls {
 
 // ───────── DataGrip ─────────
 
+/// Bounded non-recursive XML pre-check and 32 MiB stack-guarded `roxmltree` reader (`W2`), rejecting DTDs,
+/// documents exceeding [`culprit_model::plan::MAX_PLAN_BYTES`], nesting deeper than 1,024 levels, or >500k attributes.
+fn read_bounded_xml<T: Send>(
+    text: &str,
+    walk: impl FnOnce(std::result::Result<roxmltree::Document<'_>, culprit_model::i18n::Message>) -> T + Send,
+) -> T {
+    const MAX_DEPTH: usize = 1024;
+    const MAX_ATTRS_PER_ELEMENT: usize = 256;
+    const MAX_TOTAL_ATTRS: usize = 500_000;
+    const XML_STACK_BYTES: usize = 32 * 1024 * 1024;
+
+    fn check_limits(text: &str) -> std::result::Result<(), culprit_model::i18n::Message> {
+        if text.len() > culprit_model::plan::MAX_PLAN_BYTES {
+            return Err(culprit_model::message!("plans.parse.xml_limit"));
+        }
+        let b = text.as_bytes();
+        let mut depth = 0usize;
+        let mut total_attrs = 0usize;
+        let mut i = 0;
+        let skip_to = |from: usize, end: &[u8]| -> usize {
+            b[from..].windows(end.len()).position(|w| w == end).map_or(b.len(), |p| from + p + end.len())
+        };
+        while i < b.len() {
+            if b[i] != b'<' {
+                i += 1;
+                continue;
+            }
+            let rest = &b[i..];
+            if rest.starts_with(b"<!--") {
+                i = skip_to(i + 4, b"-->");
+            } else if rest.starts_with(b"<![CDATA[") {
+                i = skip_to(i + 9, b"]]>");
+            } else if rest.starts_with(b"<?") {
+                i = skip_to(i + 2, b"?>");
+            } else if rest.starts_with(b"</") {
+                depth = depth.saturating_sub(1);
+                i = skip_to(i + 2, b">");
+            } else if rest.starts_with(b"<!") {
+                return Err(culprit_model::message!("plans.parse.xml_dtd"));
+            } else {
+                let mut j = i + 1;
+                let mut quote = None;
+                let mut tag_attrs = 0usize;
+                while j < b.len() {
+                    match (quote, b[j]) {
+                        (Some(q), c) if c == q => quote = None,
+                        (None, b'"' | b'\'') => quote = Some(b[j]),
+                        (None, b'=') => {
+                            tag_attrs += 1;
+                            total_attrs += 1;
+                            if tag_attrs > MAX_ATTRS_PER_ELEMENT || total_attrs > MAX_TOTAL_ATTRS {
+                                return Err(culprit_model::message!("plans.parse.xml_limit"));
+                            }
+                        }
+                        (None, b'>') => break,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if b.get(j.wrapping_sub(1)) != Some(&b'/') {
+                    depth += 1;
+                    if depth > MAX_DEPTH {
+                        return Err(culprit_model::message!("plans.parse.xml_depth"));
+                    }
+                }
+                i = j + 1;
+            }
+        }
+        Ok(())
+    }
+
+    fn xml_error_message(text: &str, error: roxmltree::Error) -> culprit_model::i18n::Message {
+        use roxmltree::Error::*;
+        let (category, position) = match error {
+            UnexpectedCloseTag(_, _, position) => (culprit_model::message!("plans.parse.xml_tags"), Some(position)),
+            InvalidXmlPrefixUri(position)
+            | UnexpectedXmlUri(position)
+            | UnexpectedXmlnsUri(position)
+            | InvalidElementNamePrefix(position)
+            | DuplicatedNamespace(_, position)
+            | UnknownNamespace(_, position) => (culprit_model::message!("plans.parse.xml_namespace"), Some(position)),
+            DuplicatedAttribute(_, position) => (culprit_model::message!("plans.parse.xml_attribute"), Some(position)),
+            DtdDetected => (culprit_model::message!("plans.parse.xml_dtd"), None),
+            NodesLimitReached | AttributesLimitReached | NamespacesLimitReached => {
+                (culprit_model::message!("plans.parse.xml_limit"), None)
+            }
+            UnclosedRootNode | UnexpectedEndOfStream => (culprit_model::message!("plans.parse.end_of_input"), None),
+            NoRootNode => (culprit_model::message!("plans.parse.syntax"), None),
+            UnexpectedEntityCloseTag(position)
+            | UnknownEntityReference(_, position)
+            | MalformedEntityReference(position)
+            | InvalidAttributeValue(position)
+            | UnexpectedDeclaration(position)
+            | InvalidName(position)
+            | NonXmlChar(_, position)
+            | InvalidChar(_, _, position)
+            | InvalidChar2(_, _, position)
+            | InvalidString(_, position)
+            | InvalidExternalID(position)
+            | EntityResolver(position, _)
+            | InvalidComment(position)
+            | InvalidCharacterData(position)
+            | UnknownToken(position) => (culprit_model::message!("plans.parse.syntax"), Some(position)),
+            EntityReferenceLoop(position) => (culprit_model::message!("plans.parse.xml_limit"), Some(position)),
+        };
+        let bare_cr = text.match_indices('\r').any(|(index, _)| text.as_bytes().get(index + 1) != Some(&b'\n'));
+        match position.filter(|_| !bare_cr) {
+            Some(pos) => culprit_model::message!(
+                "plans.parse.position",
+                category = category,
+                line = pos.row as usize,
+                column = pos.col as usize
+            ),
+            None => category,
+        }
+    }
+
+    let parse_and_walk = || {
+        let doc = check_limits(text).and_then(|()| {
+            let options = roxmltree::ParsingOptions { allow_dtd: false, ..roxmltree::ParsingOptions::default() };
+            roxmltree::Document::parse_with_options(text, options).map_err(|e| xml_error_message(text, e))
+        });
+        walk(doc)
+    };
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("culprit-import-xml".into())
+            .stack_size(XML_STACK_BYTES)
+            .spawn_scoped(scope, parse_and_walk)
+            .unwrap_or_else(|e| panic!("could not start a thread to read XML: {e}"))
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
 fn parse_datagrip(
     text: &str,
     file: &str,
     users: &BTreeMap<String, String>,
     roster: &Roster,
 ) -> Result<ParsedCandidates> {
-    culprit_mssql_portable::plan::xml::read(text, |doc| {
-        let doc = doc.map_err(|e| {
-            Error::invalid(culprit_model::message!("engine.import.invalid_xml", file = file, why = e.message()))
+    read_bounded_xml(text, |doc| {
+        let doc = doc.map_err(|why| {
+            Error::invalid(culprit_model::message!("engine.import.invalid_xml", file = file, why = why))
         })?;
         datagrip_sources(&doc, file, users, roster)
     })
@@ -952,16 +1078,13 @@ fn datagrip_sources(
         let driver = child("driver-ref").unwrap_or("").to_ascii_lowercase();
         let picked = if driver.is_empty() {
             None
-        } else if yugabyte_driver(&driver) {
-            Some(engine_ids::YUGABYTE)
-        } else if driver.contains("postgres") {
-            Some(engine_ids::POSTGRES)
-        } else if driver.contains("mysql") || driver.contains("mariadb") {
-            Some(engine_ids::MYSQL)
-        } else if driver.contains("sqlserver") || driver.contains("azure") {
-            Some(engine_ids::MSSQL)
         } else {
-            continue;
+            let Some(matched) = select_driver_engine(&driver, roster, |profile, text| {
+                (profile.connection_display().datagrip_matches_driver)(text)
+            }) else {
+                continue;
+            };
+            Some(matched)
         };
         let parsed = match datagrip_url(url, picked.clone(), roster) {
             Some(connstr::ImportUrlParse::Parsed(parsed)) => parsed,
@@ -985,10 +1108,23 @@ fn datagrip_sources(
         };
         let mut spec = parsed.spec;
         let mut classifier = parsed.classifier;
-        let engine = if spec.engine == Some(engine_ids::POSTGRES) && yugabyte_driver(&driver) {
-            engine_ids::YUGABYTE
-        } else {
-            spec.engine.clone().unwrap_or(engine_ids::POSTGRES)
+        let driver_matched = (!driver.is_empty())
+            .then(|| {
+                select_driver_engine(&driver, roster, |profile, text| {
+                    (profile.connection_display().datagrip_matches_driver)(text)
+                })
+            })
+            .flatten();
+        let engine = match (&spec.engine, &driver_matched) {
+            (Some(url_engine), Some(driver_engine))
+                if connstr::candidate_profile(Some(roster), driver_engine)
+                    .is_some_and(|p| p.accepts_wire_engine(url_engine)) =>
+            {
+                driver_engine.clone()
+            }
+            (Some(url_engine), _) => url_engine.clone(),
+            (None, Some(driver_engine)) => driver_engine.clone(),
+            (None, None) => continue,
         };
         spec.password = None;
         let uuid = ds.attribute("uuid").unwrap_or("");
@@ -1046,7 +1182,7 @@ fn datagrip_sources(
 
 /// User names from `dataSources.local.xml`, by data source uuid (and name).
 fn datagrip_users(text: &str) -> BTreeMap<String, String> {
-    culprit_mssql_portable::plan::xml::read(text, |doc| doc.map(|doc| datagrip_user_names(&doc)).unwrap_or_default())
+    read_bounded_xml(text, |doc| doc.map(|doc| datagrip_user_names(&doc)).unwrap_or_default())
 }
 
 fn datagrip_user_names(doc: &roxmltree::Document) -> BTreeMap<String, String> {
@@ -1064,7 +1200,7 @@ fn datagrip_user_names(doc: &roxmltree::Document) -> BTreeMap<String, String> {
 
 /// JDBC URLs, including jTDS (`jdbc:jtds:sqlserver://host:port/db;k=v`) which `connstr` parses for import.
 fn datagrip_url(url: &str, picked: Option<EngineId>, roster: &Roster) -> Option<connstr::ImportUrlParse> {
-    let parsed = if jtds_url(url) {
+    let parsed = if jtds_url(url, roster) {
         connstr::parse_jtds_for_import_as(url, picked, roster).ok()?
     } else {
         connstr::parse_for_import_as(url, picked, roster).ok()?
@@ -1166,7 +1302,8 @@ fn candidate(
             discover::infer_environment(&format!("{origin} {host} {}", spec.database.as_deref().unwrap_or("")))
         }
     });
-    let user = if auth == AuthKind::ENTRA && engine == engine_ids::MSSQL { None } else { spec.user.clone() };
+    let user =
+        if auth == AuthKind::ENTRA && !admitted.spec().entra_keeps_imported_user() { None } else { spec.user.clone() };
     let row = ImportCandidate {
         alias: alias_from(&origin),
         source,
@@ -1772,8 +1909,14 @@ mod tests {
     }
     #[test]
     fn native_ysql_client_profiles_keep_the_dedicated_provider_and_default_port() {
-        assert!(!yugabyte_driver("mysql mysql8"));
-        assert!(yugabyte_driver("postgresql ysql-jdbc"));
+        let yb_driver = culprit_portable_roster::builtin_roster()
+            .require(&engine_ids::YUGABYTE)
+            .unwrap()
+            .spec()
+            .connection_display()
+            .dbeaver_matches_driver;
+        assert!(!yb_driver("mysql mysql8"));
+        assert!(yb_driver("postgresql ysql-jdbc"));
         let dbeaver = r#"{"connections":{"yb":{"provider":"postgresql","driver":"yugabytedb","name":"YB",
             "configuration":{"url":"jdbc:postgresql://db.example/shop","configurationType":"URL","user":"app"}}}}"#;
         let imported = parse_dbeaver(dbeaver, "dbeaver.json").unwrap();
@@ -2114,5 +2257,23 @@ fn export_types() {
         <ImportCandidate as ts_rs::TS>::export(&config).unwrap();
         <ImportSkipReason as ts_rs::TS>::export(&config).unwrap();
         <SkippedImport as ts_rs::TS>::export(&config).unwrap();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn connstr_and_import_production_code_contains_zero_engine_ids_or_mssql_xml_imports() {
+    for (name, source) in [
+        ("connstr.rs", include_str!("connstr.rs")),
+        ("connstr/properties.rs", include_str!("connstr/properties.rs")),
+        ("import.rs", include_str!("import.rs")),
+        ("import/tls.rs", include_str!("import/tls.rs")),
+    ] {
+        let production = source.split("\n#[cfg(test)]").next().unwrap_or(source);
+        assert!(!production.contains("engine_ids"), "{name} production code must contain zero engine_ids references");
+        assert!(
+            !production.contains("culprit_mssql_portable"),
+            "{name} production code must not import culprit_mssql_portable"
+        );
     }
 }

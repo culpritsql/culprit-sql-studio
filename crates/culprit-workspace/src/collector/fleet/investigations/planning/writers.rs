@@ -1,10 +1,9 @@
-//! A second native question starts from the sealed page and original actor frame, never a later same-ID actor.
+//! A second native question starts from the sealed observation and original actor frame, never a later same-ID actor.
 
 use super::*;
-use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_protocol::{DiagnosticEvidenceRef, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::{DiagnosticEvidenceRef, collector_diagnostics::PairedFocusRequirement};
 
 impl EvidencePlanner<'_> {
     pub(super) async fn focus(
@@ -18,16 +17,21 @@ impl EvidencePlanner<'_> {
         if let EpisodeQuestion::Followup(stage) = question {
             return self.source_read(outbox, target, episode, binding, stage).await;
         }
-        if episode.signal.task_point().is_some() {
-            return self.task_holders(outbox, target, episode).await;
+        let selector = question.selector();
+        if let Some(requirement) = episode.paired_focus_requirement(&selector) {
+            return match requirement {
+                PairedFocusRequirement::PairedOriginal { primary, activity_parent } => {
+                    self.paired_original_focus(outbox, target, episode, primary, activity_parent).await
+                }
+                PairedFocusRequirement::FocusedFollowup { observation } => {
+                    self.focused_followup(outbox, target, episode, observation).await
+                }
+                PairedFocusRequirement::OriginalPopulation { activity_evidence } => {
+                    self.original_population_focus(outbox, target, episode, activity_evidence).await
+                }
+            };
         }
-        if let Some(DiagnosticReport::Native(NativeDiagnosticReport::PageWait { observation, .. })) = &episode.report {
-            return self.page_writers(outbox, target, episode, observation).await;
-        }
-        if question.selector().requires_original_population() {
-            return self.page_tasks(outbox, target, episode).await;
-        }
-        let recorded = episode.signal.recorded_execution_selector() == Some(question.selector());
+        let recorded = episode.signal.recorded_execution_selector() == Some(selector);
         let reference = if recorded { &episode.first } else { &episode.latest };
         let Some((source, row)) =
             resolve_optional_evidence(outbox, &target.connection, reference, self.recovery, self.cancellation).await?
@@ -44,7 +48,7 @@ impl EvidencePlanner<'_> {
         Ok(ready(episode.plan_focus(&source, original, reference)?))
     }
 
-    async fn page_writers(
+    async fn focused_followup(
         &self,
         outbox: &mut Outbox,
         target: &FleetTarget,
@@ -56,10 +60,9 @@ impl EvidencePlanner<'_> {
         else {
             return Ok(None);
         };
-        let Some(result) = source.focused_page_wait() else {
+        let Some(original) = source.focused_wait_participant() else {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         };
-        let original = &result.focus.participant;
         // Recover the exact original Activity capture through its existing bounded cache owner before borrowing it.
         if resolve_optional_evidence(outbox, &target.connection, &original.parent, self.recovery, self.cancellation)
             .await?
@@ -74,14 +77,7 @@ impl EvidencePlanner<'_> {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         let frame = parent.activity_frame()?;
-        match episode.plan_page_wait_writers(&source, &row.record, reference, &result.focus, &frame)? {
-            DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::Unsupported) => {
-                // An outside-database or unsupported mapping still owes its original question on a separately
-                // admitted explicit shared owner. It never authorizes a writer lookup or a new database owner.
-                Ok(ready(episode.plan_focus(&parent.source, &original.original, &original.parent)?))
-            }
-            plan => Ok(ready(plan)),
-        }
+        Ok(ready(episode.plan_focused_followup(&source, &row.record, reference, &parent.source, &frame)?))
     }
 }
 

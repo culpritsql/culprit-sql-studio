@@ -124,3 +124,109 @@ fn parse_page(
     }
     Ok(page)
 }
+
+/// Offline decoding summary for a supplied PostgreSQL structured log buffer or file.
+pub struct DecodedOfflineLogBatch {
+    pub observations: Vec<PostgresLogFailureObservation>,
+    pub issues: Vec<NativeLogIssue>,
+    pub stopped: Option<NativeLogProblem>,
+    pub records_examined: u32,
+    pub non_failure_records: u32,
+}
+
+/// Decode an offline PostgreSQL structured log buffer (`complete = true` for whole buffer, `false` for bounded prefix),
+/// converting each parsed record into a validated [`PostgresLogFailureObservation`] and sorting all issues by position.
+pub fn decode_offline_batch(
+    input: &[u8],
+    format: PostgresLogFormat,
+    limits: NativeLogLimits,
+    complete: bool,
+) -> DecodedOfflineLogBatch {
+    let parsed = if complete {
+        parse(input, format, limits)
+    } else {
+        parse_prefix(input, format, limits).map(|page| page.batch)
+    };
+    match parsed {
+        Ok(batch) => {
+            let mut issues = batch.issues;
+            let mut observations = Vec::new();
+            for row in batch.records {
+                let position = row.position;
+                match row.into_observation() {
+                    Ok(row) => observations.push(row),
+                    Err(_) => issues.push(NativeLogIssue { position, problem: NativeLogProblem::NativeShape }),
+                }
+            }
+            issues.sort_by_key(|issue| issue.position);
+            DecodedOfflineLogBatch {
+                observations,
+                issues,
+                stopped: batch.stopped,
+                records_examined: batch.records_examined,
+                non_failure_records: batch.non_failure_records,
+            }
+        }
+        Err(problem) => DecodedOfflineLogBatch {
+            observations: Vec::new(),
+            issues: Vec::new(),
+            stopped: Some(problem),
+            records_examined: 0,
+            non_failure_records: 0,
+        },
+    }
+}
+
+/// Decode one file-feed page of PostgreSQL structured logs, handling EOF `InvalidUtf8` fallback, cursor rewind on the
+/// first issue, and whole-second rotation-epoch verification (`CollectionStop::SourceChanged`).
+pub fn decode_feed_page(
+    format: PostgresLogFormat,
+    bytes: &[u8],
+    eof: bool,
+    limits: NativeLogLimits,
+    epoch_rfc3339: &str,
+) -> culprit_model::error::Result<(Vec<PostgresLogFailureObservation>, usize)> {
+    use culprit_model::error_detail::CollectionStop;
+
+    let invalid = || CollectionStop::InvalidPage.error();
+    let started = chrono::DateTime::parse_from_rfc3339(epoch_rfc3339).map_err(|_| invalid())?;
+    let parse_with = |limits| {
+        if eof {
+            match parse_sealed_page(bytes, format, limits) {
+                Err(NativeLogProblem::InvalidUtf8) => parse_prefix(bytes, format, limits),
+                page => page,
+            }
+        } else {
+            parse_prefix(bytes, format, limits)
+        }
+        .map_err(|_| invalid())
+    };
+    let page = parse_with(limits)?;
+    let mut first_issue = page.batch.issues.first().map(|issue| issue.position);
+    let mut observations = Vec::new();
+    for row in page.batch.records {
+        if first_issue.is_some_and(|position| row.position >= position) {
+            break;
+        }
+        let position = row.position;
+        let Ok(row) = row.into_feed_observation() else {
+            first_issue = Some(position);
+            break;
+        };
+        // Native log clocks may truncate fractional seconds. Only an earlier whole second contradicts
+        // the rotation producer's generation witness.
+        if let Some(at) = &row.timestamp_utc
+            && chrono::DateTime::parse_from_rfc3339(at).map_err(|_| invalid())?.timestamp() < started.timestamp()
+        {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        observations.push(row);
+    }
+    let consumed = match first_issue {
+        Some(0) => return Err(invalid()),
+        Some(position) => parse_with(NativeLogLimits { records: position as usize, ..limits })?.consumed_bytes,
+        None if page.consumed_bytes == 0 && page.batch.stopped.is_some() => return Err(invalid()),
+        None => page.consumed_bytes,
+    };
+    Ok((observations, consumed))
+}

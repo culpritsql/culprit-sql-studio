@@ -61,11 +61,7 @@ impl<'a> NativeCatalog<'a> {
             return None;
         }
         let state = source.map(|source| source.state);
-        let qualification = match state {
-            Some(SourceState::Partial) => Some(t!("view.table_catalog.partial")),
-            None => Some(t!("view.table_catalog.unknown_source")),
-            _ => None,
-        };
+        let qualification = culprit_mssql_portable::reports::catalog::table_source_qualification(state);
         Some(CatalogSource { state, qualification })
     }
 
@@ -107,24 +103,7 @@ pub fn table_full_text(
     };
     let entry = report.entries.first().ok_or_else(|| DeliveryProblem::Integrity.error())?;
     let mut value = full_text_fields(entry);
-    // `source_reason` carries driver/engine error text (ProseSource::Engine): withhold on redacted paths.
-    // `limitations` are derived from zero-argument product catalog messages on `source_state`/`read_complete`.
-    let source_reason = if policy.allows_original() { report.source_reason } else { None };
-    let limitations = if policy.allows_original() {
-        report.limitations
-    } else {
-        let mut safe = Vec::new();
-        if report.source_state.is_none() {
-            safe.push(t!("view.table_full_text.limit.source_unknown"));
-        }
-        if report.source_state == Some(SourceState::Partial) {
-            safe.push(t!("view.table_full_text.limit.partial"));
-        }
-        if report.read_complete == Some(false) {
-            safe.push(t!("view.table_full_text.limit.read"));
-        }
-        safe
-    };
+    let (source_reason, limitations) = report.disclosed_source_and_limitations(policy);
     value["source_state"] = json!(report.source_state);
     value["source_reason"] = json!(source_reason);
     value["limitations"] = json!(limitations);
@@ -148,24 +127,66 @@ pub fn table_temporal(
         return Ok(None);
     };
     let entry = report.entries.first().ok_or_else(|| DeliveryProblem::Integrity.error())?;
-    let source_reason = if policy.allows_original() { report.source_reason } else { None };
-    let limitations = if policy.allows_original() {
-        report.limitations
-    } else {
-        let mut safe = vec![t!("view.table_temporal.limit.history")];
-        if report.source_state.is_none() {
-            safe.push(t!("view.table_catalog.unknown_source"));
-        }
-        if report.source_state == Some(SourceState::Partial) {
-            safe.push(t!("view.table_catalog.partial"));
-        }
-        if report.read_complete == Some(false) {
-            safe.push(t!("view.table_temporal.limit.read"));
-        }
-        safe
-    };
+    let (source_reason, limitations) = report.disclosed_source_and_limitations(policy);
     Ok(Some(json!({
         "fields":entry.fields,"qualification":report.qualification,
         "source_state":report.source_state,"source_reason":source_reason,"limitations":limitations,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::disclosure::SqlDisclosure;
+    use culprit_mssql_portable::reports::catalog::{TableFullTextReport, TableTemporalReport};
+
+    #[test]
+    fn redacted_table_catalog_reports_preserve_custom_limitations_and_withhold_raw_source_reasons() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&engine_ids::MSSQL).unwrap();
+        let redacted = SqlDisclosure::redacted(owner);
+
+        let text =
+            |s: &str| culprit_model::i18n::ReportText::from(culprit_model::i18n::Message::Text { text: s.into() });
+
+        let full_text = TableFullTextReport {
+            title: text("Full-text"),
+            summary: "Summary".into(),
+            source_state: Some(SourceState::Partial),
+            source_reason: Some(text("driver error secret")),
+            read_complete: Some(false),
+            native_rows: None,
+            observed_rows: 0,
+            observed_from: None,
+            observed_until: None,
+            limitations: vec!["custom knowledge limitation".into()],
+            entries: vec![],
+        };
+        let (reason, limits) = full_text.disclosed_source_and_limitations(redacted);
+        assert_eq!(reason, None);
+        assert!(limits.iter().any(|item| item == "…"), "custom limitation projected via policy.opaque: {limits:?}");
+        assert!(limits.contains(&t!("view.table_full_text.limit.partial")));
+        assert!(limits.contains(&t!("view.table_full_text.limit.read")));
+
+        let temporal = TableTemporalReport {
+            title: text("Temporal"),
+            summary: "Summary".into(),
+            qualification: "qual".into(),
+            source_state: None,
+            source_reason: Some(text("driver error secret")),
+            read_complete: Some(false),
+            native_rows: None,
+            observed_rows: 0,
+            observed_from: None,
+            observed_until: None,
+            limitations: vec!["custom temporal limitation".into()],
+            entries: vec![],
+        };
+        let (reason, limits) = temporal.disclosed_source_and_limitations(redacted);
+        assert_eq!(reason, None);
+        assert!(limits.iter().any(|item| item == "…"), "custom limitation projected via policy.opaque: {limits:?}");
+        assert!(limits.contains(&t!("view.table_temporal.limit.history")));
+        assert!(limits.contains(&t!("view.table_catalog.unknown_source")));
+        assert!(limits.contains(&t!("view.table_temporal.limit.read")));
+    }
 }

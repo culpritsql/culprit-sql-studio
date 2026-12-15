@@ -31,6 +31,10 @@ impl culprit_model::finding::RecordedFindingMessages for FindingFacts {
     fn finding_messages(&self) -> Option<&culprit_model::finding::FindingMessages> {
         Some(&self.base.messages)
     }
+
+    fn finding_rule_id(&self) -> Option<&str> {
+        self.base.rule_id.as_deref()
+    }
 }
 
 impl std::ops::Deref for FindingFacts {

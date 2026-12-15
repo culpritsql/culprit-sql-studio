@@ -29,6 +29,14 @@ pub struct StatementCheck {
     pub problem_kind: Option<StatementProblem>,
 }
 
+impl StatementCheck {
+    /// Whether the statement's leading verb has a read-shaped query/inspection form (`SELECT`, `WITH`, `TABLE`,
+    /// `VALUES`, `SHOW`, `EXPLAIN`), independently of whether it also passed `reads_only` validation.
+    pub fn is_read_shaped(&self) -> bool {
+        matches!(self.verb.as_str(), "SELECT" | "WITH" | "TABLE" | "VALUES" | "SHOW" | "EXPLAIN")
+    }
+}
+
 fn too_many() -> Error {
     Error::invalid(t!("core.sql.several_statements"))
         .with_hint(t!("core.sql.several_statements_hint"))

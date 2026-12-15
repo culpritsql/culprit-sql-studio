@@ -38,6 +38,11 @@ pub fn advice_fragments_for_read(engine_tag: &str) -> Option<culprit_model::Advi
     })
 }
 
+/// All built-in engine profiles in presentation order, for syntax and driver recognition before workspace admission.
+pub fn builtin_profiles() -> &'static [&'static culprit_model::Profile] {
+    BUILTIN_PROFILES
+}
+
 /// Recognize a pasted file connection before the selected workspace admits its owner.
 pub fn file_connections() -> impl Iterator<Item = (&'static EngineId, &'static culprit_model::profile::FileConnection)>
 {

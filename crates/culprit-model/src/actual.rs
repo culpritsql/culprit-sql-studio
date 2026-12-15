@@ -35,7 +35,17 @@ pub struct NodeProgress {
     pub logical_reads: Option<f64>,
 }
 
+/// Minimum live operator row-to-estimate ratio (`1.5x`) before flagging an operator as running over its estimate.
+pub const LIVE_ROW_MISESTIMATE_FACTOR: f64 = 1.5;
+
 impl NodeProgress {
+    /// Ratio `rows / est_rows` when `est_rows >= 1.0` and `rows > est_rows * LIVE_ROW_MISESTIMATE_FACTOR`.
+    pub fn over_estimate_factor(&self) -> Option<f64> {
+        let (rows, estimate) = self.rows.zip(self.est_rows)?;
+        (rows.is_finite() && estimate.is_finite() && estimate >= 1.0 && rows > estimate * LIVE_ROW_MISESTIMATE_FACTOR)
+            .then(|| rows / estimate)
+    }
+
     /// Progress when the counters or the observed terminal state establish it.
     pub fn fraction(&self) -> Option<f64> {
         match self.state {
@@ -73,5 +83,23 @@ mod tests {
         assert_eq!(node.fraction(), None);
         node.state = NodeState::Done;
         assert_eq!(node.fraction(), Some(1.0));
+    }
+
+    #[test]
+    fn over_estimate_factor_requires_one_expected_row_and_exceeding_live_threshold() {
+        let mut node = NodeProgress {
+            node_id: 1,
+            state: NodeState::Running,
+            rows: Some(150.0),
+            est_rows: Some(100.0),
+            elapsed_ms: None,
+            cpu_ms: None,
+            logical_reads: None,
+        };
+        assert_eq!(node.over_estimate_factor(), None, "exact 1.5x stays at threshold");
+        node.rows = Some(151.0);
+        assert_eq!(node.over_estimate_factor(), Some(1.51));
+        node.est_rows = Some(0.5);
+        assert_eq!(node.over_estimate_factor(), None);
     }
 }

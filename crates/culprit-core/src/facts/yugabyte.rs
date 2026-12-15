@@ -126,3 +126,24 @@ pub fn bind_sessions(
 pub fn bind_progress(read: culprit_yugabyte_knowledge::interactive::YsqlProgress) -> crate::QueryProgress {
     read.into_query_progress(bind_plan)
 }
+
+pub use culprit_yugabyte_knowledge::cluster_waits::{ClusterWaitsData, ClusterWaitsSource};
+
+/// Extract YugabyteDB cluster waits (`NodeResources`, `TerminationHistory`, and activity gaps) from an admitted snapshot.
+pub fn cluster_waits<'a>(snapshot: &crate::ResolvedSnapshot<'a>) -> ClusterWaitsData<'a> {
+    if snapshot.engine().id() != culprit_yugabyte_portable::ID {
+        return ClusterWaitsData::empty();
+    }
+    let wire = snapshot.wire();
+    ClusterWaitsData {
+        nodes: ClusterWaitsSource::select(
+            node_resources(wire),
+            wire.source_problem(&[crate::source_id::DOCDB_NODE_RESOURCES]),
+        ),
+        terminations: ClusterWaitsSource::select(
+            termination_history(wire),
+            wire.source_problem(&[crate::source_id::DOCDB_TERMINATIONS]),
+        ),
+        activity_unavailable: wire.source_problem(&[crate::source_id::DOCDB_ACTIVITY_HISTORY]),
+    }
+}

@@ -47,6 +47,114 @@ pub const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
 
 static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
 
+/// Parse SQL Server `tcp:host,1433`, `host,1433`, or `host\instance` endpoint strings in ADS/VS Code settings.
+fn parse_mssql_server_endpoint(server: &str) -> Option<(String, Option<u16>)> {
+    let server = server.trim();
+    let server = server.strip_prefix("tcp:").or_else(|| server.strip_prefix("TCP:")).unwrap_or(server);
+    let (host, port) = match server.rsplit_once(',') {
+        Some((h, p)) => (h.trim(), p.trim().parse::<u16>().ok()),
+        None => (server, None),
+    };
+    let host = host.split('\\').next().unwrap_or(host).trim();
+    (!host.is_empty()).then(|| (host.to_owned(), port))
+}
+
+const MSSQL_SESSION_STATES: &[&str] =
+    &["running", "suspended", "runnable", "sleeping", "background", "dormant", "pending", "rollback", "preconnect"];
+
+const MSSQL_PUBLIC_WAITS: &[&str] = &[
+    "ASYNC_IO_COMPLETION",
+    "ASYNC_NETWORK_IO",
+    "BACKUPBUFFER",
+    "BACKUPIO",
+    "BMPBUILD",
+    "BMPTASK",
+    "BPSORT",
+    "CMEMTHREAD",
+    "CXCONSUMER",
+    "CXPACKET",
+    "CXSYNC_CONSUMER",
+    "CXSYNC_PORT",
+    "EXCHANGE",
+    "HADR_SYNC_COMMIT",
+    "HADR_THROTTLE_LOG_RATE_GOVERNOR",
+    "HTBUILD",
+    "HTBUILD_AGG",
+    "HTBUILD_JOIN",
+    "HTDELETE",
+    "HTDELETE_AGG",
+    "HTDELETE_JOIN",
+    "HTMEMO",
+    "HTREINIT",
+    "HTREPARTITION",
+    "IO_COMPLETION",
+    "LATCH_DT",
+    "LATCH_EX",
+    "LATCH_KP",
+    "LATCH_NL",
+    "LATCH_SH",
+    "LATCH_UP",
+    "LCK_M_BU",
+    "LCK_M_IS",
+    "LCK_M_IU",
+    "LCK_M_IX",
+    "LCK_M_RIN_NL",
+    "LCK_M_RIN_S",
+    "LCK_M_RIN_U",
+    "LCK_M_RIN_X",
+    "LCK_M_RS_S",
+    "LCK_M_RS_U",
+    "LCK_M_RX_S",
+    "LCK_M_RX_U",
+    "LCK_M_RX_X",
+    "LCK_M_S",
+    "LCK_M_SCH_M",
+    "LCK_M_SCH_S",
+    "LCK_M_SIU",
+    "LCK_M_SIX",
+    "LCK_M_U",
+    "LCK_M_UIX",
+    "LCK_M_X",
+    "LOGBUFFER",
+    "LOG_RATE_GOVERNOR",
+    "MSQL_XP",
+    "OLEDB",
+    "PAGEIOLATCH_DT",
+    "PAGEIOLATCH_EX",
+    "PAGEIOLATCH_KP",
+    "PAGEIOLATCH_NL",
+    "PAGEIOLATCH_SH",
+    "PAGEIOLATCH_UP",
+    "PAGELATCH_DT",
+    "PAGELATCH_EX",
+    "PAGELATCH_KP",
+    "PAGELATCH_NL",
+    "PAGELATCH_SH",
+    "PAGELATCH_UP",
+    "POOL_LOG_RATE_GOVERNOR",
+    "PREEMPTIVE_OS_PIPEOPS",
+    "RBIO_RG_DESTAGE",
+    "RBIO_RG_GEOREPLICA",
+    "RBIO_RG_LOCALDESTAGE",
+    "RBIO_RG_MIGRATION_TARGET",
+    "RBIO_RG_REPLICA",
+    "RBIO_RG_STORAGE",
+    "RBIO_RG_STORAGE_CHECKPOINT",
+    "RESOURCE_GOVERNOR",
+    "RESOURCE_GOVERNOR_IDLE",
+    "RESOURCE_SEMAPHORE",
+    "RESOURCE_SEMAPHORE_QUERY_COMPILE",
+    "SOS_SCHEDULER_YIELD",
+    "THREADPOOL",
+    "WAITFOR",
+    "WAIT_ON_SYNC_STATISTICS_REFRESH",
+    "WRITELOG",
+];
+
+fn is_public_mssql_progress_wait(wait: &str) -> bool {
+    MSSQL_PUBLIC_WAITS.iter().any(|known| wait.eq_ignore_ascii_case(known))
+}
+
 static CONNECTION: ConnectionProfile = ConnectionProfile {
     display: culprit_model::profile::ConnectionDisplay {
         public_editions: &[
@@ -68,6 +176,23 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
         check_family: None,
         saved_product: None,
         external_history_hint: None,
+        url_schemes: &["mssql:", "sqlserver:"],
+        semicolon_jdbc_schemes: &["jdbc:sqlserver:"],
+        jtds_jdbc_schemes: &["jdbc:jtds:sqlserver://"],
+        supports_libpq_properties: false,
+        supports_ado_server_properties: true,
+        ado_host_keyword_selects_engine: false,
+        compatible_wire_engines: &[],
+        inferred_host_suffixes: &[".database.windows.net"],
+        inferred_host_tokens: &[],
+        passwordless_cloud_host_promotes_to_entra: true,
+        ads_default_provider: true,
+        ads_providers: &["MSSQL"],
+        dbeaver_matches_driver: |driver| {
+            driver.contains("sqlserver") || driver.contains("mssql") || driver.contains("azure")
+        },
+        datagrip_matches_driver: |driver| driver.contains("sqlserver") || driver.contains("azure"),
+        parse_server_endpoint: Some(parse_mssql_server_endpoint),
     },
     selection_aliases: &[],
     connection_options: &[
@@ -558,6 +683,10 @@ static REPORTING: ReportingProfile = ReportingProfile {
     explain_aggregate_run_variation: false,
     retains_statement_family_entries: false,
     monitoring: PLAN_POLICY.monitoring,
+    session_states: MSSQL_SESSION_STATES,
+    is_public_progress_phase: culprit_model::profile::no_public_progress_text,
+    is_public_progress_phase_basis: culprit_model::profile::no_public_progress_text,
+    is_public_progress_wait: is_public_mssql_progress_wait,
 };
 
 pub static PROFILE: Profile = Profile {

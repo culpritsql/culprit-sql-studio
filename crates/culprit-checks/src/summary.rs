@@ -127,6 +127,57 @@ pub fn summarize<'a, P, C, V, W, Facts: 'a>(
     }
 }
 
+/// Assemble a workload-free [`Summary`] for offline SQL lint findings (`A8`).
+pub fn summarize_lint<'a, Facts: 'a>(
+    all_findings: impl IntoIterator<Item = &'a Finding<Facts>>,
+    none_headline: impl FnOnce() -> String,
+    found_headline: impl FnOnce(usize) -> String,
+) -> Summary {
+    use culprit_model::Severity;
+    use culprit_model::finding::Category;
+
+    let all_findings: Vec<&'a Finding<Facts>> = all_findings.into_iter().collect();
+    let opportunities = all_findings.iter().filter(|f| f.is_actionable()).count() as u32;
+    let mut by_category = Vec::new();
+    for category in
+        [Category::Indexes, Category::Queries, Category::Maintenance, Category::Configuration, Category::Posture]
+    {
+        let count = all_findings.iter().filter(|f| f.is_actionable() && f.category == category).count() as u32;
+        if count > 0 {
+            by_category.push(CategoryCount { category, count });
+        }
+    }
+    let mut by_severity = Vec::new();
+    for severity in [Severity::High, Severity::Medium, Severity::Low] {
+        let count = all_findings.iter().filter(|f| f.is_actionable() && f.severity == severity).count() as u32;
+        if count > 0 {
+            by_severity.push(SeverityCount { severity, count });
+        }
+    }
+    let headline = if all_findings.is_empty() { none_headline() } else { found_headline(all_findings.len()) };
+    Summary {
+        opportunities,
+        by_category,
+        by_severity,
+        top_share: None,
+        headline,
+        no_workload: None,
+        runs_said: Vec::new(),
+        over_scans: Vec::new(),
+        workload_assessment: None,
+        index_notes: Vec::new(),
+        index_counting: String::new(),
+        foreign_key_indexes: Vec::new(),
+        table_ddls: Vec::new(),
+        index_usage: Vec::new(),
+        no_workload_capability: None,
+        takeaway: None,
+        headline_message: None,
+        takeaway_message: None,
+        no_workload_message: None,
+    }
+}
+
 /// An index access carries only a query ID. It must identify one row across
 /// the entire workload, even if a second observation has no captured plan.
 pub fn index_usage_lookup<'a, P, C, V, W>(

@@ -24,3 +24,14 @@ pub enum RetainedRoute<'a> {
     AttachContext(&'a crate::DiagnosticEvidenceRef),
     QualifyQuestions,
 }
+
+/// Evidence pairing required to plan or verify a focused investigation without hardcoding an engine's recipe names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PairedFocusRequirement<'a> {
+    /// A population question anchored to the trigger's original Activity capture (`episode.first`).
+    OriginalPopulation { activity_evidence: &'a crate::DiagnosticEvidenceRef },
+    /// A paired-original question anchored to a primary observation plus its parent Activity capture.
+    PairedOriginal { primary: &'a crate::DiagnosticEvidenceRef, activity_parent: &'a crate::DiagnosticEvidenceRef },
+    /// A second-stage focused followup anchored to a prior focused observation whose capture names its original Activity participant.
+    FocusedFollowup { observation: &'a crate::DiagnosticEvidenceRef },
+}

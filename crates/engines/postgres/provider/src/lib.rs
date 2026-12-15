@@ -37,7 +37,6 @@ pub(crate) mod rows {
 pub mod safety;
 mod sessions;
 pub mod sources;
-pub use culprit_postgres_knowledge::native_failures::structured_logs;
 use culprit_postgres_knowledge::plan_tables as tables;
 mod telemetry;
 mod trust;

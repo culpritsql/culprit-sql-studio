@@ -21,9 +21,8 @@ pub(crate) mod yugabyte;
 pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 // Host fixture composition uses the owner’s production statement identity.
-pub(crate) use native::native_spec_for_id;
-pub use native::recorded_capability_label;
 pub use native::{NativeEngineSpec, native_spec};
+pub(crate) use native::{native_spec_for_id, recorded_capability_label};
 
 /// Native projection for a plain snapshot that does not carry a settings-format header.
 pub type PlainSettingProjection =
@@ -51,13 +50,6 @@ pub fn builtin_analysis_policies() -> &'static culprit_check_kit::engine_policy:
 pub(crate) mod admission_ids {
     pub(crate) use culprit_portable_roster::engine_ids::CLICKHOUSE;
     pub(crate) use culprit_portable_roster::engine_ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
-}
-
-/// The owner's portable profile for code that is already inside a native boundary.
-pub(crate) mod native_policy {
-    pub(crate) fn mssql() -> &'static culprit_model::Profile {
-        &culprit_mssql_portable::PROFILE
-    }
 }
 
 /// Native presentations receive the snapshot, its measurements and findings together.

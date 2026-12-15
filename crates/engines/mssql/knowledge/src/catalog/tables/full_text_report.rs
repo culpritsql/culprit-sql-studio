@@ -66,20 +66,12 @@ pub fn report(
     original: Option<super::TableCatalogOriginal<'_>>,
 ) -> TableFullTextReport {
     let read_complete = original.as_ref().map(|original| original.read_complete);
-    let mut limitations = vec![];
-    if source.is_none() {
-        limitations.push(t!("view.table_full_text.limit.source_unknown"));
-    }
-    if source.is_some_and(|source| source.state == SourceState::Partial) {
-        limitations.push(t!("view.table_full_text.limit.partial"));
-    }
-    if read_complete == Some(false) {
-        limitations.push(t!("view.table_full_text.limit.read"));
-    }
+    let source_state = source.map(|source| source.state);
+    let limitations = TableFullTextReport::state_limitations(source_state, read_complete);
     TableFullTextReport {
         title: REPORT_TITLE.display(),
         summary: t!("view.table_full_text.summary", count = format::digits(entries.len().to_string())),
-        source_state: source.map(|source| source.state),
+        source_state,
         source_reason: source.and_then(|source| {
             source.report_reason().or_else(|| {
                 (source.state == SourceState::Unavailable)

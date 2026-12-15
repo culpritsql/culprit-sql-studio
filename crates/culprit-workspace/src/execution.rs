@@ -283,7 +283,10 @@ impl Execution<'_> {
         }
         let live = self.live_on(route).await;
         self.connections.require_current_route(route)?;
-        Ok(culprit_core::analysis::dashboard::refresh(engine.spec(), dashboard, live.map(PreparedLive::into_live)))
+        let reply =
+            culprit_core::analysis::dashboard::refresh(engine.spec(), dashboard, live.map(PreparedLive::into_live));
+        validate_dashboard_live(self.reports.roster, &reply)?;
+        Ok(reply)
     }
 
     /// Explain without running the statement, or measure it with Analyze. Production measurements only run proven reads.
@@ -646,11 +649,7 @@ impl Execution<'_> {
                 plan = culprit_core::analysis::plan_catalog::mark_plan_in(view, admitted)?;
             }
         }
-        let mut items = culprit_core::analysis::plan_presentation::insights_in(plan_input(&plan, policy)?)?.items;
-        for i in &mut items {
-            i.severity = culprit_model::Severity::Low;
-            i.fix_sql = None;
-        }
+        let items = culprit_core::analysis::plan_presentation::insights_in(plan_input(&plan, policy)?)?.items;
         let note = if plan.facts().constants_redacted {
             [
                 t!("engine.execution.retained.independent"),
@@ -661,9 +660,9 @@ impl Execution<'_> {
         } else {
             [t!("engine.execution.retained.no_match"), t!("engine.execution.retained.structural")].join(" ")
         };
+        let fallback = culprit_plans::insights::structural_fallback_insights(items, note);
         plan.edit_portable(|plan| {
-            plan.insights =
-                Some(culprit_plans::insights::PlanInsights { scan_context: Some(true), items, note: Some(note) });
+            plan.insights = Some(fallback);
             Ok(())
         })?;
         present_plan_in(&mut plan, policy, None)?;
@@ -1053,8 +1052,7 @@ impl Execution<'_> {
             // A read-shaped statement Culprit can't prove reads (a locking read, a function call) may write; a verb
             // that writes does.
             let verb = check.verb.as_str();
-            let reads_like = matches!(verb, "SELECT" | "WITH" | "TABLE" | "VALUES" | "SHOW" | "EXPLAIN");
-            let message = match (verb.is_empty(), reads_like) {
+            let message = match (verb.is_empty(), check.is_read_shaped()) {
                 (true, _) => t!("engine.execution.confirm.statement", name = &info.name),
                 (false, true) => t!("engine.execution.confirm.may_change", verb = verb, name = &info.name),
                 (false, false) => t!("engine.execution.confirm.changes", verb = verb, name = &info.name),
@@ -1351,6 +1349,23 @@ impl Execution<'_> {
     }
 }
 
+/// Admit a [`culprit_core::DashboardLive`] reply under `roster` and reject any `activity_census` or
+/// `session_census` whose target engine disagrees with `reply.dashboard.engine` (`D10`).
+pub fn validate_dashboard_live(roster: &culprit_model::Roster, reply: &culprit_core::DashboardLive) -> Result<()> {
+    roster.admit_value(reply)?;
+    if let Some(live) = &reply.live {
+        let expected = &reply.dashboard.engine;
+        let targets = [
+            live.activity_census.as_ref().map(|census| &census.source.target),
+            live.session_census.as_ref().map(|census| &census.context.target),
+        ];
+        if targets.into_iter().flatten().any(|target| &target.engine() != expected) {
+            return Err(Error::invalid(t!("collection.invalid_source")));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 fn guard_execution(info: &ConnectionInfo, sql: &str, executes: bool, _confirmed: bool) -> Result<()> {
     guard_execution_in(info, sql, executes, culprit_portable_roster::builtin_roster().require(&info.engine)?)
@@ -1409,5 +1424,47 @@ mod tests {
         assert!(guard_execution(&prod, "DELETE FROM t", false, false).is_ok());
         let dev = info(engine_ids::POSTGRES, Environment::Development);
         assert!(guard_execution(&dev, "DELETE FROM t", true, false).is_ok());
+    }
+
+    #[test]
+    fn report_for_ui_and_validate_dashboard_live_enforce_workspace_ui_and_census_invariants() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
+        let mut report = crate::reading::open_in(&path, &roster).unwrap();
+        assert!(report.evidence.is_some());
+        for plan in report.snapshot.workload.as_mut().unwrap().queries.iter_mut().filter_map(|q| q.plan.as_mut()) {
+            plan.edit_portable(|fields| {
+                fields.raw = Some("RAW_PLAN_PAYLOAD".into());
+                Ok(())
+            })
+            .unwrap();
+        }
+        let ui = crate::report_for_ui(report.clone()).unwrap();
+        assert!(ui.evidence.is_none());
+        assert!(ui.snapshot.queries().iter().filter_map(|q| q.plan.as_ref()).all(|p| p.raw.is_none()));
+
+        let admitted = crate::resolve_report(&report, &roster).unwrap();
+        let dashboard = crate::dashboard_report_in(&admitted);
+        let census_path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/session-census.native.json");
+        let mssql_census = serde_json::from_slice(&std::fs::read(census_path).unwrap()).unwrap();
+        let live = culprit_core::LiveState {
+            activity_census: Some(Box::new(mssql_census)),
+            session_census: None,
+            notes: vec![],
+            taken_at: "2020-01-01T12:00:00Z".into(),
+            sessions: vec![],
+            waits: vec![],
+            session_actions: vec![],
+            session_actions_note: None,
+            session_action_route: None,
+            blocking: None,
+        };
+        let mismatched = culprit_core::DashboardLive { dashboard: dashboard.clone(), live: Some(live), error: None };
+        let err = validate_dashboard_live(&roster, &mismatched).unwrap_err();
+        assert_eq!(err.message, culprit_model::t!("collection.invalid_source"));
+
+        let clean = culprit_core::DashboardLive { dashboard, live: None, error: None };
+        assert!(validate_dashboard_live(&roster, &clean).is_ok());
     }
 }

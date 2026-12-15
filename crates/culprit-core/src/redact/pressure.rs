@@ -30,7 +30,7 @@ pub(super) fn redact<'a, 's>(
         selected,
         profile,
         lookup,
-        native.transaction_states(),
+        profile.session_states(),
         |role| native.replica_statuses(role),
         |key| culprit_model::i18n::t(key, &[]),
         || culprit_model::t!("core.redact.replication_omitted"),
@@ -246,5 +246,100 @@ mod tests {
         let once = p.clone();
         redact(&mut p, REDACTED_PLACEHOLDER, profile, &StampLookup::shared());
         assert_eq!(once, p);
+    }
+
+    #[test]
+    fn yugabyte_oldest_transaction_state_survives_redaction_and_rejects_foreign_states() {
+        let profile = &culprit_yugabyte_portable::PROFILE;
+        for state in ["active", "idle", "idle in transaction", "idle in transaction (aborted)"] {
+            let mut p = Pressure {
+                oldest_transaction: Some(OpenTransaction {
+                    session: "42".into(),
+                    state: Some(state.into()),
+                    database: Some("secret_db".into()),
+                    program: Some("secret_app".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            redact(&mut p, "selected", profile, &StampLookup::unstamped());
+            assert_eq!(p.oldest_transaction.as_ref().unwrap().state.as_deref(), Some(state), "{state}");
+        }
+
+        let mut foreign = Pressure {
+            oldest_transaction: Some(OpenTransaction {
+                session: "42".into(),
+                state: Some("running".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        redact(&mut foreign, "selected", profile, &StampLookup::unstamped());
+        assert_eq!(foreign.oldest_transaction.as_ref().unwrap().state, None);
+    }
+
+    #[test]
+    fn query_progress_redaction_enforces_per_engine_vocabularies_and_blocks_identifier_smuggling() {
+        use crate::redact::redact_query_progress_fields;
+
+        let pg = &culprit_postgres_portable::PROFILE;
+        let mssql = &culprit_mssql_portable::PROFILE;
+        let mysql = &culprit_mysql_portable::PROFILE;
+
+        // Valid PostgreSQL fields survive on PostgreSQL.
+        let expected_pg_basis = culprit_model::t!("provider.postgres.progress.basis", view = "pg_stat_progress_vacuum");
+        let mut pg_state = Some("active".to_owned());
+        let mut pg_wait = Some("Client: ClientWrite".to_owned());
+        let mut pg_phase = Some("VACUUM: scanning heap".to_owned());
+        let mut pg_basis = Some(expected_pg_basis.clone());
+        redact_query_progress_fields(pg, &mut pg_state, &mut pg_wait, &mut pg_phase, &mut pg_basis);
+        assert_eq!(pg_state.as_deref(), Some("active"));
+        assert_eq!(pg_wait.as_deref(), Some("Client: ClientWrite"));
+        assert_eq!(pg_phase.as_deref(), Some("VACUUM: scanning heap"));
+        assert_eq!(pg_basis.as_deref(), Some(expected_pg_basis.as_str()));
+
+        // MSSQL state, wait, and phase cannot be smuggled through a PostgreSQL QueryProgress.
+        let mut smuggled_state = Some("running".to_owned());
+        let mut smuggled_wait = Some("PAGEIOLATCH_SH".to_owned());
+        let mut smuggled_phase = Some("BACKUP DATABASE".to_owned());
+        let mut smuggled_basis = Some("estimated_completion_time".to_owned());
+        redact_query_progress_fields(
+            pg,
+            &mut smuggled_state,
+            &mut smuggled_wait,
+            &mut smuggled_phase,
+            &mut smuggled_basis,
+        );
+        assert_eq!(smuggled_state.as_deref(), Some(REDACTED_PLACEHOLDER));
+        assert_eq!(smuggled_wait.as_deref(), Some(REDACTED_PLACEHOLDER));
+        assert_eq!(smuggled_phase.as_deref(), Some(REDACTED_PLACEHOLDER));
+        assert_eq!(smuggled_basis.as_deref(), Some(REDACTED_PLACEHOLDER));
+
+        // PostgreSQL state, wait, and phase cannot be smuggled through an MSSQL QueryProgress.
+        let mut rev_state = Some("active".to_owned());
+        let mut rev_wait = Some("Client: ClientWrite".to_owned());
+        let mut rev_phase = Some("VACUUM: scanning heap".to_owned());
+        let mut rev_basis = Some("heap blocks".to_owned());
+        redact_query_progress_fields(mssql, &mut rev_state, &mut rev_wait, &mut rev_phase, &mut rev_basis);
+        assert_eq!(rev_state.as_deref(), Some(REDACTED_PLACEHOLDER));
+        assert_eq!(rev_wait.as_deref(), Some(REDACTED_PLACEHOLDER));
+        assert_eq!(rev_phase.as_deref(), Some(REDACTED_PLACEHOLDER));
+        assert_eq!(rev_basis.as_deref(), Some(REDACTED_PLACEHOLDER));
+
+        // Arbitrary database, table, and file names inside phase/wait are withheld even under wait_rules prefixes.
+        for (profile, bad_wait, bad_phase) in [
+            (pg, "Lock: secret_db.secret_table", "VACUUM: secret_db.secret_table"),
+            (mssql, "LATCH_secret_db_orders", "BACKUP DATABASE secret_db"),
+            (mysql, "wait/io/file/secret_db/orders.ibd", "stage/sql/SELECT * FROM secret_db.orders"),
+        ] {
+            let mut state = None;
+            let mut wait = Some(bad_wait.to_owned());
+            let mut phase = Some(bad_phase.to_owned());
+            let mut basis = Some("secret_db.orders".to_owned());
+            redact_query_progress_fields(profile, &mut state, &mut wait, &mut phase, &mut basis);
+            assert_eq!(wait.as_deref(), Some(REDACTED_PLACEHOLDER), "{} wait {bad_wait}", profile.id);
+            assert_eq!(phase.as_deref(), Some(REDACTED_PLACEHOLDER), "{} phase {bad_phase}", profile.id);
+            assert_eq!(basis.as_deref(), Some(REDACTED_PLACEHOLDER), "{} basis", profile.id);
+        }
     }
 }

@@ -858,6 +858,7 @@ pub fn redact_deadlock_report(
     }
 }
 
+#[cfg(feature = "native-profile")]
 pub fn redact_pressure_signal_with(
     signal: &mut crate::resources::Signal,
     profile: &crate::Profile,
@@ -868,6 +869,7 @@ pub fn redact_pressure_signal_with(
     redact_signal_health(signal, profile, render_explain);
 }
 
+#[cfg(feature = "native-profile")]
 fn redact_signal_health(
     signal: &mut crate::resources::Signal,
     profile: &crate::Profile,
@@ -894,6 +896,7 @@ pub fn redact_replica_status(
     }
 }
 
+#[cfg(feature = "native-profile")]
 #[allow(clippy::too_many_arguments)]
 pub fn redact_pressure_base<'a, 's>(
     p: &mut crate::resources::Pressure,

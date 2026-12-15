@@ -68,39 +68,10 @@ pub struct WarehouseTriageReport {
     pub pr_markdown: String,
 }
 
-/// Extract Marginalia / SqlCommenter `file='...'` or `line='...'` or `file:line` comment provenance tags.
-pub fn extract_source_locations(sql: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    for segment in sql.split("/*").skip(1) {
-        let Some((comment, _)) = segment.split_once("*/") else { continue };
-        let mut file_val: Option<String> = None;
-        let mut line_val: Option<String> = None;
-        for token in comment.split([',', ' ', '\t', '\n']) {
-            let token = token.trim();
-            if let Some((k, v)) = token.split_once(['=', ':']) {
-                let key = k.trim().to_ascii_lowercase();
-                let val = v.trim_matches(['\'', '"', '`']).trim();
-                if val.is_empty() || val.len() > 256 || val.chars().any(char::is_control) {
-                    continue;
-                }
-                match key.as_str() {
-                    "file" | "source" | "filepath" => file_val = Some(val.to_string()),
-                    "line" => line_val = Some(val.to_string()),
-                    _ => {}
-                }
-            }
-        }
-        if let Some(f) = file_val {
-            let loc = match line_val {
-                Some(l) => format!("{f}:{l}"),
-                None => f,
-            };
-            if !found.contains(&loc) {
-                found.push(loc);
-            }
-        }
-    }
-    found
+/// Extract Marginalia / SqlCommenter `file='...'` or `line='...'` or `file:line` comment provenance tags
+/// using the engine's SQL lexer so comment-shaped text inside string literals or quoted identifiers is ignored (`D1`).
+pub fn extract_source_locations(sql: &str, grammar: &culprit_model::GrammarProfile) -> Vec<String> {
+    culprit_model::sql::extract_source_locations(sql, grammar)
 }
 
 pub struct TriageEvaluationInput<'a> {
@@ -142,7 +113,8 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> Result<Warehou
         if !finding.is_actionable() || finding.inactive {
             continue;
         }
-        let source_locations = raw_query.as_deref().map(extract_source_locations).unwrap_or_default();
+        let source_locations =
+            raw_query.as_deref().map(|sql| extract_source_locations(sql, engine.grammar())).unwrap_or_default();
         let fix = finding.fix.as_ref().and_then(|fix| fix.sql.as_ref());
         if proposed_sql.is_none()
             && let Some(sql) = fix
@@ -445,8 +417,11 @@ mod tests {
 
     #[test]
     fn triage_brief_extracts_sqlcommenter_locations_and_blocks_unsafe_offline_ddl() {
-        let sql_with_tag = "/*application='orders',file='app/repositories/order_repo.rs',line='142'*/ SELECT * FROM orders WHERE customer_id = 42";
-        assert_eq!(extract_source_locations(sql_with_tag), vec!["app/repositories/order_repo.rs:142"]);
+        let roster = culprit_portable_roster::builtin_roster();
+        let pg_grammar = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().grammar();
+        let sql_with_tag = "/*application='orders',file='app/repositories/order_repo.rs',line='142'*/ SELECT '/* file=fake.rb:1 */' FROM orders WHERE customer_id = 42";
+        assert_eq!(extract_source_locations(sql_with_tag, pg_grammar), vec!["app/repositories/order_repo.rs:142"]);
+        assert!(extract_source_locations("SELECT '/* file=fake.rb,line=1 */'", pg_grammar).is_empty());
 
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pg-demo.report.json");
         let dir = std::env::temp_dir().join(format!("culprit-triage-test-{}", std::process::id()));

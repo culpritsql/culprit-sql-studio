@@ -59,54 +59,11 @@ pub(crate) fn run(ws: &Workspace, args: LintSqlArgs, out: &Out) -> culprit_model
     }
 
     let (all_findings, annotations) = publication.into_parts();
-    let opportunities = all_findings.iter().filter(|f| f.is_actionable()).count() as u32;
-    let mut by_category = Vec::new();
-    for cat in [
-        culprit_model::finding::Category::Indexes,
-        culprit_model::finding::Category::Queries,
-        culprit_model::finding::Category::Maintenance,
-        culprit_model::finding::Category::Configuration,
-        culprit_model::finding::Category::Posture,
-    ] {
-        let count = all_findings.iter().filter(|f| f.is_actionable() && f.category == cat).count() as u32;
-        if count > 0 {
-            by_category.push(culprit_model::finding::CategoryCount { category: cat, count });
-        }
-    }
-    let mut by_severity = Vec::new();
-    for sev in [Severity::High, Severity::Medium, Severity::Low] {
-        let count = all_findings.iter().filter(|f| f.is_actionable() && f.severity == sev).count() as u32;
-        if count > 0 {
-            by_severity.push(culprit_model::finding::SeverityCount { severity: sev, count });
-        }
-    }
-    let headline = if all_findings.is_empty() {
-        culprit_model::t!("cli.lint.none")
-    } else {
-        let n = all_findings.len();
-        culprit_model::t!("cli.lint.found", n = n, count = n.to_string())
-    };
-    base_report.summary = culprit_model::finding::Summary {
-        opportunities,
-        by_category,
-        by_severity,
-        top_share: None,
-        headline,
-        no_workload: None,
-        runs_said: Vec::new(),
-        over_scans: Vec::new(),
-        workload_assessment: None,
-        index_notes: Vec::new(),
-        index_counting: String::new(),
-        foreign_key_indexes: Vec::new(),
-        table_ddls: Vec::new(),
-        index_usage: Vec::new(),
-        no_workload_capability: None,
-        takeaway: None,
-        headline_message: None,
-        takeaway_message: None,
-        no_workload_message: None,
-    };
+    base_report.summary = culprit_checks::summary::summarize_lint(
+        all_findings.iter().map(std::ops::Deref::deref),
+        || culprit_model::t!("cli.lint.none"),
+        |n| culprit_model::t!("cli.lint.found", n = n, count = n.to_string()),
+    );
     base_report.findings = all_findings;
     base_report.locked.clear();
     base_report.assessments.clear();

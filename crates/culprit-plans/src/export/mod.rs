@@ -415,3 +415,143 @@ fn render_diff_file(
         },
     })
 }
+
+/// Mask free-form prose in a [`PlanDiff`] under `policy` before unauthenticated or redacted publication.
+pub fn diff_for_publication(mut diff: PlanDiff, policy: culprit_model::disclosure::SqlDisclosure) -> PlanDiff {
+    for line in &mut diff.headlines {
+        *line = policy.opaque(line).into();
+    }
+    for change in &mut diff.changes {
+        change.title = policy.opaque(&change.title).into();
+        change.detail = change.detail.as_deref().map(|text| policy.opaque(text).into());
+    }
+    for scenario in &mut diff.scenarios {
+        scenario.title = policy.opaque(&scenario.title).into();
+        scenario.detail = scenario.detail.as_deref().map(|text| policy.opaque(text).into());
+    }
+    diff
+}
+
+/// Mask caller-supplied export notes for an already-published plan projection (`options.redact = false`).
+pub fn projected_options(
+    mut options: ExportOptions,
+    policy: culprit_model::disclosure::SqlDisclosure,
+) -> ExportOptions {
+    for note in &mut options.notes {
+        note.title = policy.opaque(&note.title).into();
+        note.detail = note.detail.as_deref().map(|text| policy.opaque(text).into());
+        note.fix = note.fix.as_deref().map(|text| policy.opaque(text).into());
+    }
+    options.redact = false;
+    options
+}
+
+/// Export a single plan under unauthenticated/redacted publication rules (refusing `ExportFormat::Native`).
+pub fn export_published_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    plan: &PlanWire<F>,
+    title: &str,
+    format: ExportFormat,
+    options: ExportOptions,
+    exported_at: &str,
+    scope: PlanScope<'_, F, E>,
+) -> Result<ExportFile> {
+    let admitted = scope.open(plan)?;
+    if format == ExportFormat::Native {
+        return Err(Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint")));
+    }
+    let policy = culprit_model::disclosure::SqlDisclosure::redacted(admitted.policy());
+    let published = culprit_model::disclosure::publish_plan(plan, policy)?;
+    crate::export_plan_in(
+        &published,
+        policy.opaque(title),
+        format,
+        &projected_options(options, policy),
+        exported_at,
+        scope,
+    )
+}
+
+/// Published comparison summary rendered to HTML or Markdown without retaining the two source plans.
+pub struct ComparisonSummary {
+    pub title: String,
+    pub headlines: Vec<String>,
+    pub changes: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+impl ComparisonSummary {
+    pub fn markdown(&self, now: &str) -> String {
+        use std::fmt::Write as _;
+        let mut document = format!("## {}\n\n", markdown::text(&self.title));
+        markdown::redaction_note(&mut document, &ExportOptions::default());
+        for headline in &self.headlines {
+            let _ = writeln!(document, "- {}", markdown::text(headline));
+        }
+        if !self.changes.is_empty() {
+            let _ = writeln!(document, "\n### {}\n", t!("engine.export.what_changed"));
+        }
+        for item in self.changes.iter().chain(&self.notes) {
+            let _ = writeln!(document, "- {}", markdown::text(item));
+        }
+        markdown::footer(&mut document, None, now);
+        document
+    }
+
+    pub fn html(&self, now: &str) -> String {
+        use std::fmt::Write as _;
+        let mut body = format!("<h1>{}</h1>", svg::escape(&self.title));
+        for headline in &self.headlines {
+            let _ = write!(body, "<p>{}</p>", svg::escape(headline));
+        }
+        for (heading, items) in
+            [(t!("engine.export.what_changed"), &self.changes), (t!("engine.export.insights"), &self.notes)]
+        {
+            if items.is_empty() {
+                continue;
+            }
+            let _ = write!(body, "<h2>{}</h2><ul>", svg::escape(&heading));
+            for item in items {
+                let _ = write!(body, "<li>{}</li>", svg::escape(item));
+            }
+            body.push_str("</ul>");
+        }
+        html::page(&self.title, &[], &body, &ExportOptions::default(), now)
+    }
+}
+
+/// Export a plan comparison under unauthenticated/redacted publication rules (refusing `ExportFormat::Native`).
+pub fn export_published_diff_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
+    (before_plan, name_a): NamedPlan<'_, F>,
+    (after_plan, name_b): NamedPlan<'_, F>,
+    format: ExportFormat,
+    options: &ExportOptions,
+    exported_at: &str,
+    scope: PlanScope<'_, F, E>,
+) -> Result<ExportFile> {
+    let [a, b] = scope.open_pair(before_plan, after_plan)?;
+    type Render = fn(&ComparisonSummary, &str) -> String;
+    let (name, render): (&str, Render) = match format {
+        ExportFormat::Html => ("plan-comparison.html", ComparisonSummary::html),
+        ExportFormat::Markdown => ("plan-comparison.md", ComparisonSummary::markdown),
+        ExportFormat::Native => {
+            return Err(Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint")));
+        }
+    };
+    let a_policy = culprit_model::disclosure::SqlDisclosure::redacted(a.policy());
+    let b_policy = culprit_model::disclosure::SqlDisclosure::redacted(b.policy());
+    let before = a_policy.opaque(name_a);
+    let after = b_policy.opaque(name_b);
+    let diff = crate::compare_in((before_plan, before), (after_plan, after), crate::CompareCatalogs::default(), scope)?;
+    let diff = diff_for_publication(diff, a_policy);
+    let summary = ComparisonSummary {
+        title: t!("engine.export.plan_comparison", a = before, b = after),
+        headlines: diff.headlines,
+        changes: diff
+            .changes
+            .into_iter()
+            .map(|change| format!("{} · {}", markdown::change_word(change.kind), change.title))
+            .collect(),
+        notes: options.notes.iter().map(|note| a_policy.opaque(&note.title).to_owned()).collect(),
+    };
+    Ok(ExportFile { name: name.into(), contents: render(&summary, exported_at), format })
+}

@@ -324,6 +324,15 @@ fn lint_single_statement(
     }
     check_drop_or_truncate(&ctx, outcome);
     check_alter_table(&ctx, created_indexes, outcome);
+    let prefix = format!("{}:", check_id.as_str());
+    for finding in &mut outcome.findings[ctx.statement_first..] {
+        if finding.facts.rule_id.is_none()
+            && let Some(rest) = finding.id.as_str().strip_prefix(&prefix)
+            && let Some((kind, _)) = rest.split_once(':')
+        {
+            finding.facts.rule_id = Some(format!("{prefix}{kind}"));
+        }
+    }
 }
 
 fn is_transaction_begin(upper: &[String], contribution: &SqlLintContribution) -> bool {

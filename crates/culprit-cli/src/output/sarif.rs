@@ -153,12 +153,7 @@ fn sarif_envelope(rules: Vec<Value>, results: Vec<Value>) -> Value {
 }
 
 pub(super) fn rule_id_for(f: &Finding) -> String {
-    if let Some(rest) = f.id.strip_prefix("sql-lint:")
-        && let Some((kind, _)) = rest.split_once(':')
-    {
-        return format!("sql-lint:{kind}");
-    }
-    f.check.to_string()
+    f.rule_id().to_owned()
 }
 
 fn sarif_level(severity: Severity) -> &'static str {
@@ -171,10 +166,7 @@ fn sarif_level(severity: Severity) -> &'static str {
 
 /// Find the 1-based line number in `sql` where the statement referenced by `f` starts.
 fn locate_finding_line(sql: &str, f: &Finding) -> Option<usize> {
-    let statement = f.facts.statement.as_ref()?;
-    let units: Vec<u16> =
-        sql.encode_utf16().skip(statement.start).take(statement.end.saturating_sub(statement.start)).collect();
-    (String::from_utf16_lossy(&units) == statement.sql).then_some(statement.line)
+    f.facts.statement.as_ref()?.locate_line(sql)
 }
 
 #[cfg(test)]
@@ -231,5 +223,7 @@ mod tests {
             "migrations/0002_second.sql"
         );
         assert_eq!(results[1]["locations"][0]["physicalLocation"]["region"]["startLine"], 2);
+        assert_eq!(findings[0].facts.rule_id.as_deref(), Some("sql-lint:blocking-index"));
+        assert_eq!(rule_id_for(&findings[0]), "sql-lint:blocking-index");
     }
 }

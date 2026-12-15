@@ -139,6 +139,19 @@ impl WindowSchemaCatalog {
             && self.foreign_keys.is_empty()
             && self.missing_indexes.is_empty()
     }
+
+    /// Mask SQL expressions on an unauthenticated projected schema catalog that no longer carries a verified grammar.
+    pub fn redact_unauthenticated(&mut self) {
+        for table in &mut self.tables {
+            table.definition = table.definition.as_ref().map(|_| "?".into());
+        }
+        for column in &mut self.columns {
+            column.default = column.default.as_ref().map(|_| "?".into());
+        }
+        for index in &mut self.indexes {
+            index.filter = index.filter.as_ref().map(|_| "?".into());
+        }
+    }
 }
 
 use culprit_clickhouse_knowledge::health::original::WindowClickHouseCapture;

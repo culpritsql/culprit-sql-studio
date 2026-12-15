@@ -2,7 +2,7 @@
 use crate::{FrozenStream, RecordEnvelope};
 use culprit_model::Result;
 pub use culprit_protocol::invalid_source;
-use culprit_protocol::{CollectionBudget, CollectionReadFields, CollectionStop, SourceShutdown, TelemetryStream};
+use culprit_protocol::{CollectionBudget, CollectionReadFields, SourceShutdown, TelemetryStream};
 
 pub(crate) fn validate_description<D: culprit_protocol::SourceDomain>(
     request: &D::Request,

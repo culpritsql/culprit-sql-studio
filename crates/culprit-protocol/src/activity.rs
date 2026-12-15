@@ -301,6 +301,39 @@ pub struct ActivityFrame<Row> {
     pub rows: Vec<Row>,
 }
 
+/// Current acquired Activity metadata may refuse inspection; missing metadata supplies no new qualification.
+/// Providers cannot inject this presentation decision, and displayed IDs never replace an exact native row.
+pub fn qualify_live_in<N: RequestSession, L: ActivityLock, Source>(
+    sessions: &mut [crate::Session],
+    frame: Option<&ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>>,
+    engine: culprit_model::ResolvedEngine,
+) {
+    let profile = engine.spec();
+    let displayed = sessions.iter().fold(std::collections::BTreeMap::new(), |mut counts, row| {
+        *counts.entry(row.id.clone()).or_insert(0usize) += 1;
+        counts
+    });
+    for session in sessions {
+        session.progress_eligible = frame.map(|frame| {
+            session.activity_key.as_ref().and_then(|key| frame.row(key)).is_some_and(|row| {
+                let row = row.observation;
+                let native_session = &row.key.session;
+                frame.has_session_generation_authority(native_session)
+                    && !row.idle
+                    && row.key.request.is_some()
+                    && profile.live_session_id(&native_session.id, &native_session.generation) == session.id
+                    && frame.session_rows(native_session).count() == 1
+                    && displayed.get(&session.id) == Some(&1)
+            })
+        });
+        if session.action_target.as_ref().is_some_and(|target| {
+            frame.is_some_and(|frame| frame.session_generation_is_disqualified(&target.activity.session))
+        }) {
+            session.action_target = None;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

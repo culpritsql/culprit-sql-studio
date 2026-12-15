@@ -149,6 +149,11 @@ impl Dialect for Mssql {
     fn advice_syntax(&self) -> Option<&'static culprit_model::AdviceSyntax> {
         Some(&crate::advice_fragments::ADVICE_SYNTAX)
     }
+
+    fn is_generated_primary_key_name(&self, name: &str) -> bool {
+        name.starts_with("PK__")
+            && name.rsplit("__").next().is_some_and(|h| h.len() >= 8 && h.chars().all(|c| c.is_ascii_hexdigit()))
+    }
 }
 
 /// SQL Server's `sysname` identifier length limit (128 UTF-16/Unicode characters).

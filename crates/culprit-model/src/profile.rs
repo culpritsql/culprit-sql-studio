@@ -51,6 +51,14 @@ pub struct ConnectionAuthentication {
     pub custom_auth_kinds: &'static [&'static str],
 }
 
+pub fn no_driver_match(_: &str) -> bool {
+    false
+}
+
+pub fn no_public_progress_text(_: &str) -> bool {
+    false
+}
+
 pub struct ConnectionDisplay {
     /// Exact native edition labels safe to share without publishing arbitrary server comments.
     pub public_editions: &'static [&'static str],
@@ -62,6 +70,37 @@ pub struct ConnectionDisplay {
     pub saved_product: Option<fn(&str) -> Option<&'static str>>,
     /// Advice when statement history must come from an external log.
     pub external_history_hint: Option<&'static str>,
+    /// Standard `scheme://authority/db?query` prefixes recognized for this engine (lowercase, ending in `:`).
+    pub url_schemes: &'static [&'static str],
+    /// Semicolon-delimited JDBC URL prefixes (`jdbc:sqlserver:` followed by `//host:port;k=v;...`).
+    pub semicolon_jdbc_schemes: &'static [&'static str],
+    /// jTDS JDBC URL prefixes (`jdbc:jtds:sqlserver://`).
+    pub jtds_jdbc_schemes: &'static [&'static str],
+    /// Whether this engine owns libpq key/value connection property syntax (`host=... dbname=...`).
+    pub supports_libpq_properties: bool,
+    /// Whether this engine owns ADO.NET / ODBC semicolon property syntax (`Server=...;Database=...`).
+    pub supports_ado_server_properties: bool,
+    /// Whether an ADO `Host=...` property reclassifies a semicolon property string to this engine.
+    pub ado_host_keyword_selects_engine: bool,
+    /// Wire-compatible engine tags whose URLs or driver hints this engine upgrades when selected (e.g. Yugabyte over `"postgres"`).
+    pub compatible_wire_engines: &'static [&'static str],
+    /// Cloud hostname suffixes that identify this engine when no URL scheme or port was given.
+    pub inferred_host_suffixes: &'static [&'static str],
+    /// Hostname substrings that identify this engine when no URL scheme or cloud suffix matched.
+    pub inferred_host_tokens: &'static [&'static str],
+    /// Whether passwordless connections to `inferred_host_suffixes` default TLS on and promote `password` to `entra`.
+    pub passwordless_cloud_host_promotes_to_entra: bool,
+    /// Whether this engine is the default provider for ADS entries without `providerName` and VS Code `mssql.connections`.
+    pub ads_default_provider: bool,
+    /// Uppercase `providerName` tokens recognized in Azure Data Studio / VS Code connection profiles.
+    pub ads_providers: &'static [&'static str],
+    /// Whether a DBeaver `provider` + `driver` lowercase string identifies this engine.
+    pub dbeaver_matches_driver: fn(&str) -> bool,
+    /// Whether a DataGrip `driver-ref` lowercase string identifies this engine.
+    pub datagrip_matches_driver: fn(&str) -> bool,
+    /// Engine-specific `server` endpoint parser for ADS/VS Code profiles (e.g. `tcp:host,1433` or `host\instance`).
+    #[allow(clippy::type_complexity)]
+    pub parse_server_endpoint: Option<fn(&str) -> Option<(String, Option<u16>)>>,
 }
 
 impl ConnectionDisplay {
@@ -71,6 +110,21 @@ impl ConnectionDisplay {
         check_family: None,
         saved_product: None,
         external_history_hint: None,
+        url_schemes: &[],
+        semicolon_jdbc_schemes: &[],
+        jtds_jdbc_schemes: &[],
+        supports_libpq_properties: false,
+        supports_ado_server_properties: false,
+        ado_host_keyword_selects_engine: false,
+        compatible_wire_engines: &[],
+        inferred_host_suffixes: &[],
+        inferred_host_tokens: &[],
+        passwordless_cloud_host_promotes_to_entra: false,
+        ads_default_provider: false,
+        ads_providers: &[],
+        dbeaver_matches_driver: no_driver_match,
+        datagrip_matches_driver: no_driver_match,
+        parse_server_endpoint: None,
     };
 }
 
@@ -654,6 +708,14 @@ pub struct ReportingProfile {
     pub explain_aggregate_run_variation: bool,
     pub retains_statement_family_entries: bool,
     pub monitoring: MonitoringProfile,
+    /// Closed set of native session/transaction states safe to disclose for this engine.
+    pub session_states: &'static [&'static str],
+    /// Whether a `QueryProgress::phase` string belongs to this engine's closed public phase vocabulary.
+    pub is_public_progress_phase: fn(&str) -> bool,
+    /// Whether a `QueryProgress::phase_percent_basis` string belongs to this engine's closed public basis vocabulary.
+    pub is_public_progress_phase_basis: fn(&str) -> bool,
+    /// Whether a `QueryProgress::wait` string belongs to this engine's closed public wait vocabulary.
+    pub is_public_progress_wait: fn(&str) -> bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1065,7 +1127,6 @@ impl Profile {
         self.connection.session_id_format
     }
 
-    #[cfg(feature = "native-profile")]
     pub fn live_session_id(&self, id: &str, generation: &str) -> String {
         self.session_id_format().display(id, generation)
     }
@@ -1698,6 +1759,59 @@ impl Profile {
 
     pub fn retains_statement_family_entries(&self) -> bool {
         self.reporting.retains_statement_family_entries
+    }
+
+    pub fn reporting(&self) -> &'static ReportingProfile {
+        self.reporting
+    }
+
+    pub fn session_states(&self) -> &'static [&'static str] {
+        self.reporting.session_states
+    }
+
+    pub fn is_public_session_state(&self, state: &str) -> bool {
+        let trimmed = state.trim();
+        !trimmed.is_empty() && self.reporting.session_states.contains(&trimmed)
+    }
+
+    pub fn is_public_progress_phase(&self, phase: &str) -> bool {
+        let trimmed = phase.trim();
+        !trimmed.is_empty() && (self.reporting.is_public_progress_phase)(trimmed)
+    }
+
+    pub fn is_public_progress_phase_basis(&self, basis: &str) -> bool {
+        let trimmed = basis.trim();
+        !trimmed.is_empty() && (self.reporting.is_public_progress_phase_basis)(trimmed)
+    }
+
+    pub fn is_public_progress_wait(&self, wait: &str) -> bool {
+        let trimmed = wait.trim();
+        !trimmed.is_empty() && (self.reporting.is_public_progress_wait)(trimmed)
+    }
+
+    pub fn connection_display(&self) -> &'static ConnectionDisplay {
+        &self.connection.display
+    }
+
+    pub fn is_file_engine(&self) -> bool {
+        self.connection.connect.file.is_some()
+    }
+
+    pub fn accepts_wire_engine(&self, other: &EngineId) -> bool {
+        self.connection.display.compatible_wire_engines.iter().any(|tag| *tag == other.as_str())
+    }
+
+    pub fn entra_keeps_imported_user(&self) -> bool {
+        self.connection.authentication.is_some_and(|auth| auth.entra_username_from_token)
+    }
+
+    pub fn matches_inferred_cloud_host(&self, host: &str) -> bool {
+        let lower = host.to_ascii_lowercase();
+        self.connection.display.inferred_host_suffixes.iter().any(|suffix| lower.ends_with(suffix))
+    }
+
+    pub fn humanize_generated_constraints(&self, text: &str, primary_key_label: &str) -> String {
+        crate::dialect::humanize_generated_constraints_with_dialect(self.plan.dialect, text, primary_key_label)
     }
 
     pub fn monitoring(&self) -> MonitoringProfile {

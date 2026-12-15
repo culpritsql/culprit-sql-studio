@@ -5781,6 +5781,8 @@
   "mcp.local_capture.analyze.snapshot_description": "Analyze a completed local capture with the selected shared report. Reads original files only and preserves native scope, acquisition bounds, source coverage and missing values. Does not collect from a database, hydrate optional SQL or infer current causes. Requires an explicitly installed local reader and the capture's exact saved connection.",
   "mcp.local_capture.analyze.title": "Analyze a saved capture",
   "mcp.local_capture.outbox": "Authorize read-only MCP analysis of completed captures in this outbox directory.",
+  "mcp.plan.shares_estimated_cost": "share of the estimated cost",
+  "mcp.plan.shares_time": "share of the time",
   "mcp.resources.description": "List up to {limit} observed database resources from the delegated warehouse, with original acquisition clocks, native time when available and source coverage. This is published history, not configured fleet inventory or current health. Copy a returned selector into incident. For another page, reuse the returned as_of and opaque next cursor with the same window. No source database or saved native connection is opened.",
   "mcp.resources.source_context": "These are authenticated published observations in the selected archive namespace. Names and acquisition times do not establish a current database incarnation, historical executor, complete fleet, native continuity or cause. Source coverage and unknown native time remain independent.",
   "mcp.resources.title": "Observed warehouse resources",

@@ -5,36 +5,11 @@
 use culprit_core::Changes;
 pub use culprit_model::changes::{ChangeRequest, iso, resolve};
 use culprit_model::{ResolvedEngine, Roster, error::Result, t, workload::TimelineSource};
-use culprit_plans::ChangeKind;
 use culprit_portable_roster::PlanView;
 
 /// "orders: Index Seek (ix_orders) → Index Scan (ix_orders)" from Culprit's comparison of the two plans.
 fn what_differs(a: PlanView<'_>, b: PlanView<'_>, roster: &Roster) -> culprit_model::error::Result<Option<String>> {
-    let diff = crate::plan_io::compare(
-        (a.wire(), &t!("core.plan_diff.name.plan_a")),
-        (b.wire(), &t!("core.plan_diff.name.plan_b")),
-        culprit_plans::CompareCatalogs::default(),
-        roster,
-    )?;
-    Ok(diff
-        .changes
-        .iter()
-        .find(|c| c.kind == ChangeKind::Access)
-        .or_else(|| diff.changes.iter().find(|c| c.kind == ChangeKind::Operator))
-        .map(|c| readable_names(&c.title)))
-}
-
-/// SQL Server names unnamed primary keys `PK__events__3213E83FAE835E88`; say "primary key" instead.
-fn readable_names(text: &str) -> String {
-    text.split_inclusive(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .map(|part| {
-            let word = part.trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
-            let rest = &part[word.len()..];
-            let generated = word.starts_with("PK__")
-                && word.rsplit("__").next().is_some_and(|h| h.len() >= 8 && h.chars().all(|c| c.is_ascii_hexdigit()));
-            if generated { format!("{}{rest}", t!("engine.changes.primary_key")) } else { part.to_string() }
-        })
-        .collect()
+    culprit_plans::what_differs_in(a.wire(), b.wire(), crate::plan_io::scope(roster), &t!("engine.changes.primary_key"))
 }
 
 /// Explain plan switches the source can show both plans for (Query Store), most important first.
@@ -215,13 +190,16 @@ mod tests {
 
     #[test]
     fn generated_key_names_read_as_primary_key() {
+        let roster = culprit_portable_roster::builtin_roster();
+        let mssql = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let humanize = |s: &str| mssql.spec().humanize_generated_constraints(s, &t!("engine.changes.primary_key"));
         assert_eq!(
-            readable_names(
+            humanize(
                 "events: Key Lookup (PK__events__3213E83FAE835E88) → Clustered Index Scan (PK__events__3213E83FAE835E88)"
             ),
             "events: Key Lookup (primary key) → Clustered Index Scan (primary key)"
         );
-        assert_eq!(readable_names("orders: Index Seek (ix_orders_status)"), "orders: Index Seek (ix_orders_status)");
+        assert_eq!(humanize("orders: Index Seek (ix_orders_status)"), "orders: Index Seek (ix_orders_status)");
     }
 
     #[test]
