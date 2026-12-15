@@ -9,7 +9,7 @@ use culprit_model::{
 };
 use culprit_protocol::{FileFeedPosition, FileFeedRange};
 use std::collections::BTreeSet;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path};
 
@@ -161,35 +161,11 @@ fn anchor(file: &mut File, offset: u64) -> Result<String> {
 }
 
 fn regular_file(path: &Path, missing: CollectionStop) -> Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = options.open(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound { missing.error() } else { unavailable(error) }
-    })?;
-    let metadata = file.metadata().map_err(unavailable)?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(invalid());
-        }
-    }
-    if !metadata.is_file() {
-        return Err(invalid());
-    }
-    Ok(file)
+    culprit_admission::durable_fs::open_regular(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => missing.error(),
+        std::io::ErrorKind::InvalidData => invalid(),
+        _ => unavailable(error),
+    })
 }
 
 fn identity(file: &File, epoch: &str) -> Result<String> {

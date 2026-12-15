@@ -80,7 +80,12 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
     let request = CollectionRequest {
         subject: CollectionSubject::Shared { resource: identity.clone() },
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
-        budget: CollectionBudget { page_rows: 7, ..Default::default() },
+        budget: CollectionBudget {
+            page_rows: 7,
+            statement_timeout_ms: 30_000,
+            total_timeout_ms: 120_000,
+            ..Default::default()
+        },
     };
     let mut source = member.telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     let description = source.describe().await.unwrap();

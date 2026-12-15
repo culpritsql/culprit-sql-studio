@@ -135,12 +135,29 @@ pub fn create_file(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
+#[cfg(windows)]
+fn is_non_regular_entry(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+}
+
 /// Open a regular file without following symlinks or blocking on FIFOs/special files.
 pub fn open_regular(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     apply_no_follow(&mut options);
-    let file = options.open(path)?;
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) => {
+            // Windows returns ERROR_ACCESS_DENIED when opening a directory without FILE_FLAG_BACKUP_SEMANTICS.
+            #[cfg(windows)]
+            if error.kind() == io::ErrorKind::PermissionDenied && is_non_regular_entry(path) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            return Err(error);
+        }
+    };
     verify_regular_descriptor(&file)?;
     Ok(file)
 }
@@ -450,6 +467,10 @@ pub fn own_file(path: &Path) -> Result<ExclusiveFile, OwnershipError> {
         if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::EISDIR)) {
             return OwnershipError::InvalidFile;
         }
+        #[cfg(windows)]
+        if error.kind() == io::ErrorKind::PermissionDenied && is_non_regular_entry(path) {
+            return OwnershipError::InvalidFile;
+        }
         if error.kind() == io::ErrorKind::IsADirectory {
             return OwnershipError::InvalidFile;
         }
@@ -535,6 +556,10 @@ mod tests {
         fs::write(&file, b"abc").unwrap();
         assert_eq!(read_regular_bounded(&file, 2).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
         assert_eq!(read_regular_bounded(&file, 3).unwrap(), b"abc");
+        let shape = open_regular(directory.path()).unwrap_err();
+        assert_eq!(shape.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(shape.raw_os_error(), None);
+        assert!(matches!(own_file(directory.path()), Err(OwnershipError::InvalidFile)));
     }
 
     #[test]

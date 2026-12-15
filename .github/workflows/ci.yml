@@ -91,7 +91,7 @@ jobs:
       - name: Test plugins without bundled providers
         run: "cargo test --locked -p culprit-workspace --no-default-features --test all plugin::"
       - name: Test
-        run: cargo test --locked --workspace --exclude culprit-app
+        run: cargo test --locked --workspace --exclude culprit-app --no-fail-fast
       # Use isolated Rust writers so the check can see stale bytes even when old TypeScript still compiles.
       - name: Generated UI contracts match the Rust model
         if: runner.os == 'Linux'

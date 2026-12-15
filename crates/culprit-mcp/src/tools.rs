@@ -1606,7 +1606,12 @@ impl CulpritMcp {
             return Err(outcome.error(name).into());
         }
         let token = token.ok_or_else(|| hidden_connection(name))?;
-        let result = tokio::time::timeout(RUN_TIMEOUT, source.run_approved_read(statement, RUN_ROWS, &token)).await;
+        let deadline = tokio::time::sleep(RUN_TIMEOUT);
+        let result = tokio::select! {
+            biased;
+            () = deadline => Err(()),
+            result = source.run_approved_read(statement, RUN_ROWS, &token) => Ok(result),
+        };
         if let Ok(Err(failure)) = &result
             && culprit_workspace::store::is_connection_store_failure(failure.error())
         {
