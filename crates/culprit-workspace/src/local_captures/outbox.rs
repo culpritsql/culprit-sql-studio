@@ -376,11 +376,12 @@ impl OutboxCaptureReader {
                 delivery
                     .with_completed_activity(lookup, self.budget, operation, permit, move |capture| {
                         super::require_owner(&capture.source().target.engine(), &roster, route_engine.as_ref())?;
+                        culprit_evidence::original_projection::admit_records_in(
+                            capture.source(),
+                            capture.records().iter(),
+                            &roster,
+                        )?;
                         let original = blocking::local_read(capture)?;
-                        roster.admit_value(&original.source)?;
-                        for row in &original.rows {
-                            roster.admit_value(&row.observation)?;
-                        }
                         let report =
                             Box::new(culprit_core::analysis::session_census::explain_frame(&original.frame()?)?);
                         #[cfg(test)]

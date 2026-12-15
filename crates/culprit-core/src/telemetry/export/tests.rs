@@ -241,19 +241,19 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
         settings::{SettingDefaultSource, SettingNature, SettingObservation},
     };
 
-    let mut bad_perf = NativeCounterSet {
+    let perf_set = NativeCounterSet {
         identity: NativeIdentity::new("sys.dm_os_performance_counters")
             .qualified("native_object", "sys.dm_os_performance_counters"),
         scope: MeasurementScope::Server,
         counters: vec![NativeCounterSample {
-            key: "unlisted".into(),
+            key: "Memory Grants Pending".into(),
             value: MeasurementValue::count(1),
             unit: CounterUnit::Count,
             nature: CounterNature::Gauge,
             scope: MeasurementScope::Server,
             reset: culprit_model::ResetMarker::Unknown,
             native_object: "SQLServer:Memory Manager".into(),
-            native_name: "Unlisted Counter Not In Profile".into(),
+            native_name: "Memory Grants Pending".into(),
             native_instance: None,
             native_type: Some("65792".into()),
         }],
@@ -262,12 +262,10 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
         properties: Default::default(),
     };
     assert!(
-        crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, bad_perf.clone()).is_err(),
+        crate::Observation::from_counters("forged-portable-source", perf_set.clone()).is_err(),
         "instance sys.dm_os_performance_counters sample must not fall through as Portable"
     );
-    bad_perf.counters[0].key = "Memory Grants Pending".into();
-    bad_perf.counters[0].native_name = "Memory Grants Pending".into();
-    let valid_perf = crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, bad_perf).unwrap();
+    let valid_perf = crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, perf_set).unwrap();
 
     let clerks_set = NativeCounterSet {
         identity: NativeIdentity::new("MEMORYCLERK_SQLBUFFERPOOL")
@@ -285,6 +283,10 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
         ratio_gaps: vec![],
         properties: Default::default(),
     };
+    assert!(
+        crate::Observation::from_counters(crate::source_id::PERFORMANCE_COUNTERS, clerks_set.clone()).is_err(),
+        "non-performance-counter identity must not claim performance-counters source"
+    );
     let valid_clerks = crate::Observation::from_counters(crate::source_id::MEMORY_CLERKS, clerks_set).unwrap();
 
     let space_obs = crate::Observation::sample(

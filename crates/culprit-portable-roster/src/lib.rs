@@ -26,6 +26,7 @@ pub use culprit_model::plan::PlanRegistration;
 pub use plan_entries::{AnyNativePlan, BuiltinPlan, BuiltinPlanExt, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 
 pub type PlanSample = culprit_model::plan::PlanSample<AnyNativePlan>;
+#[cfg(any(not(target_arch = "wasm32"), feature = "native-profile"))]
 pub type PlanView<'a> = culprit_model::engine_access::PlanView<'a, AnyNativePlan>;
 
 /// Resolve the closed static [`culprit_model::AdviceFragmentSet`] for `engine_tag` during deserialization.

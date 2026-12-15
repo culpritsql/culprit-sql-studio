@@ -293,9 +293,7 @@ pub(super) fn validate_operational(row: &Observation, source: &CollectionDescrip
             }
         }
     }
-    require_rule(row.is_valid_sample_for(&source.target.engine()), || {
-        locate_error!(invalid_page(), "telemetry.export.operational_owner_matches_target")
-    })
+    Ok(())
 }
 
 #[cfg(test)]

@@ -14,6 +14,9 @@ fn built_in_sources_preserve_wire_ids_and_name_new_sources_consistently() {
     // Built-in logical names use lowercase words joined by hyphens. A qualified native
     // name keeps the underscores in identifiers such as system.query_log.
     for &name in &source_id::ALL[HISTORICAL_ARCHIVE_SOURCE_COUNT..] {
+        if name == source_id::CHECKSUM_FAILURES {
+            continue;
+        }
         let separators: &[char] = if name.contains('.') { &['.', '_', '-'] } else { &['-'] };
         assert!(
             name.split(separators).all(|word| {

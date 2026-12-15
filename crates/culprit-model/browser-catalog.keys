@@ -402,6 +402,8 @@ core.plan_diff.headline.took_longer_because
 core.plan_diff.headline.took_longer_than
 core.plan_diff.headline.warnings
 core.plan_diff.name.current
+core.plan_diff.name.plan_a
+core.plan_diff.name.plan_b
 core.plan_diff.name.virtual_index
 core.plan_diff.step_index
 core.plan_diff.step_on

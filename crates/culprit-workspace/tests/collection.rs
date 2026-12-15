@@ -534,7 +534,7 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
         }
     }
 }
-struct TestProvider(Arc<State>);
+struct TestProvider(Arc<State>, culprit_model::EngineId);
 #[async_trait]
 impl TelemetryProvider for TestProvider {
     async fn telemetry_resources(
@@ -606,7 +606,7 @@ impl ProviderReads for TestProvider {
         }
     }
     fn engine(&self) -> culprit_model::ResolvedEngine {
-        culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
+        culprit_portable_roster::builtin_roster().require(&self.1).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("telemetry must not trigger a report probe")
@@ -640,6 +640,7 @@ impl TestDirectory {
         self.0.path().join("observation")
     }
     fn workspace(&self, state: Arc<State>) -> Workspace {
+        let state_mssql = state.clone();
         let ws = Workspace::open_in(
             self.0.path().join("workspace"),
             std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
@@ -650,7 +651,21 @@ impl TestDirectory {
                 engine_ids::POSTGRES,
                 Arc::new(move |_, _context| {
                     state.factories.fetch_add(1, Ordering::SeqCst);
-                    Ok(Box::new(TestProvider(state.clone())))
+                    Ok(Box::new(TestProvider(state.clone(), engine_ids::POSTGRES)))
+                }),
+                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .with_provider(
+            engine_ids::MSSQL,
+            culprit_workspace::ProviderRegistration::new(
+                engine_ids::MSSQL,
+                Arc::new(move |_, _context| {
+                    state_mssql.factories.fetch_add(1, Ordering::SeqCst);
+                    Ok(Box::new(TestProvider(state_mssql.clone(), engine_ids::MSSQL)))
                 }),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
                 Vec::new(),
@@ -663,6 +678,15 @@ impl TestDirectory {
                 name: "pilot".into(),
                 input: "postgres://reader@fixture.invalid/sample".into(),
                 auth: Some(AuthKind::NONE),
+                ..Default::default()
+            })
+            .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "pilot-mssql".into(),
+                input: "mssql://reader@fixture.invalid/sample".into(),
+                auth: Some(AuthKind::PASSWORD),
+                password: Some("secret".into()),
                 ..Default::default()
             })
             .unwrap();
@@ -1038,7 +1062,7 @@ async fn standalone_unconfirmed_work_blocks_native_reads_after_workspace_restart
             engine_ids::POSTGRES,
             Arc::new(move |_, _context| {
                 provider_state.factories.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(TestProvider(provider_state.clone())))
+                Ok(Box::new(TestProvider(provider_state.clone(), engine_ids::POSTGRES)))
             }),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -1241,7 +1265,7 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
             engine_ids::POSTGRES,
             Arc::new(move |_, _context| {
                 provider_state.factories.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(TestProvider(provider_state.clone())))
+                Ok(Box::new(TestProvider(provider_state.clone(), engine_ids::POSTGRES)))
             }),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),
@@ -1917,6 +1941,10 @@ fn operational_description(scenario: Scenario) -> CollectionDescription {
     use culprit_core::telemetry::*;
     use culprit_model::coverage::StateSourceCoverage;
     let mut description = description();
+    if !matches!(scenario, Scenario::CumulativeStatements) {
+        description.target =
+            DatabaseIdentity::server(engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None).into();
+    }
     let mismatch = matches!(scenario, Scenario::OperationalSourceCountMismatch);
     let mut sources = vec![StateSourceCoverage::collected("log".into(), 1)];
     if mismatch {
@@ -2014,7 +2042,7 @@ async fn current_operational_facts_commit_and_replay_without_inventing_unknown_s
     let mut outbox =
         Outbox::create(workspace.shared_roster(), &dir.0.path().join("outbox"), Default::default()).unwrap();
     let manifest = workspace
-        .collect_into_outbox("pilot", operational_request(), &mut outbox, &CancellationToken::new())
+        .collect_into_outbox("pilot-mssql", operational_request(), &mut outbox, &CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Complete);
@@ -2037,8 +2065,10 @@ async fn current_operational_facts_commit_and_replay_without_inventing_unknown_s
 async fn matching_total_rows_cannot_hide_incorrect_per_source_operational_coverage() {
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::OperationalSourceCountMismatch));
-    let manifest =
-        workspace.collect_once("pilot", operational_request(), &dir.output(), &CancellationToken::new()).await.unwrap();
+    let manifest = workspace
+        .collect_once("pilot-mssql", operational_request(), &dir.output(), &CancellationToken::new())
+        .await
+        .unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::InvalidPage));
     assert!(!manifest.references.complete);
 }
@@ -2057,7 +2087,7 @@ async fn paged_native_snapshots_require_final_coverage_and_replay_with_the_same_
         let box_dir = dir.0.path().join("outbox");
         let mut outbox = Outbox::create(workspace.shared_roster(), &box_dir, Default::default()).unwrap();
         let manifest = workspace
-            .collect_into_outbox("pilot", operational_request(), &mut outbox, &CancellationToken::new())
+            .collect_into_outbox("pilot-mssql", operational_request(), &mut outbox, &CancellationToken::new())
             .await
             .unwrap();
         assert_eq!(manifest.status, expected);
@@ -2096,7 +2126,8 @@ async fn snapshot_row_budget_stops_paging_before_native_completion_or_publicatio
     let workspace = dir.workspace(state.clone());
     let mut request = operational_request();
     request.budget.max_snapshot_rows = 1;
-    let manifest = workspace.collect_once("pilot", request, &dir.output(), &CancellationToken::new()).await.unwrap();
+    let manifest =
+        workspace.collect_once("pilot-mssql", request, &dir.output(), &CancellationToken::new()).await.unwrap();
     assert_eq!(manifest.status, CollectionStatus::Incomplete(CollectionStop::RowLimit));
     assert_eq!(manifest.files[0].rows, 1);
     assert_eq!(state.completions.load(Ordering::SeqCst), 0);
@@ -2111,7 +2142,7 @@ async fn cancellation_during_native_completion_keeps_sealed_pages_unpublished_an
     let workspace = dir.workspace(state.clone());
     let cancellation = CancellationToken::new();
     let output = dir.output();
-    let collect = workspace.collect_once("pilot", operational_request(), &output, &cancellation);
+    let collect = workspace.collect_once("pilot-mssql", operational_request(), &output, &cancellation);
     let cancel = async {
         let completion_started =
             tokio::time::timeout(std::time::Duration::from_secs(2), state.entered.notified()).await;
@@ -2234,7 +2265,7 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
             engine_ids::POSTGRES,
             Arc::new(move |_, _context| {
                 provider.factories.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(TestProvider(provider.clone())))
+                Ok(Box::new(TestProvider(provider.clone(), engine_ids::POSTGRES)))
             }),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
             Vec::new(),

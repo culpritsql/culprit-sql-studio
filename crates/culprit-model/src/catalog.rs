@@ -99,6 +99,7 @@ impl TableMatch {
 
 /// Resolve a user-supplied table selector against `tables`: exact display-name match (`schema.name` or `name`)
 /// first, then grammar-aware SQL identifier parts.
+#[cfg(not(culprit_browser_catalog))]
 pub fn select_tables_by<'a, T>(
     tables: &'a [T],
     wanted: &str,
@@ -133,6 +134,7 @@ pub fn select_tables_by<'a, T>(
 }
 
 /// Resolve a user-supplied table selector against [`TableStat`] measurements.
+#[cfg(not(culprit_browser_catalog))]
 pub fn selected_tables<'a, Storage>(
     tables: &'a [TableStat<Storage>],
     wanted: &str,

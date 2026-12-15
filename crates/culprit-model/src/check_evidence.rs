@@ -66,6 +66,7 @@ pub fn assessment_counts(assessments: &[CheckAssessment]) -> AssessmentCounts {
         match assessment.status {
             CheckStatus::Assessed => counts.assessed += 1,
             CheckStatus::Unavailable | CheckStatus::InsufficientEvidence => counts.limited += 1,
+            CheckStatus::Findings if assessment.reason.is_some() => counts.limited += 1,
             CheckStatus::Findings | CheckStatus::NotApplicable => {}
         }
     }
@@ -79,20 +80,21 @@ mod tests {
 
     #[test]
     fn assessment_counts_separates_clean_assessed_from_evidence_limited_checks() {
-        let item = |id: &str, status| CheckAssessment {
+        let item = |id: &str, status, reason: Option<&str>| CheckAssessment {
             check: CheckId::parse(id).unwrap(),
             title: id.into(),
             status,
-            reason: None,
+            reason: reason.map(String::from),
             assessed_queries: Vec::new(),
         };
         let list = [
-            item("a", CheckStatus::Assessed),
-            item("b", CheckStatus::Findings),
-            item("c", CheckStatus::Unavailable),
-            item("d", CheckStatus::InsufficientEvidence),
-            item("e", CheckStatus::NotApplicable),
+            item("a", CheckStatus::Assessed, None),
+            item("b", CheckStatus::Findings, None),
+            item("c", CheckStatus::Unavailable, Some("missing")),
+            item("d", CheckStatus::InsufficientEvidence, Some("short")),
+            item("e", CheckStatus::NotApplicable, None),
+            item("f", CheckStatus::Findings, Some("partial")),
         ];
-        assert_eq!(assessment_counts(&list), AssessmentCounts { assessed: 1, limited: 2 });
+        assert_eq!(assessment_counts(&list), AssessmentCounts { assessed: 1, limited: 3 });
     }
 }

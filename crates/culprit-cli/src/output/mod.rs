@@ -841,7 +841,7 @@ impl Out {
             let runs = w
                 .cost_of(q)
                 .runs_per_day
-                .or_else(|| (short_window && !burst && w.observed_activity(q).is_none()).then_some(q.executions));
+                .or_else(|| (short_window && !burst && w.scans_of(q).is_none()).then_some(q.executions));
             let ran =
                 if runs.is_none() { self.paint(DIM, &format!("  ({})", w.how_often_of(q))) } else { String::new() };
             println!(

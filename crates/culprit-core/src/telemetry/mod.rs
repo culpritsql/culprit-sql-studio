@@ -523,6 +523,12 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
         })?;
         return Ok(true);
     }
+    if let ObservationBody::CounterSet(sample) = &row.body
+        && <dyn crate::engines::NativeEngineSpec>::claimed_counter_set_owner(sample, row.source.as_str())
+            .is_some_and(|owner| owner != source.target.engine())
+    {
+        return Ok(false);
+    }
     if let Some(accepted) =
         crate::engines::native_spec_for_id(&source.target.engine()).unscoped_operational_sample_verdict(source, row)?
     {

@@ -102,15 +102,15 @@ impl<'a> CounterReadBinding<'a> {
             return (sample.is_valid() && source == point.kind().source()).then_some(Self::NumaNode);
         }
         if performance {
-            super::performance::PROFILE.validate(sample).ok()?;
-            let family = if database {
-                Self::DatabasePerformance
-            } else if governor {
-                Self::ResourceGovernor
-            } else {
-                Self::InstancePerformance
-            };
-            return (source == crate::read_sources::resources::PERFORMANCE_COUNTERS.id).then_some(family);
+            if database || governor {
+                super::performance::PROFILE.validate(sample).ok()?;
+                let family = if database { Self::DatabasePerformance } else { Self::ResourceGovernor };
+                return (source == crate::read_sources::resources::PERFORMANCE_COUNTERS.id).then_some(family);
+            }
+            return (sample.is_valid()
+                && super::performance::PROFILE.matches(sample)
+                && source == crate::read_sources::resources::PERFORMANCE_COUNTERS.id)
+                .then_some(Self::InstancePerformance);
         }
         sample.is_valid().then_some(Self::Portable)
     }

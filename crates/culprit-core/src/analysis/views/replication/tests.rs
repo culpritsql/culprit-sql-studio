@@ -226,11 +226,7 @@ fn postgres_target_never_falls_back_to_mysql_replication_or_mssql_coverage_limit
     let report = explain(&pg_snapshot, true).unwrap();
     assert_eq!(report.state_rows, 0);
     assert!(report.entries[0].conditions.is_empty());
-    for mssql_limit in [
-        t!("view.replication.mssql.hyperscale.limit"),
-        t!("view.replication.mssql.azure_replica.limit"),
-        t!("view.replication.mssql.ag.limit"),
-    ] {
+    for mssql_limit in [t!("view.replication.mssql.hyperscale.limit"), t!("view.replication.mssql.azure_local.limit")] {
         assert!(!report.limitations.contains(&mssql_limit), "unexpected MSSQL limitation: {mssql_limit}");
     }
 }
@@ -241,11 +237,7 @@ fn non_mssql_collector_snapshot_with_unclaimed_mssql_named_source_never_applies_
     let mut input = snapshot(vec![slot("consumer-a", "reserved")]);
     input.sources.push(StateSourceCoverage::observed("unclaimed-source".into(), 0, false));
     let report = explain(&input, true).unwrap();
-    for mssql_limit in [
-        t!("view.replication.mssql.hyperscale.limit"),
-        t!("view.replication.mssql.azure_replica.limit"),
-        t!("view.replication.mssql.ag.limit"),
-    ] {
+    for mssql_limit in [t!("view.replication.mssql.hyperscale.limit"), t!("view.replication.mssql.azure_local.limit")] {
         assert!(!report.limitations.contains(&mssql_limit), "unexpected MSSQL limitation: {mssql_limit}");
     }
 }

@@ -3260,11 +3260,11 @@ fn admitted_lint_and_rewrite_match_saved_entry_output() {
     let displayed = culprit_model::present_json_string(&admitted, target).unwrap();
     assert_eq!(
         culprit_model::plan::digest(displayed.as_bytes()),
-        "afcef10f1aeab619c3bb5f50a76358c8108f98f93ded0f6a7f78d01cf9b13457",
+        "7afba151ba6deea44f1731912c52a0446716240f17cbc0875c460d9defd41b42",
         "{displayed}"
     );
     let wire = serde_json::to_vec(&admitted).unwrap();
-    assert_eq!(culprit_model::plan::digest(&wire), "6449b2c1c8d423c5087e2a84bde7a799ec1239f073764aea7ae135ba87893921");
+    assert_eq!(culprit_model::plan::digest(&wire), "12e8b33092210d6741f6e047db4bc25dcc98495ab2e71dc949f7fc8a7712aaa7");
     let rewritten = super::apply_sql_fixes_in(&snapshot, &sql, engine, plans).unwrap();
     assert_eq!(rewritten.0, "CREATE INDEX CONCURRENTLY idx_example ON public.orders (created_at);");
     assert_eq!(rewritten.1, 1);
