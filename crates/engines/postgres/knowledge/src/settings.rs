@@ -6,8 +6,12 @@ use crate::family::settings::SettingsRead;
 use culprit_check_kit::query_health::{ImageCompression, StatementPolicy};
 use culprit_model::catalog::Setting;
 
-pub const STATEMENT_POLICY: StatementPolicy =
-    StatementPolicy { image_compression, family: crate::family::statement_family::POLICY, ..StatementPolicy::EMPTY };
+pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy {
+    image_compression,
+    log_lock_waits: Some(crate::lock_capture::log_next_waits),
+    family: crate::family::statement_family::POLICY,
+    ..StatementPolicy::EMPTY
+};
 
 const WAL_COMPRESSION: &str = "wal_compression";
 
@@ -66,6 +70,7 @@ const SCAN_NAMES: &[&str] = &[
 const ADVICE_NAMES: &[&str] =
     &[WAL_COMPRESSION, culprit_postgres_portable::CONSTRAINT_EXCLUSION, "max_slot_wal_keep_size"];
 pub(crate) const DATABASE_FROZEN_XID_AGE: &str = "datfrozenxid_age";
+pub const NON_CONFIG_SETTINGS: &[&str] = &[DATABASE_FROZEN_XID_AGE];
 const APPLICATION_NAME: &str = "application_name";
 const COLLECTION_NAMES: &[&str] = &[
     "max_parallel_workers_per_gather",

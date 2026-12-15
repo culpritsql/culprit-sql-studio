@@ -27,6 +27,10 @@ pub struct MysqlSessionContext {
     pub thread_name: Option<String>,
 }
 impl MysqlSessionContext {
+    pub fn census_databases(&self) -> (Option<&str>, Option<&str>, Option<&str>) {
+        (None, self.default_database.as_deref(), None)
+    }
+
     pub fn client_database(
         &self,
         command: Option<&str>,

@@ -23,6 +23,8 @@ pub(crate) mod cleanup;
 pub(crate) mod compilation;
 pub(crate) mod compiler_admission;
 pub(crate) mod completed_spills;
+pub(super) mod configured_log_rates;
+pub(super) mod counter_ratios;
 pub(crate) mod database_properties;
 pub(crate) mod full_text_populations;
 pub(crate) mod hyperscale_log_components;

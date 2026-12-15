@@ -100,12 +100,11 @@ fn decide<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
         let f_facts = f_entry.facts();
         let (into, evidence) = match policy {
             Policy::DeadRows if f_facts.refine_role == Some(FindingRole::TableBloat) => {
+                let Some(threshold) = cx.host.dead_explains_bloat else { continue };
                 let Some(bloat) = &f_facts.bloat else { continue };
                 let Some(table) = cx.observed_table(f_entry) else { continue };
                 let observed = tables[table].table_stat();
-                if !dead_share(observed.dead_rows, observed.rows)
-                    .is_some_and(|dead| dead >= bloat.share * cx.host.dead_explains_bloat)
-                {
+                if !dead_share(observed.dead_rows, observed.rows).is_some_and(|dead| dead >= bloat.share * threshold) {
                     continue;
                 }
                 let Some(into) = position_on(findings, FindingCause::DeadRows, &tables[table]) else { continue };

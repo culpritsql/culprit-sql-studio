@@ -31,10 +31,10 @@ pub(crate) mod views;
 
 // Expose check areas and concrete report views from a single module.
 pub mod tuning {
-    pub(crate) use super::checks::tuning::plan_workload;
+    pub(crate) use super::checks::mssql::scope::plan_workload;
     pub use super::views::tuning::explain;
 }
-pub(crate) use checks::{config, indexes, pressure, queries};
+pub(crate) use checks::{indexes, pressure, queries};
 #[cfg(test)]
 pub(crate) use views::waits;
 pub(crate) use views::{advisor, brief};

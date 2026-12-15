@@ -25,10 +25,10 @@ pub fn append(
 ) -> Result<()> {
     for (focus, answer) in episode.source_reads.initial_answers() {
         let Some(selected) = select_originals(originals, focus, answer)? else {
-            if matches!(answer, SourceReadAnswer::Mysql(_)) {
-                explanation
-                    .limitations
-                    .push(culprit_mysql_knowledge::incident_history::missing_metadata_lock_context());
+            if let Some(limitation) = crate::engines::native_spec_for_id(&episode.scope.target.engine())
+                .missing_source_read_answer_limitation(answer)
+            {
+                explanation.limitations.push(limitation);
             }
             continue;
         };

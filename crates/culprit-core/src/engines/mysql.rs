@@ -8,6 +8,8 @@ mod connection_outcome_tests;
 
 pub(super) struct Mysql;
 
+#[cfg(test)]
+pub(crate) use culprit_mysql_knowledge::NON_CONFIG_SETTINGS;
 pub(crate) use culprit_mysql_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Mysql {
@@ -78,6 +80,15 @@ impl NativeEngineSpec for Mysql {
     ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
         source.access().require_owner(culprit_mysql_knowledge::ID)?;
         Ok(Some(Box::new(culprit_mysql_knowledge::checks::ConfigDiagnosis)))
+    }
+
+    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
+        use culprit_mysql_knowledge::connection_limit_words as connections;
+        culprit_checks::worker_pressure::WordsPolicy {
+            idle: Some(connections::idle),
+            fix: Some(connections::fix),
+            queue: None,
+        }
     }
 
     fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
@@ -173,6 +184,99 @@ impl NativeEngineSpec for Mysql {
         culprit_mysql_knowledge::replication::view_owner(source).is_some()
     }
 
+    fn census_participant_databases<'a>(
+        &self,
+        row: &'a crate::telemetry::ActivityObservation,
+    ) -> (Option<&'a str>, Option<&'a str>, Option<&'a str>) {
+        let Some(crate::telemetry::SessionNativeContext::Mysql(native)) =
+            row.session_context.as_deref().and_then(|ctx| ctx.native.as_deref())
+        else {
+            return (None, None, None);
+        };
+        native.census_databases()
+    }
+
+    fn append_session_census_fields(
+        &self,
+        row: &crate::telemetry::ActivityObservation,
+        fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
+    ) {
+        if let Some(crate::telemetry::SessionNativeContext::Mysql(native)) =
+            row.session_context.as_deref().and_then(|ctx| ctx.native.as_deref())
+        {
+            native.append_census_fields(fields);
+        }
+    }
+
+    fn project_session_client<'a>(
+        &self,
+        row: &'a crate::telemetry::ActivityObservation,
+    ) -> Option<culprit_checks::views::session_census::client_groups::SessionFacts<'a>> {
+        use culprit_checks::views::session_census::client_groups::SessionTimes;
+        let context = row.session_context.as_deref()?;
+        let crate::telemetry::SessionNativeContext::Mysql(native) = context.native.as_deref()? else {
+            return None;
+        };
+        Some(crate::analysis::views::session_census::build_session_facts(
+            row,
+            context,
+            native.client_database(row.command.as_deref())?,
+            SessionTimes::Unavailable,
+            None,
+        ))
+    }
+
+    fn replication_conditions(
+        &self,
+        row: &crate::telemetry::ReplicationObservation,
+        out: &mut Vec<culprit_model::replication::ReplicationCondition>,
+    ) {
+        if let Some((conditions, _)) = crate::analysis::views::replication::with_native_sample(
+            row,
+            culprit_mysql_knowledge::replica_view::conditions,
+        ) {
+            *out = conditions;
+        }
+    }
+
+    fn describe_replication_sample<'a>(
+        &self,
+        row: &'a crate::telemetry::ReplicationObservation,
+        out: &mut Option<(
+            culprit_check_kit::replication::Details,
+            Option<&'a culprit_model::replication::NativeReplicationSample>,
+        )>,
+    ) {
+        *out = crate::analysis::views::replication::with_native_sample(row, |native| {
+            culprit_mysql_knowledge::replica_view::explain(native, || {
+                let condition = crate::telemetry::mysql_purged_gtids_from_observation(row)?;
+                Some((condition.explanation(), condition.investigation()))
+            })
+        })
+        .map(|(details, _)| (details, None));
+    }
+
+    fn missing_source_read_answer_limitation(
+        &self,
+        answer: &crate::telemetry::SourceReadAnswer,
+    ) -> Option<culprit_model::i18n::Message> {
+        matches!(answer, crate::telemetry::SourceReadAnswer::Mysql(_))
+            .then(culprit_mysql_knowledge::incident_history::missing_metadata_lock_context)
+    }
+
+    fn explain_local_snapshot_report(
+        &self,
+        kind: crate::LocalCaptureAnalysisKind,
+        read: &crate::telemetry::CapturedOperationalRead,
+        _context: culprit_protocol::NativeReadContext,
+        _access: culprit_model::engine_access::EngineAccess,
+        out: &mut Option<culprit_model::Result<crate::LocalSnapshotReport>>,
+    ) {
+        if let crate::LocalCaptureAnalysisKind::Mysql(kind) = kind {
+            *out = Some(kind.report_from_snapshot(read).map(crate::LocalSnapshotReport::Mysql));
+        }
+    }
+
     fn project_settings_format(
         &self,
         format: crate::telemetry::NativeSettingsFormat,
@@ -200,5 +304,37 @@ impl NativeEngineSpec for Mysql {
         } else {
             format!("{} {version}", product.label)
         }
+    }
+}
+
+impl catalogs::CatalogProjection for culprit_mysql_knowledge::catalog::TableEngines {
+    fn project(
+        &mut self,
+        catalog: &mut catalogs::CatalogContext,
+        native: &crate::telemetry::StateSnapshotDescription,
+        input: u16,
+        original: &crate::evidence::NativeProjection<'_>,
+    ) -> culprit_model::Result<()> {
+        let Some(database) = original.source().target.database() else {
+            catalog.record_partial_catalog_issue();
+            return Ok(());
+        };
+        let projected = self.project_dataset(
+            &native.dataset,
+            database.database.as_str(),
+            catalogs::bindings::catalog_points(original),
+            catalogs::bindings::catalog_definitions(original),
+        );
+        catalog.bind_projection(native.dataset, input, projected)
+    }
+}
+
+#[cfg(test)]
+mod settings_policy_tests {
+    use super::{ANALYSIS_POLICY, NON_CONFIG_SETTINGS};
+
+    #[test]
+    fn analysis_policy_uses_knowledge_non_config_settings() {
+        assert_eq!(ANALYSIS_POLICY.non_config_settings, NON_CONFIG_SETTINGS);
     }
 }

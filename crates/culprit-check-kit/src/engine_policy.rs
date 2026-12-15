@@ -15,6 +15,16 @@ use crate::statistics::{StatisticsAssessment, StatisticsCatalog};
 
 pub type ExplainForeignKeyIndex = fn(query_count: usize, query: &str, child: &str, index: &str) -> String;
 
+/// Omit large-object columns from a suggested index `INCLUDE` list when the engine copies included values into index pages.
+pub type OmitLargeIncludes = fn(
+    catalog: &[culprit_model::catalog::ColumnInfo],
+    lob_bytes: Option<f64>,
+    overflow_bytes: Option<f64>,
+    schema: &str,
+    table: &str,
+    include: &mut Vec<String>,
+) -> Option<culprit_model::i18n::Message>;
+
 /// Optional wording for native index verification, per-connection enforcement
 /// and transaction constraints on concurrent index creation.
 #[derive(Clone, Copy)]
@@ -139,6 +149,14 @@ pub trait EngineAnalysisPolicyProvider: Send + Sync {
     fn connection_detail_signals(&self) -> &'static [&'static str] {
         &[]
     }
+    /// Omit large-object columns from an index `INCLUDE` list and explain what was omitted.
+    fn omit_large_included_columns(&self) -> Option<OmitLargeIncludes> {
+        None
+    }
+    /// Minimum dead-row share relative to bloat share for dead rows to explain table bloat during refinement.
+    fn dead_explains_bloat(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// Static value supplied by an engine for portable plan-analysis and agent-brief rules.
@@ -155,6 +173,8 @@ pub struct EngineAnalysisPolicy {
     pub non_config_settings: &'static [&'static str],
     pub short_plan_rule_labels: &'static [RuleLabel],
     pub connection_detail_signals: &'static [&'static str],
+    pub omit_large_included_columns: Option<OmitLargeIncludes>,
+    pub dead_explains_bloat: Option<f64>,
 }
 
 impl EngineAnalysisPolicy {
@@ -172,6 +192,8 @@ impl EngineAnalysisPolicy {
             non_config_settings: &[],
             short_plan_rule_labels: &[],
             connection_detail_signals: &[],
+            omit_large_included_columns: None,
+            dead_explains_bloat: None,
         }
     }
 }
@@ -223,6 +245,14 @@ impl EngineAnalysisPolicyProvider for EngineAnalysisPolicy {
 
     fn connection_detail_signals(&self) -> &'static [&'static str] {
         self.connection_detail_signals
+    }
+
+    fn omit_large_included_columns(&self) -> Option<OmitLargeIncludes> {
+        self.omit_large_included_columns
+    }
+
+    fn dead_explains_bloat(&self) -> Option<f64> {
+        self.dead_explains_bloat
     }
 }
 
@@ -333,6 +363,52 @@ impl AnalysisPolicies {
 
     pub fn connection_detail_signals_for(&self, engine: Engine) -> &'static [&'static str] {
         self.entries.get(engine.id().as_str()).map_or(&[], |entry| entry.connection_detail_signals())
+    }
+
+    pub fn omit_large_included_columns(
+        &self,
+        id: &EngineId,
+        catalog: &[culprit_model::catalog::ColumnInfo],
+        (lob_bytes, overflow_bytes): (Option<f64>, Option<f64>),
+        (schema, table): (&str, &str),
+        include: &mut Vec<String>,
+    ) -> Option<culprit_model::i18n::Message> {
+        let omit = self.entries.get(id.as_str()).and_then(|entry| entry.omit_large_included_columns())?;
+        omit(catalog, lob_bytes, overflow_bytes, schema, table, include)
+    }
+
+    pub fn dead_explains_bloat_for(&self, engine: Engine) -> Option<f64> {
+        self.dead_explains_bloat_for_id(&engine.id())
+    }
+
+    pub fn dead_explains_bloat_for_id(&self, id: &EngineId) -> Option<f64> {
+        self.entries.get(id.as_str()).and_then(|entry| entry.dead_explains_bloat())
+    }
+
+    pub fn log_lock_waits(
+        &self,
+        server: &culprit_model::ServerInfo,
+        settings: &[culprit_model::catalog::Setting],
+        slower_than: Option<f64>,
+        profile: &culprit_model::Profile,
+    ) -> crate::lock_advice::LockHolder {
+        use culprit_model::LockCapture;
+        let Ok(policy) = profile.server_policy(server) else {
+            return crate::lock_advice::LockHolder { lead: String::new(), sql: None };
+        };
+        match profile.lock_history(policy).capture {
+            LockCapture::Existing(message) => {
+                crate::lock_advice::LockHolder { lead: culprit_model::i18n::t(message, &[]), sql: None }
+            }
+            LockCapture::LogLockWaits | LockCapture::SlowQueryLog => self
+                .entries
+                .get(profile.id.as_str())
+                .and_then(|entry| entry.statement_policy().log_lock_waits)
+                .map_or_else(
+                    || crate::lock_advice::LockHolder { lead: String::new(), sql: None },
+                    |capture| capture(server, settings, slower_than, profile),
+                ),
+        }
     }
 
     /// All non-config measurement setting names declared across every registered engine policy.

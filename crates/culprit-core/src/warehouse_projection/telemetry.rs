@@ -140,7 +140,7 @@ pub(super) fn project(
 
         if capture.families().contains(&EvidenceFamily::ReplicationSamples)
             && source.observation.snapshot().is_some_and(|snap| snap.dataset == SnapshotDataset::Replication)
-            && let Ok(analysis) = crate::retained_synthesis::collected_resources::replication(capture)
+            && let Ok(analysis) = crate::retained_synthesis::collected_resources::replication_in(capture, roster)
         {
             telemetry.replication.push(WindowReplicationPoint {
                 original: from_capture(capture)?,
@@ -155,7 +155,7 @@ pub(super) fn project(
         {
             match snap.dataset {
                 SnapshotDataset::Operational => {
-                    if let Ok(analysis) = crate::retained_synthesis::collected_resources::storage(capture) {
+                    if let Ok(analysis) = crate::retained_synthesis::collected_resources::storage_in(capture, roster) {
                         telemetry.storage.push(WindowStoragePoint {
                             original: from_capture(capture)?,
                             native_clock: native_clock.clone(),
@@ -163,7 +163,9 @@ pub(super) fn project(
                             report: *analysis.report,
                         });
                     }
-                    if let Ok(analysis) = crate::retained_synthesis::collected_resources::memory_clerks(capture) {
+                    if let Ok(analysis) =
+                        crate::retained_synthesis::collected_resources::memory_clerks_in(capture, roster)
+                    {
                         telemetry.memory_clerks.push(WindowMemoryClerkPoint {
                             original: from_capture(capture)?,
                             native_clock: native_clock.clone(),

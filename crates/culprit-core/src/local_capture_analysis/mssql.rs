@@ -72,20 +72,20 @@ native_analyses!(
     },
     snapshots {
         TempdbMetadataMemory(TempdbMetadataMemoryReport) => &[Dataset::Operational];
-            tempdb_metadata_memory(All, crate::analysis::tempdb_metadata_memory::explain_rows),
+            tempdb_metadata_memory(All, crate::analysis::tempdb_metadata_memory::explain_rows, admitted = tempdb_metadata_memory_in),
         PerformanceCounters(PerformanceCounterReport) => &[Dataset::Operational, Dataset::Native(NativeDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))];
             performance_counters_in(All, performance_counters, owner = access),
         DatabaseProperties(DatabasePropertiesReport) => &[Dataset::Operational];
             database_properties_in(All, database_properties, owner = access),
         SuspectPages(GenericSection) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::SuspectPages))],
         TableFullText(TableFullTextReport) => &[Dataset::Tables];
-            table_full_text(Sole, |rows| recorded(rows).and_then(CatalogOriginal::full_text).map_err(invalid_receipt)),
+            table_full_text(Sole, |rows| recorded(rows).and_then(CatalogOriginal::full_text).map_err(invalid_receipt), admitted = table_full_text_in),
         TableTemporal(TableTemporalReport) => &[Dataset::Tables];
-            table_temporal(Sole, |rows| recorded(rows).and_then(CatalogOriginal::temporal).map_err(invalid_receipt)),
+            table_temporal(Sole, |rows| recorded(rows).and_then(CatalogOriginal::temporal).map_err(invalid_receipt), admitted = table_temporal_in),
         IndexConfiguration(IndexConfigurationReport) => &[Dataset::Indexes, Dataset::Tables];
-            index_configuration(Sole, |rows| recorded(rows)?.configurations(), local = crate::analysis::index_configuration::explain_captured),
+            index_configuration(Sole, |rows| recorded(rows)?.configurations(), local = crate::analysis::index_configuration::explain_captured, admitted = index_configuration_in),
         IndexedViews(IndexedViewsReport) => &[Dataset::Indexes];
-            indexed_views(Sole, |rows| recorded(rows)?.indexed_views(), local = crate::analysis::indexed_views::explain_captured),
+            indexed_views(Sole, |rows| recorded(rows)?.indexed_views(), local = crate::analysis::indexed_views::explain_captured, admitted = indexed_views_in),
         InstanceResources(InstanceResourceReport) => &[
                 Dataset::Operational,
                 Dataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)),
@@ -93,19 +93,19 @@ native_analyses!(
             ],
         Compilation(CompilationReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::QueryCompilation))],
         ConfiguredLogRates(ConfiguredLogRateReport) => &[Dataset::Operational];
-            configured_log_rates(All, configured_rates),
+            configured_log_rates(All, configured_rates, admitted = configured_log_rates_in),
         Cdc(CdcReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::Cdc))];
-            cdc(All, |rows: OperationalRows<'_>| crate::telemetry::cdc_from_original(rows.source, rows.observations.iter().copied(), rows.read_complete)),
+            cdc(All, |rows: OperationalRows<'_>| crate::telemetry::cdc_from_original(rows.source, rows.observations.iter().copied(), rows.read_complete), admitted = cdc_in),
         ChangeFeed(ChangeFeedReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::ChangeFeed))];
-            change_feed(All, |rows: OperationalRows<'_>| crate::telemetry::change_feed_from_original(rows.source, rows.observations.iter().copied(), rows.read_complete)),
+            change_feed(All, |rows: OperationalRows<'_>| crate::telemetry::change_feed_from_original(rows.source, rows.observations.iter().copied(), rows.read_complete), admitted = change_feed_in),
         ColumnstoreRowgroups(ColumnstoreRowgroupReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::ColumnstoreRowgroups))];
-            columnstore_rowgroups(Sole, crate::analysis::columnstore_rowgroups::explain),
+            columnstore_rowgroups(Sole, crate::analysis::columnstore_rowgroups::explain, admitted = columnstore_rowgroups_in),
         FullTextPopulations(FullTextPopulationReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::FullTextPopulations))];
-            full_text_populations(Sole, |rows: OperationalRows<'_>| crate::telemetry::full_text_populations_from_original(rows.source, rows.observations, rows.read_complete)),
+            full_text_populations(Sole, |rows: OperationalRows<'_>| crate::telemetry::full_text_populations_from_original(rows.source, rows.observations, rows.read_complete), admitted = full_text_populations_in),
         TableMemory(TableMemoryReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::TableMemory))];
-            table_memory(Sole, |rows: OperationalRows<'_>| crate::telemetry::table_memory_from_original(rows.source, rows.observations, rows.read_complete)),
+            table_memory(Sole, |rows: OperationalRows<'_>| crate::telemetry::table_memory_from_original(rows.source, rows.observations, rows.read_complete), admitted = table_memory_in),
         BackupHistory(BackupHistoryReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::BackupHistory))];
-            backup_history(Sole, crate::analysis::backup_history::explain),
+            backup_history(Sole, crate::analysis::backup_history::explain, admitted = backup_history_in),
         RequestMemory(MemoryParticipantsReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::CurrentRequestMemory))],
         TaskSpace(TaskSpaceReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::TaskSpace))],
         CompletedSpills(CompletedSpillReport) => &[Dataset::Native(NativeDataset::Mssql(MssqlDataset::CachedRuntime))],

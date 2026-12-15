@@ -658,3 +658,70 @@ async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() 
         case.assert_public_section(&serde_json::to_value(&*selected.report).unwrap(), archive.is_read_complete());
     }
 }
+
+#[tokio::test]
+async fn roster_admitted_resource_readers_refuse_excluded_engines() {
+    use culprit_core::retained_synthesis::collected_resources::{
+        cleanup_in, completed_spills_in, memory_clerks_in, storage_in,
+    };
+    let full = culprit_portable_roster::builtin_roster();
+    let sqlite_only = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
+    let mssql_id = culprit_portable_roster::engine_ids::MSSQL;
+
+    let (cleanup_src, cleanup_rows) = crate::capture_fixtures::cleanup::cleanup_evidence(
+        crate::capture_fixtures::cleanup::CleanupCase::LocalSnapshotProtector,
+    );
+    let cleanup_cap = ReadOnlyFixture::capture_selected(
+        cleanup_src,
+        cleanup_rows,
+        950,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    assert!(cleanup_in(&cleanup_cap, &full).is_ok());
+    assert_owner_refusal(cleanup_in(&cleanup_cap, &sqlite_only).unwrap_err(), &sqlite_only, mssql_id.clone());
+
+    let (storage_src, storage_rows) =
+        crate::capture_fixtures::storage::storage_evidence(crate::capture_fixtures::storage::StorageCase::FileCensus);
+    let storage_cap = ReadOnlyFixture::capture_selected(
+        storage_src,
+        storage_rows,
+        951,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    assert!(storage_in(&storage_cap, &full).is_ok());
+    assert_owner_refusal(storage_in(&storage_cap, &sqlite_only).unwrap_err(), &sqlite_only, mssql_id.clone());
+
+    let (clerk_src, clerk_rows) = crate::capture_fixtures::memory_clerks::memory_clerk_evidence(
+        crate::capture_fixtures::memory_clerks::MemoryClerkCase::SharedInstance,
+    );
+    let clerk_cap = ReadOnlyFixture::capture_selected(
+        clerk_src,
+        clerk_rows,
+        952,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    assert!(memory_clerks_in(&clerk_cap, &full).is_ok());
+    assert_owner_refusal(memory_clerks_in(&clerk_cap, &sqlite_only).unwrap_err(), &sqlite_only, mssql_id.clone());
+
+    let (spill_src, spill_rows) = crate::capture_fixtures::completed_spills::completed_spill_evidence_cases()
+        .into_iter()
+        .find(|case| case.name == "recorded_spills")
+        .unwrap()
+        .runtime;
+    let spill_cap = ReadOnlyFixture::capture_selected(
+        spill_src,
+        spill_rows,
+        953,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    assert!(completed_spills_in(&spill_cap, None, &full).is_ok());
+    assert_owner_refusal(completed_spills_in(&spill_cap, None, &sqlite_only).unwrap_err(), &sqlite_only, mssql_id);
+}

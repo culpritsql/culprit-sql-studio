@@ -1,8 +1,39 @@
 //! Portable structural comparison of two index definitions across snapshots or environments.
 
+use culprit_model::EngineOwners;
 use culprit_model::catalog::IndexStat;
 use culprit_model::dialect::{DoubleQuote, GrammarProfile, IdentifierQuote};
 use culprit_model::sql::same_predicate;
+
+/// Which leading keys must all be bound by equality before an ordered suffix can be used.
+/// A layout the source did not establish cannot prove equivalence or a seek.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum KeyLayout<'a> {
+    Ordered,
+    HashGroup(&'a [String]),
+    Unknown,
+}
+
+impl KeyLayout<'_> {
+    pub fn same(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Ordered, Self::Ordered) => true,
+            (Self::HashGroup(a), Self::HashGroup(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.eq_ignore_ascii_case(b))
+            }
+            _ => false,
+        }
+    }
+
+    pub fn can_seek(self, equality: &[String]) -> bool {
+        match self {
+            Self::Ordered => true,
+            Self::HashGroup(keys) => keys.iter().all(|key| equality.iter().any(|e| e.eq_ignore_ascii_case(key))),
+            Self::Unknown => false,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndexDefinitionMatch {

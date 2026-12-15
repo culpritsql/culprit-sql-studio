@@ -1,12 +1,11 @@
 use super::{
-    CollectionDescription, DerivedIncident, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition,
-    DiagnosticPopulation, DiagnosticSignal, DiagnosticSourceKind, ExportedRecord, IncidentReferences, NativeReplay,
-    OutputBudget, Result, TelemetryRecord, explanations, invalid, queries,
+    CollectionDescription, DerivedIncident, DerivedIncidentQuery, DiagnosticEpisode, DiagnosticSignal, ExportedRecord,
+    IncidentReferences, NativeReplay, OutputBudget, Result, TelemetryRecord, explanations, invalid, queries,
 };
 use crate::evidence::NativeProjection;
 use crate::telemetry::DiagnosticRevision;
 use culprit_protocol::{
-    DiagnosticEvidenceRef, IncidentDatabaseSelector, TelemetryRange, derived_diagnosis::DerivedDiagnosisDescription,
+    DiagnosticEvidenceRef, IncidentDatabaseSelector, derived_diagnosis::DerivedDiagnosisDescription,
 };
 
 use culprit_evidence::original_projection::references::ReferencedRows;
@@ -149,16 +148,8 @@ pub(super) fn project(
         let episode = &revision.episode;
         let affected_queries = affected(&explanations.originals, episode)?;
         let explanation = explanations.for_replay(replay, episode)?;
-        let original_interval = match (&episode.signal, &episode.scope.population) {
-            (
-                DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Mssql(native), .. },
-                DiagnosticPopulation::Source {
-                    source: DiagnosticSourceKind::QueryHistory,
-                    range: TelemetryRange::NativeInterval { interval },
-                },
-            ) if native.query_history().is_some() => Some(interval.clone()),
-            _ => None,
-        };
+        let mut original_interval = None;
+        crate::native_spec(replay.engine.owner()).episode_query_history_interval(episode, &mut original_interval);
         let mut incident =
             explanation.finish(entry, affected_queries, description, database.clone(), original_interval)?;
         incident.redact_for_grammar(replay.engine.owner().grammar())?;

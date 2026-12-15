@@ -16,6 +16,7 @@ use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 pub mod catalog_findings;
 pub mod catalogs;
 mod history;
+pub(crate) mod mssql;
 pub mod native_operations;
 mod operational;
 pub mod settings;

@@ -11,6 +11,22 @@ pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
 pub type ConfiguredLogRateReport =
     culprit_mssql_portable::reports::capacity::ConfiguredLogRateReport<culprit_protocol::NativeReadContext>;
 
+pub fn explain_for_namespace(
+    read: &ConfiguredLogRateRead,
+    comparison: culprit_model::time::Comparison,
+    namespace_limitation: impl FnOnce() -> String,
+) -> Result<ConfiguredLogRateReport> {
+    use culprit_model::time::{Comparison, ComparisonReason};
+    match comparison {
+        Comparison::Compatible => explain(read, true),
+        Comparison::Incompatible(ComparisonReason::UnknownIdentity) => explain(read, true).map(|mut report| {
+            report.limitations.push(namespace_limitation());
+            report
+        }),
+        _ => Err(locate_error!(Error::invalid(t!("view.configured_log_rates.invalid")))),
+    }
+}
+
 pub fn explain(read: &ConfiguredLogRateRead, read_complete: bool) -> Result<ConfiguredLogRateReport> {
     if !read.is_valid_read(read_complete) {
         return Err(locate_error!(Error::invalid(t!("view.configured_log_rates.invalid"))));

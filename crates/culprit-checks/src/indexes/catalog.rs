@@ -1,4 +1,5 @@
 //! Catalog key comparisons over the recorded access shape and observation window.
+pub use culprit_check_kit::index_definition::KeyLayout;
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
 use culprit_check_kit::index_findings::links::{CatalogLinks, index_subject_key, invalid_subject_key};
 use culprit_model::FindingId;
@@ -8,36 +9,6 @@ use std::sync::OnceLock;
 
 /// Both an index and the counters watching it must have existed for a week before absence is evidence.
 const MIN_INDEX_DAYS: f64 = 7.0;
-
-/// Which leading keys must all be bound by equality before an ordered suffix can be used.
-/// A layout the source did not establish cannot prove equivalence or a seek.
-#[derive(Clone, Copy, EngineOwners)]
-#[engine_owners(api = culprit_model)]
-pub enum KeyLayout<'a> {
-    Ordered,
-    HashGroup(&'a [String]),
-    Unknown,
-}
-
-impl KeyLayout<'_> {
-    pub fn same(self, other: Self) -> bool {
-        match (self, other) {
-            (Self::Ordered, Self::Ordered) => true,
-            (Self::HashGroup(a), Self::HashGroup(b)) => {
-                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.eq_ignore_ascii_case(b))
-            }
-            _ => false,
-        }
-    }
-
-    pub fn can_seek(self, equality: &[String]) -> bool {
-        match self {
-            Self::Ordered => true,
-            Self::HashGroup(keys) => keys.iter().all(|key| equality.iter().any(|e| e.eq_ignore_ascii_case(key))),
-            Self::Unknown => false,
-        }
-    }
-}
 
 /// A borrowed catalog row and its independently admitted layout. The row owns
 /// the predicate proof used for duplicate and redundant index comparisons.

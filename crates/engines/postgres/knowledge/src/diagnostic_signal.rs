@@ -43,6 +43,12 @@ impl PostgresDiagnosticSignal {
         key
     }
 
+    pub fn history_question(&self) -> culprit_model::i18n::Message {
+        match self {
+            Self::TransactionMetadataWait { .. } => culprit_model::message!("view.transaction_metadata.title"),
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         let Self::TransactionMetadataWait { key, statement_identity, .. } = self;
         key.is_valid() && key.request.is_some() && statement_identity.as_ref().is_none_or(NativeIdentity::is_valid)

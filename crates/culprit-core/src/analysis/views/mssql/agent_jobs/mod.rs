@@ -6,7 +6,6 @@ use crate::{
 };
 use culprit_model::{Result, reports::jobs::MAX_JOB_EXECUTION_ENTRIES};
 use culprit_mssql::agent_jobs::{AgentObservation, AgentRowRef};
-use std::collections::BTreeMap;
 pub(crate) mod agent;
 
 impl crate::analysis::views::jobs::NativeSchedule for MssqlAgentJobsSnapshot {

@@ -16,8 +16,8 @@ mod input;
 #[cfg(feature = "plan-codecs")]
 pub use codec::{
     MssqlPlan, RetainedActualPlan, clear_unrecorded_times, finish, is_empty, parse, parse_cached_definition_plan,
-    parse_native_statement, parse_retained_definition_plan, parse_statement_observed, scope, set_current_type_schema,
-    statement_types,
+    parse_native_statement, parse_retained_definition_plan, parse_statement_observed, runtime_input_pair, scope,
+    set_current_type_schema, statement_types,
 };
 #[cfg(feature = "plan-codecs")]
 pub use input::{CachedInputContext, original_statement_evidence, parse_cached_statement};

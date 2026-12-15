@@ -1,36 +1,18 @@
 //! Correlated job evidence is scoped to the exact selected capture. Index
 //! the original row positions only if an incident needs that history.
-use super::{Explanation, Result, SnapshotDataset, operational_point};
+use super::{Explanation, Result, SnapshotDataset};
 use crate::evidence::NativeProjection;
 use culprit_model::CaptureIdentity;
-use culprit_mssql::synthesis::agent_steps::FailedSteps;
-use culprit_postgres_knowledge::synthesis::timescale::TimescalePolicyCatalog;
 use std::{collections::HashMap, sync::OnceLock};
+
+pub(crate) trait RetainedJobContext<'a> {
+    fn annotate(&self, original: &'a NativeProjection<'a>, position: usize, answer: &mut Explanation) -> Result<()>;
+}
 
 pub(super) struct JobHistory<'a> {
     // ReferenceIndex first rejects duplicate identities and validates each
     // selected receipt's scope and manifest. Reuse its exact capture key.
-    captures: HashMap<&'a CaptureIdentity, OnceLock<Option<JobContext<'a>>>>,
-}
-
-enum JobContext<'a> {
-    Policies(TimescalePolicyCatalog<'a>),
-    Steps(FailedSteps<'a>),
-}
-
-impl<'a> JobContext<'a> {
-    fn from_original(original: &'a NativeProjection<'a>) -> Option<Self> {
-        let source = original.source();
-        let rows = original
-            .records()
-            .iter()
-            .enumerate()
-            .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
-        if let Some(scheduler) = source.timescale_original() {
-            return Some(Self::Policies(scheduler.policy_catalog(original.is_read_complete(), rows)));
-        }
-        source.agent_original()?.failed_steps(original.is_read_complete(), rows).map(Self::Steps)
-    }
+    captures: HashMap<&'a CaptureIdentity, OnceLock<Option<Box<dyn RetainedJobContext<'a> + 'a>>>>,
 }
 
 impl<'a> JobHistory<'a> {
@@ -50,12 +32,14 @@ impl<'a> JobHistory<'a> {
         answer: &mut Explanation,
     ) -> Result<()> {
         let Some(slot) = self.captures.get(original.capture()) else { return Ok(()) };
-        let reference = |index| original.reference(index);
-        match slot.get_or_init(|| JobContext::from_original(original)) {
-            Some(JobContext::Policies(policies)) => {
-                policies.annotate_failed_run(operational_point(original, position)?, answer, reference)
-            }
-            Some(JobContext::Steps(steps)) => steps.annotate(position, answer, reference),
+        let context = slot.get_or_init(|| {
+            let mut out = None;
+            crate::engines::native_spec_for_id(&original.source().target.engine())
+                .retained_job_context(original, &mut out);
+            out
+        });
+        match context {
+            Some(context) => context.annotate(original, position, answer),
             None => Ok(()),
         }
     }

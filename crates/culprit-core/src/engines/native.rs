@@ -12,11 +12,25 @@ pub(crate) type RedactedResourceCounters = (
     culprit_model::Result<Vec<culprit_model::native_counters::NativeCounterSet>>,
 );
 
+pub(crate) type DigestEventComparer<'a> = Box<
+    dyn Fn(
+            &culprit_model::finding::Finding<crate::FindingFacts>,
+            &culprit_model::finding::Finding<crate::FindingFacts>,
+            &culprit_model::identity::ScanReference,
+        ) -> Option<f64>
+        + 'a,
+>;
+
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
     /// The catalog layout determines which observations can prove a partition expiry.
     fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
         None
+    }
+
+    /// Typed cross-boundary refinement proofs derived from this owner's native snapshot sections.
+    fn refinement_inputs(&self, _snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
+        Default::default()
     }
 
     /// An engine must opt into comparing its retained plan measurements.
@@ -215,6 +229,360 @@ pub trait NativeEngineSpec: Send + Sync {
         _access: culprit_model::engine_access::EngineAccess,
     ) -> Option<culprit_check_kit::worker_queue::WorkerQueue> {
         None
+    }
+
+    /// Engine-declared worker/connection pressure wording; unregistered engines use neutral portable defaults.
+    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
+        culprit_checks::worker_pressure::WordsPolicy::NEUTRAL
+    }
+
+    /// Optional owner-specific invalid-index check sharing the `unused-index` slot.
+    fn invalid_index_check<'a>(
+        &self,
+        _source: crate::ResolvedSnapshot<'a>,
+        _scans: &culprit_checks::indexes::filter_groups::PreparedScans<'a>,
+    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 'a>>> {
+        Ok(None)
+    }
+
+    /// Optional owner-specific plan-cache check sharing the `query-family` slot.
+    fn query_family_companion<'a>(
+        &self,
+        _source: crate::ResolvedSnapshot<'a>,
+        _base: &'a culprit_model::SnapshotBase,
+    ) -> Option<Box<dyn culprit_check_kit::Check + 'a>> {
+        None
+    }
+
+    /// Statistic references recorded in a compiled native plan, if this engine retains them.
+    fn compiled_plan_statistics<'a>(
+        &self,
+        _plan: &'a culprit_portable_roster::BuiltinPlan,
+        _out: &mut Vec<(&'a culprit_model::PlanRelationName, &'a culprit_model::SqlIdent)>,
+    ) {
+    }
+
+    /// Catalog key layout (ordered vs hash-prefixed vs unknown) for an index on this engine.
+    fn index_key_layout<'a>(&self, _index: &'a crate::IndexStat) -> culprit_checks::indexes::catalog::KeyLayout<'a> {
+        culprit_checks::indexes::catalog::KeyLayout::Ordered
+    }
+
+    /// Explain this owner's retained cleanup population on a live or replayed snapshot.
+    fn explain_snapshot_cleanup(
+        &self,
+        _snapshot: &mut crate::SnapshotDraft,
+        _out: &mut Option<culprit_model::cleanup_report::CleanupReport>,
+    ) {
+    }
+
+    /// Project a native operational observation onto the commit-pipeline report.
+    fn commit_observation_fact(
+        &self,
+        body: &crate::ObservationBody,
+        original: culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal,
+        out: &mut Option<crate::CommitPipelineFact>,
+    ) {
+        *out = match body {
+            crate::ObservationBody::Engine(fact) => fact.commit_observation(original),
+            _ => None,
+        };
+    }
+
+    /// Optional owner-specific transaction/log-allocation increase accumulator for commit-pipeline views.
+    #[allow(private_interfaces)]
+    fn commit_log_increases<'a>(
+        &self,
+        _context: &culprit_protocol::NativeReadContext,
+        _observed_at: &str,
+        _out: &mut Option<Box<dyn crate::analysis::views::commit_pipeline::CommitLogIncreases<'a> + 'a>>,
+    ) {
+    }
+
+    /// Recorded operational event count attached to a finding for digest comparison, if supported by this engine.
+    fn digest_event_count(&self, _facts: &crate::FindingFacts, _metrics: &[culprit_model::Metric]) -> Option<f64> {
+        None
+    }
+
+    /// Positive counter increase comparer between two findings across digest baselines, if supported by this engine.
+    #[allow(private_interfaces)]
+    fn digest_event_comparer<'a>(
+        &self,
+        _snapshot: &'a crate::SnapshotDraft,
+        out: &mut Option<DigestEventComparer<'a>>,
+    ) {
+        *out = Some(Box::new(|_, _, _| None));
+    }
+
+    /// Native index create/drop recommendations retained on the snapshot for the digest view.
+    fn digest_native_indexes(
+        &self,
+        _snapshot: &crate::SnapshotDraft,
+        _indexes: &[culprit_model::catalog::IndexStat],
+        _findings: &[crate::Finding],
+        _creates: &mut Vec<culprit_model::reports::digest::DigestIndexCreate>,
+        _drops: &mut Vec<culprit_model::reports::digest::DigestIndexDrop>,
+    ) {
+    }
+
+    /// Optional owner-specific session census limitation derived from captured native session rows.
+    fn session_census_limitation(
+        &self,
+        _frame: &crate::telemetry::ActivityFrameEvidence<'_>,
+    ) -> Option<culprit_model::i18n::Message> {
+        None
+    }
+
+    /// `(session_database_id, session_database_name, request_database_id)` recorded on a census participant.
+    fn census_participant_databases<'a>(
+        &self,
+        _row: &'a crate::telemetry::ActivityObservation,
+    ) -> (Option<&'a str>, Option<&'a str>, Option<&'a str>) {
+        (None, None, None)
+    }
+
+    /// Append owner-specific native fields to a session census entry.
+    fn append_session_census_fields(
+        &self,
+        _row: &crate::telemetry::ActivityObservation,
+        _fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
+    ) {
+    }
+
+    /// Project a census row's client grouping facts for this engine.
+    fn project_session_client<'a>(
+        &self,
+        _row: &'a crate::telemetry::ActivityObservation,
+    ) -> Option<culprit_checks::views::session_census::client_groups::SessionFacts<'a>> {
+        None
+    }
+
+    /// Explain client groups and (when supported by this engine) recent client activity for a session census frame.
+    fn explain_session_client_groups(
+        &self,
+        frame: &crate::telemetry::ActivityFrameEvidence<'_>,
+    ) -> culprit_model::Result<culprit_checks::views::session_census::ClientReports> {
+        culprit_checks::views::session_census::client_groups::explain(
+            frame,
+            |row| {
+                Some(culprit_checks::views::session_census::client_groups::ClientObservation {
+                    facts: self.project_session_client(row)?,
+                    recent: None::<std::convert::Infallible>,
+                })
+            },
+            None,
+        )
+    }
+
+    /// Owner-specific coverage limitations for a replication snapshot.
+    fn replication_coverage_limitations(&self, _sources: &[culprit_model::StateSourceCoverage]) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Owner-specific replication conditions for one observation; never falls back to another engine's rules.
+    fn replication_conditions(
+        &self,
+        _row: &crate::telemetry::ReplicationObservation,
+        _out: &mut Vec<culprit_model::replication::ReplicationCondition>,
+    ) {
+    }
+
+    /// Owner-specific replication sample interpretation; returns `None` when unrecognized by this engine.
+    fn describe_replication_sample<'a>(
+        &self,
+        _row: &'a crate::telemetry::ReplicationObservation,
+        _out: &mut Option<(
+            culprit_check_kit::replication::Details,
+            Option<&'a culprit_model::replication::NativeReplicationSample>,
+        )>,
+    ) {
+    }
+
+    /// Validate an authenticated retained cleanup capture against this engine's source & partition rules.
+    fn verify_retained_cleanup_capture(
+        &self,
+        _source: &crate::telemetry::CollectionDescription,
+        _native: &crate::telemetry::StateSnapshotDescription,
+        _rows: &mut dyn Iterator<Item = &crate::Observation>,
+    ) -> culprit_model::Result<()> {
+        Err(culprit_model::error_detail::DeliveryProblem::Integrity.error())
+    }
+
+    /// Whether a captured source group in a retained cleanup capture contributes to this engine's cleanup report.
+    fn explains_retained_cleanup_source(
+        &self,
+        _source: &crate::telemetry::CollectionDescription,
+        _native: &crate::telemetry::StateSnapshotDescription,
+        _group_source: &str,
+    ) -> bool {
+        false
+    }
+
+    /// Whether this engine recognizes a native plan-definition snapshot dataset beyond portable `RetainedPlans`.
+    fn accepts_native_plan_dataset(&self, _dataset: crate::telemetry::SnapshotDataset) -> bool {
+        false
+    }
+
+    /// Explain a native cached-statement plan definition if recognized by this engine.
+    #[allow(private_interfaces)]
+    fn explain_native_plan_statement(
+        &self,
+        _definition: &crate::telemetry::ObjectDefinitionRecord,
+        _input: &crate::telemetry::catalog::BoundPlan<'_>,
+        _view: &culprit_checks::plan_presentation::cached::Presentation<
+            '_,
+            culprit_portable_roster::AnyNativePlan,
+            culprit_portable_roster::ExtendedEventsBatch,
+        >,
+        _engine_id: &culprit_model::EngineId,
+        _out: &mut Option<culprit_model::Result<crate::CachedPlanEntry>>,
+    ) {
+    }
+
+    /// Whether this engine projects an operational check snapshot from `dataset`.
+    fn supports_native_operational_dataset(&self, _dataset: crate::telemetry::NativeDataset) -> bool {
+        false
+    }
+
+    /// Populate a retained check snapshot from an engine-owned native operational dataset.
+    fn populate_native_operational(
+        &self,
+        _dataset: crate::telemetry::NativeDataset,
+        _original: &crate::evidence::NativeProjection<'_>,
+        _snapshot: &mut crate::SnapshotDraft,
+        _measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
+    ) -> culprit_model::Result<()> {
+        Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()))
+    }
+
+    /// Populate engine-owned operational/cleanup observations onto a retained check snapshot.
+    fn populate_operational_snapshot(
+        &self,
+        _original: &crate::evidence::NativeProjection<'_>,
+        _header: &crate::telemetry::StateSnapshotDescription,
+        _snapshot: &mut crate::SnapshotDraft,
+        _measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
+    ) -> culprit_model::Result<()> {
+        Ok(())
+    }
+
+    /// Summarize retained page-server read statistics across runtime rows if owned by this engine.
+    fn retained_page_summary(
+        &self,
+        _rows: &[culprit_evidence::original_projection::window::history::RuntimeRow<
+            '_,
+            crate::telemetry::TelemetryRecord,
+            culprit_mssql_portable::reports::page_reads::PageServerReadStatistics,
+        >],
+        _limitations: &mut Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
+    ) -> Option<Box<culprit_mssql_portable::reports::page_reads::PageServerReadSummary>> {
+        None
+    }
+
+    /// Prepare an engine-specific retained settings cohort when `metadata` uses an engine-owned cohort format.
+    fn prepare_retained_settings(
+        &self,
+        _metadata: &crate::telemetry::NativeSettingsContext,
+        _captured: &culprit_evidence::original_projection::settings::recorded::RecordedSettings<
+            '_,
+            crate::telemetry::TelemetryRecord,
+        >,
+        _database: Option<&culprit_model::DatabaseIdentity>,
+        _out: &mut Option<
+            culprit_model::Result<(culprit_protocol::settings::RecordedConfiguration, Option<crate::Observation>)>,
+        >,
+    ) {
+    }
+
+    /// Project a setting observation for catalog advice when `context` uses an engine-owned cohort format.
+    fn project_catalog_advice_setting(
+        &self,
+        _context: &crate::telemetry::NativeSettingsContext,
+        _value: &culprit_protocol::settings::SettingObservation,
+        _database_writable: Option<bool>,
+        _out: &mut Option<
+            Result<Option<culprit_model::catalog::Setting>, culprit_model::derived_diagnosis::DerivedContextIssue>,
+        >,
+    ) {
+    }
+
+    /// Project guarded retained statement-counter points joined with same-owner SQL definitions.
+    fn project_retained_statement_counters<'a>(
+        &self,
+        _counters: &'a culprit_evidence::original_projection::statements::CounterRoster<
+            'a,
+            crate::telemetry::TelemetryRecord,
+        >,
+        _originals: &[&'a crate::evidence::NativeProjection<'a>],
+        _out: &mut Option<(
+            Option<crate::Workload>,
+            Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
+            bool,
+            culprit_evidence::original_projection::finding::StatementEvidence,
+        )>,
+    ) -> culprit_model::Result<()> {
+        Ok(())
+    }
+
+    /// Extract a native query-history interval for an original-observation diagnostic episode, if owned by this engine.
+    fn episode_query_history_interval(
+        &self,
+        _episode: &crate::telemetry::DiagnosticEpisode,
+        _out: &mut Option<culprit_model::time::TelemetryInterval>,
+    ) {
+    }
+
+    /// Index an engine-owned `SnapshotDataset::Jobs` capture for incident explanation annotation.
+    #[allow(private_interfaces)]
+    fn retained_job_context<'a>(
+        &self,
+        _original: &'a crate::evidence::NativeProjection<'a>,
+        _out: &mut Option<
+            Box<
+                dyn crate::retained_synthesis::checks_synthesis::explanations::job_history::RetainedJobContext<'a> + 'a,
+            >,
+        >,
+    ) {
+    }
+
+    /// Limitation message to record when an answered `SourceReadAnswer`'s capture is absent from the incident bundle.
+    fn missing_source_read_answer_limitation(
+        &self,
+        _answer: &crate::telemetry::SourceReadAnswer,
+    ) -> Option<culprit_model::i18n::Message> {
+        None
+    }
+
+    /// Validate that a `SnapshotDataset::Native` row at `point` is well-formed for incident synthesis.
+    fn validate_native_incident_dataset(
+        &self,
+        _dataset: crate::telemetry::NativeDataset,
+        _point: Option<&crate::Observation>,
+    ) -> culprit_model::Result<()> {
+        Ok(())
+    }
+
+    /// Explain a `SnapshotDataset::Native` incident observation selected at `position`.
+    #[allow(private_interfaces)]
+    fn explain_native_incident_dataset(
+        &self,
+        _dataset: crate::telemetry::NativeDataset,
+        _original: &crate::evidence::NativeProjection<'_>,
+        _position: usize,
+        _engine: crate::retained_synthesis::retained_access::RetainedAccess<'_>,
+        _out: &mut crate::retained_synthesis::checks_synthesis::explanations::Explanation,
+    ) -> culprit_model::Result<()> {
+        Ok(())
+    }
+
+    /// Explain an engine-owned `LocalCaptureAnalysisKind` variant from a captured operational read.
+    fn explain_local_snapshot_report(
+        &self,
+        _kind: crate::LocalCaptureAnalysisKind,
+        _read: &crate::telemetry::CapturedOperationalRead,
+        _context: culprit_protocol::NativeReadContext,
+        _access: culprit_model::engine_access::EngineAccess,
+        _out: &mut Option<culprit_model::Result<crate::LocalSnapshotReport>>,
+    ) {
     }
 
     /// The same declaration accounts for the live scan and archived coverage.
@@ -787,6 +1155,49 @@ impl dyn NativeEngineSpec {
             &super::clickhouse::ClickHouse,
         ];
         specs.into_iter().any(|spec| spec.permits_settings_source(source, subject))
+    }
+
+    pub(crate) fn retained_page_summary_for_rows(
+        rows: &[culprit_evidence::original_projection::window::history::RuntimeRow<
+            '_,
+            crate::telemetry::TelemetryRecord,
+            culprit_mssql_portable::reports::page_reads::PageServerReadStatistics,
+        >],
+        limitations: &mut Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
+    ) -> Option<Box<culprit_mssql_portable::reports::page_reads::PageServerReadSummary>> {
+        let specs: [&dyn NativeEngineSpec; 6] = [
+            &super::mssql::Mssql,
+            &super::postgres::Postgres,
+            &super::yugabyte::Yugabyte,
+            &super::mysql::Mysql,
+            &super::sqlite::Sqlite,
+            &super::clickhouse::ClickHouse,
+        ];
+        specs.into_iter().find_map(|spec| spec.retained_page_summary(rows, limitations))
+    }
+
+    pub(crate) fn explain_local_snapshot_report_for_kind(
+        kind: crate::LocalCaptureAnalysisKind,
+        read: &crate::telemetry::CapturedOperationalRead,
+        context: culprit_protocol::NativeReadContext,
+        access: culprit_model::engine_access::EngineAccess,
+    ) -> Option<culprit_model::Result<crate::LocalSnapshotReport>> {
+        let specs: [&dyn NativeEngineSpec; 6] = [
+            &super::mssql::Mssql,
+            &super::postgres::Postgres,
+            &super::yugabyte::Yugabyte,
+            &super::mysql::Mysql,
+            &super::sqlite::Sqlite,
+            &super::clickhouse::ClickHouse,
+        ];
+        for spec in specs {
+            let mut out = None;
+            spec.explain_local_snapshot_report(kind, read, context.clone(), access, &mut out);
+            if out.is_some() {
+                return out;
+            }
+        }
+        None
     }
 }
 

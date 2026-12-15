@@ -1,7 +1,8 @@
-use super::{Pressure, Result, StorageRead, TelemetryRecord, invalid};
+use super::{Result, invalid};
+use crate::Pressure;
 use crate::SnapshotDraft as Snapshot;
 use crate::evidence::NativeProjection;
-use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
+use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription, StorageRead, TelemetryRecord};
 use culprit_evidence::original_projection::coverage::RetainedCoverage;
 use culprit_evidence::original_projection::finding::OperationalEvidence;
 use culprit_evidence::original_projection::state::CapturedRows;
@@ -90,66 +91,62 @@ fn populate_wait_counters(
     Ok(())
 }
 
-impl NativeDataset {
-    pub(super) fn operational_projection(self) -> Option<Projection> {
-        Some(match self.mssql()?.database_analysis()? {
-            DatabaseAnalysis::PlanCache => populate_plan_cache,
-            DatabaseAnalysis::Waits => populate_wait_counters,
-            DatabaseAnalysis::LastFullBackup => populate_backup_history,
-        })
-    }
+pub(crate) fn operational_projection(dataset: NativeDataset) -> Option<Projection> {
+    Some(match dataset.mssql()?.database_analysis()? {
+        DatabaseAnalysis::PlanCache => populate_plan_cache,
+        DatabaseAnalysis::Waits => populate_wait_counters,
+        DatabaseAnalysis::LastFullBackup => populate_backup_history,
+    })
 }
 
-impl Snapshot {
-    pub(super) fn apply_operational_population(
-        &mut self,
-        original: &NativeProjection<'_>,
-        header: &StateSnapshotDescription,
-        measured: &mut OperationalEvidence,
-    ) -> Result<()> {
-        let points = CapturedRows::<crate::Observation>::verified_points(original)?;
-        // Source names are local to the admitted engine, including on an empty read.
-        if self.server.engine != culprit_mssql::ID {
-            return Ok(());
-        }
-        let complete = original.is_read_complete();
-        let rows = || points.iter().map(|&(_, row)| row);
-        let cleanup = original.source().retained_cleanup(rows())?;
-        if let Some(oldest) = cleanup.oldest() {
-            self.pressure.get_or_insert_with(Pressure::default).oldest_transaction = Some(oldest);
-        }
-        if header.dataset == SnapshotDataset::Cleanup {
-            return culprit_evidence::original_projection::state::record_sources(
-                &mut self.sources,
-                &header.sources,
-                rows().map(|row| row.source.as_str()),
-                complete,
-            );
-        }
-        if header.dataset != SnapshotDataset::Operational {
-            return Ok(());
-        }
-        if header.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)) {
-            let storage = StorageRead::from_borrowed(original.source(), rows(), complete)?;
-            self.apply_retained_storage(storage)?;
-        }
-        let Some(&(position, _)) = points.iter().find(|(_, row)| row.source == DATABASE_PROPERTIES_SOURCE) else {
-            return Ok(());
-        };
-        let properties = DatabasePropertiesRead::from_rows(original.source(), rows(), complete)?;
-        if let Some(days) = properties.retained_integrity_check_days() {
-            measured.record(FindingCause::IntegrityCheckAge, position);
-            self.posture_or_insert_default()?.last_integrity_check_days = Some(days);
-            RetainedCoverage::record_posture(&mut self.sources)?;
-        }
-        Ok(())
+pub(crate) fn apply_operational_population(
+    snapshot: &mut Snapshot,
+    original: &NativeProjection<'_>,
+    header: &StateSnapshotDescription,
+    measured: &mut OperationalEvidence,
+) -> Result<()> {
+    let points = CapturedRows::<crate::Observation>::verified_points(original)?;
+    // Source names are local to the admitted engine, including on an empty read.
+    if snapshot.server.engine != culprit_mssql::ID {
+        return Ok(());
     }
+    let complete = original.is_read_complete();
+    let rows = || points.iter().map(|&(_, row)| row);
+    let cleanup = original.source().retained_cleanup(rows())?;
+    if let Some(oldest) = cleanup.oldest() {
+        snapshot.pressure.get_or_insert_with(Pressure::default).oldest_transaction = Some(oldest);
+    }
+    if header.dataset == SnapshotDataset::Cleanup {
+        return culprit_evidence::original_projection::state::record_sources(
+            &mut snapshot.sources,
+            &header.sources,
+            rows().map(|row| row.source.as_str()),
+            complete,
+        );
+    }
+    if header.dataset != SnapshotDataset::Operational {
+        return Ok(());
+    }
+    if header.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)) {
+        let storage = StorageRead::from_borrowed(original.source(), rows(), complete)?;
+        apply_retained_storage(snapshot, storage)?;
+    }
+    let Some(&(position, _)) = points.iter().find(|(_, row)| row.source == DATABASE_PROPERTIES_SOURCE) else {
+        return Ok(());
+    };
+    let properties = DatabasePropertiesRead::from_rows(original.source(), rows(), complete)?;
+    if let Some(days) = properties.retained_integrity_check_days() {
+        measured.record(FindingCause::IntegrityCheckAge, position);
+        snapshot.posture_or_insert_default()?.last_integrity_check_days = Some(days);
+        RetainedCoverage::record_posture(&mut snapshot.sources)?;
+    }
+    Ok(())
+}
 
-    fn apply_retained_storage(&mut self, storage: StorageRead) -> Result<()> {
-        for outcome in storage.source_outcomes()? {
-            RetainedCoverage::record(&mut self.sources, outcome);
-        }
-        self.set_spaces(storage.projected_spaces().collect());
-        crate::facts::mssql::set_storage_read(self, Some(Box::new(storage)))
+fn apply_retained_storage(snapshot: &mut Snapshot, storage: StorageRead) -> Result<()> {
+    for outcome in storage.source_outcomes()? {
+        RetainedCoverage::record(&mut snapshot.sources, outcome);
     }
+    snapshot.set_spaces(storage.projected_spaces().collect());
+    crate::facts::mssql::set_storage_read(snapshot, Some(Box::new(storage)))
 }

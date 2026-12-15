@@ -2,12 +2,12 @@
 use crate::evidence::NativeProjection;
 use crate::facts::EngineFact;
 use crate::retained_synthesis::{activity, operational_reports::SingleSource};
-use crate::telemetry::{NativeDiagnosticReport, ProviderIncident};
+use crate::telemetry::{NativeDataset, NativeDiagnosticReport, ProviderIncident};
 use culprit_checks::views::retained_failures::FailurePoint;
 use culprit_protocol::DeadlockEvent;
 use culprit_protocol::synthesis_output_budget::incident_queries::deduplicate;
 
-mod job_history;
+pub(crate) mod job_history;
 pub mod mssql;
 use super::IncidentReferences;
 use super::{
@@ -54,7 +54,7 @@ enum OriginalObservation<'a> {
     Cleanup,
     Failure(FailurePoint<'a>),
     Operational(&'static dyn OperationalProjection),
-    Native(mssql::IncidentSample<'a>),
+    Native(NativeDataset),
     Unavailable,
 }
 
@@ -175,7 +175,10 @@ fn from_report<'a>(
     }
 }
 
-fn operational_point<'a>(original: &'a NativeProjection<'a>, position: usize) -> Result<&'a crate::Observation> {
+pub(crate) fn operational_point<'a>(
+    original: &'a NativeProjection<'a>,
+    position: usize,
+) -> Result<&'a crate::Observation> {
     original
         .records()
         .get(position)
@@ -258,7 +261,11 @@ impl<'a> OriginalObservation<'a> {
                     Some(_) => return Err(locate_error!(invalid())),
                     None => Self::Unavailable,
                 },
-                Some(SnapshotDataset::Native(dataset)) => Self::Native(dataset.incident_sample(record.operational())?),
+                Some(SnapshotDataset::Native(dataset)) => {
+                    crate::engines::native_spec_for_id(&source.target.engine())
+                        .validate_native_incident_dataset(dataset, record.operational())?;
+                    Self::Native(dataset)
+                }
                 _ => Self::Unavailable,
             }
         };
@@ -286,7 +293,12 @@ impl<'a> OriginalObservation<'a> {
                 Ok(point.incident(report, original.reference(position)?))
             }
             Self::Operational(owner) => Ok(owner.explain_original(original, position)?.unwrap_or_default()),
-            Self::Native(sample) => sample.explain(original, position, engine),
+            Self::Native(dataset) => {
+                let mut out = Explanation::default();
+                crate::native_spec(engine.owner())
+                    .explain_native_incident_dataset(dataset, original, position, engine, &mut out)?;
+                Ok(out)
+            }
             Self::Unavailable => Ok(Explanation::default()),
         }
     }

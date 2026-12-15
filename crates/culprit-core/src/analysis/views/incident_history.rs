@@ -1,7 +1,7 @@
 //! Bind the concrete native signal and source-read answers to the shared history view.
 use crate::telemetry::{
     DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticRecoveryProof, DiagnosticReport, DiagnosticSignal,
-    MssqlDiagnosticSignal, PostgresDiagnosticSignal, SourceReadStageState,
+    SourceReadStageState,
 };
 use culprit_checks::views::incident_history::{Guidance, NativeLinks, ReportedEpisode};
 use culprit_model::{
@@ -89,22 +89,16 @@ impl ReportedEpisode for DiagnosticEpisode {
 fn question_label(signal: &DiagnosticSignal) -> Message {
     let kind = match signal {
         DiagnosticSignal::OriginalObservation { condition, .. } => return condition.investigation_label(),
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::WorkerStarvation { .. }) => {
-            return message!("view.worker_starvation.question");
-        }
         DiagnosticSignal::Activity { condition: ActivityCondition::LongRunning, .. } => "long-running",
         DiagnosticSignal::Activity { condition: ActivityCondition::Blocked, .. } => "blocked",
         DiagnosticSignal::Activity { condition: ActivityCondition::IdleBlocker, .. } => "idle-blocker",
         DiagnosticSignal::LockWait { .. } => "lock",
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::RequestMemory { .. }) => "memory",
         DiagnosticSignal::ClientResultOutput { .. } => return message!("view.output_grant_retention.title"),
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::CompilationAdmission { .. }) => "compilation",
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::LogRateGovernance { .. }) => "log",
-        DiagnosticSignal::Postgres(PostgresDiagnosticSignal::TransactionMetadataWait { .. }) => {
-            return message!("view.transaction_metadata.title");
-        }
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageWait { .. }) => "page",
-        DiagnosticSignal::Mssql(MssqlDiagnosticSignal::PageTaskWait { .. }) => "task-page",
+        DiagnosticSignal::Mssql(signal) => match signal.history_question() {
+            Ok(label) => return label,
+            Err(kind) => kind,
+        },
+        DiagnosticSignal::Postgres(signal) => return signal.history_question(),
     };
     message!("view.incident_history.condition", kind = MessageValue::keyword(kind))
 }

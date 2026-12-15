@@ -138,6 +138,118 @@ impl NativeEngineSpec for Yugabyte {
     fn permits_drift_index(&self, _target: Option<&crate::TableStat>, source: &crate::IndexStat) -> bool {
         source.docdb.is_some()
     }
+
+    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
+        use culprit_yugabyte_knowledge::family::connection_limit_words as connections;
+        culprit_checks::worker_pressure::WordsPolicy {
+            idle: Some(connections::idle),
+            fix: Some(connections::fix),
+            queue: None,
+        }
+    }
+
+    fn invalid_index_check<'a>(
+        &self,
+        source: crate::ResolvedSnapshot<'a>,
+        scans: &culprit_checks::indexes::filter_groups::PreparedScans<'a>,
+    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 'a>>> {
+        crate::analysis::checks::postgres::invalid_index_check(source, scans)
+    }
+
+    fn census_participant_databases<'a>(
+        &self,
+        row: &'a crate::telemetry::ActivityObservation,
+    ) -> (Option<&'a str>, Option<&'a str>, Option<&'a str>) {
+        let Some(crate::telemetry::SessionNativeContext::Postgres(native)) =
+            row.session_context.as_deref().and_then(|ctx| ctx.native.as_deref())
+        else {
+            return (None, None, None);
+        };
+        native.census_databases()
+    }
+
+    fn append_session_census_fields(
+        &self,
+        row: &crate::telemetry::ActivityObservation,
+        fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
+    ) {
+        if let Some(crate::telemetry::SessionNativeContext::Postgres(native)) =
+            row.session_context.as_deref().and_then(|ctx| ctx.native.as_deref())
+        {
+            native.append_census_fields(fields, &row.key);
+        }
+    }
+
+    fn project_session_client<'a>(
+        &self,
+        row: &'a crate::telemetry::ActivityObservation,
+    ) -> Option<culprit_checks::views::session_census::client_groups::SessionFacts<'a>> {
+        use culprit_checks::views::session_census::client_groups::SessionTimes;
+        let context = row.session_context.as_deref()?;
+        let crate::telemetry::SessionNativeContext::Postgres(native) = context.native.as_deref()? else {
+            return None;
+        };
+        Some(crate::analysis::views::session_census::build_session_facts(
+            row,
+            context,
+            native.client_database()?,
+            SessionTimes::BackendUtc { started: &row.key.session.generation },
+            None,
+        ))
+    }
+
+    fn replication_conditions(
+        &self,
+        row: &crate::telemetry::ReplicationObservation,
+        out: &mut Vec<culprit_model::replication::ReplicationCondition>,
+    ) {
+        if let Some((conditions, _)) = crate::analysis::views::replication::with_native_sample(
+            row,
+            culprit_yugabyte_knowledge::family::replica_view::conditions,
+        ) {
+            *out = conditions;
+        }
+    }
+
+    fn describe_replication_sample<'a>(
+        &self,
+        row: &'a crate::telemetry::ReplicationObservation,
+        out: &mut Option<(
+            culprit_check_kit::replication::Details,
+            Option<&'a culprit_model::replication::NativeReplicationSample>,
+        )>,
+    ) {
+        *out = crate::analysis::views::replication::with_native_sample(
+            row,
+            culprit_yugabyte_knowledge::family::replica_view::explain,
+        )
+        .map(|(details, sample)| (details, Some(sample)));
+    }
+
+    fn index_key_layout<'a>(&self, index: &'a crate::IndexStat) -> culprit_checks::indexes::catalog::KeyLayout<'a> {
+        culprit_yugabyte_knowledge::catalog_scan::index_key_layout(&index.kind, index.docdb.as_ref())
+    }
+}
+
+impl catalogs::CatalogProjection for culprit_yugabyte_knowledge::catalog_scan::archive::Archive {
+    fn project(
+        &mut self,
+        catalog: &mut catalogs::CatalogContext,
+        native: &crate::telemetry::StateSnapshotDescription,
+        input: u16,
+        original: &crate::evidence::NativeProjection<'_>,
+    ) -> culprit_model::Result<()> {
+        let projected = self.project_dataset(
+            &native.dataset,
+            catalogs::bindings::catalog_points(original),
+            catalogs::bindings::catalog_definitions(original),
+        );
+        catalog.bind_projection(native.dataset, input, projected)
+    }
+
+    fn finish(self: Box<Self>, catalog: &mut catalogs::CatalogContext) {
+        catalog.finish_constraint_issues();
+    }
 }
 
 fn qualified_query_retries(

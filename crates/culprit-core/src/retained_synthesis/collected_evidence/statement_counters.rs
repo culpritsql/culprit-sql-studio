@@ -1,11 +1,11 @@
-//! Guarded PostgreSQL statement-counter points join same-owner SQL definitions by exact native entry identity.
+//! Guarded statement-counter points join same-owner SQL definitions by exact native entry identity.
 //! Counter-only captures and unqualified scopes remain explicitly limited without inventing intervals or origins.
 
 use super::{
     AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
 };
 use crate::evidence::{NativeProjection, NativeRange};
-use crate::{WorkloadNative, telemetry::*};
+use crate::telemetry::*;
 use culprit_evidence::original_projection::{
     OriginalProjectionRecord,
     analysis::report_limitations,
@@ -14,7 +14,6 @@ use culprit_evidence::original_projection::{
 };
 use culprit_model::derived_diagnosis::{CollectedAnalysisLimit, CollectedAnalysisLimitation};
 use culprit_model::locate_error;
-use culprit_postgres_knowledge::synthesis::statement_counters::{CounterPoint, Population};
 use culprit_protocol::{
     CollectionTarget, StatementCounterRead, derived_diagnosis::DerivedFindingScope, query_definitions::QueryDefinition,
 };
@@ -68,20 +67,11 @@ pub fn analyze_statement_counters_in<'a>(
     let CollectionTarget::Database(database) = &primary.source().target else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    let Some(point) = guarded_point(&counters) else {
+    let mut projected = None;
+    crate::native_spec(engine.owner()).project_retained_statement_counters(&counters, originals, &mut projected)?;
+    let Some((workload, observations, partial, query_evidence)) = projected else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    let Some(selected) = counters.definitions::<NativeRange>(originals)? else {
-        return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
-    };
-    let Population { workload, limitations: observations, partial, evidence } = point.project(
-        selected.entries(),
-        selected.earlier().and_then(guarded_point),
-        || Ok(selected.open_baseline::<NativeRange>()?.and_then(guarded_point)),
-        |identity| counters.entry_id(identity),
-    )?;
-    let query_evidence = selected.bind(evidence)?;
-    let workload = WorkloadNative::default().join(workload)?;
     let analysis_key = primary.original().key()?;
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
@@ -97,8 +87,4 @@ pub fn analyze_statement_counters_in<'a>(
         finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
 
     Ok(StatementCounterOutcome::Evaluated(Box::new(EvaluatedStatementCounters { report, limitations, query_evidence })))
-}
-
-fn guarded_point<'a>(counters: &'a CounterRoster<'_, TelemetryRecord>) -> Option<CounterPoint<'a>> {
-    CounterPoint::guarded(&counters.read().coverage().source, counters.qualified_acquisition()?, counters.rows())
 }

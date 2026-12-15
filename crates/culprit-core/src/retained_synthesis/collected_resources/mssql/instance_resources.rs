@@ -13,14 +13,37 @@ use culprit_mssql_portable::capture::MssqlDataset;
 
 /// An independent original shared-instance point. This does not imply pressure on the selected database.
 pub fn instance_resources(capture: &EvidenceCapture) -> Result<CollectedResourceAnalysis<Box<InstanceResourceReport>>> {
+    instance_resources_impl(capture, None)
+}
+
+pub fn instance_resources_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedResourceAnalysis<Box<InstanceResourceReport>>> {
+    instance_resources_impl(capture, Some(roster))
+}
+
+fn instance_resources_impl(
+    capture: &EvidenceCapture,
+    roster: Option<&culprit_model::Roster>,
+) -> Result<CollectedResourceAnalysis<Box<InstanceResourceReport>>> {
     let dataset = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset;
     let report = match dataset {
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)) => {
             let original = CapturedState::reconstruct_selected(capture, dataset)?;
+            if let Some(roster) = roster {
+                roster.require(&capture.source().target.engine())?;
+                culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture), roster)?;
+            }
             crate::analysis::instance_resources::explain_captured(&original)?
         }
         SnapshotDataset::Operational | SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) => {
-            explain_rows(capture, dataset)?
+            let report = explain_rows(capture, dataset)?;
+            if let Some(roster) = roster {
+                roster.require(&capture.source().target.engine())?;
+                culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture), roster)?;
+            }
+            report
         }
         _ => return Err(DeliveryProblem::UnsupportedSchema.error()),
     };
@@ -55,13 +78,34 @@ pub fn process_cpu_interval(
     first: &EvidenceCapture,
     second: &EvidenceCapture,
 ) -> Result<culprit_mssql::resources::instance::report::ProcessCpuIntervalReport> {
-    let first = CapturedState::reconstruct_selected(
+    process_cpu_interval_impl(first, second, None)
+}
+
+pub fn process_cpu_interval_in(
+    first: &EvidenceCapture,
+    second: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<culprit_mssql::resources::instance::report::ProcessCpuIntervalReport> {
+    process_cpu_interval_impl(first, second, Some(roster))
+}
+
+fn process_cpu_interval_impl(
+    first: &EvidenceCapture,
+    second: &EvidenceCapture,
+    roster: Option<&culprit_model::Roster>,
+) -> Result<culprit_mssql::resources::instance::report::ProcessCpuIntervalReport> {
+    let first_read = CapturedState::reconstruct_selected(
         first,
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
     )?;
-    let second = CapturedState::reconstruct_selected(
+    let second_read = CapturedState::reconstruct_selected(
         second,
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)),
     )?;
-    compare_cpu_originals(&first, &second)
+    if let Some(roster) = roster {
+        roster.require(&first.source().target.engine())?;
+        roster.require(&second.source().target.engine())?;
+        culprit_evidence::original_projection::admit_captures_in([first, second], roster)?;
+    }
+    compare_cpu_originals(&first_read, &second_read)
 }

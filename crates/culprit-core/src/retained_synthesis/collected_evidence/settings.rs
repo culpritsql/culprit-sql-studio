@@ -8,9 +8,6 @@ use culprit_model::{
     derived_diagnosis::{CollectedAnalysisLimitation, DerivedContextIssue},
     locate_error,
 };
-use culprit_postgres_knowledge::settings::cohort::{
-    PostgresSettingsAcquisition, PostgresSettingsContext, PostgresSettingsRead,
-};
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
 use culprit_protocol::settings::{RecordedConfiguration, RecordedConfigurationCoverage};
 
@@ -54,25 +51,16 @@ impl<'a> SettingsProjection<'a> {
         let original = captured.original();
         let source = original.source();
         let metadata = source.observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
-        let (recorded, native) = match metadata.format {
-            NativeSettingsFormat::PostgresSettings => {
-                let read = PostgresSettingsRead {
-                    settings_context: PostgresSettingsContext::new(metadata.version.clone()),
-                    observations: captured.rows().cloned().collect(),
-                    population_complete: captured.is_complete(),
-                    acquisition: PostgresSettingsAcquisition::Completed {
-                        context: Box::new(captured.acquisition().clone()),
-                    },
-                };
-                if !read.is_valid() {
-                    return Err(locate_error!(invalid()));
-                }
-                (read.recorded_configuration(source.target.database()), Some(read.into()))
-            }
-            NativeSettingsFormat::MysqlGlobalVariables
-            | NativeSettingsFormat::MariaDbGlobalVariables
-            | NativeSettingsFormat::MssqlSettings
-            | NativeSettingsFormat::AzureSqlManagedInstanceSettings => (captured.project_rows(), None),
+        let mut prepared = None;
+        crate::engines::native_spec_for_id(&source.target.engine()).prepare_retained_settings(
+            metadata,
+            &captured,
+            source.target.database(),
+            &mut prepared,
+        );
+        let (recorded, native) = match prepared {
+            Some(result) => result?,
+            None => (captured.project_rows(), None),
         };
         Ok(Self { original, metadata, observed_until: captured.observed_until(), recorded, native })
     }

@@ -48,7 +48,7 @@ impl SingleSource<'_> {
 }
 
 impl MssqlCaptureAnalysis {
-    pub(super) fn explain_retained_read(
+    pub(crate) fn explain_retained_read(
         self,
         read: &CapturedOperationalRead,
         context: NativeReadContext,

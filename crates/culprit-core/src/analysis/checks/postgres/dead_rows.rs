@@ -13,7 +13,7 @@ check!(DeadRowsCheck: culprit_postgres_knowledge::dead_rows::DECLARATION, kit = 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> DeadRowsDiagnosis {
     DeadRowsDiagnosis::bind(Contributed::new(
         crate::analysis::portable::scan_origin(source, base),
-        super::super::maintenance::data_cleanup_holders(source.wire()),
+        super::data_cleanup_holders(source.wire()),
     ))
 }
 

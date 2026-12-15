@@ -55,7 +55,7 @@ struct Group<'source, 'session, R> {
 pub fn explain<'a, Row: ActivityFrameEntry + 'a, R, Source>(
     frame: &ActivityFrameEvidence<'a, Row, Source>,
     project: impl Fn(&'a Row) -> Option<ClientObservation<'a, R>>,
-    policy: RecentPolicy<R>,
+    policy: Option<RecentPolicy<R>>,
 ) -> culprit_model::Result<ClientReports> {
     let identities = frame.index().by_session();
     let observed = identities.len() as u32;
@@ -64,31 +64,35 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a, R, Source>(
         identities
             .iter()
             .filter(|(identity, _)| frame.has_session_generation_authority(identity))
-            .filter_map(|(_, rows)| consistent_session(rows, &project, &policy))
+            .filter_map(|(_, rows)| consistent_session(rows, &project, policy.as_ref()))
             .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
     Ok(ClientReports {
         captured: captured(verified, &sessions, observed),
-        recent: recent::explain(frame, &sessions, observed, &policy)?,
+        recent: recent::explain(frame, &sessions, observed, policy.as_ref())?,
     })
 }
 
 fn consistent_session<'a, Row: ActivityFrameEntry + 'a, R>(
     rows: &[&'a Row],
     project: &impl Fn(&'a Row) -> Option<ClientObservation<'a, R>>,
-    policy: &RecentPolicy<R>,
+    policy: Option<&RecentPolicy<R>>,
 ) -> Option<ClientSession<'a, R>> {
     let (&first, peers) = rows.split_first()?;
-    let ClientObservation { facts, mut recent } = project(first)?;
+    let ClientObservation { facts, recent } = project(first)?;
+    let mut recent = recent.filter(|_| policy.is_some());
     let mut requests = u32::from(first.activity_key().request.is_some());
     for &peer in peers {
         let candidate = project(peer)?;
         if candidate.facts != facts {
             return None;
         }
-        recent = recent.zip(candidate.recent).and_then(|(left, right)| (policy.combine)(left, right));
+        recent = match (policy, recent, candidate.recent) {
+            (Some(policy), Some(left), Some(right)) => (policy.combine)(left, right),
+            _ => None,
+        };
         requests += u32::from(peer.activity_key().request.is_some());
     }
     Some(ClientSession { facts, requests, recent })

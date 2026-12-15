@@ -94,6 +94,16 @@ const SHARED: &[Step] = &[
         report.project(|snapshot, _| super::connection_outcomes::explain(snapshot), SharedDetail::ConnectionOutcomes)
     }),
     PreparationSlot::new(35).bind(|report| report.project(super::statement_work::explain, SharedDetail::StatementWork)),
+    PreparationSlot::new(40).bind(|report| {
+        report.project(
+            |snapshot, access| {
+                let mut out = None;
+                crate::engines::native_spec(access.resolved()).explain_snapshot_cleanup(snapshot, &mut out);
+                out
+            },
+            SharedDetail::Cleanup,
+        )
+    }),
 ];
 
 static STEPS: LazyLock<std::result::Result<Vec<Contribute>, EngineRefusal>> = LazyLock::new(|| {

@@ -89,8 +89,9 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
     for (original, hidden) in s.indexes.iter().zip(&shared.indexes) {
         for (query, hidden_query) in s.queries().iter().zip(shared.queries()) {
             assert_eq!(
-                search_index(original).fits_filter(grammar, (&query.id, &query.text)),
-                search_index(hidden).fits_filter(grammar, (&hidden_query.id, &hidden_query.text))
+                search_index(original, &s.server.engine).fits_filter(grammar, (&query.id, &query.text)),
+                search_index(hidden, &shared.server.engine)
+                    .fits_filter(grammar, (&hidden_query.id, &hidden_query.text))
             );
         }
     }

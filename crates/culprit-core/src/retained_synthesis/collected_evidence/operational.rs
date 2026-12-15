@@ -1,15 +1,14 @@
 //! Database-scoped Operational, Cleanup, PlanCacheSummary, WaitCounters, and DeadlockHistory captures feed pure checks without a connection.
 
-use crate::SnapshotDraft as Snapshot;
-use crate::evidence::{NativeProjection, NativeRange};
-use culprit_evidence::original_projection::state::CapturedRows;
-mod mssql;
 use super::{
     AnalysisOrigin, AnalysisPolicy, Result, RetainedAccess, Roster, catalogs, finish_retained_report, invalid,
 };
-use crate::{Pressure, Report, telemetry::*};
+use crate::SnapshotDraft as Snapshot;
+use crate::evidence::{NativeProjection, NativeRange};
+use crate::{Report, telemetry::*};
 use culprit_evidence::original_projection::analysis::report_limitations;
 use culprit_evidence::original_projection::finding::OperationalEvidence;
+use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::derived_diagnosis::CollectedAnalysisLimitation;
 use culprit_model::locate_error;
 use culprit_protocol::derived_diagnosis::DerivedFindingScope;
@@ -22,11 +21,13 @@ pub struct RetainedOperationalAnalysis {
 }
 
 pub fn supports_operational(original: &NativeProjection<'_>) -> bool {
-    original.source().target.database().is_some()
-        && (original.source().observation.events().is_some()
-            || original.source().observation.snapshot().is_some_and(|snapshot| match snapshot.dataset {
+    let source = original.source();
+    source.target.database().is_some()
+        && (source.observation.events().is_some()
+            || source.observation.snapshot().is_some_and(|snapshot| match snapshot.dataset {
                 SnapshotDataset::Operational | SnapshotDataset::Cleanup => true,
-                SnapshotDataset::Native(dataset) => dataset.operational_projection().is_some(),
+                SnapshotDataset::Native(dataset) => crate::engines::native_spec_for_id(&source.target.engine())
+                    .supports_native_operational_dataset(dataset),
                 _ => false,
             }))
 }
@@ -113,15 +114,15 @@ pub(crate) fn analyze_operational_original_registered(
         }
         contributions = projection.contributions(&read)?;
     } else if let Some(header) = source.observation.snapshot() {
+        let spec = crate::native_spec(engine.owner());
         match header.dataset {
             SnapshotDataset::Operational | SnapshotDataset::Cleanup => {
-                snapshot.apply_operational_population(original, header, &mut measured)?;
+                CapturedRows::<crate::Observation>::verified_points(original)?;
+                spec.populate_operational_snapshot(original, header, &mut snapshot, &mut measured)?;
             }
-            SnapshotDataset::Native(dataset) => dataset
-                .operational_projection()
-                .ok_or_else(|| locate_error!(invalid()))?(
-                original, &mut snapshot, &mut measured
-            )?,
+            SnapshotDataset::Native(dataset) => {
+                spec.populate_native_operational(dataset, original, &mut snapshot, &mut measured)?;
+            }
             _ => return Err(locate_error!(invalid())),
         }
     } else if source.observation.events().is_some() {

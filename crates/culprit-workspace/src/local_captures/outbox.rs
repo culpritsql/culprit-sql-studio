@@ -219,11 +219,21 @@ impl OutboxCaptureReader {
         let boundary = self.projection_boundary.clone();
         match analysis.read_plan() {
             LocalCaptureReadPlan::IncidentHistory => {
+                let (roster, route_engine) = match &admitted_route {
+                    Some(route) => (route.roster.clone(), Some(route.owner.id())),
+                    None => (self.roster.clone(), None),
+                };
                 delivery
                     .with_completed_diagnostics(lookup, self.budget, operation, permit, move |capture| {
                         if capture.records().len() != capture.row_ordinals().len() {
                             return Err(invalid());
                         }
+                        super::require_owner(&capture.source().target.engine(), &roster, route_engine.as_ref())?;
+                        culprit_evidence::original_projection::admit_records_in(
+                            capture.source(),
+                            capture.records().iter(),
+                            &roster,
+                        )?;
                         let rows = capture
                             .records()
                             .iter()
@@ -261,9 +271,13 @@ impl OutboxCaptureReader {
                     .await
             }
             LocalCaptureReadPlan::ResourceSamples => {
+                let (roster, route_engine) = match &admitted_route {
+                    Some(route) => (route.roster.clone(), Some(route.owner.id())),
+                    None => (self.roster.clone(), None),
+                };
                 delivery
                     .with_completed_resource_samples(lookup, self.budget, operation, permit, move |capture| {
-                        let result = mssql::resource_samples(analysis, capture);
+                        let result = mssql::resource_samples(analysis, capture, &roster, route_engine.as_ref());
                         #[cfg(test)]
                         if let Some(boundary) = boundary {
                             boundary()?;
@@ -274,6 +288,10 @@ impl OutboxCaptureReader {
             }
 
             LocalCaptureReadPlan::Replication => {
+                let (roster, route_engine) = match &admitted_route {
+                    Some(route) => (route.roster.clone(), Some(route.owner.id())),
+                    None => (self.roster.clone(), None),
+                };
                 delivery
                     .with_completed_snapshot(
                         lookup,
@@ -282,6 +300,12 @@ impl OutboxCaptureReader {
                         operation,
                         permit,
                         move |capture| {
+                            super::require_owner(&capture.source().target.engine(), &roster, route_engine.as_ref())?;
+                            culprit_evidence::original_projection::admit_records_in(
+                                capture.source(),
+                                capture.records().iter(),
+                                &roster,
+                            )?;
                             let result = explain_replication(capture)
                                 .map(|read| LocalCapturedAnalysis::Replication(Box::new(read)));
                             #[cfg(test)]
@@ -294,6 +318,10 @@ impl OutboxCaptureReader {
                     .await
             }
             selection @ (LocalCaptureReadPlan::QueryRuntime | LocalCaptureReadPlan::QueryWaits) => {
+                let (roster, route_engine) = match &admitted_route {
+                    Some(route) => (route.roster.clone(), Some(route.owner.id())),
+                    None => (self.roster.clone(), None),
+                };
                 let selection = if matches!(selection, LocalCaptureReadPlan::QueryRuntime) {
                     crate::collector::outbox::QueryHistoryReadKind::Runtime
                 } else {
@@ -301,7 +329,9 @@ impl OutboxCaptureReader {
                 };
                 delivery
                     .with_completed_query_history(lookup, selection, self.budget, operation, permit, move |capture| {
-                        let result = explain_history(capture, analysis);
+                        super::require_owner(&capture.source().target.engine(), &roster, route_engine.as_ref())?;
+                        roster.admit_value(capture.source())?;
+                        let result = explain_history(capture, analysis, &roster);
                         #[cfg(test)]
                         if let Some(boundary) = boundary {
                             boundary()?;
@@ -318,9 +348,17 @@ impl OutboxCaptureReader {
                 delivery
                     .with_completed_snapshots(lookup, datasets, self.budget, operation, permit, move |capture| {
                         let owner = match admitted_owner {
-                            Some(owner) => owner,
+                            Some(owner) => {
+                                super::require_owner(&capture.source().target.engine(), &roster, Some(&owner.id()))?;
+                                owner
+                            }
                             None => roster.require(&capture.source().target.engine())?,
                         };
+                        culprit_evidence::original_projection::admit_records_in(
+                            capture.source(),
+                            capture.records().iter(),
+                            &roster,
+                        )?;
                         let result = explain_snapshot(capture, analysis, owner, &roster);
                         #[cfg(test)]
                         if let Some(boundary) = boundary {
@@ -331,9 +369,18 @@ impl OutboxCaptureReader {
                     .await
             }
             LocalCaptureReadPlan::Activity => {
+                let (roster, route_engine) = match &admitted_route {
+                    Some(route) => (route.roster.clone(), Some(route.owner.id())),
+                    None => (self.roster.clone(), None),
+                };
                 delivery
                     .with_completed_activity(lookup, self.budget, operation, permit, move |capture| {
+                        super::require_owner(&capture.source().target.engine(), &roster, route_engine.as_ref())?;
                         let original = blocking::local_read(capture)?;
+                        roster.admit_value(&original.source)?;
+                        for row in &original.rows {
+                            roster.admit_value(&row.observation)?;
+                        }
                         let report =
                             Box::new(culprit_core::analysis::session_census::explain_frame(&original.frame()?)?);
                         #[cfg(test)]
@@ -511,10 +558,14 @@ fn fragment_read(capture: CompletedQueryHistory, stream: TelemetryStream) -> Res
     CapturedQueryHistoryRead::from_exports(source, read, reference_coverage, clocks, rows.map(Ok), true)
 }
 
-fn explain_query_waits(capture: CompletedQueryHistory) -> Result<LocalQueryWaitFragments> {
+fn explain_query_waits(
+    capture: CompletedQueryHistory,
+    roster: &culprit_model::Roster,
+) -> Result<LocalQueryWaitFragments> {
     let connection = capture.connection().into();
     let bytes_read = capture.bytes_read();
     let read = Box::new(fragment_read(capture, TelemetryStream::QueryWaits)?);
+    roster.admit_value(&read)?;
     let report = Box::new(culprit_core::analysis::query_wait_fragments::explain(&read)?);
     Ok(LocalQueryWaitFragments { connection, read, report, bytes_read })
 }
@@ -522,16 +573,18 @@ fn explain_query_waits(capture: CompletedQueryHistory) -> Result<LocalQueryWaitF
 fn explain_history(
     capture: CompletedQueryHistory,
     analysis: LocalCaptureAnalysisKind,
+    roster: &culprit_model::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     match analysis {
-        LocalCaptureAnalysisKind::Mssql(kind) => mssql::history(capture, kind),
+        LocalCaptureAnalysisKind::Mssql(kind) => mssql::history(capture, kind, roster),
         LocalCaptureAnalysisKind::QueryWaitFragments => {
-            explain_query_waits(capture).map(|value| LocalCapturedAnalysis::QueryWaitFragments(Box::new(value)))
+            explain_query_waits(capture, roster).map(|value| LocalCapturedAnalysis::QueryWaitFragments(Box::new(value)))
         }
         LocalCaptureAnalysisKind::RuntimeFragments => {
             let connection = capture.connection().into();
             let bytes_read = capture.bytes_read();
             let read = Box::new(fragment_read(capture, TelemetryStream::QueryRuntime)?);
+            roster.admit_value(&read)?;
             let report = Box::new(culprit_core::analysis::query_runtime_fragments::explain(&read)?);
             Ok(LocalCapturedAnalysis::RuntimeFragments(Box::new(LocalRuntimeFragments {
                 connection,

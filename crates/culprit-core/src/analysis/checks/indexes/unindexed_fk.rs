@@ -47,7 +47,9 @@ pub(crate) fn unindexed_fk(snapshot: &Snapshot) -> Vec<Finding> {
 }
 
 pub(crate) fn fk_is_indexed(snapshot: &Snapshot, fk: &ForeignKey) -> bool {
-    snapshot.indexes_on(&fk.schema, &fk.table).any(|index| diagnosis::search_index(index).serves_foreign_key(fk))
+    snapshot
+        .indexes_on(&fk.schema, &fk.table)
+        .any(|index| diagnosis::search_index(index, &snapshot.server.engine).serves_foreign_key(fk))
 }
 
 #[cfg(test)]

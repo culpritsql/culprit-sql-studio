@@ -15,10 +15,10 @@ use std::collections::BTreeMap;
 
 impl<'a> CounterFrames<'a> {
     /// A changed or missing native owner excludes point facts but must still reach endpoint selection.
-    pub fn observe<Sample: OperationalSample + 'a>(
+    pub fn observe<Sample: OperationalSample<'a>>(
         &mut self,
         capture: &Capture<'a>,
-        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a str, &'a Sample)>,
+        rows: impl IntoIterator<Item = (&'a DiagnosticEvidenceRef, &'a str, Sample)>,
         classify: impl Fn(&str, &NativeCounterSet, &NativeCounterSample) -> Option<CommitPipelineCounterKind>,
         report: &mut CommitPipelineReport<Sample::Fact>,
     ) -> Result<()> {

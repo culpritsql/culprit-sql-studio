@@ -68,6 +68,11 @@ impl<D> DatasetFields<D> {
         self.supports_standalone_catalog() || matches!(self, Self::Settings | Self::Objects)
     }
 
+    /// Engine-neutral retained plan definitions shared across providers.
+    pub const fn is_portable_retained_plans(&self) -> bool {
+        matches!(self, Self::RetainedPlans)
+    }
+
     /// Narrow the installed native roster to one owner without using a wire name.
     /// A shared dataset is unchanged. An unrelated native owner has no projection.
     pub fn try_map_native<N>(self, project: impl FnOnce(D) -> Option<N>) -> Option<DatasetFields<N>> {

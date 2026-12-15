@@ -6,6 +6,14 @@ use culprit_protocol::reports::session_census_report::{SessionCensusField as Fie
 pub mod recent;
 
 impl MssqlSessionContext {
+    pub fn census_databases(&self) -> (Option<&str>, Option<&str>, Option<&str>) {
+        (
+            self.session_database_id.as_deref(),
+            self.session_database_name.as_deref(),
+            self.request_database_id.as_deref(),
+        )
+    }
+
     /// A reported zero remains visible on the original row but cannot identify a database for aggregation.
     pub fn client_database(&self) -> Option<SessionClientDatabase> {
         Some(SessionClientDatabase::CurrentSession {

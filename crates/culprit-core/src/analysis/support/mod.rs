@@ -31,8 +31,8 @@ use culprit_check_kit::workload_finding::QueryImpact;
 pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> Finding {
     let refine_role = match check {
         culprit_checks::heavy_query::ID => Some(FindingRole::HeavyQuery),
-        culprit_mssql::workload_advice::plan_regression::ID => Some(FindingRole::PlanRegression),
-        culprit_mssql::workload_advice::tuning::ID => Some(FindingRole::TuningAdvice),
+        "plan-regression" => Some(FindingRole::PlanRegression),
+        "tuning-advice" => Some(FindingRole::TuningAdvice),
         "parameter-sensitive" => Some(FindingRole::ParameterSensitive),
         "filtered-scan" => Some(FindingRole::FilteredScan),
         "missing-index" => Some(FindingRole::MissingIndex),
@@ -48,8 +48,8 @@ pub fn finding(check: &str, key: &str, category: Category, subject: Subject) -> 
         _ => None,
     };
     let explains_elapsed_time = match check {
-        culprit_mssql::workload_advice::plan_regression::ID
-        | culprit_mssql::workload_advice::tuning::ID
+        "plan-regression"
+        | "tuning-advice"
         | "scan-heavy"
         | "filtered-scan"
         | "missing-index"
@@ -105,24 +105,21 @@ pub fn apply_query_impact(f: &mut Finding, impact: &QueryImpact) {
     f.impact.set_keyed_label(key!("support.impact.share"), format::database_time_share(impact.share));
 }
 
-use culprit_mssql::included_columns::LargeIncludes;
-
 /// Keep the existing observation and its table's stored allocation together.
 pub(crate) fn large_includes_in(
     snapshot: &Snapshot,
-    engine: EngineId,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
+    id: &EngineId,
     schema: &str,
     table: &str,
     include: &mut Vec<String>,
-) -> Option<LargeIncludes> {
+) -> Option<culprit_model::i18n::Message> {
     let table_row = snapshot.table(schema, table);
-    culprit_mssql::included_columns::assess_for_engine(
-        &engine,
+    policies.omit_large_included_columns(
+        id,
         &snapshot.columns,
-        table_row.and_then(|t| t.lob_bytes),
-        table_row.and_then(|t| t.overflow_bytes),
-        schema,
-        table,
+        (table_row.and_then(|t| t.lob_bytes), table_row.and_then(|t| t.overflow_bytes)),
+        (schema, table),
         include,
     )
 }
@@ -130,12 +127,13 @@ pub(crate) fn large_includes_in(
 /// [`large_includes_in`], and the sentence that says what was left out.
 pub(crate) fn drop_large_includes_in(
     snapshot: &Snapshot,
-    id: EngineId,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
+    id: &EngineId,
     schema: &str,
     table: &str,
     include: &mut Vec<String>,
 ) -> Option<String> {
-    large_includes_in(snapshot, id, schema, table, include).map(|l| l.note(schema, table))
+    large_includes_in(snapshot, policies, id, schema, table, include).map(|message| message.render())
 }
 
 #[cfg(test)]
@@ -262,10 +260,7 @@ pub fn counter_rate_per_day(snapshot: &Snapshot, total: f64) -> Option<f64> {
     culprit_check_kit::settings::counter_rate_per_day(snapshot.pressure.as_ref().and_then(|p| p.uptime_hours), total)
 }
 
-pub fn counter_days_since(snapshot: &Snapshot, reset: &culprit_model::time::ResetMarker) -> Option<f64> {
-    culprit_check_kit::settings::counter_days_since(reset, &snapshot.taken_at)
-}
-
+#[cfg(test)]
 pub fn counter_rate_per_day_since(
     snapshot: &Snapshot,
     total: f64,
@@ -301,26 +296,13 @@ pub fn log_next_waits_in(
     log_lock_waits(&snapshot.server, &snapshot.settings, slower_than, profile)
 }
 
-// Cut 5: moves to engine knowledge dispatch (Postgres / MySQL lock capture).
 pub(crate) fn log_lock_waits(
     server: &culprit_model::ServerInfo,
     settings: &[culprit_model::catalog::Setting],
     slower_than: Option<f64>,
     profile: &culprit_model::Profile,
 ) -> LockHolder {
-    use culprit_model::LockCapture;
-    let Ok(policy) = profile.server_policy(server) else {
-        return LockHolder { lead: String::new(), sql: None };
-    };
-    match profile.lock_history(policy).capture {
-        LockCapture::Existing(message) => LockHolder { lead: culprit_model::i18n::t(message, &[]), sql: None },
-        LockCapture::LogLockWaits => {
-            culprit_postgres_knowledge::lock_capture::log_next_waits(server, settings, slower_than, profile)
-        }
-        LockCapture::SlowQueryLog => {
-            culprit_mysql_knowledge::lock_capture::log_next_waits(server, settings, slower_than, profile)
-        }
-    }
+    crate::engines::builtin_analysis_policies().log_lock_waits(server, settings, slower_than, profile)
 }
 
 fn lock_advice(snapshot: &Snapshot, query: &QueryStat, waits: Option<f64>) -> culprit_check_kit::evidence::LockAdvice {
@@ -332,11 +314,22 @@ fn lock_advice(snapshot: &Snapshot, query: &QueryStat, waits: Option<f64>) -> cu
     )
 }
 
+#[cfg(test)]
 pub fn find_lock_holder_in(
     snapshot: &Snapshot,
     q: &QueryStat,
     waits: Option<f64>,
     profile: &culprit_model::Profile,
+) -> LockHolder {
+    find_lock_holder_with_policies(snapshot, q, waits, profile, crate::engines::builtin_analysis_policies())
+}
+
+pub(crate) fn find_lock_holder_with_policies(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    waits: Option<f64>,
+    profile: &culprit_model::Profile,
+    policies: &culprit_check_kit::engine_policy::AnalysisPolicies,
 ) -> LockHolder {
     culprit_check_kit::lock_advice::words(
         lock_advice(snapshot, q, waits),
@@ -346,6 +339,6 @@ pub fn find_lock_holder_in(
         snapshot.workload.as_ref(),
         q,
         waits,
-        log_lock_waits,
+        |server, settings, slower, profile| policies.log_lock_waits(server, settings, slower, profile),
     )
 }

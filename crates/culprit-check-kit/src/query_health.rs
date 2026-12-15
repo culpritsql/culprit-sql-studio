@@ -103,6 +103,7 @@ pub enum ImageCompression {
 pub struct StatementPolicy {
     pub family: crate::workload_family::FamilyPolicy,
     pub failures: Option<FailureSource>,
+    pub log_lock_waits: Option<CaptureWords>,
     pub image_compression: fn(&[Setting]) -> Option<ImageCompression>,
     pub read_versioning_disabled: fn(&[Setting]) -> bool,
     /// The current threshold qualifies recorded log samples, never their historical coverage.
@@ -114,6 +115,7 @@ impl StatementPolicy {
     pub const EMPTY: Self = Self {
         family: crate::workload_family::FamilyPolicy::OBSERVED_ONLY,
         failures: None,
+        log_lock_waits: None,
         image_compression: |_| None,
         read_versioning_disabled: |_| false,
         slow_log_threshold_ms: |_| None,

@@ -77,6 +77,20 @@ pub fn parse_retained_definition_plan(
     Definition::Retained(definition).bind(source)?.parse()
 }
 
+/// Rebind raw runtime inputs through the owner's parser before comparison.
+pub fn runtime_input_pair<'a>(
+    a: (&'a culprit_model::plan::PortablePlan, Option<&'a MssqlPlanFacts>),
+    b: (&'a culprit_model::plan::PortablePlan, Option<&'a MssqlPlanFacts>),
+) -> culprit_plans::plan_compare::NativeRuntimeInputPair<'a> {
+    use culprit_plans::plan_compare::{NativeRuntimeInputPair, NativeRuntimeInputRelation};
+    let relation = match plan::runtime_input_relation(a, b) {
+        plan::NativeRuntimeInputRelation::Same => NativeRuntimeInputRelation::Same,
+        plan::NativeRuntimeInputRelation::Different => NativeRuntimeInputRelation::Different,
+        plan::NativeRuntimeInputRelation::Unavailable => NativeRuntimeInputRelation::Unavailable,
+    };
+    NativeRuntimeInputPair::from_native(a.0, b.0, relation)
+}
+
 impl StoredStatement<'_> {
     /// Preserve a malformed or ambiguous native plan as an unavailable view.
     /// Contradictory original proofs invalidate the read, even if XML parsing succeeded.

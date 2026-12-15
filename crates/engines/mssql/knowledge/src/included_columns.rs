@@ -66,6 +66,22 @@ pub fn assess(
 }
 
 /// Keep the existing observation and its table's stored allocation together.
+pub fn omit_large_message(
+    catalog: &[ColumnInfo],
+    lob_bytes: Option<f64>,
+    overflow_bytes: Option<f64>,
+    schema: &str,
+    table: &str,
+    include: &mut Vec<String>,
+) -> Option<Message> {
+    let apart = match (lob_bytes, overflow_bytes) {
+        (None, None) => None,
+        (lob, overflow) => Some(lob.unwrap_or(0.0) + overflow.unwrap_or(0.0)),
+    };
+    assess(catalog, schema, table, include, apart).map(|large| large.message(schema, table))
+}
+
+/// Keep the existing observation and its table's stored allocation together.
 pub fn assess_for_engine(
     engine: &culprit_model::EngineId,
     catalog: &[ColumnInfo],

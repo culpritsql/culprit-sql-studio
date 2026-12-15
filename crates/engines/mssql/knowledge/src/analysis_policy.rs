@@ -35,6 +35,8 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         culprit_model::resources::signal_id::POOLED_REUSE,
         culprit_model::resources::signal_id::SESSIONS_ABANDONED,
     ],
+    omit_large_included_columns: Some(crate::included_columns::omit_large_message),
+    dead_explains_bloat: None,
 };
 
 pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {

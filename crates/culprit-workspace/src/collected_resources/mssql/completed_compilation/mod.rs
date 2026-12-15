@@ -28,7 +28,7 @@ impl CompletedCompilationAnalysis {
 /// separate explicit actions; the physical execution header never replaces Query Store's Target data context.
 pub fn completed_compilation(
     original: CompletedSnapshot,
-    owner: culprit_model::ResolvedEngine,
+    roster: &culprit_model::Roster,
 ) -> Result<CompletedCompilationAnalysis> {
     let source = original.source();
     let native = source.observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
@@ -49,6 +49,8 @@ pub fn completed_compilation(
         .collect::<Result<Vec<_>>>()?;
     let outcome = culprit_model::coverage::read_outcome(coverage, rows.len(), original.is_read_complete())?;
     let context = source.snapshot_read_context()?;
+    let owner = roster.require(&source.target.engine())?;
+    culprit_evidence::original_projection::admit_records_in(source, original.records().iter(), roster)?;
     let report = culprit_core::analysis::compilation::explain(CompilationEvidence {
         engine: culprit_model::engine_access::EngineAccess::admitted(owner),
         context: Some(&context),

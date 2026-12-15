@@ -24,4 +24,6 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
         culprit_model::resources::signal_id::SESSION_LENGTH,
         culprit_model::resources::signal_id::SESSIONS_ABANDONED,
     ],
+    omit_large_included_columns: None,
+    dead_explains_bloat: None,
 };

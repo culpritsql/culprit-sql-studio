@@ -6,12 +6,14 @@ pub(crate) mod agent_jobs;
 pub mod backup_history;
 pub mod cache_entry_memory;
 pub mod columnstore_rowgroups;
+pub(crate) mod commit_increases;
 pub mod compilation;
 #[cfg(test)]
 mod compiler_admission {
     mod tests;
 }
 pub mod completed_spills;
+pub mod configured_log_rates;
 pub(crate) mod file_summary;
 pub mod hyperscale_log_components;
 pub mod index_configuration;
@@ -38,6 +40,7 @@ pub mod query_wait_fragments;
 #[cfg(test)]
 mod replication;
 pub mod request_memory;
+pub mod statement_grants;
 pub mod storage;
 pub mod suspect_pages;
 pub mod table_catalog;

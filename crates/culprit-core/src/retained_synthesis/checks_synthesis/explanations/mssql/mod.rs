@@ -117,31 +117,62 @@ pub fn holders(original: &NativeProjection<'_>, position: usize) -> Result<Expla
 }
 
 /// The source owner selects a family. Bind only the locator carried by that family's native row.
-pub(super) enum IncidentSample<'a> {
+pub(crate) enum IncidentSample<'a> {
     TaskSpace(&'a TaskSpaceObservation),
     MemoryFailure(u32),
     NoExplanation,
 }
 
-impl NativeDataset {
-    pub(super) fn incident_sample(self, point: Option<&crate::Observation>) -> Result<IncidentSample<'_>> {
-        use crate::facts::MssqlFact;
-        let Some(family) = self.mssql().and_then(DatasetRules::incident_family) else {
-            return Ok(IncidentSample::NoExplanation);
-        };
-        let point = point.ok_or_else(|| locate_error!(invalid()))?;
-        let Some(EngineFact::Mssql(fact)) = point.body.engine_fact() else {
-            return Err(locate_error!(invalid()));
-        };
-        match (family, fact) {
-            (IncidentFamily::TaskSpace, MssqlFact::TaskSpace(task)) => Ok(IncidentSample::TaskSpace(task)),
-            (IncidentFamily::MemoryFailures, _) => fact
-                .memory_failure_point()
-                .map(|failure| IncidentSample::MemoryFailure(failure.position))
-                .ok_or_else(|| locate_error!(invalid())),
-            _ => Err(locate_error!(invalid())),
-        }
+struct MssqlAgentJobContext<'a>(culprit_mssql::synthesis::agent_steps::FailedSteps<'a>);
+
+impl<'a> super::job_history::RetainedJobContext<'a> for MssqlAgentJobContext<'a> {
+    fn annotate(&self, original: &'a NativeProjection<'a>, position: usize, answer: &mut Explanation) -> Result<()> {
+        self.0.annotate(position, answer, |index| original.reference(index))
     }
+}
+
+pub(crate) fn retained_job_context<'a>(
+    original: &'a NativeProjection<'a>,
+) -> Option<Box<dyn super::job_history::RetainedJobContext<'a> + 'a>> {
+    let rows = original
+        .records()
+        .iter()
+        .enumerate()
+        .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
+    let steps = original.source().agent_original()?.failed_steps(original.is_read_complete(), rows)?;
+    Some(Box::new(MssqlAgentJobContext(steps)))
+}
+
+pub(crate) fn incident_sample(
+    dataset: NativeDataset,
+    point: Option<&crate::Observation>,
+) -> Result<IncidentSample<'_>> {
+    use crate::facts::MssqlFact;
+    let Some(family) = dataset.mssql().and_then(DatasetRules::incident_family) else {
+        return Ok(IncidentSample::NoExplanation);
+    };
+    let point = point.ok_or_else(|| locate_error!(invalid()))?;
+    let Some(EngineFact::Mssql(fact)) = point.body.engine_fact() else {
+        return Err(locate_error!(invalid()));
+    };
+    match (family, fact) {
+        (IncidentFamily::TaskSpace, MssqlFact::TaskSpace(task)) => Ok(IncidentSample::TaskSpace(task)),
+        (IncidentFamily::MemoryFailures, _) => fact
+            .memory_failure_point()
+            .map(|failure| IncidentSample::MemoryFailure(failure.position))
+            .ok_or_else(|| locate_error!(invalid())),
+        _ => Err(locate_error!(invalid())),
+    }
+}
+
+pub(crate) fn explain_incident_dataset(
+    dataset: NativeDataset,
+    original: &NativeProjection<'_>,
+    position: usize,
+    access: RetainedAccess<'_>,
+) -> Result<Explanation> {
+    let point = original.records().get(position).and_then(|row| row.row().record.operational());
+    incident_sample(dataset, point)?.explain(original, position, access)
 }
 
 impl IncidentSample<'_> {
@@ -198,7 +229,7 @@ impl super::SelectedReport<'_, '_> {
 
 #[cfg(test)]
 mod dataset_tests {
-    use super::{IncidentSample, NativeDataset};
+    use super::{IncidentSample, NativeDataset, incident_sample};
     use crate::test_support::captures;
     use culprit_mssql_portable::capture::MssqlDataset;
 
@@ -211,15 +242,15 @@ mod dataset_tests {
         let task_dataset = NativeDataset::Mssql(MssqlDataset::TaskSpace);
         let memory_dataset = NativeDataset::Mssql(MssqlDataset::MemoryFailures);
         assert!(
-            matches!(task_dataset.incident_sample(Some(task)), Ok(IncidentSample::TaskSpace(row)) if row.key().unwrap() == task.key)
+            matches!(incident_sample(task_dataset, Some(task)), Ok(IncidentSample::TaskSpace(row)) if row.key().unwrap() == task.key)
         );
-        assert!(matches!(memory_dataset.incident_sample(Some(memory)), Ok(IncidentSample::MemoryFailure(_))));
-        assert!(task_dataset.incident_sample(Some(memory)).is_err());
-        assert!(memory_dataset.incident_sample(Some(task)).is_err());
-        assert!(task_dataset.incident_sample(None).is_err());
-        assert!(memory_dataset.incident_sample(None).is_err());
+        assert!(matches!(incident_sample(memory_dataset, Some(memory)), Ok(IncidentSample::MemoryFailure(_))));
+        assert!(incident_sample(task_dataset, Some(memory)).is_err());
+        assert!(incident_sample(memory_dataset, Some(task)).is_err());
+        assert!(incident_sample(task_dataset, None).is_err());
+        assert!(incident_sample(memory_dataset, None).is_err());
         assert!(matches!(
-            NativeDataset::Mssql(MssqlDataset::WaitCounters).incident_sample(None),
+            incident_sample(NativeDataset::Mssql(MssqlDataset::WaitCounters), None),
             Ok(IncidentSample::NoExplanation)
         ));
     }

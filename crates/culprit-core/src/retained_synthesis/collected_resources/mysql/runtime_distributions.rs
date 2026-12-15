@@ -10,6 +10,20 @@ use culprit_mysql_portable::reports::RuntimeDistributionReport;
 pub fn runtime_distributions(
     capture: &EvidenceCapture,
 ) -> Result<CollectedResourceAnalysis<RuntimeDistributionReport>> {
+    runtime_distributions_impl(capture, None)
+}
+
+pub fn runtime_distributions_in(
+    capture: &EvidenceCapture,
+    roster: &culprit_model::Roster,
+) -> Result<CollectedResourceAnalysis<RuntimeDistributionReport>> {
+    runtime_distributions_impl(capture, Some(roster))
+}
+
+fn runtime_distributions_impl(
+    capture: &EvidenceCapture,
+    roster: Option<&culprit_model::Roster>,
+) -> Result<CollectedResourceAnalysis<RuntimeDistributionReport>> {
     let inputs = CapturedState::sources(
         capture,
         SnapshotDataset::Native(NativeDataset::Mysql(MysqlDataset::RuntimeDistributions)),
@@ -28,6 +42,10 @@ pub fn runtime_distributions(
         }
         sources.push(input.outcome()?);
         observations.extend(input.into_rows());
+    }
+    if let Some(roster) = roster {
+        roster.require(&capture.source().target.engine())?;
+        culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture), roster)?;
     }
     let report = culprit_core::analysis::runtime_distributions::explain(&observations, &sources)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;

@@ -1,6 +1,8 @@
 //! Supply admitted statement and catalog evidence to the portable workload diagnosis.
 
-use super::{Finding, LockHolder, QueryStat, check_query_plan, find_lock_holder_in};
+#[cfg(test)]
+use super::find_lock_holder_in;
+use super::{Finding, LockHolder, QueryStat, check_query_plan};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
 use crate::{ResolvedSnapshot, analysis::plan_presentation::PlanInput};
@@ -68,7 +70,13 @@ impl Observations for Readings<'_> {
     }
 
     fn lock_holder(&self, position: usize) -> LockHolder {
-        find_lock_holder_in(self.snapshot, &self.snapshot.queries()[position], None, self.access.profile())
+        crate::analysis::support::find_lock_holder_with_policies(
+            self.snapshot,
+            &self.snapshot.queries()[position],
+            None,
+            self.access.profile(),
+            self.policies,
+        )
     }
 }
 
@@ -88,7 +96,10 @@ pub(crate) fn late_filter_rewrite_in(
     let catalog = RewriteCatalog {
         plan: input.policy().plan,
         database: &snapshot.server.database,
-        indexes: snapshot.indexes.iter().map(crate::analysis::indexes::diagnosis::search_index),
+        indexes: snapshot
+            .indexes
+            .iter()
+            .map(|index| crate::analysis::indexes::diagnosis::search_index(index, &snapshot.server.engine)),
         qualified,
     };
     catalog.statement_rewrite(q, input.portable())

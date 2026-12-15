@@ -34,6 +34,60 @@ pub struct AgentReportPresentation {
     pub limitations: Vec<ReportText>,
 }
 
+pub struct AgentSnapshotPresentation<Entry, Source> {
+    pub presentation: AgentReportPresentation,
+    pub entries: Vec<Entry>,
+    pub sources: Vec<Source>,
+    pub native_rows: u32,
+    pub observed_rows: u32,
+    pub entries_limited: bool,
+}
+
+pub fn present_snapshot<'a, Row: 'a, Entry, Source>(
+    metadata: &MssqlAgentJobsMetadata,
+    sources: &'a [culprit_model::StateSourceCoverage],
+    observations: &'a [Row],
+    (read_complete, limit): (bool, usize),
+    row_fields: impl Fn(&'a Row) -> (&'a str, &'a str, Option<AgentRowRef<'a>>),
+    build_entry: impl Fn(&'a Row, AgentEntryPresentation) -> Result<Entry>,
+    build_source: impl Fn(&'a culprit_model::StateSourceCoverage, usize, bool) -> Result<Source>,
+) -> Result<AgentSnapshotPresentation<Entry, Source>> {
+    let mut rows = observations.iter().collect::<Vec<_>>();
+    rows.sort_by(|left, right| {
+        let (left_source, left_key, left_agent) = row_fields(left);
+        let (right_source, right_key, right_agent) = row_fields(right);
+        (priority(left_agent), left_source, left_key).cmp(&(priority(right_agent), right_source, right_key))
+    });
+    let entries = rows
+        .iter()
+        .take(limit)
+        .map(|row| {
+            let (_, _, agent_row) = row_fields(row);
+            let presented = present_entry(agent_row.ok_or_else(|| locate_error!(invalid()))?);
+            build_entry(row, presented)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+    for row in observations {
+        let (source, _, _) = row_fields(row);
+        *counts.entry(source).or_default() += 1;
+    }
+    let presented_sources = sources
+        .iter()
+        .map(|source| build_source(source, counts.get(source.source.as_str()).copied().unwrap_or(0), read_complete))
+        .collect::<Result<Vec<_>>>()?;
+    let entries_limited = rows.len() > limit;
+    let presentation = present_report(metadata, observations.len(), read_complete, entries_limited);
+    Ok(AgentSnapshotPresentation {
+        presentation,
+        entries,
+        sources: presented_sources,
+        native_rows: sources.iter().map(|source| source.records).sum(),
+        observed_rows: observations.len() as u32,
+        entries_limited,
+    })
+}
+
 pub struct QualifiedAgentWindow {
     pub agent_session_id: String,
     pub observed_from: String,

@@ -60,6 +60,22 @@ impl BackendSample {
         self.database_oid.as_deref().filter(|_| self.is_client_backend())
     }
 
+    pub fn census_databases(&self) -> (Option<&str>, Option<&str>, Option<&str>) {
+        (self.database_oid.as_deref(), self.database_name.as_deref(), None)
+    }
+
+    pub fn client_database(&self) -> Option<culprit_protocol::reports::session_census_report::SessionClientDatabase> {
+        client_database(self.backend_type.as_deref(), self.database_oid.as_deref(), self.database_name.as_deref())
+    }
+
+    pub fn append_census_fields(
+        &self,
+        fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
+        key: &ActivityKey,
+    ) {
+        append_census_fields(fields, key, self.backend_type.as_deref());
+    }
+
     pub fn fits_session(&self, lifecycle: SessionLifecycle, key: &ActivityKey, idle: bool) -> bool {
         lifecycle == Self::lifecycle(idle) && self.is_valid(key, idle)
     }

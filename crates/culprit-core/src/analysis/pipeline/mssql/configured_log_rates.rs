@@ -1,9 +1,13 @@
-use super::{admit_explanation, t};
+use super::{admit_explanation, owns_snapshot};
 use crate::SnapshotDraft as Snapshot;
+use culprit_model::t;
 
 pub(super) fn explain(
     snapshot: &mut Snapshot,
 ) -> Option<Box<culprit_mssql::configured_log_rates::ConfiguredLogRateReport>> {
+    if !owns_snapshot(snapshot) {
+        return None;
+    }
     snapshot.pressure.as_ref()?.native.configured_log_rates.as_ref()?;
     let result = crate::analysis::configured_log_rates::explain_snapshot(snapshot).and_then(|report| {
         report

@@ -6,7 +6,6 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::checks::context::CheckContext;
 use culprit_check_kit::{Contributed, Scan};
 use culprit_checks::{indexes::AdmittedCatalog, stale_statistics::StaleStatsDiagnosis};
-use culprit_portable_roster::BuiltinPlanExt;
 
 check!(StaleStatsCheck: culprit_checks::stale_statistics::DECLARATION, kit = run);
 
@@ -18,16 +17,15 @@ pub(crate) fn bind<'a>(
     let queries = source.wire().queries();
     let plans = source.plans();
     let access = source.access();
+    let owner = crate::native_spec(source.engine());
     let captured = scan
         .application_queries()
         .filter_map(|(position, _)| {
             let plan = crate::analysis::support::check_query_plan(queries.get(position)?, Some(plans))?.wire();
             access.require_owner(plan.engine_id()).ok()?;
-            let statistics = &plan.mssql_facts()?.statistics;
-            (!statistics.is_empty()).then(|| {
-                let names = statistics.iter().map(|statistic| (&statistic.relation, &statistic.name)).collect();
-                (position, names)
-            })
+            let mut names = Vec::new();
+            owner.compiled_plan_statistics(plan, &mut names);
+            (!names.is_empty()).then_some((position, names))
         })
         .collect();
     StaleStatsDiagnosis::bind(

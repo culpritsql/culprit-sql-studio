@@ -13,7 +13,6 @@ use culprit_model::Severity;
 use culprit_model::finding::SubjectKind;
 use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::digest::{Digest, DigestDeadlocks, DigestFinding, DigestTopQuery};
-use culprit_mssql::catalog::index_operations::contention::history::events::EscalationEvent;
 
 pub fn digest_in(
     source: &ResolvedReport<'_>,
@@ -97,11 +96,12 @@ impl<'a> DigestView<'a> {
     }
 
     fn inputs(&self) -> impl Iterator<Item = DigestFindingInput<'_, crate::FindingFacts>> {
-        self.source.wire().findings.iter().zip(self.findings()).map(|(raw, display)| DigestFindingInput {
+        let owner = crate::native_spec(self.source.snapshot().engine());
+        self.source.wire().findings.iter().zip(self.findings()).map(move |(raw, display)| DigestFindingInput {
             evidence: &raw.base,
             display_title: &display.title,
             display_impact: &display.impact.label,
-            event_count: EscalationEvent::recorded(&raw.facts, &raw.metrics).map(|event| event.count()),
+            event_count: owner.digest_event_count(&raw.facts, &raw.metrics),
             plan_baseline: raw.facts.plan_baseline.as_ref(),
         })
     }
@@ -147,18 +147,22 @@ fn build(
     let previous_at = baseline.as_ref().and_then(DigestBaseline::observed_at);
     let paired = view.snapshot.checked_pair()?;
     let top_queries = heaviest_queries(view, &finding_inputs, top_queries)?;
-    let (native_creates, native_drops) = report
-        .snapshot
-        .tuning
-        .as_ref()
-        .map(|tuning| {
-            tuning.digest_indexes(&paired.base().fields().indexes, report.findings.iter().map(|finding| &finding.base))
-        })
-        .unwrap_or_default();
+    let owner = crate::native_spec(view.source.snapshot().engine());
+    let mut native_creates = Vec::new();
+    let mut native_drops = Vec::new();
+    owner.digest_native_indexes(
+        &report.snapshot,
+        &paired.base().fields().indexes,
+        &report.findings,
+        &mut native_creates,
+        &mut native_drops,
+    );
     let index_advice = portable::compose_index_advice(advice, native_creates, native_drops, top);
     let deadlocks = deadlocks(view, previous_at.as_ref().map(culprit_model::UtcInstant::as_str), top, profile);
 
-    let counters = std::cell::OnceCell::new();
+    let mut compare_events = None;
+    owner.digest_event_comparer(&report.snapshot, &mut compare_events);
+    let compare_events = compare_events.unwrap_or_else(|| Box::new(|_, _, _| None));
     Ok(portable::compose(
         DigestComposeInput {
             base: paired.base(),
@@ -172,16 +176,7 @@ fn build(
             top,
         },
         |finding| absence_assessed(report, finding),
-        |finding, prior, previous| {
-            let current = EscalationEvent::recorded(&finding.facts, &finding.metrics)?;
-            let earlier = EscalationEvent::recorded(&prior.facts, &prior.metrics)?;
-            current.increase_since(
-                &earlier,
-                previous,
-                report.snapshot.escalations_before.as_ref()?,
-                counters.get_or_init(|| report.snapshot.index_counters()),
-            )
-        },
+        compare_events,
     ))
 }
 

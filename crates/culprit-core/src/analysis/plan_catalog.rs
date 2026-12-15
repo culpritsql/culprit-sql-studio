@@ -18,6 +18,7 @@ fn catalog(snapshot: ResolvedSnapshot<'_>) -> CatalogContext<'_> {
             .map(|chunk| (chunk.schema.as_str(), chunk.name.as_str()));
         (&table.base, chunks)
     });
+    let engine_id = snapshot.engine().id();
     CatalogContext::new(
         snapshot.engine(),
         snapshot.policies(),
@@ -25,7 +26,7 @@ fn catalog(snapshot: ResolvedSnapshot<'_>) -> CatalogContext<'_> {
         &wire.columns,
         &wire.settings,
         tables,
-        wire.indexes.iter().map(search_index),
+        wire.indexes.iter().map(|index| search_index(index, &engine_id)),
     )
 }
 

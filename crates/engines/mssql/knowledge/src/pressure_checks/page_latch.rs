@@ -27,6 +27,27 @@ pub struct PageLatchReading {
     pub daily_wait_ms: Option<f64>,
 }
 
+impl PageLatchReading {
+    pub fn from_contention(
+        contention: &crate::catalog::index_operations::contention::IndexContention,
+        taken_at: &str,
+    ) -> Self {
+        Self {
+            page_latch_waits: contention.page_latch_waits,
+            page_latch_wait_ms: contention.page_latch_wait_ms,
+            leaf_inserts: contention.leaf_inserts,
+            sequential_key: contention.sequential_key,
+            optimize_for_sequential_key: contention.optimize_for_sequential_key,
+            counted_days: culprit_check_kit::settings::counter_days_since(&contention.reset, taken_at),
+            daily_wait_ms: culprit_check_kit::settings::counter_rate_per_day_since(
+                contention.page_latch_wait_ms,
+                &contention.reset,
+                taken_at,
+            ),
+        }
+    }
+}
+
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         CheckId::parse("last-page-insert").expect("declared check ID"),

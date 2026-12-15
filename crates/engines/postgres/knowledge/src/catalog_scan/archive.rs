@@ -42,6 +42,27 @@ pub fn sequences<'a>(rows: impl IntoIterator<Item = Option<&'a NativeCatalogCoun
 }
 
 impl Archive {
+    pub fn project_dataset<'a, D>(
+        &mut self,
+        dataset: &culprit_protocol::DatasetFields<D>,
+        sets: impl Iterator<Item = Option<&'a NativeCounterSet>>,
+        points: impl Iterator<Item = Option<&'a NativeCatalogCounters>>,
+        definitions: impl Iterator<Item = Option<&'a culprit_model::catalog::NativeCatalogDefinition>>,
+    ) -> Projection {
+        use culprit_protocol::DatasetFields;
+        match dataset {
+            DatasetFields::Tables => tables(sets),
+            DatasetFields::Indexes => self.indexes(points),
+            DatasetFields::Sequences => sequences(points),
+            DatasetFields::Columns => self.relations.columns(definitions),
+            DatasetFields::ForeignKeys => crate::family::retained_catalog::foreign_keys(definitions),
+            DatasetFields::CheckConstraints => {
+                crate::family::retained_catalog::checks(definitions, super::project_check_constraint)
+            }
+            _ => Projection { rows: Vec::new(), complete: false },
+        }
+    }
+
     pub fn indexes<'a>(&self, rows: impl IntoIterator<Item = Option<&'a NativeCatalogCounters>>) -> Projection {
         self.relations.indexes(rows, |native, filter, names| {
             let def = &native.catalog;

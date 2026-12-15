@@ -120,7 +120,7 @@ impl IndexChanges for PlanChanges<'_> {
     }
 
     fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<String> {
-        drop_large_includes_in(self.snapshot, self.snapshot.server.engine.clone(), schema, table, include)
+        drop_large_includes_in(self.snapshot, self.policies, &self.snapshot.server.engine, schema, table, include)
     }
 
     fn table_gone(&self, table: &str) -> bool {

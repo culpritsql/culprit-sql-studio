@@ -7,6 +7,22 @@ const MIN_WINDOW_COVERAGE: f64 = 0.8;
 const MAX_WINDOW_OVERSHOOT: f64 = 1.25;
 pub const MAX_COUNTER_READS: usize = 200;
 
+/// Hours a growth baseline must be behind the scan: under that, a size difference is noise turned into a rate.
+pub const GROWTH_MIN_HOURS: f64 = culprit_model::workload::PER_DAY_MIN_HOURS;
+/// Scans read, newest first, looking for one old enough of the same database.
+pub const GROWTH_CANDIDATES: usize = 5;
+
+pub fn predates(before: &str, after: &str) -> bool {
+    culprit_model::time::canonical_time(before)
+        .ok()
+        .zip(culprit_model::time::canonical_time(after).ok())
+        .is_some_and(|(before, after)| before < after)
+}
+
+pub fn growth_cutoff(taken_at: &str) -> Option<f64> {
+    Some(epoch(taken_at)? - GROWTH_MIN_HOURS * 3600.0)
+}
+
 pub struct CounterWindow {
     now: f64,
     min_cover: f64,

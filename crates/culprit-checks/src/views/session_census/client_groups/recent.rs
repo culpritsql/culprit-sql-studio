@@ -14,7 +14,14 @@ struct SelectedSessions<'source, 'session, R> {
     unknown: u32,
 }
 impl<'source: 'session, 'session, R: 'session> SelectedSessions<'source, 'session, R> {
-    fn from_sessions(sessions: &'session [ClientSession<'source, R>], observed: u32, policy: &RecentPolicy<R>) -> Self {
+    fn from_sessions(
+        sessions: &'session [ClientSession<'source, R>],
+        observed: u32,
+        policy: Option<&RecentPolicy<R>>,
+    ) -> Self {
+        let Some(policy) = policy else {
+            return Self { selected: Vec::new(), excluded: 0, outside_window: 0, unknown: observed };
+        };
         let mut selection =
             Self { selected: Vec::new(), excluded: 0, outside_window: 0, unknown: observed - sessions.len() as u32 };
         for session in sessions {
@@ -32,10 +39,10 @@ pub(super) fn explain<Row: ActivityFrameEntry, R, Source>(
     frame: &ActivityFrameEvidence<'_, Row, Source>,
     sessions: &[ClientSession<'_, R>],
     observed: u32,
-    policy: &RecentPolicy<R>,
+    policy: Option<&RecentPolicy<R>>,
 ) -> culprit_model::error::Result<SessionCensusRecentClients> {
     let selected = SelectedSessions::from_sessions(sessions, observed, policy);
-    let coverage = coverage(frame, sessions, observed);
+    let coverage = coverage(frame, sessions, observed, policy.is_some());
     let groups = groups(selected.selected.iter().copied());
     let available_groups = groups.len() as u32;
     let grouped_sessions = selected.selected.len() as u32;
@@ -50,8 +57,8 @@ pub(super) fn explain<Row: ActivityFrameEntry, R, Source>(
         ));
     }
     Ok(SessionCensusRecentClients {
-        window_ms: policy.window_ms,
-        reported_label_policy: policy.reported_label_policy.into(),
+        window_ms: policy.map_or(0, |policy| policy.window_ms),
+        reported_label_policy: policy.map_or_else(String::new, |policy| policy.reported_label_policy.into()),
         source: view_source(frame, coverage, grouped_sessions, selected.unknown)?,
         coverage,
         observed_sessions: observed,
@@ -77,7 +84,7 @@ pub(super) fn explain<Row: ActivityFrameEntry, R, Source>(
             entries: groups
                 .into_iter()
                 .take(MAX_PRESENTED_CLIENT_GROUPS)
-                .map(|(key, group)| entry(key, group, Some(policy)))
+                .map(|(key, group)| entry(key, group, policy))
                 .collect(),
         },
     })
@@ -87,12 +94,13 @@ fn coverage<Row: ActivityFrameEntry, R, Source>(
     frame: &ActivityFrameEvidence<'_, Row, Source>,
     sessions: &[ClientSession<'_, R>],
     observed: u32,
+    recency_supported: bool,
 ) -> RecentClientPopulationCoverage {
     use RecentClientPopulationCoverage::*;
     if !frame.is_qualified() || !frame.read_complete() {
         return UnverifiedOriginalCensus;
     }
-    if observed > 0 && !sessions.iter().any(|session| session.recent.is_some()) {
+    if !recency_supported || (observed > 0 && !sessions.iter().any(|session| session.recent.is_some())) {
         return NativeRecencyUnavailable;
     }
     let context = frame.context();

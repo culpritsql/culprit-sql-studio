@@ -5,10 +5,10 @@ use culprit_model::{
     coverage::{SourceOutcome, StateSourceCoverage},
     native_counters::NativeCounterSet,
 };
+use culprit_mssql::resources::memory_clerks::owns_population;
 use culprit_mssql::resources::memory_clerks::report::{
-    self as owner, MemoryClerkReport, explain_captured_samples, explain_snapshot_samples,
+    self as owner, MemoryClerkReport, explain_captured_observations, explain_snapshot_samples,
 };
-use culprit_mssql::resources::memory_clerks::{memory_clerk_source_is_valid, owns_population};
 use culprit_protocol::NativeReadContext;
 
 /// Acquisition domains remain explicit; a saved snapshot cannot invent original read clocks or counts.
@@ -87,24 +87,19 @@ pub fn explain_source(
 pub fn explain(evidence: MemoryClerkEvidence<'_>) -> Result<MemoryClerkReport> {
     match evidence {
         MemoryClerkEvidence::Captured { context, coverage, observations, read_complete } => {
-            if !context.is_valid()
-                || !memory_clerk_source_is_valid(coverage)
-                || observations.len() > coverage.records as usize
-                || read_complete && observations.len() != coverage.records as usize
-            {
-                return Err(locate_error!(owner::invalid()));
-            }
-            let mut samples = Vec::with_capacity(observations.len());
-            for observation in observations {
-                if !observation.is_valid() || observation.source != coverage.source {
-                    return Err(locate_error!(owner::invalid()));
-                }
-                let crate::ObservationBody::CounterSet(sample) = &observation.body else {
-                    return Err(locate_error!(owner::invalid()));
-                };
-                samples.push(sample.as_ref());
-            }
-            explain_captured_samples(context, coverage, &samples, read_complete)
+            explain_captured_observations(
+                context,
+                coverage,
+                observations.iter().map(|observation| match &observation.body {
+                    crate::ObservationBody::CounterSet(sample)
+                        if observation.is_valid() && observation.source == coverage.source =>
+                    {
+                        Some(sample.as_ref())
+                    }
+                    _ => None,
+                }),
+                read_complete,
+            )
         }
         MemoryClerkEvidence::Snapshot { samples, source } => explain_snapshot_samples(samples, source),
     }

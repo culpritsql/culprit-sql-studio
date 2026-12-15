@@ -1,28 +1,15 @@
 //! Bind admitted native records to the registered catalog interpreter. Only this
 //! layer sees both the concrete record union and the original receipt positions.
-use super::{
-    CatalogContext, CatalogProjection, ObjectDefinitionFact, ObjectDefinitionRecord, Result, SnapshotDataset,
-    StateSnapshotDescription, TelemetryRecord,
-};
+use super::{CatalogContext, ObjectDefinitionFact, ObjectDefinitionRecord, Result, SnapshotDataset, TelemetryRecord};
 use crate::evidence::NativeProjection;
-use culprit_model::catalog::{ConstraintIssue, NativeCatalogCounters, NativeCatalogDefinition};
+use culprit_model::catalog::{NativeCatalogCounters, NativeCatalogDefinition};
 use culprit_model::derived_diagnosis::DerivedContextIssue as Issue;
 use culprit_model::native_counters::NativeCounterSet;
-use culprit_mysql_knowledge::catalog::{TableEngines, archive};
-use culprit_postgres_knowledge::{
-    catalog_scan::{
-        archive::{Archive as PostgresCatalog, sequences, tables},
-        project_check_constraint as postgres_check,
-    },
-    family::retained_catalog::{self, Relations},
-};
 use culprit_protocol::ProjectedCatalog;
-use culprit_yugabyte_knowledge::catalog_scan::{
-    archive::Archive as YugabyteCatalog, project_check_constraint as yugabyte_check,
-};
-use std::collections::BTreeMap;
 
-fn counter_sets<'a>(original: &'a NativeProjection<'a>) -> impl Iterator<Item = Option<&'a NativeCounterSet>> {
+pub(crate) fn counter_sets<'a>(
+    original: &'a NativeProjection<'a>,
+) -> impl Iterator<Item = Option<&'a NativeCounterSet>> {
     original.records().iter().map(|row| match &row.row().record {
         TelemetryRecord::Operational(crate::Observation {
             body: crate::ObservationBody::CounterSet(native), ..
@@ -31,7 +18,9 @@ fn counter_sets<'a>(original: &'a NativeProjection<'a>) -> impl Iterator<Item = 
     })
 }
 
-fn catalog_points<'a>(original: &'a NativeProjection<'a>) -> impl Iterator<Item = Option<&'a NativeCatalogCounters>> {
+pub(crate) fn catalog_points<'a>(
+    original: &'a NativeProjection<'a>,
+) -> impl Iterator<Item = Option<&'a NativeCatalogCounters>> {
     original.records().iter().map(|row| match &row.row().record {
         TelemetryRecord::Operational(crate::Observation {
             body: crate::ObservationBody::CatalogCounters(native),
@@ -41,7 +30,7 @@ fn catalog_points<'a>(original: &'a NativeProjection<'a>) -> impl Iterator<Item 
     })
 }
 
-fn catalog_definitions<'a>(
+pub(crate) fn catalog_definitions<'a>(
     original: &'a NativeProjection<'a>,
 ) -> impl Iterator<Item = Option<&'a NativeCatalogDefinition>> {
     original.records().iter().map(|row| match &row.row().record {
@@ -53,96 +42,23 @@ fn catalog_definitions<'a>(
     })
 }
 
-impl CatalogProjection for TableEngines {
-    fn project(
-        &mut self,
-        catalog: &mut CatalogContext,
-        native: &StateSnapshotDescription,
-        input: u16,
-        original: &NativeProjection<'_>,
-    ) -> Result<()> {
-        let Some(database) = original.source().target.database() else {
-            catalog.coverage.issue(Issue::PartialCatalog);
-            return Ok(());
-        };
-        let database = database.database.as_str();
-        let projected = match native.dataset {
-            SnapshotDataset::Tables => self.project_tables(database, catalog_points(original)),
-            SnapshotDataset::Indexes => {
-                self.project_indexes(database, catalog_points(original).map(|row| row.map(|native| &native.catalog)))
-            }
-            SnapshotDataset::Columns => archive::columns(database, catalog_definitions(original)),
-            SnapshotDataset::ForeignKeys => archive::foreign_keys(database, catalog_definitions(original)),
-            SnapshotDataset::CheckConstraints => archive::checks(database, catalog_definitions(original)),
-            SnapshotDataset::Sequences => archive::sequences(database, catalog_points(original)),
-            _ => ProjectedCatalog { rows: Vec::new(), complete: false },
-        };
-        catalog.bind_projection(native.dataset, input, projected)
-    }
-}
-
-fn relation_definitions(
-    relations: &mut Relations,
-    dataset: SnapshotDataset,
-    original: &NativeProjection<'_>,
-    check: fn(&BTreeMap<String, String>) -> Option<ConstraintIssue>,
-) -> ProjectedCatalog {
-    let rows = catalog_definitions(original);
-    match dataset {
-        SnapshotDataset::Columns => relations.columns(rows),
-        SnapshotDataset::ForeignKeys => retained_catalog::foreign_keys(rows),
-        SnapshotDataset::CheckConstraints => retained_catalog::checks(rows, check),
-        _ => ProjectedCatalog { rows: Vec::new(), complete: false },
-    }
-}
-
-impl CatalogProjection for PostgresCatalog {
-    fn project(
-        &mut self,
-        catalog: &mut CatalogContext,
-        native: &StateSnapshotDescription,
-        input: u16,
-        original: &NativeProjection<'_>,
-    ) -> Result<()> {
-        let projected = match native.dataset {
-            SnapshotDataset::Tables => tables(counter_sets(original)),
-            SnapshotDataset::Indexes => self.indexes(catalog_points(original)),
-            SnapshotDataset::Sequences => sequences(catalog_points(original)),
-            dataset => relation_definitions(&mut self.relations, dataset, original, postgres_check),
-        };
-        catalog.bind_projection(native.dataset, input, projected)
-    }
-
-    fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
-        catalog.coverage.record_constraint_issues(catalog.rows.constraints.is_empty());
-    }
-}
-
-impl CatalogProjection for YugabyteCatalog {
-    fn project(
-        &mut self,
-        catalog: &mut CatalogContext,
-        native: &StateSnapshotDescription,
-        input: u16,
-        original: &NativeProjection<'_>,
-    ) -> Result<()> {
-        let projected = match native.dataset {
-            SnapshotDataset::Tables => YugabyteCatalog::tables(catalog_points(original)),
-            SnapshotDataset::Indexes => self.indexes(catalog_points(original)),
-            dataset => relation_definitions(&mut self.relations, dataset, original, yugabyte_check),
-        };
-        catalog.bind_projection(native.dataset, input, projected)
-    }
-
-    fn finish(self: Box<Self>, catalog: &mut CatalogContext) {
-        catalog.coverage.record_constraint_issues(catalog.rows.constraints.is_empty());
-    }
-}
-
 impl CatalogContext {
-    fn bind_projection(&mut self, ds: SnapshotDataset, index: u16, projected: ProjectedCatalog) -> Result<()> {
+    pub(crate) fn bind_projection(
+        &mut self,
+        ds: SnapshotDataset,
+        index: u16,
+        projected: ProjectedCatalog,
+    ) -> Result<()> {
         self.coverage.record_declared(ds, index, &projected);
         self.provenance.append(index, projected, &mut self.rows)?;
         Ok(())
+    }
+
+    pub(crate) fn record_partial_catalog_issue(&mut self) {
+        self.coverage.issue(Issue::PartialCatalog);
+    }
+
+    pub(crate) fn finish_constraint_issues(&mut self) {
+        self.coverage.record_constraint_issues(self.rows.constraints.is_empty());
     }
 }

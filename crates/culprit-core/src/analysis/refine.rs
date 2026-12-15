@@ -2,10 +2,7 @@
 
 use crate::{Finding, FindingFacts, QueryStat, SnapshotDraft as Snapshot};
 use culprit_check_kit::evidence::{self, complete_workload};
-use culprit_check_kit::maintenance::RetentionSlotProof;
-use culprit_checks::refine::{
-    PortableFacts, RefinableFinding, RefineContext, RefineHost, RefineSnapshot, RefineTable, RefinementInputs,
-};
+use culprit_checks::refine::{PortableFacts, RefinableFinding, RefineContext, RefineHost, RefineSnapshot, RefineTable};
 #[cfg(test)]
 use culprit_model::finding::{FindingCause, SubjectKind};
 
@@ -100,22 +97,6 @@ pub(super) fn core_snapshot<'a>(
     )
 }
 
-pub(super) fn retention_slot_proofs(snapshot: &Snapshot) -> Vec<RetentionSlotProof> {
-    snapshot
-        .pressure
-        .as_ref()
-        .and_then(|pressure| pressure.native.retention.as_ref())
-        .map(culprit_postgres_knowledge::retention::RetentionSnapshot::unique_slot_proofs)
-        .unwrap_or_default()
-}
-
-pub(super) fn core_inputs(snapshot: &Snapshot) -> RefinementInputs {
-    RefinementInputs {
-        retention_slots: retention_slot_proofs(snapshot),
-        matched_tuning_population: crate::analysis::tuning::plan_workload(snapshot).is_some(),
-    }
-}
-
 type SnapshotRefinement<'a> = RefineContext<
     'a,
     Finding,
@@ -155,17 +136,19 @@ fn with_profile<R>(
     rebuild: Option<&culprit_checks::refine::RebuildPlanInsights<'_, Finding>>,
     f: impl FnOnce(&SnapshotRefinement<'_>) -> R,
 ) -> R {
-    let inputs = core_inputs(snapshot);
     let owner = engine
         .map(|access| crate::engines::native_spec(access.resolved()))
         .unwrap_or_else(|| crate::engines::native_spec_for_id(profile.id));
+    let inputs = owner.refinement_inputs(snapshot);
     let cx = RefineContext::new(
         core_snapshot(snapshot, snapshot.sizes_before.as_ref()),
         profile,
         plans,
         &inputs,
         RefineHost {
-            dead_explains_bloat: culprit_postgres_knowledge::table_bloat::DEAD_EXPLAINS_BLOAT,
+            dead_explains_bloat: engine
+                .and_then(|access| policies.dead_explains_bloat_for(access.resolved()))
+                .or_else(|| policies.dead_explains_bloat_for_id(profile.id)),
             statement_rules: engine.map(|access| policies.plan_for_engine(access.resolved())),
             history: owner.waits().history,
             rebuild_plan_insights: rebuild,
@@ -591,3 +574,69 @@ mod prose_tests {
 
 #[cfg(test)]
 mod population_tests;
+
+#[cfg(test)]
+mod neutrality_tests {
+    fn strip_cfg_test(source: &str) -> String {
+        let bytes = source.as_bytes();
+        let mut out = String::with_capacity(source.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if source[i..].starts_with("#[cfg(test)]") {
+                i += "#[cfg(test)]".len();
+                let mut brace_depth = 0usize;
+                let mut saw_brace = false;
+                while i < bytes.len() {
+                    let ch = source[i..].chars().next().unwrap();
+                    i += ch.len_utf8();
+                    if ch == '{' {
+                        brace_depth += 1;
+                        saw_brace = true;
+                    } else if ch == '}' {
+                        brace_depth = brace_depth.saturating_sub(1);
+                        if saw_brace && brace_depth == 0 {
+                            break;
+                        }
+                    } else if ch == ';' && !saw_brace {
+                        break;
+                    }
+                }
+            } else {
+                let ch = source[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn refine_and_support_production_code_have_zero_engine_identifiers() {
+        const FORBIDDEN: &[&str] = &[
+            "engine_ids",
+            "Postgres",
+            "Mysql",
+            "Mssql",
+            "Yugabyte",
+            "Sqlite",
+            "ClickHouse",
+            "culprit_postgres",
+            "culprit_mysql",
+            "culprit_mssql",
+            "culprit_yugabyte",
+            "culprit_sqlite",
+            "culprit_clickhouse",
+            "SnapshotNative",
+        ];
+        for (name, source) in [
+            ("analysis/refine.rs", include_str!("refine.rs")),
+            ("analysis/support/mod.rs", include_str!("support/mod.rs")),
+            ("analysis/support/handles.rs", include_str!("support/handles.rs")),
+        ] {
+            let prod = strip_cfg_test(source);
+            for &needle in FORBIDDEN {
+                assert!(!prod.contains(needle), "{name} production code must remain engine-neutral, found {needle:?}");
+            }
+        }
+    }
+}

@@ -1,7 +1,7 @@
 //! Maintenance checks: statistics gone stale, heaps, dead rows autovacuum hasn't reached, and transaction ID age.
 //! What they share (autovacuum's thresholds for a table) is here; each check is a file of its own.
 
-pub(crate) use crate::{Finding, SnapshotDraft as Snapshot};
+pub(crate) use crate::Finding;
 
 pub(crate) mod stale_stats;
 #[cfg(test)]
@@ -25,12 +25,3 @@ pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
     &XidAgeCheck,
     &crate::analysis::checks::postgres::multixact_age::MultixactAgeCheck,
 ];
-
-pub(crate) fn data_cleanup_holders(snapshot: &Snapshot) -> Vec<culprit_model::resources::OpenTransaction> {
-    snapshot
-        .pressure
-        .as_ref()
-        .and_then(|pressure| pressure.native.retention.as_ref())
-        .map(culprit_postgres_knowledge::retention::RetentionSnapshot::data_cleanup_holders)
-        .unwrap_or_default()
-}

@@ -19,13 +19,15 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     modify_existing_index: crate::index_advice::modify_existing_index,
     plan: &PLAN_ANALYSIS_POLICY,
     brief_rules: &culprit_mysql_portable::BRIEF_RULES,
-    non_config_settings: &["performance_schema_digest_lost"],
+    non_config_settings: crate::settings::NON_CONFIG_SETTINGS,
     short_plan_rule_labels: crate::plan_labels::SHORT_PLAN_RULE_LABELS,
     connection_detail_signals: &[
         culprit_model::resources::signal_id::SESSION_LENGTH,
         culprit_model::resources::signal_id::THREAD_CACHE_MISSES,
         culprit_model::resources::signal_id::SESSIONS_ABANDONED,
     ],
+    omit_large_included_columns: None,
+    dead_explains_bloat: None,
 };
 
 pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {

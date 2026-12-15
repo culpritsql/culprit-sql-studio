@@ -14,7 +14,7 @@ use ts_rs::TS;
 macro_rules! native_analyses {
     ($kind:ident, $report:ident $(with $owner:ident)?, specialized { $($other:ident => $plan:expr),* $(,)? },
      snapshots { $($name:ident($body:ty) => $datasets:expr
-        $(; $reader:ident($selection:ident, $interpret:expr $(, local = $local:path)? $(, owner = $access:ident)?))?),* $(,)? }) => {
+        $(; $reader:ident($selection:ident, $interpret:expr $(, local = $local:path)? $(, owner = $access:ident)? $(, admitted = $reader_in:ident)?))?),* $(,)? }) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
         #[serde(rename_all = "snake_case")]
         #[ts(export)]
@@ -51,21 +51,39 @@ macro_rules! native_analyses {
                 capture.snapshot_report::<crate::Observation, _>(
                     $datasets,
                     culprit_evidence::original_projection::state::reports::SnapshotSources::$selection,
-                    native_analyses!(@archive $interpret $(, $access)?),
+                    native_analyses!(@archive capture, $interpret $(, $access)?),
                 )
             }
+
+            $(
+                pub fn $reader_in(
+                    capture: &crate::evidence::EvidenceCapture,
+                    roster: &culprit_model::Roster,
+                ) -> culprit_model::Result<crate::collected_resource_analysis::CollectedResourceAnalysis<Box<$body>>> {
+                    capture.snapshot_report::<crate::Observation, _>(
+                        $datasets,
+                        culprit_evidence::original_projection::state::reports::SnapshotSources::$selection,
+                        |rows: crate::evidence::OperationalRows<'_>| {
+                            roster.require(&rows.source.target.engine())?;
+                            culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture), roster)?;
+                            ($interpret)(rows).map(Box::new)
+                        },
+                    )
+                }
+            )?
         )?)*
     };
     (@local $read:ident, $report:ident, $name:ident, $selection:ident, $interpret:expr) => {
         culprit_evidence::original_projection::state::reports::SnapshotSources::$selection
             .interpret_local($read, $interpret).map(Box::new).map($report::$name)
     };
-    (@archive $interpret:expr) => {
-        |rows: crate::evidence::OperationalRows<'_>| $interpret(rows).map(Box::new)
+    (@archive $_capture:ident, $interpret:expr) => {
+        |rows: crate::evidence::OperationalRows<'_>| ($interpret)(rows).map(Box::new)
     };
-    (@archive $interpret:expr, $roster:ident) => {
+    (@archive $capture:ident, $interpret:expr, $roster:ident) => {
         |rows: crate::evidence::OperationalRows<'_>| {
             let engine = $roster.require(&rows.source.target.engine())?;
+            culprit_evidence::original_projection::admit_captures_in(std::iter::once($capture), $roster)?;
             $interpret(rows, culprit_model::engine_access::EngineAccess::admitted(engine)).map(Box::new)
         }
     };

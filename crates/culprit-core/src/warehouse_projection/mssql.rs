@@ -77,7 +77,7 @@ impl super::operational::WindowCapture<'_> {
         projection: &super::BuiltinWarehouseProjection,
         telemetry: &mut crate::WindowTelemetry,
     ) -> culprit_model::Result<()> {
-        use crate::retained_synthesis::collected_resources::completed_spills;
+        use crate::retained_synthesis::collected_resources::completed_spills_in;
         use culprit_evidence::analytical::evidence::EvidenceFamily;
         use culprit_protocol::WarehouseProjection;
         let capture = self.capture;
@@ -98,7 +98,7 @@ impl super::operational::WindowCapture<'_> {
             .into_iter()
             .map(Some)
             .chain([None])
-            .find_map(|definitions| completed_spills(capture, definitions).ok());
+            .find_map(|definitions| completed_spills_in(capture, definitions, self.roster).ok());
         if let Some(analysis) = spill {
             telemetry.spills.push(crate::WindowSpillPoint {
                 original: self.reference()?,

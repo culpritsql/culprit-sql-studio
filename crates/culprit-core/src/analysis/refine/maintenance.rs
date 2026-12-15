@@ -1,6 +1,6 @@
 //! Core fixture tests for portable maintenance refinement rules in `culprit_checks::refine::maintenance`.
 
-use super::{Finding, FindingCause, RefineFixture, Severity, SubjectKind, retention_slot_proofs, support};
+use super::{Finding, FindingCause, RefineFixture, Severity, SubjectKind, support};
 use crate::SnapshotDraft as Snapshot;
 use culprit_checks::refine::RefinePolicy::Maintenance as Rule;
 use culprit_checks::refine::maintenance::{COMPILES, Evidence, Policy, SlotHold, decide, slot_holds};
@@ -9,7 +9,8 @@ use culprit_model::key;
 use culprit_model::{finding::CatalogObjectRef, refinement::RefinementOutcome, resources::CleanupHolder};
 
 fn retention_proofs(snapshot: &Snapshot, findings: &[Finding]) -> Vec<SlotHold> {
-    slot_holds(&retention_slot_proofs(snapshot), findings)
+    let inputs = crate::engines::native_spec_for_id(&snapshot.server.engine).refinement_inputs(snapshot);
+    slot_holds(&inputs.retention_slots, findings)
 }
 
 #[cfg(test)]

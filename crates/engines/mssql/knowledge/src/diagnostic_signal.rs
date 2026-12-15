@@ -109,6 +109,17 @@ impl MssqlDiagnosticSignal {
         }
     }
 
+    pub fn history_question(&self) -> Result<culprit_model::i18n::Message, &'static str> {
+        match self {
+            Self::WorkerStarvation { .. } => Ok(culprit_model::message!("view.worker_starvation.question")),
+            Self::RequestMemory { .. } => Err("memory"),
+            Self::CompilationAdmission { .. } => Err("compilation"),
+            Self::LogRateGovernance { .. } => Err("log"),
+            Self::PageWait { .. } => Err("page"),
+            Self::PageTaskWait { .. } => Err("task-page"),
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         let key = self.activity_key();
         if !key.is_valid() || key.request.is_none() {

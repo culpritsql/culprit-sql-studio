@@ -25,6 +25,19 @@ pub use culprit_mssql_portable::reports::memory::{MemoryClerkEntry, MemoryClerkF
 pub type MemoryClerkReport =
     culprit_mssql_portable::reports::memory::MemoryClerkReport<culprit_protocol::ObservationReadContext>;
 
+pub fn explain_captured_observations<'a>(
+    context: &NativeReadContext,
+    coverage: &StateSourceCoverage,
+    observations: impl IntoIterator<Item = Option<&'a NativeCounterSet>>,
+    read_complete: bool,
+) -> Result<MemoryClerkReport> {
+    let samples = observations
+        .into_iter()
+        .map(|sample| sample.ok_or_else(|| locate_error!(invalid())))
+        .collect::<Result<Vec<_>>>()?;
+    explain_captured_samples(context, coverage, &samples, read_complete)
+}
+
 pub fn explain_captured_samples(
     context: &NativeReadContext,
     coverage: &StateSourceCoverage,

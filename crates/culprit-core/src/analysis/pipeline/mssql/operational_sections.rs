@@ -1,7 +1,7 @@
 //! Bind the owner's section preparation to the concrete retained report.
 
+use crate::NativeDetail;
 use crate::analysis::pipeline::operational_reports::{ReportPreparation, Step};
-use crate::{NativeDetail, SharedDetail};
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 
 use culprit_mssql::operational_sections as slot;
@@ -21,13 +21,10 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::PERFORMANCE_COUNTERS
         .bind(|report| report.group(super::performance_counters::explain, NativeDetail::PerformanceCounters)),
     slot::COUNTER_RATIOS.bind(|report| {
-        report.project(|snapshot, _| super::super::counter_ratios::explain(snapshot), NativeDetail::CounterRatios)
+        report.project(|snapshot, _| super::counter_ratios::explain(snapshot), NativeDetail::CounterRatios)
     }),
     slot::CONFIGURED_LOG_RATES.bind(|report| {
-        report.project(
-            |snapshot, _| super::super::configured_log_rates::explain(snapshot),
-            NativeDetail::ConfiguredLogRates,
-        )
+        report.project(|snapshot, _| super::configured_log_rates::explain(snapshot), NativeDetail::ConfiguredLogRates)
     }),
     slot::HYPERSCALE_LOG_COMPONENTS.bind(|report| {
         report.project(
@@ -91,7 +88,6 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::COMPLETED_SPILLS.bind(|report| {
         report.project(|snapshot, _| super::completed_spills::explain(snapshot), NativeDetail::CompletedSpills)
     }),
-    slot::CLEANUP.bind(|report| report.project(|snapshot, _| super::cleanup::explain(snapshot), SharedDetail::Cleanup)),
 ];
 
 fn suspect_pages(report: &mut ReportPreparation<'_>) {

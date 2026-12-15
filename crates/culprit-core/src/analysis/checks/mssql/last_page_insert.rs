@@ -2,7 +2,6 @@
 
 use crate::Finding;
 use crate::analysis::checks::context::CheckContext;
-use crate::analysis::support::{counter_days_since, counter_rate_per_day_since};
 use culprit_check_kit::Contributed;
 use culprit_model::SnapshotBase;
 
@@ -18,22 +17,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
         .enumerate()
         .filter_map(|(position, index)| {
             let contention = index.contention.as_ref()?;
-            Some((
-                position,
-                PageLatchReading {
-                    page_latch_waits: contention.page_latch_waits,
-                    page_latch_wait_ms: contention.page_latch_wait_ms,
-                    leaf_inserts: contention.leaf_inserts,
-                    sequential_key: contention.sequential_key,
-                    optimize_for_sequential_key: contention.optimize_for_sequential_key,
-                    counted_days: counter_days_since(snapshot, &contention.reset),
-                    daily_wait_ms: counter_rate_per_day_since(
-                        snapshot,
-                        contention.page_latch_wait_ms,
-                        &contention.reset,
-                    ),
-                },
-            ))
+            Some((position, PageLatchReading::from_contention(contention, &snapshot.taken_at)))
         })
         .collect();
     PageLatchDiagnosis::bind(Contributed::new(crate::analysis::portable::scan_origin(source, base), readings))

@@ -7,8 +7,6 @@ use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
 use culprit_checks::query_family::QueryFamilyDiagnosis;
 use culprit_model::SnapshotBase;
 
-use culprit_mssql::plan_cache::PlanCacheCheck;
-
 check!(QueryFamilyCheck: culprit_check_kit::workload_family::DECLARATION, kit = run);
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
@@ -17,15 +15,15 @@ fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>>
 
 pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &'a SnapshotBase) -> FamilyChecks<'a> {
     let policy = source.policies().statements_for(source.engine()).family;
-    let cache = source.wire().plan_cache.as_ref().map(|cache| PlanCacheCheck::bind(base, cache));
-    FamilyChecks { base, portable: QueryFamilyDiagnosis::new(policy), cache }
+    let companion = crate::native_spec(source.engine()).query_family_companion(source, base);
+    FamilyChecks { base, portable: QueryFamilyDiagnosis::new(policy), companion }
 }
 
-/// The owner cache contribution shares the family slot and follows any statement findings.
+/// The owner companion contribution shares the family slot and follows any statement findings.
 pub(crate) struct FamilyChecks<'a> {
     base: &'a SnapshotBase,
     portable: QueryFamilyDiagnosis,
-    cache: Option<PlanCacheCheck<'a>>,
+    companion: Option<Box<dyn PortableCheck + 'a>>,
 }
 
 impl PortableCheck for FamilyChecks<'_> {
@@ -38,8 +36,8 @@ impl PortableCheck for FamilyChecks<'_> {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
         let mut findings = self.portable.run(scan)?;
-        if let Some(cache) = &self.cache {
-            findings.extend(cache.run(scan)?);
+        if let Some(companion) = &self.companion {
+            findings.extend(companion.run(scan)?);
         }
         Ok(findings)
     }

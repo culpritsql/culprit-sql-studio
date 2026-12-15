@@ -57,8 +57,12 @@ pub(crate) fn scan_groups_in<'s>(
 /// Borrow the catalog separately from the workload whose plans are updated.
 pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: culprit_model::engine_access::EngineAccess) {
     let Some(workload) = snapshot.workload.as_mut() else { return };
-    let catalog =
-        IndexCatalogRows { database: &snapshot.server.database, tables: &snapshot.tables, indexes: &snapshot.indexes };
+    let catalog = IndexCatalogRows {
+        engine: &snapshot.server.engine,
+        database: &snapshot.server.database,
+        tables: &snapshot.tables,
+        indexes: &snapshot.indexes,
+    };
     portable::mark_measured_kept_plans(&mut workload.queries, &catalog, engine.profile());
 }
 
@@ -88,8 +92,14 @@ struct PreparedFilter<'a> {
 
 impl portable::Measurements for PreparedFilter<'_> {
     fn omit_large(&self, schema: &str, table: &str, include: &mut Vec<String>) -> Option<culprit_model::i18n::Message> {
-        large_includes_in(self.source.wire(), self.source.access().id(), schema, table, include)
-            .map(|note| note.message(schema, table))
+        large_includes_in(
+            self.source.wire(),
+            self.source.policies(),
+            &self.source.access().id(),
+            schema,
+            table,
+            include,
+        )
     }
 
     fn restore(&self, position: usize, include: &[String]) -> Fix {

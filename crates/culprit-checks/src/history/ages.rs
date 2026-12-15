@@ -3,9 +3,21 @@ use crate::views::history_diff::{SAME_TIME, USAGE};
 use culprit_model::{
     CounterStartOverride, ResolvedServer, ServerInfo,
     events::{EventAction, EventKind, EventSource, EventTable},
-    identity::ScanReference,
+    identity::{BaselinePurpose, BaselineReference, ScanReference},
     period::epoch,
 };
+
+pub fn unique_index_age_references(inputs: Vec<ScanReference>) -> Vec<BaselineReference> {
+    let mut references = Vec::new();
+    for scan in inputs {
+        let reference =
+            BaselineReference { purpose: BaselinePurpose::IndexAge, scan, measurement: None, redaction_stamps: None };
+        if !references.contains(&reference) {
+            references.push(reference);
+        }
+    }
+    references
+}
 
 pub struct Evidence<'a> {
     pub kind: EventKind,

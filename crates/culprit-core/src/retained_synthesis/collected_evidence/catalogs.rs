@@ -10,7 +10,7 @@ use culprit_protocol::{
     CollectionTarget, DiagnosticCaptureRef,
     synthesis_catalog::{CatalogRole, coverage::CatalogCoverage},
 };
-mod bindings;
+pub(crate) mod bindings;
 mod mssql;
 mod projection;
 pub use projection::CatalogProjection;

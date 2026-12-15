@@ -6,7 +6,7 @@ use crate::analysis::checks::context::CheckContext;
 use super::Snapshot;
 use super::{EngineAccess, Finding};
 use culprit_check_kit::Contributed;
-use culprit_checks::worker_pressure::{WordsPolicy, WorkerPressureDiagnosis};
+use culprit_checks::worker_pressure::WorkerPressureDiagnosis;
 
 use culprit_model::{SectionProvenance, UtcInstant};
 
@@ -21,20 +21,10 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> culprit_model::error:
         database: snapshot.identity.clone(),
         taken_at: UtcInstant::parse(&snapshot.taken_at)?,
     };
-    let queue = crate::native_spec(engine)
-        .worker_queue(snapshot, EngineAccess::admitted(engine))
-        .map(|queue| Contributed::new(origin, queue));
-    type ConnectionAdviceText = fn() -> String;
-    let (idle, fix): (ConnectionAdviceText, ConnectionAdviceText) =
-        if engine.spec().connection_slot_uses_processes() == Some(true) {
-            use culprit_postgres_knowledge::family::connection_limit_words as connections;
-            (connections::idle, connections::fix)
-        } else {
-            use culprit_mysql_knowledge::connection_limit_words as connections;
-            (connections::idle, connections::fix)
-        };
-    let policy = WordsPolicy { idle, fix, queue: culprit_mssql::worker_queue::words };
-    Ok(WorkerPressureDiagnosis::bind(queue, policy))
+    let owner = crate::native_spec(engine);
+    let queue =
+        owner.worker_queue(snapshot, EngineAccess::admitted(engine)).map(|queue| Contributed::new(origin, queue));
+    Ok(WorkerPressureDiagnosis::bind(queue, owner.worker_pressure_words()))
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
@@ -51,4 +41,62 @@ pub(crate) fn worker_pressure(snapshot: &Snapshot) -> Vec<Finding> {
     let contributions = culprit_check_kit::Contributions::default();
     let scan = inputs.scan(&contributions).unwrap();
     run(&crate::analysis::checks::context::CheckContext::new(source, &scan).unwrap()).unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CheckContext, run};
+    use culprit_model::{
+        EngineId, Profile, Roster, SignalScope,
+        products::ProductDescriptor,
+        resources::{Signal, SignalUnit, signal_id},
+    };
+
+    #[test]
+    fn synthetic_non_mysql_non_mssql_engine_uses_neutral_worker_pressure_wording() {
+        static SYNTHETIC_ID: EngineId = EngineId::from_static("synthetic-threads");
+        static SYNTHETIC_PRODUCTS: [ProductDescriptor; 1] = [ProductDescriptor {
+            id: "synthetic",
+            label: "SyntheticDB",
+            ..culprit_mysql_portable::PROFILE.products[0]
+        }];
+        let profile = Box::leak(Box::new(Profile {
+            id: &SYNTHETIC_ID,
+            debug_name: "SyntheticDB",
+            products: &SYNTHETIC_PRODUCTS,
+            ..culprit_mysql_portable::PROFILE
+        }));
+        let roster = Roster::new([&*profile], &[&SYNTHETIC_ID]).unwrap();
+        let owner = roster.require(&SYNTHETIC_ID).unwrap();
+
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MYSQL);
+        snapshot.server.engine = SYNTHETIC_ID.clone();
+        snapshot.server.product = "synthetic".into();
+        snapshot.workload = None;
+        snapshot.resources.clear();
+        snapshot.observations.clear();
+        snapshot.sources.clear();
+        snapshot.identity = None;
+        let pressure = snapshot.pressure.get_or_insert_default();
+        pressure.native = Default::default();
+        pressure.uptime_hours = Some(48.0);
+        pressure.signals = vec![Signal {
+            measurement_scope: Some(culprit_model::MeasurementScope::Server),
+            ..Signal::new(signal_id::CONNECTIONS, "Connections", 92.0, SignalUnit::Percent, SignalScope::Now)
+        }];
+
+        let source = crate::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
+        let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+        let contributions = culprit_check_kit::Contributions::default();
+        let scan = inputs.scan(&contributions).unwrap();
+        let findings = run(&CheckContext::new(source, &scan).unwrap()).unwrap();
+        assert_eq!(findings.len(), 1);
+        let finding = &findings[0];
+        assert!(finding.title.contains("92%"));
+        let fix = finding.fix.as_ref().unwrap().summary.as_str();
+        for leaked in ["MySQL", "ProxySQL", "PgBouncer", "THREADPOOL", "MAXDOP", "thread_cache_size"] {
+            assert!(!finding.summary.contains(leaked), "summary leaked {leaked:?}: {}", finding.summary);
+            assert!(!fix.contains(leaked), "fix leaked {leaked:?}: {fix}");
+        }
+    }
 }

@@ -3,7 +3,6 @@ use super::{CollectionDescription, Result, TelemetryRecord, invalid};
 use culprit_model::locate_error;
 use culprit_postgres_knowledge::transaction_metadata::SlruEndpoint;
 use culprit_protocol::DiagnosticEvidenceRef;
-use culprit_protocol::MAX_SYNTHESIS_CAPTURES as MAX_DERIVED_CAPTURES;
 
 /// Pure borrowed input; the caller authenticates capture/receipt/EOF through its existing read owner.
 /// This is not a capability token and cannot admit native work.
@@ -27,8 +26,5 @@ impl SlruOriginal<'_> {
     }
 }
 pub(crate) fn endpoints<'a>(originals: &'a [SlruOriginal<'_>]) -> Result<Vec<SlruEndpoint<'a>>> {
-    if originals.len() > MAX_DERIVED_CAPTURES {
-        return Err(locate_error!(invalid()));
-    }
-    originals.iter().map(SlruOriginal::point).collect()
+    SlruEndpoint::collect_bounded(originals, SlruOriginal::point)
 }

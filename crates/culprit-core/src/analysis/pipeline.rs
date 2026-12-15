@@ -34,14 +34,13 @@ use culprit_checks::pipeline::{
 use culprit_checks::refine::{BUILTIN_POLICIES, refine_all};
 use culprit_model::{Roster, engine_access::EngineAccess, t};
 
-mod configured_log_rates;
 mod connection_outcomes;
-mod counter_ratios;
 mod jobs;
 mod maintenance_progress;
-mod mssql;
+pub(crate) mod mssql;
 mod mysql;
 mod operational_reports;
+pub(crate) mod postgres_cleanup;
 use culprit_protocol::capture_history as recorded_operational;
 mod replication;
 mod runtime_populations;
@@ -489,6 +488,8 @@ pub(crate) fn admit_explanation<R>(
 
 #[cfg(test)]
 mod check_contributions_tests;
+#[cfg(test)]
+mod cleanup_tests;
 #[cfg(test)]
 mod owner_output_tests;
 

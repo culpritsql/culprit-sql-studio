@@ -11,7 +11,7 @@ check!(XidAgeCheck: culprit_postgres_knowledge::xid_age::DECLARATION, kit = run)
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &culprit_model::SnapshotBase) -> XidAgeDiagnosis {
     XidAgeDiagnosis::bind(Contributed::new(
         crate::analysis::portable::scan_origin(source, base),
-        super::super::maintenance::data_cleanup_holders(source.wire()),
+        super::data_cleanup_holders(source.wire()),
     ))
 }
 

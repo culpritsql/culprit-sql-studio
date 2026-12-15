@@ -10,6 +10,25 @@ pub struct Archive {
 }
 
 impl Archive {
+    pub fn project_dataset<'a, D>(
+        &mut self,
+        dataset: &culprit_protocol::DatasetFields<D>,
+        points: impl Iterator<Item = Option<&'a NativeCatalogCounters>>,
+        definitions: impl Iterator<Item = Option<&'a culprit_model::catalog::NativeCatalogDefinition>>,
+    ) -> Projection {
+        use culprit_protocol::DatasetFields;
+        match dataset {
+            DatasetFields::Tables => Self::tables(points),
+            DatasetFields::Indexes => self.indexes(points),
+            DatasetFields::Columns => self.relations.columns(definitions),
+            DatasetFields::ForeignKeys => crate::family::retained_catalog::foreign_keys(definitions),
+            DatasetFields::CheckConstraints => {
+                crate::family::retained_catalog::checks(definitions, super::project_check_constraint)
+            }
+            _ => Projection { rows: Vec::new(), complete: false },
+        }
+    }
+
     pub fn tables<'a>(rows: impl IntoIterator<Item = Option<&'a NativeCatalogCounters>>) -> Projection {
         Projection::from_rows(rows, |native| {
             let def = &native.catalog;

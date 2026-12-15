@@ -13,18 +13,23 @@ use culprit_protocol::{
     reports::commit_pipeline::{CommitPipelineCounter, CommitPipelineOriginal},
 };
 
-impl OperationalSample for crate::ObservationBody {
+struct ScopedObservation<'a> {
+    owner: &'static dyn crate::NativeEngineSpec,
+    body: &'a crate::ObservationBody,
+}
+
+impl<'a> OperationalSample<'a> for ScopedObservation<'a> {
     type Fact = CommitPipelineFact;
 
-    fn counters(&self) -> Option<&NativeCounterSet> {
-        match self {
-            Self::CounterSet(set) => Some(set),
+    fn counters(&self) -> Option<&'a NativeCounterSet> {
+        match self.body {
+            crate::ObservationBody::CounterSet(set) => Some(set),
             _ => None,
         }
     }
 
-    fn file_reset(&self) -> Option<&ResetMarker> {
-        self.log_file_reset()
+    fn file_reset(&self) -> Option<&'a ResetMarker> {
+        self.body.log_file_reset()
     }
 
     fn counter_fact(original: CommitPipelineOriginal, values: Vec<CommitPipelineCounter>) -> Self::Fact {
@@ -32,13 +37,9 @@ impl OperationalSample for crate::ObservationBody {
     }
 
     fn native_fact(&self, original: CommitPipelineOriginal) -> Option<Self::Fact> {
-        match self {
-            Self::OperationalSpace(point) if culprit_mssql::commit_evidence::is_log_space(point) => {
-                Some(CommitPipelineFact::Allocation { original, point: Box::new(point.clone()) })
-            }
-            Self::Engine(fact) => fact.commit_observation(original),
-            _ => None,
-        }
+        let mut out = None;
+        self.owner.commit_observation_fact(self.body, original, &mut out);
+        out
     }
 }
 
@@ -49,7 +50,8 @@ pub(super) fn observe(
     id: culprit_model::ResolvedEngine,
 ) -> Result<()> {
     let owner = crate::native_spec(id);
-    let mut samples = culprit_mssql::commit_evidence::increases::LogSamples::new(&report.context, &report.observed_at);
+    let mut samples = None;
+    owner.commit_log_increases(&report.context, &report.observed_at, &mut samples);
     let mut frames = CounterFrames::default();
     let primary = inputs.primary();
     examine(report, &primary.source().target, primary.records().len())?;
@@ -83,20 +85,26 @@ pub(super) fn observe(
                 }
                 frames.observe(
                     &capture,
-                    points.iter().map(|(receipt, point)| (receipt, point.source.as_str(), &point.body)),
+                    points.iter().map(|(receipt, point)| {
+                        (receipt, point.source.as_str(), ScopedObservation { owner, body: &point.body })
+                    }),
                     |source, set, sample| owner.wait_rules().commit_counter(source, set, sample),
                     report,
                 )?;
-                if let (Some(samples), Some(context)) = (&mut samples, context)
-                    && let Some(capture) = samples.capture(original.original(), context, original.is_read_complete())
-                {
-                    super::increases::record(capture, original, points)?;
+                if let (Some(samples), Some(context)) = (&mut samples, context) {
+                    samples.observe_capture(
+                        original.original(),
+                        context,
+                        original.is_read_complete(),
+                        original,
+                        points,
+                    )?;
                 }
             }
         }
     }
     if let Some(samples) = samples {
-        record_increases(report, samples.increases(activity)?);
+        record_increases(report, samples.finish(activity)?);
     }
     frames.finish(report)
 }

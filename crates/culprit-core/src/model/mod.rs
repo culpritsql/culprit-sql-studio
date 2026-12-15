@@ -113,15 +113,12 @@ mod telemetry_model {
             self.mssql.get_or_insert_with(MssqlIndexExt::default)
         }
 
-        /// The ordered suffix is usable only after all known hash columns are bound.
-        /// Missing layout details cannot prove that a distributed index serves a lookup.
-        pub fn key_layout(&self) -> culprit_checks::indexes::catalog::KeyLayout<'_> {
-            use culprit_checks::indexes::catalog::KeyLayout;
-            match &self.docdb {
-                Some(detail) => KeyLayout::HashGroup(&detail.hash_columns),
-                None if self.kind.eq_ignore_ascii_case("lsm") => KeyLayout::Unknown,
-                None => KeyLayout::Ordered,
-            }
+        /// Catalog key layout as interpreted by the owning engine specification.
+        pub fn key_layout_for(
+            &self,
+            engine: &culprit_model::EngineId,
+        ) -> culprit_checks::indexes::catalog::KeyLayout<'_> {
+            crate::engines::native_spec_for_id(engine).index_key_layout(self)
         }
     }
 

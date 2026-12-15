@@ -28,9 +28,6 @@ use culprit_protocol::{CollectionReadFields, SourceCompletionFields, TelemetrySt
 #[doc(hidden)]
 pub mod publication;
 
-mod primitives {
-    pub(in crate::telemetry) use culprit_model::time::valid_local_time;
-}
 use culprit_model::error_detail::CollectionStop;
 pub(crate) use culprit_model::ids::valid_evidence_key as valid_key;
 #[cfg(test)]

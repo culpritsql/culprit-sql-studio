@@ -250,6 +250,26 @@ impl PostgresSettingsRead {
             reason: PostgresSettingsAcquisitionGap::SharingWithheld,
         };
     }
+
+    pub fn prepare_retained(
+        version: String,
+        observations: Vec<SettingObservation>,
+        population_complete: bool,
+        acquisition: NativeReadContext,
+        database: Option<&DatabaseIdentity>,
+    ) -> Option<(RecordedConfiguration, Self)> {
+        let read = Self {
+            settings_context: PostgresSettingsContext::new(version),
+            observations,
+            population_complete,
+            acquisition: PostgresSettingsAcquisition::Completed { context: Box::new(acquisition) },
+        };
+        if !read.is_valid() {
+            return None;
+        }
+        let recorded = read.recorded_configuration(database);
+        Some((recorded, read))
+    }
 }
 fn qualified_context(context: &NativeReadContext) -> bool {
     context.has_qualified_local_owner()

@@ -32,6 +32,20 @@ pub struct DocdbIndex {
     pub tablets: Option<u32>,
 }
 
+/// The ordered suffix is usable only after all known hash columns are bound.
+/// Missing layout details cannot prove that a distributed index serves a lookup.
+pub fn index_key_layout<'a>(
+    kind: &str,
+    docdb: Option<&'a DocdbIndex>,
+) -> culprit_check_kit::index_definition::KeyLayout<'a> {
+    use culprit_check_kit::index_definition::KeyLayout;
+    match docdb {
+        Some(detail) => KeyLayout::HashGroup(&detail.hash_columns),
+        None if kind.eq_ignore_ascii_case("lsm") => KeyLayout::Unknown,
+        None => KeyLayout::Ordered,
+    }
+}
+
 pub fn tables_sql() -> String {
     format!(
         "SELECT c.oid::text AS relation_oid, n.nspname AS schema, c.relname AS name,

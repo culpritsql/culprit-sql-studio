@@ -16,6 +16,7 @@ pub(super) struct MemoryProjection {
 pub(super) struct WindowCapture<'a> {
     pub capture: &'a EvidenceCapture,
     pub native_clock: &'a WindowNativeClock,
+    pub roster: &'a culprit_model::Roster,
 }
 
 impl WindowCapture<'_> {
@@ -33,7 +34,7 @@ pub(super) fn append(
     projection: &BuiltinWarehouseProjection,
     telemetry: &mut WindowTelemetry,
 ) -> Result<()> {
-    let original = WindowCapture { capture, native_clock };
+    let original = WindowCapture { capture, native_clock, roster };
     let memory = match read {
         OperationalWindowRead::RequestGrants => super::mssql::MEMORY,
         OperationalWindowRead::SessionMemory => super::mysql::MEMORY,

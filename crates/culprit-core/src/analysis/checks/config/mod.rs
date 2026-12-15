@@ -8,7 +8,6 @@ use crate::analysis::checks::context::CheckContext;
 use culprit_model::t;
 
 pub(crate) mod kit;
-pub(crate) mod query_store;
 
 #[cfg(test)]
 mod tests;

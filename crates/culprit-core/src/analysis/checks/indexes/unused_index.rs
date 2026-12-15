@@ -1,11 +1,9 @@
 //! Compose the portable usage diagnosis and the owner's invalid-index contribution in one slot.
 
 use super::Finding;
-use super::diagnosis::catalog_origin;
 use crate::analysis::checks::context::CheckContext;
-use culprit_check_kit::{Check as PortableCheck, CheckDecl, Contributed, Scan};
+use culprit_check_kit::{Check as PortableCheck, CheckDecl, Scan};
 use culprit_checks::indexes::{CatalogCheck, CatalogRule, filter_groups::PreparedScans};
-use culprit_postgres_knowledge::family::invalid_index::{InvalidIndexCheck, InvalidIndexFacts};
 
 check!(UnusedIndexCheck: culprit_checks::indexes::unused::DECLARATION, kit = run);
 
@@ -15,7 +13,7 @@ fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>>
 
 pub(crate) struct UnusedCheck<'a> {
     portable: CatalogCheck<'a>,
-    invalid: Option<InvalidIndexCheck<'a>>,
+    invalid: Option<Box<dyn PortableCheck + 'a>>,
 }
 
 impl PortableCheck for UnusedCheck<'_> {
@@ -35,33 +33,8 @@ pub(crate) fn bind_unused<'a>(
     source: crate::ResolvedSnapshot<'a>,
     scans: &PreparedScans<'a>,
 ) -> culprit_model::error::Result<UnusedCheck<'a>> {
-    let snapshot = source.wire();
-    let profile = source.engine().spec();
     let catalog = scans.catalog();
-    let invalid = if profile.check_support().index_usage_or_filtered
-        && profile
-            .server_policy(&snapshot.server)
-            .is_ok_and(|policy| profile.inactive_index_state(policy) == culprit_model::IndexState::Invalid)
-    {
-        let ready = catalog.available();
-        let watched_a_week = catalog.usage().covers_week();
-        let covered_or_rebuilt = if ready && watched_a_week { scans.covered_or_rebuilt()? } else { Vec::new() };
-        let base = catalog.base();
-        let origin = catalog_origin(source)?;
-        let invalid = InvalidIndexFacts {
-            catalog_available: ready,
-            watched_a_week,
-            rate_days: catalog.reading().days,
-            covered_or_rebuilt,
-        };
-        Some(InvalidIndexCheck::bind(
-            base,
-            Contributed::new(origin, invalid),
-            &culprit_checks::indexes::unused::DECLARATION,
-        ))
-    } else {
-        None
-    };
+    let invalid = crate::native_spec(source.engine()).invalid_index_check(source, scans)?;
     Ok(UnusedCheck { portable: CatalogCheck::bind(catalog.clone(), CatalogRule::Unused), invalid })
 }
 

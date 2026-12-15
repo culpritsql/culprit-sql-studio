@@ -2,9 +2,6 @@
 //! statements the application sends with literals baked in (so each is compiled and tracked on its own).
 
 pub(crate) mod query_family;
-pub(crate) mod scope;
-
-pub(crate) use scope::plan_workload;
 
 pub(crate) use crate::analysis::checks::mssql::tuning_advice::TuningAdviceCheck;
 pub(crate) use query_family::QueryFamilyCheck;

@@ -88,6 +88,13 @@ impl<'a> SlruEndpoint<'a> {
         self.reference
     }
 
+    pub fn collect_bounded<Input>(inputs: &'a [Input], build: impl Fn(&'a Input) -> Result<Self>) -> Result<Vec<Self>> {
+        if inputs.len() > culprit_protocol::MAX_SYNTHESIS_CAPTURES {
+            return Err(culprit_model::locate_error!(invalid()));
+        }
+        inputs.iter().map(build).collect()
+    }
+
     pub(super) fn for_answer<'p>(answer: &TransactionMetadataAnswer, points: &'p [Self]) -> Result<Option<&'p Self>> {
         let current =
             answer.observation.as_ref().and_then(|reference| points.iter().find(|point| point.reference == reference));

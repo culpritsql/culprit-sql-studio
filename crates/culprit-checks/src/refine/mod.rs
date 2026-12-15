@@ -400,8 +400,8 @@ impl<'a, P: RefinePlan, C, V, W, Tb: RefineTable> RefineSnapshot<'a, P, C, V, W,
 pub type RebuildPlanInsights<'a, F> = dyn Fn(&[usize], &FindingId) -> Option<F> + 'a;
 /// Optional host hooks keeping engine-owned thresholds and callbacks outside the portable check crate.
 pub struct RefineHost<'a, F> {
-    /// Minimum dead-row share relative to bloat share for dead rows to explain bloat.
-    pub dead_explains_bloat: f64,
+    /// Minimum dead-row share relative to bloat share for dead rows to explain bloat, when supported by the engine.
+    pub dead_explains_bloat: Option<f64>,
     /// Labels, plan grammar and wait attribution for the admitted workload.
     pub statement_rules: Option<&'static PlanAnalysisPolicy>,
     pub history: IntervalHistoryPolicy,
@@ -415,7 +415,7 @@ impl<F> RefineHost<'_, F> {
     /// Pure portable defaults without Core callbacks.
     pub fn portable() -> Self {
         Self {
-            dead_explains_bloat: 0.9,
+            dead_explains_bloat: None,
             statement_rules: None,
             history: IntervalHistoryPolicy::NONE,
             rebuild_plan_insights: None,

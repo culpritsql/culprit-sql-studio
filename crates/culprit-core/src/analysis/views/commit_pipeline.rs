@@ -11,9 +11,24 @@ use culprit_model::{
     error::{Error, Result},
     error_detail::CollectionStop,
 };
-use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::IncidentExplanation};
+use culprit_protocol::{
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
+    derived_diagnosis::explanation::IncidentExplanation, reports::commit_pipeline::CommitPipelineIncrease,
+};
 mod facts;
-mod increases;
+
+pub(crate) trait CommitLogIncreases<'a> {
+    fn observe_capture(
+        &mut self,
+        original: &'a DiagnosticCaptureRef,
+        context: &NativeReadContext,
+        read_complete: bool,
+        projection: &'a NativeProjection<'a>,
+        points: &'a [(DiagnosticEvidenceRef, &'a crate::Observation)],
+    ) -> Result<()>;
+
+    fn finish(self: Box<Self>, activity: &ActivityFrameEvidence<'_>) -> Result<Vec<CommitPipelineIncrease>>;
+}
 
 type Inputs<'a> = CommitEvidence<'a, TelemetryRecord, crate::Observation, ReplicationObservation>;
 

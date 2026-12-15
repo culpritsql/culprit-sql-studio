@@ -8,8 +8,8 @@ native_analyses!(
     },
     snapshots {
         GroupReplication(GroupReplicationReport) => &[Dataset::Native(NativeDataset::Mysql(MysqlDataset::GroupReplication))];
-            group_replication(All, crate::analysis::group_replication::explain),
+            group_replication(All, crate::analysis::group_replication::explain, admitted = group_replication_in),
         Galera(GaleraReport) => &[Dataset::Native(NativeDataset::Mysql(MysqlDataset::Galera))];
-            galera(All, crate::analysis::galera::explain),
+            galera(All, crate::analysis::galera::explain, admitted = galera_in),
     }
 );

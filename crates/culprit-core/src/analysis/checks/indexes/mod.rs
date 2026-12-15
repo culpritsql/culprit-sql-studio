@@ -77,6 +77,7 @@ pub(crate) fn widen_fix_in(source: crate::ResolvedSnapshot<'_>, existing: &Index
 /// gaining access to workload, capture sections or a second profile.
 #[derive(Clone, Copy)]
 pub(crate) struct IndexCatalogRows<'a> {
+    engine: &'a culprit_model::EngineId,
     database: &'a str,
     tables: &'a [crate::TableStat],
     indexes: &'a [IndexStat],
@@ -92,20 +93,27 @@ impl culprit_checks::indexes::filter_groups::ScanCatalog for IndexCatalogRows<'_
     }
 
     fn indexes(&self) -> impl Iterator<Item = culprit_checks::indexes::catalog::SearchIndex<'_>> {
-        self.indexes.iter().map(diagnosis::search_index)
+        let engine = self.engine;
+        self.indexes.iter().map(move |index| diagnosis::search_index(index, engine))
     }
 }
 
 impl<'a> IndexCatalogRows<'a> {
     pub fn from_snapshot(snapshot: &'a Snapshot) -> Self {
-        Self { database: &snapshot.server.database, tables: &snapshot.tables, indexes: &snapshot.indexes }
+        Self {
+            engine: &snapshot.server.engine,
+            database: &snapshot.server.database,
+            tables: &snapshot.tables,
+            indexes: &snapshot.indexes,
+        }
     }
 
     pub fn comparison(self) -> culprit_checks::views::comparison::Catalog<'a> {
+        let engine = self.engine;
         culprit_checks::views::comparison::Catalog::new(
             self.tables.iter().map(|table| &table.base),
             |storage| storage.parsed_options(),
-            self.indexes.iter().map(diagnosis::search_index),
+            self.indexes.iter().map(move |index| diagnosis::search_index(index, engine)),
         )
     }
 

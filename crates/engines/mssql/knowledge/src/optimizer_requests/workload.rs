@@ -30,6 +30,21 @@ pub struct RequestWorkload<'a, Q> {
 }
 
 impl<'a, P, C, V, W> RequestWorkload<'a, QueryStat<P, C, V, W>> {
+    /// Keep the position of each query from the paired workload when consulting native plans.
+    pub fn observe_paired<OP: culprit_model::plan::NativePlanFacts, OC, OV, OW>(
+        database: &str,
+        queries: &'a [QueryStat<P, C, V, W>],
+        originals: &'a [QueryStat<culprit_model::plan::PlanWire<OP>, OC, OV, OW>],
+        plans: culprit_model::engine_access::CheckPlans<'_>,
+    ) -> Self {
+        use culprit_check_kit::statement_handle::{check_query_plan_view, same_statement};
+        Self::observe(database, queries, |position, query| {
+            let original = originals.get(position).filter(|original| same_statement(query, original))?;
+            let plan = check_query_plan_view(original, Some(plans))?.wire().portable();
+            (plan.engine == crate::ID).then_some(plan.index_hints.as_slice())
+        })
+    }
+
     pub fn observe(
         database: &str,
         queries: &'a [QueryStat<P, C, V, W>],

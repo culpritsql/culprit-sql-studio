@@ -31,7 +31,7 @@ pub fn words<P, C, V, W>(
     workload: Option<&Workload<P, C, V, W>>,
     query: &QueryStat<P, C, V, W>,
     waits: Option<f64>,
-    log_waits: CaptureWords,
+    log_waits: impl FnOnce(&ServerInfo, &[Setting], Option<f64>, &Profile) -> LockHolder,
 ) -> LockHolder {
     // What logs the next ones, by name: no settings are given for a statement that ran once or no longer runs.
     let log = || {

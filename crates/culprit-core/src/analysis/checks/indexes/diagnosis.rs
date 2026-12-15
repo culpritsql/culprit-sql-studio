@@ -9,8 +9,8 @@ use culprit_model::engine_access::{CheckEngines, CheckPlans};
 use culprit_checks::indexes::AdmittedCatalog;
 use culprit_checks::indexes::catalog::{SearchIndex, Usage};
 
-pub(crate) fn search_index(index: &IndexStat) -> SearchIndex<'_> {
-    SearchIndex::from_catalog(&index.base, index.key_layout())
+pub(crate) fn search_index<'a>(index: &'a IndexStat, engine: &culprit_model::EngineId) -> SearchIndex<'a> {
+    SearchIndex::from_catalog(&index.base, index.key_layout_for(engine))
 }
 
 pub(crate) fn usage(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Usage {
@@ -25,7 +25,7 @@ pub(crate) fn catalog_review<'a>(
     profile: &'a culprit_model::Profile,
 ) -> culprit_checks::indexes::catalog::CatalogReview<'a> {
     culprit_checks::indexes::catalog::CatalogReview::new(
-        snapshot.indexes.iter().map(search_index).collect(),
+        snapshot.indexes.iter().map(|index| search_index(index, profile.id)).collect(),
         &snapshot.foreign_keys,
         usage(snapshot, profile),
         &snapshot.taken_at,
@@ -62,10 +62,11 @@ fn catalog_contribution(
     let snapshot = source.wire();
     let access = EngineAccess::admitted(source.engine());
     let origin = catalog_origin(source)?;
+    let owner_id = source.engine().id();
     Ok(kit::Contributed::new(
         origin,
         culprit_checks::indexes::CatalogFacts {
-            layouts: snapshot.indexes.iter().map(IndexStat::key_layout).collect(),
+            layouts: snapshot.indexes.iter().map(|index| index.key_layout_for(&owner_id)).collect(),
             catalog_available: crate::analysis::evidence::index_catalog_in(snapshot, access).is_none(),
             usage: usage(snapshot, access.profile()),
         },

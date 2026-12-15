@@ -5,10 +5,8 @@ use crate::telemetry::{
 };
 use culprit_check_kit::replication::{Details, NativeSample};
 use culprit_checks::views::replication as portable;
-use culprit_model::Result;
 use culprit_model::replication::{NativeReplicationSample, ReplicationCondition};
-use culprit_mysql_knowledge::replica_view as channel;
-use culprit_postgres_knowledge::family::replica_view as streaming;
+use culprit_model::{EngineId, OwnerVisitor, Result};
 use culprit_protocol::reports::replication_report::ReplicationReport;
 
 pub fn explain(snapshot: &ReplicationSnapshot, read_complete: bool) -> Result<ReplicationReport> {
@@ -43,17 +41,62 @@ fn explain_rows<'a>(
     max_entries: usize,
 ) -> Result<ReplicationReport> {
     let read = context.admit(sources, observations, read_complete).ok_or_else(portable::invalid_read)?;
+    let target_owner = context.native().map(|native| native.target.engine());
+    let coverage_owner = target_owner.clone().or_else(|| single_claimed_source_owner(sources));
+    let coverage_limitations = coverage_owner
+        .as_ref()
+        .map(|engine| crate::engines::native_spec_for_id(engine).replication_coverage_limitations(sources))
+        .unwrap_or_default();
     portable::explain(
         read,
         context.into_observation(),
         max_entries,
-        culprit_mssql::replication::coverage_limitations(sources),
-        conditions,
-        describe,
+        coverage_limitations,
+        |row| conditions_for(target_owner.as_ref(), row),
+        |row| describe_for(target_owner.as_ref(), row),
     )
 }
 
-fn with_sample<T>(
+fn single_claimed_source_owner(sources: &[culprit_model::StateSourceCoverage]) -> Option<EngineId> {
+    let mut single: Option<EngineId> = None;
+    for source in sources {
+        let claimed = <dyn crate::NativeEngineSpec>::claimed_replication_view_owner(&source.source)?;
+        if let Some(existing) = &single {
+            if *existing != claimed {
+                return None;
+            }
+        } else {
+            single = Some(claimed);
+        }
+    }
+    single
+}
+
+fn row_owner(target_owner: Option<&EngineId>, row: &ReplicationObservation) -> Option<EngineId> {
+    if let Some(owner) = target_owner {
+        return Some(owner.clone());
+    }
+    if let Some(owner) = <dyn crate::NativeEngineSpec>::claimed_replication_view_owner(&row.source) {
+        return Some(owner);
+    }
+    let claims = OwnerVisitor::collect(&row.fact).ok()?;
+    match claims.owners() {
+        [single] => Some(single.clone()),
+        _ => None,
+    }
+}
+
+pub(crate) fn with_native_sample<'a, T>(
+    row: &'a ReplicationObservation,
+    project: impl FnOnce(&NativeSample<'a>) -> Option<T>,
+) -> Option<(T, &'a NativeReplicationSample)> {
+    let ReplicationFact::Native(sample) = &row.fact else { return None };
+    let value = project(&NativeSample { source: &row.source, measurements: &sample.measurements })?;
+    Some((value, sample.as_ref()))
+}
+
+#[cfg(test)]
+pub(super) fn with_sample<T>(
     row: &ReplicationObservation,
     sample: &NativeReplicationSample,
     project: impl FnOnce(&NativeSample<'_>) -> Option<T>,
@@ -64,31 +107,23 @@ fn with_sample<T>(
     project(&NativeSample { source: &row.source, measurements: &sample.measurements })
 }
 
-fn conditions(row: &ReplicationObservation) -> Vec<ReplicationCondition> {
-    match &row.fact {
-        ReplicationFact::Engine(_) => row.fact.owner_sample().map(|sample| sample.conditions()),
-        ReplicationFact::Native(sample) => {
-            with_sample(row, sample, |sample| streaming::conditions(sample).or_else(|| channel::conditions(sample)))
-        }
+fn conditions_for(target_owner: Option<&EngineId>, row: &ReplicationObservation) -> Vec<ReplicationCondition> {
+    let mut out = Vec::new();
+    if let Some(engine) = row_owner(target_owner, row) {
+        crate::engines::native_spec_for_id(&engine).replication_conditions(row, &mut out);
     }
-    .unwrap_or_default()
+    out
 }
 
-fn describe(row: &ReplicationObservation) -> (Details, Option<&NativeReplicationSample>) {
-    let entry = match &row.fact {
-        ReplicationFact::Engine(_) => row.fact.owner_sample().map(|sample| (sample.details(), None)),
-        ReplicationFact::Native(sample) => with_sample(row, sample, |native| {
-            if let Some(details) = streaming::explain(native) {
-                return Some((details, Some(sample.as_ref())));
-            }
-            channel::explain(native, || {
-                let condition = crate::telemetry::mysql_purged_gtids_from_observation(row)?;
-                Some((condition.explanation(), condition.investigation()))
-            })
-            .map(|details| (details, None))
-        }),
-    };
-    entry.unwrap_or_else(|| {
+fn describe_for<'a>(
+    target_owner: Option<&EngineId>,
+    row: &'a ReplicationObservation,
+) -> (Details, Option<&'a NativeReplicationSample>) {
+    let mut out = None;
+    if let Some(engine) = row_owner(target_owner, row) {
+        crate::engines::native_spec_for_id(&engine).describe_replication_sample(row, &mut out);
+    }
+    out.unwrap_or_else(|| {
         let scope = match &row.fact {
             ReplicationFact::Native(sample) => sample.measurements.scope,
             ReplicationFact::Engine(_) => culprit_model::MeasurementScope::Database,
@@ -99,7 +134,7 @@ fn describe(row: &ReplicationObservation) -> (Details, Option<&NativeReplication
 
 #[cfg(test)]
 pub(super) fn render(row: &ReplicationObservation) -> culprit_model::replication::ReplicationEntry {
-    let (details, session) = describe(row);
+    let (details, session) = describe_for(None, row);
     tests::native_entry(row, details, session)
 }
 

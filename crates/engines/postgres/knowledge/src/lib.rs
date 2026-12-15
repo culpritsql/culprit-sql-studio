@@ -12,6 +12,7 @@ pub use family_knowledge as family;
 pub mod fixtures;
 pub mod reads;
 pub mod settings;
+pub use settings::NON_CONFIG_SETTINGS;
 pub mod sql_lint;
 pub mod statements;
 pub mod wait_policy;

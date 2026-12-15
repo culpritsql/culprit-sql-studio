@@ -96,11 +96,6 @@ fn startup_wait(
 /// Normalize counters and their periods before checks; queue/cleanup grades then follow the final findings.
 pub(crate) use health::{grade_findings, grade_on_evidence_in};
 
-pub(crate) fn graded_declarations() -> [&'static culprit_check_kit::CheckDecl; 4] {
-    [
-        &culprit_checks::worker_pressure::DECLARATION,
-        &culprit_checks::held_cleanup::DECLARATION,
-        &culprit_mssql::memory_queue::DECLARATION,
-        &culprit_mssql::pressure_checks::compilation_queue::DECLARATION,
-    ]
+pub(crate) fn graded_declarations() -> Vec<&'static culprit_check_kit::CheckDecl> {
+    super::builtins().map(|check| check.declaration()).filter(|decl| decl.graded_signal.is_some()).collect()
 }

@@ -88,8 +88,8 @@ pub fn explain_in(
         | LocalCaptureAnalysisKind::CatalogObjects
         | LocalCaptureAnalysisKind::CatalogMeasurements
         | LocalCaptureAnalysisKind::Blocking => Err(DeliveryProblem::UnsupportedSchema.error()),
-        LocalCaptureAnalysisKind::Mssql(kind) => kind.explain_retained_read(read, context, access),
-        LocalCaptureAnalysisKind::Mysql(kind) => kind.report_from_snapshot(read).map(LocalSnapshotReport::Mysql),
+        other => <dyn crate::NativeEngineSpec>::explain_local_snapshot_report_for_kind(other, read, context, access)
+            .unwrap_or_else(|| Err(DeliveryProblem::UnsupportedSchema.error())),
     }
 }
 

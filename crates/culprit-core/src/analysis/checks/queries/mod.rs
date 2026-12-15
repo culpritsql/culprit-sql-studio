@@ -4,7 +4,9 @@
 
 #[cfg(test)]
 use crate::SnapshotDraft as Snapshot;
-pub(crate) use crate::analysis::support::{check_query_plan, find_lock_holder_in, log_lock_waits};
+#[cfg(test)]
+pub(crate) use crate::analysis::support::find_lock_holder_in;
+pub(crate) use crate::analysis::support::{check_query_plan, log_lock_waits};
 pub(crate) use crate::{Finding, QueryStat};
 pub(crate) use culprit_check_kit::lock_advice::LockHolder;
 #[cfg(test)]

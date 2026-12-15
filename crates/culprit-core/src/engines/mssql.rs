@@ -10,6 +10,13 @@ pub(super) struct Mssql;
 pub(crate) use culprit_mssql::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Mssql {
+    fn refinement_inputs(&self, snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
+        culprit_checks::refine::RefinementInputs {
+            matched_tuning_population: crate::analysis::tuning::plan_workload(snapshot).is_some(),
+            ..Default::default()
+        }
+    }
+
     fn plan_recovery(
         &self,
         baseline: &culprit_model::reports::digest::PlanBaseline,
@@ -134,7 +141,7 @@ impl NativeEngineSpec for Mssql {
     ) -> culprit_model::error::Result<Option<culprit_check_kit::Contributions>> {
         let snapshot = source.wire();
         let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
-        let config_cases = crate::analysis::config::query_store::query_store_contribution(snapshot, access)?;
+        let config_cases = crate::analysis::checks::mssql::query_store::query_store_contribution(snapshot, access)?;
         let automatic_plan_correction = snapshot
             .tuning
             .as_ref()
@@ -163,6 +170,396 @@ impl NativeEngineSpec for Mssql {
         )
     }
 
+    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
+        culprit_checks::worker_pressure::WordsPolicy {
+            idle: None,
+            fix: None,
+            queue: Some(culprit_mssql::worker_queue::words),
+        }
+    }
+
+    fn query_family_companion<'a>(
+        &self,
+        source: crate::ResolvedSnapshot<'a>,
+        base: &'a culprit_model::SnapshotBase,
+    ) -> Option<Box<dyn culprit_check_kit::Check + 'a>> {
+        source.wire().plan_cache.as_ref().map(|cache| {
+            Box::new(culprit_mssql::plan_cache::PlanCacheCheck::bind(base, cache)) as Box<dyn culprit_check_kit::Check>
+        })
+    }
+
+    fn compiled_plan_statistics<'a>(
+        &self,
+        plan: &'a culprit_portable_roster::BuiltinPlan,
+        out: &mut Vec<(&'a culprit_model::PlanRelationName, &'a culprit_model::SqlIdent)>,
+    ) {
+        use culprit_portable_roster::BuiltinPlanExt;
+        if let Some(facts) = plan.mssql_facts() {
+            out.extend(facts.statistics.iter().map(|s| (&s.relation, &s.name)));
+        }
+    }
+
+    fn explain_snapshot_cleanup(
+        &self,
+        snapshot: &mut crate::SnapshotDraft,
+        out: &mut Option<culprit_model::cleanup_report::CleanupReport>,
+    ) {
+        *out = crate::analysis::pipeline::mssql::cleanup::explain(snapshot);
+    }
+
+    fn commit_observation_fact(
+        &self,
+        body: &crate::ObservationBody,
+        original: culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal,
+        out: &mut Option<crate::CommitPipelineFact>,
+    ) {
+        *out = match body {
+            crate::ObservationBody::OperationalSpace(point) if culprit_mssql::commit_evidence::is_log_space(point) => {
+                Some(crate::CommitPipelineFact::Allocation { original, point: Box::new(point.clone()) })
+            }
+            crate::ObservationBody::Engine(fact) => fact.commit_observation(original),
+            _ => None,
+        };
+    }
+
+    fn commit_log_increases<'a>(
+        &self,
+        context: &culprit_protocol::NativeReadContext,
+        observed_at: &str,
+        out: &mut Option<Box<dyn crate::analysis::views::commit_pipeline::CommitLogIncreases<'a> + 'a>>,
+    ) {
+        *out = crate::analysis::views::mssql::commit_increases::new_collector(context, observed_at);
+    }
+
+    fn digest_event_count(&self, facts: &crate::FindingFacts, metrics: &[culprit_model::Metric]) -> Option<f64> {
+        use culprit_mssql::catalog::index_operations::contention::history::events::EscalationEvent;
+        EscalationEvent::recorded(facts, metrics).map(|event| event.count())
+    }
+
+    #[allow(private_interfaces)]
+    fn digest_event_comparer<'a>(
+        &self,
+        snapshot: &'a crate::SnapshotDraft,
+        out: &mut Option<super::native::DigestEventComparer<'a>>,
+    ) {
+        use culprit_mssql::catalog::index_operations::contention::history::events::EscalationEvent;
+        let counters = std::cell::OnceCell::new();
+        *out = Some(Box::new(move |finding, prior, previous| {
+            let current = EscalationEvent::recorded(&finding.facts, &finding.metrics)?;
+            let earlier = EscalationEvent::recorded(&prior.facts, &prior.metrics)?;
+            current.increase_since(
+                &earlier,
+                previous,
+                snapshot.escalations_before.as_ref()?,
+                counters.get_or_init(|| snapshot.index_counters()),
+            )
+        }));
+    }
+
+    fn digest_native_indexes(
+        &self,
+        snapshot: &crate::SnapshotDraft,
+        indexes: &[culprit_model::catalog::IndexStat],
+        findings: &[crate::Finding],
+        creates: &mut Vec<culprit_model::reports::digest::DigestIndexCreate>,
+        drops: &mut Vec<culprit_model::reports::digest::DigestIndexDrop>,
+    ) {
+        if let Some(tuning) = &snapshot.tuning {
+            let (native_creates, native_drops) =
+                tuning.digest_indexes(indexes, findings.iter().map(|finding| &finding.base));
+            *creates = native_creates;
+            *drops = native_drops;
+        }
+    }
+
+    fn session_census_limitation(
+        &self,
+        frame: &crate::telemetry::ActivityFrameEvidence<'_>,
+    ) -> Option<culprit_model::i18n::Message> {
+        frame.index().by_key().values().find_map(|row| match row.session_context.as_deref()?.native.as_deref()? {
+            crate::telemetry::SessionNativeContext::Mssql(native) => native.idle_connection_limitation(),
+            _ => None,
+        })
+    }
+
+    fn census_participant_databases<'a>(
+        &self,
+        row: &'a crate::telemetry::ActivityObservation,
+    ) -> (Option<&'a str>, Option<&'a str>, Option<&'a str>) {
+        let Some(crate::telemetry::SessionNativeContext::Mssql(native)) =
+            row.session_context.as_deref().and_then(|ctx| ctx.native.as_deref())
+        else {
+            return (None, None, None);
+        };
+        native.census_databases()
+    }
+
+    fn append_session_census_fields(
+        &self,
+        row: &crate::telemetry::ActivityObservation,
+        fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
+    ) {
+        if let Some(crate::telemetry::SessionNativeContext::Mssql(native)) =
+            row.session_context.as_deref().and_then(|ctx| ctx.native.as_deref())
+        {
+            native.append_census_fields(fields);
+        }
+    }
+
+    fn explain_session_client_groups(
+        &self,
+        frame: &crate::telemetry::ActivityFrameEvidence<'_>,
+    ) -> culprit_model::Result<culprit_checks::views::session_census::ClientReports> {
+        use culprit_checks::views::session_census::client_groups::{
+            self, ClientObservation, RecentPolicy, SessionTimes,
+        };
+        use culprit_mssql::activity::session_context::census::recent::{
+            COMPLETION_WINDOW_MS, REPORTED_LABEL_POLICY, RecentSession,
+        };
+        client_groups::explain(
+            frame,
+            |row| {
+                let context = row.session_context.as_deref()?;
+                let crate::telemetry::SessionNativeContext::Mssql(native) = context.native.as_deref()? else {
+                    return None;
+                };
+                let client = row.client.as_ref();
+                Some(ClientObservation {
+                    facts: crate::analysis::views::session_census::build_session_facts(
+                        row,
+                        context,
+                        native.client_database()?,
+                        SessionTimes::OffsetFree {
+                            login: &native.times.login_without_offset,
+                            last_end: native.times.last_request_end_without_offset.as_deref(),
+                        },
+                        native.elapsed_ms.as_deref(),
+                    ),
+                    recent: Some(native.recent_session(
+                        context.last_request_end_age_ms.as_deref(),
+                        client,
+                        &row.session_counters,
+                    )),
+                })
+            },
+            Some(RecentPolicy {
+                window_ms: COMPLETION_WINDOW_MS,
+                reported_label_policy: REPORTED_LABEL_POLICY,
+                combine: RecentSession::combine,
+                disposition: RecentSession::disposition,
+                append_fields: |fields, sessions| RecentSession::append_group_fields(fields, sessions.iter().copied()),
+            }),
+        )
+    }
+
+    fn replication_coverage_limitations(&self, sources: &[culprit_model::StateSourceCoverage]) -> Vec<String> {
+        culprit_mssql::replication::coverage_limitations(sources)
+    }
+
+    fn replication_conditions(
+        &self,
+        row: &crate::telemetry::ReplicationObservation,
+        out: &mut Vec<culprit_model::replication::ReplicationCondition>,
+    ) {
+        if let crate::telemetry::ReplicationFact::Engine(_) = &row.fact
+            && let Some(sample) = row.fact.owner_sample()
+        {
+            *out = sample.conditions();
+        }
+    }
+
+    fn describe_replication_sample<'a>(
+        &self,
+        row: &'a crate::telemetry::ReplicationObservation,
+        out: &mut Option<(
+            culprit_check_kit::replication::Details,
+            Option<&'a culprit_model::replication::NativeReplicationSample>,
+        )>,
+    ) {
+        if let crate::telemetry::ReplicationFact::Engine(_) = &row.fact {
+            *out = row.fact.owner_sample().map(|sample| (sample.details(), None));
+        }
+    }
+
+    fn verify_retained_cleanup_capture(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        native: &crate::telemetry::StateSnapshotDescription,
+        rows: &mut dyn Iterator<Item = &crate::Observation>,
+    ) -> culprit_model::Result<()> {
+        if native.dataset == crate::telemetry::SnapshotDataset::Cleanup
+            && source.partition == culprit_protocol::SourcePartition::Target
+        {
+            return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+        }
+        source.retained_cleanup(rows).map(|_| ())
+    }
+
+    fn explains_retained_cleanup_source(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        native: &crate::telemetry::StateSnapshotDescription,
+        group_source: &str,
+    ) -> bool {
+        use culprit_mssql::operations::reads::cleanup::CleanupFamily;
+        !(native.dataset == crate::telemetry::SnapshotDataset::Cleanup
+            && source.partition == culprit_protocol::SourcePartition::Target)
+            && CleanupFamily::declared(group_source).is_some_and(CleanupFamily::explains_cleanup)
+    }
+
+    fn accepts_native_plan_dataset(&self, dataset: crate::telemetry::SnapshotDataset) -> bool {
+        matches!(
+            dataset,
+            crate::telemetry::SnapshotDataset::Native(crate::telemetry::NativeDataset::Mssql(
+                culprit_mssql_portable::capture::MssqlDataset::CachedDefinitions
+            ))
+        )
+    }
+
+    fn explain_native_plan_statement(
+        &self,
+        definition: &crate::telemetry::ObjectDefinitionRecord,
+        input: &crate::telemetry::catalog::BoundPlan<'_>,
+        view: &culprit_checks::plan_presentation::cached::Presentation<
+            '_,
+            culprit_portable_roster::AnyNativePlan,
+            culprit_portable_roster::ExtendedEventsBatch,
+        >,
+        engine_id: &culprit_model::EngineId,
+        out: &mut Option<culprit_model::Result<crate::CachedPlanEntry>>,
+    ) {
+        let crate::telemetry::catalog::BoundPlan::Statement(native) = input else { return };
+        let (context, statement) = native.statement();
+        *out = Some(view.statement(
+            definition,
+            crate::CachedPlanIdentity::Mssql(context.identity.clone()),
+            &statement.payload,
+            native.plan(),
+            || {
+                #[cfg(any(test, feature = "native-plan-codecs"))]
+                {
+                    view.scope
+                        .require_codec(engine_id, culprit_mssql_portable::plan::CODEC_SHOWPLAN_XML.tag)
+                        .map_err(|refusal| culprit_plans::PlanReadError::from(refusal).into_error())?;
+                    native.parse_for_report()?.map(crate::facts::mssql::bind_plan).transpose()
+                }
+                #[cfg(not(any(test, feature = "native-plan-codecs")))]
+                Err(culprit_model::EngineRefusal::ParserNotInstalled { id: engine_id.clone() }.into())
+            },
+        ));
+    }
+
+    fn supports_native_operational_dataset(&self, dataset: crate::telemetry::NativeDataset) -> bool {
+        crate::retained_synthesis::collected_evidence::mssql::operational_projection(dataset).is_some()
+    }
+
+    fn populate_native_operational(
+        &self,
+        dataset: crate::telemetry::NativeDataset,
+        original: &crate::evidence::NativeProjection<'_>,
+        snapshot: &mut crate::SnapshotDraft,
+        measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
+    ) -> culprit_model::Result<()> {
+        let project = crate::retained_synthesis::collected_evidence::mssql::operational_projection(dataset)
+            .ok_or_else(|| {
+                culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())
+            })?;
+        project(original, snapshot, measured)
+    }
+
+    fn populate_operational_snapshot(
+        &self,
+        original: &crate::evidence::NativeProjection<'_>,
+        header: &crate::telemetry::StateSnapshotDescription,
+        snapshot: &mut crate::SnapshotDraft,
+        measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
+    ) -> culprit_model::Result<()> {
+        crate::retained_synthesis::collected_evidence::mssql::apply_operational_population(
+            snapshot, original, header, measured,
+        )
+    }
+
+    fn retained_page_summary(
+        &self,
+        rows: &[culprit_evidence::original_projection::window::history::RuntimeRow<
+            '_,
+            crate::telemetry::TelemetryRecord,
+            culprit_mssql_portable::reports::page_reads::PageServerReadStatistics,
+        >],
+        limitations: &mut Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
+    ) -> Option<Box<culprit_mssql_portable::reports::page_reads::PageServerReadSummary>> {
+        culprit_mssql::query_store::page_server_reads::retained_summary(rows, limitations)
+    }
+
+    fn episode_query_history_interval(
+        &self,
+        episode: &crate::telemetry::DiagnosticEpisode,
+        out: &mut Option<culprit_model::time::TelemetryInterval>,
+    ) {
+        use crate::telemetry::{
+            DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSignal, DiagnosticSourceKind,
+        };
+        use culprit_protocol::TelemetryRange;
+        if let (
+            DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Mssql(native), .. },
+            DiagnosticPopulation::Source {
+                source: DiagnosticSourceKind::QueryHistory,
+                range: TelemetryRange::NativeInterval { interval },
+            },
+        ) = (&episode.signal, &episode.scope.population)
+            && native.query_history().is_some()
+        {
+            *out = Some(interval.clone());
+        }
+    }
+
+    fn retained_job_context<'a>(
+        &self,
+        original: &'a crate::evidence::NativeProjection<'a>,
+        out: &mut Option<
+            Box<
+                dyn crate::retained_synthesis::checks_synthesis::explanations::job_history::RetainedJobContext<'a> + 'a,
+            >,
+        >,
+    ) {
+        *out = crate::retained_synthesis::checks_synthesis::explanations::mssql::retained_job_context(original);
+    }
+
+    fn validate_native_incident_dataset(
+        &self,
+        dataset: crate::telemetry::NativeDataset,
+        point: Option<&crate::Observation>,
+    ) -> culprit_model::Result<()> {
+        crate::retained_synthesis::checks_synthesis::explanations::mssql::incident_sample(dataset, point).map(|_| ())
+    }
+
+    fn explain_native_incident_dataset(
+        &self,
+        dataset: crate::telemetry::NativeDataset,
+        original: &crate::evidence::NativeProjection<'_>,
+        position: usize,
+        engine: crate::retained_synthesis::retained_access::RetainedAccess<'_>,
+        out: &mut crate::retained_synthesis::checks_synthesis::explanations::Explanation,
+    ) -> culprit_model::Result<()> {
+        *out = crate::retained_synthesis::checks_synthesis::explanations::mssql::explain_incident_dataset(
+            dataset, original, position, engine,
+        )?;
+        Ok(())
+    }
+
+    fn explain_local_snapshot_report(
+        &self,
+        kind: crate::LocalCaptureAnalysisKind,
+        read: &crate::telemetry::CapturedOperationalRead,
+        context: culprit_protocol::NativeReadContext,
+        access: culprit_model::engine_access::EngineAccess,
+        out: &mut Option<culprit_model::Result<crate::LocalSnapshotReport>>,
+    ) {
+        if let crate::LocalCaptureAnalysisKind::Mssql(kind) = kind {
+            *out = Some(kind.explain_retained_read(read, context, access));
+        }
+    }
+
     fn supplies_setting_evidence(
         &self,
         setting: &culprit_protocol::settings::SettingObservation,
@@ -178,7 +575,7 @@ impl NativeEngineSpec for Mssql {
     }
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
-        Some(&culprit_mssql_portable::PROFILE)
+        Some(super::native_policy::mssql())
     }
 
     fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
@@ -351,7 +748,7 @@ impl NativeEngineSpec for Mssql {
                 locate_error!(DeliveryProblem::Integrity.error(), "evidence.operational_projection.counter_identity")
             })? = culprit_mssql::publication_references::database_reference(
                 &sample.identity,
-                crate::telemetry::catalog::local_time,
+                culprit_model::time::valid_local_time,
             )?;
         }
         Ok(())

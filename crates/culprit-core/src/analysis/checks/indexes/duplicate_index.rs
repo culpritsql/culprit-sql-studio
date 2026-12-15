@@ -81,8 +81,10 @@ mod tests {
             .is_empty(),
             "the entire composite hash needs equality"
         );
-        assert!(!snapshot.indexes[1].key_layout().can_seek(&["tenant_id".into()]));
-        assert!(snapshot.indexes[1].key_layout().can_seek(&["tenant_id".into(), "id".into()]));
+        assert!(!snapshot.indexes[1].key_layout_for(&snapshot.server.engine).can_seek(&["tenant_id".into()]));
+        assert!(
+            snapshot.indexes[1].key_layout_for(&snapshot.server.engine).can_seek(&["tenant_id".into(), "id".into()])
+        );
         snapshot.indexes[1].docdb.as_mut().unwrap().hash_columns.pop();
         assert_eq!(
             {

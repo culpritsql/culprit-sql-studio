@@ -89,7 +89,7 @@ fn explain_observations(
 
 fn activity(snapshot: &Snapshot, profile: &culprit_model::Profile) -> Option<ActivityReport> {
     let history = snapshot.activity_history()?;
-    Some(culprit_yugabyte_knowledge::activity_report::activity(
+    Some(culprit_checks::views::waits::activity(
         history,
         snapshot.queries().iter().map(|query| (query.id.as_str(), query.text.as_str())),
         |class| category_info_in(class, profile).0,

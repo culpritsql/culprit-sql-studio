@@ -6,7 +6,7 @@ use culprit_model::period::epoch;
 use culprit_model::{
     ResolvedServer,
     error::Result,
-    identity::{BaselinePurpose, BaselineReference, ScanReference},
+    identity::{BaselineReference, ScanReference},
 };
 
 /// Bound cold reads while looking for an earlier observation of this database.
@@ -55,34 +55,18 @@ pub fn date_new_indexes(
     for table in &mut snapshot.tables {
         table.counters_since = ages::latest_usage_reset((&table.schema, &table.name), &known);
     }
-    Ok(unique_references(inputs))
-}
-
-fn unique_references(inputs: Vec<ScanReference>) -> Vec<BaselineReference> {
-    let mut references = Vec::new();
-    for scan in inputs {
-        let reference =
-            BaselineReference { purpose: BaselinePurpose::IndexAge, scan, measurement: None, redaction_stamps: None };
-        if !references.contains(&reference) {
-            references.push(reference);
-        }
-    }
-    references
+    Ok(ages::unique_index_age_references(inputs))
 }
 
 /// Replica reads cannot establish index usage across the database. Some replica owners also
 /// lack counters for writes that they replay.
 pub fn set_aside_replica_usage(snapshot: &mut Snapshot, engine: ResolvedEngine) {
     let Some(role) = snapshot.setting(culprit_model::catalog::REPLICA_SETTING).map(|s| s.value.clone()) else { return };
-    replica::withhold_usage(&mut snapshot.server, &role);
-    let standby = engine.replica_table_write_counters_unavailable();
-    for i in &mut snapshot.indexes {
-        (i.reads, i.writes, i.seeks, i.scans, i.lookups, i.last_read) = (None, None, None, None, None, None);
-    }
-    for t in &mut snapshot.tables {
-        (t.seq_scans, t.seq_rows_read, t.index_scans) = (None, None, None);
-        if standby {
-            (t.inserts, t.updates, t.deletes, t.modifications_since_analyze) = (None, None, None, None);
-        }
-    }
+    replica::clear_usage_counters(
+        &mut snapshot.server,
+        &role,
+        engine.replica_table_write_counters_unavailable(),
+        snapshot.indexes.iter_mut().map(|i| &mut i.base),
+        snapshot.tables.iter_mut().map(|t| &mut t.base),
+    );
 }

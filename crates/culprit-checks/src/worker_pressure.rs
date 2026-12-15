@@ -36,10 +36,17 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
+pub type QueueWords = fn(WorkerQueue, Option<f64>, &str) -> Words;
+
+#[derive(Clone, Copy, Default)]
 pub struct WordsPolicy {
-    pub idle: fn() -> String,
-    pub fix: fn() -> String,
-    pub queue: fn(WorkerQueue, Option<f64>, &str) -> Words,
+    pub idle: Option<fn() -> String>,
+    pub fix: Option<fn() -> String>,
+    pub queue: Option<QueueWords>,
+}
+
+impl WordsPolicy {
+    pub const NEUTRAL: Self = Self { idle: None, fix: None, queue: None };
 }
 
 pub struct WorkerPressureDiagnosis {
@@ -179,12 +186,50 @@ fn decision(case: WorkerCase) -> Decision<WorkerCase> {
     }
 }
 
+fn neutral_queue_words(queue: WorkerQueue, uptime_hours: Option<f64>, engine: &str) -> Words {
+    use culprit_check_kit::worker_queue::seen_once;
+    let WorkerQueue { waiting, total, per_hour, history, .. } = queue;
+    let count = format::count(waiting);
+    let title = if waiting > 0.0 {
+        t!("check.worker_pressure.title.waiting", n = waiting, count = &count)
+    } else {
+        t!(
+            "check.worker_pressure.title.waited",
+            time = format::duration(total.unwrap_or(0.0)),
+            since = uptime_words(uptime_hours, engine, false)
+        )
+    };
+    let mut words = Words { title, ..Default::default() };
+    let mut parts = Vec::new();
+    if history {
+        parts.push(t!(
+            "check.worker_pressure.summary.history",
+            since = uptime_words(uptime_hours, engine, true),
+            time = format::duration(total.unwrap_or(0.0)),
+            per_hour = format::duration(per_hour.unwrap_or(0.0))
+        ));
+    }
+    if waiting > 0.0 {
+        parts.push(t!("check.worker_pressure.summary.waiting", n = waiting, count = &count));
+    }
+    parts.push(t!("check.worker_pressure.summary.symptom"));
+    words.summary = parts.join(" ");
+    words.impact_label = t!("check.worker_pressure.impact.threadpool");
+    if !history {
+        words.caveats.push(seen_once());
+    }
+    words
+}
+
 fn words(input: &WorkerCase, server: &ServerInfo, policy: &WordsPolicy) -> Words {
     let profile = input.engine.spec();
     let engine = profile.product(&server.product).map_or_else(|| profile.label(), |product| product.label);
     let labels = metrics(&input.case).map(|(key, _, _)| culprit_model::i18n::t(key, &[])).collect();
     if let WorkerPressure::Threadpool(queue) = input.case {
-        let mut words = (policy.queue)(queue, input.uptime_hours, engine);
+        let mut words = match policy.queue {
+            Some(queue_words) => queue_words(queue, input.uptime_hours, engine),
+            None => neutral_queue_words(queue, input.uptime_hours, engine),
+        };
         words.metric_labels = labels;
         return words;
     }
@@ -212,11 +257,14 @@ fn words(input: &WorkerCase, server: &ServerInfo, policy: &WordsPolicy) -> Words
             }
             None => {}
         }
-        summary.push((policy.idle)());
+        if let Some(idle) = policy.idle {
+            summary.push(idle());
+        }
         summary.push(t!("check.worker_pressure.summary.fewer"));
         words.summary = summary.join(" ");
         words.impact_label = t!("check.worker_pressure.impact.connections", percent = &percent);
-        words.fix = Some(Fix { summary: (policy.fix)(), sql: None, cost: None });
+        let fix_summary = policy.fix.map_or_else(|| t!("check.worker_pressure.summary.fewer"), |fix| fix());
+        words.fix = Some(Fix { summary: fix_summary, sql: None, cost: None });
         words.verify = vec![t!("check.worker_pressure.verify.connections")];
     }
     words

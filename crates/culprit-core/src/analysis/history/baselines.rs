@@ -1,7 +1,9 @@
 //! Select bounded, earlier observations. Each source owner checks its own counter populations.
 use super::{ResolvedEngine, ScanHistory, Snapshot};
 use crate::operations;
-use culprit_checks::history::baselines::{CounterWindow, MAX_COUNTER_READS, UnchangedCounters};
+use culprit_checks::history::baselines::{
+    CounterWindow, GROWTH_CANDIDATES, MAX_COUNTER_READS, UnchangedCounters, growth_cutoff, predates,
+};
 use culprit_model::period::epoch;
 use culprit_model::resources::SizeBaseline;
 use std::borrow::Cow;
@@ -26,22 +28,10 @@ pub fn apply_native_baselines(history: &impl ScanHistory, snapshot: &mut Snapsho
     crate::engines::native_spec_for_id(&snapshot.server.engine).apply_native_baselines(snapshot, &mut candidates);
 }
 
-fn predates(before: &str, after: &str) -> bool {
-    culprit_model::time::canonical_time(before)
-        .ok()
-        .zip(culprit_model::time::canonical_time(after).ok())
-        .is_some_and(|(before, after)| before < after)
-}
-
-/// Hours a growth baseline must be behind the scan: under that, a size difference is noise turned into a rate.
-const GROWTH_MIN_HOURS: f64 = culprit_model::workload::PER_DAY_MIN_HOURS;
-/// Scans read, newest first, looking for one old enough of the same database.
-const GROWTH_CANDIDATES: usize = 5;
-
-/// How big each table was at the newest earlier scan of the same database that is at least [`GROWTH_MIN_HOURS`] old.
+/// How big each table was at the newest earlier scan of the same database that is old enough for a daily growth rate.
 /// The scan just before is often minutes old; growth measured over minutes and stretched to a day is no measurement.
 pub fn growth_baseline(history: &impl ScanHistory, current: &Snapshot) -> Option<SizeBaseline> {
-    let cutoff = epoch(&current.taken_at)? - GROWTH_MIN_HOURS * 3600.0;
+    let cutoff = growth_cutoff(&current.taken_at)?;
     history
         .scans()
         .iter()

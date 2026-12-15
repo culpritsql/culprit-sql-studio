@@ -172,3 +172,80 @@ fn bounded_replication_orders_alerts_by_admitted_key_and_counts_them_at_zero_bud
     last.source = "unread".into();
     assert!(explain_bounded(&input, true, 0).is_err());
 }
+
+#[test]
+fn postgres_target_never_falls_back_to_mysql_replication_or_mssql_coverage_limitations() {
+    use culprit_model::DatabaseIdentity;
+    use culprit_protocol::{NativeReadContext, SourcePartition};
+
+    let target = DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        "app",
+        "pg.fixture.invalid",
+        5432,
+        None,
+    );
+    let context: super::ReplicationReadContext = ObservationReadContext::Native {
+        context: Box::new(NativeReadContext {
+            target: target.into(),
+            partition: SourcePartition::Target,
+            observed_from: "2025-01-01T00:00:00Z".into(),
+            observed_until: "2025-01-01T00:00:01Z".into(),
+            database_writable: None,
+        }),
+    }
+    .into();
+
+    // Even if an unclaimed source carries MySQL channel properties ("io_running" = "No", "sql_running" = "No"),
+    // a PostgreSQL target must evaluate strictly its own NativeEngineSpec and never fall through to MySQL rules.
+    let mysql_shaped_set = NativeCounterSet {
+        ratios: Vec::new(),
+        ratio_gaps: Vec::new(),
+        identity: NativeIdentity::new("\"orders\""),
+        scope: MeasurementScope::Server,
+        counters: Vec::new(),
+        properties: BTreeMap::from([
+            ("channel".into(), "orders".into()),
+            ("source_host".into(), "source.example.invalid".into()),
+            ("io_running".into(), "No".into()),
+            ("sql_running".into(), "No".into()),
+        ]),
+    };
+    let mysql_shaped_row = ReplicationObservation {
+        source: "unclaimed-channel-source".into(),
+        fact: ReplicationFact::Native(Box::new(NativeReplicationSample::new(mysql_shaped_set).unwrap())),
+    };
+    let pg_snapshot = ReplicationSnapshot {
+        context,
+        sources: vec![
+            StateSourceCoverage::observed("pg_replication_slots".into(), 0, true),
+            StateSourceCoverage::observed("unclaimed-channel-source".into(), 1, true),
+        ],
+        observations: vec![mysql_shaped_row],
+    };
+    let report = explain(&pg_snapshot, true).unwrap();
+    assert_eq!(report.state_rows, 0);
+    assert!(report.entries[0].conditions.is_empty());
+    for mssql_limit in [
+        t!("view.replication.mssql.hyperscale.limit"),
+        t!("view.replication.mssql.azure_replica.limit"),
+        t!("view.replication.mssql.ag.limit"),
+    ] {
+        assert!(!report.limitations.contains(&mssql_limit), "unexpected MSSQL limitation: {mssql_limit}");
+    }
+}
+
+#[test]
+fn non_mssql_collector_snapshot_with_unclaimed_mssql_named_source_never_applies_mssql_coverage_limitations() {
+    // Mixed PostgreSQL + unclaimed source under Collector context must not trigger MSSQL coverage limitations.
+    let mut input = snapshot(vec![slot("consumer-a", "reserved")]);
+    input.sources.push(StateSourceCoverage::observed("unclaimed-source".into(), 0, false));
+    let report = explain(&input, true).unwrap();
+    for mssql_limit in [
+        t!("view.replication.mssql.hyperscale.limit"),
+        t!("view.replication.mssql.azure_replica.limit"),
+        t!("view.replication.mssql.ag.limit"),
+    ] {
+        assert!(!report.limitations.contains(&mssql_limit), "unexpected MSSQL limitation: {mssql_limit}");
+    }
+}

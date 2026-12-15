@@ -24,6 +24,27 @@ fn required<'a>(row: &'a NativeCatalogDefinition, key: &str) -> Option<&'a str> 
 }
 
 impl TableEngines {
+    pub fn project_dataset<'a, D>(
+        &mut self,
+        dataset: &culprit_protocol::DatasetFields<D>,
+        database: &str,
+        points: impl Iterator<Item = Option<&'a NativeCatalogCounters>>,
+        definitions: impl Iterator<Item = Option<&'a NativeCatalogDefinition>>,
+    ) -> Projection {
+        use culprit_protocol::DatasetFields;
+        match dataset {
+            DatasetFields::Tables => self.project_tables(database, points),
+            DatasetFields::Indexes => {
+                self.project_indexes(database, points.map(|row| row.map(|native| &native.catalog)))
+            }
+            DatasetFields::Columns => columns(database, definitions),
+            DatasetFields::ForeignKeys => foreign_keys(database, definitions),
+            DatasetFields::CheckConstraints => checks(database, definitions),
+            DatasetFields::Sequences => sequences(database, points),
+            _ => Projection { rows: Vec::new(), complete: false },
+        }
+    }
+
     pub fn project_tables<'a>(
         &mut self,
         database: &str,

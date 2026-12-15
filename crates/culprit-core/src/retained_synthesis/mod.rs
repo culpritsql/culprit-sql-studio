@@ -8,7 +8,7 @@ pub mod collected_resources;
 pub mod incident_history;
 pub mod operational_reports;
 pub mod report_parts;
-mod retained_access;
+pub(crate) mod retained_access;
 
 pub use checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
 

@@ -3,27 +3,22 @@
 use crate::evidence::NativeProjection;
 use crate::telemetry::*;
 use culprit_checks::views::incident_history::{HistoryRevision, explain};
-use culprit_evidence::original_projection::references::ReferencedRows;
+use culprit_evidence::original_projection::{
+    references::ReferencedRows,
+    revisions::{bind_exported_revisions, imported_revision as unpack_imported_revision, retained_revisions},
+};
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{error::Result, locate_error};
 use culprit_protocol::reports::incident_history_report::{IncidentHistoryProvenance, IncidentHistoryReport};
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, TelemetryStream};
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
 /// Unverified JSONL retains no batch, manifest or current owner authority.
 pub fn imported_revision(row: ExportedRecord) -> Result<Box<DiagnosticRevision>> {
-    if !row.capture.is_valid()
-        || row.batch_id != culprit_protocol::batch_id(&row.capture.observation_id, TelemetryStream::OperationalSamples)?
-        || !row.record_id.as_deref().is_some_and(culprit_model::valid_digest)
-        || !row.record.is_valid()
-    {
-        return Err(locate_error!(invalid()));
-    }
-    let TelemetryRecord::Operational(point) = row.record else { return Err(locate_error!(invalid())) };
-    let crate::ObservationBody::DiagnosticRevision(revision) = point.body else { return Err(locate_error!(invalid())) };
-    if point.source != DIAGNOSTICS_SOURCE || point.key != revision.id {
-        return Err(locate_error!(invalid()));
-    }
-    Ok(revision)
+    unpack_imported_revision(row, |record| {
+        let TelemetryRecord::Operational(point) = record else { return None };
+        let crate::ObservationBody::DiagnosticRevision(revision) = point.body else { return None };
+        (point.source == DIAGNOSTICS_SOURCE && point.key == revision.id).then_some(revision)
+    })
 }
 
 /// Canonical export has already checked the controller, scope, timestamp and native key.
@@ -71,16 +66,12 @@ pub(crate) fn bind_original<'a>(
     read_complete: bool,
 ) -> Result<ReferencedRows<'a, DiagnosticRevision>> {
     let header = qualified_header(source)?;
-    let population = culprit_protocol::captured_snapshot::CapturedStreamRows {
-        stream: TelemetryStream::OperationalSamples,
-        rows: header.records,
-    };
-    ReferencedRows::from_exports(source, original, population, rows, read_complete, revision)
+    bind_exported_revisions(source, original, header.records, rows, read_complete, revision)
 }
 
 pub(super) fn retained<'a>(original: &'a NativeProjection<'a>) -> Result<ReferencedRows<'a, DiagnosticRevision>> {
     let header = qualified_header(original.source())?;
-    ReferencedRows::bind(original, TelemetryStream::OperationalSamples, header.records, revision)
+    retained_revisions(original, header.records, revision)
 }
 
 fn invalid() -> culprit_model::error::Error {

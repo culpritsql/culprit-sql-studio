@@ -36,15 +36,8 @@ fn lift(parsed: ParsedPlan<MssqlPlanFacts>) -> Result<Plan> {
 
 /// Rebind raw runtime inputs through the owner's parser before comparison.
 pub fn runtime_input_pair<'a>(a: &'a Plan, b: &'a Plan) -> culprit_plans::plan_compare::NativeRuntimeInputPair<'a> {
-    use culprit_plans::plan_compare::{NativeRuntimeInputPair, NativeRuntimeInputRelation};
     use culprit_portable_roster::BuiltinPlanExt;
-    let relation = plan::runtime_input_relation((a.portable(), a.mssql_facts()), (b.portable(), b.mssql_facts()));
-    let relation = match relation {
-        plan::NativeRuntimeInputRelation::Same => NativeRuntimeInputRelation::Same,
-        plan::NativeRuntimeInputRelation::Different => NativeRuntimeInputRelation::Different,
-        plan::NativeRuntimeInputRelation::Unavailable => NativeRuntimeInputRelation::Unavailable,
-    };
-    NativeRuntimeInputPair::from_native(a.portable(), b.portable(), relation)
+    culprit_mssql::plan_capture::runtime_input_pair((a.portable(), a.mssql_facts()), (b.portable(), b.mssql_facts()))
 }
 
 #[cfg(test)]

@@ -19,6 +19,8 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     non_config_settings: &[],
     short_plan_rule_labels: &[],
     connection_detail_signals: &[],
+    omit_large_included_columns: None,
+    dead_explains_bloat: None,
 };
 
 pub const EVIDENCE_POLICY: EvidencePolicy =

@@ -14,6 +14,8 @@ pub(crate) mod memory_queue;
 pub(crate) mod missing_index;
 pub(crate) mod plan_regression;
 pub(super) mod prepared;
+pub(crate) mod query_store;
+pub(crate) mod scope;
 pub(crate) mod storage_capacity;
 pub(crate) mod sync_stats_refresh;
 pub(crate) mod tier_limit;
