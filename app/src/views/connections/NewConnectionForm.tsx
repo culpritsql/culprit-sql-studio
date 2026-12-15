@@ -1,6 +1,4 @@
 import { NativeErrorDetail } from "../../components/NativeErrorDetail";
-import type { ProviderAcquisitionReport } from "../../lib/acquisition";
-import { ProviderAcquisition } from "../../components/ProviderAcquisition";
 import { Check, Database, FolderOpen } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionSecurity } from "../../gen/ConnectionSecurity";
@@ -56,7 +54,6 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   });
   const [switched, setSwitched] = useState(false);
   const [input, setInput] = useState("");
-  const [acquisition, setAcquisition] = useState<ProviderAcquisitionReport | null>(null);
   const [chooseError, setChooseError] = useState<ApiError | null>(null);
   const [customName, setName] = useState<string | null>(null);
   const [customEnvironment, setEnvironment] = useState<Environment | null>(null);
@@ -88,7 +85,6 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
     action.current.invalidate();
     testAbort.current?.abort();
     setTest({ status: "idle" });
-    setAcquisition(null);
     return () => { action.current.invalidate(); testAbort.current?.abort(); };
   }, [input, engine, name, environment, user, password, ssh, security, parsed]);
 
@@ -175,7 +171,6 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
     testAbort.current?.abort();
     const controller = new AbortController();
     testAbort.current = controller;
-    setAcquisition(null);
     return { current, signal: controller.signal };
   };
 
@@ -192,9 +187,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
     try {
       const client = await api(signal);
       if (!current()) return;
-      const server = await client.testConnection(candidate, signal, (report) => {
-        if (current()) setAcquisition(report);
-      }, true);
+      const server = await client.testConnection(candidate, signal, undefined, true);
       if (!current()) return;
       engineFacts(server.engine);
       if (operation === "test") {
@@ -328,7 +321,6 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
                 </div>
               </>
             )}
-            {acquisition && <><span /><ProviderAcquisition report={acquisition} /></>}
             {environment === "production" && (
               <>
                 <span />

@@ -1,6 +1,4 @@
 import { NativeErrorDetail } from "../../components/NativeErrorDetail";
-import type { ProviderAcquisitionReport } from "../../lib/acquisition";
-import { ProviderAcquisition } from "../../components/ProviderAcquisition";
 import { Check, KeyRound, Settings2, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -44,7 +42,6 @@ function ConnectionSettingsDialog({ connection, onClose }: { connection: Connect
     security: securityDraft(connection.security, securityFacts),
   }));
   const [draft, setDraft] = useState(initial);
-  const [acquisition, setAcquisition] = useState<ProviderAcquisitionReport | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const form = useRef<HTMLFormElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -68,20 +65,17 @@ function ConnectionSettingsDialog({ connection, onClose }: { connection: Connect
   useFocusTrap(form, true, () => { if (!saving) onClose(); });
   useLayoutEffect(() => { closeButton.current?.focus(); return () => { action.current.invalidate(); testAbort.current?.abort(); }; }, []);
   const update = (changes: Partial<ConnectionSettingsDraft>) => {
-    action.current.invalidate(); testAbort.current?.abort(); setDraft((current) => ({ ...current, ...changes })); setAcquisition(null); setStatus({ kind: "idle" });
+    action.current.invalidate(); testAbort.current?.abort(); setDraft((current) => ({ ...current, ...changes })); setStatus({ kind: "idle" });
   };
   const test = async () => {
     if (!form.current?.reportValidity()) return;
     const owns = start();
     testAbort.current?.abort(); const controller = new AbortController(); testAbort.current = controller;
-    setAcquisition(null);
     setStatus({ kind: "testing" });
     try {
       const client = await api();
       if (!owns()) return;
-      const server = await client.testConnectionSettings(connection.name, settingsPayload(), controller.signal, (report) => {
-        if (owns()) setAcquisition(report);
-      }, true);
+      const server = await client.testConnectionSettings(connection.name, settingsPayload(), controller.signal, undefined, true);
       if (!owns()) return;
       engineFacts(server.engine);
       setStatus({ kind: "ok", server: `${server.product} · ${server.database}` });
@@ -120,7 +114,6 @@ function ConnectionSettingsDialog({ connection, onClose }: { connection: Connect
         <div className="connection-settings-environment"><span id={`${id}-environment`}>{t("ui.new_connection_form.environment")}</span><EnvironmentPicker value={draft.environment} disabled={saving} labelledBy={`${id}-environment`} onChange={(environment) => update({ environment })} /></div>
         {connection.has_secret && <p className="connection-settings-credentials"><KeyRound size={13} aria-hidden />{t("ui.connection_settings.credentials_saved")}</p>}
         <ConnectionSecurityFields engine={connection.engine} info={connection.security} value={draft.security} source={securityChanged ? "custom" : "saved"} disabled={saving} modeRef={mode} onChange={(security) => update({ security })} onError={(error) => setStatus({ kind: "error", error })} />
-        <ProviderAcquisition report={acquisition} />
         <div aria-live="polite">
           {status.kind === "error" && <div className="notice error connection-settings-status" role="alert"><div><b>{status.error.message}</b>{status.error.hint && <div>{status.error.hint}</div>}<NativeErrorDetail text={status.nativeDetail} />{status.error.detail === "connection-security" && <button type="button" className="btn small" onClick={() => mode.current?.focus()}>{t("ui.connection_security.configure")}</button>}</div></div>}
           {status.kind === "ok" && <div className="connection-settings-success"><Check size={15} aria-hidden />{t("ui.connection_settings.success", { server: status.server })}</div>}

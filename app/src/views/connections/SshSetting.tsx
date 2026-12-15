@@ -1,6 +1,4 @@
 import { NativeErrorDetail } from "../../components/NativeErrorDetail";
-import type { ProviderAcquisitionReport } from "../../lib/acquisition";
-import { ProviderAcquisition } from "../../components/ProviderAcquisition";
 import { Cable, Check, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -37,7 +35,6 @@ type Status = { kind: "idle" } | { kind: "testing" | "saving" } | { kind: "ok"; 
 
 function SshDialog({ connection, onClose }: { connection: ConnectionInfo; onClose: () => void }) {
   const [draft, setDraft] = useState<SshDraft | null>(() => sshDraft(connection.ssh));
-  const [acquisition, setAcquisition] = useState<ProviderAcquisitionReport | null>(null);
   const abort = useRef<AbortController | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const root = useRef<HTMLFormElement>(null);
@@ -61,14 +58,11 @@ function SshDialog({ connection, onClose }: { connection: ConnectionInfo; onClos
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
-    setAcquisition(null);
     setStatus({ kind: "testing" });
     try {
       const client = await api();
       if (!current()) return;
-      const server = await client.testSsh(connection.name, sshConfig(draft), controller.signal, (report) => {
-        if (current()) setAcquisition(report);
-      }, true);
+      const server = await client.testSsh(connection.name, sshConfig(draft), controller.signal, undefined, true);
       if (!current()) return;
       engineFacts(server.engine);
       setStatus({ kind: "ok", label: `${server.product} · ${server.database}` });
@@ -104,11 +98,9 @@ function SshDialog({ connection, onClose }: { connection: ConnectionInfo; onClos
       <SshFields value={draft} disabled={saving} onChange={(value) => {
         action.current.invalidate();
         abort.current?.abort();
-        setAcquisition(null);
         setDraft(value);
         setStatus({ kind: "idle" });
       }} />
-      <ProviderAcquisition report={acquisition} />
       {status.kind === "error" && <div className="notice error" role="alert"><div><b>{status.error.message}</b>{status.error.hint && <div>{status.error.hint}</div>}<NativeErrorDetail text={status.nativeDetail} /></div></div>}
       {status.kind === "ok" && <div className="ssh-tested"><Check size={14} /> {t("ui.ssh_setting.connected", { server: status.label })}</div>}
       <footer className="ssh-dialog-actions"><button type="button" className="btn" disabled={saving || status.kind === "testing"} onClick={() => void test()}>{status.kind === "testing" ? t("ui.ssh_setting.testing") : t("ui.ssh_setting.test")}</button><span className="spacer" /><button type="button" className="btn ghost" disabled={saving} onClick={onClose}>{t("ui.common.cancel")}</button><button type="submit" className="btn primary" disabled={!canSave}>{saving ? t("ui.common.saving") : t("ui.ssh_setting.save")}</button></footer>

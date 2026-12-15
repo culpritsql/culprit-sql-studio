@@ -100,7 +100,7 @@ test("withdrawn current accounting stays unavailable without another observation
   expect(renderToStaticMarkup(<ProviderAcquisition report={null} />)).toBe("");
 });
 
-test("Health retains a current-only failed acquisition independently of native or historical observations", () => {
+test("Health omits client acquisition accounting from database health views", () => {
   const acquisition = currentAcquisition(0);
   if (acquisition.kind !== "available") throw new Error("available");
   acquisition.evidence.native_disposition = "unconfirmed";
@@ -113,7 +113,7 @@ test("Health retains a current-only failed acquisition independently of native o
   const html = renderToStaticMarkup(
     <HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />,
   );
-  expect(html).toContain(t("view.provider_acquisition.title"));
-  expect(html).toContain("current-client-acquisition");
-  expect(html).not.toContain(t("ui.health.empty"));
+  expect(html).not.toContain(t("view.provider_acquisition.title"));
+  expect(html).not.toContain("current-client-acquisition");
+  expect(html).toContain(t("ui.health.empty"));
 });

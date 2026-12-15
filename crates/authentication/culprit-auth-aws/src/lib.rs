@@ -203,7 +203,14 @@ impl AwsCli {
                 "--output",
                 "text",
             ])
-            .await?;
+            .await
+            .map_err(|error| {
+                if error.hint.is_none() && error.code == ErrorCode::QueryFailed {
+                    error.with_hint(sign_in_hint())
+                } else {
+                    error
+                }
+            })?;
         let token = String::from_utf8_lossy(&stdout).trim().to_string();
         if token.is_empty() {
             return Err(Error::new(ErrorCode::AuthFailed, t!("engine.aws.empty_token")).with_hint(sign_in_hint()));
@@ -267,7 +274,13 @@ impl culprit_auth::DatabaseAuthentication for AwsCli {
 #[async_trait::async_trait]
 impl culprit_auth::CommandClient for AwsCli {
     async fn run(&self, arguments: &[&str]) -> Result<Vec<u8>> {
-        AwsCli::run(self, arguments).await
+        AwsCli::run(self, arguments).await.map_err(|error| {
+            if error.hint.is_none() && error.code == ErrorCode::QueryFailed {
+                error.with_hint(sign_in_hint())
+            } else {
+                error
+            }
+        })
     }
 }
 
@@ -333,6 +346,33 @@ mod tests {
                 assert!(!serde_json::to_string(&error).unwrap().contains("canary"));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn cloud_and_iam_cli_failures_include_sign_in_hint_without_leaking_streams() {
+        use culprit_auth::CommandClient;
+        let client = AwsCli::new(Arc::new(FailedCommand(255, "Unable to locate credentials")));
+        let discovery_err = CommandClient::run(&client, &["sts", "get-caller-identity"]).await.unwrap_err();
+        assert_eq!(discovery_err.code, ErrorCode::QueryFailed);
+        assert_eq!(discovery_err.message, "AWS CLI call failed (exit code 255)");
+        assert_eq!(discovery_err.hint.as_deref(), Some(super::sign_in_hint().as_str()));
+        assert!(!format!("{discovery_err:?}").contains("canary"));
+
+        let token_err = client
+            .iam_token(
+                culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap(),
+                "shop.abc.us-east-1.rds.amazonaws.com",
+                5432,
+                "app",
+                "us-east-1",
+            )
+            .await
+            .err()
+            .expect("IAM token CLI failure");
+        assert_eq!(token_err.code, ErrorCode::QueryFailed);
+        assert_eq!(token_err.message, "AWS CLI call failed (exit code 255)");
+        assert_eq!(token_err.hint.as_deref(), Some(super::sign_in_hint().as_str()));
+        assert!(!format!("{token_err:?}").contains("canary"));
     }
 
     #[derive(Default)]

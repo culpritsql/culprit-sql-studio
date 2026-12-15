@@ -29,7 +29,6 @@ import { IncidentHistoryImport } from "./IncidentHistory";
 import { RequestMemoryParticipants, SessionMemoryParticipants } from "./MemoryParticipants";
 import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIssue } from "./ObservationList";
 import { OperationalHealth, hasOperationalHealth, type OperationalHealthPanels } from "./OperationalHealth";
-import { ProviderAcquisition } from "./ProviderAcquisition";
 import { NativeFailureSourceIssue, nativeFailureReadIssue } from "./RetainedNativeFailures";
 import { SourceAcquisitions } from "./SourceAcquisitions";
 import { StatementWork } from "./StatementWork";
@@ -130,7 +129,6 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
   const waitCounters = sectionBody(report, "shared", "wait_counters");
   const waitCounterRead = pressure?.wait_counters;
   const waitCounterIssue = observationReadIssue(SOURCE_IDS.WAITS, sources);
-  const providerAcquisition = sectionBody(report, "shared", "provider_acquisition");
   const runtime = sectionBody(report, "native", "runtime_fragments");
   const waits = sectionBody(report, "native", "query_wait_fragments");
   const sourceAcquisitions = sectionBody(report, "shared", "source_acquisitions") ?? [];
@@ -149,7 +147,6 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
   const instanceEvidence = presentation.instance;
   const hasDetailedEvidence = [
     presentation.lead,
-    providerAcquisition,
     sourceAcquisitions.length > 0,
     presentation.failurePanel,
     requests && requestReport,
@@ -221,7 +218,6 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, pr
       <Replication replicas={pressure?.replicas ?? []} report={report} />
       <OperationalHealth report={report} panels={presentation.operational} />
       {presentation.lead}
-      <ProviderAcquisition key={`provider-acquisition:${report.snapshot.id}`} report={providerAcquisition} />
       <SourceAcquisitions reports={sourceAcquisitions} />
       {presentation.failurePanel}
       {!presentation.failurePanel && nativeIssue && <NativeFailureSourceIssue source={nativeIssue} />}

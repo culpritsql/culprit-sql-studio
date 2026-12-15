@@ -1,4 +1,3 @@
-import { ProviderAcquisition } from "./components/ProviderAcquisition";
 import { admitEngine, evidencePresentation } from "./lib/engines";
 import { EngineBoundary, EngineRefusal } from "./components/EngineBoundary";
 import { t, useLanguage } from "./lib/i18n";
@@ -264,14 +263,9 @@ function Workspace({ view, name, scanFailure }: { view: View; name: string; scan
   if (state.status === "loading" || state.status === "none") return view === "dashboard" ? <DashboardSkeleton /> : <Loading />;
   if (state.status === "error") {
     if (!scanNeedsVerification(state.error) && connection?.auth === "password" && (state.error.code === "auth_failed" || !connection.has_secret)) {
-      return (
-        <>
-          <PasswordNeeded connection={connection} message={state.error.message} nativeDetail={nativeDetail} />
-          <ProviderAcquisition report={state.acquisition} />
-        </>
-      );
+      return <PasswordNeeded connection={connection} message={state.error.message} nativeDetail={nativeDetail} />;
     }
-    return <div className="scan-failure-page"><ScanFailure key={name} name={name} error={state.error} nativeDetail={nativeDetail} acquisition={state.acquisition} recoveryRoute={state.scanRecovery} /></div>;
+    return <div className="scan-failure-page"><ScanFailure key={name} name={name} error={state.error} nativeDetail={nativeDetail} recoveryRoute={state.scanRecovery} /></div>;
   }
   const report = state.report;
   let content: ReactNode;
@@ -295,7 +289,7 @@ function Workspace({ view, name, scanFailure }: { view: View; name: string; scan
           <summary>{t("ui.scan_recovery.saved", { time: when(report.snapshot.taken_at).full })}
             <span className="saved-scan-reason">{scanNeedsVerification(state.scanError) ? t("ui.scan_recovery.paused") : scanFailureSummary(state.scanError)}</span>
           </summary>
-          <ScanFailure key={name} name={name} error={state.scanError} nativeDetail={nativeDetail} acquisition={state.scanAcquisition} recoveryRoute={state.scanRecovery} />
+          <ScanFailure key={name} name={name} error={state.scanError} nativeDetail={nativeDetail} recoveryRoute={state.scanRecovery} />
         </details>
       )}
       {content}

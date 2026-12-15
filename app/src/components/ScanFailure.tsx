@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ProviderAcquisitionReport } from "../lib/acquisition";
 import type { RecoveryLabel } from "../gen/RecoveryLabel";
 import type { RecoveryTransport } from "../gen/RecoveryTransport";
 import type { ScanRecoveryRoute } from "../gen/ScanRecoveryRoute";
@@ -11,7 +10,6 @@ import { t } from "../lib/i18n";
 import { LatestRequest } from "../lib/requests";
 import { loadConnections, prepareScan, scan, setState } from "../lib/store";
 import { NativeErrorDetail } from "./NativeErrorDetail";
-import { ProviderAcquisition } from "./ProviderAcquisition";
 
 function collectionStop(error: ApiError) {
   const { detail } = error;
@@ -28,8 +26,8 @@ export function scanFailureSummary(error: ApiError): string {
   return contextPreview((error.hint || error.message).replace(/\s+/gu, " ").trim(), SUMMARY_CHARACTERS).text;
 }
 
-export function ScanFailure({ name, error, acquisition, nativeDetail, recoveryRoute }: {
-  name: string; error: ApiError; acquisition?: ProviderAcquisitionReport | null; nativeDetail?: string; recoveryRoute?: ScanRecoveryRoute;
+export function ScanFailure({ name, error, nativeDetail, recoveryRoute }: {
+  name: string; error: ApiError; nativeDetail?: string; recoveryRoute?: ScanRecoveryRoute;
 }) {
   const paused = scanNeedsVerification(error);
   const stale = collectionStop(error) === "source-changed" || error.detail === "session-action-changed";
@@ -49,7 +47,6 @@ export function ScanFailure({ name, error, acquisition, nativeDetail, recoveryRo
             value={error.hint && error.hint !== summary && error.hint !== error.message ? `${error.message}\n\n${error.hint}` : error.message} />
         </details>}
       </>}
-      {acquisition && <details><summary>{t("ui.scan_recovery.details")}</summary><ProviderAcquisition report={acquisition} /></details>}
     </section>
   );
 }
