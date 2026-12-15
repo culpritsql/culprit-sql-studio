@@ -31,12 +31,13 @@ impl UserDirectory {
             use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
             const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
             const FILE_SHARE_READ: u32 = 1;
-            // Keep every ancestor open without write or delete sharing. A rename or conversion to a
-            // reparse point cannot redirect the path between the metadata check and publication.
+            const FILE_SHARE_WRITE: u32 = 2;
+            // Keep every ancestor open without delete sharing so no component can be moved or deleted,
+            // while allowing sibling creation and atomic rename inside the directory.
             let file = std::fs::OpenOptions::new()
                 .read(true)
                 .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | super::FILE_FLAG_OPEN_REPARSE_POINT)
-                .share_mode(FILE_SHARE_READ)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
                 .open(path)?;
             let meta = file.metadata()?;
             if !meta.is_dir() || meta.file_attributes() & super::FILE_ATTRIBUTE_REPARSE_POINT != 0 {
@@ -126,12 +127,31 @@ impl UserDirectory {
         Ok(file)
     }
 
+    #[cfg(windows)]
+    fn verify_guards(&self) -> io::Result<()> {
+        use std::os::windows::fs::MetadataExt;
+        for guard in &self.guards {
+            let meta = guard.metadata()?;
+            if !meta.is_dir() || meta.file_attributes() & super::FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+        }
+        Ok(())
+    }
+
     pub fn read_regular_string_bounded(&self, name: &str, max_bytes: u64) -> io::Result<String> {
         let name = leaf(name)?;
         #[cfg(unix)]
         let file = self.open_regular(name)?;
         #[cfg(not(unix))]
-        let file = super::open_regular(&self.path.join(name))?;
+        let file = {
+            #[cfg(windows)]
+            self.verify_guards()?;
+            let opened = super::open_regular(&self.path.join(name))?;
+            #[cfg(windows)]
+            self.verify_guards()?;
+            opened
+        };
         let bytes = super::read_regular_file_bounded(file, max_bytes)?;
         String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData.into())
     }
@@ -159,7 +179,27 @@ impl UserDirectory {
             dir.sync_all()
         }
         #[cfg(not(unix))]
-        super::replace_user_file(&self.path.join(name), bytes, false)?.sync_parent()
+        {
+            #[cfg(windows)]
+            self.verify_guards()?;
+            let path = self.path.join(name);
+            let mode = super::user_replacement_mode(std::fs::symlink_metadata(&path), false)?;
+            let temp = super::open_temp(&path, &mode)?;
+            #[cfg(windows)]
+            if let Err(error) = self.verify_guards() {
+                drop(temp.1);
+                let _ = std::fs::remove_file(&temp.0);
+                return Err(error);
+            }
+            super::publish_temp(
+                temp,
+                bytes,
+                &mode,
+                |temporary| std::fs::rename(temporary, &path),
+                |temporary| std::fs::remove_file(temporary),
+            )?;
+            super::sync_directory(&self.path).map(|_| ())
+        }
     }
 }
 
@@ -199,18 +239,23 @@ impl PrivateEntry {
 
     #[cfg(not(unix))]
     fn open_in(self, parent: &UserDirectory, name: &Path) -> io::Result<File> {
+        #[cfg(windows)]
+        parent.verify_guards()?;
         let path = parent.path.join(name);
-        match self {
-            Self::Read => super::open_regular(&path),
+        let file = match self {
+            Self::Read => super::open_regular(&path)?,
             Self::Lock => {
                 let mut options = std::fs::OpenOptions::new();
                 options.read(true).write(true).create(true).truncate(false);
                 super::apply_no_follow(&mut options);
                 let file = options.open(path)?;
                 super::verify_regular_descriptor(&file)?;
-                Ok(file)
+                file
             }
-        }
+        };
+        #[cfg(windows)]
+        parent.verify_guards()?;
+        Ok(file)
     }
 }
 
@@ -326,5 +371,30 @@ mod tests {
         assert!(root.replace_user_file("file", b"no").is_err());
         assert_eq!(fs::read(target).unwrap(), b"original");
         assert_eq!(fs::read_dir(project.path()).unwrap().count(), 2);
+    }
+}
+
+#[cfg(test)]
+mod portable_tests {
+    use super::*;
+
+    #[test]
+    fn user_directory_creates_replaces_and_reads_nested_files() {
+        let project = tempfile::tempdir().unwrap();
+        let root = UserDirectory::open(project.path()).unwrap();
+        for invalid in ["", "..", ".", "one/two", "/outside", "../outside"] {
+            assert!(root.read_regular_string_bounded(invalid, 32).is_err());
+            assert!(root.replace_user_file(invalid, b"no").is_err());
+        }
+        let nested = root.subdirectory(Path::new(".claude/skills/culprit"), true).unwrap();
+        root.replace_user_file("AGENTS.md", b"first").unwrap();
+        nested.replace_user_file("SKILL.md", b"skill-v1").unwrap();
+        assert_eq!(root.read_regular_string_bounded("AGENTS.md", 64).unwrap(), "first");
+        assert_eq!(nested.read_regular_string_bounded("SKILL.md", 64).unwrap(), "skill-v1");
+
+        root.replace_user_file("AGENTS.md", b"second").unwrap();
+        nested.replace_user_file("SKILL.md", b"skill-v2").unwrap();
+        assert_eq!(root.read_regular_string_bounded("AGENTS.md", 64).unwrap(), "second");
+        assert_eq!(nested.read_regular_string_bounded("SKILL.md", 64).unwrap(), "skill-v2");
     }
 }

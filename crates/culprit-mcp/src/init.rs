@@ -62,9 +62,9 @@ pub fn init(options: &InitOptions) -> Result<InitReport> {
         Some(dir) => dir,
         None => project.subdirectory(skill_dir, true).map_err(|_| unreadable_project_file())?,
     };
-    let mut files = vec![agents.publish(&project, Path::new(""))?, skill_edit.publish(&skills, skill_dir)?];
+    let mut files = vec![agents.publish(&project, "")?, skill_edit.publish(&skills, ".claude/skills/culprit")?];
     if let Some(config) = config {
-        files.push(config.publish(&project, Path::new(""))?);
+        files.push(config.publish(&project, "")?);
     }
     Ok(InitReport { files })
 }
@@ -180,8 +180,8 @@ impl ProjectEdit {
         Ok(Self { name, existing, content })
     }
 
-    fn publish(self, directory: &UserDirectory, relative: &Path) -> Result<InitFile> {
-        let path = relative.join(self.name).display().to_string();
+    fn publish(self, directory: &UserDirectory, relative: &str) -> Result<InitFile> {
+        let path = if relative.is_empty() { self.name.to_string() } else { format!("{relative}/{}", self.name) };
         if self.existing.as_deref() == Some(self.content.as_str()) {
             return Ok(InitFile { path, action: "unchanged" });
         }

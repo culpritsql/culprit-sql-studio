@@ -596,9 +596,13 @@ fn file_draft(id: &EngineId, file: &FileConnection, raw_input: &str, path: &str)
     if path.contains('#') {
         return Err(invalid_url());
     }
-    let (file_path, query) = path.split_once('?').unwrap_or((path, ""));
+    let verbatim_prefix = if path.starts_with(r"\\?\") || path.starts_with(r"\\.\") { 4 } else { 0 };
+    let (file_path, query) = match path[verbatim_prefix..].split_once('?') {
+        Some((before, query)) => (&path[..verbatim_prefix + before.len()], query),
+        None => (path, ""),
+    };
     let file_path = file_path.trim();
-    if has_password_syntax(raw_input) || file_path.is_empty() {
+    if has_password_syntax(raw_input) || file_path.is_empty() || path[verbatim_prefix..].trim().is_empty() {
         return Err(Error::invalid(culprit_model::i18n::t(file.invalid_path, &[])));
     }
     let options = if query.is_empty() { Vec::new() } else { url_properties(query)? };
@@ -1440,6 +1444,16 @@ mod tests {
         assert_eq!(describe(&parse_fixture("sqlite:app.db").unwrap()), "app.db");
         // A host that happens to end in .db is still a host when it has a port or a scheme.
         assert_ne!(parse_fixture("postgres://reports.db:5432/x").unwrap().engine, Some(engine_ids::SQLITE));
+        // Windows canonicalized extended-length paths carry a literal `\\?\` prefix that is not a URL query.
+        for (input, expected) in [
+            (r"sqlite://\\?\C:\Temp\empty.sqlite", r"\\?\C:\Temp\empty.sqlite"),
+            (r"\\?\C:\Temp\orders.db", r"\\?\C:\Temp\orders.db"),
+            (r"sqlite://\\?\UNC\files\share\shop.sqlite3", r"\\?\UNC\files\share\shop.sqlite3"),
+        ] {
+            let parsed = parse_fixture(input).unwrap();
+            assert_eq!((parsed.engine, parsed.database.as_deref()), (Some(engine_ids::SQLITE), Some(expected)));
+        }
+        assert!(parse_fixture(r"sqlite://\\?\").is_err());
     }
 
     #[test]
