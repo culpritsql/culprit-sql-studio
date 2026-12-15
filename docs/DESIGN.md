@@ -498,7 +498,7 @@ and exports as native Culprit. It works locally, without a source connection or 
 
 | Extension | How it fits |
 |---|---|
-| Engine | The engine owns its portable formats, evidence and interpretation. Workspace binds the native driver to [`ProviderReads` and `Provider`](../crates/culprit-core/src/provider.rs) behind a Cargo feature. An embedder can supply a `ProviderRegistration` with `Workspace::with_provider`. |
+| Engine | The engine owns its portable formats, evidence and interpretation. Workspace binds the native driver to [`ProviderReads` and `Provider`](../crates/culprit-workspace/src/provider.rs) behind a Cargo feature. An embedder can supply a `ProviderRegistration` with `Workspace::with_provider`. |
 | Shared check | A `culprit_check_kit::Check` receives an admitted scan. `culprit_checks::analyze` runs the ordered registry supplied by the host. |
 | Native check | `Workspace::with_check` accepts a `culprit_core::Check`. The [plugin test](../crates/culprit-workspace/tests/check_analysis/plugin.rs) shows how a new check participates in the report while built-in IDs stay reserved. |
 | Presentation | The app imports TypeScript contracts generated from the Rust owners. Reports retain the evidence that supports their findings. |

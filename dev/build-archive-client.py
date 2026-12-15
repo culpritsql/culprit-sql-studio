@@ -38,7 +38,7 @@ def build(scratch: Path):
     if output.exists():
         shutil.rmtree(output)
     shutil.copytree(published, output)
-    print(f"Built {len(exports)} exported models and {len(list((output / 'models').glob('*.d.ts')))} declarations")
+    print(f"Built {len(exports)} exported models and {len(list((output / 'models').rglob('*.d.ts')))} declarations")
 
 
 if __name__ == "__main__":

@@ -10,13 +10,16 @@ import {
   type ViewerLocaleMeta,
 } from "./defaults.js";
 import type {
+  AnyNativePlan,
   Engine,
   Guess,
   Plan,
   PlanInsight,
   PlanNode,
   PlanOperatorView,
+  PlanRule,
   PlanViewModel,
+  PortablePlan,
   QueryStat,
   Severity,
 } from "./types.js";
@@ -524,6 +527,23 @@ export function statedInsightShare(plan: Plan, insight: PlanInsight): number | n
     )?.share ?? null
   );
 }
+
+export type PlanRuleInput = PlanRule | (string & {});
+export type PlanInsightInput = Omit<PlanInsight, "rule"> & { rule: PlanRuleInput };
+export type PlanInsightsInput = Omit<NonNullable<PortablePlan["insights"]>, "items"> & {
+  items: Array<PlanInsightInput>;
+};
+export type PlanViewInput = Omit<PlanViewModel, "insights"> & {
+  insights: Array<Omit<PlanViewModel["insights"][number], "rule"> & { rule: PlanRuleInput }>;
+};
+
+/** Portable plan input accepted by viewer components across current and embedded rule sets. */
+export type PlanInput = Omit<PortablePlan, "insights" | "view"> & {
+  plan_version?: 1;
+  native?: AnyNativePlan;
+  insights?: PlanInsightsInput;
+  view?: PlanViewInput;
+};
 
 /** A saved plan can reuse its computed shares only for the matching query and plan. */
 export type PlanQueryIdentity = Pick<QueryStat, "id" | "plan_id">;

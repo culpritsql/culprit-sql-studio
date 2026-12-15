@@ -277,7 +277,7 @@ Pagination contracts: [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide
 
 ## 1. Sources: what a provider reads
 
-[Core's provider traits](../crates/culprit-core/src/provider.rs) separate observation, interaction and
+[Workspace's provider traits](../crates/culprit-workspace/src/provider.rs) separate observation, interaction and
 background collection. Pass the smallest interface the caller needs.
 
 | Interface | What the caller can do |

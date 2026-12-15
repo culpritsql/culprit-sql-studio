@@ -5,4 +5,4 @@ export type PlanAutomaticIndex = {
  * Only a catalog relation can benefit from a permanent replacement. The node's
  * decoded relation supplies its identity, including any schema and catalog.
  */
-on_catalog_table: boolean, columns: Array<string>, };
+on_catalog_table?: boolean, columns: Array<string>, };

@@ -2,4 +2,4 @@
 import type { PlanRelationName } from "./PlanRelationName";
 import type { SqlIdent } from "./SqlIdent";
 
-export type PlanIndexHint = { target: PlanRelationName | null, equality: Array<SqlIdent>, inequality: Array<SqlIdent>, include: Array<SqlIdent>, impact_pct: number, };
+export type PlanIndexHint = { target?: PlanRelationName | null, equality: Array<SqlIdent>, inequality: Array<SqlIdent>, include: Array<SqlIdent>, impact_pct: number, };

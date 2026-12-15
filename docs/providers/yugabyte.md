@@ -96,5 +96,5 @@ Catalog inspection covers tables, logical row estimates, columns, defaults, fore
 Verified against a three-node **YugabyteDB 2026.1.2.0-b137** cluster (`15.12-YB-2026.1.2.0-b0`), exercising global-view aggregation, independent node resets, paused/degraded node fault injection and recovery, `yb_db_admin` permission boundaries, `hypopg` virtual indexes and Connection Manager worker refusal.
 
 - Reproducible 3-node cluster & workload suite: [`dev/yugabyte/README.md`](../../dev/yugabyte/README.md)
-- Declared YugabyteDB sources: [`culprit-yugabyte/src/sources.rs`](../../crates/engines/yugabyte/provider/src/sources.rs)
+- Declared YugabyteDB sources: [`culprit-yugabyte-knowledge/src/scan_sources.rs`](../../crates/engines/yugabyte/knowledge/src/scan_sources.rs)
 - Verified UI captures: [Dashboard](../screenshots/yugabyte-dashboard.png) · [Recorded ASH activity](../screenshots/yugabyte-activity.png) · [Terminated queries](../screenshots/yugabyte-terminations.png) · [Shared node resources](../screenshots/yugabyte-resources.png) · [DocDB query metrics](../screenshots/yugabyte-queries.png) · [Retained QPM plan history](../screenshots/yugabyte-history.png) · [Hash keys & tablet schema](../screenshots/yugabyte-schema.png)

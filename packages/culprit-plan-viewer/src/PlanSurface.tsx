@@ -15,6 +15,7 @@ import {
   rememberedChoice,
   t,
   tabListKeys,
+  type PlanInput,
   type PlanQueryIdentity,
 } from "./host.js";
 import { NodeDetails } from "./NodeDetails.js";
@@ -88,20 +89,21 @@ export function LookToggle({
  * chosen view. Picking an insight selects its operator in whichever view is showing, and back.
  */
 export function PlanSurface({
-  plan,
+  plan: inputPlan,
   query,
   focus,
   look,
   onLookChange,
   badge,
 }: {
-  plan: Plan;
+  plan: PlanInput;
   query?: PlanQueryIdentity | null;
   focus?: number | null;
   look: PlanLook;
   onLookChange?: (look: PlanLook) => void;
   badge?: string;
 }) {
+  const plan = inputPlan as Plan;
   const [selected, setSelected] = useState<number | null>(null);
   return (
     <div className="culprit-pv plan-surface">

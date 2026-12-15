@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { allNodes, t, type PlanQueryIdentity } from "./host.js";
+import { allNodes, t, type PlanInput, type PlanQueryIdentity } from "./host.js";
 import { PlanDiffDetails, type DiffShortcuts, type DiffTab } from "./PlanDiffDetails.js";
 import { comparisonSides, PlanDiffSides, type PlanDiffLook } from "./PlanDiffSides.js";
 import { PlanDiffVerdict } from "./PlanDiffVerdict.js";
@@ -16,8 +16,8 @@ export type PlanDiffNavigation = {
 };
 
 export type PlanDiffViewerProps = {
-  a: Plan;
-  b: Plan;
+  a: PlanInput;
+  b: PlanInput;
   /** A host may show both plans while comparison is in progress or unavailable. */
   diff: PlanDiff | null;
   comparisonStatus?: ReactNode;
@@ -90,9 +90,11 @@ export function PlanDiffViewer({
   defaultLook = "diagram", defaultSync = true, onLookChange, onSyncChange,
   toolbarStart, toolbarActions, shortcuts, theme, className,
 }: PlanDiffViewerProps) {
+  const planA = a as Plan;
+  const planB = b as Plan;
   const [look, setLook] = useState(defaultLook);
   const [sync, setSync] = useState(defaultSync);
-  const { active, pickA, pickB, view, pickChange, select, showProperties, navigation } = useSelection(a, b, diff);
+  const { active, pickA, pickB, view, pickChange, select, showProperties, navigation } = useSelection(planA, planB, diff);
   const labelA = nameA ?? t("ui.plan_compare.plan_a");
   const labelB = nameB ?? t("ui.plan_compare.plan_b");
   const names: [string, string] = labelA === labelB ? [t("ui.plan_compare.plan_a"), t("ui.plan_compare.plan_b")] : [labelA, labelB];
@@ -107,19 +109,19 @@ export function PlanDiffViewer({
       </div>
       {diff ? (
         <>
-          <PlanDiffVerdict a={a} b={b} diff={diff} names={names} />
+          <PlanDiffVerdict a={planA} b={planB} diff={diff} names={names} />
           <PlanDiffDetails
             diff={diff} tab={navigation.tab} setTab={navigation.selectTab}
             active={active} pickChange={pickChange} pickScenario={showProperties}
-            a={a} b={b} names={names} shortcuts={shortcuts}
-            nodeA={pickA == null ? null : allNodes(a.root).find((n) => n.id === pickA) ?? null}
-            nodeB={pickB == null ? null : allNodes(b.root).find((n) => n.id === pickB) ?? null}
+            a={planA} b={planB} names={names} shortcuts={shortcuts}
+            nodeA={pickA == null ? null : allNodes(planA.root).find((n) => n.id === pickA) ?? null}
+            nodeB={pickB == null ? null : allNodes(planB.root).find((n) => n.id === pickB) ?? null}
           />
         </>
       ) : comparisonStatus}
       <PlanDiffSides
-        a={{ name: labelA, plan: a, query: queryA, annotations: view.a, selected: pickA, onSelect: (id) => pick({ a: id, b: null }) }}
-        b={{ name: labelB, plan: b, query: queryB, annotations: view.b, selected: pickB, onSelect: (id) => pick({ a: null, b: id }) }}
+        a={{ name: labelA, plan: planA, query: queryA, annotations: view.a, selected: pickA, onSelect: (id) => pick({ a: id, b: null }) }}
+        b={{ name: labelB, plan: planB, query: queryB, annotations: view.b, selected: pickB, onSelect: (id) => pick({ a: null, b: id }) }}
         look={look} sync={sync}
         setLook={(next) => { setLook(next); onLookChange?.(next); }}
         setSync={(next) => { setSync(next); onSyncChange?.(next); }}
