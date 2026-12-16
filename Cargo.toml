@@ -106,18 +106,18 @@ httparse = "1.10.1"
 icu_locale_core = { version = "2.4.0", features = ["alloc"] }
 keyring = "4.2.0"
 ring = "0.17.14"
-mysql_async = { version = "0.37.1", default-features = false, features = ["minimal-rust", "default-rustls-ring"] }
+mysql_async = { version = "0.37.1", default-features = false, features = ["minimal-rust", "default-rustls"] }
 roxmltree = "0.21.1"
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 serde = { version = "1.0.229", features = ["alloc", "derive", "rc"] }
 serde_json = { version = "1.0.152", features = ["alloc", "float_roundtrip"] }
 sha2 = { version = "0.11.0", features = ["zeroize"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tiberius = { version = "0.13.0", default-features = false, features = ["tds73", "rustls"] }
-process-wrap = { version = "10.0.1", default-features = false, features = ["tokio1", "kill-on-drop", "process-group", "job-object", "creation-flags"] }
+process-wrap = { version = "11.1.0", default-features = false, features = ["tokio1", "kill-on-drop", "process-group", "job-object", "creation-flags"] }
 tokio = { version = "1.53.2", features = ["rt", "macros", "time", "sync"] }
-rusqlite = { version = "0.41.1", features = ["bundled", "hooks", "limits"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "hooks", "limits"] }
 same-file = "1.0.6"
 tokio-postgres = "0.7.18"
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

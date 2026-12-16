@@ -3,6 +3,6 @@ pub(super) const DRIVERS: &[(&str, &str)] = &[
     // Only transports selected for these reads, in package-name order.
     ("mysql_async", "0.37.1"),
     ("mysql_common", "0.37.3"),
-    ("rustls", "0.23.46"),
+    ("rustls", "0.23.49"),
     ("tokio-rustls", "0.26.6"),
 ];

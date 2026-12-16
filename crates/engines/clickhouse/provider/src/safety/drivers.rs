@@ -2,7 +2,7 @@
 pub(super) const DRIVERS: &[(&str, &str)] = &[
     // Only transports selected for these reads, in package-name order.
     ("ring", "0.17.14"),
-    ("rustls", "0.23.46"),
-    ("ureq", "3.5.2"),
-    ("ureq-proto", "0.7.1"),
+    ("rustls", "0.23.49"),
+    ("ureq", "3.6.0"),
+    ("ureq-proto", "0.7.2"),
 ];

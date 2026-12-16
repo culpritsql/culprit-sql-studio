@@ -466,7 +466,7 @@ async fn outbox_reservation_releases_sqlite_detail_only_to_the_local_presenter()
                 files.journal.test_conn().execute_batch("PRAGMA query_only=ON").unwrap();
                 let cause = files.journal.test_conn().execute("UPDATE metadata SET sequence=sequence", []).unwrap_err();
                 let rusqlite::Error::SqliteFailure(code, Some(message)) = cause else { panic!("{cause:?}") };
-                assert_eq!(code.extended_code, rusqlite::ffi::SQLITE_READONLY);
+                assert_eq!(code.extended_code.get(), rusqlite::ffi::SQLITE_READONLY);
                 Ok(message)
             }
         })

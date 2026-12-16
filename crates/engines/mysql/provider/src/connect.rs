@@ -520,9 +520,9 @@ fn is_tls_handshake_error(error: &mysql_async::Error) -> bool {
 
 fn install_crypto_provider() {
     static ONCE: Once = Once::new();
-    // mysql_async builds its TLS config from the process-wide provider; pin it to ring so it is never ambiguous.
+    // mysql_async builds its TLS config from the process-wide provider; pin it to aws-lc-rs, the one Culprit uses everywhere.
     ONCE.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
 }
 

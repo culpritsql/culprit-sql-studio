@@ -526,7 +526,7 @@ MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtbM+UC2rjjmIKEB+\n\
         let cert = CertificateDer::from_pem_slice(TEST_LEAF_PEM).unwrap();
         let key = PrivateKeyDer::from_pem_slice(TEST_KEY_PEM).unwrap();
         Arc::new(
-            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
                 .with_safe_default_protocol_versions()
                 .unwrap()
                 .with_no_client_auth()

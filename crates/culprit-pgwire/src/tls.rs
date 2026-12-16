@@ -15,7 +15,7 @@ pub enum TlsFailure {
 }
 
 pub fn connector(verification: Verification, root_cert: Option<&str>) -> Result<MakeRustlsConnect, TlsFailure> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|error| TlsFailure::Setup(error.to_string()))?;

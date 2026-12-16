@@ -97,7 +97,9 @@ pub(crate) fn map_error(error: &rusqlite::Error) -> Error {
     let (business_code, class) = match error.sqlite_error_code() {
         Some(Native::OperationInterrupted) => (ErrorCode::Timeout, Class::Cancelled),
         Some(Native::DatabaseBusy)
-            if error.sqlite_error().is_some_and(|error| error.extended_code == rusqlite::ffi::SQLITE_BUSY_TIMEOUT) =>
+            if error
+                .sqlite_error()
+                .is_some_and(|error| error.extended_code.get() == rusqlite::ffi::SQLITE_BUSY_TIMEOUT) =>
         {
             (ErrorCode::Timeout, Class::Timeout)
         }
@@ -111,7 +113,7 @@ pub(crate) fn map_error(error: &rusqlite::Error) -> Error {
     };
     let code = error
         .sqlite_error()
-        .and_then(|code| u32::try_from(code.extended_code).ok())
+        .and_then(|code| u32::try_from(code.extended_code.get()).ok())
         .map(culprit_model::error::DatabaseCode::Number);
     let classified = Error::database(business_code, class, code).attach_native_detail(error.to_string());
     match class {

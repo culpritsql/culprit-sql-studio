@@ -21,7 +21,7 @@ pub fn ownership_failure(error: Error, cause: &crate::durable_fs::OwnershipError
 
 pub fn journal_failure(error: Error, cause: &rusqlite::Error) -> Error {
     let rusqlite::Error::SqliteFailure(result, message) = cause else { return error };
-    let Some((kind, code)) = StorageCode::classify_local_journal(result.extended_code) else { return error };
+    let Some((kind, code)) = StorageCode::classify_local_journal(result.extended_code.get()) else { return error };
     error
         .with_class(FailureClass::Io { kind, code: Some(code) })
         .attach_storage_detail(message.clone().unwrap_or_else(|| result.to_string()), None)
@@ -99,7 +99,7 @@ mod tests {
         let busy = contender.execute("INSERT INTO fixture VALUES (1)", []).unwrap_err();
         for (cause, expected) in [(cannot_open, ffi::SQLITE_CANTOPEN), (busy, ffi::SQLITE_BUSY)] {
             let SqliteError::SqliteFailure(code, Some(sentence)) = &cause else { panic!("{cause:?}") };
-            assert_eq!(code.extended_code, expected);
+            assert_eq!(code.extended_code.get(), expected);
             let error = journal_failure(locate_error!(DeliveryProblem::Storage.error()), &cause);
             let Some(FailureClass::Io { kind: IoFailure::Other, code: Some(code) }) = error.diagnostic().unwrap().class
             else {

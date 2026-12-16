@@ -55,8 +55,8 @@ culprit-workspace = { workspace = true, features = ["collector", "test-support"]
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31.3", default-features = false, features = ["term"] }
+nix = { version = "0.32.0", default-features = false, features = ["term"] }
 
 [target.'cfg(windows)'.dependencies]
 # Hides a typed password (console echo off), as termios does on Unix.
-windows-sys = { version = "0.61.2", features = ["Win32_System_Console"] }
+windows-sys = { version = "0.101.0", features = ["Win32_System_Console"] }

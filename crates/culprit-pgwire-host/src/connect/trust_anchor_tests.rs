@@ -69,7 +69,7 @@ pub(super) struct TemporaryDirectory(PathBuf);
 impl TemporaryDirectory {
     fn new() -> Self {
         let mut nonce = [0; 8];
-        rustls::crypto::ring::default_provider().secure_random.fill(&mut nonce).unwrap();
+        rustls::crypto::aws_lc_rs::default_provider().secure_random.fill(&mut nonce).unwrap();
         let path = std::env::temp_dir().join(format!("culprit-pgwire-{:016x}", u64::from_ne_bytes(nonce)));
         fs::create_dir(&path).unwrap();
         Self(path)
@@ -97,7 +97,7 @@ fn synthetic_ca_pem() -> String {
 }
 
 fn signing_key() -> Arc<dyn rustls::sign::SigningKey> {
-    let provider = rustls::crypto::ring::default_provider();
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
     let mut seed = [0; 32];
     provider.secure_random.fill(&mut seed).unwrap();
     let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from([PKCS8_ED25519_SEED_HEADER, &seed].concat()));
@@ -149,7 +149,7 @@ pub(super) fn synthetic_ca_file_and_verification_errors() -> (TemporaryDirectory
     let verifier = |store| {
         rustls::client::WebPkiServerVerifier::builder_with_provider(
             Arc::new(store),
-            Arc::new(rustls::crypto::ring::default_provider()),
+            Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
         )
         .build()
         .unwrap()
