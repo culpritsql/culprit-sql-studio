@@ -233,7 +233,7 @@ fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
 
 #[test]
 fn scoped_finding_redaction_matches_saved_for_each_engine() {
-    let mut expected = std::iter::repeat_n("13866864f21b7e964c3d1c16127a4b29fb60e8cb0e914be35a6d414ac617db73", 6);
+    let mut expected = std::iter::repeat_n("7e0d5b0479b04b94d3af513c1329fd9b60b5b4feffa1e04e2de244f7af69aaaf", 6);
     let report: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();

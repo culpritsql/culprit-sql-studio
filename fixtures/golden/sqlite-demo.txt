@@ -7,7 +7,7 @@ findings: 5
 Needs attention · high severity · high confidence · indexes
 title: orders has no index on customer_id, its foreign key to customers
 summary: The associated statements used 43.9 s of database time over the 90 minutes the Rails log covers (99%). Deleting a row from main.customers, or changing its key, makes the database look for matching rows in main.orders (200K rows) without an index, which means reading the whole table. Queries that load orders rows for one customers row can't seek either. The statements that go through it take 99% of database time. SQLite already builds this index for itself on every run of one of these statements, and drops it after.
-impact: 99% of DB time · 98.9% of database time
+impact: 99% of database time · 98.9% of database time
 metrics:
   - Rows in table: 200K
   - Foreign key: orders_fk_0
@@ -42,19 +42,19 @@ brief:
 
     ## Queries involved
 
-    Query `c1b0de997fac4faa` — 50% of DB time, 1.1K runs over the 90 minutes the Rails log covers, 20 ms average:
+    Query `c1b0de997fac4faa` — 50% of database time, 1.1K runs over the 90 minutes the Rails log covers, 20 ms average:
 
     ```sql
     SELECT "orders".* FROM "orders" WHERE "orders"."customer_id" = ? ORDER BY "orders"."created_at" DESC LIMIT ?
     ```
 
-    Query `3c81e035bd6f73fa` — 30% of DB time, 558 runs over the 90 minutes the Rails log covers, 24 ms average:
+    Query `3c81e035bd6f73fa` — 30% of database time, 558 runs over the 90 minutes the Rails log covers, 24 ms average:
 
     ```sql
     SELECT "orders".* FROM "orders" WHERE "orders"."customer_id" = ? AND "orders"."status" = ? ORDER BY "orders"."total" DESC LIMIT ?
     ```
 
-    Query `500217f7b40055be` — 19% of DB time, 90 runs over the 90 minutes the Rails log covers, 93 ms average:
+    Query `500217f7b40055be` — 19% of database time, 90 runs over the 90 minutes the Rails log covers, 93 ms average:
 
     ```sql
     SELECT "customers"."email", COUNT("orders"."id") AS "orders_count" FROM "customers" LEFT OUTER JOIN "orders" ON "orders"."customer_id" = "customers"."id" WHERE "customers"."region" = ? GROUP BY "customers"."id"

@@ -34,7 +34,7 @@ brief:
 
     ## Queries involved
 
-    Query `9065391607317686058` — 45% of DB time, 214 runs over the 5 hours since statistics were reset, 332 ms average:
+    Query `9065391607317686058` — 45% of database time, 214 runs over the 5 hours since statistics were reset, 332 ms average:
 
     ```sql
     SELECT id, note FROM orders WHERE created_at > now() - interval $1 ORDER BY note
@@ -58,7 +58,7 @@ title: orders is read in full to find rows by customer_id
 summary: 37.7 s of database time over the 5 hours since statistics were reset (24%). One query plans to read public.orders and keep only those matching `(orders.customer_id = $1)`. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size. No index starts with customer_id, so the database has no faster way in. It accounts for 24% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.
 impact: 37.7 s of database time over the 5 hours since statistics were reset (24%) · 24.0% of database time
 metrics:
-  - Share of DB time: 24%
+  - Share of database time: 24%
   - Captured scan size basis: 2.0M
   - Queries: 1
 fix: Test an index on customer_id as a way for the query to find matching rows without a full scan.
@@ -81,13 +81,13 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 24%
+    - Share of database time: 24%
     - Captured scan size basis: 2.0M
     - Queries: 1
 
     ## Queries involved
 
-    Query `5308963031944094559` — 24% of DB time, 852 runs over the 5 hours since statistics were reset, 44 ms average:
+    Query `5308963031944094559` — 24% of database time, 852 runs over the 5 hours since statistics were reset, 44 ms average:
 
     ```sql
     SELECT id, status, total, created_at FROM orders WHERE customer_id = $1 ORDER BY created_at DESC LIMIT $2
@@ -144,7 +144,7 @@ brief:
 
     ## Queries involved
 
-    Query `3432126458605143571` — <1% of DB time, 8.2K runs over the 5 hours since statistics were reset, 0.02 ms average:
+    Query `3432126458605143571` — <1% of database time, 8.2K runs over the 5 hours since statistics were reset, 0.02 ms average:
 
     ```sql
     SELECT name, email FROM customers WHERE id = $1
@@ -172,7 +172,7 @@ title: order_items is read in full to find rows by product_id
 summary: 6.8 s of database time over the 5 hours since statistics were reset (4%). One query plans to read public.order_items and keep only those matching `(order_items.product_id = $1)`. The captured scan uses 1.0M rows as its size basis; this scan's catalog reports 1.0M rows in the table. Captured estimates can predate the current table size. No index starts with product_id, so the database has no faster way in. It accounts for 4% of database time. product_id is also the foreign key to products, so deletes there scan this table too.
 impact: 6.8 s of database time over the 5 hours since statistics were reset (4%) · 4.3% of database time
 metrics:
-  - Share of DB time: 4%
+  - Share of database time: 4%
   - Captured scan size basis: 1.0M
   - Queries: 1
 fix: Test an index on product_id as a way for the query to find matching rows without a full scan.
@@ -195,13 +195,13 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 4%
+    - Share of database time: 4%
     - Captured scan size basis: 1.0M
     - Queries: 1
 
     ## Queries involved
 
-    Query `-3722457391793582113` — 4% of DB time, 397 runs over the 5 hours since statistics were reset, 17 ms average:
+    Query `-3722457391793582113` — 4% of database time, 397 runs over the 5 hours since statistics were reset, 17 ms average:
 
     ```sql
     SELECT count(*), sum(quantity * price) FROM order_items WHERE product_id = $1
@@ -400,7 +400,7 @@ brief:
 
     ## Queries involved
 
-    Query `9065391607317686058` — 45% of DB time, 214 runs over the 5 hours since statistics were reset, 332 ms average:
+    Query `9065391607317686058` — 45% of database time, 214 runs over the 5 hours since statistics were reset, 332 ms average:
 
     ```sql
     SELECT id, note FROM orders WHERE created_at > now() - interval $1 ORDER BY note
@@ -429,7 +429,7 @@ title: An update of products takes 19.0 s of database time over the 5 hours sinc
 summary: 19.0 s of database time over the 5 hours since statistics were reset (12%). It ran once in 5 hours at 19.0 s: 12% of all database time in the 5 hours since statistics were reset.
 impact: 19.0 s of database time over the 5 hours since statistics were reset (12%) · 12.1% of database time
 metrics:
-  - Share of DB time: 12%
+  - Share of database time: 12%
   - Average duration: 19.0 s
   - Pages read per run: 15
   - Rows changed per run: 1
@@ -452,14 +452,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 12%
+    - Share of database time: 12%
     - Average duration: 19.0 s
     - Pages read per run: 15
     - Rows changed per run: 1
 
     ## Queries involved
 
-    Query `4911431806993420100` — 12% of DB time, 1 run over the 5 hours since statistics were reset, which took 19.0 s:
+    Query `4911431806993420100` — 12% of database time, 1 run over the 5 hours since statistics were reset, which took 19.0 s:
 
     ```sql
     UPDATE products SET name = name WHERE id = $1
@@ -488,7 +488,7 @@ title: A call to pg_sleep takes 20.0 s of database time over the 5 hours since s
 summary: 20.0 s of database time over the 5 hours since statistics were reset (13%). It ran once in 5 hours at 20.0 s: 13% of all database time in the 5 hours since statistics were reset. It calls pg_sleep: the time is a deliberate pause, not work, and no index or rewrite makes it shorter.
 impact: 20.0 s of database time over the 5 hours since statistics were reset (13%) · 12.7% of database time
 metrics:
-  - Share of DB time: 13%
+  - Share of database time: 13%
   - Average duration: 20.0 s
   - Pages read per run: 0
   - Rows returned per run: 1
@@ -511,14 +511,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 13%
+    - Share of database time: 13%
     - Average duration: 20.0 s
     - Pages read per run: 0
     - Rows returned per run: 1
 
     ## Queries involved
 
-    Query `-8886085649470066503` — 13% of DB time, 1 run over the 5 hours since statistics were reset, which took 20.0 s:
+    Query `-8886085649470066503` — 13% of database time, 1 run over the 5 hours since statistics were reset, which took 20.0 s:
 
     ```sql
     SELECT pg_sleep($1)

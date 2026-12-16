@@ -9,7 +9,7 @@ title: A read from orders takes 50.0 s of database time over the 1 minute since 
 summary: 50.0 s of database time over the 1 minute since statistics were reset (89%). It ran 20 times in 1 minute at 2.5 s on average: 89% of all database time in the 1 minute since statistics were reset. Its only step with a cost is a table scan of shop.orders that examines 1.0M rows a run (MariaDB puts no cost on the sort and the temporary table). Latest activity: 60 runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC. This count is shown without extrapolating a daily rate.
 impact: 50.0 s of database time over the 1 minute since statistics were reset (89%) · 88.6% of database time
 metrics:
-  - Share of DB time: 89%
+  - Share of database time: 89%
   - Average duration: 2.5 s
   - Rows examined per run: 1.0M
   - Rows returned per run: 20
@@ -29,14 +29,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 89%
+    - Share of database time: 89%
     - Average duration: 2.5 s
     - Rows examined per run: 1.0M
     - Rows returned per run: 20
 
     ## Queries involved
 
-    Query `375c64398248650e` — 89% of DB time, 60 runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC, 2.5 s average (share and average over the 1 minute since statistics were reset; the observed calls have their own period):
+    Query `375c64398248650e` — 89% of database time, 60 runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC, 2.5 s average (share and average over the 1 minute since statistics were reset; the observed calls have their own period):
 
     ```sql
     SELECT `customer_id` , CHANNEL , SUM ( `total` ) AS `spent` , COUNT ( * ) AS `orders` FROM `orders` GROUP BY `customer_id` , CHANNEL ORDER BY `spent` DESC LIMIT ?
@@ -87,7 +87,7 @@ brief:
 
     ## Queries involved
 
-    Query `a92bb0be330ac53a` — 1% of DB time, 90K runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC, 0.02 ms average (share and average over the 1 minute since statistics were reset; the observed calls have their own period):
+    Query `a92bb0be330ac53a` — 1% of database time, 90K runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC, 0.02 ms average (share and average over the 1 minute since statistics were reset; the observed calls have their own period):
 
     ```sql
     SELECT ID , NAME , `price` FROM `products` WHERE ID = ?
@@ -115,7 +115,7 @@ title: A read from orders takes 3.2 s of database time over the 1 minute since s
 summary: 3.2 s of database time over the 1 minute since statistics were reset (6%). It ran 2.0K times in 1 minute at 1.6 ms on average: 6% of all database time in the 1 minute since statistics were reset. 100% of its estimated cost is an index range scan of shop.orders that examines 11K rows a run. Latest activity: 6.0K runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC. This count is shown without extrapolating a daily rate.
 impact: 3.2 s of database time over the 1 minute since statistics were reset (6%) · 5.6% of database time
 metrics:
-  - Share of DB time: 6%
+  - Share of database time: 6%
   - Average duration: 1.6 ms
   - Rows examined per run: 11K
   - Rows returned per run: 1
@@ -135,14 +135,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 6%
+    - Share of database time: 6%
     - Average duration: 1.6 ms
     - Rows examined per run: 11K
     - Rows returned per run: 1
 
     ## Queries involved
 
-    Query `decf59629e790076` — 6% of DB time, 6.0K runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC, 1.6 ms average (share and average over the 1 minute since statistics were reset; the observed calls have their own period):
+    Query `decf59629e790076` — 6% of database time, 6.0K runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC, 1.6 ms average (share and average over the 1 minute since statistics were reset; the observed calls have their own period):
 
     ```sql
     SELECT COUNT ( * ) FROM `orders` WHERE STATUS = ? AND `created_at` >= ?
@@ -166,7 +166,7 @@ brief:
 Optional improvement · low severity · medium confidence · indexes
 title: orders is read in full 80 times since the server started or its performance_schema counters were last reset (40.0M rows)
 summary: The associated statements used 2.3 s of database time over the 1 minute since statistics were reset (4%). shop.orders has 499K rows, and queries have read all of it 80 times since the server started or its performance_schema counters were last reset: 40.0M rows read without an index. 1 of the captured statements reads it in full (its plan scans it); explain it to check the access path, then measure rows kept in representative runs. A read from orders (query 375c64398248650e) reads it in full too, on purpose: it has no WHERE clause, so no index on a filter changes that.
-impact: 4% of DB time · 4.0% of database time
+impact: 4% of database time · 4.0% of database time
 metrics:
   - Full reads: 80
   - Rows read without an index: 40.0M
@@ -197,7 +197,7 @@ brief:
 
     ## Queries involved
 
-    Query `258e3c9b580f1ecc` — 4% of DB time, 180 runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC, 38 ms average (share and average over the 1 minute since statistics were reset; the observed calls have their own period):
+    Query `258e3c9b580f1ecc` — 4% of database time, 180 runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC, 38 ms average (share and average over the 1 minute since statistics were reset; the observed calls have their own period):
 
     ```sql
     SELECT `o` . `id` , `o` . `customer_id` , `o` . `total` FROM `orders` `o` WHERE `o` . `promo_code` = ? ORDER BY `o` . `total` DESC LIMIT ?
@@ -395,7 +395,7 @@ brief:
 
     ## Queries involved
 
-    Query `375c64398248650e` — 89% of DB time, 60 runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC, 2.5 s average (share and average over the 1 minute since statistics were reset; the observed calls have their own period):
+    Query `375c64398248650e` — 89% of database time, 60 runs observed over 16 minutes of Culprit's scans on Oct 11, 15:49–16:05 UTC, 2.5 s average (share and average over the 1 minute since statistics were reset; the observed calls have their own period):
 
     ```sql
     SELECT `customer_id` , CHANNEL , SUM ( `total` ) AS `spent` , COUNT ( * ) AS `orders` FROM `orders` GROUP BY `customer_id` , CHANNEL ORDER BY `spent` DESC LIMIT ?

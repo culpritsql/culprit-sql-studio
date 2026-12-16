@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { useKeepInside } from "../../lib/keep-inside";
 import "./popover.css";
 
@@ -43,8 +43,19 @@ export function Popover({ label, trigger, triggerClassName, placement = "below",
       button.current?.focus();
     }
   };
+  // Only focus that lands outside closes it: WebKit doesn't focus a clicked button, so a click inside blurs to
+  // nothing, and a click elsewhere is the document listener's to handle.
   const onBlur = (event: FocusEvent) => {
-    if (open && !anchor.current?.contains(event.relatedTarget as Node | null)) setOpen(false);
+    const next = event.relatedTarget as Node | null;
+    if (open && next && !anchor.current?.contains(next)) setOpen(false);
+  };
+  // Focus the control that was clicked, as other engines do, so Escape and Tab still work from it in WebKit.
+  const onPanelMouseDown = (event: ReactMouseEvent) => {
+    const control = (event.target as Element).closest("button");
+    if (control && !control.disabled) {
+      event.preventDefault();
+      control.focus();
+    }
   };
 
   return (
@@ -54,7 +65,7 @@ export function Popover({ label, trigger, triggerClassName, placement = "below",
         {trigger}
       </button>
       {open && (
-        <div ref={panel} id={id} role="dialog" aria-label={label}
+        <div ref={panel} id={id} role="dialog" aria-label={label} onMouseDown={onPanelMouseDown}
           className={`ui-popover-panel ui-popover-${placement} ui-popover-${align}`}>
           {children}
         </div>

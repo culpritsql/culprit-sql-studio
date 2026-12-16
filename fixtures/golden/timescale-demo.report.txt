@@ -9,7 +9,7 @@ title: A read from sensor_readings takes 767 ms of database time over the 1 minu
 summary: 767 ms of database time over the 1 minute since statistics were reset (99%). It ran 100 times in 1 minute at 7.7 ms on average: 99% of all database time in the 1 minute since statistics were reset. The step its plan costs highest is an index scan of _timescaledb_internal._hyper_1_13_chunk.
 impact: 767 ms of database time over the 1 minute since statistics were reset (99%) · 98.7% of database time
 metrics:
-  - Share of DB time: 99%
+  - Share of database time: 99%
   - Average duration: 7.7 ms
   - Pages read per run: 1.4K
   - Rows returned per run: 100
@@ -29,14 +29,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 99%
+    - Share of database time: 99%
     - Average duration: 7.7 ms
     - Pages read per run: 1.4K
     - Rows returned per run: 100
 
     ## Queries involved
 
-    Query `-6927356924371546951` — 99% of DB time, 100 runs over the 1 minute since statistics were reset, 7.7 ms average:
+    Query `-6927356924371546951` — 99% of database time, 100 runs over the 1 minute since statistics were reset, 7.7 ms average:
 
     ```sql
     SELECT device_id, avg(temperature) FROM public.sensor_readings WHERE observed_at >= timestamptz $1 GROUP BY device_id

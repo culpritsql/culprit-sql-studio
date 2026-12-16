@@ -90,7 +90,7 @@ fn the_n_plus_one_in_four_two_hour_bursts_is_busy_at_the_pace_it_ran() {
         culprit_core::analysis::agent_brief_in(&admitted, f).unwrap()
     };
     let line = brief.lines().find(|l| l.starts_with("Query `6`")).expect("its line");
-    assert!(line.contains(" of DB time, 120K runs on Oct 11 and Oct 17, "), "{line}");
+    assert!(line.contains(" of database time, 120K runs on Oct 11 and Oct 17, "), "{line}");
     // The same count spread over every bucket is 19.4K a day: not busy.
     let steady: Vec<(usize, f64)> = (0..74).map(|i| (i, 120_000.0 / 74.0)).collect();
     let report = {

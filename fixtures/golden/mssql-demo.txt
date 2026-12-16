@@ -7,9 +7,9 @@ findings: 13
 Needs attention · medium severity · high confidence · queries
 title: A type mismatch on customers.email stops a read from customers from seeking an index
 summary: The associated statements used 22.2 s of database time over the last 5 hours (54%). The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.
-impact: 54% of DB time · 54.4% of database time
+impact: 54% of database time · 54.4% of database time
 metrics:
-  - Share of DB time: 54%
+  - Share of database time: 54%
   - Average duration: 18 ms
   - Column: customers.email
 fix: Make the types match: send the value as non-Unicode text (SqlDbType.VarChar in .NET, sql.VarChar in Node's mssql, a non-Unicode mapping in your ORM), or, if your schema keeps text as Unicode, change customers.email to nvarchar(200). Changing a column rewrites it and the indexes on it.
@@ -29,13 +29,13 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 54%
+    - Share of database time: 54%
     - Average duration: 18 ms
     - Column: customers.email
 
     ## Queries involved
 
-    Query `7` — 54% of DB time, 1.2K runs over the last 5 hours, 18 ms average:
+    Query `7` — 54% of database time, 1.2K runs over the last 5 hours, 18 ms average:
 
     ```sql
     SELECT [id], [name], [segment] FROM [shop].[customers] WHERE [email] = @P1
@@ -86,7 +86,7 @@ brief:
 
     ## Queries involved
 
-    Query `6` — 2% of DB time, 60K runs over the last 5 hours, 0.01 ms average:
+    Query `6` — 2% of database time, 60K runs over the last 5 hours, 0.01 ms average:
 
     ```sql
     SELECT [id], [name], [price] FROM [shop].[products] WHERE [id] = @P1
@@ -145,7 +145,7 @@ brief:
 
     ## Queries involved
 
-    Query `8` — 12% of DB time, 300 runs over the last 5 hours, 17 ms average:
+    Query `8` — 12% of database time, 300 runs over the last 5 hours, 17 ms average:
 
     ```sql
     SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >= DATEADD(day, @P1, '2026-01-01') AND [shipped_at] < DATEADD(day, @P2, '2026-01-01')
@@ -175,7 +175,7 @@ title: order_items is searched by order_id without a supporting index
 summary: 6.7 s of database time over the last 5 hours (17%). SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the recorded counters. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The query that asked for it accounts for 17% of database time.
 impact: 6.7 s of database time over the last 5 hours (17%) · 16.5% of database time
 metrics:
-  - Share of DB time: 17%
+  - Share of database time: 17%
   - Lookups that wanted it: 300
   - Estimated improvement: 99%
   - Rows in table: 1.5M
@@ -202,14 +202,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 17%
+    - Share of database time: 17%
     - Lookups that wanted it: 300
     - Estimated improvement: 99%
     - Rows in table: 1.5M
 
     ## Queries involved
 
-    Query `9` — 17% of DB time, 600 runs over the last 5 hours, 11 ms average:
+    Query `9` — 17% of database time, 600 runs over the last 5 hours, 11 ms average:
 
     ```sql
     SELECT [product_id], [quantity], [unit_price] FROM [shop].[order_items] WHERE [order_id] = @P1
@@ -246,7 +246,7 @@ title: A read from support_tickets takes 5.8 s of database time over the last 5 
 summary: 5.8 s of database time over the last 5 hours (14%). It ran 4.0K times in 5 hours at 1.4 ms on average: 14% of all database time in the last 5 hours. 99% of its estimated cost is a key lookup of shop.support_tickets.
 impact: 5.8 s of database time over the last 5 hours (14%) · 14.2% of database time
 metrics:
-  - Share of DB time: 14%
+  - Share of database time: 14%
   - Average duration: 1.4 ms
   - Pages read per run: 3.1K
   - Rows returned per run: 973
@@ -267,7 +267,7 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 14%
+    - Share of database time: 14%
     - Average duration: 1.4 ms
     - Pages read per run: 3.1K
     - Rows returned per run: 973
@@ -275,7 +275,7 @@ brief:
 
     ## Queries involved
 
-    Query `10` — 14% of DB time, 4.0K runs over the last 5 hours, 1.4 ms average:
+    Query `10` — 14% of database time, 4.0K runs over the last 5 hours, 1.4 ms average:
 
     ```sql
     SELECT [id], [subject], [opened_at], [status] FROM [shop].[support_tickets] WHERE [priority] = @P1
@@ -301,7 +301,7 @@ title: orders is searched by shipped_at without a supporting index
 summary: 5.0 s of database time over the last 5 hours (12%). SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the recorded counters. Without it, each of those lookups reads more of shop.orders (1.0M rows) than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 12% of database time.
 impact: 5.0 s of database time over the last 5 hours (12%) · 12.2% of database time
 metrics:
-  - Share of DB time: 12%
+  - Share of database time: 12%
   - Lookups that wanted it: 150
   - Estimated improvement: 81%
   - Rows in table: 1.0M
@@ -329,14 +329,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 12%
+    - Share of database time: 12%
     - Lookups that wanted it: 150
     - Estimated improvement: 81%
     - Rows in table: 1.0M
 
     ## Queries involved
 
-    Query `8` — 12% of DB time, 300 runs over the last 5 hours, 17 ms average:
+    Query `8` — 12% of database time, 300 runs over the last 5 hours, 17 ms average:
 
     ```sql
     SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >= DATEADD(day, @P1, '2026-01-01') AND [shipped_at] < DATEADD(day, @P2, '2026-01-01')

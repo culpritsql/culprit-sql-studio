@@ -9,7 +9,7 @@ title: A read from orders takes 253 ms of database time over the 1 minute since 
 summary: 253 ms of database time over the 1 minute since statistics were reset (47%). It ran 30 times in 1 minute at 8.4 ms on average: 47% of all database time in the 1 minute since statistics were reset. Every run includes a seq scan of public.orders that reads 20K rows: a scan reads the whole table, and costs more as the table grows.
 impact: 253 ms of database time over the 1 minute since statistics were reset (47%) · 47.1% of database time
 metrics:
-  - Share of DB time: 47%
+  - Share of database time: 47%
   - Average duration: 8.4 ms
   - Rows returned per run: 20
 fix: Find this statement in the application and check whether it reads more rows or columns than it needs.
@@ -28,13 +28,13 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 47%
+    - Share of database time: 47%
     - Average duration: 8.4 ms
     - Rows returned per run: 20
 
     ## Queries involved
 
-    Query `8345917977273313509` — 47% of DB time, 30 runs over the 1 minute since statistics were reset, 8.4 ms average:
+    Query `8345917977273313509` — 47% of database time, 30 runs over the 1 minute since statistics were reset, 8.4 ms average:
 
     ```sql
     SELECT id,total FROM public.orders WHERE created_at >= $1::timestamptz ORDER BY created_at LIMIT $2
@@ -56,7 +56,7 @@ brief:
 Optional improvement · low severity · high confidence · indexes
 title: orders has no index on customer_id, its foreign key to customers
 summary: The associated statements used 114 ms of database time over the 1 minute since statistics were reset (21%). Deleting a row from public.customers, or changing its key, makes the database look for matching rows in public.orders (20K rows) without an index, which means reading the whole table. Queries that load orders rows for one customers row can't seek either. The statements that go through it take 21% of database time.
-impact: 21% of DB time · 21.2% of database time
+impact: 21% of database time · 21.2% of database time
 metrics:
   - Rows in table: 20K
   - Foreign key: orders_customer_id_fkey
@@ -86,7 +86,7 @@ brief:
 
     ## Queries involved
 
-    Query `466454478821061062` — 21% of DB time, 30 runs over the 1 minute since statistics were reset, 3.8 ms average:
+    Query `466454478821061062` — 21% of database time, 30 runs over the 1 minute since statistics were reset, 3.8 ms average:
 
     ```sql
     SELECT id,status,total FROM public.orders WHERE customer_id = $1 LIMIT $2
@@ -117,7 +117,7 @@ title: A read from orders takes 107 ms of database time over the 1 minute since 
 summary: 107 ms of database time over the 1 minute since statistics were reset (20%). It ran 30 times in 1 minute at 3.6 ms on average: 20% of all database time in the 1 minute since statistics were reset. Every run includes a seq scan of public.orders that reads 20K rows: a scan reads the whole table, and costs more as the table grows.
 impact: 107 ms of database time over the 1 minute since statistics were reset (20%) · 20.0% of database time
 metrics:
-  - Share of DB time: 20%
+  - Share of database time: 20%
   - Average duration: 3.6 ms
   - Rows returned per run: 1
 fix: The plan reads all of public.orders and keeps about 50% of the rows, too many for an index to help. Read only the rows and columns the caller needs, or page through them.
@@ -136,13 +136,13 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 20%
+    - Share of database time: 20%
     - Average duration: 3.6 ms
     - Rows returned per run: 1
 
     ## Queries involved
 
-    Query `4357247400045295631` — 20% of DB time, 30 runs over the 1 minute since statistics were reset, 3.6 ms average:
+    Query `4357247400045295631` — 20% of database time, 30 runs over the 1 minute since statistics were reset, 3.6 ms average:
 
     ```sql
     SELECT count(*) FROM public.orders WHERE status = $1
@@ -168,7 +168,7 @@ title: A read from orders takes 52 ms of database time over the 1 minute since s
 summary: 52 ms of database time over the 1 minute since statistics were reset (10%). It ran 10 times in 1 minute at 5.2 ms on average: 10% of all database time in the 1 minute since statistics were reset. Every run includes a seq scan of public.orders that reads 20K rows: a scan reads the whole table, and costs more as the table grows.
 impact: 52 ms of database time over the 1 minute since statistics were reset (10%) · 9.7% of database time
 metrics:
-  - Share of DB time: 10%
+  - Share of database time: 10%
   - Average duration: 5.2 ms
   - Rows returned per run: 20
 fix: Find this statement in the application and check whether it reads more rows or columns than it needs.
@@ -187,13 +187,13 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 10%
+    - Share of database time: 10%
     - Average duration: 5.2 ms
     - Rows returned per run: 20
 
     ## Queries involved
 
-    Query `-71879613880347319` — 10% of DB time, 10 runs over the 1 minute since statistics were reset, 5.2 ms average:
+    Query `-71879613880347319` — 10% of database time, 10 runs over the 1 minute since statistics were reset, 5.2 ms average:
 
     ```sql
     SELECT o.id,c.name FROM public.orders o JOIN public.customers c ON c.id=o.customer_id WHERE o.id < $1
@@ -217,7 +217,7 @@ title: orders is read in full to find rows by customer_id
 summary: 114 ms of database time over the 1 minute since statistics were reset (21%). One query plans to read public.orders and keep only those matching `(orders.customer_id = $1)`. The captured scan uses 20K rows as its size basis; this scan's catalog reports 20K rows in the table. Captured estimates can predate the current table size. No index starts with customer_id, so the database has no faster way in. It accounts for 21% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.
 impact: 114 ms of database time over the 1 minute since statistics were reset (21%) · 21.2% of database time
 metrics:
-  - Share of DB time: 21%
+  - Share of database time: 21%
   - Captured scan size basis: 20K
   - Queries: 1
 fix: Keep this as an index candidate. The captured workload does not establish enough measured work to recommend creating it now. Compare representative plans, reads and write maintenance if the workload grows. Only if later measurements justify a change, evaluate this candidate: Test an index on customer_id as a way for the query to find matching rows without a full scan.
@@ -236,13 +236,13 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 21%
+    - Share of database time: 21%
     - Captured scan size basis: 20K
     - Queries: 1
 
     ## Queries involved
 
-    Query `466454478821061062` — 21% of DB time, 30 runs over the 1 minute since statistics were reset, 3.8 ms average:
+    Query `466454478821061062` — 21% of database time, 30 runs over the 1 minute since statistics were reset, 3.8 ms average:
 
     ```sql
     SELECT id,status,total FROM public.orders WHERE customer_id = $1 LIMIT $2

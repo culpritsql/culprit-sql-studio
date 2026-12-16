@@ -9,7 +9,7 @@ title: A read from orders takes 34.5 s of database time over the 2 minutes since
 summary: 34.5 s of database time over the 2 minutes since statistics were reset (77%). It ran 20 times in 2 minutes at 1.7 s on average: 77% of all database time in the 2 minutes since statistics were reset. Its only step with a cost is a table scan of shop.orders that examines 500K rows a run (MySQL puts no cost on the sort and the temporary table).
 impact: 34.5 s of database time over the 2 minutes since statistics were reset (77%) · 76.8% of database time
 metrics:
-  - Share of DB time: 77%
+  - Share of database time: 77%
   - Average duration: 1.7 s
   - Rows examined per run: 500K
   - Rows returned per run: 20
@@ -29,14 +29,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 77%
+    - Share of database time: 77%
     - Average duration: 1.7 s
     - Rows examined per run: 500K
     - Rows returned per run: 20
 
     ## Queries involved
 
-    Query `04cd7be9c366fadc` — 77% of DB time, 20 runs over the 2 minutes since statistics were reset, 1.7 s average:
+    Query `04cd7be9c366fadc` — 77% of database time, 20 runs over the 2 minutes since statistics were reset, 1.7 s average:
 
     ```sql
     SELECT `customer_id` , CHANNEL , SUM ( `total` ) AS `spent` , COUNT ( * ) AS `orders` FROM `orders` GROUP BY `customer_id` , CHANNEL ORDER BY `spent` DESC LIMIT ?
@@ -87,7 +87,7 @@ brief:
 
     ## Queries involved
 
-    Query `9b30e6ad79d940fe` — 2% of DB time, 30K runs over the 2 minutes since statistics were reset, 0.04 ms average:
+    Query `9b30e6ad79d940fe` — 2% of database time, 30K runs over the 2 minutes since statistics were reset, 0.04 ms average:
 
     ```sql
     SELECT `id` , NAME , `price` FROM `products` WHERE `id` = ?
@@ -115,7 +115,7 @@ title: A read from orders examines 100K rows for every row it returns
 summary: 4.3 s of database time over the 2 minutes since statistics were reset (9%). It ran 60 times in 2 minutes at 71 ms on average: 9% of all database time in the 2 minutes since statistics were reset. Its only step with a cost is a table scan of shop.orders that examines 500K rows a run (MySQL puts no cost on the sort).
 impact: 4.3 s of database time over the 2 minutes since statistics were reset (9%) · 9.5% of database time
 metrics:
-  - Share of DB time: 9%
+  - Share of database time: 9%
   - Average duration: 71 ms
   - Rows examined per run: 500K
   - Rows returned per run: 5
@@ -135,14 +135,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 9%
+    - Share of database time: 9%
     - Average duration: 71 ms
     - Rows examined per run: 500K
     - Rows returned per run: 5
 
     ## Queries involved
 
-    Query `19bd4ff468839ea3` — 9% of DB time, 60 runs over the 2 minutes since statistics were reset, 71 ms average:
+    Query `19bd4ff468839ea3` — 9% of database time, 60 runs over the 2 minutes since statistics were reset, 71 ms average:
 
     ```sql
     SELECT `o` . `id` , `o` . `customer_id` , `o` . `total` FROM `orders` `o` WHERE `o` . `promo_code` = ? ORDER BY `o` . `total` DESC LIMIT ?
@@ -168,7 +168,7 @@ title: A read from orders takes 4.1 s of database time over the 2 minutes since 
 summary: 4.1 s of database time over the 2 minutes since statistics were reset (9%). It ran 2.0K times in 2 minutes at 2.1 ms on average: 9% of all database time in the 2 minutes since statistics were reset. 100% of its estimated cost is an index range scan of shop.orders that examines 11K rows a run.
 impact: 4.1 s of database time over the 2 minutes since statistics were reset (9%) · 9.2% of database time
 metrics:
-  - Share of DB time: 9%
+  - Share of database time: 9%
   - Average duration: 2.1 ms
   - Rows examined per run: 11K
   - Rows returned per run: 1
@@ -188,14 +188,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 9%
+    - Share of database time: 9%
     - Average duration: 2.1 ms
     - Rows examined per run: 11K
     - Rows returned per run: 1
 
     ## Queries involved
 
-    Query `c7b5ac9bb4bcecfe` — 9% of DB time, 2.0K runs over the 2 minutes since statistics were reset, 2.1 ms average:
+    Query `c7b5ac9bb4bcecfe` — 9% of database time, 2.0K runs over the 2 minutes since statistics were reset, 2.1 ms average:
 
     ```sql
     SELECT COUNT ( * ) FROM `orders` WHERE STATUS = ? AND `created_at` >= ?
@@ -382,7 +382,7 @@ brief:
 
     ## Queries involved
 
-    Query `04cd7be9c366fadc` — 77% of DB time, 20 runs over the 2 minutes since statistics were reset, 1.7 s average:
+    Query `04cd7be9c366fadc` — 77% of database time, 20 runs over the 2 minutes since statistics were reset, 1.7 s average:
 
     ```sql
     SELECT `customer_id` , CHANNEL , SUM ( `total` ) AS `spent` , COUNT ( * ) AS `orders` FROM `orders` GROUP BY `customer_id` , CHANNEL ORDER BY `spent` DESC LIMIT ?

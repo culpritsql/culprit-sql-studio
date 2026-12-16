@@ -9,7 +9,7 @@ title: An update of orders takes 2 min of database time over the last 5 hours (3
 summary: 2 min of database time over the last 5 hours (34%). It ran 4 times in 5 hours at 28.7 s on average: 34% of all database time in the last 5 hours. Query Store recorded at least 2 min of waiting (Lock); measured CPU time is 4.5 ms.
 impact: 2 min of database time over the last 5 hours (34%) · 34.1% of database time
 metrics:
-  - Share of DB time: 34%
+  - Share of database time: 34%
   - Average duration: 28.7 s
   - Pages read per run: 5.2
   - Rows per run: 1
@@ -30,7 +30,7 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 34%
+    - Share of database time: 34%
     - Average duration: 28.7 s
     - Pages read per run: 5.2
     - Rows per run: 1
@@ -38,7 +38,7 @@ brief:
 
     ## Queries involved
 
-    Query `138` — 34% of DB time, 4 runs over the last 5 hours, 28.7 s average:
+    Query `138` — 34% of database time, 4 runs over the last 5 hours, 28.7 s average:
 
     ```sql
     UPDATE [shop].[orders] set [status] = [status]  WHERE [id]=@1
@@ -89,7 +89,7 @@ brief:
 
     ## Queries involved
 
-    Query `263` — 27% of DB time, 6 runs over the last 5 hours, 15.0 s average:
+    Query `263` — 27% of database time, 6 runs over the last 5 hours, 15.0 s average:
 
     ```sql
     SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % 1000 = b.id % 999 OPTION (LOOP JOIN, MAXDOP 1)
@@ -149,7 +149,7 @@ brief:
 
     ## Queries involved
 
-    Query `246` — <1% of DB time, 200 runs over the last 5 hours, 0.05 ms average:
+    Query `246` — <1% of database time, 200 runs over the last 5 hours, 0.05 ms average:
 
     ```sql
     SELECT TOP (1) total / @d AS share FROM shop.orders WHERE id = 42
@@ -211,7 +211,7 @@ brief:
 
     ## Queries involved
 
-    Query `138` — 34% of DB time, 4 runs over the last 5 hours, 28.7 s average:
+    Query `138` — 34% of database time, 4 runs over the last 5 hours, 28.7 s average:
 
     ```sql
     UPDATE [shop].[orders] set [status] = [status]  WHERE [id]=@1
@@ -237,9 +237,9 @@ brief:
 Needs attention · medium severity · medium confidence · queries
 title: Compares each of 1.5M rows of order_items with 999 rows the Table Spool replays (1.5B pairs)
 summary: The associated statements used 2 min of database time over the last 5 hours (27%). The Table Spool reads order_items once and replays its 999 rows for each row of order_items; the join then checks `Expr1003 = Expr1004` on every pair. 100% of this plan's work. The query forces a loop join, so the optimizer didn't weigh a hash or merge join. Seen in a read from order_items.
-impact: 27% of DB time · 26.7% of database time
+impact: 27% of database time · 26.7% of database time
 metrics:
-  - Share of DB time: 27%
+  - Share of database time: 27%
   - Share of the plan's work: 100%
   - Average duration: 15.0 s
 fix: The query forces a loop join (LOOP JOIN / OPTION (LOOP JOIN)); remove the hint and let the optimizer choose.
@@ -262,13 +262,13 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 27%
+    - Share of database time: 27%
     - Share of the plan's work: 100%
     - Average duration: 15.0 s
 
     ## Queries involved
 
-    Query `263` — 27% of DB time, 6 runs over the last 5 hours, 15.0 s average:
+    Query `263` — 27% of database time, 6 runs over the last 5 hours, 15.0 s average:
 
     ```sql
     SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % 1000 = b.id % 999 OPTION (LOOP JOIN, MAXDOP 1)
@@ -297,9 +297,9 @@ brief:
 Needs attention · medium severity · medium confidence · queries
 title: This plan runs on one CPU because its statement says OPTION (MAXDOP 1)
 summary: The associated statements used 2 min of database time over the last 5 hours (27%). Its estimated cost is 7152, above this server's cost threshold for parallelism (5) and the 50 it's commonly raised to, so SQL Server would consider a parallel plan for it either way; the whole run happens on a single core instead. Seen in a read from order_items.
-impact: 27% of DB time · 26.7% of database time
+impact: 27% of database time · 26.7% of database time
 metrics:
-  - Share of DB time: 27%
+  - Share of database time: 27%
   - Average duration: 15.0 s
 fix: Remove OPTION (MAXDOP 1) from the statement, unless something needs it to run on one CPU.
 verify:
@@ -321,12 +321,12 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 27%
+    - Share of database time: 27%
     - Average duration: 15.0 s
 
     ## Queries involved
 
-    Query `263` — 27% of DB time, 6 runs over the last 5 hours, 15.0 s average:
+    Query `263` — 27% of database time, 6 runs over the last 5 hours, 15.0 s average:
 
     ```sql
     SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % 1000 = b.id % 999 OPTION (LOOP JOIN, MAXDOP 1)
@@ -355,7 +355,7 @@ title: A read from orders takes 1 min of database time over the last 5 hours (21
 summary: 1 min of database time over the last 5 hours (21%). It ran 3 times in 5 hours at 23.9 s on average: 21% of all database time in the last 5 hours. Query Store recorded at least 1 min of waiting (Lock); measured CPU time is 5.9 ms.
 impact: 1 min of database time over the last 5 hours (21%) · 21.3% of database time
 metrics:
-  - Share of DB time: 21%
+  - Share of database time: 21%
   - Average duration: 23.9 s
   - Pages read per run: 5
   - Rows returned per run: 1
@@ -376,7 +376,7 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 21%
+    - Share of database time: 21%
     - Average duration: 23.9 s
     - Pages read per run: 5
     - Rows returned per run: 1
@@ -384,7 +384,7 @@ brief:
 
     ## Queries involved
 
-    Query `143` — 21% of DB time, 3 runs over the last 5 hours, 23.9 s average:
+    Query `143` — 21% of database time, 3 runs over the last 5 hours, 23.9 s average:
 
     ```sql
     SELECT [status] FROM [shop].[orders] WHERE [id]=@1
@@ -433,7 +433,7 @@ brief:
 
     ## Queries involved
 
-    Query `143` — 21% of DB time, 3 runs over the last 5 hours, 23.9 s average:
+    Query `143` — 21% of database time, 3 runs over the last 5 hours, 23.9 s average:
 
     ```sql
     SELECT [status] FROM [shop].[orders] WHERE [id]=@1
@@ -486,7 +486,7 @@ brief:
 
     ## Queries involved
 
-    Query `6` — <1% of DB time, 60K runs over the last 5 hours, 0.01 ms average:
+    Query `6` — <1% of database time, 60K runs over the last 5 hours, 0.01 ms average:
 
     ```sql
     SELECT [id], [name], [price] FROM [shop].[products] WHERE [id] = @P1
@@ -512,9 +512,9 @@ brief:
 Needs attention · medium severity · high confidence · queries
 title: A type mismatch on customers.email stops a read from customers from seeking an index
 summary: The associated statements used 22.2 s of database time over the last 5 hours (7%). The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.
-impact: 7% of DB time · 6.6% of database time
+impact: 7% of database time · 6.6% of database time
 metrics:
-  - Share of DB time: 7%
+  - Share of database time: 7%
   - Average duration: 18 ms
   - Column: customers.email
 fix: Make the types match: send the value as non-Unicode text (SqlDbType.VarChar in .NET, sql.VarChar in Node's mssql, a non-Unicode mapping in your ORM), or, if your schema keeps text as Unicode, change customers.email to nvarchar(200). Changing a column rewrites it and the indexes on it.
@@ -534,13 +534,13 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 7%
+    - Share of database time: 7%
     - Average duration: 18 ms
     - Column: customers.email
 
     ## Queries involved
 
-    Query `7` — 7% of DB time, 1.2K runs over the last 5 hours, 18 ms average:
+    Query `7` — 7% of database time, 1.2K runs over the last 5 hours, 18 ms average:
 
     ```sql
     SELECT [id], [name], [segment] FROM [shop].[customers] WHERE [email] = @P1
@@ -566,7 +566,7 @@ title: order_items is searched by order_id without a supporting index
 summary: 20.3 s of database time over the last 5 hours (6%). SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the recorded counters. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The 2 queries that asked for it account for 6% of database time.
 impact: 20.3 s of database time over the last 5 hours (6%) · 6.0% of database time
 metrics:
-  - Share of DB time: 6%
+  - Share of database time: 6%
   - Lookups that wanted it: 300
   - Estimated improvement: 99%
   - Rows in table: 1.5M
@@ -594,14 +594,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 6%
+    - Share of database time: 6%
     - Lookups that wanted it: 300
     - Estimated improvement: 99%
     - Rows in table: 1.5M
 
     ## Queries involved
 
-    Query `9` — 2% of DB time, 600 runs over the last 5 hours, 11 ms average:
+    Query `9` — 2% of database time, 600 runs over the last 5 hours, 11 ms average:
 
     ```sql
     SELECT [product_id], [quantity], [unit_price] FROM [shop].[order_items] WHERE [order_id] = @P1
@@ -609,7 +609,7 @@ brief:
 
     Plan: the most expensive step (98% of estimated cost) is `Clustered Index Scan` on `shop.order_items` filtering `order_id = @P1`.
 
-    Query `249` — 4% of DB time, 300 runs over the last 5 hours, 45 ms average:
+    Query `249` — 4% of database time, 300 runs over the last 5 hours, 45 ms average:
 
     ```sql
     SELECT COUNT(*) FROM shop.orders o1 JOIN shop.customers c1 ON c1.id = o1.customer_id JOIN shop.order_items i1 ON i1.order_id = o1.id JOIN shop.products p1 ON p1.id = i1.product_id JOIN shop.orders o2 ON o2.customer_id = c1.id JOIN shop.order_items i2 ON i2.order_id = o2.id JOIN shop.products p2 ON p2.id = i2.product_id JOIN shop.customers c2 ON c2.id = o2.customer_id WHERE o1.id = @id AND p1.price > 0 AND p2.price > 0 AND c2.segment IS NOT NULL OPTION (RECOMPILE)
@@ -718,7 +718,7 @@ brief:
 
     ## Queries involved
 
-    Query `8` — 1% of DB time, 300 runs over the last 5 hours, 17 ms average:
+    Query `8` — 1% of database time, 300 runs over the last 5 hours, 17 ms average:
 
     ```sql
     SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >= DATEADD(day, @P1, '2026-01-01') AND [shipped_at] < DATEADD(day, @P2, '2026-01-01')
@@ -795,7 +795,7 @@ title: orders is searched by shipped_at without a supporting index
 summary: 5.0 s of database time over the last 5 hours (1%). SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the recorded counters. Without it, each of those lookups reads more of shop.orders (1.0M rows) than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 1% of database time.
 impact: 5.0 s of database time over the last 5 hours (1%) · 1.5% of database time
 metrics:
-  - Share of DB time: 1%
+  - Share of database time: 1%
   - Lookups that wanted it: 150
   - Estimated improvement: 81%
   - Rows in table: 1.0M
@@ -823,14 +823,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 1%
+    - Share of database time: 1%
     - Lookups that wanted it: 150
     - Estimated improvement: 81%
     - Rows in table: 1.0M
 
     ## Queries involved
 
-    Query `8` — 1% of DB time, 300 runs over the last 5 hours, 17 ms average:
+    Query `8` — 1% of database time, 300 runs over the last 5 hours, 17 ms average:
 
     ```sql
     SELECT [id], [total] FROM [shop].[orders] WHERE [shipped_at] >= DATEADD(day, @P1, '2026-01-01') AND [shipped_at] < DATEADD(day, @P2, '2026-01-01')
@@ -989,7 +989,7 @@ brief:
 
     ## Queries involved
 
-    Query `264` — <1% of DB time, 25 runs over the last 5 hours, 13 ms average:
+    Query `264` — <1% of database time, 25 runs over the last 5 hours, 13 ms average:
 
     ```sql
     SELECT id, order_id, product_id, quantity FROM shop.order_items WHERE id <= @n
@@ -1199,7 +1199,7 @@ brief:
 
     ## Queries involved
 
-    Query `263` — 27% of DB time, 6 runs over the last 5 hours, 15.0 s average:
+    Query `263` — 27% of database time, 6 runs over the last 5 hours, 15.0 s average:
 
     ```sql
     SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % 1000 = b.id % 999 OPTION (LOOP JOIN, MAXDOP 1)
@@ -1260,19 +1260,19 @@ brief:
 
     ## Queries involved
 
-    Query `138` — 34% of DB time, 4 runs over the last 5 hours, 28.7 s average:
+    Query `138` — 34% of database time, 4 runs over the last 5 hours, 28.7 s average:
 
     ```sql
     UPDATE [shop].[orders] set [status] = [status]  WHERE [id]=@1
     ```
 
-    Query `143` — 21% of DB time, 3 runs over the last 5 hours, 23.9 s average:
+    Query `143` — 21% of database time, 3 runs over the last 5 hours, 23.9 s average:
 
     ```sql
     SELECT [status] FROM [shop].[orders] WHERE [id]=@1
     ```
 
-    Query `161` — <1% of DB time, 4 runs over the last 5 hours, 601 ms average:
+    Query `161` — <1% of database time, 4 runs over the last 5 hours, 601 ms average:
 
     ```sql
     UPDATE [shop].[orders] set [total] = [total]+@1  WHERE [id]=@2
@@ -1352,7 +1352,7 @@ brief:
 
     ## Queries involved
 
-    Query `10` — 2% of DB time, 4.0K runs over the last 5 hours, 1.4 ms average:
+    Query `10` — 2% of database time, 4.0K runs over the last 5 hours, 1.4 ms average:
 
     ```sql
     SELECT [id], [subject], [opened_at], [status] FROM [shop].[support_tickets] WHERE [priority] = @P1
@@ -1487,7 +1487,7 @@ brief:
 
     ## Queries involved
 
-    Query `255` — <1% of DB time, 1 run over the last 5 hours, which took 528 ms:
+    Query `255` — <1% of database time, 1 run over the last 5 hours, which took 528 ms:
 
     ```sql
     UPDATE archive.wide SET pad = REPLICATE('y', 4000)

@@ -34,8 +34,15 @@ fn words(t: &Tile) -> String {
     if let Some(d) = &t.detail {
         out.push(format!("  detail: {d}"));
     }
+    if let Some(scope) = t.scope {
+        out.push(format!("  scope: {scope:?}"));
+    }
     out.extend(t.metrics.iter().map(|m| format!("  metric {}: {}", m.label, m.text)));
-    out.extend(t.items.iter().map(|i| format!("  item {}: {}", i.label, i.value.as_deref().unwrap_or("-"))));
+    // A row's scope is a tag beside its label, never part of it.
+    out.extend(t.items.iter().map(|i| {
+        let scope = i.scope.map(|scope| format!(" [{scope:?}]")).unwrap_or_default();
+        format!("  item {}{scope}: {}", i.label, i.value.as_deref().unwrap_or("-"))
+    }));
     out.join("\n")
 }
 
@@ -569,14 +576,12 @@ Health Unavailable Health: No node returned usable resource measurements.
 Health Unavailable Health: Shared node resource measurements were unavailable.
   detail: The login can't read yb_servers_metrics.
 Health Good Health: All 2 graded signals look healthy.
-  detail: Each signal states the period it measures.
   metric Bad: 0
   metric Watch: 0
   metric Healthy: 2
   item Reads served from shared_buffers: 55.29%
   item Temporary files written since reset: 661 MB
 Health Good Health: The one graded signal looks healthy.
-  detail: Each signal states the period it measures.
   metric Bad: 0
   metric Watch: 0
   metric Healthy: 1
@@ -597,26 +602,22 @@ Health Bad Health: Reads served from shared_buffers: 55.29%; Reads served by Pos
   item Temporary files written since reset: 661 MB
   item Commits: 0.7/s
 Health Info Health: 1 measurement, none graded.
-  detail: Each signal states the period it measures.
   metric Bad: 0
   metric Watch: 0
   metric Healthy: 0
   item Reads served from shared_buffers: 55.29%
 Health Info Health: 2 measurements, none graded.
-  detail: Each signal states the period it measures.
   metric Bad: 0
   metric Watch: 0
   metric Healthy: 0
   item Reads served from shared_buffers: 55.29%
   item Temporary files written since reset: 661 MB
 Health Watch Health: Reads served from shared_buffers: 55.29%.
-  detail: Each signal states the period it measures.
   metric Bad: 0
   metric Watch: 1
   metric Healthy: 0
   item Reads served from shared_buffers: 55.29%
 Health Info Health: 10 measurements, none graded.
-  detail: Each signal states the period it measures.
   metric Bad: 0
   metric Watch: 0
   metric Healthy: 0
@@ -626,9 +627,9 @@ Health Info Health: 10 measurements, none graded.
   item Commits: 0.7/s
   item Transactions rolled back: 0.25%
   item Deadlocks: 1
-  item Checkpoints (whole server): 32
-  item Checkpoints forced early (whole server): 15.62%
-  item Connections in use (whole server): 6.19%"#;
+  item Checkpoints [Server]: 32
+  item Checkpoints forced early [Server]: 15.62%
+  item Connections in use [Server]: 6.19%"#;
 
 #[test]
 fn indexes_and_plans_say_what_they_said() {
@@ -1324,15 +1325,15 @@ Storage Info Storage: Too few storage operations to judge speed.
 Storage Info Storage: tempdb log has the highest recorded average: 2.2 ms (non-durable log work).
   detail: Counting period unknown · not a measure of disk speed
   item tempdb log: 2.2 ms (non-durable log work)
-  item culprit_demo log (this database): 632 µs per write
-  item culprit_demo (this database): 40 µs per read
+  item culprit_demo log [Database]: 632 µs per write
+  item culprit_demo [Database]: 40 µs per read
   item tempdb: 31 µs per read
 Storage Unavailable Storage: This scan has no storage timings.
 Connections Info Connections: The whole server recorded 12.5 new connections a second on average.
+  scope: Server
   metric New per second: 12.5
-  item Connections in use (whole server): 4.64%
+  item Connections in use: 4.64%
 Connections Info Connections: 4.64% of allowed connections are in use.
-  item Connections in use (whole server): 4.64%
 Replication Watch Replication: The replica standby-a is 42.0 s behind.
   item standby-a (replica): 42.0 s behind
   item analytics_slot (slot): 1.1 GB of log

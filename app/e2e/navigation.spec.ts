@@ -47,6 +47,26 @@ test("The theme applies at once and is remembered", async ({ page }) => {
   await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
 });
 
+test("Settings stays open for a click when the browser doesn't focus the clicked button", async ({ page }) => {
+  await page.goto("/");
+  await openSettings(page);
+  // WebKit, the desktop app's engine, leaves a clicked button unfocused: focus falls from the control that had it to
+  // nothing. Chromium is made to do the same before its own mousedown handling.
+  await page.evaluate(() => document.addEventListener("mousedown", (event) => {
+    if (!(event.target as Element).closest(".ui-popover-panel")) return;
+    (document.activeElement as HTMLElement | null)?.blur();
+  }, { capture: true }));
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await page.getByRole("radio", { name: "Light" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(settings).toBeVisible();
+  await page.getByRole("radio", { name: "Dark" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  // The clicked choice holds focus, so Escape closes the panel and returns to the gear.
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+});
+
 
 test("Theme colors follow system and explicit choices with the original palettes", async ({ page }) => {
   await page.goto("/");

@@ -42,7 +42,7 @@ brief:
 
     ## Queries involved
 
-    Query `4515abd524a46f37` — 4% of DB time, 43 runs over the 2 minutes since statistics were reset, 280 ms average:
+    Query `4515abd524a46f37` — 4% of database time, 43 runs over the 2 minutes since statistics were reset, 280 ms average:
 
     ```sql
     UPDATE `orders` SET STATUS = STATUS WHERE `id` = ?
@@ -76,7 +76,7 @@ title: A read from orders takes 2 min of database time over the 2 minutes since 
 summary: 2 min of database time over the 2 minutes since statistics were reset (40%). It ran 4 times in 2 minutes at 28.8 s on average: 40% of all database time in the 2 minutes since statistics were reset. performance_schema recorded at least 2 min of waiting (Locks) for this statement.
 impact: 2 min of database time over the 2 minutes since statistics were reset (40%) · 40.1% of database time
 metrics:
-  - Share of DB time: 40%
+  - Share of database time: 40%
   - Average duration: 28.8 s
   - Rows examined per run: 1
   - Rows returned per run: 1
@@ -96,14 +96,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 40%
+    - Share of database time: 40%
     - Average duration: 28.8 s
     - Rows examined per run: 1
     - Rows returned per run: 1
 
     ## Queries involved
 
-    Query `4167fe7f2c20deb7` — 40% of DB time, 4 runs over the 2 minutes since statistics were reset, 28.8 s average:
+    Query `4167fe7f2c20deb7` — 40% of database time, 4 runs over the 2 minutes since statistics were reset, 28.8 s average:
 
     ```sql
     SELECT `id` FROM `orders` WHERE `id` = ? FOR UPDATE
@@ -127,7 +127,7 @@ title: An update of orders takes 2 min of database time over the 2 minutes since
 summary: 2 min of database time over the 2 minutes since statistics were reset (40%). It ran 8 times in 2 minutes at 14.4 s on average: 40% of all database time in the 2 minutes since statistics were reset. performance_schema recorded at least 2 min of waiting (Locks) for this statement.
 impact: 2 min of database time over the 2 minutes since statistics were reset (40%) · 40.1% of database time
 metrics:
-  - Share of DB time: 40%
+  - Share of database time: 40%
   - Average duration: 14.4 s
   - Rows examined per run: 0.9
 fix: Find what holds the locks while it waits (Live shows the blocking chain). After identifying the holder and lock resource, inspect transaction duration and access paths; shorter transactions, an index or a rewrite may reduce contention.
@@ -146,13 +146,13 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 40%
+    - Share of database time: 40%
     - Average duration: 14.4 s
     - Rows examined per run: 0.9
 
     ## Queries involved
 
-    Query `fc709554a9248878` — 40% of DB time, 8 runs over the 2 minutes since statistics were reset, 14.4 s average:
+    Query `fc709554a9248878` — 40% of database time, 8 runs over the 2 minutes since statistics were reset, 14.4 s average:
 
     ```sql
     UPDATE `orders` SET `id` = `id` WHERE `id` = ?
@@ -202,7 +202,7 @@ brief:
 
     ## Queries involved
 
-    Query `4167fe7f2c20deb7` — 40% of DB time, 4 runs over the 2 minutes since statistics were reset, 28.8 s average:
+    Query `4167fe7f2c20deb7` — 40% of database time, 4 runs over the 2 minutes since statistics were reset, 28.8 s average:
 
     ```sql
     SELECT `id` FROM `orders` WHERE `id` = ? FOR UPDATE
@@ -257,7 +257,7 @@ brief:
 
     ## Queries involved
 
-    Query `fc709554a9248878` — 40% of DB time, 8 runs over the 2 minutes since statistics were reset, 14.4 s average:
+    Query `fc709554a9248878` — 40% of database time, 8 runs over the 2 minutes since statistics were reset, 14.4 s average:
 
     ```sql
     UPDATE `orders` SET `id` = `id` WHERE `id` = ?
@@ -311,7 +311,7 @@ brief:
 
     ## Queries involved
 
-    Query `9b30e6ad79d940fe` — <1% of DB time, 30K runs over the 2 minutes since statistics were reset, 0.04 ms average:
+    Query `9b30e6ad79d940fe` — <1% of database time, 30K runs over the 2 minutes since statistics were reset, 0.04 ms average:
 
     ```sql
     SELECT `id` , NAME , `price` FROM `products` WHERE `id` = ?
@@ -339,7 +339,7 @@ title: A read from orders takes 34.5 s of database time over the 2 minutes since
 summary: 34.5 s of database time over the 2 minutes since statistics were reset (12%). It ran 20 times in 2 minutes at 1.7 s on average: 12% of all database time in the 2 minutes since statistics were reset. Its only step with a cost is a table scan of shop.orders that examines 500K rows a run (MySQL puts no cost on the sort and the temporary table).
 impact: 34.5 s of database time over the 2 minutes since statistics were reset (12%) · 12.0% of database time
 metrics:
-  - Share of DB time: 12%
+  - Share of database time: 12%
   - Average duration: 1.7 s
   - Rows examined per run: 500K
   - Rows returned per run: 20
@@ -359,14 +359,14 @@ brief:
 
     ## Evidence
 
-    - Share of DB time: 12%
+    - Share of database time: 12%
     - Average duration: 1.7 s
     - Rows examined per run: 500K
     - Rows returned per run: 20
 
     ## Queries involved
 
-    Query `04cd7be9c366fadc` — 12% of DB time, 20 runs over the 2 minutes since statistics were reset, 1.7 s average:
+    Query `04cd7be9c366fadc` — 12% of database time, 20 runs over the 2 minutes since statistics were reset, 1.7 s average:
 
     ```sql
     SELECT `customer_id` , CHANNEL , SUM ( `total` ) AS `spent` , COUNT ( * ) AS `orders` FROM `orders` GROUP BY `customer_id` , CHANNEL ORDER BY `spent` DESC LIMIT ?
@@ -390,7 +390,7 @@ brief:
 Optional improvement · low severity · medium confidence · indexes
 title: orders is read in full 81 times since the server started or its performance_schema counters were last reset (40.5M rows)
 summary: The associated statements used 4.3 s of database time over the 2 minutes since statistics were reset (1%). shop.orders has 499K rows, and queries have read all of it 81 times since the server started or its performance_schema counters were last reset: 40.5M rows read without an index. 1 of the captured statements reads it in full (its plan scans it); explain it to check the access path, then measure rows kept in representative runs. A read from orders (query 04cd7be9c366fadc) reads it in full too, on purpose: it has no WHERE clause, so no index on a filter changes that.
-impact: 1% of DB time · 1.5% of database time
+impact: 1% of database time · 1.5% of database time
 metrics:
   - Full reads: 81
   - Rows read without an index: 40.5M
@@ -421,7 +421,7 @@ brief:
 
     ## Queries involved
 
-    Query `19bd4ff468839ea3` — 1% of DB time, 60 runs over the 2 minutes since statistics were reset, 71 ms average:
+    Query `19bd4ff468839ea3` — 1% of database time, 60 runs over the 2 minutes since statistics were reset, 71 ms average:
 
     ```sql
     SELECT `o` . `id` , `o` . `customer_id` , `o` . `total` FROM `orders` `o` WHERE `o` . `promo_code` = ? ORDER BY `o` . `total` DESC LIMIT ?
@@ -577,7 +577,7 @@ brief:
 
     ## Queries involved
 
-    Query `4167fe7f2c20deb7` — 40% of DB time, 4 runs over the 2 minutes since statistics were reset, 28.8 s average:
+    Query `4167fe7f2c20deb7` — 40% of database time, 4 runs over the 2 minutes since statistics were reset, 28.8 s average:
 
     ```sql
     SELECT `id` FROM `orders` WHERE `id` = ? FOR UPDATE
@@ -628,7 +628,7 @@ brief:
 
     ## Queries involved
 
-    Query `7f47c8550af0c644` — <1% of DB time, 25 runs over the 2 minutes since statistics were reset, 3.3 ms average:
+    Query `7f47c8550af0c644` — <1% of database time, 25 runs over the 2 minutes since statistics were reset, 3.3 ms average:
 
     ```sql
     SELECT `id` , `order_id` , `product_id` , `quantity` FROM `order_items` WHERE `id` <= ?
@@ -715,7 +715,7 @@ brief:
 
     ## Queries involved
 
-    Query `04cd7be9c366fadc` — 12% of DB time, 20 runs over the 2 minutes since statistics were reset, 1.7 s average:
+    Query `04cd7be9c366fadc` — 12% of database time, 20 runs over the 2 minutes since statistics were reset, 1.7 s average:
 
     ```sql
     SELECT `customer_id` , CHANNEL , SUM ( `total` ) AS `spent` , COUNT ( * ) AS `orders` FROM `orders` GROUP BY `customer_id` , CHANNEL ORDER BY `spent` DESC LIMIT ?
