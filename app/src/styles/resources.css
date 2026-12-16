@@ -33,7 +33,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--surface);
   overflow: hidden;
 }
@@ -83,27 +83,30 @@
 
 .io-head {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
+  gap: 6px;
   flex-wrap: wrap;
   margin-bottom: 6px;
 }
 
 .io-head h4 {
   margin: 0;
-  font-size: var(--fs-body);
+  font-size: var(--fs-strong);
   font-weight: 600;
 }
 
-.io-head .muted {
+/* Accounting every listed file shares, said once under the table. */
+.io-foot {
+  margin: 6px 0 0;
   font-size: var(--fs-meta);
+  color: var(--text-3);
 }
 
 .io-table {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--surface);
   overflow: hidden;
 }
@@ -188,10 +191,21 @@
 }
 
 .io-file {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--mono);
+  font-weight: 500;
+}
+
+/* The database (or "whole server") a file's numbers belong to, after its name. */
+.io-where {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
   font-size: var(--fs-meta);
 }
 

@@ -50,9 +50,10 @@ export function PopulationPicker({ connection, catalog, selected, actual = null 
         </button>
         {catalog?.populations.map((population) => {
           const on = samePopulation(population.identity, selected);
-          const context = Object.entries(population.identity.qualifiers).map(([name, value]) => `${name}: ${value}`).join("\n");
-          return <button type="button" role="option" key={nativeIdentityKey(population.identity)} aria-selected={on} title={context || label(population)} className={`menu-item ${on ? "on" : ""}`} onClick={() => choose(population)}>
-            <span className="population-option"><span>{label(population)}</span><code className="menu-sub">{population.identity.id}</code></span>{on && <Check size={13} />}
+          // The native id and its qualifiers are for whoever needs them: on hover, not in the list.
+          const context = [population.identity.id, ...Object.entries(population.identity.qualifiers).map(([name, value]) => `${name}: ${value}`)].join("\n");
+          return <button type="button" role="option" key={nativeIdentityKey(population.identity)} aria-selected={on} title={context} className={`menu-item ${on ? "on" : ""}`} onClick={() => choose(population)}>
+            <span className="population-option"><span>{label(population)}</span></span>{on && <Check size={13} />}
           </button>;
         })}
         {selected !== null && !found && <p className="menu-hint">{t("ui.population_picker.unavailable")}</p>}

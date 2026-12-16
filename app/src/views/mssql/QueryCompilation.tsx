@@ -4,9 +4,10 @@ import { QueryStoreStatement } from "./QueryStoreStatement";
 import type { CompilationReport } from "./reports";
 import type { CompilationSnapshot } from "./facts";
 import { findingMetric } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { key, t } from "../../lib/i18n";
 import { nativeIdentityKey } from "../../lib/native-identity";
 import { observationRows } from "../../lib/observation-rows";
+import { ReadPeriod, TimedText } from "../../components/ui/When";
 
 /** The explanation must name this exact native observation; a reused query number cannot supply another row. */
 export function QueryCompilation({ evidence, report }: { evidence: CompilationSnapshot; report: CompilationReport }) {
@@ -17,8 +18,8 @@ export function QueryCompilation({ evidence, report }: { evidence: CompilationSn
     limitations: [...report.limitations, ...comparison.limitations] } : report;
   return <ObservationList collapseEntries source={evidence.source} report={display}
     scope={t("ui.compilation.scope")} entriesLabel={t("ui.compilation.inspect")}
-    time={<>{t("ui.memory_failures.read_between", { from: evidence.observed_from, until: evidence.observed_until })}
-      {comparison?.observed_from && comparison.observed_until && <> {t("view.compilation.comparison.bounds", { from: comparison.observed_from, until: comparison.observed_until })}</>}</>}
+    time={<><ReadPeriod from={evidence.observed_from} until={evidence.observed_until} />
+      {comparison?.observed_from && comparison.observed_until && <> <TimedText message={key("view.compilation.comparison.bounds")} times={{ from: comparison.observed_from, until: comparison.observed_until }} /></>}</>}
     renderEntry={(entry) => {
       const row = rows.get(entry.observation_key);
       const native = row?.body.kind === "engine" && row.body.data.engine === "mssql" && row.body.data.fact.kind === "mssql-query-compilation"

@@ -32,12 +32,6 @@
   letter-spacing: -0.01em;
 }
 
-.ia-sub {
-  margin: var(--s-1, 4px) 0 0;
-  font-size: var(--fs-meta);
-  color: var(--text-3);
-}
-
 .ia-tiles {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -54,7 +48,7 @@
   padding: var(--s-3, 12px) var(--s-3, 12px) 10px;
   min-height: 62px;
   border: 1px solid var(--border);
-  border-radius: var(--r-md, 8px);
+  border-radius: var(--r-md);
   background: var(--surface);
   text-align: start;
   transition: border-color 120ms ease, box-shadow 120ms ease;
@@ -101,7 +95,7 @@
   align-items: flex-start;
   margin: 0 0 var(--s-2, 8px);
   padding: var(--s-2, 8px) var(--s-3, 12px);
-  border-radius: var(--r-sm, 6px);
+  border-radius: var(--r-sm);
   background: var(--sunken);
   font-size: var(--fs-meta);
   line-height: 1.5;
@@ -125,7 +119,7 @@
   margin: 0 0 var(--s-2, 8px);
   font-size: var(--fs-micro);
   font-weight: 600;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-2);
 }
@@ -143,9 +137,18 @@
   color: var(--text-3);
 }
 
+/* Queries to reshape before indexing for them: one line on why, then the statements. */
+.ia-rewrites-lead {
+  margin: 0 0 var(--s-2, 8px);
+  max-width: 72ch;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
 .ia-item {
   border: 1px solid var(--border);
-  border-radius: var(--r-md, 8px);
+  border-radius: var(--r-md);
   background: var(--surface);
   margin-bottom: var(--s-2, 8px);
   transition: border-color 120ms ease, box-shadow 120ms ease;
@@ -163,5 +166,5 @@
   width: 100%;
   padding: 10px var(--s-3, 12px);
   text-align: start;
-  border-radius: var(--r-md, 8px);
+  border-radius: var(--r-md);
 }

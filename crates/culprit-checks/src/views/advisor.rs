@@ -12,7 +12,7 @@ use culprit_model::{Capability, ServerInfo, SourceOutcome};
 use culprit_plans::insights::PlanInput;
 
 use culprit_check_kit::counter_period::CounterWindow;
-use culprit_check_kit::index_findings::{links::CatalogLinks, lower_set};
+use culprit_check_kit::index_findings::{advice_query, links::CatalogLinks, lower_set};
 use culprit_model::catalog::{ConstraintIssue, ForeignKey};
 use culprit_model::plan::PortablePlan;
 use culprit_model::{
@@ -118,6 +118,7 @@ pub fn catalog_incomplete(connection: String, engine: EngineId, taken_at: String
         candidates: Vec::new(),
         cleanups: Vec::new(),
         tables: Vec::new(),
+        rewrites: Vec::new(),
         notes: vec![t!("view.advisor.note.catalog_incomplete", reason = reason)],
     }
 }
@@ -177,7 +178,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
                     // The advisor is available only after catalog admission.
                     qualified: true,
                 };
-                catalog.statement_rewrite(query, plan).map(|_| query.id.as_str())
+                catalog.statement_rewrite(query, plan).map(|_| advice_query(self.workload, query))
             })
             .collect::<Vec<_>>();
         let small_foreign_keys = self.merge_foreign_keys(
@@ -216,11 +217,12 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             candidates,
             cleanups,
             tables,
-            notes: self.notes(skipped, small_foreign_keys, &rewrites),
+            rewrites,
+            notes: self.notes(skipped, small_foreign_keys),
         }
     }
 
-    fn notes(&self, skipped: usize, small_foreign_keys: usize, rewrites: &[&str]) -> Vec<String> {
+    fn notes(&self, skipped: usize, small_foreign_keys: usize) -> Vec<String> {
         let catalog = self.catalog;
         let profile = catalog.profile;
         let mut notes: Vec<String> = profile
@@ -229,9 +231,6 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             .and_then(|policy| profile.index_advice_sources(policy, self.workload.is_some()))
             .into_iter()
             .collect();
-        if !rewrites.is_empty() {
-            notes.push(t!("view.advisor.note.rewrites", queries = rewrites.join(", ")));
-        }
         if !self.server.wire().has(Capability::IndexUsage) {
             notes.push(t!("view.advisor.note.no_index_usage"));
         } else if !catalog.usage.covers_week() {

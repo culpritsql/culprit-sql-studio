@@ -1,0 +1,61 @@
+/* Finding detail: one tag with its qualifiers in quiet text, the summary's lead sentence, the rest of it folded. */
+
+.finding-detail-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.finding-detail-qualifiers {
+  font-size: var(--fs-meta);
+  color: var(--text-3);
+}
+
+.finding-detail-qualifiers > span + span::before {
+  content: "·";
+  margin-inline: var(--s-1);
+}
+
+.finding-detail-stopped {
+  margin-top: var(--s-3);
+}
+
+.finding-detail-stopped > svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.finding-detail-plan-toggle,
+.finding-detail-plan {
+  margin-top: var(--s-2);
+}
+
+.detail .finding-detail-summary .summary {
+  color: var(--text);
+}
+
+.finding-detail-more {
+  margin-top: var(--s-2);
+  max-width: 70ch;
+}
+
+.finding-detail-more > summary {
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.finding-detail-more > summary:hover {
+  color: var(--text-2);
+}
+
+.finding-detail-more > p {
+  margin: var(--s-2) 0 0;
+  color: var(--text-2);
+  line-height: 1.55;
+}
+
+.finding-detail-metrics-toggle {
+  margin-top: var(--s-2);
+}

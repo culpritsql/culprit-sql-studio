@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import { openConnection, waitForReport } from "./demo";
+import { openAbout } from "./evidence";
 
 async function setWaitHistory(page: Page, unavailable: boolean) {
   await page.evaluate(async ({ storePath, fixturePath, unavailable, words }) => {
@@ -31,7 +32,7 @@ test("original wait fragments fold, page with separate outcomes and retain unava
   await expect(region.locator("details[open]")).toHaveCount(0);
   await region.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("query-wait-fragments-folded-desktop.png") });
-  const observations = region.getByText(english["ui.retained_failures.observations"], { exact: true });
+  const observations = region.locator(".evidence-head").first();
   await observations.focus();
   await page.keyboard.press("Enter");
   await expect(region.locator("article")).toHaveCount(10);
@@ -39,7 +40,7 @@ test("original wait fragments fold, page with separate outcomes and retain unava
   await expect(region.getByText("Regular", { exact: true }).first()).toBeVisible();
   await expect(region.getByText("Aborted", { exact: true }).first()).toBeVisible();
   await expect(region.locator(".sig-dot, .sev")).toHaveCount(0);
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(region.locator("article")).toHaveCount(2);
   await expect(region.getByRole("heading", { name: "Native category 10", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -50,6 +51,6 @@ test("original wait fragments fold, page with separate outcomes and retain unava
   await expect(region).toContainText(english["view.query_wait_fragments.unavailable"]);
   await expect(region.locator("article")).toHaveCount(0);
   await expect(page.getByText(english["ui.health.empty"], { exact: true })).toHaveCount(0);
-  await region.getByText(english["ui.memory_failures.limitations"], { exact: true }).click();
+  await openAbout(region);
   await expect(region).toContainText(english["view.query_wait_fragments.sharing_withheld"]);
 });

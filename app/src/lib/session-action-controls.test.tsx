@@ -18,7 +18,7 @@ function markup(route: SessionActionRoute | null, withTarget = true, withRequest
 
 test("shared controls offer only actions supported by the native target and exact observed route", () => {
   const html = markup(sessionActionRoute());
-  expect(html).toContain(t("ui.common.cancel"));
+  expect(html).toContain(t("ui.live.action.cancel"));
   expect(html).toContain(t("ui.live.action.end"));
   for (const html of [markup(null), markup(sessionActionRoute("other-connection")), markup(sessionActionRoute(), false)]) {
     expect(html).not.toContain("<button");
@@ -27,6 +27,6 @@ test("shared controls offer only actions supported by the native target and exac
 
 test("a visible active state cannot create a request cancellation target", () => {
   const html = markup(sessionActionRoute(), true, false);
-  expect(html).not.toContain(t("ui.common.cancel"));
+  expect(html).not.toContain(t("ui.live.action.cancel"));
   expect(html).toContain(t("ui.live.action.end"));
 });

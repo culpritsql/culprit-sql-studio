@@ -39,9 +39,9 @@ export {
 } from "./host.js";
 export { NodeDetails } from "./NodeDetails.js";
 export { OpIcon, opIcon } from "./OpIcon.js";
-export { PlanAssessmentNotes } from "./PlanAssessmentNotes.js";
 export { PlanCanvas, type PlanCanvasProps } from "./PlanCanvas.js";
 export { compactOp, CostStrip, costBasis, PlanDiagram, type DiagramLens, type Mark } from "./PlanDiagram.js";
+export { PlanHead } from "./PlanHead.js";
 export { PlanDiffViewer, PropsCompare, type PlanDiffLook, type PlanDiffNavigation, type PlanDiffViewerProps } from "./PlanDiffViewer.js";
 export { PlanInsights } from "./PlanInsights.js";
 export { PlanObjects } from "./PlanObjects.js";

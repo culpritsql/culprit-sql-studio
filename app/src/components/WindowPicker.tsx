@@ -52,18 +52,15 @@ export function WindowPicker({ coveredHours, source }: { coveredHours: number | 
   // A window longer than the history shows nothing a shorter one doesn't, once the shortest such window covers it all.
   const same = (d: WindowMinutes) => coveredHours != null && WINDOW_OPTIONS.some((o) => o < d && coveredHours < (o / 60) * 0.9);
 
+  // When the source holds less than the chosen window, the button says what the numbers really cover.
   return (
     <div className="menu-anchor" ref={anchor}>
-      <button type="button" className="picker" aria-haspopup="listbox" aria-expanded={open} title={t("ui.window_picker.title")} onClick={() => setOpen((o) => !o)}>
-        <CalendarClock size={13} />
-        {LABEL[minutes]()}
-        <ChevronDown size={13} className="muted" />
+      <button type="button" className="picker" aria-haspopup="listbox" aria-expanded={open}
+        title={short ? t("ui.window_picker.short_history_title", { source: from, held }) : t("ui.window_picker.title")} onClick={() => setOpen((o) => !o)}>
+        <CalendarClock size={13} aria-hidden />
+        {short ? t("ui.window_picker.effective", { held }) : LABEL[minutes]()}
+        <ChevronDown size={13} className="muted" aria-hidden />
       </button>
-      {short && (
-        <span className="picker-note" title={t("ui.window_picker.short_history_title", { source: from, held })}>
-          {t("ui.window_picker.short_history", { source: from, held })}
-        </span>
-      )}
       {open && (
         <div className="menu" role="listbox" aria-label={t("ui.window_picker.label")}>
           {WINDOW_OPTIONS.map((d) => (

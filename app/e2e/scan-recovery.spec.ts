@@ -31,8 +31,8 @@ for (const saved of [false, true]) {
     const details = panel.getByText(english["ui.scan_recovery.full_error"], { exact: true });
     await details.focus();
     await page.keyboard.press("Enter");
-    const original = panel.getByRole("textbox", { name: english["ui.scan_recovery.full_error"] });
-    await expect(original).toHaveValue(message);
+    const original = panel.locator(".scan-failure-error pre");
+    await expect(original).toHaveText(message);
     expect(await original.evaluate((el) => el.scrollWidth === el.clientWidth && el.scrollHeight > el.clientHeight)).toBe(true);
     await retry.click();
     await expect(panel).toHaveCount(0);
@@ -257,7 +257,7 @@ for (const retargetAt of ["before failure", "acknowledgement", "retry", "before 
     await reselect.click();
     await expect(panel).toHaveCount(0);
     await expect(page.locator("body")).toHaveAttribute("data-recovery-fresh-scans", "0");
-    await page.getByRole("complementary").getByRole("button", { name: / mssql-demo \d+$/ }).click();
+    await page.getByRole("complementary").getByRole("button", { name: /^mssql-demo \d+$/ }).click();
     await waitForReport(page);
     await expect(page.locator("body")).toHaveAttribute("data-recovery-fresh-scans", "1");
   });

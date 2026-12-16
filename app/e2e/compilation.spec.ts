@@ -7,6 +7,7 @@ import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import type { State } from "../src/lib/store";
 import { COMPILATION_SOURCE, compilationComparisonReport, compilationEvidence, compilationObservation, compilationReport, unavailableCompilationComparisonReport } from "../src/test/compilation";
 import { openConnection, waitForReport } from "./demo";
+import { exactTime, openAbout, openEvidence } from "./evidence";
 
 const TITLE = english["view.compilation.title"];
 const EXACT_COUNT = "9007199254740993";
@@ -59,7 +60,7 @@ test("compilation history keeps exact native identities in collapsed paged recor
   await page.screenshot({ path: collapsed });
   await info.attach("compilation-collapsed", { path: collapsed, contentType: "image/png" });
 
-  await region.getByText(english["ui.compilation.inspect"], { exact: true }).click();
+  await openEvidence(region);
   const first = records.first();
   await expect(first.getByRole("heading")).toHaveText("Native query 3");
   await expect(first).toContainText(EXACT_COUNT);
@@ -83,7 +84,7 @@ test("compilation history keeps exact native identities in collapsed paged recor
     await expect(invalid).not.toContainText(EXACT_COUNT);
     await expect(invalid.locator("details")).toHaveCount(0);
   }
-  await region.getByRole("button", { name: "Next records", exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(records).toHaveCount(2);
   await expect(records.first().getByRole("heading")).toHaveText("Native query 13");
   await expect(records.first()).toContainText(EXACT_COUNT);
@@ -94,7 +95,7 @@ test("compilation history keeps exact native identities in collapsed paged recor
   await expect(region).toBeVisible();
   await expect(region.locator("article")).toHaveCount(0);
   await expect(region).not.toContainText(EXACT_COUNT);
-  await region.getByText(english["ui.memory_failures.limitations"], { exact: true }).click();
+  await openAbout(region);
   await expect(region).toContainText("Native compilation permission denied.");
 });
 
@@ -121,19 +122,20 @@ test("compilation comparison disclosures keep exact values and retire absent or 
   const region = page.getByRole("region", { name: TITLE, exact: true });
   const records = region.locator(".observation-grid > .operational-card");
   await expect(region).toContainText(comparison.summary);
-  await expect(region).toContainText(comparison.observed_from);
-  await expect(region).toContainText(comparison.observed_until);
+  await expect(exactTime(region, comparison.observed_from)).toBeAttached();
+  await expect(exactTime(region, comparison.observed_until)).toBeAttached();
   await expect(region.locator("details[open]")).toHaveCount(0);
   await expect(region.getByText(limitation, { exact: true })).not.toBeVisible();
   await expect(records.first()).not.toBeVisible();
   await region.screenshot({ path: info.outputPath("compilation-comparison-collapsed.png") });
 
+  await openEvidence(region);
   const limits = region.getByText(english["ui.memory_failures.limitations"], { exact: true });
   await limits.click();
   await expect(region.getByText(limitation, { exact: true })).toBeVisible();
   await limits.click();
   await expect(region.getByText(limitation, { exact: true })).not.toBeVisible();
-  await region.getByText(english["ui.compilation.inspect"], { exact: true }).click();
+  await openEvidence(region);
   const first = records.first();
   const second = records.nth(1);
   await expect(first.getByText(matching.explanation, { exact: true })).toBeVisible();
@@ -160,7 +162,7 @@ test("compilation comparison disclosures keep exact values and retire absent or 
   await expect(first).toContainText(EXACT_COUNT);
   await expect(region).not.toContainText(matching.explanation);
   await expect(region).not.toContainText(comparison.summary);
-  await expect(region).not.toContainText(comparison.observed_from);
+  await expect(exactTime(region, comparison.observed_from)).toHaveCount(0);
   await expect(region).not.toContainText(limitation);
 
   const unavailable = unavailableCompilationComparisonReport(rows);
@@ -172,8 +174,8 @@ test("compilation comparison disclosures keep exact values and retire absent or 
   await expect(first).toBeVisible();
   await expect(first).toContainText(EXACT_COUNT);
   await expect(region).not.toContainText("18446744073709551615");
-  await expect(region).not.toContainText(comparison.observed_from);
-  await expect(region).not.toContainText(comparison.observed_until);
+  await expect(exactTime(region, comparison.observed_from)).toHaveCount(0);
+  await expect(exactTime(region, comparison.observed_until)).toHaveCount(0);
   await expect(region.getByText(unavailableReason, { exact: true })).not.toBeVisible();
   await limits.click();
   await expect(region.getByText(unavailableReason, { exact: true })).toBeVisible();

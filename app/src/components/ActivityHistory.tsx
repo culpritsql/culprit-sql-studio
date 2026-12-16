@@ -1,10 +1,12 @@
-import { useState } from "react";
 import type { ActivityCategory } from "../gen/ActivityCategory";
 import type { ActivityReport } from "../gen/ActivityReport";
 import { count, percent, when } from "../lib/format";
 import { t } from "../lib/i18n";
 import type { QueryLink } from "../lib/query-navigation";
+import { queryLabel } from "../lib/query-label";
 import { waitColor } from "../lib/waits";
+import { Pager, usePage } from "./ui/Pager";
+import { Id } from "./ui/Id";
 
 export function ActivityHistoryView({ activity, selected, onSelect, queryLink }: {
   activity: ActivityReport; selected?: string | null; onSelect: (key: string) => void; queryLink: QueryLink;
@@ -33,26 +35,22 @@ export function ActivityHistoryView({ activity, selected, onSelect, queryLink }:
   </section>;
 }
 
-const PAGE_SIZE = 25;
+const EVENTS_PER_PAGE = 25;
 function ActivityDetail({ category: c, queryLink }: { category: ActivityCategory; queryLink: QueryLink }) {
-  const [page, setPage] = useState(0);
-  const currentPage = Math.min(page, Math.max(0, Math.ceil(c.events.length / PAGE_SIZE) - 1));
-  const events = c.events.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
+  const { shown: events, pager } = usePage(c.events, EVENTS_PER_PAGE);
   return <div className="waits-detail">
     <div className="detail-head"><h3>{c.label}</h3><span className="pill">{t("ui.activity_history.share_of_weight", { share: percent(c.share) })}</span></div>
     <p className="muted">{t("ui.activity_history.category_summary", { n: c.observations, observations: count(c.observations), weight: count(c.weighted_observations) })}</p>
     <table className="grid"><thead><tr><th>{t("ui.common.node")}</th><th>{t("ui.activity_history.component")}</th><th>{t("ui.activity_history.native_event")}</th><th className="r">{t("ui.activity_history.observations")}</th><th className="r">{t("ui.activity_history.weight_heading")}</th></tr></thead>
-      <tbody>{events.map((e, i) => <tr key={i}><td className="mono" title={e.node}>{e.node?.slice(0, 8) ?? t("ui.common.unknown")}</td><td>{e.component}</td><td className="mono" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{e.wait_event}{e.query_id && <div className="muted">{t("ui.common.query_id", { id: e.query_id })}</div>}</td><td className="r">{count(e.observations)}</td><td className="r">{count(e.weighted_observations)}</td></tr>)}</tbody>
+      <tbody>{events.map((e, i) => <tr key={i}><td>{e.node ? <Id value={e.node} /> : t("ui.common.unknown")}</td><td>{e.component}</td><td className="mono" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{e.wait_event}{e.query_id && <div><Id value={e.query_id} /></div>}</td><td className="r">{count(e.observations)}</td><td className="r">{count(e.weighted_observations)}</td></tr>)}</tbody>
     </table>
-    {c.events.length > PAGE_SIZE && <div className="actions">
-      <button type="button" className="btn" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t("ui.common.previous")}</button>
-      <span className="muted">{t("ui.activity_history.page", { from: String(currentPage * PAGE_SIZE + 1), to: String(Math.min((currentPage + 1) * PAGE_SIZE, c.events.length)), total: String(c.events.length) })}</span>
-      <button type="button" className="btn" disabled={(currentPage + 1) * PAGE_SIZE >= c.events.length} onClick={() => setPage(currentPage + 1)}>{t("ui.common.next")}</button>
-    </div>}
+    <Pager {...pager} />
     <h4 className="section-title">{t("ui.activity_history.queries")}</h4>
     <div className="wq-list">{c.queries.map((q) => <button type="button" className="wq-row" key={q.id}
       {...(q.text ? queryLink(q.id) : { disabled: true, title: t("ui.activity_history.outside_workload") })}>
-      <span className="wq-share">{percent(q.share_of_category)}</span><span>{t("ui.common.query_id", { id: q.id })}<br />{q.text ?? t("ui.activity_history.not_retained")}</span>
+      <span className="wq-share">{percent(q.share_of_category)}</span>
+      {/* Named by its statement; the id stays on hover, where it can be read without crowding the list. */}
+      <span className="wq-text" title={t("ui.common.query_id", { id: q.id })}>{queryLabel(q) ?? t("ui.activity_history.not_retained")}</span>
     </button>)}</div>
     {!c.queries.length && <p className="muted">{t("ui.activity_history.no_statement")}</p>}
   </div>;

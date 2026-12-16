@@ -113,8 +113,18 @@ pub fn index_advice(
     let known_findings = Some(&public_ids);
     project_advice_messages(advice);
     let grammar = owner.grammar();
-    let IndexAdvice { connection: _, engine: _, taken_at, counters: _, candidates, cleanups, tables, notes: _ } =
-        advice;
+    // Rewrite candidates carry only statements, whose text `advice_query_previews` has projected above.
+    let IndexAdvice {
+        connection: _,
+        engine: _,
+        taken_at,
+        counters: _,
+        candidates,
+        cleanups,
+        tables,
+        rewrites: _,
+        notes: _,
+    } = advice;
     withhold_invalid_instant(taken_at);
     let sanitize_ident = |raw: &mut String| {
         *raw = sanitize_relation_identifier(raw, grammar, 1, 1);

@@ -209,7 +209,7 @@ test("the local tempdb primary-file basis shows native file ID 1 without inventi
   target.object = null;
   const html = renderToStaticMarkup(<PageWaitTargets evidence={pageEvidence([row])} report={pageReport([row])} />);
   expect(html).toContain(t("ui.page_waits.basis.tempdb_primary"));
-  expect(html).toContain(`${t("ui.page_waits.file_identity")}</dt><dd><code>1</code>`);
+  expect(html).toContain(`${t("ui.page_waits.file_identity")}</dt><dd><button type="button" class="id-chip"`);
   expect(html).toContain(`${t("ui.page_waits.header.lsn")}</dt><dd>${t("ui.memory_failures.not_reported")}`);
   expect(html).not.toContain("native-file-epoch");
   expect(html).not.toContain("create_lsn");
@@ -219,10 +219,10 @@ test("the local tempdb primary-file basis shows native file ID 1 without inventi
 test("page observations start collapsed and remain bounded by the shared ten-row page", () => {
   const rows = Array.from({ length: 12 }, (_, index) => pageWait(String(42 + index), 42 + index));
   const html = renderToStaticMarkup(<PageWaitTargets evidence={pageEvidence(rows)} report={pageReport(rows)} />);
-  expect(html).toContain("<details><summary>Inspect retained page waits</summary>");
+  expect(html).toContain('<details class="evidence"><summary class="evidence-head">');
   expect(html).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/);
   expect(html.match(/class="operational-card"/g)).toHaveLength(10);
-  expect(html).toContain("Observations 1–10 of 12");
+  expect(html).toContain("1–10 of 12");
   expect(html).not.toContain("Affected request 10");
 });
 

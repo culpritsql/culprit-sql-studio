@@ -1,4 +1,5 @@
 import type { WarehouseArtifactQuery } from "../src/gen/WarehouseArtifactQuery";
+import { chooseLanguage } from "./demo";
 import type { Plan } from "../src/gen/Plan";
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { SaveWarehouseConnection } from "../src/gen/SaveWarehouseConnection";
@@ -31,13 +32,13 @@ export async function installArchiveApi(page: Page, {
   saved = true, nativeView = false, artifactPlan = null, readers = [["adx", "clickhouse"], ["azure-blob", "s3"]],
 }: ArchiveOptions = {}) {
   await page.goto("/");
-  await expect(page.getByRole("complementary").getByRole("button", { name: / mssql-demo \d+$/ })).toBeVisible();
-  await page.locator(".language-select").selectOption("en");
+  await expect(page.getByRole("complementary").getByRole("button", { name: /^mssql-demo \d+$/ })).toBeVisible();
+  await chooseLanguage(page, "en");
   await page.evaluate(async ({ saved, nativeView, artifactPlan, readers }) => {
     const apiPath = "/src/lib/api.ts", storePath = "/src/lib/store.ts";
     const adapterPath = "/src/lib/api/warehouses.ts", fixturePath = "/src/test/warehouse-incidents.ts";
     const { api } = await import(apiPath) as typeof import("../src/lib/api");
-    const { setState, loadConnections } = await import(storePath) as typeof import("../src/lib/store");
+    const { setState, loadArchives, loadConnections } = await import(storePath) as typeof import("../src/lib/store");
     const { desktopWarehouses } = await import(adapterPath) as typeof import("../src/lib/api/warehouses");
     const { warehouseIncidentCase } = await import(fixturePath) as typeof import("../src/test/warehouse-incidents");
     const windowFixturePath = "/src/test/warehouse-windows.ts";
@@ -160,6 +161,7 @@ export async function installArchiveApi(page: Page, {
       discoverAzure: deniedNative("discoverAzure"), discoverAws: deniedNative("discoverAws"),
     });
     await loadConnections();
+    await loadArchives();
     setState({
       connections: selectedConnections, active: native?.name ?? null, view: nativeView ? "overview" : "connections",
       report: report ? { status: "ready", report, scanning: false, scanError: null } : { status: "none" },
@@ -176,9 +178,19 @@ export async function installArchiveApi(page: Page, {
     } });
   }, { saved, nativeView, artifactPlan, readers });
 }
+/** The list of saved archives, from the command palette's Go to section. */
 export async function openArchives(page: Page) {
-  await page.getByRole("complementary").getByRole("button", { name: english["ui.archives.title"], exact: true }).click();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: english["ui.palette.label"], exact: true });
+  await palette.getByRole("option", { name: english["ui.archives.title"], exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(english["ui.archives.title"]);
+}
+/** Leave the archive from the sidebar's switcher: to a connection, or to the connections page when there is none. */
+export async function leaveArchive(page: Page, connection?: string) {
+  await page.locator(".conn-switch").click();
+  const menu = page.getByRole("menu", { name: english["ui.sidebar.switch"], exact: true });
+  if (connection) await menu.getByRole("menuitemradio", { name: connection, exact: true }).click();
+  else await menu.getByRole("menuitem", { name: english["ui.sidebar.manage"], exact: true }).click();
 }
 export async function archiveState(page: Page): Promise<ArchiveBrowserState> {
   return page.evaluate(() => (window as unknown as { archiveBrowser: { state: ArchiveBrowserState } }).archiveBrowser.state);
@@ -189,8 +201,9 @@ export async function holdArchivePhase(page: Page, phase: HeldArchivePhase) {
 export async function releaseArchivePhase(page: Page, phase: HeldArchivePhase, marker?: string) {
   await page.evaluate(({ phase, marker }) => (window as unknown as { archiveBrowser: { release: (phase: HeldArchivePhase, marker?: string) => void } }).archiveBrowser.release(phase, marker), { phase, marker });
 }
+/** Open a saved archive from the sidebar, where it is listed beside the connections. */
 export async function selectArchive(page: Page, name = "Archive Alpha") {
-  await page.locator(".archives .conn-grid").first().getByRole("button", { name: new RegExp(`^${name} ·`) }).click();
+  await page.locator(".sidebar-workspaces").getByRole("button", { name, exact: true }).click();
 }
 export async function selectArchiveResource(page: Page, name = "orders-alpha") {
   await page.locator(".archives").getByRole("button", { name: new RegExp(`^${name} ·`) }).click();

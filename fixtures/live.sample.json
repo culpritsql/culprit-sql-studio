@@ -55,6 +55,9 @@
     "sql": "UPDATE [shop].[orders] set [status] = [status]  WHERE [id]=@1"
    }
   ],
+  "idle_in_transaction": [
+   "71"
+  ],
   "waits": [
    {
     "category": "Lock",
@@ -232,6 +235,9 @@
     "reads": null,
     "sql": "SELECT id FROM orders WHERE id = 1 FOR UPDATE"
    }
+  ],
+  "idle_in_transaction": [
+   "656"
   ],
   "waits": [
    {
@@ -411,6 +417,9 @@
     "reads": null,
     "sql": "UPDATE orders SET id = id WHERE id = 1;"
    }
+  ],
+  "idle_in_transaction": [
+   "3427"
   ],
   "waits": [
    {

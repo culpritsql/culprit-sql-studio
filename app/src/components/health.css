@@ -1,0 +1,27 @@
+/* One short line over the signals; how they were measured sits in the ⓘ. */
+.health-signals {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.health-lead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+
+.health-note {
+  margin: -10px 0 0;
+  font-size: var(--fs-meta);
+}
+
+.resource-title {
+  margin: 0;
+  font-size: var(--fs-strong);
+  font-weight: 600;
+}

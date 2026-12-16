@@ -28,10 +28,10 @@ test("original full-text populations use bounded folded context, native local ti
   await expect(region.locator("details[open]")).toHaveCount(0);
   const original = region.locator("article.operational-card").first();
   await expect(original).not.toBeVisible();
-  await region.locator(":scope > details").filter({ has: page.getByText(english["ui.retained_failures.observations"], { exact: true }) }).locator(":scope > summary").click();
+  await region.locator(":scope > details").filter({ has: page.locator(".evidence-head").first() }).locator(":scope > summary").click();
   await expect(original).toBeVisible();
   const population = original.locator(".observation-list");
-  await population.locator(":scope > details").filter({ has: page.getByText(english["ui.retained_failures.observations"], { exact: true }) }).locator(":scope > summary").click();
+  await population.locator(":scope > details").filter({ has: page.locator(".evidence-head").first() }).locator(":scope > summary").click();
   await expect(population.getByText("2019-12-31T18:00:00.007", { exact: true })).toBeVisible();
   await expect(population.locator(".sev")).toHaveCount(0);
   await original.screenshot({ path: info.outputPath("full-text-population-desktop.png") });
@@ -40,7 +40,7 @@ test("original full-text populations use bounded folded context, native local ti
   expect(await original.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await inject(page, true);
   await expect(region.locator("details[open]")).toHaveCount(0);
-  await region.locator(":scope > details").filter({ has: page.getByText(english["ui.retained_failures.observations"], { exact: true }) }).locator(":scope > summary").click();
+  await region.locator(":scope > details").filter({ has: page.locator(".evidence-head").first() }).locator(":scope > summary").click();
   await expect(region).toContainText(english["view.full_text_populations.sharing_withheld"]);
   await expect(region.locator("dd")).toHaveCount(0);
   await expect(region).not.toContainText("2019-12-31T18:00:00.007");

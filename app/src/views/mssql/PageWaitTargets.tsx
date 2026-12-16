@@ -16,15 +16,16 @@ import { digits } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import { observationRows } from "../../lib/observation-rows";
 import { pageWaitReferenceKey } from "../../lib/page-wait-reference";
-import { NativeReference, NativeValue } from "../../components/NativeObservationFields";
+import { NativeReference, NativeTime, NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
+import { ReadPeriod, TimedText } from "../../components/ui/When";
 
 /** Native metadata describes the wait target and affected request, never an unobserved latch owner. */
 export function PageWaitTargets({ evidence, report }: { evidence: PageWaitSnapshot; report: PageWaitReport }) {
   const rows = observationRows(evidence.observations, evidence.source, (row) => pageWaitReferenceKey(row.request.key, row.resource, row.task_wait));
   return <ObservationList collapseEntries source={evidence.source} report={report}
     scope={t("ui.page_waits.scope")} entriesLabel={t("ui.page_waits.inspect")}
-    time={t("ui.memory_failures.read_between", { from: evidence.observed_from, until: evidence.observed_until })}
+    time={<ReadPeriod from={evidence.observed_from} until={evidence.observed_until} />}
     renderEntry={(entry) => {
       const row = rows.get(pageWaitReferenceKey(entry.request_key, entry.resource, entry.task));
       return row ? <PageWaitCard key={entry.observation_key} row={row} entry={entry} />
@@ -39,10 +40,7 @@ export function PageWaitTargets({ evidence, report }: { evidence: PageWaitSnapsh
 function RecordedIncident({ incident }: { incident: NonNullable<PageWaitReport["recorded_incident"]> }) {
   return <article className="operational-card recorded-page-wait">
     <h4>{t("view.page_waits.recorded.title")}</h4>
-    <p className="muted">{t("view.page_waits.recorded.context", {
-      at: incident.observed_at, session: incident.request.session.id,
-      request: incident.request.request?.id ?? t("ui.memory_failures.not_reported"), resource: incident.resource.native.id,
-    })}</p>
+    <p className="muted"><TimedText message={key("view.page_waits.recorded.context")} times={{ at: incident.observed_at }} args={{ session: incident.request.session.id, request: incident.request.request?.id ?? t("ui.memory_failures.not_reported"), resource: incident.resource.native.id }} /></p>
     <p className="muted">{t("view.page_waits.recorded.qualification")}</p>
     <RecordedStatement sql={incident.sql} />
     <RecordedApplication application={incident.client?.application} />
@@ -52,10 +50,7 @@ function RecordedIncident({ incident }: { incident: NonNullable<PageWaitReport["
 function RecordedRequest({ request }: { request: PageWaitRecordedRequest }) {
   return <details className="recorded-page-request">
     <summary>{t("view.page_waits.recorded_request.title")}</summary>
-    <p className="muted">{t("view.page_waits.recorded_request.context", {
-      at: request.observed_at, session: request.request.session.id,
-      request: request.request.request?.id ?? t("ui.memory_failures.not_reported"),
-    })}</p>
+    <p className="muted"><TimedText message={key("view.page_waits.recorded_request.context")} times={{ at: request.observed_at }} args={{ session: request.request.session.id, request: request.request.request?.id ?? t("ui.memory_failures.not_reported") }} /></p>
     <p className="muted">{t("view.page_waits.recorded_request.qualification")}</p>
     <RecordedStatement sql={request.sql} />
     <RecordedApplication application={request.client?.application} />
@@ -164,7 +159,7 @@ function Recheck({ title, check }: { title: string; check: PageWaitRecheck | und
   return <div>
     <h5>{title}</h5>
     {check ? <dl>
-      <NativeValue label={t("ui.page_waits.recheck.at")} value={<code>{check.observed_at}</code>} />
+      <NativeTime label={t("ui.page_waits.recheck.at")} at={check.observed_at} />
       <NativeValue label={t("ui.page_waits.recheck.request")} value={t(REQUEST_CHECK[check.request])} />
       <NativeValue label={t("ui.page_waits.recheck.wait")} value={t(WAIT_CHECK[check.wait])} />
     </dl> : <p className="muted">{t("ui.page_waits.recheck.missing")}</p>}
@@ -177,8 +172,8 @@ function RequestMetadata({ row }: { row: PageWaitObservation }) {
   const waitType = row.task_wait ? row.task_wait.wait_type : request.wait?.native_type;
   const waitMs = row.task_wait ? row.task_wait.wait_duration_ms : request.wait?.elapsed_ms;
   return <dl>
-    <NativeValue label={t("ui.page_waits.original_from")} value={<code>{row.observed_from}</code>} />
-    <NativeValue label={t("ui.page_waits.original_until")} value={<code>{row.observed_until}</code>} />
+    <NativeTime label={t("ui.page_waits.original_from")} at={row.observed_from} />
+    <NativeTime label={t("ui.page_waits.original_until")} at={row.observed_until} />
     <NativeValue label={t("ui.memory_participants.session")} value={<code>{request.key.session.id}</code>} />
     <NativeValue label={t("ui.memory_participants.generation")} value={<code>{request.key.session.generation}</code>} />
     <NativeValue label={t("ui.memory_participants.request")} value={request.key.request && <code>{request.key.request.id}</code>} />
@@ -205,7 +200,7 @@ function TaskWaitMetadata({ task }: { task: NonNullable<PageWaitObservation["tas
     <summary>{t("ui.page_waits.task.details")}</summary>
     <p>{t("ui.page_waits.task.qualification")}</p>
     <dl>
-      <NativeValue label={t("ui.memory_participants.observed_at_label")} value={<code>{task.observed_at}</code>} />
+      <NativeTime label={t("ui.memory_participants.observed_at_label")} at={task.observed_at} />
       <NativeValue label={t("ui.task_space.execution_context")} value={digits(String(task.execution_context_id))} />
       <NativeValue label={t("ui.page_waits.task.address")} value={<code>{task.task_address}</code>} />
       <NativeValue label={t("ui.page_waits.task.resource_address")} value={task.resource_address && <code>{task.resource_address}</code>} />

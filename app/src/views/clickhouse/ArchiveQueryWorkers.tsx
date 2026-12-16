@@ -10,6 +10,8 @@ import { errorMessage } from "../../lib/api";
 import { engineFacts } from "../../lib/engines";
 import { bytes, count, duration } from "../../lib/format";
 import { t } from "../../lib/i18n";
+import { Id } from "../../components/ui/Id";
+import { queryRef } from "./query-ref";
 
 type ArchiveMember = { id: string; label: string; selector: PublishedResourceSelector };
 type MemberResult = {
@@ -97,7 +99,7 @@ export function ArchiveQueryWorkers({
         >
           {requests.map((item, i) => (
             <option key={i} value={i}>
-              {item.node} · {item.query_id}
+              {item.node} · {queryRef(item.query_id)}
             </option>
           ))}
         </select>
@@ -137,7 +139,7 @@ export function ArchiveQueryWorkers({
             {result.error && <p>{result.error}</p>}
             {result.workers.map(worker => (
               <p key={workerKey(worker)}>
-                <code>{worker.query_id}</code> · {worker.node} · {duration(Number(worker.query_duration_ms))} ·{" "}
+                <Id value={worker.query_id} label={queryRef(worker.query_id)} /> · {worker.node} · {duration(Number(worker.query_duration_ms))} ·{" "}
                 {t("ui.queries.measure.bytes_read")} {bytes(Number(worker.read_bytes))}
               </p>
             ))}

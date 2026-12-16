@@ -60,8 +60,8 @@ fn plan_insights_say_what_the_plans_show_in_english() {
         [
             "SQL Server estimates an index on shop.order_items (order_id) would make this 99% cheaper · Low · Medium\n\
                 The optimizer noticed it had to read shop.order_items without a fitting index (1.5M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on order_items. Seen in a read from order_items. The same problem shows up in 4 queries that together take 12% of database time.\n\
-                impact: 12% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 12% of database time\n\
+                metric: Share of database time\n\
                 metric: Queries affected\n\
                 metric: Share of the plan's work\n\
                 metric: Average duration\n\
@@ -76,8 +76,8 @@ fn plan_insights_say_what_the_plans_show_in_english() {
                 caveat: Based on the estimated plan; actual row counts can tell a different story.",
             "SQL Server estimates an index on shop.orders (shipped_at) would make this 81% cheaper · Low · Medium\n\
                 The optimizer noticed it had to read shop.orders without a fitting index (1.0M rows read by Clustered Index Scan). Its estimate is a guide, not a promise: check the columns against the other queries on orders. Seen in a read from orders. The same problem shows up in 2 queries that together take 3% of database time.\n\
-                impact: 3% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 3% of database time\n\
+                metric: Share of database time\n\
                 metric: Queries affected\n\
                 metric: Share of the plan's work\n\
                 metric: Average duration\n\
@@ -90,8 +90,8 @@ fn plan_insights_say_what_the_plans_show_in_english() {
                 caveat: Based on the estimated plan; actual row counts can tell a different story.",
             "Compares each of 1.5M rows of order_items with 999 rows the Table Spool replays (1.5B pairs) · Medium · Medium\n\
                 The Table Spool reads order_items once and replays its 999 rows for each row of order_items; the join then checks `Expr1003 = Expr1004` on every pair. 100% of this plan's work. The query forces a loop join, so the optimizer didn't weigh a hash or merge join. Seen in a read from order_items.\n\
-                impact: 27% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 27% of database time\n\
+                metric: Share of database time\n\
                 metric: Share of the plan's work\n\
                 metric: Average duration\n\
                 note: A nested loop rereading its inner side thousands of times\n\
@@ -101,8 +101,8 @@ fn plan_insights_say_what_the_plans_show_in_english() {
                 caveat: Based on the estimated plan; actual row counts can tell a different story.",
             "This plan runs on one CPU because its statement says OPTION (MAXDOP 1) · Medium · Medium\n\
                 Its estimated cost is 7152, above this server's cost threshold for parallelism (5) and the 50 it's commonly raised to, so SQL Server would consider a parallel plan for it either way; the whole run happens on a single core instead. Seen in a read from order_items.\n\
-                impact: 27% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 27% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: An expensive plan that can't go parallel\n\
                 fix: Remove OPTION (MAXDOP 1) from the statement, unless something needs it to run on one CPU.\n\
@@ -111,8 +111,8 @@ fn plan_insights_say_what_the_plans_show_in_english() {
                 caveat: Based on the estimated plan; actual row counts can tell a different story.",
             "Compares each of 1.5M rows of order_items with 999 rows the Table Spool replays (1.5B pairs) · Medium · Medium\n\
                 The Table Spool reads order_items once and replays its 999 rows for each row of order_items; the join then checks `Expr1003 = Expr1004` on every pair. 100% of this plan's work. The query forces a loop join, so the optimizer didn't weigh a hash or merge join. Seen in a read from order_items.\n\
-                impact: 27% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 27% of database time\n\
+                metric: Share of database time\n\
                 metric: Share of the plan's work\n\
                 metric: Average duration\n\
                 note: A nested loop rereading its inner side thousands of times\n\
@@ -122,8 +122,8 @@ fn plan_insights_say_what_the_plans_show_in_english() {
                 caveat: Based on the estimated plan; actual row counts can tell a different story.",
             "This plan runs on one CPU because its statement says OPTION (MAXDOP 1) · Medium · Medium\n\
                 Its estimated cost is 7152, above this server's cost threshold for parallelism (5) and the 50 it's commonly raised to, so SQL Server would consider a parallel plan for it either way; the whole run happens on a single core instead. Seen in a read from order_items.\n\
-                impact: 27% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 27% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: An expensive plan that can't go parallel\n\
                 fix: Remove OPTION (MAXDOP 1) from the statement, unless something needs it to run on one CPU.\n\
@@ -136,8 +136,8 @@ fn plan_insights_say_what_the_plans_show_in_english() {
         said("sqlite-demo.report.json"),
         ["SQLite builds a temporary index on orders every time this runs · Medium · Medium\n\
         No index on orders fits this join, so SQLite builds one on customer_id for each run and throws it away. Seen in a read from customers. The same problem shows up in 2 queries that together take 38% of database time.\n\
-        impact: 38% of DB time\n\
-        metric: Share of DB time\n\
+        impact: 38% of database time\n\
+        metric: Share of database time\n\
         metric: Queries affected\n\
         metric: Average duration\n\
         note: SQLite builds a throwaway index on every run because none fits\n\

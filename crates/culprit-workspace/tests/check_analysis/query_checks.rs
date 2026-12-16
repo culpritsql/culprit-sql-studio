@@ -888,7 +888,7 @@ fn an_unstable_querys_share_is_its_slow_runs_time() {
     };
     let f = find(&report.findings, "unstable-query:3432126458605143571").expect("an unstable query");
     let share = f.impact.db_time_share.expect("the slow runs' share");
-    assert_eq!(f.impact.label, format!("{} of DB time in slow runs", culprit_model::format::percent(share)));
+    assert_eq!(f.impact.label, format!("{} of database time in slow runs", culprit_model::format::percent(share)));
     let extra = f.metrics.iter().find(|m| m.label.starts_with("Slow runs' extra time")).unwrap().value;
     let w = report.snapshot.workload.as_ref().unwrap();
     let q = w.query("3432126458605143571").unwrap();
@@ -1294,7 +1294,7 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
 
     const PINNED: &str = r###"A read from customers averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 73% of DB time in slow runs
+impact: 73% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1305,7 +1305,7 @@ caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation pe
 
 A read from customers averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 73% of DB time in slow runs
+impact: 73% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1316,7 +1316,7 @@ caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation pe
 
 An insert into order_items averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan shows no read, but each run looks its key up in order_items_order_product_key to see whether a row already has it, and its foreign keys on product_id and order_id check each row it inserts against products and orders: the referenced row is looked up and share-locked (FOR KEY SHARE). 75% of its runs found their key already there and inserted nothing. Its recorded data-file I/O took 86 ms in all, against at least 8 min of extra time in the slow runs. I/O timing may not cover every historical run, so this does not rule out storage delays. The slow runs may have been waiting for a transaction that locks (SELECT … FOR UPDATE), deletes or changes the key of the referenced row of products and orders, for another transaction inserting the same key, for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
-impact: 73% of DB time in slow runs
+impact: 73% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1328,7 +1328,7 @@ caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation pe
 
 An insert into order_items averages 52 ms per run, but some runs take far longer (up to 5.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan shows no read, but each run looks its key up in order_items_order_product_key to see whether a row already has it, and its foreign keys on product_id and order_id check each row it inserts against products and orders: the referenced row is looked up and share-locked (FOR KEY SHARE). 75% of its runs found their key already there and inserted nothing. Its recorded data-file I/O took 86 ms in all, against at least 8 min of extra time in the slow runs. I/O timing may not cover every historical run, so this does not rule out storage delays. The slow runs may have been waiting for a transaction that locks (SELECT … FOR UPDATE), deletes or changes the key of the referenced row of products and orders, for another transaction inserting the same key, for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
-impact: 73% of DB time in slow runs
+impact: 73% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1344,7 +1344,7 @@ caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation pe
 
 An insert into events averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan reads no table (it writes the values it is given), the captured plan does not show all work in triggers, constraints or called functions. The slow runs may have been waiting for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
-impact: 73% of DB time in slow runs
+impact: 73% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1355,7 +1355,7 @@ caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation pe
 
 An insert into app_salts averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan reads no table (it writes the values it is given), the captured plan does not show all work in triggers, constraints or called functions. The slow runs may have been waiting for another transaction inserting the same key, for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
-impact: 73% of DB time in slow runs
+impact: 73% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1366,7 +1366,7 @@ caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation pe
 
 An insert into events averaged 52 ms per run, but some runs took far longer (up to 5.0 s) · High · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan reads no table (it writes the values it is given), the captured plan does not show all work in triggers, constraints or called functions. The slow runs may have been waiting for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
-impact: 73% of DB time in slow runs
+impact: 73% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1377,7 +1377,7 @@ caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation pe
 
 An insert into events averaged 52 ms per run, but some runs took far longer (up to 5.0 s) · High · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan reads no table (it writes the values it is given), the captured plan does not show all work in triggers, constraints or called functions. The slow runs may have been waiting for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
-impact: 73% of DB time in slow runs
+impact: 73% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1388,7 +1388,7 @@ caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation pe
 
 A read from customers averages 10 ms per run, but some runs take far longer (up to 5.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 8 min more, together, than its average of 52 ms a run over the 40 days since statistics were reset (10 ms over 36 hours of Culprit's scans). Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 73% of DB time in slow runs
+impact: 73% of database time in slow runs
 metric: Average over Culprit's scans
 metric: Average over the 40 days since statistics were reset
 metric: Slowest
@@ -1400,7 +1400,7 @@ caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation pe
 
 A read from customers averages 52 ms per run, but some runs take far longer (up to 5.0 s) · Low · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together over the 40 days since statistics were reset. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 73% of DB time in slow runs
+impact: 73% of database time in slow runs
 metric: Average over Culprit's scans
 metric: Slowest
 metric: Std deviation
@@ -1411,7 +1411,7 @@ caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation pe
 
 A read from customers averaged 52 ms per run, but some runs took far longer (up to 5.0 s) · High · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 73% of DB time in slow runs
+impact: 73% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1422,7 +1422,7 @@ caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation pe
 
 A read from support_tickets averages 2.6 ms per run, but some runs take far longer (up to 1.1 s) · Low · Medium
 Same query, same plan, very different run times: the slow runs took at least 10.9 s more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 20% of DB time in slow runs
+impact: 20% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1432,7 +1432,7 @@ verify: Compare equal Query Store windows before and after the change, with the 
 
 A read from support_tickets averages 2.6 ms per run, but some runs take far longer (up to 1.1 s) · Low · Medium
 Same query, same plan, very different run times: the slow runs took at least 10.9 s more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 20% of DB time in slow runs
+impact: 20% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1442,7 +1442,7 @@ verify: Compare equal Query Store windows before and after the change, with the 
 
 A read from support_tickets averages 2.6 ms per run, but some runs take far longer (up to 1.1 s) · Low · Medium
 Same query, same plan, very different run times: the slow runs took at least 10.9 s more than the average, together. At least 10.0 s of lock waits were recorded by Query Store, against at least 10.9 s of extra time in the slow runs; blocking is a candidate, but these totals do not identify which calls waited or rule out parameter-sensitive plans. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 20% of DB time in slow runs
+impact: 20% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1452,7 +1452,7 @@ verify: Compare equal Query Store windows before and after the change, with the 
 
 A read from support_tickets averages 2.6 ms per run, but some runs take far longer (up to 1.1 s) · Low · Medium
 Same query, same plan, very different run times: the slow runs took at least 10.9 s more than the average, together. At least 1.0 s of lock waits were recorded by Query Store, against at least 10.9 s of extra time in the slow runs; blocking is a candidate, but these totals do not identify which calls waited or rule out parameter-sensitive plans. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 20% of DB time in slow runs
+impact: 20% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1462,7 +1462,7 @@ verify: Compare equal Query Store windows before and after the change, with the 
 
 A read from support_tickets averages 2.6 ms per run, but some runs take far longer (up to 1.1 s) · Low · Medium
 Same query, same plan, very different run times: the slow runs took at least 10.9 s more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 20% of DB time in slow runs
+impact: 20% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1472,7 +1472,7 @@ verify: Compare equal Query Store windows before and after the change, with the 
 
 A read from support_tickets averages 2.6 ms per run, but some runs take far longer (up to 1.1 s) · Low · Medium
 Same query, same plan, very different run times: the slow runs took at least 10.9 s more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 20% of DB time in slow runs
+impact: 20% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1482,7 +1482,7 @@ verify: On a test copy, capture actual execution plans and duration samples for 
 
 An insert into order_items averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
 Same query, same plan, very different run times: the slow runs took at least 8 min more than the average, together. Its plan reads no table (it writes the values it is given), but its foreign keys on order_id and product_id check each row it inserts against orders and products: the referenced row is looked up and share-locked. The slow runs may have been waiting for a transaction that locks, updates or deletes the referenced row of orders and products, for a lock on the table (a migration's, say), or on storage (the log flush at commit, when it commits on its own, or a checkpoint). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
-impact: 88% of DB time in slow runs
+impact: 88% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1492,7 +1492,7 @@ verify: Compare equal Query Store windows before and after the change, with the 
 
 An insert into order_items averages 52 ms per run, but some runs take far longer (up to 5.0 s) · Medium · Medium
 Same query, same plan, very different run times: the slow runs took at least 8 min more than the average, together. Its plan reads no table (it writes the values it is given), but its foreign keys on order_id and product_id check each row it inserts against orders and products: the referenced row is looked up and share-locked. The slow runs may have been waiting for a transaction that locks, updates or deletes the referenced row of orders and products, for a lock on the table (a migration's, say), or on storage (the log flush at commit, when it commits on its own, or a checkpoint). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
-impact: 88% of DB time in slow runs
+impact: 88% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1502,7 +1502,7 @@ verify: Compare equal Query Store windows before and after the change, with the 
 
 A read from orders averages 102 ms per run, but some runs take far longer (up to 10.0 s) · Medium · Medium
 Same statement, very different run times: the slow runs took at least 3 min more than the average, together. At least 4 min of lock waits were recorded by MySQL, against at least 3 min of extra time in the slow runs; blocking is a candidate, but these totals do not identify which calls waited or rule out parameter-sensitive plans. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 81% of DB time in slow runs
+impact: 81% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1512,7 +1512,7 @@ verify: Capture slow runs in the slow query log before the change and again afte
 
 A read from orders averages 102 ms per run, but some runs take far longer (up to 10.0 s) · Medium · Medium
 Same statement, very different run times: the slow runs took at least 3 min more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 81% of DB time in slow runs
+impact: 81% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1532,7 +1532,7 @@ verify: Collect equal-length query-log samples before and after the change, keep
 
 A read from orders averages 108 ms per run, but some runs take far longer (up to 10.0 s) · Medium · Medium
 Same statement, very different run times: the slow runs took at least 3 min more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 91% of DB time in slow runs
+impact: 91% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1543,7 +1543,7 @@ caveat: YugabyteDB keeps one minimum, average, maximum and standard deviation pe
 
 A read from orders averages 108 ms per run, but some runs take far longer (up to 10.0 s) · High · Medium
 Same statement, very different run times: the slow runs took at least 3 min more than the average, together. Either some values match far more rows than the plan expects, or some runs wait for the file's write lock (up to the application's busy_timeout). Compare the slow runs' values in the log.
-impact: 83% of DB time in slow runs
+impact: 83% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1553,7 +1553,7 @@ verify: Collect equal-length query-log samples before and after the change, keep
 
 An insert into orders averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan reads no table (it writes the values it is given), but its foreign key on customer_id checks each row it inserts against customers: the referenced row is looked up and share-locked (FOR KEY SHARE). The slow runs may have been waiting for a transaction that locks (SELECT … FOR UPDATE), deletes or changes the key of the referenced row of customers, for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
-impact: 73% of DB time in slow runs
+impact: 73% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1564,7 +1564,7 @@ caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation pe
 
 An insert into products averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
 Same statement, very different run times: the slow runs took at least 8 min more than the average, together. Its plan shows no read, but each run looks its key up in products_sku_key to see whether a row already has it: one lookup whatever the values, the captured plan does not show all work in triggers, constraints or called functions. The slow runs may have been waiting for another transaction inserting the same key, for a lock on the table (a migration's, say), or on storage (writing WAL or data pages while a checkpoint runs). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
-impact: 73% of DB time in slow runs
+impact: 73% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1575,7 +1575,7 @@ caveat: PostgreSQL keeps one minimum, average, maximum and standard deviation pe
 
 An insert into orders averages 52 ms per run, but some runs take far longer (up to 5.0 s) · High · Medium
 Same query, same plan, very different run times: the slow runs took at least 8 min more than the average, together. Its plan reads no table (it writes the values it is given), but its foreign key on customer_id checks each row it inserts against customers: the referenced row is looked up and share-locked. The slow runs may have been waiting for a transaction that locks, updates or deletes the referenced row of customers, for a lock on the table (a migration's, say), or on storage (the log flush at commit, when it commits on its own, or a checkpoint). Triggers and other work absent from this plan can also vary between runs; measure a slow run before choosing a cause.
-impact: 88% of DB time in slow runs
+impact: 88% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation
@@ -1585,7 +1585,7 @@ verify: Compare equal Query Store windows before and after the change, with the 
 
 A read from support_tickets averages 2.6 ms per run, but some runs take far longer (up to 1.1 s) · Low · Medium
 Same query, same plan, very different run times: the slow runs took at least 10.9 s more than the average, together. Wait coverage is incomplete, so the observations cannot rule out locks or establish which runs were slow. Compare the parameter values of the slow runs with those of the fast ones.
-impact: 20% of DB time in slow runs
+impact: 20% of database time in slow runs
 metric: Average
 metric: Slowest
 metric: Std deviation

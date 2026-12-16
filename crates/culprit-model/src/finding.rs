@@ -117,7 +117,7 @@ pub struct Impact {
     pub db_time_share: Option<f64>,
     /// Database time per day spent in the affected queries.
     pub time_ms_per_day: Option<f64>,
-    /// Short human label for the impact column, e.g. "31% of DB time" or "6.1 GB unused".
+    /// Short human label for the impact column, e.g. "31% of database time" or "6.1 GB unused".
     pub label: String,
     // Stable identity for a label that refinement can update. Empty for a custom label.
     #[serde(default, skip_serializing_if = "String::is_empty")]

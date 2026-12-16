@@ -15,7 +15,7 @@ import { t } from "../lib/i18n";
 import "../lib/clipboard";
 import { currentReport, setState, toast, useStore } from "../lib/store";
 import { keys } from "../lib/keys";
-import { dateLocale, digits } from "../lib/format";
+import { count, when } from "../lib/format";
 import { slot, withElements } from "../lib/message-parts";
 import { enginePanels } from "./engine-panels";
 
@@ -44,15 +44,9 @@ function rangeLabel(hours: number): string {
 
 type Load = { status: "loading" } | { status: "ready"; report: DeadlockReport } | { status: "error"; error: ApiError; nativeDetail?: string };
 
-function when(iso: string | null): { short: string; full: string } {
-  if (!iso) return { short: t("ui.deadlocks.time_unknown"), full: t("ui.deadlocks.time_unknown_full") };
-  const d = new Date(iso);
-  const today = new Date();
-  const sameDay = d.toDateString() === today.toDateString();
-  const locale = dateLocale();
-  const time = d.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
-  const short = sameDay ? t("ui.deadlocks.today", { time }) : t("ui.format.when.this_year", { date: d.toLocaleDateString(locale, { month: "short", day: "numeric" }), time });
-  return { short, full: d.toLocaleString(locale) };
+/** A deadlock's time as people read it; a record without one says so rather than showing nothing. */
+function deadlockTime(iso: string | null): { short: string; full: string } {
+  return iso ? when(iso) : { short: t("ui.deadlocks.time_unknown"), full: t("ui.deadlocks.time_unknown_full") };
 }
 
 /** Whose transaction was rolled back, said as Rust's `deadlocks::victim_text` says it: "session 202 (login root)",
@@ -209,10 +203,10 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
           ) : counted != null && counted > 0 ? (
             <>
               <div className="dl-counter">
-                <span className="dl-counter-value">{digits(counted.toLocaleString("en-US"))}</span>
+                <span className="dl-counter-value">{count(counted)}</span>
                 <span className="dl-counter-label">
                   {load.status === "ready" && load.report.counted_since
-                    ? t("ui.deadlocks.counted_since", { n: counted, time: when(load.report.counted_since).short })
+                    ? t("ui.deadlocks.counted_since", { n: counted, time: deadlockTime(load.report.counted_since).short })
                     : t("ui.deadlocks.counted", { n: counted })}
                 </span>
               </div>
@@ -225,7 +219,7 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
               <h3>
                 {counted != null
                   ? load.status === "ready" && load.report.counted_since
-                    ? t("ui.deadlocks.none_since_reset_at", { time: when(load.report.counted_since).short })
+                    ? t("ui.deadlocks.none_since_reset_at", { time: deadlockTime(load.report.counted_since).short })
                     : t("ui.deadlocks.none_since_reset")
                   : hours === 168
                     ? t("ui.deadlocks.none_in_week")
@@ -241,7 +235,7 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
           <div className="dl-list" ref={listRef} role="listbox" aria-label={t("ui.live.tab.deadlocks")}>
             {all.map((d) => {
               const victim = d.processes.find((p) => p.victim);
-              const at = when(d.at);
+              const at = deadlockTime(d.at);
               return (
                 <button type="button"
                   key={d.id}

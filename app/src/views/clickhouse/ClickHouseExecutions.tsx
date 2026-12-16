@@ -6,6 +6,7 @@ import type { DatabaseIdentity } from "../../gen/DatabaseIdentity";
 import { copyAndTell } from "../../lib/clipboard";
 import { bytes, count, duration, when } from "../../lib/format";
 import { t } from "../../lib/i18n";
+import { Id } from "../../components/ui/Id";
 
 export function CollectorSelection({
   request,
@@ -87,7 +88,7 @@ export function ExecutionDetails({
       <p>
         {execution.endpoint && <>{execution.endpoint} · </>}
         {execution.focus.node} · {when(new Date(Number(execution.focus.started_us) / 1000).toISOString()).full} ·{" "}
-        <code>{execution.focus.query_id}</code>
+        <Id value={execution.focus.query_id} />
       </p>
       <p>
         {t("ui.clickhouse.io", {

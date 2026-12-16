@@ -37,13 +37,13 @@ test("performance counters remain folded and page exact values with missing fiel
   const cards = region.locator(".operational-card");
   await expect(region).toBeVisible(); await expect(region.locator("details[open]")).toHaveCount(0);
   await expect(cards).toHaveCount(10); await expect(cards.first()).not.toBeVisible();
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   await expect(cards.first().getByText("9007199254740993 KiB", { exact: true })).toBeVisible();
   await expect(cards.nth(1).getByText("0 KiB", { exact: true })).toBeVisible();
   await expect(region.locator(".sig-dot")).toHaveCount(0);
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(2); await expect(cards.first()).toContainText("native-counter-10");
-  await region.getByRole("button", { name: english["ui.termination_history.previous"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.previous"], exact: true }).click();
   await expect(cards.first()).toContainText("native-counter-0");
 });
 
@@ -69,8 +69,8 @@ test("a withdrawn selected population keeps its scope and does not change shared
   await expect(selected).toContainText(english["view.performance_counters.sharing_withheld"]);
   await expect(selected.locator("article")).toHaveCount(0);
   await expect(selected).not.toContainText("9007199254740993");
-  await shared.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
-  await shared.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await shared.locator(".evidence-head").first().click();
+  await shared.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(shared.locator("article")).toHaveCount(2);
   await expect(shared.locator("article").first()).toContainText("native-counter-10");
   await expect(selected.locator("details[open]")).toHaveCount(0);

@@ -1,0 +1,76 @@
+/* A failed or paused scan: the whole view (on the state panel), or inside the saved-report notice. */
+.scan-failure-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.scan-failure-inline {
+  display: grid;
+  gap: var(--s-3);
+  width: min(100%, 560px);
+  min-width: 0;
+  margin: var(--s-4) 0;
+  overflow-wrap: anywhere;
+}
+
+.scan-failure-inline h2 {
+  margin: 0;
+  font-size: var(--fs-strong);
+}
+
+.scan-failure p,
+.scan-failure dl {
+  margin: 0;
+}
+
+.scan-failure dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-1) var(--s-4);
+  margin-block: var(--s-2);
+  padding-inline-start: var(--s-3);
+  border-inline-start: 2px solid var(--border-strong);
+}
+
+.scan-failure dt {
+  color: var(--text-3);
+}
+
+.scan-failure dd {
+  margin: 0;
+}
+
+.scan-failure label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+
+.scan-failure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.scan-failure-error > summary {
+  cursor: pointer;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+
+.scan-failure-error pre {
+  max-height: 14rem;
+  margin: var(--s-2) 0;
+  padding: var(--s-2) var(--s-3);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--code-bg);
+  font-family: var(--mono);
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -53,7 +53,7 @@ test("partial malformed and unplaced artifacts keep the existing limitation and 
   expect(html).toContain(t("native_logs.cli.incomplete"));
   expect(html).toContain(analysis.report.limitations[0]!);
   expect(html.match(/<article/g)).toHaveLength(10);
-  expect(html).toContain(t("ui.termination_history.next"));
+  expect(html).toContain(t("ui.common.next"));
 });
 
 test("the desktop API delegates no path or connection and rejects an aborted late result independently of its replacement", async () => {

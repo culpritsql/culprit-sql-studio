@@ -27,15 +27,15 @@ test("clerk allocations stay folded and page exact values without a pressure gra
   await expect(region.locator("details[open]")).toHaveCount(0);
   await expect(cards).toHaveCount(10);
   await expect(cards.first()).not.toBeVisible();
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   await expect(cards.first().getByText("9007199254740993", { exact: true })).toBeVisible();
   await expect(cards.first().getByText("0", { exact: true }).last()).toBeVisible();
   await expect(cards.first().getByText(english["ui.memory_failures.not_reported"], { exact: true })).toHaveCount(2);
   await expect(region.locator(".sig-dot")).toHaveCount(0);
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(2);
   await expect(cards.first()).toContainText("native-clerk-10");
-  await region.getByRole("button", { name: english["ui.termination_history.previous"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.previous"], exact: true }).click();
   await expect(cards).toHaveCount(10);
   await expect(cards.first()).toContainText("native-clerk-0");
 });

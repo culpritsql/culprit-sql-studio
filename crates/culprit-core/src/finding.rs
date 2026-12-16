@@ -221,7 +221,7 @@ mod tests {
         assert_eq!(
             [Category::Indexes, Category::Queries, Category::Maintenance, Category::Configuration, Category::Posture,]
                 .map(|c| c.label()),
-            ["Indexes", "Queries", "Maintenance", "Configuration", "Posture"]
+            ["Indexes", "Queries", "Maintenance", "Configuration", "Health"]
         );
         assert_eq!(
             [

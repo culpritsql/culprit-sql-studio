@@ -5,6 +5,7 @@ import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationSourceIssue } from "../../components/ObservationList";
+import { ReadPeriod } from "../../components/ui/When";
 
 const FIELD_LIMIT = 6;
 const LIMITATION_LIMIT = 8;
@@ -20,7 +21,7 @@ export function PoolSettings({ report }: { report: PoolSettingsReport }) {
     <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>{t("view.pool_settings.details")}</summary>
       {expanded && <>
-        {bounds && <p className="muted">{t("ui.memory_failures.read_between", { from: text(bounds.observed_from), until: text(bounds.observed_until) })}</p>}
+        {bounds && <p className="muted"><ReadPeriod from={text(bounds.observed_from)} until={text(bounds.observed_until)} /></p>}
         <dl>
           <NativeValue label={t("view.pool_settings.database")} value={report.member_database ? text(report.member_database) : null} />
           {report.elastic_pool && <NativeValue label={t("view.pool_settings.pool")} value={text(report.elastic_pool.native.id)} />}

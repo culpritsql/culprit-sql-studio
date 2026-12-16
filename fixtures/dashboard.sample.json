@@ -110,7 +110,7 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "7 opportunities; the top ones touch 53.7 s of database time over the 1 minute since statistics were reset (95%).",
+        "takeaway": "7 opportunities; the top ones account for 53.7 s of database time over the 1 minute since statistics were reset (95%).",
         "title": "Findings"
       },
       {
@@ -248,7 +248,7 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "Largest recorded category: row access (99% of recorded totals).",
+        "takeaway": "Most recorded time goes to row access (99%).",
         "title": "Where time goes"
       },
       {
@@ -263,7 +263,7 @@
         "title": "Right now"
       },
       {
-        "detail": "Each signal states the period it measures.",
+        "detail": null,
         "fix_sql": null,
         "items": [
           {
@@ -271,7 +271,7 @@
             "finding_id": null,
             "id": "buffer-pool-hit",
             "kind": "signal",
-            "label": "Reads served from memory (whole server)",
+            "label": "Reads served from memory",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -282,7 +282,7 @@
             "finding_id": null,
             "id": "tmp-disk-tables",
             "kind": "signal",
-            "label": "Temporary tables on disk (whole server)",
+            "label": "Temporary tables on disk",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -293,7 +293,7 @@
             "finding_id": null,
             "id": "questions",
             "kind": "signal",
-            "label": "Statements (whole server)",
+            "label": "Statements",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -304,7 +304,7 @@
             "finding_id": null,
             "id": "threads-running",
             "kind": "signal",
-            "label": "Statements running now (whole server)",
+            "label": "Statements running now",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -315,7 +315,7 @@
             "finding_id": null,
             "id": "row-lock-waits",
             "kind": "signal",
-            "label": "Row-lock waits (whole server)",
+            "label": "Row-lock waits",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -326,7 +326,7 @@
             "finding_id": null,
             "id": "row-lock-time",
             "kind": "signal",
-            "label": "Time waiting for row locks since start (whole server)",
+            "label": "Time waiting for row locks since start",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -337,7 +337,7 @@
             "finding_id": null,
             "id": "row-lock-avg",
             "kind": "signal",
-            "label": "Average row-lock wait (whole server)",
+            "label": "Average row-lock wait",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -348,7 +348,7 @@
             "finding_id": null,
             "id": "connections",
             "kind": "signal",
-            "label": "Connections in use (whole server)",
+            "label": "Connections in use",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -377,8 +377,9 @@
           }
         ],
         "next": null,
+        "scope": "server",
         "status": "info",
-        "takeaway": "10 signals recorded; none has a threshold to grade.",
+        "takeaway": "10 measurements, none graded.",
         "title": "Health"
       },
       {
@@ -476,7 +477,7 @@
         "title": "Plans"
       },
       {
-        "detail": "mysql/help_keyword.frm: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; performance_schema/db.opt: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; mysql/ibdata1: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; sys/db.opt: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.",
+        "detail": "Counting period unknown · whole server",
         "fix_sql": null,
         "items": [
           {
@@ -484,7 +485,7 @@
             "finding_id": null,
             "id": "file-row-10",
             "kind": "signal",
-            "label": "mysql/help_keyword.frm (whole server)",
+            "label": "mysql/help_keyword.frm",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -495,7 +496,7 @@
             "finding_id": null,
             "id": "file-row-11",
             "kind": "signal",
-            "label": "performance_schema/db.opt (whole server)",
+            "label": "performance_schema/db.opt",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -506,7 +507,7 @@
             "finding_id": null,
             "id": "file-row-3",
             "kind": "signal",
-            "label": "mysql/ibdata1 (whole server)",
+            "label": "mysql/ibdata1",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -517,7 +518,7 @@
             "finding_id": null,
             "id": "file-row-13",
             "kind": "signal",
-            "label": "sys/db.opt (whole server)",
+            "label": "sys/db.opt",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -535,30 +536,18 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "Recorded storage averages: reads average 15 µs.",
+        "takeaway": "Reads average 15 µs.",
         "title": "Storage"
       },
       {
         "detail": null,
         "fix_sql": null,
-        "items": [
-          {
-            "at": null,
-            "finding_id": null,
-            "id": "connections",
-            "kind": "signal",
-            "label": "Connections in use (whole server)",
-            "query_id": null,
-            "share": null,
-            "status": "info",
-            "value": "2.65%"
-          }
-        ],
+        "items": [],
         "key": "connections",
         "metrics": [],
         "next": null,
         "status": "info",
-        "takeaway": "This scan has no count of new connections; the ones in use are below.",
+        "takeaway": "2.65% of allowed connections are in use.",
         "title": "Connections"
       },
       {
@@ -633,7 +622,7 @@
     "database": "culprit_demo",
     "engine": "mssql",
     "environment": "local",
-    "headline": "22 opportunities; the top ones touch 3 min of database time over the last 5 hours (61%).",
+    "headline": "22 opportunities; the top ones account for 3 min of database time over the last 5 hours (61%).",
     "product": "SQL Server 2022",
     "report_id": "20261011T121347.162Z",
     "taken_at": "2026-10-11T12:13:47Z",
@@ -741,7 +730,7 @@
         ],
         "next": null,
         "status": "bad",
-        "takeaway": "22 opportunities; the top ones touch 3 min of database time over the last 5 hours (61%).",
+        "takeaway": "22 opportunities; the top ones account for 3 min of database time over the last 5 hours (61%).",
         "title": "Findings"
       },
       {
@@ -901,7 +890,7 @@
         ],
         "next": null,
         "status": "watch",
-        "takeaway": "Largest recorded categories: in-memory contention (77%), then parallel queries (17%).",
+        "takeaway": "Most recorded time goes to in-memory contention (77%), then parallel queries (17%).",
         "title": "Where time goes"
       },
       {
@@ -916,7 +905,7 @@
         "title": "Right now"
       },
       {
-        "detail": "Each signal states the period it measures.",
+        "detail": null,
         "fix_sql": null,
         "items": [
           {
@@ -935,8 +924,9 @@
             "finding_id": null,
             "id": "compiles-per-batch",
             "kind": "signal",
-            "label": "Plans compiled (whole server)",
+            "label": "Plans compiled",
             "query_id": null,
+            "scope": "server",
             "share": null,
             "status": "info",
             "value": "45.89%"
@@ -946,8 +936,9 @@
             "finding_id": null,
             "id": "page-life",
             "kind": "signal",
-            "label": "Page life expectancy (whole server)",
+            "label": "Page life expectancy",
             "query_id": null,
+            "scope": "server",
             "share": null,
             "status": "info",
             "value": "1 h 7 min"
@@ -957,8 +948,9 @@
             "finding_id": null,
             "id": "signal-wait",
             "kind": "signal",
-            "label": "Scheduling share of recorded waits (whole server)",
+            "label": "Scheduling share of recorded waits",
             "query_id": null,
+            "scope": "server",
             "share": null,
             "status": "info",
             "value": "1.76%"
@@ -1185,7 +1177,7 @@
         "title": "Plans"
       },
       {
-        "detail": "tempdb log: tempdb, over an unknown statistics period Native accounting: reads count storage operations; writes count non-durable log work.; culprit_demo log: this database, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; culprit_demo: this database, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; tempdb: tempdb, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.",
+        "detail": "Counting period unknown · not a measure of disk speed",
         "fix_sql": null,
         "items": [
           {
@@ -1197,15 +1189,16 @@
             "query_id": null,
             "share": null,
             "status": "info",
-            "value": "Native average: 2.2 ms (non-durable log work)."
+            "value": "2.2 ms (non-durable log work)"
           },
           {
             "at": null,
             "finding_id": null,
             "id": "file-row-0",
             "kind": "signal",
-            "label": "culprit_demo log (this database)",
+            "label": "culprit_demo log",
             "query_id": null,
+            "scope": "database",
             "share": null,
             "status": "info",
             "value": "632 µs per write"
@@ -1215,8 +1208,9 @@
             "finding_id": null,
             "id": "file-row-1",
             "kind": "signal",
-            "label": "culprit_demo (this database)",
+            "label": "culprit_demo",
             "query_id": null,
+            "scope": "database",
             "share": null,
             "status": "info",
             "value": "40 µs per read"
@@ -1237,7 +1231,7 @@
         "metrics": [],
         "next": null,
         "status": "info",
-        "takeaway": "Native I/O timings are recorded; their accounting does not establish physical storage speed.",
+        "takeaway": "tempdb log has the highest recorded average: 2.2 ms (non-durable log work).",
         "title": "Storage"
       },
       {
@@ -1543,7 +1537,7 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "Largest recorded categories: in-memory contention (77%), then parallel queries (17%).",
+        "takeaway": "Most recorded time goes to in-memory contention (77%), then parallel queries (17%).",
         "title": "Where time goes"
       },
       {
@@ -1558,7 +1552,7 @@
         "title": "Right now"
       },
       {
-        "detail": "Each signal states the period it measures.",
+        "detail": null,
         "fix_sql": null,
         "items": [
           {
@@ -1822,7 +1816,7 @@
     "database": "shop",
     "engine": "mysql",
     "environment": "local",
-    "headline": "13 opportunities; the top ones touch 4 min of database time over the 2 minutes since statistics were reset (84%).",
+    "headline": "13 opportunities; the top ones account for 4 min of database time over the 2 minutes since statistics were reset (84%).",
     "product": "MySQL 8.4.11",
     "report_id": "20261011T120900.394Z",
     "taken_at": "2026-10-11T12:09:00Z",
@@ -1924,7 +1918,7 @@
         ],
         "next": null,
         "status": "bad",
-        "takeaway": "13 opportunities; the top ones touch 4 min of database time over the 2 minutes since statistics were reset (84%).",
+        "takeaway": "13 opportunities; the top ones account for 4 min of database time over the 2 minutes since statistics were reset (84%).",
         "title": "Findings"
       },
       {
@@ -2062,7 +2056,7 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "Largest recorded categories: row access (61%), then disk reads (39%).",
+        "takeaway": "Most recorded time goes to row access (61%), then disk reads (39%).",
         "title": "Where time goes"
       },
       {
@@ -2077,7 +2071,7 @@
         "title": "Right now"
       },
       {
-        "detail": "Each signal states the period it measures.",
+        "detail": null,
         "fix_sql": null,
         "items": [
           {
@@ -2096,7 +2090,7 @@
             "finding_id": null,
             "id": "buffer-pool-hit",
             "kind": "signal",
-            "label": "Reads served from memory (whole server)",
+            "label": "Reads served from memory",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -2107,7 +2101,7 @@
             "finding_id": null,
             "id": "tmp-disk-tables",
             "kind": "signal",
-            "label": "Temporary tables on disk (whole server)",
+            "label": "Temporary tables on disk",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -2118,7 +2112,7 @@
             "finding_id": null,
             "id": "questions",
             "kind": "signal",
-            "label": "Statements (whole server)",
+            "label": "Statements",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -2129,7 +2123,7 @@
             "finding_id": null,
             "id": "threads-running",
             "kind": "signal",
-            "label": "Statements running now (whole server)",
+            "label": "Statements running now",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -2140,7 +2134,7 @@
             "finding_id": null,
             "id": "row-lock-waits",
             "kind": "signal",
-            "label": "Row-lock waits (whole server)",
+            "label": "Row-lock waits",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -2151,7 +2145,7 @@
             "finding_id": null,
             "id": "row-lock-time",
             "kind": "signal",
-            "label": "Time waiting for row locks since start (whole server)",
+            "label": "Time waiting for row locks since start",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -2162,7 +2156,7 @@
             "finding_id": null,
             "id": "row-lock-avg",
             "kind": "signal",
-            "label": "Average row-lock wait (whole server)",
+            "label": "Average row-lock wait",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -2173,7 +2167,7 @@
             "finding_id": null,
             "id": "connections",
             "kind": "signal",
-            "label": "Connections in use (whole server)",
+            "label": "Connections in use",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -2202,8 +2196,9 @@
           }
         ],
         "next": null,
+        "scope": "server",
         "status": "info",
-        "takeaway": "11 signals recorded; none has a threshold to grade.",
+        "takeaway": "11 measurements, none graded.",
         "title": "Health"
       },
       {
@@ -2301,7 +2296,7 @@
         "title": "Plans"
       },
       {
-        "detail": "mysql/#ib_16384_1.dblwr: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; mysql/#ib_16384_0.dblwr: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; sys/sys_config.ibd: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; english/errmsg.sys: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.",
+        "detail": "Counting period unknown · whole server",
         "fix_sql": null,
         "items": [
           {
@@ -2309,7 +2304,7 @@
             "finding_id": null,
             "id": "file-row-11",
             "kind": "signal",
-            "label": "mysql/#ib_16384_1.dblwr (whole server)",
+            "label": "mysql/#ib_16384_1.dblwr",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -2320,7 +2315,7 @@
             "finding_id": null,
             "id": "file-row-5",
             "kind": "signal",
-            "label": "mysql/#ib_16384_0.dblwr (whole server)",
+            "label": "mysql/#ib_16384_0.dblwr",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -2331,7 +2326,7 @@
             "finding_id": null,
             "id": "file-row-19",
             "kind": "signal",
-            "label": "sys/sys_config.ibd (whole server)",
+            "label": "sys/sys_config.ibd",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -2342,7 +2337,7 @@
             "finding_id": null,
             "id": "file-row-20",
             "kind": "signal",
-            "label": "english/errmsg.sys (whole server)",
+            "label": "english/errmsg.sys",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -2360,30 +2355,18 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "Recorded storage averages: log writes 5 µs.",
+        "takeaway": "Log writes average 5 µs.",
         "title": "Storage"
       },
       {
         "detail": null,
         "fix_sql": null,
-        "items": [
-          {
-            "at": null,
-            "finding_id": null,
-            "id": "connections",
-            "kind": "signal",
-            "label": "Connections in use (whole server)",
-            "query_id": null,
-            "share": null,
-            "status": "info",
-            "value": "4.64%"
-          }
-        ],
+        "items": [],
         "key": "connections",
         "metrics": [],
         "next": null,
         "status": "info",
-        "takeaway": "This scan has no count of new connections; the ones in use are below.",
+        "takeaway": "4.64% of allowed connections are in use.",
         "title": "Connections"
       },
       {
@@ -2493,7 +2476,7 @@
     "database": "demo",
     "engine": "postgres",
     "environment": "local",
-    "headline": "13 opportunities; the top ones touch 2 min of database time over the 5 hours since statistics were reset (67%).",
+    "headline": "13 opportunities; the top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).",
     "product": "PostgreSQL 18.6",
     "report_id": "20261011T115421.485Z",
     "taken_at": "2026-10-11T11:54:21Z",
@@ -2595,7 +2578,7 @@
         ],
         "next": null,
         "status": "watch",
-        "takeaway": "13 opportunities; the top ones touch 2 min of database time over the 5 hours since statistics were reset (67%).",
+        "takeaway": "13 opportunities; the top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).",
         "title": "Findings"
       },
       {
@@ -2711,7 +2694,7 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "Largest recorded category: disk reads (100% of recorded totals).",
+        "takeaway": "Most recorded time goes to disk reads (100%).",
         "title": "Where time goes"
       },
       {
@@ -2726,7 +2709,7 @@
         "title": "Right now"
       },
       {
-        "detail": "Each signal states the period it measures.",
+        "detail": null,
         "fix_sql": null,
         "items": [
           {
@@ -2800,8 +2783,9 @@
             "finding_id": null,
             "id": "checkpoints",
             "kind": "signal",
-            "label": "Checkpoints (whole server)",
+            "label": "Checkpoints",
             "query_id": null,
+            "scope": "server",
             "share": null,
             "status": "info",
             "value": "32"
@@ -2811,8 +2795,9 @@
             "finding_id": null,
             "id": "checkpoints-requested",
             "kind": "signal",
-            "label": "Checkpoints forced early (whole server)",
+            "label": "Checkpoints forced early",
             "query_id": null,
+            "scope": "server",
             "share": null,
             "status": "info",
             "value": "15.62%"
@@ -2822,8 +2807,9 @@
             "finding_id": null,
             "id": "connections",
             "kind": "signal",
-            "label": "Connections in use (whole server)",
+            "label": "Connections in use",
             "query_id": null,
+            "scope": "server",
             "share": null,
             "status": "info",
             "value": "6.19%"
@@ -2852,7 +2838,7 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "9 signals recorded; none has a threshold to grade.",
+        "takeaway": "9 measurements, none graded.",
         "title": "Health"
       },
       {
@@ -3002,7 +2988,7 @@
         "title": "Plans"
       },
       {
-        "detail": "tables and indexes: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.",
+        "detail": "Counting period unknown · whole server",
         "fix_sql": null,
         "items": [
           {
@@ -3010,7 +2996,7 @@
             "finding_id": null,
             "id": "file-row-0",
             "kind": "signal",
-            "label": "tables and indexes (whole server)",
+            "label": "tables and indexes",
             "query_id": null,
             "share": null,
             "status": "info",
@@ -3028,30 +3014,18 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "Recorded storage averages: reads average 3 µs.",
+        "takeaway": "Reads average 3 µs.",
         "title": "Storage"
       },
       {
         "detail": null,
         "fix_sql": null,
-        "items": [
-          {
-            "at": null,
-            "finding_id": null,
-            "id": "connections",
-            "kind": "signal",
-            "label": "Connections in use (whole server)",
-            "query_id": null,
-            "share": null,
-            "status": "info",
-            "value": "6.19%"
-          }
-        ],
+        "items": [],
         "key": "connections",
         "metrics": [],
         "next": null,
         "status": "info",
-        "takeaway": "This scan has no count of new connections; the ones in use are below.",
+        "takeaway": "6.19% of allowed connections are in use.",
         "title": "Connections"
       },
       {
@@ -3136,7 +3110,7 @@
     "database": "demo.db",
     "engine": "sqlite",
     "environment": "development",
-    "headline": "5 opportunities; the top ones touch 43.9 s of database time over the 90 minutes the Rails log covers (99%).",
+    "headline": "5 opportunities; the top ones account for 43.9 s of database time over the 90 minutes the Rails log covers (99%).",
     "product": "SQLite",
     "report_id": "20261016T210115.862Z",
     "taken_at": "2026-10-16T21:01:15Z",
@@ -3184,7 +3158,7 @@
             "query_id": null,
             "share": 0.9887727501019123,
             "status": "bad",
-            "value": "99% of DB time"
+            "value": "99% of database time"
           },
           {
             "at": null,
@@ -3232,7 +3206,7 @@
         ],
         "next": null,
         "status": "bad",
-        "takeaway": "5 opportunities; the top ones touch 43.9 s of database time over the 90 minutes the Rails log covers (99%).",
+        "takeaway": "5 opportunities; the top ones account for 43.9 s of database time over the 90 minutes the Rails log covers (99%).",
         "title": "Findings"
       },
       {
@@ -3635,7 +3609,7 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "2 opportunities; the top ones touch 767 ms of database time over the 1 minute since statistics were reset (99%).",
+        "takeaway": "2 opportunities; the top ones account for 767 ms of database time over the 1 minute since statistics were reset (99%).",
         "title": "Findings"
       },
       {
@@ -3725,7 +3699,7 @@
         "title": "Right now"
       },
       {
-        "detail": "Each signal states the period it measures.",
+        "detail": null,
         "fix_sql": null,
         "items": [
           {
@@ -3788,8 +3762,9 @@
             "finding_id": null,
             "id": "checkpoints",
             "kind": "signal",
-            "label": "Checkpoints (whole server)",
+            "label": "Checkpoints",
             "query_id": null,
+            "scope": "server",
             "share": null,
             "status": "info",
             "value": "7"
@@ -3799,8 +3774,9 @@
             "finding_id": null,
             "id": "checkpoints-requested",
             "kind": "signal",
-            "label": "Checkpoints forced early (whole server)",
+            "label": "Checkpoints forced early",
             "query_id": null,
+            "scope": "server",
             "share": null,
             "status": "info",
             "value": "14.29%"
@@ -3840,7 +3816,7 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "9 signals recorded; none has a threshold to grade.",
+        "takeaway": "9 measurements, none graded.",
         "title": "Health"
       },
       {
@@ -3935,24 +3911,12 @@
       {
         "detail": null,
         "fix_sql": null,
-        "items": [
-          {
-            "at": null,
-            "finding_id": null,
-            "id": "connections",
-            "kind": "signal",
-            "label": "Connections in use (whole server)",
-            "query_id": null,
-            "share": null,
-            "status": "info",
-            "value": "0%"
-          }
-        ],
+        "items": [],
         "key": "connections",
         "metrics": [],
         "next": null,
         "status": "info",
-        "takeaway": "This scan has no count of new connections; the ones in use are below.",
+        "takeaway": "0% of allowed connections are in use.",
         "title": "Connections"
       },
       {
@@ -4083,7 +4047,7 @@
             "query_id": null,
             "share": 0.21223372725547016,
             "status": "info",
-            "value": "21% of DB time"
+            "value": "21% of database time"
           },
           {
             "at": null,
@@ -4126,7 +4090,7 @@
         ],
         "next": null,
         "status": "info",
-        "takeaway": "4 opportunities; the top ones touch 474 ms of database time over the 1 minute since statistics were reset (88%).",
+        "takeaway": "4 opportunities; the top ones account for 474 ms of database time over the 1 minute since statistics were reset (88%).",
         "title": "Findings"
       },
       {

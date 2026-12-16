@@ -83,7 +83,7 @@
   "provider.postgres.plan.planned_text": "Planned from the text pg_stat_statements keeps, in which the application's constants are $n placeholders like its parameters, each typed as PostgreSQL infers it: PostgreSQL identifies what it planned as query {planned}, not as this statement ({statement}). Constants the application wrote into the statement are unknown values here, so its own runs, which have them, can be planned differently.",
   "provider.postgres.plan.unreadable": "PostgreSQL returned a plan Culprit cannot read: {error}",
   "support.lock_holder.log.postgres": "log_lock_waits",
-  "ui.beyond_time.storage.about_postgres": "recorded average per operation · each row states its scope; reads include those the OS cache served",
+  "ui.beyond_time.storage.about_postgres": "Recorded average time per operation. Each row states its scope; reads include those the OS cache served.",
   "ui.beyond_time.storage.untimed_postgres": "PostgreSQL isn't timing reads and writes: turn on track_io_timing to see storage latency.",
   "ui.deadlocks.source.postgres": "PostgreSQL counts deadlocks but keeps the details in the server log.",
   "ui.waits_panel.no_history.postgres": "PostgreSQL keeps no wait history. Turn on track_io_timing to time disk reads per statement, and sample what sessions wait on right now.",

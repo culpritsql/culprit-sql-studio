@@ -5,6 +5,7 @@ import { t } from "../../lib/i18n";
 import { IndexConfigurationDetails } from "./IndexConfigurations";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
+import { ReadPeriod } from "../../components/ui/When";
 
 const VALUE_CHARS = 160;
 
@@ -52,7 +53,7 @@ export function IndexedViews({ reports }: { reports: IndexedViewsReport[] }) {
     source={t("ui.indexed_views.source")}
     scope={report.context ? t("ui.index_configuration.original_scope") : t("ui.index_configuration.scan_scope")}
     report={{ ...report, sources: [report.source] }} collapseEntries
-    time={report.context && t("ui.memory_failures.read_between", { from: report.context.observed_from, until: report.context.observed_until })}
+    time={report.context && <ReadPeriod from={report.context.observed_from} until={report.context.observed_until} />}
     renderEntry={(entry) => <IndexedViewDetails key={`${entry.parent_object.database_id}:${entry.parent_object.object_id}:${entry.parent_object.created_without_offset}:${entry.parent_modified_without_offset}:${entry.index_id}`} entry={entry} qualification={report.qualification} />}
   />)}</>;
 }

@@ -27,7 +27,7 @@ test("configured native limits disclose exact values only after opening folded o
   await expect(region.locator("details[open]")).toHaveCount(0);
   await expect(cards).toHaveCount(3);
   await expect(cards.first()).not.toBeVisible();
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   await expect(cards.first().getByText("9007199254740993 B/s", { exact: true })).toBeVisible();
   await expect(cards.nth(1).getByText("0 B/s", { exact: true })).toBeVisible();
   await expect(cards.nth(2).getByText(english["view.configured_log_rates.unknown"], { exact: true })).toBeVisible();

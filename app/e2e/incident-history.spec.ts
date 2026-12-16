@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import german from "../../locales/de.json" with { type: "json" };
-import { openConnection, waitForReport } from "./demo";
+import { changeLanguageUnderDialog, openConnection, waitForReport } from "./demo";
 
 test("real history action imports a bounded Rust-derived artifact and folds/pages it by keyboard without Health actions", async ({
   page,
@@ -19,7 +19,7 @@ test("real history action imports a bounded Rust-derived artifact and folds/page
   await entries.focus();
   await page.keyboard.press("Enter");
   await expect(history.locator("article")).toHaveCount(10);
-  const next = history.getByRole("button", { name: english["ui.termination_history.next"], exact: true });
+  const next = history.getByRole("button", { name: english["ui.common.next"], exact: true });
   await next.focus();
   await page.keyboard.press("Space");
   await expect(history.locator("article")).toHaveCount(3);
@@ -91,7 +91,7 @@ test("language changes retire both the selected artifact and pending imports", a
   await intake.getByRole("button").click();
   await expect(intake).toContainText("ARTIFACT:en:1");
   await intake.getByRole("button", { name: english["view.incident_history.import.open"], exact: true }).click();
-  await page.locator(".language-select").selectOption("de");
+  await changeLanguageUnderDialog(page, "de");
   const translated = page.getByRole("region", { name: german["view.incident_history.import.section"], exact: true });
   await expect(translated).toBeVisible();
   await page.waitForTimeout(250);

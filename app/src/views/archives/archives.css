@@ -15,12 +15,12 @@
 .archives:has(.archive-setup) { padding-block-end: 0; }
 .archives .archive-setup { max-width: 700px; }
 .archive-form { display: grid; gap: 20px; }
-.archives .archive-form fieldset {
+.archive-form fieldset {
   min-width: 0;
   margin: 0;
   padding: 8px clamp(12px, 3%, 22px) 18px;
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--r-md);
 }
 .archive-form legend { padding: 0 6px; font-weight: 600; font-size: var(--fs-heading); }
 .archive-form legend svg { margin-inline-end: 7px; vertical-align: -2px; color: var(--text-2); }
@@ -28,7 +28,7 @@
 .archive-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; }
 .archive-fields .wide, .archive-auth-hint { grid-column: 1 / -1; }
 .archive-auth-hint { margin: 2px 0 0; padding-top: 10px; border-top: 1px solid var(--border); }
-.archives .archive-form .field { margin: 0; min-width: 0; }
+.archive-form .field { margin: 0; min-width: 0; }
 .archive-form-footer {
   position: sticky;
   bottom: 0;
@@ -38,24 +38,31 @@
 }
 .archive-form-footer .actions { display: flex; justify-content: flex-end; gap: 8px; }
 .archive-form-footer [role="alert"] { color: var(--bad); margin: 0 0 8px; }
-.archives .field {
+:is(.archives, .archive-form) .field {
   display: grid;
   gap: 5px;
   margin-block: 10px;
   color: var(--text-2);
 }
-.archives .field input,
-.archives .field select {
+:is(.archives, .archive-form) .field input,
+:is(.archives, .archive-form) .field select {
+  box-sizing: border-box;
   min-width: 0;
   width: 100%;
+  height: 32px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
+  border-radius: var(--r-sm);
   background: var(--raised);
   color: var(--text);
-  padding: 7px 9px;
+  font: inherit;
+  padding: 0 9px;
 }
-.archives .field input:focus-visible,
-.archives .field select:focus-visible { outline: 2px solid var(--focus); }
+:is(.archives, .archive-form) .field input:focus-visible,
+:is(.archives, .archive-form) .field select:focus-visible {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent);
+  outline: none;
+}
 .archives .btn { max-inline-size: 100%; min-block-size: 26px; height: auto; padding: 4px 10px; white-space: normal; overflow-wrap: anywhere; }
 .archives .seg { display: flex; flex-wrap: wrap; width: fit-content; max-inline-size: 100%; }
 .archives .seg button { max-inline-size: 100%; min-block-size: 22px; height: auto; padding: 2px 9px; white-space: normal; overflow-wrap: anywhere; }
@@ -74,7 +81,7 @@
   overflow-wrap: normal;
   padding: 12px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
 }
 @container (max-width: 560px) {
   .archive-fields,
@@ -87,7 +94,7 @@
 .archives .archive-fleet-summary {
   padding: 10px 14px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   background: var(--raised);
   font-weight: 500;
   margin-block-end: 12px;
@@ -113,7 +120,7 @@
   gap: 6px;
   padding: 10px 12px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   background: var(--raised);
   color: var(--text);
   text-align: start;
@@ -139,7 +146,7 @@
   align-items: center;
   padding: 2px 7px;
   border-radius: 999px;
-  font-size: 0.78rem;
+  font-size: var(--fs-meta);
   border: 1px solid var(--border-strong);
 }
 .archives .archive-pill.bad {
@@ -152,9 +159,72 @@
   color: var(--good, #2e8b57);
 }
 .archives .archive-fleet-bounds {
-  font-size: 0.8rem;
+  font-size: var(--fs-meta);
 }
-.archive-landing { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.archive-landing,
+.archive-workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* An open archive: its own top bar (mode, archive, read-only), then the evidence in one readable column. */
+.archive-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px clamp(14px, 3vw, 28px) 48px;
+}
+.archive-inner {
+  width: min(960px, 100%);
+  margin: 0 auto;
+  container-type: inline-size;
+}
+.archive-browser { display: grid; gap: 14px; min-width: 0; }
+.archive-browser > p { margin: 0; }
+.archive-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.archive-toolbar .archive-time-range { flex: 1 1 380px; }
+.archive-toolbar .field { margin: 0; }
+.archives .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.archive-error { margin: 0; color: var(--high-text); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.archive-remove-confirm { display: grid; gap: 6px; flex-basis: 100%; }
+.archive-remove-confirm p { margin: 0; color: var(--text-2); }
+.archives .conn-grid.archive-resources { margin-block: 0; }
+.archives .archive-resource { display: grid; gap: 2px; }
+.archive-resource-name { font-weight: 500; overflow-wrap: anywhere; }
+.archive-resource-meta { color: var(--text-3); font-size: var(--fs-meta); }
+
+/* The investigation's one time picker: window, presets, the actions, and an incident moment beneath. */
+.archive-investigation { display: grid; gap: 10px; min-width: 0; }
+.archive-investigation h3 { margin: 4px 0 0; font-size: var(--fs-heading); }
+.archive-picker {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--raised);
+}
+.archive-picker h4 { margin: 0; font-size: var(--fs-strong); }
+.archive-picker > p { margin: 0; font-size: var(--fs-meta); }
+.archive-picker-range { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
+.archive-picker-range .archive-time-range { flex: 1 1 360px; }
+.archive-picker .field { margin: 0; }
+.archives .archive-presets { margin-bottom: 4px; }
+.archive-picker-around {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.archive-picker-around .field { flex: 0 1 280px; }
+.archive-sql > summary { cursor: pointer; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archive-sql > summary code { font: var(--fs-meta)/1.5 var(--mono); }
 .archive-formats { margin: 0; }
 .archive-formats .format-row { grid-template-columns: minmax(0, min(42%, 164px)) minmax(0, 1fr); }
 .archive-formats dt { display: flex; align-items: center; gap: 8px; font-weight: 600; }
@@ -182,7 +252,7 @@
   }
   .shell:has(.archives) .sidebar-drag { display: none; }
   .shell:has(.archives) :is(.conn-switch, .side-search) { margin: 0; }
-  .shell:has(.archives) :is(.nav, .side-connections, .sidebar-foot) { grid-column: 1 / -1; }
+  .shell:has(.archives) :is(.nav, .sidebar-workspaces, .sidebar-bottom, .sidebar-foot) { grid-column: 1 / -1; }
   .shell:has(.archives) :is(.nav, .sidebar-foot) {
     flex-direction: row;
     flex-wrap: wrap;

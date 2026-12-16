@@ -30,7 +30,7 @@ test("historical SQL is folded text with independent definition gaps and no live
   const region = page.getByRole("region",{name:report.title,exact:true});
   await expect(region).toContainText(english["view.page_server_reads.statement.limit.partial"]);
   await expect(region.locator("details[open]")).toHaveCount(0);
-  await region.getByText(english["ui.retained_failures.observations"],{exact:true}).click();
+  await region.locator(".evidence-head").first().click();
   const disclosure = region.locator("article details").filter({has:page.getByText(english["ui.query_store_statement.inspect"],{exact:true})});
   await expect(disclosure.locator("pre")).not.toBeVisible();
   await disclosure.getByText(english["ui.query_store_statement.inspect"],{exact:true}).click();

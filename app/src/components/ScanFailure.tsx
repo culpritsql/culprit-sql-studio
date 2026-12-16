@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { CircleAlert, CirclePause, Copy } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { RecoveryLabel } from "../gen/RecoveryLabel";
 import type { RecoveryTransport } from "../gen/RecoveryTransport";
 import type { ScanRecoveryRoute } from "../gen/ScanRecoveryRoute";
@@ -10,6 +11,9 @@ import { t } from "../lib/i18n";
 import { LatestRequest } from "../lib/requests";
 import { loadConnections, prepareScan, scan, setState } from "../lib/store";
 import { NativeErrorDetail } from "./NativeErrorDetail";
+import { StatePanel } from "./ui/StatePanel";
+import { copyAndTell } from "../lib/clipboard";
+import "./scan-failure.css";
 
 function collectionStop(error: ApiError) {
   const { detail } = error;
@@ -26,28 +30,60 @@ export function scanFailureSummary(error: ApiError): string {
   return contextPreview((error.hint || error.message).replace(/\s+/gu, " ").trim(), SUMMARY_CHARACTERS).text;
 }
 
-export function ScanFailure({ name, error, nativeDetail, recoveryRoute }: {
-  name: string; error: ApiError; nativeDetail?: string; recoveryRoute?: ScanRecoveryRoute;
+/**
+ * Why the scan failed and what to do: try again (or, after a lost cancellation, verify and resume). `page` is the whole
+ * view when there is no saved report; `inline` sits in the saved-report notice. `actions` adds the caller's own (Edit
+ * connection). The full error is folded, read-only and copyable.
+ */
+export function ScanFailure({ name, error, nativeDetail, recoveryRoute, layout, actions }: {
+  name: string; error: ApiError; nativeDetail?: string; recoveryRoute?: ScanRecoveryRoute; layout: "page" | "inline"; actions?: ReactNode;
 }) {
   const paused = scanNeedsVerification(error);
   const stale = collectionStop(error) === "source-changed" || error.detail === "session-action-changed";
   const summary = stale ? t("ui.scan_recovery.route_changed") : scanFailureSummary(error);
+  const title = paused ? t("ui.scan_recovery.paused") : t("ui.app.scan_failed", { name: recoveryRoute?.name ?? name });
+  const recovering = paused && recoveryRoute;
+  const body = recovering
+    ? <ScanRecovery key={recoveryRoute.revision} name={name} target={recoveryRoute} />
+    : <><p className="selectable">{summary}</p><NativeErrorDetail text={nativeDetail} /></>;
+  const buttons = !recovering && (
+    <>
+      {stale ? <ReselectConnection /> : !paused && <button type="button" className="btn primary" onClick={() => scan(name, recoveryRoute)}>{t("ui.common.try_again")}</button>}
+      {actions}
+    </>
+  );
+  const fullError = !recovering && <FullError error={error} summary={summary} />;
+  if (layout === "page") {
+    return (
+      <div className="scan-failure scan-failure-page">
+        <StatePanel icon={paused ? <CirclePause size={18} /> : <CircleAlert size={18} />} tone="error" title={title} actions={buttons} details={fullError}>
+          {body}
+        </StatePanel>
+      </div>
+    );
+  }
   return (
-    <section className="scan-failure">
-      <h2>{paused ? t("ui.scan_recovery.paused") : t("ui.app.scan_failed", { name: recoveryRoute?.name ?? name })}</h2>
-      {paused && recoveryRoute
-        ? <ScanRecovery key={recoveryRoute.revision} name={name} target={recoveryRoute} />
-        : <>
-        <p className="selectable">{summary}</p>
-        <NativeErrorDetail text={nativeDetail} />
-        {stale ? <ReselectConnection /> : !paused && <button type="button" className="btn" onClick={() => scan(name, recoveryRoute)}>{t("ui.common.try_again")}</button>}
-        {(error.message !== summary || (error.hint && error.hint !== summary)) && <details className="scan-error-details">
-          <summary>{t("ui.scan_recovery.full_error")}</summary>
-          <textarea readOnly rows={5} spellCheck={false} aria-label={t("ui.scan_recovery.full_error")}
-            value={error.hint && error.hint !== summary && error.hint !== error.message ? `${error.message}\n\n${error.hint}` : error.message} />
-        </details>}
-      </>}
+    <section className="scan-failure scan-failure-inline">
+      <h2>{title}</h2>
+      {body}
+      {buttons && <div className="scan-failure-actions">{buttons}</div>}
+      {fullError}
     </section>
+  );
+}
+
+/** The error as the driver wrote it, when the summary left something out: folded, read-only, one click to copy. */
+function FullError({ error, summary }: { error: ApiError; summary: string }) {
+  if (error.message === summary && (!error.hint || error.hint === summary)) return null;
+  const text = error.hint && error.hint !== summary && error.hint !== error.message ? `${error.message}\n\n${error.hint}` : error.message;
+  return (
+    <details className="scan-failure-error">
+      <summary>{t("ui.scan_recovery.full_error")}</summary>
+      <pre className="selectable">{text}</pre>
+      <button type="button" className="btn small" onClick={() => void copyAndTell(text, t("ui.common.copied"))}>
+        <Copy size={12} aria-hidden />{t("ui.common.copy")}
+      </button>
+    </details>
   );
 }
 
@@ -153,7 +189,7 @@ function ScanRecovery({ name, target }: { name: string; target: ScanRecoveryRout
     {currentTarget?.kind === "absent" && <p>{t("ui.scan_recovery.current_absent")}</p>}
     {status && !status.source_quiescence_required && <p>{t("ui.scan_recovery.clear")}</p>}
     {failure && <p role="alert">{failure}</p>}
-    <div className="actions">
+    <div className="scan-failure-actions">
       {status?.source_quiescence_required && id && original && <button type="button" className="btn primary" disabled={!verified || busy} onClick={() => void resume()}>{canRetry ? t("ui.scan_recovery.resume") : t("ui.scan_recovery.acknowledge")}</button>}
       {recovery && !canRetry && <ReselectConnection />}
       <button type="button" className="btn" disabled={busy} onClick={() => void inspect()}>{t("ui.scan_recovery.refresh")}</button>

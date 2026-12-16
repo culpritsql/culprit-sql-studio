@@ -5,6 +5,7 @@ import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
 import { ObservationExplanationIssue, ObservationList, ObservationReadQualifications } from "../../components/ObservationList";
+import { ReadPeriod } from "../../components/ui/When";
 
 type HistoryReport = CdcReport | ChangeFeedReport;
 const DISPLAY_FIELDS = 13;
@@ -61,7 +62,7 @@ export function ChangeCaptureHistory({ title, reports, unexplained = false }: { 
     renderEntry={(report) => <div className="operational-card" key={reports.indexOf(report)}>
       {report.context?.target.scope === "database" && <p><code>{text(report.context.target.identity.database, CONTEXT_CHARS)}</code></p>}
       <ObservationList collapseEntries source={text(report.title)} scope={t("view.change_capture.history.original")}
-        time={report.context ? t("ui.memory_failures.read_between", { from: report.context.observed_from, until: report.context.observed_until }) : null}
+        time={report.context ? <ReadPeriod from={report.context.observed_from} until={report.context.observed_until} /> : null}
         report={{ title: text(report.title), summary: text(report.summary), source_state: report.source_state, source_reason: null,
           limitations: report.limitations.map((limitation) => text(limitation)), entries: report.entries }}
         renderEntry={(entry) => <Entry key={entry.observation_key} entry={entry} />}>

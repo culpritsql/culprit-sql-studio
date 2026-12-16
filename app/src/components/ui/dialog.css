@@ -1,0 +1,202 @@
+/* Dialog: one backdrop, one centred panel, a heading-size title, the ✕, a body and a footer of same-size buttons. */
+
+.ui-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: var(--s-6);
+  background: color-mix(in srgb, var(--theme-dark-bg) 50%, transparent);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.ui-dialog {
+  --ui-dialog-width: 540px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--ui-dialog-width), 100%);
+  max-height: min(880px, calc(100dvh - 48px));
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+  outline: none;
+  animation: pop-in var(--dur) var(--ease);
+}
+
+.ui-dialog-sm {
+  --ui-dialog-width: 420px;
+}
+
+.ui-dialog-lg {
+  --ui-dialog-width: 680px;
+}
+
+/* A workspace in a dialog (waits, imported events): wide enough for its tables. */
+.ui-dialog-xl {
+  --ui-dialog-width: 1060px;
+}
+
+/* A sheet along the end edge, full height, beside what it inspects. */
+.ui-dialog-backdrop-side {
+  place-items: stretch end;
+  padding: var(--s-4);
+}
+
+.ui-dialog-side {
+  height: 100%;
+  max-height: none;
+}
+
+@media (max-width: 700px) {
+  .ui-dialog-backdrop-side {
+    padding: 0;
+  }
+
+  .ui-dialog-side {
+    border-width: 0;
+    border-radius: 0;
+  }
+}
+
+.ui-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: var(--s-5) var(--s-5) var(--s-4);
+}
+
+.ui-dialog-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: 22px;
+  color: var(--text-2);
+}
+
+.ui-dialog-danger .ui-dialog-icon {
+  color: var(--high-text);
+}
+
+.ui-dialog-caution .ui-dialog-icon {
+  color: var(--medium-text);
+}
+
+.ui-dialog-titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-dialog-titles h2 {
+  margin: 0;
+  font-size: var(--fs-heading);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ui-dialog-titles p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 2px 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+
+.ui-dialog-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin: -2px -6px 0 0;
+  border-radius: var(--r-sm);
+  color: var(--text-3);
+}
+
+.ui-dialog-close:not(:disabled):hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.ui-dialog-close:disabled {
+  opacity: 0.4;
+}
+
+.ui-dialog-body {
+  min-height: 0;
+}
+
+.ui-dialog-body-scroll {
+  display: grid;
+  gap: var(--s-4);
+  align-content: start;
+  padding: 0 var(--s-5) var(--s-5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The content lays out the area itself: its own bars, its own scrolling region. */
+.ui-dialog-body-fill {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ui-dialog-body-scroll > p {
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.ui-dialog-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-5);
+  border-top: 1px solid var(--border);
+}
+
+/* A leading action (Test) and its result sit at the start; the closing buttons stay at the end. */
+.ui-dialog-foot-start {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+@media (max-width: 600px) {
+  .ui-dialog-backdrop {
+    padding: var(--s-3);
+  }
+
+  .ui-dialog {
+    max-height: calc(100dvh - 24px);
+  }
+
+  .ui-dialog-head {
+    padding: var(--s-4) var(--s-4) var(--s-3);
+  }
+
+  .ui-dialog-body {
+    padding: 0 var(--s-4) var(--s-4);
+  }
+
+  .ui-dialog-foot {
+    padding: var(--s-3) var(--s-4);
+  }
+}

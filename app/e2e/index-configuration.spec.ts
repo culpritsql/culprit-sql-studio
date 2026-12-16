@@ -44,7 +44,7 @@ test("Health folds and pages parents, and preserves exact individual partition v
   await expect(region.locator("details[open]")).toHaveCount(0);
   await region.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("index-configuration-folded-desktop.png") });
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).focus();
+  await region.locator(".evidence-head").first().focus();
   await page.keyboard.press("Enter");
   await expect(region.locator("article")).toHaveCount(10);
   const first = region.locator("article").first();
@@ -56,7 +56,7 @@ test("Health folds and pages parents, and preserves exact individual partition v
   await page.keyboard.press("Enter");
   await expect(first.getByText("ROW (1)", { exact: true })).toBeVisible();
   await expect(first.getByText("9007199254741993", { exact: true })).toBeVisible();
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(region.locator("article")).toHaveCount(2);
   await page.setViewportSize({ width: 390, height: 844 });
   await region.locator("article").first().scrollIntoViewIfNeeded();

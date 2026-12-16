@@ -4,6 +4,7 @@ import type { StorageReport } from "./reports";
 import { t } from "../../lib/i18n";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
 import { ObservationList, ObservationReadQualifications } from "../../components/ObservationList";
+import { ReadPeriod } from "../../components/ui/When";
 
 /** Exact values, native populations and file-size meanings come from the shared Rust interpretation. */
 export function StorageEvidence({ report }: { report: StorageReport }) {
@@ -14,10 +15,7 @@ export function StorageEvidence({ report }: { report: StorageReport }) {
       source={t("view.storage.title")}
       report={report}
       scope={t("view.storage.scope")}
-      time={t("ui.memory_failures.read_between", {
-        from: bounds.observed_from,
-        until: bounds.observed_until,
-      })}
+      time={<ReadPeriod from={bounds.observed_from} until={bounds.observed_until} />}
       renderEntry={renderStorageEntry}
     >
       {report.file_summary && <FileCensus key={JSON.stringify(report.file_summary)} summary={report.file_summary} />}

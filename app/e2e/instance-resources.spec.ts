@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import { openConnection, waitForReport } from "./demo";
+import { exactTime } from "./evidence";
 
 async function openResourceEvidence(page: Page, name: "exact" | "cpu_exact" | "schedulers_limited" | "cpu_profile_exact" | "cpu_profile_manypools") {
   await openConnection(page, "mssql-demo");
@@ -22,7 +23,7 @@ test("native instance resource evidence is folded and shows exact independent fi
   const region = page.getByRole("region", { name: english["view.instance_resources.title"], exact: true });
   await expect(region).toBeVisible();
   await expect(region.locator("details[open]")).toHaveCount(0);
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   await expect(region.locator("article")).toHaveCount(6);
   await expect(region.getByText("9007199254740993", { exact: true })).toBeVisible();
   await expect(region.getByText("0", { exact: true }).first()).toBeVisible();
@@ -37,9 +38,9 @@ test("process CPU totals keep their own folded point alongside the independent m
   await openResourceEvidence(page, "cpu_exact");
   const cpu = page.getByRole("region", { name: english["view.process_cpu.title"], exact: true });
   await expect(cpu).toBeVisible();
-  await expect(cpu).toContainText("2020-01-01T12:00:00.5Z");
+  await expect(exactTime(cpu, "2020-01-01T12:00:00.5Z")).toBeAttached();
   await expect(cpu.locator("details[open]")).toHaveCount(0);
-  await cpu.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await cpu.locator(".evidence-head").first().click();
   await expect(cpu.getByText("9007199254740993", { exact: true })).toBeVisible();
   await expect(cpu.locator(".sig-dot")).toHaveCount(0);
   await expect(page.getByRole("region", { name: english["view.instance_resources.title"], exact: true })).toBeVisible();
@@ -51,7 +52,7 @@ test("individual scheduler rows use the folded paged observation surface on a na
   const region = page.getByRole("region", { name: english["view.schedulers.title"], exact: true });
   await expect(region).toBeVisible();
   await expect(region.locator("details[open]")).toHaveCount(0);
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   await expect(region.locator("article")).toHaveCount(10);
   await expect(region.getByRole("heading", { name: "Scheduler 0", exact: true })).toBeVisible();
   await expect(region.getByText("work_queue_count", { exact: true }).first()).toBeVisible();
@@ -62,7 +63,7 @@ test("individual scheduler rows use the folded paged observation surface on a na
     { exact: true },
   ).first()).toBeVisible();
   await expect(region.getByText("9007199254740993", { exact: true }).first()).toBeVisible();
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(region.getByRole("heading", { name: "Scheduler 10", exact: true })).toBeVisible();
   await expect(region.getByRole("heading", { name: "Scheduler 0", exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -76,7 +77,7 @@ test("selected boxed CPU originals are folded and keyboard accessible on a narro
   await openResourceEvidence(page, "cpu_profile_exact");
   const interval = page.getByRole("region", { name: english["view.process_cpu.interval.title"], exact: true });
   await expect(interval).toBeVisible();await expect(interval.locator("details[open]")).toHaveCount(0);
-  const toggle = interval.getByText(english["ui.retained_failures.observations"], { exact: true });
+  const toggle = interval.locator(".evidence-head").first();
   await toggle.focus();await page.keyboard.press("Enter");await expect(interval.getByText("4000", { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });expect(await interval.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await interval.screenshot({ path: info.outputPath("boxed-cpu-interval-narrow.png") });
@@ -86,9 +87,9 @@ test("selected boxed CPU originals are folded and keyboard accessible on a narro
 test("native CPU pool pagination preserves the original later rows without a layout or calculation fork", async ({ page }, info) => {
   await openResourceEvidence(page, "cpu_profile_manypools");
   const pools = page.getByRole("region", { name: english["view.process_cpu.population.pools"], exact: true }).first();
-  await pools.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await pools.locator(".evidence-head").first().click();
   await expect(pools.locator("article")).toHaveCount(10);
-  await pools.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await pools.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(pools.getByRole("heading", { name: english["view.process_cpu.pool.title"].replace("{id}", "11"), exact: true })).toBeVisible();
   await expect(pools.locator("article")).toHaveCount(2);
   await page.setViewportSize({ width: 390, height: 844 });

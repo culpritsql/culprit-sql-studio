@@ -1,0 +1,32 @@
+/* An id is copied, not read: a quiet chip, cut to fit, the whole value on hover. */
+.id-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  min-width: 0;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  background: var(--sunken);
+  color: var(--text-3);
+  font: 400 var(--fs-micro)/1 var(--mono);
+  vertical-align: middle;
+}
+
+.id-chip:hover {
+  color: var(--text-2);
+  background: var(--active);
+}
+
+.id-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.id-chip svg {
+  flex: none;
+  opacity: 0.7;
+}

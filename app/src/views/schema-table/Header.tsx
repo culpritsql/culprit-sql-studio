@@ -3,7 +3,7 @@ import { ChevronRight, Copy } from "lucide-react";
 import { useState } from "react";
 import { TableFact as Fact } from "../../components/EvidenceLayout";
 import { TableSignalFacts } from "../report-evidence";
-import { enginePanels, NativeSchemaTableHeaderPanels } from "../engine-panels";
+import { enginePanels, NativeSchemaTableHeaderPanels, NativeSchemaTableTags } from "../engine-panels";
 import type { Report } from "../../gen/Report";
 import type { TableStat } from "../../gen/TableStat";
 import { copyAndTell } from "../../lib/clipboard";
@@ -73,6 +73,7 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
             {h.label}
           </span>
         ))}
+        <NativeSchemaTableTags report={report} table={table} sourceState={tableSourceState} />
       </div>
       <div className="td-facts">
         <Fact label={t("common.metric.rows")} value={count(table.rows)} />

@@ -52,7 +52,8 @@ test("resource ranking opens a successful execution from the saved scan", async 
   };
   Object.assign(query, { costs: { ...query.costs, clickhouse: resources } });
   await showSnapshot(page, fromRust<Snapshot>(snapshot), "queries");
-  await page.getByRole("combobox",{name:"Rank by"}).selectOption("memory");
+  await page.getByRole("button",{name:"Choose the measure column"}).click();
+  await page.getByRole("menuitemradio",{name:"Largest execution memory"}).click();
   await page.getByText(/^Inspect execution ·/).click();
   await expect(page.getByText("successful-example",{exact:true})).toBeVisible();
   await expect(page.getByText("SelectedMarks",{exact:true})).toBeVisible();
@@ -93,7 +94,7 @@ test("query details label the plan returned for each selected family", async ({ 
     };
   }, { path: "/src/lib/api.ts", sample });
   await page.getByRole("tab", { name: /^Plan/ }).click();
-  const source = page.locator(".query-detail .plan-source");
+  const source = page.locator(".query-detail .pv-kind-label");
   await expect(source).toHaveText("Actual plan");
   const rows = page.locator("tr.row");
   await rows.nth(1).click();
@@ -131,7 +132,7 @@ test("browsing query plans waits for the previous lookup and shows the final sel
   await expect.poll(async () => (await calls()).length).toBe(2);
   const last = (await calls())[1]!;
   await expect(page.locator(".query-detail .notice")).toContainText(last);
-  await expect(page.locator(".query-detail .crumbs")).toContainText(last);
+  await expect(page.locator(".query-detail .qd-meta .id-chip")).toHaveAttribute("title", `${last} · click to copy`);
   await page.getByRole("button", { name: "Try again" }).click();
   await expect.poll(async () => (await calls()).length).toBe(3);
   expect((await calls())[2]).toBe(last);

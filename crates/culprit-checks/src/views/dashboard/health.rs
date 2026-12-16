@@ -9,7 +9,7 @@ use culprit_model::{
 };
 
 use super::evidence::{DashboardFindings, DashboardReadings};
-use super::{severity_status, signal_status, signal_value};
+use super::{severity_status, signal_value};
 use culprit_model::reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus};
 
 /// Engine-specific observations may supply either tile or an additional failures or statistics reading.
@@ -125,19 +125,12 @@ impl DashboardReadings<'_> {
             }
             items.push(item);
         }
-        items.extend(signals.iter().take(8).map(|s| {
-            let mut item = TileItem::new(ItemKind::Signal, s.key.clone(), s.label.clone());
-            item.value = Some(signal_value(s));
-            item.status = Some(signal_status(s.status));
-            item
-        }));
+        let (rows, scope) = super::signal_tiles::signal_rows(signals.iter().take(8).copied());
+        items.extend(rows);
         let mut tile = Tile::new(TileKey::Health, status, takeaway);
+        tile.scope = scope;
         let more = (bad + watch).saturating_sub(1);
-        tile.detail = if more > 0 {
-            Some(t!("view.dashboard.health.more", n = more, count = more.to_string()))
-        } else {
-            Some(t!("view.dashboard.health.periods"))
-        };
+        tile.detail = (more > 0).then(|| t!("view.dashboard.health.more", n = more, count = more.to_string()));
         let healthy = graded - bad - watch;
         tile.metrics = vec![
             TileMetric::measured(

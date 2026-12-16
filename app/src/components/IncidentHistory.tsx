@@ -1,3 +1,4 @@
+import { FileUp } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { IncidentHistoryReport } from "../gen/IncidentHistoryReport";
 import type { IncidentHistoryEntry } from "../gen/IncidentHistoryEntry";
@@ -7,6 +8,7 @@ import { digits } from "../lib/format";
 import { t, useLanguage } from "../lib/i18n";
 import { NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
+import "./incident-import.css";
 
 const text = (value: string) => contextPreview(value).text;
 type OpenArtifact = (signal: AbortSignal) => Promise<IncidentHistoryReport | null>;
@@ -43,15 +45,14 @@ function IncidentHistorySelection({ open }: { open: OpenArtifact }) {
       }
     }
   }
+  // Out of the way at the foot of Health: a quiet action, its explanation on hover, and the artifact once chosen.
   return (
-    <section className="operational-health" aria-label={t("view.incident_history.import.section")}>
-      <h3>{t("view.incident_history.import.section")}</h3>
-      <p className="muted">{t("view.incident_history.import.intro")}</p>
-      <button type="button" className="btn" onClick={() => void select()} aria-busy={busy}>
-        {busy ? t("view.incident_history.import.replace") : t("view.incident_history.import.open")}
-      </button>
-      {error && <p role="alert">{text(error)}</p>}
+    <section className="incident-import" aria-label={t("view.incident_history.import.section")}>
       {report && <IncidentHistory report={report} />}
+      {error && <p className="incident-import-error" role="alert">{text(error)}</p>}
+      <button type="button" className="btn ghost small incident-import-open" title={t("view.incident_history.import.intro")} onClick={() => void select()} aria-busy={busy}>
+        <FileUp size={13} aria-hidden /> {busy ? t("view.incident_history.import.replace") : t("view.incident_history.import.open")}
+      </button>
     </section>
   );
 }

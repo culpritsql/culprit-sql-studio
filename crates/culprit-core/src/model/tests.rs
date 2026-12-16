@@ -843,6 +843,7 @@ fn selecting_from_live_preserves_the_original_route_and_refuses_ambiguous_or_unq
     }))
     .unwrap();
     let original = LiveState {
+        idle_in_transaction: Vec::new(),
         activity_census: None,
         session_census: None,
         notes: vec![],

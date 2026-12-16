@@ -1,0 +1,19 @@
+/* An archive's square, where a connection shows its engine badge. */
+.archive-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: var(--r-sm);
+  background: var(--active);
+  color: var(--text-2);
+}
+
+.archive-mark-sm {
+  width: 22px;
+  height: 22px;
+}
+
+.archive-mark-md {
+  width: 28px;
+  height: 28px;
+}

@@ -3,6 +3,7 @@ import type { DatabasePropertiesReport } from "./reports";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationSourceIssue } from "../../components/ObservationList";
+import { ReadPeriod } from "../../components/ui/When";
 
 /** The shared Rust view owns every native meaning; this disclosure only presents its original fields. */
 export function DatabaseProperties({ report }: { report: DatabasePropertiesReport }) {
@@ -14,7 +15,7 @@ export function DatabaseProperties({ report }: { report: DatabasePropertiesRepor
     <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>{t("view.database_properties.details")}</summary>
       {expanded && <>
-        {bounds && <p className="muted">{t("ui.memory_failures.read_between", { from: bounds.observed_from, until: bounds.observed_until })}</p>}
+        {bounds && <p className="muted"><ReadPeriod from={bounds.observed_from} until={bounds.observed_until} /></p>}
         <dl><NativeValue label={t("view.database_properties.native_database_id")} value={report.native_database_id} />
           <NativeValue label={t("view.database_properties.native_clock")} value={report.observed_at} /></dl>
         <DatabasePropertyFields report={report} />

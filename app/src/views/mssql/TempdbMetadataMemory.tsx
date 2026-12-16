@@ -3,13 +3,14 @@ import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
+import { ReadPeriod } from "../../components/ui/When";
 
 /** The Rust report already qualified the original native owner, clocks and usage semantics. */
 export function TempdbMetadataMemory({ report }: { report: TempdbMetadataMemoryReport }) {
   const bounds = report.context.kind === "native" ? report.context.context : report.context;
   return <ObservationList collapseEntries source={t("provider.mssql.source.tempdb_metadata_memory")}
     report={{ ...report, source_reason: null }} scope={t("ui.tempdb_metadata_memory.scope")}
-    time={t("ui.memory_failures.read_between", { from: bounds.observed_from, until: bounds.observed_until })}
+    time={<ReadPeriod from={bounds.observed_from} until={bounds.observed_until} />}
     renderEntry={(entry) => <article className="operational-card" key={entry.observation_key}>
       <h4><code>{entry.native_type_name}</code></h4>
       <dl>

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import { openConnection, waitForReport } from "./demo";
+import { exactTime, openEvidence } from "./evidence";
 
 async function setStorage(page: Page, name: "file_census_large" | "file_census_unknown_basis" | "file_census_denied") {
   await page.evaluate(async ({ storePath, fixturePath, name }) => {
@@ -21,6 +22,7 @@ test("original file census is folded, keyboard accessible, exact before row limi
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: english["view.storage.title"], exact: true });
   const census = region.locator("details.storage-file-census");
+  await openEvidence(region);
   await expect(census).toBeVisible();
   await expect(census).not.toHaveAttribute("open");
   await census.locator(":scope > summary").focus();
@@ -33,9 +35,8 @@ test("original file census is folded, keyboard accessible, exact before row limi
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await census.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await census.screenshot({ path: info.outputPath("database-file-census-narrow.png") });
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
   const log = region.locator("article").filter({ has: page.getByRole("heading", { name: english["view.storage.population.log"], exact: true }) });
-  await expect(log.getByText("2020-01-01T12:00:00.75Z", { exact: true })).toBeVisible();
+  await expect(exactTime(log, "2020-01-01T12:00:00.75Z")).toBeVisible();
   await expect(log.getByText("196608", { exact: true })).toBeVisible();
   await setStorage(page, "file_census_unknown_basis");
   await expect(census).not.toHaveAttribute("open");

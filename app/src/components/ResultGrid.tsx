@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Copy, PanelRightOpen } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Copy, PanelRightOpen } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ResultSet } from "../gen/ResultSet";
 import type { ColumnSort } from "../gen/ColumnSort";
@@ -7,6 +7,7 @@ import { t, useLanguage } from "../lib/i18n";
 import { cellText, columnType, resultPageSize, rowTsv, valuePreview, type ResultCell } from "../lib/result-values";
 import { ResultInspector } from "./ResultInspector";
 import { ResultExportMenu } from "./ResultExportMenu";
+import { Menu, MenuItem } from "./ui/Menu";
 import "./result-grid.css";
 
 const NUMERIC = /^(tiny|small|medium|big)?int|^int|^integer|^numeric|^decimal|^real|^float|^double|^money|^smallmoney|^bit\b|^serial|^bigserial/i;
@@ -67,11 +68,14 @@ export function ResultGrid({ result, types, summary, order, onSort, sortDisabled
       <span className="muted rg-summary" title={summary}>{summary ?? (result.truncated ? t("ui.result_grid.rows_more", { count: result.rows.length }) : t("ui.result_grid.rows", { count: result.rows.length }))}</span>
       <div className="rg-actions">
         <button type="button" className="btn ghost" disabled={!result.rows.length || !result.columns.length} onClick={inspect} title={t("ui.result_grid.inspect_title")}><PanelRightOpen size={13} /> {t("ui.result_grid.inspect")}</button>
-        {selected && <>
-          <button type="button" className="btn ghost" onClick={() => void copyValue()}><Copy size={12} /> {t("ui.result_grid.copy_value")}</button>
-          <button type="button" className="btn ghost" onClick={() => void copyAndTell(header + "\n" + rowTsv(result, selected.row), t("ui.result_grid.row_copied"))}><Copy size={12} /> {t("ui.result_grid.copy_row")}</button>
-        </>}
-        <button type="button" className="btn ghost" onClick={() => void copyAndTell([header, ...result.rows.map((_, row) => rowTsv(result, row))].join("\n"), t("ui.result_grid.all_copied", { count: result.rows.length }))}><Copy size={12} /> {t("ui.result_grid.copy_all")}</button>
+        {result.columns.length > 0 && (
+          <Menu label={t("ui.result_grid.copy")} nameFromContent triggerClassName="btn ghost" align="end"
+            trigger={<><Copy size={12} /> {t("ui.result_grid.copy")} <ChevronDown size={11} aria-hidden /></>}>
+            <MenuItem disabled={!selected} onSelect={() => void copyValue()}>{t("ui.result_grid.copy_value")}</MenuItem>
+            <MenuItem disabled={!selected} onSelect={() => { if (selected) void copyAndTell(header + "\n" + rowTsv(result, selected.row), t("ui.result_grid.row_copied")); }}>{t("ui.result_grid.copy_row")}</MenuItem>
+            <MenuItem disabled={!result.rows.length} onSelect={() => void copyAndTell([header, ...result.rows.map((_, row) => rowTsv(result, row))].join("\n"), t("ui.result_grid.all_copied", { count: result.rows.length }))}>{t("ui.result_grid.copy_all")}</MenuItem>
+          </Menu>
+        )}
         <ResultExportMenu result={result} />
       </div>
     </div>
@@ -143,11 +147,11 @@ export function ResultGrid({ result, types, summary, order, onSort, sortDisabled
       </table>
       {!result.rows.length && <div className="rg-empty">{t("ui.result_grid.empty")}</div>}
     </div>
-    <footer className="rg-footer">
-      <span className="muted">{result.rows.length ? t("ui.result_grid.range", { first: start + 1, last: end, count: result.rows.length }) : t("ui.result_grid.zero_rows")}{result.truncated && ` · ${t("ui.result_grid.partial")}`}</span>
-      <span className="rg-hint">{t("ui.result_grid.hint")}</span>
-      {result.rows.length > pageSize && <div className="rg-pages"><button type="button" className="icon-btn" aria-label={t("ui.result_grid.previous_page")} disabled={current.page === 0} onClick={() => changePage(current.page - 1)}><ChevronLeft size={14} /></button><span>{current.page + 1} / {Math.ceil(result.rows.length / pageSize)}</span><button type="button" className="icon-btn" aria-label={t("ui.result_grid.next_page")} disabled={end === result.rows.length} onClick={() => changePage(current.page + 1)}><ChevronRight size={14} /></button></div>}
-    </footer>
+    {/* The bar states the row count and whether it is partial; the footer only pages. */}
+    {result.rows.length > pageSize && <footer className="rg-footer">
+      <span className="muted">{t("ui.result_grid.range", { first: start + 1, last: end, count: result.rows.length })}</span>
+      <div className="rg-pages"><button type="button" className="icon-btn" aria-label={t("ui.result_grid.previous_page")} disabled={current.page === 0} onClick={() => changePage(current.page - 1)}><ChevronLeft size={14} /></button><span>{current.page + 1} / {Math.ceil(result.rows.length / pageSize)}</span><button type="button" className="icon-btn" aria-label={t("ui.result_grid.next_page")} disabled={end === result.rows.length} onClick={() => changePage(current.page + 1)}><ChevronRight size={14} /></button></div>
+    </footer>}
     {current.inspecting && selected && <ResultInspector result={result} cell={selected} types={types} onSelect={(cell) => select(cell, true)} onClose={() => setSelection({ ...current, inspecting: false })} />}
   </div>;
 }

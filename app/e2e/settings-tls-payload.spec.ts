@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { cardAction } from "./demo";
 import { join } from "node:path";
 import english from "../../locales/en.json" with { type: "json" };
 import type { ConnectionSettings } from "../src/gen/ConnectionSettings";
@@ -107,14 +108,14 @@ async function install(page: Page, fixture: Fixture = "normal", refusal?: Refusa
 const recorded = (page: Page) => page.evaluate(() => (window as unknown as { settingsRecorded: Recorded }).settingsRecorded);
 
 async function settings(page: Page, name = "pg-demo") {
-  await page.getByRole("button", { name: `Edit connection settings for ${name}`, exact: true }).click();
+  await cardAction(page, name, "Edit connection");
   return page.getByRole("dialog", { name: "Edit connection", exact: true });
 }
 
 test("an environment-only edit sends no TLS object and keeps the saved certificate policy", async ({ page }) => {
   await install(page);
   const dialog = await settings(page);
-  await dialog.getByRole("radio", { name: "staging", exact: true }).click();
+  await dialog.getByRole("radio", { name: english["ui.environments.staging"], exact: true }).click();
   await dialog.getByRole("button", { name: "Test connection", exact: true }).click();
   await expect.poll(async () => (await recorded(page)).tests).toEqual([{ environment: "staging" }]);
   await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
@@ -264,7 +265,7 @@ async function expectCertificateNotice(alert: Locator, hint: string) {
 async function expectRawRefusal(page: Page) {
   const form = page.locator(".new-conn");
   await expect(form.locator(".connection-security")).toHaveCount(0);
-  await expect(form.locator(".tag.good")).toHaveCount(0);
+  await expect(form.locator(".test-result-ok")).toHaveCount(0);
 }
 
 async function expectParseRefusal(page: Page, hint: string | null) {

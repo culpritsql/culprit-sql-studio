@@ -5,6 +5,9 @@ import { api, errorMessage } from "../lib/api";
 import { t } from "../lib/i18n";
 import { requestPasswordPrompt } from "../lib/password-prompt";
 import { NativeErrorDetail } from "./NativeErrorDetail";
+import { BusyLabel } from "./ui/BusyLabel";
+import { StatePanel } from "./ui/StatePanel";
+import "./password-needed.css";
 import { loadConnections, prepareScan } from "../lib/store";
 
 /** The password inside a pasted connection URL (postgres://user:secret@host/db), or the text itself. */
@@ -66,32 +69,25 @@ export function PasswordNeeded({ connection, message, nativeDetail }: { connecti
     }
   };
 
+  const note = error ?? message;
   return (
-    <div className="empty">
-      <div className="password-needed">
-        <KeyRound size={18} />
-        <h3>{t("ui.password_needed.title", { connection: connection.name })}</h3>
-        <p className="muted">
-          {connection.user != null
-            ? t("ui.password_needed.explain", { user: connection.user, host: connection.host })
-            : t("ui.password_needed.explain_saved_user", { host: connection.host })}
-        </p>
-        {canPrompt && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void save();
-            }}
-          >
-            <input type="password" autoFocus value={value} placeholder={t("ui.password_needed.placeholder")} onChange={(e) => setValue(e.target.value)} autoComplete="off" spellCheck={false} />
-            <button className="btn primary" type="submit" disabled={!value.trim() || busy}>
-              {busy ? t("ui.password_needed.signing_in") : t("ui.password_needed.save_and_scan")}
-            </button>
-          </form>
-        )}
-        {(error ?? message) && <p className="muted small">{error ?? message}</p>}
-        {!error && <NativeErrorDetail text={nativeDetail} />}
-      </div>
-    </div>
+    <StatePanel icon={<KeyRound size={18} />} title={t("ui.password_needed.title", { connection: connection.name })}
+      actions={canPrompt && (
+        <form className="password-needed-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <input type="password" autoFocus value={value} aria-label={t("ui.password_needed.placeholder")} placeholder={t("ui.password_needed.placeholder")}
+            onChange={(e) => setValue(e.target.value)} autoComplete="off" spellCheck={false} />
+          <button className="btn primary" type="submit" disabled={!value.trim() || busy}>
+            <BusyLabel busy={busy} label={t("ui.password_needed.save_and_scan")} busyLabel={t("ui.password_needed.signing_in")} />
+          </button>
+        </form>
+      )}
+      details={!error && <NativeErrorDetail text={nativeDetail} />}>
+      <p>
+        {connection.user != null
+          ? t("ui.password_needed.explain", { user: connection.user, host: connection.host })
+          : t("ui.password_needed.explain_saved_user", { host: connection.host })}
+      </p>
+      {note && <p className={error ? "password-needed-error" : "password-needed-note"} role={error ? "alert" : undefined}>{note}</p>}
+    </StatePanel>
   );
 }

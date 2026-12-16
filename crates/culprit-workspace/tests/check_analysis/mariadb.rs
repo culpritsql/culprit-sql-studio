@@ -257,7 +257,7 @@ fn lock_time_mariadb_makes_of_a_logged_run_is_not_waiting() {
 }
 
 // The saved demo: scan-heavy:shop.orders counted the GROUP BY over every row (375c, no WHERE: temp-spill's) with the
-// statements whose filter has no index, at "93% of DB time", told it to "index the columns in their WHERE clause", and
+// statements whose filter has no index, at "93% of database time", told it to "index the columns in their WHERE clause", and
 // said "explain the statements below" where the statements are listed above the fix.
 #[test]
 fn a_statement_with_no_where_is_not_told_to_index_its_filter() {

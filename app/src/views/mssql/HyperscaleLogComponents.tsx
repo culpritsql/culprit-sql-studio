@@ -2,12 +2,13 @@ import type { HyperscaleLogComponentReport } from "./reports";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
+import { ReadPeriod } from "../../components/ui/When";
 
 /** Rust retains independent native component reports; rendering never computes a catch-up ETA. */
 export function HyperscaleLogComponents({ report }: { report: HyperscaleLogComponentReport }) {
   return <ObservationList collapseEntries source={t("view.hyperscale_log_components.source")} report={report}
     scope={t("view.hyperscale_log_components.scope")}
-    time={t("ui.memory_failures.read_between", { from: report.context.observed_from, until: report.context.observed_until })}
+    time={<ReadPeriod from={report.context.observed_from} until={report.context.observed_until} />}
     renderEntry={(entry) => <article className="operational-card" key={entry.observation_key}>
       <h4>{entry.title}</h4><p>{entry.explanation}</p>
       <dl>

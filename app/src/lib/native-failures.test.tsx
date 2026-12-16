@@ -7,7 +7,9 @@ import { jobsEvidence, mysqlEventEvidence } from "../test/jobs";
 import { ENGINES } from "./engines";
 import type { Observation } from "../gen/Observation";
 import { RetainedNativeFailures } from "../views/report-evidence";
-import { NativeFailureSourceIssue, nativeFailureReadIssue } from "../components/RetainedNativeFailures";
+import { nativeFailureReadIssue } from "../components/RetainedNativeFailures";
+import { EvidenceOrIssue } from "../components/EvidenceOrIssue";
+import { t } from "./i18n";
 import type { EngineFact } from "../gen/EngineFact";
 import type { DiagnosticSourceKind } from "../gen/DiagnosticSourceKind";
 import type { RetainedFailureReport } from "../gen/RetainedFailureReport";
@@ -141,10 +143,10 @@ test("native connection zero stays distinct from SQL NULL without inventing a se
 test("native observations are collapsed and paged by shared presentation rather than flooding Health", () => {
   const positions = Array.from({ length: 11 }, (_, position) => position);
   const html = show(evidence(positions), explanation(positions));
-  expect(html).toContain("<details><summary>Inspect retained observations</summary>");
+  expect(html).toContain('<details class="evidence"><summary class="evidence-head">');
   expect(html).not.toContain("<details open");
   expect(html.match(/class="operational-card"/g)).toHaveLength(10);
-  expect(html).toContain("Observations 1–10 of 11");
+  expect(html).toContain("1–10 of 11");
   expect(html).toContain("11 retained diagnostic records");
 });
 
@@ -166,7 +168,7 @@ test("failed and explicitly unsupported requested source profiles remain visible
   const notApplicable: SourceOutcome = { ...unavailable, state: "not-applicable", reason: { text: "The native source does not apply to this product." } };
   expect(nativeFailureReadIssue(undefined, [notApplicable])).toBeUndefined();
   expect(nativeFailureReadIssue(undefined, [notApplicable], true)).toBe(notApplicable);
-  const html = renderToStaticMarkup(<NativeFailureSourceIssue source={notApplicable} />);
+  const html = renderToStaticMarkup(<EvidenceOrIssue title={t("view.native_failures.title")} issue={notApplicable} />);
   expect(html).toContain('aria-label="Retained native diagnostics"');
   expect(html).toContain("This source is not available for the requested profile.");
   expect(html).toContain("does not apply to this product");

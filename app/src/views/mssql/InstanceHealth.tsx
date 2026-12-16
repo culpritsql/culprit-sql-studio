@@ -3,7 +3,7 @@ import { CounterRatios } from "./CounterRatios";
 import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIssue } from "../../components/ObservationList";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
-import type { HealthSection } from "../../components/Health";
+import type { HealthSection } from "../../components/HealthEvidence";
 import type { InstanceHealthProps } from "../health-evidence";
 import { InstanceResources } from "./InstanceResources";
 import { PerformanceCounters } from "./PerformanceCounters";

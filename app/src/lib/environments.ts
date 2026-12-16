@@ -4,6 +4,12 @@ import { t } from "./i18n";
 
 export const ENVIRONMENT_ORDER: Environment[] = ["production", "staging", "development", "local"];
 
+/** An environment's name, the same everywhere it is shown (group headings, chips, pickers, tooltips), in the app's
+ * language. */
+export function environmentLabel(environment: Environment): string {
+  return ENVIRONMENT_LABEL[environment] ?? environment;
+}
+
 /** Each environment's name, read in the app's language each time it is shown. */
 export const ENVIRONMENT_LABEL: Record<Environment, string> = {
   get production() {

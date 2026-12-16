@@ -32,7 +32,7 @@ test("independent table-memory originals stay folded and page exact native value
   await expect(region.locator("details[open]")).toHaveCount(0);
   await expect(cards).toHaveCount(10);
   await expect(cards.first()).not.toBeVisible();
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   await expect(cards.first().getByRole("heading", { name: "dbo.original-table-0" })).toBeVisible();
   await expect(cards.first().getByText("9007199254740993", { exact: true })).toBeVisible();
   await expect(cards.first().getByText("0", { exact: true })).toBeVisible();
@@ -41,7 +41,7 @@ test("independent table-memory originals stay folded and page exact native value
   expect(await region.innerHTML()).not.toContain("private-original-host");
   expect(await region.innerHTML()).not.toContain("private-process-and-database");
   await cards.first().screenshot({ path: info.outputPath("table-memory-desktop.png") });
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(3);
   await expect(cards.first().getByRole("heading", { name: "dbo.original-table-10" })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -54,7 +54,7 @@ test("withdrawn table-memory originals retain unavailable history without measur
   await inject(page, true);
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: english["view.table_memory.title"], exact: true }).first();
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   await expect(region).toContainText(english["view.table_memory.sharing_withheld"]);
   await expect(region).not.toContainText("original-table-0");
   await expect(region).not.toContainText("9007199254740993");

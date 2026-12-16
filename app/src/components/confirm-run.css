@@ -1,0 +1,51 @@
+/* A change about to run on production: what it warns about, the statement, and the name to type. */
+.confirm-run-warning {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: var(--s-2) 10px;
+  border-radius: var(--r-sm);
+  background: var(--high-bg);
+  color: var(--high-text);
+  font-size: var(--fs-ui);
+  font-weight: 500;
+}
+
+.confirm-run-warning > span {
+  color: var(--text-2);
+  font-weight: 400;
+}
+
+.confirm-run-sql {
+  max-height: 220px;
+  margin: 0;
+  padding: 10px var(--s-3);
+  overflow: auto;
+  border-radius: var(--r-sm);
+  background: var(--code-bg);
+  font-family: var(--mono);
+  font-size: var(--fs-meta);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.confirm-run-type {
+  display: grid;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: var(--fs-ui);
+}
+
+.confirm-run-type input {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  font-family: var(--mono);
+}
+
+.confirm-run-type input:focus {
+  border-color: var(--focus);
+  outline: none;
+}

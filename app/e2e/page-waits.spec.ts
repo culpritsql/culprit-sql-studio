@@ -5,6 +5,7 @@ import type { PageWaitSnapshot } from "../src/views/mssql/facts";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import { PAGE_AFTER, PAGE_BEFORE, PAGE_EARLIER, PAGE_FROM, PAGE_SOURCE, PAGE_UNTIL, pageEvidence, pageReport, pageTaskWait, pageWait, recordedPageIncident, recordedPageRequest } from "../src/test/page-waits";
 import { openConnection, waitForReport } from "./demo";
+import { exactTime, openAbout, openEvidence } from "./evidence";
 
 const TITLE = english["view.page_waits.title"];
 
@@ -62,6 +63,7 @@ test("recorded waits survive an empty current read with bounded lazy SQL and a f
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: TITLE, exact: true });
   const recorded = region.locator(".recorded-page-wait");
+  await openEvidence(region);
   await expect(recorded).toBeVisible();
   await expect(recorded).toContainText(english["view.page_waits.recorded.qualification"]);
   await expect(recorded).toContainText("observed-label");
@@ -107,7 +109,7 @@ test("parallel workers retain separate task waits and unverified owner fields be
   const region = page.getByRole("region", { name: TITLE, exact: true });
   await expect(region).toBeVisible();
   await expect(region.locator("details[open]")).toHaveCount(0);
-  await region.getByText("Inspect retained page waits", { exact: true }).click();
+  await openEvidence(region);
   const cards = region.locator("article");
   await expect(cards).toHaveCount(2);
   await expect(region).not.toContainText(english["ui.memory_failures.missing_row"]);
@@ -145,16 +147,16 @@ test("earlier task SQL stays behind its own disclosure and never becomes later S
   await inject(page, pageEvidence([row]), report, source);
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: TITLE, exact: true });
-  await region.getByText(english["ui.page_waits.inspect"], { exact: true }).click();
+  await openEvidence(region);
   const card = region.locator("article").first();
   await card.getByText(english["ui.memory_failures.investigation"], { exact: true }).click();
   const context = card.locator(".recorded-page-request");
   await expect(context).not.toHaveAttribute("open");
   await context.getByText(english["view.page_waits.recorded_request.title"], { exact: true }).click();
-  await expect(context).toContainText(PAGE_EARLIER);
+  await expect(exactTime(context, PAGE_EARLIER)).toBeAttached();
   await expect(context).toContainText("earlier-application");
   await expect(context).toContainText(english["view.page_waits.recorded_request.qualification"]);
-  await expect(card).toContainText(PAGE_FROM);
+  await expect(exactTime(card, PAGE_FROM)).toBeAttached();
   await expect(card).toContainText("5:1:42");
   await expect(card).not.toContainText("native-statement-handle");
   await expect(card).not.toContainText("native-plan-handle");
@@ -191,20 +193,20 @@ test("page waits retain the original affected request and qualified metadata in 
   await expect(cards.first()).not.toBeVisible();
   await page.screenshot({ path: info.outputPath("page-waits-collapsed.png") });
 
-  await region.getByText("Inspect retained page waits", { exact: true }).click();
+  await openEvidence(region);
   const first = cards.first();
   await expect(first.getByRole("heading")).toHaveText("Affected request 0");
   await first.getByText("Investigation and native evidence", { exact: true }).click();
   await expect(first).toContainText("In-memory page contention");
   await expect(first).toContainText("PAGELATCH_EX");
   await expect(first).toContainText("5:1:42");
-  await expect(first).toContainText(PAGE_FROM);
-  await expect(first).toContainText(PAGE_UNTIL);
+  await expect(exactTime(first, PAGE_FROM)).toBeAttached();
+  await expect(exactTime(first, PAGE_UNTIL)).toBeAttached();
   await expect(first).toContainText("18446744073709551615");
   await expect(first).toContainText("9007199254740993 ms");
   await first.getByText("Native request and wait rechecks", { exact: true }).click();
-  await expect(first).toContainText(PAGE_BEFORE);
-  await expect(first).toContainText(PAGE_AFTER);
+  await expect(exactTime(first, PAGE_BEFORE)).toBeAttached();
+  await expect(exactTime(first, PAGE_AFTER)).toBeAttached();
   await expect(first).toContainText("Original wait no longer observed");
   await expect(first).toContainText("Same statement");
   await expect(first).toContainText("native-statement-handle");
@@ -226,10 +228,10 @@ test("page waits retain the original affected request and qualified metadata in 
   await expect(unresolved).toContainText("PAGEIOLATCH_SH");
   await expect(unresolved).toContainText("5:1:43");
   await expect(unresolved.getByText("Observed page and object metadata", { exact: true })).toHaveCount(0);
-  await region.getByRole("button", { name: "Next records", exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(2);
   await expect(cards.first().getByRole("heading")).toHaveText("Affected request 10");
-  await expect(region).toContainText("Observations 11–12 of 12");
+  await expect(region).toContainText("11–12 of 12");
 
   await inject(page, null, null, { source: PAGE_SOURCE, state: "unavailable", reason: { text: "The page target could not be qualified safely." } });
   await expect(region).toBeVisible();
@@ -237,6 +239,6 @@ test("page waits retain the original affected request and qualified metadata in 
   await expect(region).toContainText("Not available here");
   const reason = region.getByText("The page target could not be qualified safely.", { exact: true });
   await expect(reason).not.toBeVisible();
-  await region.getByText("What this evidence establishes", { exact: true }).click();
+  await openAbout(region);
   await expect(reason).toBeVisible();
 });

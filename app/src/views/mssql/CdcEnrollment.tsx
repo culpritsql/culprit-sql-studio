@@ -4,12 +4,13 @@ import type { TableStat } from "../../gen/TableStat";
 import { t } from "../../lib/i18n";
 import { MssqlTableCatalog } from "./MssqlTableCatalog";
 
+/** A table tracked by change data capture gets a header tag; untracked or unknown enrollment carries none. */
 export function CdcEnrollment({ engine, table, sourceState }: { engine: Engine; table: TableStat; sourceState: SourceState | null }) {
-  const tracked = table.mssql?.tracked_by_cdc ?? null;
-  return <MssqlTableCatalog engine={engine} sourceState={sourceState} title={t("view.table_cdc.title")}>
+  if (table.mssql?.tracked_by_cdc !== true) return null;
+  return <MssqlTableCatalog engine={engine} sourceState={sourceState} label={t("ui.table_tags.cdc")} title={t("view.table_cdc.title")}>
     <dl>
       <dt>{t("view.table_cdc.tracked")}</dt>
-      <dd>{tracked == null ? t("ui.indexes.columnstore.native_null") : t(tracked ? "ui.common.yes" : "ui.common.no")}</dd>
+      <dd>{t("ui.common.yes")}</dd>
     </dl>
     <p className="muted">{t("view.table_cdc.qualification")}</p>
   </MssqlTableCatalog>;

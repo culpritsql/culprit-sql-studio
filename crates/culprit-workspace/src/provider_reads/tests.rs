@@ -495,6 +495,7 @@ async fn live_provider_checks_the_census_row_cap_before_admitting_its_owner() {
     assert!(census.frame().is_ok());
     census.observations.resize(MAX_ACTIVITY_FRAME_OBSERVATIONS + 1, census.observations[0].clone());
     let live = LiveState {
+        idle_in_transaction: Vec::new(),
         taken_at: "2020-01-01T12:00:01Z".into(),
         activity_census: Some(Box::new(census)),
         session_census: None,
@@ -638,6 +639,7 @@ async fn dashboard_checks_frame_structure_then_census_ownership() {
     let mut census: ActivityCensusRead = serde_json::from_value(fixtures["postgres-worker"]["read"].clone()).unwrap();
     let mut mssql: ActivityCensusRead = serde_json::from_value(fixtures["mars"]["read"].clone()).unwrap();
     let live = LiveState {
+        idle_in_transaction: Vec::new(),
         taken_at: "2020-01-01T12:00:01Z".into(),
         activity_census: Some(Box::new(census.clone())),
         session_census: None,
@@ -704,7 +706,11 @@ async fn dashboard_checks_frame_structure_then_census_ownership() {
             if truncated {
                 census.observations.pop();
             }
-            *state.live.lock().unwrap() = Some(LiveState { activity_census: Some(Box::new(census)), ..live.clone() });
+            *state.live.lock().unwrap() = Some(LiveState {
+                idle_in_transaction: Vec::new(),
+                activity_census: Some(Box::new(census)),
+                ..live.clone()
+            });
             let reply = ws.execution().dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
             assert!(reply.live.is_none());
             assert_eq!(serde_json::to_value(reply.error.unwrap()).unwrap(), serde_json::to_value(expected).unwrap());
@@ -764,6 +770,7 @@ async fn dashboard_presents_yugabyte_census_with_its_postgres_format() {
     let report = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.report.json")).unwrap();
     let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
     *state.live.lock().unwrap() = Some(LiveState {
+        idle_in_transaction: Vec::new(),
         taken_at: "2020-01-01T12:00:01Z".into(),
         activity_census: Some(Box::new(census)),
         session_census: None,
@@ -814,6 +821,7 @@ async fn dashboard_census_can_qualify_a_session_only_from_the_saved_database_end
         connection.input = format!("postgres://reader@{endpoint}").into();
         ws.connections().replace(connection).unwrap();
         *state.live.lock().unwrap() = Some(LiveState {
+            idle_in_transaction: Vec::new(),
             taken_at: "2020-01-01T12:00:01Z".into(),
             activity_census: Some(Box::new(read.clone())),
             session_census: None,
@@ -858,6 +866,7 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
         assert!(census.live_frame().is_ok());
         let state = Arc::new(State { live_database: Some(native), ..Default::default() });
         *state.live.lock().unwrap() = Some(LiveState {
+            idle_in_transaction: Vec::new(),
             taken_at: "2020-01-01T12:00:01Z".into(),
             activity_census: Some(Box::new(census)),
             session_census: None,
@@ -906,6 +915,7 @@ async fn dashboard_rechecks_the_route_after_live_provider_finalization() {
     let report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
     let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
     *state.live.lock().unwrap() = Some(LiveState {
+        idle_in_transaction: Vec::new(),
         taken_at: "2020-01-01T12:00:01Z".into(),
         activity_census: None,
         session_census: None,

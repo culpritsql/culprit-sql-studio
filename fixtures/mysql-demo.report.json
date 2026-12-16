@@ -562,7 +562,7 @@
       "last_seen": "2026-10-11T16:00:37Z",
       "metrics": [
         {
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.40090612964473693
@@ -650,7 +650,7 @@
       "last_seen": "2026-10-11T14:19:09Z",
       "metrics": [
         {
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.4009056543313076
@@ -972,7 +972,7 @@
       "last_seen": "2026-10-11T12:07:48Z",
       "metrics": [
         {
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.11989445082158064
@@ -1062,7 +1062,7 @@
       "id": "scan-heavy:shop.orders",
       "impact": {
         "db_time_share": 0.014800847333966714,
-        "label": "1% of DB time",
+        "label": "1% of database time",
         "label_key": "support.impact.share",
         "score": 12.165873307727116,
         "time_ms_per_day": null
@@ -8535,7 +8535,7 @@
         "table": "orders"
       }
     ],
-    "headline": "13 opportunities. The top ones touch 4 min of database time over the 2 minutes since statistics were reset (84%).",
+    "headline": "13 opportunities. The top ones account for 4 min of database time over the 2 minutes since statistics were reset (84%).",
     "headline_message": {
       "kind": "sequence",
       "messages": [
@@ -9883,7 +9883,7 @@
         "table": "order_items"
       }
     ],
-    "takeaway": "The top ones touch 4 min of database time over the 2 minutes since statistics were reset (84%).",
+    "takeaway": "The top ones account for 4 min of database time over the 2 minutes since statistics were reset (84%).",
     "takeaway_message": {
       "kind": "sequence",
       "messages": [

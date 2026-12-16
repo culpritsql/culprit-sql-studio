@@ -1,5 +1,5 @@
 import { actionLabel, isActionable } from "../lib/findings";
-import { ArrowUpRight, Bot, Check, Copy, EyeOff, Flame, History, SquarePen } from "lucide-react";
+import { ArrowUpRight, Bot, Copy, EyeOff, Flame, History, SquarePen } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SignalEvidence } from "./report-evidence";
 import { CachedGrantStatement } from "./engine-panels";
@@ -22,7 +22,8 @@ import type { Report } from "../gen/Report";
 import { api } from "../lib/api";
 import { ago, count, duration, findingMetric, percent, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
-import { t } from "../lib/i18n";
+import { t, useLanguage } from "../lib/i18n";
+import { splitLead } from "../lib/finding-summary";
 import { aboutThePlan, doesRealWork, hottestStep, rowsRead } from "../lib/plan-format";
 import { figures } from "../lib/rates";
 import { setState, toast, toggleDismissed, useStore } from "../lib/store";
@@ -30,6 +31,8 @@ import { copyAndTell } from "../lib/clipboard";
 import { useCanOpenFixInEditor } from "../components/OpenFixInEditor";
 import { can } from "../lib/engines";
 import { slot, withElements } from "../lib/message-parts";
+import type { Metric } from "../gen/Metric";
+import "./finding-detail.css";
 
 function confidenceLabel(confidence: Finding["confidence"]): string {
   switch (confidence) {
@@ -89,38 +92,19 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
   return (
     <div className="detail">
       <div className="detail-inner">
-        <div className="crumbs">
-          <span className={`tag ${isActionable(finding) ? finding.severity : ""}`}>{actionLabel(finding)}</span>
-          {isActionable(finding) && <span className={`tag ${finding.severity}`}>{severityLabel(finding.severity)}</span>}
-          <span className="tag">{confidenceLabel(finding.confidence)}</span>
-          <CopyId id={finding.id} />
-        </div>
+        <FindingBadges finding={finding} />
         {finding.inactive && (
-          <div className="notice" style={{ marginTop: 12 }}>
-            <History size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+          <div className="notice finding-detail-stopped">
+            <History size={15} />
             <div>
               <StoppedRunning report={report} lastSeen={finding.last_seen} /> {t("ui.finding_detail.check_current")}
             </div>
           </div>
         )}
         <h2 className="selectable">{finding.title}</h2>
-        <p className="summary selectable">
-          <Prose text={finding.summary} />
-        </p>
+        <Summary text={finding.summary} />
 
-        {finding.metrics.length > 0 && (
-          <section>
-            <div className="metrics finding-metrics">
-              {finding.metrics.slice(0, 6).map((m) => (
-                <div className={`metric ${m.unit === "text" ? "metric-text" : ""}`} key={m.label}>
-                  {m.unit === "text" && <div className="label">{m.label}</div>}
-                  <div className={`value ${m.unit === "text" ? "selectable" : ""}`}>{findingMetric(m)}</div>
-                  {m.unit !== "text" && <div className="label">{m.label}</div>}
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
+        {finding.metrics.length > 0 && <FindingMetrics metrics={finding.metrics} />}
 
         <SignalEvidence report={report} finding={finding} />
 
@@ -129,7 +113,7 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
         {queries.length > 0 && (
           <section>
             <h3>
-              {t("ui.finding_detail.evidence")} <span className="muted">{t("ui.finding_detail.query_count", { n: queries.length, count: String(queries.length) })}</span>
+              {t("ui.finding_detail.affected_queries")} <span className="muted">{count(queries.length)}</span>
             </h3>
             {queries.map(({ ref, query }) => (
               <QueryCard key={query.id} report={report} query={query} node={ref.plan_node} />
@@ -143,11 +127,11 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
                   aboutThePlan={aboutThePlan(finding)}
                   weighed={can(firstWithPlan.query.plan.engine, "plan_estimates") || firstWithPlan.query.plan.kind === "actual"}
                 />
-                <button type="button" className="btn ghost" style={{ marginTop: 8 }} onClick={() => setShowPlan((v) => !v)}>
+                <button type="button" className="btn ghost finding-detail-plan-toggle" onClick={() => setShowPlan((v) => !v)}>
                   {showPlan ? t("ui.finding_detail.hide_plan") : t("ui.finding_detail.show_plan")}
                 </button>
                 {showPlan && (
-                  <div style={{ marginTop: 8 }}>
+                  <div className="finding-detail-plan">
                     <PlanView plan={firstWithPlan.query.plan} query={firstWithPlan.query} focus={firstWithPlan.ref.plan_node} compact />
                   </div>
                 )}
@@ -198,7 +182,7 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
             <h3>{t("ui.finding_detail.caveats")}</h3>
             <ul className="caveats selectable">
               {finding.caveats.map((c) => (
-                <li key={c} style={{ whiteSpace: "pre-wrap" }}>
+                <li key={c}>
                   <Prose text={c} />
                 </li>
               ))}
@@ -228,21 +212,64 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
   );
 }
 
-function CopyId({ id }: { id: string }) {
-  const [copied, setCopied] = useState(false);
+/** One tag for how much it matters (or, for information and history, what it is); the rest quietly beside it. */
+function FindingBadges({ finding }: { finding: Finding }) {
+  const actionable = isActionable(finding);
   return (
-    <button type="button"
-      className="tag mono"
-      title={t("ui.finding_detail.copy_id")}
-      onClick={async () => {
-        if (!(await copyAndTell(id))) return;
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1200);
-      }}
-    >
-      {copied ? <Check size={11} /> : null}
-      {id.length > 60 ? `${id.slice(0, 60)}…` : id}
-    </button>
+    <div className="finding-detail-badges">
+      <span className={`tag ${actionable ? finding.severity : ""}`}>{actionable ? severityLabel(finding.severity) : actionLabel(finding)}</span>
+      <span className="finding-detail-qualifiers">
+        {actionable && <span>{actionLabel(finding)}</span>}
+        <span>{confidenceLabel(finding.confidence)}</span>
+      </span>
+    </div>
+  );
+}
+
+/** The first sentence leads; how the numbers were read and what they rest on is one fold away, never cut. */
+function Summary({ text }: { text: string }) {
+  const language = useLanguage();
+  const { lead, rest } = useMemo(() => splitLead(text, language), [text, language]);
+  return (
+    <div className="finding-detail-summary selectable">
+      <p className="summary">
+        <Prose text={lead} />
+      </p>
+      {rest && (
+        <details className="finding-detail-more">
+          <summary>{t("ui.finding_detail.more_detail")}</summary>
+          <p>
+            <Prose text={rest} />
+          </p>
+        </details>
+      )}
+    </div>
+  );
+}
+
+/** The first six metrics; the others one click away rather than silently left out. */
+const SHOWN_METRICS = 6;
+
+function FindingMetrics({ metrics }: { metrics: Metric[] }) {
+  const [all, setAll] = useState(false);
+  const hidden = metrics.length - SHOWN_METRICS;
+  return (
+    <section>
+      <div className="metrics finding-metrics">
+        {(all ? metrics : metrics.slice(0, SHOWN_METRICS)).map((m) => (
+          <div className={`metric ${m.unit === "text" ? "metric-text" : ""}`} key={m.label}>
+            {m.unit === "text" && <div className="label">{m.label}</div>}
+            <div className={`value ${m.unit === "text" ? "selectable" : ""}`}>{findingMetric(m)}</div>
+            {m.unit !== "text" && <div className="label">{m.label}</div>}
+          </div>
+        ))}
+      </div>
+      {hidden > 0 && (
+        <button type="button" className="btn ghost small finding-detail-metrics-toggle" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+          {all ? t("ui.finding_detail.show_less") : t("ui.finding_detail.more_metrics", { count: count(hidden) })}
+        </button>
+      )}
+    </section>
   );
 }
 
@@ -363,14 +390,14 @@ function HotNode({ plan, query, focus, weighed, aboutThePlan }: { plan: Plan; qu
     const by = named.seek_predicate ?? named.predicate;
     return (
       <div className="hotnode">
-        <Flame size={16} color="var(--heat-4)" style={{ marginTop: 1, flexShrink: 0 }} />
+        <Flame size={16} />
         <div className="selectable">
           <div>
             <span className="op">{named.op}</span>
             {named.object && <span className="mono"> {named.object}</span>}
             {named.index && <span className="muted"> · {named.index}</span>}
           </div>
-          {by && <div className="muted" style={{ marginTop: 2 }}>{t("ui.finding_detail.by", { predicate: shortPredicate(by) })}</div>}
+          {by && <div className="muted hotnode-line">{t("ui.finding_detail.by", { predicate: shortPredicate(by) })}</div>}
         </div>
       </div>
     );
@@ -388,14 +415,14 @@ function HotNode({ plan, query, focus, weighed, aboutThePlan }: { plan: Plan; qu
   const returned = node.act_rows != null ? count(node.act_rows) : projectedRows == null ? t("ui.finding_detail.unrecorded_rows") : `~${count(Math.max(1, Math.round(projectedRows)))}`;
   return (
     <div className="hotnode">
-      <Flame size={16} color="var(--heat-4)" style={{ marginTop: 1, flexShrink: 0 }} />
+      <Flame size={16} />
       <div className="selectable">
         <div>
           <span className="op">{node.op}</span>
           {node.object && <span className="mono"> {node.object}</span>}
           {share != null && <span className="muted"> · {t("ui.finding_detail.plan_cost_share", { share: percent(share) })}</span>}
         </div>
-        <div className="muted" style={{ marginTop: 2 }}>
+        <div className="muted hotnode-line">
           {read != null
             ? counted
               ? t("ui.finding_detail.reads", { rows: rowCount(read), returned })
@@ -406,7 +433,7 @@ function HotNode({ plan, query, focus, weighed, aboutThePlan }: { plan: Plan; qu
           {node.predicate ? ` · ${t("ui.finding_detail.filter", { predicate: shortPredicate(node.predicate) })}` : ""}
         </div>
         {why && (
-          <div className="muted" style={{ marginTop: 2 }}>
+          <div className="muted hotnode-line">
             {why}
           </div>
         )}

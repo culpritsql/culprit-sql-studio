@@ -74,7 +74,7 @@ test("scan replies show native text only for the current foreground request", as
   const display = shown.at(-1)!;
   if (display.report.status !== "error") throw new Error("expected failed report");
   const publicError = display.report.error;
-  let html = renderToStaticMarkup(<ScanFailure name="shop" error={publicError} nativeDetail={display.nativeDetail} />);
+  let html = renderToStaticMarkup(<ScanFailure name="shop" error={publicError} nativeDetail={display.nativeDetail} layout="page" />);
   expect(html).toContain("Couldn&#x27;t scan shop");
   expect(html).toContain(message);
   expect(html).toContain(escapedText);
@@ -88,7 +88,7 @@ test("scan replies show native text only for the current foreground request", as
   expect(shown.at(-1)?.nativeDetail).toBe(text);
   requests.invalidate();
   expect(shown.at(-1)).toBeNull();
-  html = renderToStaticMarkup(<ScanFailure name="shop" error={publicError} />);
+  html = renderToStaticMarkup(<ScanFailure name="shop" error={publicError} layout="page" />);
   expect(html).not.toContain(marker);
 });
 

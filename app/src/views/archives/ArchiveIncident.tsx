@@ -3,7 +3,8 @@ import type { WarehouseIncidentView } from "../../gen/WarehouseIncidentView";
 import { IncidentHistory } from "../../components/IncidentHistory";
 import { ObservationList } from "../../components/ObservationList";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
-import { t } from "../../lib/i18n";
+import { key, t } from "../../lib/i18n";
+import { TimedText } from "../../components/ui/When";
 type DerivedIncident = WarehouseIncidentView["report"]["incidents"][number];
 type DerivedIncidentQuery = DerivedIncident["affected_queries"][number];
 type DerivedCaller = NonNullable<DerivedIncident["caller"]>;
@@ -11,12 +12,12 @@ const text = (value: string) => nativeTextPreview(value, 2000);
 export function ArchiveIncident({ value, onArtifacts }: { value: WarehouseIncidentView; onArtifacts?: InspectArtifacts }) {
   const { report } = value;
   return <section aria-label={t("ui.archives.incident")}>
-    <p className="muted">{t("ui.archives.incident_scope", { from: report.from, until: report.until })}</p>
+    <p className="muted"><TimedText message={key("ui.archives.incident_scope")} times={{ from: report.from, until: report.until }} /></p>
     {!report.discovery_complete && <p role="status">{t("ui.archives.partial")}</p>}
     {value.analysis_limitations.length > 0 && <details>
       <summary>{t("ui.memory_failures.limitations")}</summary>
       {value.analysis_limitations.map((limits, index) => <div key={index}>
-        <p className="muted">{t("ui.archives.original_bounds", { from: limits.observed_from, until: limits.observed_until })}</p>
+        <p className="muted"><TimedText message={key("ui.archives.original_bounds")} times={{ from: limits.observed_from, until: limits.observed_until }} /></p>
         {limits.reasons.map((reason, position) => <p className="muted" key={position}>{text(reason)}</p>)}
       </div>)}
     </details>}

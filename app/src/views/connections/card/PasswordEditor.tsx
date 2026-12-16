@@ -1,0 +1,31 @@
+import { useState } from "react";
+import { api, errorMessage } from "../../../lib/api";
+import { t } from "../../../lib/i18n";
+import { loadConnections } from "../../../lib/store";
+import { CardEditor } from "./CardEditor";
+
+/** Discovered password-auth databases arrive without a secret; this stores one in the OS keychain. */
+export function PasswordEditor({ name, onDone }: { name: string; onDone: () => void }) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    if (!password) return;
+    try {
+      await (await api()).setPassword(name, password);
+      setPassword("");
+      onDone();
+      await loadConnections();
+    } catch (e) {
+      setError(errorMessage(e).message);
+    }
+  };
+  return (
+    <CardEditor label={t("ui.connection_card.set_password_for", { name })} error={error} onEscape={onDone}>
+      <input className="alias-input" type="password" autoFocus value={password} aria-label={t("ui.connection_card.set_password_for", { name })}
+        placeholder={t("ui.connection_card.password_placeholder")} onChange={(event) => setPassword(event.target.value)}
+        onKeyDown={(event) => { if (event.key === "Enter") void save(); }} />
+      <button type="button" className="btn small" disabled={!password} onClick={() => void save()}>{t("ui.common.save")}</button>
+      <button type="button" className="btn small ghost" onClick={onDone}>{t("ui.common.cancel")}</button>
+    </CardEditor>
+  );
+}

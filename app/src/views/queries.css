@@ -1,0 +1,275 @@
+/* Queries: the list (queries-*), a query's detail (qd-*) and its plans (query-plans). */
+
+/* ───────── list ───────── */
+
+.queries-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* One way to sort: each header is a button whose arrow shows on the sorted column, and on hover or focus. */
+table.grid th.queries-sortable {
+  padding: 0;
+}
+
+table.grid th.queries-sortable:hover,
+table.grid th.queries-sortable.sorted {
+  color: var(--text);
+}
+
+.queries-sort {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+
+th.r > .queries-sort {
+  justify-content: flex-end;
+}
+
+.queries-sort > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  padding: 0 10px;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* Right-aligned columns put the arrow first, so the label ends over the numbers. */
+th.r > .queries-sort > button {
+  flex-direction: row-reverse;
+}
+
+.queries-sort > button:focus-visible {
+  outline-offset: -2px;
+}
+
+.queries-sort > button svg {
+  opacity: 0;
+  color: var(--text-3);
+}
+
+.queries-sortable:hover .queries-sort > button svg,
+.queries-sort > button:focus-visible svg,
+.queries-sortable.sorted .queries-sort > button svg {
+  opacity: 1;
+}
+
+.queries-sortable.sorted .queries-sort > button svg {
+  color: var(--text);
+}
+
+.queries-measure-choose {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-inline: -6px 4px;
+  border-radius: var(--r-xs);
+  color: var(--text-3);
+}
+
+.queries-measure-choose:hover,
+.queries-measure-choose[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* The header's weight is not the menu's. */
+.queries-measure-menu {
+  font-weight: 400;
+}
+
+/* Runs counted another way than their column: a quiet mark, how they were counted in the tooltip. */
+.queries-runs-flag {
+  margin-inline-start: 2px;
+  color: var(--text-3);
+  cursor: help;
+}
+
+/* ───────── detail ───────── */
+
+.query-detail {
+  padding: 0;
+}
+
+.qd-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--surface);
+  padding: 16px 20px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.qd-tabs {
+  display: flex;
+  gap: 2px;
+  margin-top: 12px;
+}
+
+.qd-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px 9px;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-2);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.qd-tab:hover {
+  color: var(--text);
+}
+
+.qd-tab.on {
+  color: var(--text);
+  border-bottom-color: var(--text);
+}
+
+.qd-body {
+  padding: 14px 20px 30px;
+}
+
+.plan-teaser {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--low);
+  background: var(--surface);
+  text-align: start;
+  font-size: var(--fs-body);
+}
+
+.plan-teaser.high {
+  border-inline-start-color: var(--high);
+}
+
+.plan-teaser.medium {
+  border-inline-start-color: var(--medium);
+}
+
+.plan-teaser:hover {
+  background: var(--hover);
+}
+
+.pt-label {
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  flex: none;
+}
+
+.pt-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pt-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--link);
+  font-weight: 600;
+}
+
+.qd-body > section:first-child,
+.qd-body > .plan-surface:first-child {
+  margin-top: 0;
+}
+
+.qd-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+/* The statement's name, two lines at most; the whole statement is on hover and first in the summary. */
+.qd-title {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.qd-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.qd-meta .tag {
+  max-width: 240px;
+}
+
+/* Section headings read at body size, never below the text under them. */
+.detail.query-detail h3 {
+  font-size: var(--fs-body);
+}
+
+.qd-sql.clamped {
+  max-height: 8.5em;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, black 65%, transparent);
+}
+
+.qd-sql-more {
+  margin-top: 4px;
+}
+
+.qd-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+}
+
+.qd-metric {
+  min-width: 0;
+}
+
+.qd-metric-value {
+  font-size: var(--fs-metric);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.qd-metric-label {
+  max-width: 160px;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ───────── plans ───────── */
+
+.query-plans-loading {
+  padding: 30px;
+}

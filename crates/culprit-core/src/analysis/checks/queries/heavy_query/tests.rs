@@ -293,7 +293,9 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         crate::analysis::index_advice_in(&crate::ResolvedReport::resolve(report, &roster).unwrap())
     };
-    assert!(advisor.notes.iter().any(|note| note.contains("Query rewrites to evaluate") && note.contains(&q.id)));
+    // The advisor names the statement to rewrite as a typed query, never as an internal key inside a sentence.
+    assert_eq!(advisor.rewrites.iter().map(|rewrite| rewrite.id.as_str()).collect::<Vec<_>>(), [q.id.as_str()]);
+    assert!(advisor.notes.iter().all(|note| !note.contains(&q.id)));
     // Larger tables keep the structural concern, without claiming that a rewrite has measured benefit.
     let mut large = p.clone();
     crate::analysis::plan_fixture::edit(&mut large, |large| {
@@ -2453,8 +2455,8 @@ const PINNED: &[(&str, &str)] = &[
         "title/share",
         r#"title: A read from order_items takes 4% of database time
 summary: It ran 397 times in 5 hours at 17 ms on average: 4% of all database time in the 5 hours since statistics were reset. 93% of its estimated cost is a seq scan of public.order_items that reads 1.0M rows.
-impact: 4% of DB time
-metric: Share of DB time
+impact: 4% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2465,8 +2467,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "title/share-stopped",
         r#"title: An insert into products took 6% of database time until it stopped
 summary: It ran about 333 times a day at 5 ms on average: 6% of all database time in the 6 days since statistics were reset. Its plan had nothing to make faster: checking for rows still cost work when a run changed nothing. Each run inserted 0.25 rows on average (75% of its runs inserted nothing) and wrote 1.7 KB of WAL, 99% of all the WAL the statements wrote: 6.6 KB and 2.7 full-page images (a page logged whole the first time it changes after a checkpoint) for each row it inserted.
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Runs per day
 metric: Average duration
 metric: Pages read per run
@@ -2478,8 +2480,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "title/share-idle-stopped",
         r#"title: An update of products took 87% of database time until it stopped
 summary: It ran about 8 times a day at 19.0 s on average: 87% of all database time in the 6 days since statistics were reset.
-impact: 87% of DB time
-metric: Share of DB time
+impact: 87% of database time
+metric: Share of database time
 metric: Runs per day
 metric: Average duration
 metric: Pages read per run
@@ -2491,8 +2493,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "title/nothing-pages",
         r#"title: A read from customers reads 750 pages a run to return nothing
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2504,8 +2506,8 @@ verify: After the change ships, re-scan: this query's pages read and time per ru
         "title/less-than-a-row-pages",
         r#"title: A read from customers reads 750 pages a run to return less than a row
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run: 0.3
@@ -2517,8 +2519,8 @@ verify: After the change ships, re-scan: this query's pages read and time per ru
         "title/nothing-rows-examined",
         r#"title: A read from products examines 500 rows a run to return nothing
 summary: It ran 30K times in 2 minutes at 0.04 ms on average: 2% of all database time in the 2 minutes since statistics were reset.
-impact: 2% of DB time
-metric: Share of DB time
+impact: 2% of database time
+metric: Share of database time
 metric: Average duration
 metric: Rows examined per run
 metric: Rows returned per run
@@ -2529,8 +2531,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "title/nothing-pages-stopped",
         r#"title: A read from customers read 500 pages a run to return nothing
 summary: It ran about 1.4K times a day at 0.02 ms on average: 20% of all database time in the 6 days since statistics were reset.
-impact: 20% of DB time
-metric: Share of DB time
+impact: 20% of database time
+metric: Share of database time
 metric: Runs per day
 metric: Average duration
 metric: Pages read per run
@@ -2542,8 +2544,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "title/nothing-rows-examined-stopped",
         r#"title: A read from products examined 500 rows a run to return nothing
 summary: It ran about 15K times a day at 0.04 ms on average from Oct 6 to Oct 8: 2% of all database time in the 6 days since statistics were reset.
-impact: 2% of DB time
-metric: Share of DB time
+impact: 2% of database time
+metric: Share of database time
 metric: Runs per day
 metric: Average duration
 metric: Rows examined per run
@@ -2555,8 +2557,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "title/many-per-row-pages",
         r#"title: A read from orders reads 3.2K pages for every row it returns
 summary: It ran 852 times in 5 hours at 44 ms on average: 24% of all database time in the 5 hours since statistics were reset. 98% of its estimated cost is a seq scan of public.orders that reads 2.0M rows.
-impact: 24% of DB time
-metric: Share of DB time
+impact: 24% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2567,8 +2569,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "title/many-per-row-rows-examined",
         r#"title: A read from orders examines 100K rows for every row it returns
 summary: It ran 60 times in 2 minutes at 71 ms on average: 9% of all database time in the 2 minutes since statistics were reset. Its only step with a cost is a table scan of shop.orders that examines 500K rows a run (MySQL puts no cost on the sort).
-impact: 9% of DB time
-metric: Share of DB time
+impact: 9% of database time
+metric: Share of database time
 metric: Average duration
 metric: Rows examined per run
 metric: Rows returned per run
@@ -2579,8 +2581,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "title/many-per-row-pages-stopped",
         r#"title: A read from orders read 3.2K pages for every row it returned
 summary: It ran about 142 times a day at 44 ms on average: 24% of all database time in the 6 days since statistics were reset. 98% of its estimated cost is a seq scan of public.orders that reads 2.0M rows.
-impact: 24% of DB time
-metric: Share of DB time
+impact: 24% of database time
+metric: Share of database time
 metric: Runs per day
 metric: Average duration
 metric: Pages read per run
@@ -2592,8 +2594,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "idle/sleep",
         r#"title: A call to pg_sleep takes 13% of database time, sleeping
 summary: It ran once in 5 hours at 20.0 s: 13% of all database time in the 5 hours since statistics were reset. It calls pg_sleep: the time is a deliberate pause, not work, and no index or rewrite makes it shorter.
-impact: 13% of DB time
-metric: Share of DB time
+impact: 13% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2604,8 +2606,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "idle/app-lock",
         r#"title: A call to pg_advisory_lock takes 13% of database time, waiting for an application lock
 summary: It ran once in 5 hours at 20.0 s: 13% of all database time in the 5 hours since statistics were reset. It calls pg_advisory_lock, which waits until the session holding that lock releases it: its time is how long others hold the lock, not work it does.
-impact: 13% of DB time
-metric: Share of DB time
+impact: 13% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2616,8 +2618,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "unknown-cause/pg-write",
         r#"title: An update of products takes 12% of database time
 summary: It ran once in 5 hours at 19.0 s: 12% of all database time in the 5 hours since statistics were reset.
-impact: 12% of DB time
-metric: Share of DB time
+impact: 12% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -2628,8 +2630,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "unknown-cause/locking-clause",
         r#"title: A read from orders takes 45% of database time
 summary: It ran 3 times in 5 hours at 38.4 s on average: 45% of all database time in the 5 hours since statistics were reset.
-impact: 45% of DB time
-metric: Share of DB time
+impact: 45% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2640,8 +2642,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "unknown-cause/locking-plan",
         r#"title: A read from orders takes 12% of database time
 summary: It ran once in 5 hours at 19.0 s: 12% of all database time in the 5 hours since statistics were reset.
-impact: 12% of DB time
-metric: Share of DB time
+impact: 12% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2652,8 +2654,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "unknown-cause/mssql-write",
         r#"title: An update of support_tickets takes 99% of database time
 summary: It ran 4.0K times in 5 hours at 900 ms on average: 99% of all database time in the last 5 hours. 99% of its estimated cost is a key lookup of shop.support_tickets.
-impact: 99% of DB time
-metric: Share of DB time
+impact: 99% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows per run
@@ -2664,8 +2666,8 @@ verify: After the change ships, re-scan: this query's pages read and time per ru
         "unknown-cause/mysql-write",
         r#"title: An update of orders takes 100% of database time
 summary: It ran 30K times in 2 minutes at 2.0 s on average: 100% of all database time in the 2 minutes since statistics were reset.
-impact: 100% of DB time
-metric: Share of DB time
+impact: 100% of database time
+metric: Share of database time
 metric: Average duration
 metric: Rows examined per run
 fix: Find this statement in the application and check that it finds the rows it changes through an index, and changes no more rows per run than it needs (split large updates into batches).
@@ -2675,8 +2677,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "idle/lock-time",
         r#"title: An update of orders takes 100% of database time, with at least 13 h 20 min of recorded waiting (Locks)
 summary: It ran 30K times in 2 minutes at 2.0 s on average: 100% of all database time in the 2 minutes since statistics were reset. performance_schema recorded at least 13 h 20 min of waiting (Locks) for this statement.
-impact: 100% of DB time
-metric: Share of DB time
+impact: 100% of database time
+metric: Share of database time
 metric: Average duration
 metric: Rows examined per run
 fix: Find what holds the locks while it waits (Live shows the blocking chain). After identifying the holder and lock resource, inspect transaction duration and access paths; shorter transactions, an index or a rewrite may reduce contention.
@@ -2686,8 +2688,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "idle/qs-locks-most",
         r#"title: A read from support_tickets takes 99% of database time, with at least 54 min of recorded waiting (Lock)
 summary: It ran 4.0K times in 5 hours at 900 ms on average: 99% of all database time in the last 5 hours. Query Store recorded at least 54 min of waiting (Lock); measured CPU time is 1 min.
-impact: 99% of DB time
-metric: Share of DB time
+impact: 99% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2699,8 +2701,8 @@ verify: Compare recorded wait totals and execution time for equivalent useful wo
         "idle/qs-locks-share",
         r#"title: A read from support_tickets takes 99% of database time, with at least 18 min of recorded waiting (Lock)
 summary: It ran 4.0K times in 5 hours at 900 ms on average: 99% of all database time in the last 5 hours. Query Store recorded at least 18 min of waiting (Lock); measured CPU time is 1 min.
-impact: 99% of DB time
-metric: Share of DB time
+impact: 99% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2712,8 +2714,8 @@ verify: Compare recorded wait totals and execution time for equivalent useful wo
         "idle/qs-client-most",
         r#"title: A read from support_tickets takes 99% of database time, with at least 54 min of recorded waiting (Network IO)
 summary: It ran 4.0K times in 5 hours at 900 ms on average: 99% of all database time in the last 5 hours. Query Store recorded at least 54 min of waiting (Network IO); measured CPU time is 1 min.
-impact: 99% of DB time
-metric: Share of DB time
+impact: 99% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2725,8 +2727,8 @@ verify: Compare recorded wait totals and execution time for equivalent useful wo
         "idle/qs-client-share",
         r#"title: A read from support_tickets takes 99% of database time, with at least 18 min of recorded waiting (Network IO)
 summary: It ran 4.0K times in 5 hours at 900 ms on average: 99% of all database time in the last 5 hours. Query Store recorded at least 18 min of waiting (Network IO); measured CPU time is 1 min.
-impact: 99% of DB time
-metric: Share of DB time
+impact: 99% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2738,8 +2740,8 @@ verify: Compare recorded wait totals and execution time for equivalent useful wo
         "idle/qs-memory-most",
         r#"title: A read from support_tickets takes 99% of database time, with at least 54 min of recorded waiting (Memory)
 summary: It ran 4.0K times in 5 hours at 900 ms on average: 99% of all database time in the last 5 hours. Query Store recorded at least 54 min of waiting (Memory); measured CPU time is 1 min.
-impact: 99% of DB time
-metric: Share of DB time
+impact: 99% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2751,8 +2753,8 @@ verify: Compare recorded wait totals and execution time for equivalent useful wo
         "idle/qs-memory-share",
         r#"title: A read from support_tickets takes 99% of database time, with at least 18 min of recorded waiting (Memory)
 summary: It ran 4.0K times in 5 hours at 900 ms on average: 99% of all database time in the last 5 hours. Query Store recorded at least 18 min of waiting (Memory); measured CPU time is 1 min.
-impact: 99% of DB time
-metric: Share of DB time
+impact: 99% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2764,8 +2766,8 @@ verify: Compare recorded wait totals and execution time for equivalent useful wo
         "idle/qs-latch-most",
         r#"title: A read from support_tickets takes 99% of database time, with at least 54 min of recorded waiting (Buffer Latch)
 summary: It ran 4.0K times in 5 hours at 900 ms on average: 99% of all database time in the last 5 hours. Query Store recorded at least 54 min of waiting (Buffer Latch); measured CPU time is 1 min.
-impact: 99% of DB time
-metric: Share of DB time
+impact: 99% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2777,8 +2779,8 @@ verify: Compare recorded wait totals and execution time for equivalent useful wo
         "idle/qs-latch-share",
         r#"title: A read from support_tickets takes 99% of database time, with at least 18 min of recorded waiting (Buffer Latch)
 summary: It ran 4.0K times in 5 hours at 900 ms on average: 99% of all database time in the last 5 hours. Query Store recorded at least 18 min of waiting (Buffer Latch); measured CPU time is 1 min.
-impact: 99% of DB time
-metric: Share of DB time
+impact: 99% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2790,8 +2792,8 @@ verify: Compare recorded wait totals and execution time for equivalent useful wo
         "idle/little-cpu-pages",
         r#"title: A read from support_tickets takes 99% of database time, most of it waiting rather than working
 summary: It ran 4.0K times in 5 hours at 900 ms on average: 99% of all database time in the last 5 hours. Only 2% of its time is CPU, and 5 pages per run take far less than 900 ms: most of each run is spent waiting.
-impact: 99% of DB time
-metric: Share of DB time
+impact: 99% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2803,8 +2805,8 @@ verify: Re-scan after the change: its average duration drops toward what its rea
         "idle/little-cpu-rows-examined",
         r#"title: A read from products takes 100% of database time, most of it waiting rather than working
 summary: It ran 30K times in 2 minutes at 2.0 s on average: 100% of all database time in the 2 minutes since statistics were reset. Only 2% of its time is CPU, and 10 rows examined per run take far less than 2.0 s: most of each run is spent waiting.
-impact: 100% of DB time
-metric: Share of DB time
+impact: 100% of database time
+metric: Share of database time
 metric: Average duration
 metric: Rows examined per run
 metric: Rows returned per run
@@ -2816,8 +2818,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "unknown-cause/pg-over-totals",
         r#"title: An update of products takes 95% of database time
 summary: It ran about 10 times a day at 1.9 s on average over 36 hours of Culprit's own scans: 95% of all database time in them (about 1 run a day and 19.0 s on average over the 40 days since statistics were reset).
-impact: 95% of DB time
-metric: Share of DB time over Culprit's scans
+impact: 95% of database time
+metric: Share of database time over Culprit's scans
 metric: Runs per day over Culprit's scans
 metric: Runs per day over the 40 days since statistics were reset
 metric: Average duration over Culprit's scans
@@ -2831,8 +2833,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "unknown-cause/mysql-over-totals",
         r#"title: An update of orders takes 95% of database time
 summary: It ran 40 times at 1.9 s on average, on Oct 11 at 12:07 UTC: 95% of all database time in 36 hours of Culprit's own scans.
-impact: 95% of DB time
-metric: Share of DB time over Culprit's scans
+impact: 95% of database time
+metric: Share of database time over Culprit's scans
 metric: Runs over Culprit's scans
 metric: Average duration over Culprit's scans
 metric: Rows examined per run over the 40 days since statistics were reset
@@ -2843,8 +2845,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "idle/lock-time-over-totals",
         r#"title: An update of orders takes 95% of database time, with at least 1 min of recorded waiting (Locks)
 summary: It ran 40 times at 1.9 s on average, on Oct 11 at 12:07 UTC: 95% of all database time in 36 hours of Culprit's own scans. Over the 40 days since statistics were reset, performance_schema recorded at least 1 min of waiting (Locks) for this statement.
-impact: 95% of DB time
-metric: Share of DB time over Culprit's scans
+impact: 95% of database time
+metric: Share of database time over Culprit's scans
 metric: Runs over Culprit's scans
 metric: Average duration over Culprit's scans
 metric: Rows examined per run over the 40 days since statistics were reset
@@ -2855,8 +2857,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "idle/little-cpu-over-totals",
         r#"title: A read from products takes 95% of database time, most of it waiting rather than working
 summary: It ran 40 times at 1.9 s on average, on Oct 11 at 12:07 UTC: 95% of all database time in 36 hours of Culprit's own scans. Over the 40 days since statistics were reset, only 2% of its time is CPU, and 10 rows examined per run take far less than 2.0 s: most of each run is spent waiting.
-impact: 95% of DB time
-metric: Share of DB time over Culprit's scans
+impact: 95% of database time
+metric: Share of database time over Culprit's scans
 metric: Runs over Culprit's scans
 metric: Average duration over Culprit's scans
 metric: Rows examined per run over the 40 days since statistics were reset
@@ -2869,8 +2871,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "lead/step-share-examined",
         r#"title: A read from orders takes 9% of database time
 summary: It ran 2.0K times in 2 minutes at 2.1 ms on average: 9% of all database time in the 2 minutes since statistics were reset. 100% of its estimated cost is an index range scan of shop.orders that examines 11K rows a run.
-impact: 9% of DB time
-metric: Share of DB time
+impact: 9% of database time
+metric: Share of database time
 metric: Average duration
 metric: Rows examined per run
 metric: Rows returned per run
@@ -2881,8 +2883,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "lead/uncosted-temporary",
         r#"title: A read from orders takes 77% of database time
 summary: It ran 20 times in 2 minutes at 1.7 s on average: 77% of all database time in the 2 minutes since statistics were reset. Its only step with a cost is a table scan of shop.orders that examines 500K rows a run (MySQL puts no cost on the sort and the temporary table).
-impact: 77% of DB time
-metric: Share of DB time
+impact: 77% of database time
+metric: Share of database time
 metric: Average duration
 metric: Rows examined per run
 metric: Rows returned per run
@@ -2893,8 +2895,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "lead/uncosted-grouping-costliest",
         r#"title: A read from orders takes 77% of database time
 summary: It ran 20 times in 2 minutes at 1.7 s on average: 77% of all database time in the 2 minutes since statistics were reset. Of the steps its plan puts a cost on, the costliest is a table scan of shop.orders that examines 500K rows a run (MySQL puts no cost on the sort and the grouping).
-impact: 77% of DB time
-metric: Share of DB time
+impact: 77% of database time
+metric: Share of database time
 metric: Average duration
 metric: Rows examined per run
 metric: Rows returned per run
@@ -2905,8 +2907,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "lead/uncosted-spool",
         r#"title: A read from orders examines 100K rows for every row it returns
 summary: It ran 60 times in 2 minutes at 71 ms on average: 9% of all database time in the 2 minutes since statistics were reset. Its only step with a cost is a table scan of shop.orders that examines 500K rows a run (MySQL puts no cost on the spool).
-impact: 9% of DB time
-metric: Share of DB time
+impact: 9% of database time
+metric: Share of database time
 metric: Average duration
 metric: Rows examined per run
 metric: Rows returned per run
@@ -2917,8 +2919,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "lead/step-costed-highest",
         r#"title: A read from orders reads 3.2K pages for every row it returns
 summary: It ran 852 times in 5 hours at 44 ms on average: 24% of all database time in the 5 hours since statistics were reset. The step its plan costs highest is a seq scan of public.orders that reads 2.0M rows.
-impact: 24% of DB time
-metric: Share of DB time
+impact: 24% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2929,8 +2931,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "lead/lookups-looks-up",
         r#"title: A read from customers reads 750 pages a run to return nothing
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. The captured plan estimates 1 row from ix_customers_email (on email), then looks up each row it finds in the table to check segment. The statement's runs read 750 pages each and return nothing; those totals do not show how many rows each plan step handled.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2942,8 +2944,8 @@ verify: Use an actual plan to check row counts, and collect IO measurements for 
         "lead/lookups-rows-examined",
         r#"title: A read from customers examines 750 rows a run to return nothing
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. The captured plan estimates 1 row from ix_customers_email (on email), then looks up each row it finds in the table to check segment. The statement's runs examine 750 rows each and return nothing; those totals do not show how many rows each plan step handled.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Rows examined per run
 metric: Rows returned per run
@@ -2955,8 +2957,8 @@ verify: Use an actual plan to check row counts, and collect IO measurements for 
         "lead/lookups-estimates-rows",
         r#"title: A read from customers reads 750 pages a run to return nothing
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. The captured plan estimates 3 rows from ix_customers_email (on email), then looks up each row it finds in the table to check segment. The statement's runs read 750 pages each and return nothing; those totals do not show how many rows each plan step handled.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -2968,8 +2970,8 @@ verify: Use an actual plan to check row counts, and collect IO measurements for 
         "lead/lookups-checks-less-than-a-row",
         r#"title: A read from customers reads 750 pages a run to return less than a row
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. The captured plan estimates 1 row from ix_customers_email (on email) and checks each row it finds for segment. The statement's runs read 750 pages each and return less than a row each; those totals do not show how many rows each plan step handled.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run: 0.3
@@ -2981,8 +2983,8 @@ verify: Use an actual plan to check row counts, and collect IO measurements for 
         "lead/cheap-write",
         r#"title: An insert into customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan has nothing to make faster: what a run costs is the write itself (its log, its index entries, the checks of its keys). Each run inserts 1 row on average.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows per run
@@ -2994,8 +2996,8 @@ verify: After the change ships, re-scan: this query should run fewer times and t
         "lead/cheap-plan",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap, so the share comes from how often it runs, not from any step of it.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3007,8 +3009,8 @@ verify: After the change ships, re-scan: this query should run fewer times and t
         "lead/cheap-plan-storage-finds-nothing",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap: each run reads about 6 pages, and no step of it is where the time goes. Query Store recorded at least 2.6 s of waiting (Buffer IO) for this statement.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned: 1 row in 3.0K runs
@@ -3020,8 +3022,8 @@ verify: Compare I/O measurements and execution time for equivalent useful work, 
         "lead/cheap-plan-storage-rows-examined",
         r#"title: A read from products takes 2% of database time
 summary: It ran 30K times in 2 minutes at 0.04 ms on average: 2% of all database time in the 2 minutes since statistics were reset. Its plan is cheap: each run examines about 1 row, and no step of it is where the time goes. performance_schema recorded at least 913 ms of waiting (wait/io/table/sql/handler) for this statement.
-impact: 2% of DB time
-metric: Share of DB time
+impact: 2% of database time
+metric: Share of database time
 metric: Average duration
 metric: Rows examined per run
 metric: Rows returned per run
@@ -3032,8 +3034,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "lead/whole-scan-rewrite",
         r#"title: A read from apps takes 45% of database time
 summary: It ran 49K times in 5 hours at 1.4 ms on average: 45% of all database time in the 5 hours since statistics were reset. Every run includes a seq scan of public.apps that reads 6.3K rows: a scan reads the whole table, and costs more as the table grows.
-impact: 45% of DB time
-metric: Share of DB time
+impact: 45% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3044,8 +3046,8 @@ verify: Compare results, representative parameters, plans, reads and execution t
         "lead/unexplained-read",
         r#"title: A read from customers takes 21% of database time
 summary: It ran 8.2K times in 5 hours at 5 ms on average: 21% of all database time in the 5 hours since statistics were reset.
-impact: 21% of DB time
-metric: Share of DB time
+impact: 21% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3056,8 +3058,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "summary/recent-entry",
         r#"title: A read from customers takes 10% of database time
 summary: Its entry in pg_stat_statements is recent: 6.0K of its 8.2K runs came during 36 hours of Culprit's own scans, where it ran about 4.0K times a day at 0.50 ms on average and took 10% of database time. Over the 40 days since statistics were reset it is <1%, a share diluted by all the time before its entry began counting. Its plan is cheap, so the share comes from how often it runs, not from any step of it.
-impact: 10% of DB time
-metric: Share of DB time over Culprit's scans
+impact: 10% of database time
+metric: Share of database time over Culprit's scans
 metric: Runs per day over Culprit's scans
 metric: Average duration over Culprit's scans
 metric: Pages read per run
@@ -3069,9 +3071,9 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "summary/scans-beside-totals",
         r#"title: A read from customers takes 10% of database time
 summary: It ran about 200 times a day at 10 ms on average over 36 hours of Culprit's own scans: 10% of all database time in them (<1% of database time and 0.02 ms on average over the 40 days since statistics were reset). Its plan is cheap, so the share comes from how often it runs, not from any step of it.
-impact: 10% of DB time
-metric: Share of DB time over Culprit's scans
-metric: Share of DB time over the 40 days since statistics were reset
+impact: 10% of database time
+metric: Share of database time over Culprit's scans
+metric: Share of database time over the 40 days since statistics were reset
 metric: Runs per day over Culprit's scans
 metric: Average duration over Culprit's scans
 metric: Average duration over the 40 days since statistics were reset
@@ -3084,8 +3086,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "summary/ran-taking",
         r#"title: An update of products takes 13% of database time
 summary: It ran 2 times in 5 hours, taking 20.0 s and 1.0 s: 13% of all database time in the 5 hours since statistics were reset.
-impact: 13% of DB time
-metric: Share of DB time
+impact: 13% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run: 0.5
@@ -3096,8 +3098,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "summary/of-what-it-could-attribute",
         r#"title: A read from order_items takes 4% of database time
 summary: It ran 397 times in 5 hours at 17 ms on average: 4% of the database time pg_stat_statements could attribute in the 5 hours since statistics were reset. 93% of its estimated cost is a seq scan of public.order_items that reads 1.0M rows.
-impact: 4% of DB time
-metric: Share of DB time
+impact: 4% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3108,8 +3110,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "summary/burst-counted",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times at 1 ms on average, on Oct 11, 07:44–07:47 UTC: 14% of all database time in the last 6 days. Its plan is cheap, so the share comes from how often it runs, not from any step of it.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Runs
 metric: Average duration
 metric: Pages read per run
@@ -3134,8 +3136,8 @@ verify: After the change ships, re-scan: this query's rows examined and time per
         "wait/storage",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap: each run reads about 6 pages, and no step of it is where the time goes. Query Store recorded at least 2.5 s of waiting (Buffer IO) for this statement.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3147,8 +3149,8 @@ verify: Compare I/O measurements and execution time for equivalent useful work, 
         "wait/storage-most",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap: each run reads about 6 pages, and no step of it is where the time goes. Query Store recorded at least 4.2 s of waiting (Buffer IO) for this statement.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3160,8 +3162,8 @@ verify: Compare I/O measurements and execution time for equivalent useful work, 
         "wait/locks",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap, so the share comes from how often it runs, not from any step of it. Query Store recorded at least 2.5 s of waiting (Lock) for this statement.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3173,8 +3175,8 @@ verify: After the change ships, re-scan: this query should run fewer times and t
         "wait/latches",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap, so the share comes from how often it runs, not from any step of it. Query Store recorded at least 2.5 s of waiting (Buffer Latch) for this statement.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3186,8 +3188,8 @@ verify: After the change ships, re-scan: this query should run fewer times and t
         "wait/log",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap, so the share comes from how often it runs, not from any step of it. Query Store recorded at least 2.5 s of waiting (Tran Log IO) for this statement.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3199,8 +3201,8 @@ verify: After the change ships, re-scan: this query should run fewer times and t
         "wait/client",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap, so the share comes from how often it runs, not from any step of it. Query Store recorded at least 2.5 s of waiting (Network IO) for this statement.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3212,8 +3214,8 @@ verify: After the change ships, re-scan: this query should run fewer times and t
         "wait/memory",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap, so the share comes from how often it runs, not from any step of it. Query Store recorded at least 2.5 s of waiting (Memory) for this statement.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3225,8 +3227,8 @@ verify: After the change ships, re-scan: this query should run fewer times and t
         "wait/compilation",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap, so the share comes from how often it runs, not from any step of it. Query Store recorded at least 2.5 s of waiting (Compilation) for this statement.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3238,8 +3240,8 @@ verify: After the change ships, re-scan: this query should run fewer times and t
         "wait/storage-files-not-cheap",
         r#"title: A read from customers takes <1% of database time
 summary: It ran 8.2K times in 5 hours at 0.02 ms on average: <1% of all database time in the 5 hours since statistics were reset. pg_stat_statements recorded at least 116 ms of waiting (DataFileRead) for this statement.
-impact: <1% of DB time
-metric: Share of DB time
+impact: <1% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3250,8 +3252,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "wait/storage-files-no-reads",
         r#"title: A read from customers takes <1% of database time
 summary: It ran 8.2K times in 5 hours at 0.02 ms on average: <1% of all database time in the 5 hours since statistics were reset. pg_stat_statements recorded at least 116 ms of waiting (DataFileRead) for this statement.
-impact: <1% of DB time
-metric: Share of DB time
+impact: <1% of database time
+metric: Share of database time
 metric: Average duration
 metric: Rows returned per run
 fix: Recorded I/O waiting is material relative to the statement’s execution time. Inspect the native I/O wait and compare physical reads and storage latency under equivalent work and load before choosing a change. The recorded wait total alone does not establish a cache miss, eviction or insufficient memory. Check independent cache-pressure evidence before considering a memory or service-tier change.
@@ -3261,9 +3263,9 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "wait/storage-over-totals",
         r#"title: A read from customers takes 10% of database time
 summary: It ran about 200 times a day at 10 ms on average over 36 hours of Culprit's own scans: 10% of all database time in them (<1% of database time and 0.02 ms on average over the 40 days since statistics were reset). Over the 40 days since statistics were reset, pg_stat_statements recorded at least 116 ms of waiting (DataFileRead) for this statement.
-impact: 10% of DB time
-metric: Share of DB time over Culprit's scans
-metric: Share of DB time over the 40 days since statistics were reset
+impact: 10% of database time
+metric: Share of database time over Culprit's scans
+metric: Share of database time over the 40 days since statistics were reset
 metric: Runs per day over Culprit's scans
 metric: Average duration over Culprit's scans
 metric: Average duration over the 40 days since statistics were reset
@@ -3276,8 +3278,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "wait/storage-cheap-fewer-runs",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap: each run reads about 6 pages, and no step of it is where the time goes. Query Store recorded at least 2.6 s of waiting (Buffer IO) for this statement.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3289,8 +3291,8 @@ verify: Compare I/O measurements and execution time for equivalent useful work, 
         "wait/storage-finds-nothing-unique-filtered",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap: each run reads about 6 pages, and no step of it is where the time goes. Query Store recorded at least 2.6 s of waiting (Buffer IO) for this statement.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned: 1 row in 3.0K runs
@@ -3302,8 +3304,8 @@ verify: Compare I/O measurements and execution time for equivalent useful work, 
         "wait/storage-finds-nothing-unique",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap: each run reads about 6 pages, and no step of it is where the time goes. Query Store recorded at least 2.6 s of waiting (Buffer IO) for this statement.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned: 1 row in 3.0K runs
@@ -3315,8 +3317,8 @@ verify: Compare I/O measurements and execution time for equivalent useful work, 
         "triggers/one-update",
         r#"title: An update of products takes 12% of database time
 summary: It ran once in 5 hours at 19.0 s: 12% of all database time in the 5 hours since statistics were reset. products also fires a trigger on update (trg_audit_row), whose work runs inside this statement's time.
-impact: 12% of DB time
-metric: Share of DB time
+impact: 12% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3328,8 +3330,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "triggers/many-update",
         r#"title: An update of products takes 12% of database time
 summary: It ran once in 5 hours at 19.0 s: 12% of all database time in the 5 hours since statistics were reset. products also fires triggers on update (trg_a, trg_b), whose work runs inside this statement's time.
-impact: 12% of DB time
-metric: Share of DB time
+impact: 12% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3341,8 +3343,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "triggers/insert",
         r#"title: An insert into products takes 12% of database time
 summary: It ran once in 5 hours at 19.0 s: 12% of all database time in the 5 hours since statistics were reset. products also fires a trigger on insert (trg_audit_row), whose work runs inside this statement's time.
-impact: 12% of DB time
-metric: Share of DB time
+impact: 12% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3354,8 +3356,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "triggers/delete",
         r#"title: A delete from products takes 12% of database time
 summary: It ran once in 5 hours at 19.0 s: 12% of all database time in the 5 hours since statistics were reset. products also fires a trigger on delete (trg_audit_row), whose work runs inside this statement's time.
-impact: 12% of DB time
-metric: Share of DB time
+impact: 12% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3367,8 +3369,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "triggers/merge",
         r#"title: A merge into products takes 12% of database time
 summary: It ran once in 5 hours at 19.0 s: 12% of all database time in the 5 hours since statistics were reset. products also fires a trigger on write (trg_audit_row), whose work runs inside this statement's time.
-impact: 12% of DB time
-metric: Share of DB time
+impact: 12% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3380,8 +3382,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "summary/statistics-maintenance",
         r#"title: A statistics refresh on orders takes 100% of database time
 summary: It ran 2 times in 5 hours at 10.0 s on average: 100% of all database time in the last 5 hours. This is optimizer statistics maintenance, not an update of application rows.
-impact: 100% of DB time
-metric: Share of DB time
+impact: 100% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: CPU share of its time
@@ -3392,8 +3394,8 @@ verify: Compare the frequency and duration of subsequent statistics refreshes un
         "write/skip-insert",
         r#"title: An insert into products takes 6% of database time
 summary: It ran 2.0K times in 5 hours at 5 ms on average: 6% of all database time in the 5 hours since statistics were reset. Its plan has nothing to make faster: checking for rows still costs work when a run changes nothing. Each run inserts 0.25 rows on average (75% of its runs insert nothing) and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote: 6.6 KB and 2.7 full-page images (a page logged whole the first time it changes after a checkpoint) for each row it inserts.
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run: 0.25
@@ -3404,8 +3406,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/get-or-create",
         r#"title: An insert into products takes 6% of database time
 summary: It ran 2.0K times in 5 hours at 5 ms on average: 6% of all database time in the 5 hours since statistics were reset. Its plan has nothing to make faster: what a run costs is the write itself (its log, its index entries, the checks of its keys). Each run inserts or updates 1 row on average (a run that finds the row there rewrites it: its DO UPDATE sets a column to the value it has, which still writes a new version of the row) and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote, with 0.7 full-page images (a page logged whole the first time it changes after a checkpoint).
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3416,8 +3418,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/get-or-create-changing-nothing",
         r#"title: An insert into products takes 6% of database time
 summary: It ran 2.0K times in 5 hours at 5 ms on average: 6% of all database time in the 5 hours since statistics were reset. Its plan has nothing to make faster: what a run costs is the write itself (its log, its index entries, the checks of its keys). Each run inserts or updates 0.25 rows on average (a run that finds the row there rewrites it: its DO UPDATE sets a column to the value it has, which still writes a new version of the row) (75% of its runs insert or update nothing) and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote: 6.6 KB and 2.7 full-page images (a page logged whole the first time it changes after a checkpoint) for each row it inserts or updates.
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run: 0.25
@@ -3428,8 +3430,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/upsert",
         r#"title: An insert into products takes 6% of database time
 summary: It ran 2.0K times in 5 hours at 5 ms on average: 6% of all database time in the 5 hours since statistics were reset. Its plan has nothing to make faster: what a run costs is the write itself (its log, its index entries, the checks of its keys). Each run inserts or updates 1 row on average and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote, with 0.7 full-page images (a page logged whole the first time it changes after a checkpoint).
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3440,8 +3442,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/batch-insert-unused-index",
         r#"title: An insert into products takes 6% of database time
 summary: It ran 2.0K times in 5 hours at 5 ms on average: 6% of all database time in the 5 hours since statistics were reset. Its plan has nothing to make faster: what a run costs is the write itself (its log, its index entries, the checks of its keys). Each run inserts 1 row on average and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote, with 0.7 full-page images (a page logged whole the first time it changes after a checkpoint).
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3452,8 +3454,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/batch-insert-unused-indexes",
         r#"title: An insert into products takes 6% of database time
 summary: It ran 2.0K times in 5 hours at 5 ms on average: 6% of all database time in the 5 hours since statistics were reset. Its plan has nothing to make faster: what a run costs is the write itself (its log, its index entries, the checks of its keys). Each run inserts 1 row on average and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote, with 0.7 full-page images (a page logged whole the first time it changes after a checkpoint).
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3464,8 +3466,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/skip-update",
         r#"title: An update of products takes 6% of database time
 summary: It ran 2.0K times in 5 hours at 5 ms on average: 6% of all database time in the 5 hours since statistics were reset. Its plan has nothing to make faster: checking for rows still costs work when a run changes nothing. Each run updates 0.25 rows on average (at least 75% of its runs update nothing) and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote: 6.6 KB and 2.7 full-page images (a page logged whole the first time it changes after a checkpoint) for each row it updates.
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run: 0.25
@@ -3476,8 +3478,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/skip-delete-stopped",
         r#"title: A delete from products took 6% of database time until it stopped
 summary: It ran about 333 times a day at 5 ms on average: 6% of all database time in the 6 days since statistics were reset. Its plan had nothing to make faster: checking for rows still cost work when a run changed nothing. Each run deleted 0.25 rows on average (at least 75% of its runs deleted nothing) and wrote 1.7 KB of WAL, 99% of all the WAL the statements wrote: 6.6 KB and 2.7 full-page images (a page logged whole the first time it changes after a checkpoint) for each row it deleted.
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Runs per day
 metric: Average duration
 metric: Pages read per run
@@ -3489,8 +3491,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/batch-update",
         r#"title: An update of products takes 6% of database time
 summary: It ran 2.0K times in 5 hours at 5 ms on average: 6% of all database time in the 5 hours since statistics were reset. Its plan has nothing to make faster: what a run costs is the write itself (its log, its index entries, the checks of its keys). Each run updates 1 row on average and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote, with 0.7 full-page images (a page logged whole the first time it changes after a checkpoint).
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3501,8 +3503,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/batch-delete",
         r#"title: A delete from products takes 6% of database time
 summary: It ran 2.0K times in 5 hours at 5 ms on average: 6% of all database time in the 5 hours since statistics were reset. Its plan has nothing to make faster: what a run costs is the write itself (its log, its index entries, the checks of its keys). Each run deletes 1 row on average and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote, with 0.7 full-page images (a page logged whole the first time it changes after a checkpoint).
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3513,8 +3515,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/batch-merge",
         r#"title: A merge into products takes 6% of database time
 summary: It ran 2.0K times in 5 hours at 5 ms on average: 6% of all database time in the 5 hours since statistics were reset. Its plan has nothing to make faster: what a run costs is the write itself (its log, its index entries, the checks of its keys). Each run changes 1 row on average and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote, with 0.7 full-page images (a page logged whole the first time it changes after a checkpoint).
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3525,8 +3527,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/log-only",
         r#"title: An insert into products takes 6% of database time
 summary: It ran 2.0K times in 5 hours at 5 ms on average: 6% of all database time in the 5 hours since statistics were reset.
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 fix: Find this statement in the application and check that it finds the rows it changes through an index, and changes no more rows per run than it needs (split large updates into batches).
@@ -3536,8 +3538,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/cheap-stopped",
         r#"title: An insert into products took 6% of database time until it stopped
 summary: It ran about 333 times a day at 5 ms on average: 6% of all database time in the 6 days since statistics were reset. Its plan had nothing to make faster: what a run cost was the write itself (its log, its index entries, the checks of its keys). Each run inserted 1 row on average and wrote 1.7 KB of WAL, 99% of all the WAL the statements wrote, with 0.7 full-page images (a page logged whole the first time it changes after a checkpoint).
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Runs per day
 metric: Average duration
 metric: Pages read per run
@@ -3549,8 +3551,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/not-cheap",
         r#"title: An insert into products takes 16% of database time
 summary: It ran 30K times in 5 hours at 1 ms on average: 16% of all database time in the 5 hours since statistics were reset.
-impact: 16% of DB time
-metric: Share of DB time
+impact: 16% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3561,8 +3563,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/not-cheap-stopped",
         r#"title: An insert into products took 86% of database time until it stopped
 summary: It ran about 167K times a day at 1 ms on average: 86% of all database time in the 6 days since statistics were reset.
-impact: 86% of DB time
-metric: Share of DB time
+impact: 86% of database time
+metric: Share of database time
 metric: Runs per day
 metric: Average duration
 metric: Pages read per run
@@ -3574,8 +3576,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/over-totals",
         r#"title: An insert into products takes 10% of database time
 summary: It ran about 200 times a day at 10 ms on average over 36 hours of Culprit's own scans: 10% of all database time in them (about 50 runs a day and 5 ms on average over the 40 days since statistics were reset). Its plan has nothing to make faster: checking for rows still costs work when a run changes nothing. Each run inserts 0.25 rows on average over the 40 days since statistics were reset (75% of its runs insert nothing) and writes 1.7 KB of WAL, 99% of all the WAL the statements wrote: 6.6 KB and 2.7 full-page images (a page logged whole the first time it changes after a checkpoint) for each row it inserts.
-impact: 10% of DB time
-metric: Share of DB time over Culprit's scans
+impact: 10% of database time
+metric: Share of database time over Culprit's scans
 metric: Runs per day over Culprit's scans
 metric: Runs per day over the 40 days since statistics were reset
 metric: Average duration over Culprit's scans
@@ -3589,8 +3591,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "write/transaction-log",
         r#"title: An insert into customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan has nothing to make faster: checking for rows still costs work when a run changes nothing. Each run inserts 0.25 rows on average (75% of its runs insert nothing) and writes 900 B of transaction log, 60% of all the transaction log the statements wrote: 3.5 KB for each row it inserts.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows per run: 0.25
@@ -3602,8 +3604,8 @@ verify: After the change ships, re-scan: this query should run fewer times and t
         "write/per-row-without-share",
         r#"title: An insert into products takes 6% of database time
 summary: It ran 2.0K times in 5 hours at 5 ms on average: 6% of all database time in the 5 hours since statistics were reset. Its plan has nothing to make faster: what a run costs is the write itself (its log, its index entries, the checks of its keys). Each run inserts 3 rows on average and writes 1.7 KB of WAL: 567 B and 0.2 full-page images (a page logged whole the first time it changes after a checkpoint) for each row it inserts.
-impact: 6% of DB time
-metric: Share of DB time
+impact: 6% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3614,8 +3616,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "fix/key-lookups",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. 60% of its estimated cost is a key lookup of shop.customers.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3627,8 +3629,8 @@ verify: After the change ships, re-scan: this query's pages read and time per ru
         "fix/big-sort-most",
         r#"title: A read from orders takes 45% of database time
 summary: It ran 214 times in 5 hours at 332 ms on average: 45% of all database time in the 5 hours since statistics were reset. 90% of its estimated cost is a sort.
-impact: 45% of DB time
-metric: Share of DB time
+impact: 45% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3639,8 +3641,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "fix/big-sort-largest",
         r#"title: A read from orders takes 45% of database time
 summary: It ran 214 times in 5 hours at 332 ms on average: 45% of all database time in the 5 hours since statistics were reset. 40% of its estimated cost is a sort.
-impact: 45% of DB time
-metric: Share of DB time
+impact: 45% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3651,8 +3653,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "fix/big-sort-costed-highest",
         r#"title: A read from orders examines 100K rows for every row it returns
 summary: It ran 60 times in 2 minutes at 71 ms on average: 9% of all database time in the 2 minutes since statistics were reset. Of the steps its plan puts a cost on, the costliest is a sort (MySQL puts no cost on the grouping).
-impact: 9% of DB time
-metric: Share of DB time
+impact: 9% of database time
+metric: Share of database time
 metric: Average duration
 metric: Rows examined per run
 metric: Rows returned per run
@@ -3663,8 +3665,8 @@ verify: performance_schema keeps running totals, so a later scan's runs, share a
         "fix/fewer-runs-finds-nothing",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap, so the share comes from how often it runs, not from any step of it.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3676,8 +3678,8 @@ verify: After the change ships, re-scan: this query should run fewer times and t
         "fix/fewer-runs-not-cheap",
         r#"title: A read from customers takes 16% of database time
 summary: It ran 30K times in 5 hours at 1 ms on average: 16% of all database time in the 5 hours since statistics were reset.
-impact: 16% of DB time
-metric: Share of DB time
+impact: 16% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3688,8 +3690,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "fix/per-kind-write",
         r#"title: An update of products takes <1% of database time
 summary: It ran once in 5 hours at 50 ms: <1% of all database time in the 5 hours since statistics were reset.
-impact: <1% of DB time
-metric: Share of DB time
+impact: <1% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows changed per run
@@ -3700,8 +3702,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "fix/per-kind-locking",
         r#"title: A read from orders takes <1% of database time
 summary: It ran once in 5 hours at 50 ms: <1% of all database time in the 5 hours since statistics were reset.
-impact: <1% of DB time
-metric: Share of DB time
+impact: <1% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3712,8 +3714,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "fix/per-kind-aggregate-kept-up-to-date",
         r#"title: A read from order_items takes 4% of database time
 summary: It ran 397 times in 5 hours at 17 ms on average: 4% of all database time in the 5 hours since statistics were reset.
-impact: 4% of DB time
-metric: Share of DB time
+impact: 4% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3724,8 +3726,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "fix/per-kind-aggregate",
         r#"title: A read from events takes <1% of database time
 summary: It ran 1.7K times in 5 hours at 0.07 ms on average: <1% of all database time in the 5 hours since statistics were reset.
-impact: <1% of DB time
-metric: Share of DB time
+impact: <1% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3736,8 +3738,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "fix/rewrite",
         r#"title: A read from apps takes <1% of database time
 summary: It ran 1.0K times in 5 hours at 1 µs on average: <1% of all database time in the 5 hours since statistics were reset. 65% of its estimated cost is a seq scan of public.apps that reads 6.3K rows.
-impact: <1% of DB time
-metric: Share of DB time
+impact: <1% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3748,8 +3750,8 @@ verify: Compare results, representative parameters, plans, reads and execution t
         "fix/counter-windowed",
         r#"title: An update of counters takes 100% of database time
 summary: It ran about 100K times a day at 1 ms on average: 100% of all database time in the last 24 hours.
-impact: 100% of DB time
-metric: Share of DB time
+impact: 100% of database time
+metric: Share of database time
 metric: Runs per day
 metric: Average duration
 metric: Pages read per run
@@ -3762,8 +3764,8 @@ verify: Compare time and any avoidable calls under equivalent workload, checking
         "fix/counter-running-totals",
         r#"title: An update of counters takes 100% of database time
 summary: It ran about 100K times a day at 1 ms on average: 100% of all database time in the 24 hours since statistics were reset.
-impact: 100% of DB time
-metric: Share of DB time
+impact: 100% of database time
+metric: Share of database time
 metric: Runs per day
 metric: Average duration
 metric: Pages read per run
@@ -3776,8 +3778,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "fix/session-transaction",
         r#"title: COMMIT takes <1% of database time
 summary: It ran once in 5 hours at 2 µs: <1% of all database time in the 5 hours since statistics were reset.
-impact: <1% of DB time
-metric: Share of DB time
+impact: <1% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3788,8 +3790,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "fix/session-reset",
         r#"title: DISCARD ALL takes <1% of database time
 summary: It ran once in 5 hours at 2 µs: <1% of all database time in the 5 hours since statistics were reset.
-impact: <1% of DB time
-metric: Share of DB time
+impact: <1% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3800,8 +3802,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         "fix/session-windowed",
         r#"title: A query takes 54% of database time
 summary: It ran 1.2K times in 5 hours at 18 ms on average: 54% of all database time in the last 5 hours. 88% of its estimated cost is an index scan of shop.customers that reads 200K rows.
-impact: 54% of DB time
-metric: Share of DB time
+impact: 54% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned per run
@@ -3813,8 +3815,8 @@ verify: Compare avoidable session-call overhead for equivalent useful work. Veri
         "metric/rows-in-runs",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap, so the share comes from how often it runs, not from any step of it.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned: 3 rows in 3.0K runs
@@ -3826,8 +3828,8 @@ verify: After the change ships, re-scan: this query should run fewer times and t
         "metric/no-cpu",
         r#"title: A read from customers takes 14% of database time
 summary: It ran 3.0K times in 5 hours at 1 ms on average: 14% of all database time in the last 5 hours. Its plan is cheap, so the share comes from how often it runs, not from any step of it.
-impact: 14% of DB time
-metric: Share of DB time
+impact: 14% of database time
+metric: Share of database time
 metric: Average duration
 metric: Pages read per run
 metric: Rows returned: 3 rows in 3.0K runs

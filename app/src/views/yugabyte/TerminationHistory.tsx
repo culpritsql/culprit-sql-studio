@@ -1,10 +1,14 @@
-import { useState } from "react";
+import { AboutData } from "../../components/AboutData";
+import { EvidencePanel } from "../../components/EvidencePanel";
+import { Id } from "../../components/ui/Id";
+import { Pager, usePage } from "../../components/ui/Pager";
+import { TimedText, When } from "../../components/ui/When";
 import type { TerminationHistory } from "../../gen/TerminationHistory";
 import type { TerminationReason } from "../../gen/TerminationReason";
-import { queryLookup } from "../../lib/report-workload";
-import type { Report } from "../../gen/Report";
-import { when } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { queryLookup, type QueryStat } from "../../lib/report-workload";
+import { moment } from "../../lib/format";
+import { key, t } from "../../lib/i18n";
+import { queryLabel } from "../../lib/query-label";
 import { setState } from "../../lib/store";
 
 const REASONS: Record<TerminationReason, () => string> = {
@@ -13,32 +17,39 @@ const REASONS: Record<TerminationReason, () => string> = {
   sigsegv: () => t("ui.termination_history.reason.sigsegv"),
   other: () => t("ui.termination_history.reason.other"),
 };
-const PAGE_SIZE = 25;
 
-export function TerminationHistoryView({ history, report }: { history: TerminationHistory; report: Report }) {
-  const [page, setPage] = useState(0);
+/** Dated unexpected backend terminations: one folded row, a paged table inside, the source and caveats under About. */
+export function TerminationHistoryView({ history, queries }: { history: TerminationHistory; queries: readonly QueryStat[] | undefined }) {
   const records = history.events.slice(0, 1000);
-  const currentPage = Math.min(page, Math.max(0, Math.ceil(records.length / PAGE_SIZE) - 1));
-  const events = records.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
-  const byId = queryLookup(report.snapshot.workload?.queries);
-  return <section className="operational-card" aria-label={t("ui.termination_history.label")}>
-    <h4>{t("ui.termination_history.title", { count: String(records.length) })}</h4>
-    <p className="muted">{history.source.text}. {history.visibility.text}. {history.partial && t("ui.common.read_partial")}</p>
-    <p className="muted" title={`${history.requested_start} — ${history.requested_end}`}>{t("ui.termination_history.requested", { from: when(history.requested_start).short, to: when(history.requested_end).short })}</p>
-    {history.notes.map((note, i) => <p className="muted" key={i}>{note.text}</p>)}
-    {history.events.length > records.length && <p className="muted">{t("ui.termination_history.first_records", { shown: String(records.length), total: String(history.events.length) })}</p>}
-    {!records.length ? <p>{t("ui.termination_history.none")}</p> : <>
-      <div style={{ overflowX: "auto" }}><table className="grid"><thead><tr><th>{t("ui.termination_history.column.terminated")}</th><th>{t("ui.termination_history.column.reason")}</th><th>{t("ui.common.node")}</th><th>{t("ui.termination_history.column.query")}</th></tr></thead>
-        <tbody>{events.map((event, i) => <tr key={i}>
-          <td title={event.ended_at}>{when(event.ended_at).short}</td><td>{REASONS[event.reason]()}</td>
-          <td className="mono" title={event.node ?? undefined}>{event.node?.slice(0, 8) ?? t("ui.common.unknown")}</td>
-          <td>{event.query_id ? byId(event.query_id) ? <button type="button" className="link mono" onClick={() => setState({ view: "queries", query: event.query_id! })}>{event.query_id}</button> : <span className="mono" title={t("ui.termination_history.query_outside")}>{event.query_id}</span> : t("ui.termination_history.unresolved")}</td>
-        </tr>)}</tbody></table></div>
-      {records.length > PAGE_SIZE && <div className="actions">
-        <button type="button" className="btn" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t("ui.termination_history.previous")}</button>
-        <span className="muted">{t("ui.termination_history.page", { first: String(currentPage * PAGE_SIZE + 1), last: String(Math.min((currentPage + 1) * PAGE_SIZE, records.length)), total: String(records.length) })}</span>
-        <button type="button" className="btn" disabled={(currentPage + 1) * PAGE_SIZE >= records.length} onClick={() => setPage(currentPage + 1)}>{t("ui.termination_history.next")}</button>
-      </div>}
+  const { first, shown: events, pager } = usePage(records);
+  const byId = queryLookup(queries);
+  const latest = records.reduce<(typeof records)[number] | null>((newest, event) => newest == null || event.ended_at > newest.ended_at ? event : newest, null);
+  return <EvidencePanel layout="folded" title={t("ui.termination_history.heading")} count={records.length}
+    tag={history.partial ? <span className="tag medium">{t("ui.replication.partial_read")}</span> : undefined}
+    lede={latest ? t("ui.termination_history.latest", { at: moment(latest.ended_at), reason: REASONS[latest.reason]() }) : t("ui.termination_history.none")}>
+    {!records.length ? <p className="evidence-summary">{t("ui.termination_history.none")}</p> : <>
+      <div className="table-wrap"><table className="grid"><thead><tr><th>{t("ui.termination_history.column.terminated")}</th><th>{t("ui.termination_history.column.reason")}</th><th>{t("ui.common.node")}</th><th>{t("ui.termination_history.column.query")}</th></tr></thead>
+        <tbody>{events.map((event, i) => {
+          const query = event.query_id ? byId(event.query_id) : undefined;
+          return <tr key={first + i}>
+            <td><When at={event.ended_at} /></td><td>{REASONS[event.reason]()}</td>
+            <td>{event.node ? <Id value={event.node} /> : t("ui.common.unknown")}</td>
+            <td>{event.query_id
+              ? query
+                ? <button type="button" className="link" title={event.query_id} onClick={() => setState({ view: "queries", query: event.query_id! })}>{queryLabel(query) ?? t("ui.termination_history.open_query")}</button>
+                : <span title={t("ui.termination_history.query_outside")}><Id value={event.query_id} /></span>
+              : t("ui.termination_history.unresolved")}</td>
+          </tr>;
+        })}</tbody></table></div>
+      <Pager {...pager} />
     </>}
-  </section>;
+    <AboutData limitations={[
+      ...history.notes.map((note) => note.text),
+      ...(history.events.length > records.length ? [t("ui.termination_history.first_records", { shown: String(records.length), total: String(history.events.length) })] : []),
+    ]}>
+      <p>{history.source.text}</p>
+      <p>{history.visibility.text}</p>
+      <p><TimedText message={key("ui.termination_history.requested")} times={{ from: history.requested_start, to: history.requested_end }} /></p>
+    </AboutData>
+  </EvidencePanel>;
 }

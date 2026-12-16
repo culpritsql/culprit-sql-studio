@@ -50,8 +50,8 @@
   --code-param: #2463c9;
 
   --shadow-pop: 0 1px 2px rgba(0, 0, 0, 0.06), 0 12px 40px rgba(0, 0, 0, 0.14);
-  --radius: 8px;
-  --radius-sm: 5px;
+  --radius: 8px; /* alias of --r-md */
+  --radius-sm: 6px; /* alias of --r-sm */
   --sidebar-w: 212px;
   color-scheme: light;
 }
@@ -182,7 +182,7 @@ textarea {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
 }
 
 ::-webkit-scrollbar {
@@ -192,7 +192,7 @@ textarea {
 
 ::-webkit-scrollbar-thumb {
   background: var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 3px solid transparent;
   background-clip: content-box;
 }

@@ -369,7 +369,7 @@
       "last_seen": null,
       "metrics": [
         {
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.9867093326578282
@@ -6989,7 +6989,7 @@
       }
     ],
     "foreign_key_indexes": [],
-    "headline": "2 opportunities. The top ones touch 767 ms of database time over the 1 minute since statistics were reset (99%).",
+    "headline": "2 opportunities. The top ones account for 767 ms of database time over the 1 minute since statistics were reset (99%).",
     "headline_message": {
       "kind": "sequence",
       "messages": [
@@ -7086,7 +7086,7 @@
         "table": "devices"
       }
     ],
-    "takeaway": "The top ones touch 767 ms of database time over the 1 minute since statistics were reset (99%).",
+    "takeaway": "The top ones account for 767 ms of database time over the 1 minute since statistics were reset (99%).",
     "takeaway_message": {
       "kind": "sequence",
       "messages": [

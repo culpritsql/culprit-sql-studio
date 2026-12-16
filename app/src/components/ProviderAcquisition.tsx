@@ -2,9 +2,10 @@ import type { ProviderAcquisitionReport } from "../lib/acquisition";
 import type { ReadWorkExplanation } from "../gen/ReadWorkExplanation";
 import type { ReadQueryMetrics } from "../gen/ReadQueryMetrics";
 import { digits } from "../lib/format";
-import { t } from "../lib/i18n";
+import { key, t } from "../lib/i18n";
 import { ObservationList } from "./ObservationList";
 import { ConnectionWorkDetails, NativeReadDetails, ReadTemplateValues } from "./ReadWorkDetails";
+import { TimedText } from "./ui/When";
 
 /** Current client acquisition only; historical captures keep their own original source/time. */
 export function ProviderAcquisition({ report }: { report: ProviderAcquisitionReport | null | undefined }) {
@@ -52,7 +53,7 @@ export function ProviderAcquisition({ report }: { report: ProviderAcquisitionRep
       }}
     >
       <p className="muted">
-        {t("view.source_overhead.cli.bounds", { from: evidence.client_started_at, until: evidence.client_finished_at })}
+        <TimedText message={key("view.source_overhead.cli.bounds")} times={{ from: evidence.client_started_at, until: evidence.client_finished_at }} />
       </p>
       {report.total_admissions != null && (
         <p>{t("view.provider_acquisition.total", { count: digits(report.total_admissions) })}</p>

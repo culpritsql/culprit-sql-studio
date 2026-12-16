@@ -18,6 +18,11 @@ pub struct IndexAdvice {
     pub candidates: Vec<IndexCandidate>,
     pub cleanups: Vec<IndexCleanup>,
     pub tables: Vec<TableAdvice>,
+    /// Statements to try rewriting before indexing for them: their plans filter an OR across tables after a scan.
+    /// Structural observations, not indexes to create.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<AdviceQuery>>", optional)]
+    pub rewrites: Vec<AdviceQuery>,
     /// What this engine or login can't tell the advisor, in plain language.
     pub notes: Vec<String>,
 }

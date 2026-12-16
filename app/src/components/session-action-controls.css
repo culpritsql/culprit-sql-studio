@@ -1,0 +1,37 @@
+/* The confirmation opens beside the action as a small card: one sentence, then confirm or keep. */
+.session-action-anchor {
+  position: relative;
+}
+
+.session-action-pop {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + var(--s-1));
+  inset-inline-end: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  width: max-content;
+  max-width: 22rem;
+  padding: var(--s-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  white-space: normal;
+  text-align: start;
+}
+
+.session-action-question {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-1);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.session-action-choices {
+  display: flex;
+  gap: var(--s-2);
+}

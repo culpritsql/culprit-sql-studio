@@ -8,7 +8,13 @@ import type { SessionActionRoute } from "./SessionActionRoute";
 import type { SessionCensusReport } from "./SessionCensusReport";
 import type { WaitStat } from "./WaitStat";
 
-export type LiveState = { activity_census?: ActivityCensusRead, session_census?: SessionCensusReport, notes: Array<string>, taken_at: string, sessions: Array<Session>, waits: Array<WaitStat<string>>, 
+export type LiveState = { activity_census?: ActivityCensusRead, session_census?: SessionCensusReport, notes: Array<string>, taken_at: string, sessions: Array<Session>, 
+/**
+ * The sessions the engine classifies as idle inside an open transaction: holding locks and an old snapshot
+ * while running nothing. Set when the read is bound to its engine (`classify_sessions`), so nothing
+ * downstream infers it from the native `state` text.
+ */
+idle_in_transaction?: Array<string>, waits: Array<WaitStat<string>>, 
 /**
  * What Live may do to other sessions on this connection; empty on production connections.
  */

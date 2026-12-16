@@ -11,7 +11,7 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
   color: var(--text-2);
   flex: none;
 }
@@ -27,27 +27,6 @@
 
 .spin {
   animation: spin 0.9s linear infinite;
-}
-
-.btn.small {
-  height: 22px;
-  padding: 0 8px;
-  font-size: var(--fs-meta);
-}
-
-.btn.danger {
-  background: var(--high);
-  border-color: var(--high);
-  color: #fff;
-}
-
-.btn.danger:hover:not(:disabled) {
-  opacity: 0.9;
-}
-
-.btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .link {
@@ -92,7 +71,7 @@
   padding: 0 6px 0 12px;
   border: 1px solid transparent;
   border-bottom: none;
-  border-radius: 7px 7px 0 0;
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
   color: var(--text-2);
   font-size: var(--fs-ui);
   cursor: default;
@@ -138,13 +117,15 @@
   place-items: center;
   width: 18px;
   height: 18px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   color: var(--text-3);
   opacity: 0;
   flex: none;
 }
 
+/* Hover-only controls also show for the keyboard: whenever their row holds focus. */
 .editor-tab:hover .tab-close,
+.editor-tab:focus-within .tab-close,
 .editor-tab.on .tab-close {
   opacity: 1;
 }
@@ -210,7 +191,7 @@
   max-width: 40vw;
   padding: 0 8px;
   border: 1px solid var(--focus);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   font-size: var(--fs-ui);
 }
@@ -253,20 +234,19 @@
   border-top: 1px solid var(--border);
 }
 
-.editor-splitter:hover::after {
+.editor-splitter:hover::after,
+.editor-splitter:focus-visible::after {
   border-top: 2px solid var(--focus);
+}
+
+.editor-splitter:focus-visible {
+  outline: none;
 }
 
 .editor-output {
   flex: 1;
   min-height: 0;
   overflow: auto;
-}
-
-.output-head {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 8px;
 }
 
 .editor-host .cm-editor {
@@ -281,7 +261,7 @@
 
 .editor-host .cm-tooltip-autocomplete {
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
   background: var(--raised);
   box-shadow: var(--shadow-pop);
   font-family: var(--mono);
@@ -348,7 +328,7 @@
 
 .saved-item {
   padding: 7px 8px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   cursor: default;
   border: 1px solid transparent;
 }
@@ -425,6 +405,7 @@
 }
 
 .saved-item:hover .saved-actions,
+.saved-item:focus-within .saved-actions,
 .saved-item.on .saved-actions {
   opacity: 1;
 }
@@ -441,7 +422,7 @@
   height: 22px;
   padding: 0 6px;
   border: 1px solid var(--focus);
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   font-weight: 600;
   font-size: var(--fs-ui);
@@ -454,45 +435,10 @@
   font-size: var(--fs-body);
 }
 
-/* confirmation */
-
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgba(10, 10, 9, 0.38);
-}
-
-.modal {
-  width: min(560px, 100%);
-  max-height: calc(100vh - 32px);
-  overflow: auto;
-  background: var(--raised);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow-pop);
-  padding: 18px 20px;
-}
-
-.confirm-head {
-  display: flex;
-  gap: 12px;
-  color: var(--high-text);
-}
-
-.confirm-head h2 {
-  margin: 0 0 4px;
-  font-size: var(--fs-heading);
-  color: var(--text);
-}
-
 .env-pill {
   display: inline-block;
   padding: 0 6px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   font-weight: 600;
   font-family: var(--mono);
   font-size: var(--fs-meta);
@@ -501,59 +447,6 @@
 .env-pill.production {
   background: var(--high-bg);
   color: var(--high-text);
-}
-
-.confirm-warning {
-  margin-top: 14px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--high-bg);
-  color: var(--high-text);
-  font-weight: 500;
-  font-size: var(--fs-ui);
-}
-
-.confirm-sql {
-  margin: 12px 0 0;
-  padding: 10px 12px;
-  max-height: 220px;
-  overflow: auto;
-  border-radius: 6px;
-  background: var(--code-bg);
-  font-family: var(--mono);
-  font-size: var(--fs-meta);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.confirm-type {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 14px;
-  font-size: var(--fs-ui);
-  color: var(--text-2);
-}
-
-.confirm-type input {
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  background: var(--surface);
-  font-family: var(--mono);
-}
-
-.confirm-type input:focus {
-  border-color: var(--focus);
-  outline: none;
-}
-
-.confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
 }
 
 .editor-host .cm-scroller {
@@ -600,7 +493,7 @@
 }
 
 .skeleton {
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: linear-gradient(90deg, var(--sunken), var(--hover), var(--sunken));
   background-size: 200% 100%;
   animation: shimmer 1.2s infinite;

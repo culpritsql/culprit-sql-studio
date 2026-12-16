@@ -24,7 +24,7 @@ test("Rust storage evidence stays folded and exposes exact native values without
   await expect(region).toBeVisible();
   await expect(region.locator("details[open]")).toHaveCount(0);
   await region.screenshot({ path: testInfo.outputPath("storage-folded.png") });
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   await expect(region.locator("article")).toHaveCount(2);
   await expect(region.getByText("9007199254740993", { exact: true })).toBeVisible();
   const filegroup = region.locator("article").filter({

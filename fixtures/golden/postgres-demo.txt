@@ -1,5 +1,5 @@
 reading: PostgreSQL 18.6 · database demo · scanned 2026-10-11T11:54:21Z
-headline: 7 opportunities. The top ones touch 2 min of database time over the 5 hours since statistics were reset (69%).
+headline: 7 opportunities. The top ones account for 2 min of database time over the 5 hours since statistics were reset (69%).
 top share: 69%
 findings: 10
 

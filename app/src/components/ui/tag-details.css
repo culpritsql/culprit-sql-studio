@@ -1,0 +1,74 @@
+/* Closed, only the tag shows. Open, it takes its own line in a wrapping row of tags and its card sits under it,
+   so the details never cover the content around them. */
+.tag-details {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tag-details[open] {
+  flex-basis: 100%;
+}
+
+.tag-details > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.tag-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.tag-details[open] > summary {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.tag-details-body {
+  display: grid;
+  gap: var(--s-2);
+  box-sizing: border-box;
+  max-width: min(40rem, 100%);
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.tag-details-title {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.tag-details-body p {
+  margin: 0;
+}
+
+.tag-details-body dl {
+  display: grid;
+  gap: var(--s-1);
+  margin: 0;
+}
+
+.tag-details-body dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-3);
+}
+
+.tag-details-body dt {
+  color: var(--text-3);
+}
+
+.tag-details-body dd {
+  margin: 0;
+}

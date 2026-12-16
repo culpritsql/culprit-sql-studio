@@ -1,5 +1,6 @@
 import { queryLinks, type QueryLink } from "../lib/query-navigation";
-import { ArrowUpRight, Info, Lightbulb, Radio, RotateCw, X } from "lucide-react";
+import { ArrowUpRight, Info, Lightbulb, Radio, RotateCw } from "lucide-react";
+import { Prose } from "@culpritsql/plan-viewer";
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import type { Report } from "../gen/Report";
 import type { WaitCategory } from "../gen/WaitCategory";
@@ -9,6 +10,7 @@ import { api, errorMessage, type ApiError } from "../lib/api";
 import { count, dateFormat, duration, percent } from "../lib/format";
 import { changeRequest, setState, useStore } from "../lib/store";
 import { NativeErrorDetail } from "./NativeErrorDetail";
+import { Dialog } from "./ui/Dialog";
 import { LatestRequest } from "../lib/requests";
 import { WAIT_LABEL, foldWaits, startSample, useSample, waitColor } from "../lib/waits";
 import { CloudLimits } from "./CloudLimits";
@@ -18,7 +20,6 @@ import type { WaitsTab } from "./Waits";
 import type { Engine } from "../gen/Engine";
 import { EngineBoundary } from "./EngineBoundary";
 import { can, engineFacts, serverName, waitHistoryExplanation, waitSampling } from "../lib/engines";
-import { useFocusTrap } from "../lib/focus";
 import { t, useLanguage } from "../lib/i18n";
 import { slot, withElements } from "../lib/message-parts";
 import { queryHistoryEmptyState } from "../lib/query-history";
@@ -60,8 +61,7 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
   const [tab, setTab] = useState<WaitsTab>(initialTab === "now" && !sampling ? "waits" : initialTab);
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   const [selected, setSelected] = useState<string | undefined>(initialCategory);
-  const sheet = useRef<HTMLDivElement>(null);
-  useFocusTrap(sheet, true, onClose);
+  const activeTab = useRef<HTMLButtonElement>(null);
   const sampleOwner = useRef(new LatestRequest()).current;
   const [sampleFailure, setSampleFailure] = useState<{ error: ApiError; nativeDetail: string } | null>(null);
   useEffect(() => {
@@ -86,10 +86,6 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
     };
   }, [connection, language, reportId, windowMinutes]);
 
-  useEffect(() => {
-    sheet.current?.focus();
-  }, []);
-
   if (loaded.status === "ready" && loaded.report) engineFacts(loaded.report.engine);
 
   const categories = loaded.status === "ready" ? (loaded.report?.categories ?? []) : [];
@@ -99,9 +95,6 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
   const current = categories.find((c) => c.key === selected) ?? categories[0];
 
   const onKey = (e: React.KeyboardEvent) => {
-    // The panel is modal: the views' and app's shortcuts underneath must not react while it's open.
-    e.stopPropagation();
-    if (e.key === "Escape") return onClose();
     if (e.target instanceof HTMLInputElement) return;
     const index = tabs.findIndex((item) => item.key === tab);
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
@@ -120,25 +113,15 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
   };
 
   return (
-    <div className="waits-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="waits-sheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={sheet} onKeyDown={onKey}>
-        <header className="waits-header">
-          <div>
-            <h2>{title}</h2>
-            <div className="waits-sub">
-              {connection} · {engine}
-              {tab === "waits" && loaded.status === "ready" && loaded.report ? ` · ${activity?.period.source.text ?? loaded.report.source}` : ""}
-            </div>
-          </div>
-          <button type="button" className="icon-btn" onClick={onClose} title={t("ui.common.close_esc")} aria-label={t("ui.common.close")}>
-            <X size={16} />
-          </button>
-        </header>
+    <Dialog size="xl" layout="fill" className="waits-sheet" title={title} onClose={onClose} onKeyDown={onKey} initialFocus={activeTab}
+      subtitle={<>
+        {connection} · {engine}
+        {tab === "waits" && loaded.status === "ready" && loaded.report ? ` · ${activity?.period.source.text ?? loaded.report.source}` : ""}
+      </>}>
         <div className="waits-tabs" role="tablist">
           {tabs.map((item, i) => (
-            <button type="button" key={item.key} role="tab" aria-selected={tab === item.key} className={tab === item.key ? "on" : ""} onClick={() => setTab(item.key)}>
+            <button type="button" key={item.key} ref={tab === item.key ? activeTab : undefined} role="tab" aria-selected={tab === item.key} className={tab === item.key ? "on" : ""} title={t("ui.waits_panel.tab_key", { key: String(i + 1) })} aria-keyshortcuts={String(i + 1)} onClick={() => setTab(item.key)}>
               {item.key === "waits" && activity ? t("ui.waits_panel.tab.activity") : item.label()}
-              <span className="kbd">{i + 1}</span>
             </button>
           ))}
         </div>
@@ -148,8 +131,8 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
               <WaitsSkeleton />
             ) : loaded.status === "error" ? (
               <div className="waits-empty">
-                <h3>{loaded.error.message}</h3>
-                {loaded.error.hint && <p>{loaded.error.hint}</p>}
+                <h3><Prose text={loaded.error.message} /></h3>
+                {loaded.error.hint && <p><Prose text={loaded.error.hint} /></p>}
               </div>
             ) : activity ? (
               <ActivityHistoryView activity={activity} selected={selected} onSelect={setSelected} queryLink={queryLink} />
@@ -160,21 +143,24 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
             ))}
           {tab === "now" && <RightNow key={connection} connection={connection} onSample={readSample} failure={sampleFailure} history={loaded.status === "ready" ? loaded.report : null} engine={report.snapshot.server.engine} />}
           {tab === "health" && (
-            <>
-              <Health report={report} pressure={report.snapshot.pressure ?? null} resources={report.snapshot.resources} engineLabel={engine} engine={report.snapshot.server.engine} />
-              <CloudLimits
+            <Health
+              report={report}
+              pressure={report.snapshot.pressure ?? null}
+              resources={report.snapshot.resources}
+              engineLabel={engine}
+              engine={report.snapshot.server.engine}
+              cloud={<CloudLimits
                 connection={connection}
                 windowMinutes={windowMinutes ?? report.snapshot.scan_request?.window_minutes ?? 7 * 1440}
                 onCompare={(from, to) => {
                   onClose();
                   setState({ changes: changeRequest({ recent_start: new Date(from).toISOString(), recent_end: new Date(to).toISOString() }) });
                 }}
-              />
-            </>
+              />}
+            />
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -200,7 +186,7 @@ function NoHistory({ report, engine, product, reason, onSample }: { report: Repo
     <div className="waits-empty">
       <h3>{t("ui.waits_panel.no_history_title")}</h3>
       <p>{waitHistoryExplanation(engine, product)}</p>
-      {reason && <p className="muted">{reason}</p>}
+      {reason && <p className="muted"><Prose text={reason} /></p>}
       {onSample && (
         <button type="button" className="btn primary" onClick={onSample}>
           <Radio size={13} /> {t("ui.waits_panel.sample_right_now")}
@@ -249,7 +235,7 @@ export function WaitsView({
             <i className="swatch" />
             <span className="waits-row-text">
               <span className="name">{c.label}</span>
-              {c.top_wait && <span className="top mono">{c.top_wait}</span>}
+              {c.top_wait && <span className="top">{c.top_wait}</span>}
             </span>
             <span className="waits-row-num">
               <b>{percent(c.share)}</b>
@@ -274,9 +260,9 @@ export function WaitsView({
           <i className="swatch big" style={{ background: waitColor(current.key) }} />
           <h3>{current.label}</h3>
           <span className="pill">{t("ui.waits_panel.of_recorded_time", { share: percent(current.share) })}</span>
-          <span className="muted mono small">{current.top_wait}</span>
+          <span className="muted small">{current.top_wait}</span>
         </div>
-        <p className="meaning">{current.meaning}</p>
+        <p className="meaning"><Prose text={current.meaning} /></p>
         {current.detail && (
           <div className="insight">
             <Lightbulb size={14} />
@@ -311,7 +297,7 @@ export function WaitsView({
           <div className="calm-note">
             <Info size={14} />
             <span>
-              {current.attribution ?? t("ui.waits_panel.no_query")}{" "}
+              {current.attribution ? <Prose text={current.attribution} /> : t("ui.waits_panel.no_query")}{" "}
               <button type="button" className="link" onClick={onSample}>
                 {t("ui.waits_panel.sample_right_now")}
               </button>
@@ -323,7 +309,7 @@ export function WaitsView({
             {report.notes.map((n) => (
               <div key={n} className="calm-note">
                 <Info size={14} />
-                <span>{n}</span>
+                <span><Prose text={n} /></span>
               </div>
             ))}
           </div>
@@ -395,8 +381,8 @@ function RightNow({ connection, history, engine, onSample, failure }: {
         <div className="calm-note">
           <Info size={14} />
           <span>
-            {state.error.message}
-            {state.error.hint ? ` ${state.error.hint}` : ""}
+            <Prose text={state.error.message} />
+            {state.error.hint && <> <Prose text={state.error.hint} /></>}
             <NativeErrorDetail text={failure?.error === state.error ? failure.nativeDetail : undefined} />
           </span>
         </div>
@@ -469,7 +455,7 @@ function SampleView({ sample, history }: { sample: WaitSample; history: WaitsRep
                 <div key={c.key} className="sample-row" style={{ "--cat": waitColor(c.key) } as React.CSSProperties}>
                   <i className="swatch" />
                   <span className="name">{WAIT_LABEL[c.key] ?? c.label}</span>
-                  <span className="top mono">{c.top}</span>
+                  <span className="top">{c.top}</span>
                   <span className="num">
                     <b>{percent(c.share)}</b> {duration(c.ms)}
                   </span>
@@ -495,7 +481,7 @@ function SampleView({ sample, history }: { sample: WaitSample; history: WaitsRep
       {sample.notes.map((n) => (
         <div key={n} className="calm-note">
           <Info size={14} />
-          <span>{n}</span>
+          <span><Prose text={n} /></span>
         </div>
       ))}
     </div>

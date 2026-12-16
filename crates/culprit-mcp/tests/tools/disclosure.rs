@@ -505,7 +505,7 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     let args = json!({"connection":CONNECTION,"query_id":QUERY_ID});
     f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
     let mut original = success(&s, "query", args.clone()).await;
-    assert_base_response(&original, "e7c9687de1db0ae7fe438854c80fd6f2588af6f71506d800c8a7cc94ae22e2b6");
+    assert_base_response(&original, "35f124ce069d6bfa72e215f3b7badcdae599e800563629b77fe4880df46a1c69");
     let mut exact = args.clone();
     exact["report_id"] = json!(f.ws.reports().history(CONNECTION).unwrap()[0].id);
     assert_eq!(success(&s, "query", exact).await, original);

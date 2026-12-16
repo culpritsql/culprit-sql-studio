@@ -1,22 +1,23 @@
-/* ═══════════ Design system: tokens, focus, motion, contrast, shell, palette, connections, editor, dialogs ═══════════
+/* ═══════════ Design system: tokens, focus, motion, shell, editor, connections, first run, disclosures ═══════════
  * Last in this file on purpose: these rules refine the ones above. */
 
 /* ───────── tokens ───────── */
 
 :root {
-  /* Type scale: every font size in the app is one of these steps. Dense UI text uses the half steps (11.5 for
-   * secondary rows, 12.5 for primary rows and code); weights are 400, 500, 600 and 700 only. */
-  --fs-2xs: 10px; /* chart axes, counters inside markers */
-  --fs-micro: 11px; /* chips, uppercase labels, captions */
-  --fs-ui-sm: 11.5px;
-  --fs-meta: 12px;
-  --fs-ui: 12.5px;
-  --fs-body: 13px;
-  --fs-strong: 14px; /* lead sentences, emphasised UI text */
-  --fs-heading: 16px; /* dialog and panel headings */
-  --fs-title: 17px;
-  --fs-metric: 20px;
-  --fs-display: 22px;
+  /* Type scale: six sizes. Every font size in the app is one of them (chart axes may use --fs-2xs); weights are
+   * 400, 500 and 600 only. Older names are aliases of a step, so a rule never picks a size between steps.
+   *   caption 11 · meta 12 · body 13 · lead 15 · title 18 · metric 22 */
+  --fs-2xs: 10px; /* chart axes and counters inside markers only */
+  --fs-micro: 11px; /* caption: chips, kbd, tile labels */
+  --fs-meta: 12px; /* meta: secondary lines, table headers */
+  --fs-ui-sm: var(--fs-meta);
+  --fs-body: 13px; /* body: text, controls, table cells, code */
+  --fs-ui: var(--fs-body);
+  --fs-strong: 15px; /* lead: section, panel and dialog headings */
+  --fs-heading: var(--fs-strong);
+  --fs-title: 18px; /* title: one per view */
+  --fs-metric: 22px; /* metric: big numbers */
+  --fs-display: 24px; /* the brand and first-run headings */
   --fs-hero: 34px;
 
   /* Radii and a 4px spacing scale. */
@@ -104,21 +105,6 @@
   }
 }
 
-/* ───────── dialogs ───────── */
-
-.modal-backdrop,
-.overlay {
-  background: rgba(10, 10, 9, 0.48);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
-}
-
-.modal,
-.palette {
-  border-radius: var(--r-lg);
-  animation: pop-in var(--dur) var(--ease);
-}
-
 @keyframes pop-in {
   from {
     opacity: 0;
@@ -194,7 +180,7 @@
   place-items: center;
   width: 24px;
   height: 20px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   color: var(--text-3);
 }
 
@@ -237,7 +223,7 @@
   border-radius: 999px;
   font-size: var(--fs-micro);
   font-weight: 600;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   /* The fill colours are too light for 11px text (amber is 2.4:1); mixed toward the text colour every chip passes 4.9:1. */
   color: color-mix(in srgb, var(--env-color) 55%, var(--text));
@@ -271,46 +257,6 @@
 /* Inline warnings read as text with a marker, not alarm paragraphs. */
 .warn-text {
   color: var(--warn-text);
-}
-
-/* ───────── command palette ───────── */
-
-.palette .item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.palette .item .p-icon {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  flex: none;
-  border-radius: var(--r-xs);
-  color: var(--text-3);
-  background: var(--hover);
-}
-
-.palette .item.on .p-icon {
-  color: var(--text);
-  background: var(--active);
-}
-
-.palette-foot {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 8px 14px;
-  border-top: 1px solid var(--border);
-  font-size: var(--fs-micro);
-  color: var(--text-3);
-}
-
-.palette-foot span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
 }
 
 /* ───────── editor ───────── */
@@ -545,18 +491,6 @@
   min-width: 0;
   margin-inline-start: auto;
 }
-.conn-tools .conn-key, .conn-tools .conn-log, .conn-tools .conn-rename, .conn-tools .conn-remove {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  color: var(--text-3);
-}
-.conn-tools .conn-key:hover, .conn-tools .conn-log:hover, .conn-tools .conn-rename:hover {
-  color: var(--text);
-}
-.conn-tools .conn-remove:hover {
-  color: var(--high-text);
-}
 .conn-settings-editor {
   display: inline-flex;
   flex-wrap: wrap;
@@ -601,9 +535,7 @@
   }
 }
 
-
-/* Agent access: a quiet chip, a small menu on demand. */
-.agent-access {
+/* Agent access: a quiet chip {
   position: relative;
   display: inline-flex;
 }
@@ -634,31 +566,6 @@
 .agent-chip.access-query {
   color: var(--warn-text);
   border-color: color-mix(in srgb, var(--medium) 40%, var(--border));
-}
-
-.agent-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  inset-inline-end: 0;
-  z-index: 40;
-  display: grid;
-  width: 320px;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--raised);
-  box-shadow: var(--shadow-pop);
-  animation: pop-in var(--dur) var(--ease);
-  cursor: default;
-}
-
-.agent-menu-head {
-  padding: 6px 10px 8px;
-  font-size: var(--fs-micro);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-3);
 }
 
 .agent-option {
@@ -803,7 +710,7 @@
   height: 44px;
   padding: 0 12px;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--raised);
   font-size: var(--fs-ui);
   text-align: start;
@@ -835,7 +742,7 @@
   max-width: calc(100vw - 40px);
   padding: 5px;
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   background: var(--raised);
   box-shadow: var(--shadow-pop);
 }
@@ -871,7 +778,7 @@
   gap: 10px;
   min-height: 42px;
   padding: 8px 10px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   font-size: var(--fs-ui);
   cursor: pointer;
 }
@@ -903,7 +810,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-
 
 .new-conn-field {
   display: grid;
@@ -1090,34 +996,6 @@ li code,
   margin-top: 1px;
 }
 
-.side-section-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.side-add {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  margin-inline-end: 2px;
-  border-radius: var(--r-xs);
-  color: var(--text-3);
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease);
-}
-
-.side-connections:hover .side-add,
-.side-add:focus-visible {
-  opacity: 1;
-}
-
-.side-add:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
 .tc-peak.below span {
   top: 6px;
 }
@@ -1143,11 +1021,11 @@ li code,
 .observation-list { overflow-wrap: anywhere; }
 .observation-statement { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .operational-health > details { margin-top: 16px; }
-.operational-health summary { cursor: pointer; }
 .operational-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; margin-top: 12px; }
 .observation-grid { align-items: start; }
+/* An opened card takes the whole row, so its native evidence reads at full width. */
 .observation-grid > article:has(> details[open]) { grid-column: 1 / -1; }
-.operational-card { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 14px; overflow-wrap: anywhere; }
+.operational-card { min-width: 0; border: 1px solid var(--border); border-radius: var(--r-md); padding: 14px; overflow-wrap: anywhere; }
 .operational-card h4 { margin: 0 0 8px; font-size: var(--fs-ui); }
 .operational-card p { font-size: var(--fs-ui-sm); line-height: 1.6; margin: 6px 0; }
 .ch-capture-history { margin-block: 12px; }
@@ -1232,4 +1110,57 @@ li code,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ───────── disclosures ───────── */
+
+/* One look for every <details>: a quiet row whose chevron turns when it opens. A summary that draws its own
+ * chevron (.chev, .ch-disclosure) keeps it. Zero specificity, so any styled summary wins. */
+:where(details) > :where(summary) {
+  list-style: none;
+}
+
+:where(details) > :where(summary)::-webkit-details-marker {
+  display: none;
+}
+
+:where(details) > :where(summary:not(:has(.chev, .ch-disclosure)))::before {
+  content: "";
+  display: inline-block;
+  inline-size: 0.75em;
+  block-size: 0.75em;
+  margin-inline-end: 0.4em;
+  vertical-align: -0.02em;
+  background: currentColor;
+  opacity: 0.55;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+:where([dir="rtl"]) :where(details:not([open])) > :where(summary)::before {
+  transform: scaleX(-1);
+}
+
+:where(details[open]) > :where(summary)::before {
+  transform: rotate(90deg);
+}
+
+:where(details) > :where(summary):hover {
+  color: var(--text);
+}
+
+/* ───────── utilities ───────── */
+
+/* Read by screen readers, not shown: text the screen already says another way. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }

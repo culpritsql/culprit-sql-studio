@@ -24,24 +24,25 @@ type Props = {
   onRefreshCatalog: () => void;
 };
 
-/** Run, plan, measure and save, what running does on this connection, and reloading completion's names. */
+/** Run, plan, measure and save, what running does on this connection, and reloading completion's names. Only Run
+ * shows its shortcut; the others name theirs in the tooltip. */
 export function Toolbar({ engine, production, savedName, naming, onNaming, onRun, onExplain, onSave, onCancelNaming, catalogBusy, tables, onRefreshCatalog }: Props) {
   return (
     <div className="toolbar">
       <button type="button" className="btn primary" onClick={onRun} title={t("ui.editor.run_title")}>
         <Play size={13} /> {t("ui.editor.toolbar.run")} <span className="kbd">{keys("⌘↵")}</span>
       </button>
-      <button type="button" className="btn" onClick={() => onExplain("estimated")} title={t("ui.editor.toolbar.explain_title")}>
-        <ScanSearch size={14} /> {t("ui.editor.toolbar.explain")} <span className="kbd">{keys("⌘E")}</span>
+      <button type="button" className="btn" onClick={() => onExplain("estimated")} title={t("ui.editor.toolbar.explain_key_title", { key: keys("⌘E") })}>
+        <ScanSearch size={14} /> {t("ui.editor.toolbar.explain")}
       </button>
       {measuresRuns(engine) && (
-        <button type="button" className="btn" onClick={() => onExplain("analyze")} title={t("ui.editor.toolbar.analyze_title")}>
-          <Zap size={13} /> {t("ui.editor.toolbar.analyze")} <span className="kbd">{keys("⌘⇧E")}</span>
+        <button type="button" className="btn" onClick={() => onExplain("analyze")} title={t("ui.editor.toolbar.analyze_key_title", { key: keys("⌘⇧E") })}>
+          <Zap size={13} /> {t("ui.editor.toolbar.analyze")}
         </button>
       )}
       {naming === null ? (
-        <button type="button" className="btn" onClick={() => onSave()} title={savedName ? t("ui.editor.toolbar.update_title", { name: savedName }) : t("ui.editor.save_as_title")}>
-          <Save size={13} /> {savedName ? t("ui.common.save") : t("ui.editor.toolbar.save_as")} <span className="kbd">{keys("⌘S")}</span>
+        <button type="button" className="btn" onClick={() => onSave()} title={savedName ? t("ui.editor.toolbar.update_key_title", { name: savedName, key: keys("⌘S") }) : t("ui.editor.toolbar.save_as_key_title", { key: keys("⌘S") })}>
+          <Save size={13} /> {savedName ? t("ui.common.save") : t("ui.editor.toolbar.save_as")}
         </button>
       ) : (
         <form

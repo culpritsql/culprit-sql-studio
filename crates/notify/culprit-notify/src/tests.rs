@@ -309,7 +309,7 @@ fn sample_finding(title: &str, until: &str) -> FindingAlertInput {
         database_name: Some("orders".into()),
         environment: Some("production".into()),
         title: title.into(),
-        summary: "44% of DB time spent scanning dbo.Orders.".into(),
+        summary: "44% of database time spent scanning dbo.Orders.".into(),
         query_sql: Some("SELECT * FROM dbo.Orders WHERE CustomerId = 42".into()),
         developer_action: Some("CREATE INDEX ix_orders_customer ON dbo.Orders (CustomerId) WITH (ONLINE = ON);".into()),
         verification: Some("Re-scan after index build.".into()),

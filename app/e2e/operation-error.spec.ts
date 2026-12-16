@@ -69,7 +69,7 @@ test("a cached connection's refresh is public and the explicit scan opts in at t
   await openConnection(page, "pg-demo");
   await waitForReport(page);
   await installFailedScan(page);
-  await page.getByRole("complementary").getByRole("button", { name: / mssql-demo \d+$/ }).click();
+  await page.getByRole("complementary").getByRole("button", { name: /^mssql-demo \d+$/ }).click();
   const notice = page.locator(".saved-scan-notice");
   await expect(notice).toBeVisible();
   await expect.poll(() => ipcCalls(page)).toEqual([{ askedFor: false }]);

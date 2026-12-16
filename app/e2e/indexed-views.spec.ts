@@ -18,7 +18,7 @@ test("Health folds indexed views separately from table indexes and resets a with
   const region = page.getByRole("region", { name: english["view.indexed_views.title"], exact: true });
   await expect(region).toBeVisible();
   await expect(region.locator("details[open]")).toHaveCount(0);
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).focus();
+  await region.locator(".evidence-head").first().focus();
   await page.keyboard.press("Enter");
   await expect(region.getByText("reporting.Revenue · ix_revenue", { exact: true })).toBeVisible();
   await region.getByText(english["ui.indexed_views.usage"], { exact: true }).focus();
@@ -40,6 +40,7 @@ test("Health folds indexed views separately from table indexes and resets a with
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", reason: english["view.indexed_views.sharing_withheld"], summary: english["view.indexed_views.unavailable"] });
   await expect(region.getByText("reporting.Revenue · ix_revenue", { exact: true })).toHaveCount(0);
-  await expect(region.getByText(english["view.indexed_views.unavailable"], { exact: true })).toBeVisible();
+  // Folded, the summary reads beside the title.
+  await expect(region.getByText(english["view.indexed_views.unavailable"], { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(region.locator("details[open]")).toHaveCount(0);
 });

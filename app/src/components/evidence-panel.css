@@ -1,0 +1,92 @@
+/* One row per source of evidence; open it for the data. Stacked panels read as a list, not a wall of sections. */
+.evidence-panel {
+  min-width: 0;
+  border-block-end: 1px solid var(--border);
+}
+
+.evidence-panel:first-of-type {
+  border-block-start: 1px solid var(--border);
+}
+
+.evidence-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-height: 38px;
+  padding: 8px 2px;
+  min-width: 0;
+}
+
+.evidence > .evidence-head::before {
+  flex: none;
+}
+
+.evidence-title {
+  margin: 0;
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.evidence-count {
+  flex: none;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  line-height: 17px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Beside the title while there is room for it; on its own line, not squeezed away, when there isn't. */
+.evidence-lede {
+  flex: 1 1 14em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+
+.evidence[open] > .evidence-head .evidence-lede {
+  display: none;
+}
+
+.evidence-body {
+  padding: 0 2px 16px;
+  min-width: 0;
+}
+
+/* A folded panel's body lines up with its title, past the chevron. */
+.evidence > .evidence-body {
+  padding-inline-start: 20px;
+}
+
+.evidence-summary {
+  margin: 0 0 10px;
+  max-width: 72ch;
+  color: var(--text-2);
+  line-height: 1.55;
+}
+
+.evidence-entries-label {
+  margin: 14px 0 0;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.evidence-body > .operational-grid:first-child {
+  margin-top: 0;
+}

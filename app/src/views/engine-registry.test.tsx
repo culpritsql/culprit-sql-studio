@@ -19,8 +19,8 @@ import { extractNativeFailures, fromNativeFailureFact, matchNativeFailureRow } f
 import { extractNativeJobs, fromNativeJobsFact, matchNativeJobEntry, renderNativeJobExecutionTime, resolveNativeJobsHeader } from "./job-evidence";
 import {
   archiveLookupPanels, archivePanels, enginePanels, healthLeadPanelFor, NativeHealthPanels,
-  NativeOperationalHealthCards, NativeOperationalHealthDetails, NativeOperationalHealthLeadCards,
-  NativeQueryWork, NativeSchemaIndexRows, NativeSchemaTableHeaderPanels,
+  NativeOperationalHealthCards, NativeOperationalHealthDetails,
+  NativeQueryWork, NativeSchemaIndexRows, NativeSchemaTableHeaderPanels, NativeSchemaTableTags,
 } from "./engine-panels";
 import {
   extractNativeActivityHistory, extractNativeCleanupReads, extractNativeSessionMemory, hasNativeHealthEvidence,
@@ -38,6 +38,7 @@ test("direct lookups already omit native UI for an unregistered id", () => {
   const fact = { engine } as EngineFact;
   expect(healthLeadPanelFor(engine)).toBeUndefined();
   expect(renderToStaticMarkup(<NativeSchemaTableHeaderPanels report={report} table={table} sourceState={null} />)).toBe("");
+  expect(renderToStaticMarkup(<NativeSchemaTableTags report={report} table={table} sourceState={null} />)).toBe("");
   expect(renderToStaticMarkup(<NativeSchemaIndexRows report={report} index={index} sourceState={null} />)).toBe("");
   expect(fromNativeJobsFact(fact)).toBeNull();
   expect(fromNativeFailureFact(fact)).toBeNull();
@@ -50,13 +51,12 @@ test("shared registry readers skip an unregistered id and keep their empty resul
     archiveLookupPanels: [archiveLookupPanels, []],
     queryWork: [() => renderToStaticMarkup(<NativeQueryWork query={partial<QueryStat>({})} target={null} />), ""],
     operationalHealth: [() => hasNativeOperationalHealth(report), false],
-    healthLeadCards: [() => renderToStaticMarkup(<NativeOperationalHealthLeadCards report={report} />), ""],
     healthCards: [() => renderToStaticMarkup(<NativeOperationalHealthCards report={report} />), ""],
     healthDetails: [() => renderToStaticMarkup(<NativeOperationalHealthDetails report={report} />), ""],
     instanceResources: [() => hasNativeInstanceResourceOriginals(snapshot), false],
     healthEvidence: [() => hasNativeHealthEvidence(report), false],
     healthReadIssue: [() => hasNativeHealthReadIssue(report), false],
-    healthPanels: [() => renderToStaticMarkup(<NativeHealthPanels report={report} />), ""],
+    healthPanels: [() => renderToStaticMarkup(<NativeHealthPanels report={report} group="storage" />), ""],
     cleanupReads: [() => extractNativeCleanupReads(snapshot), []],
     cleanupFact: [() => matchNativeCleanupFact(), null],
     jobs: [() => extractNativeJobs(snapshot), null],

@@ -7,6 +7,7 @@ import type { RetainedFailureReport } from "../src/gen/RetainedFailureReport";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import type { State } from "../src/lib/store";
 import { openConnection } from "./demo";
+import { openEvidence } from "./evidence";
 
 function evidence(): NativeFailureBatch<MysqlErrorLogObservation> {
   return {
@@ -75,7 +76,7 @@ test("retained native diagnostics stay collapsed, page exact metadata and expose
   await inject(page, native, explanations(native), { source: "native failures", state: "partial", reason: { text: "The bounded native read retained only a subset." } });
   await page.locator('[data-tile="health"]').click();
   await page.getByRole("dialog", { name: "Database health", exact: true }).waitFor();
-  const section = page.locator(".health-tab > .operational-health").filter({ has: page.getByRole("heading", { name: "Retained native diagnostics", exact: true }) });
+  const section = page.locator(".health-tab .evidence-panel").filter({ has: page.getByRole("heading", { name: "Retained native diagnostics", exact: true }) });
   const cards = section.locator("article");
   await expect(section).toBeVisible();
   await expect(section.locator("details[open]")).toHaveCount(0);
@@ -83,7 +84,7 @@ test("retained native diagnostics stay collapsed, page exact metadata and expose
   await expect(cards.first()).not.toBeVisible();
   await info.attach("native-failures-collapsed", { body: await page.screenshot({ path: info.outputPath("native-failures-collapsed.png") }), contentType: "image/png" });
 
-  await section.getByText("Inspect retained observations", { exact: true }).click();
+  await openEvidence(section);
   await expect(cards.first()).toBeVisible();
   await expect(cards.first()).toContainText("2020-01-01T01:02:03.000001Z");
   await expect(cards.first().getByText("MY-999999", { exact: true })).not.toBeVisible();
@@ -91,11 +92,11 @@ test("retained native diagnostics stay collapsed, page exact metadata and expose
   await expect(cards.first().getByText("MY-999999", { exact: true })).toBeVisible();
   await expect(cards.first()).toContainText("18446744073709551615");
   await expect(section).not.toContainText("PRIVATE_LOG_MESSAGE");
-  await section.getByRole("button", { name: "Next records", exact: true }).click();
+  await section.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(2);
   await expect(cards.first().getByRole("heading")).toHaveText("Native diagnostic 10");
-  await expect(section).toContainText("Observations 11–12 of 12");
-  await expect(section.getByRole("button", { name: "Next records", exact: true })).toBeDisabled();
+  await expect(section).toContainText("11–12 of 12");
+  await expect(section.getByRole("button", { name: english["ui.common.next"], exact: true })).toBeDisabled();
 
   const unsupported: SourceOutcome = { source: "native failures", state: "not-applicable", reason: { text: "The native source does not apply to this provider." } };
   await inject(page, null, null, unsupported);

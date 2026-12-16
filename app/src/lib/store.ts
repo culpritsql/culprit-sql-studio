@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import type { ChangeRequest } from "../gen/ChangeRequest";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import type { NativeIdentity } from "../gen/NativeIdentity";
@@ -6,6 +6,8 @@ import type { Report } from "../gen/Report";
 import type { RuntimePopulationCatalog } from "../gen/RuntimePopulationCatalog";
 import type { SavedQuery } from "../gen/SavedQuery";
 import type { ScanRecoveryRoute } from "../gen/ScanRecoveryRoute";
+import type { WarehouseConnectionInfo } from "../gen/WarehouseConnectionInfo";
+import type { WarehouseConnectionRef } from "../gen/WarehouseConnectionRef";
 import { api, errorMessage, type ApiError } from "./api";
 import { removeEditorTabs, renameEditorTabs } from "./editor-tabs";
 import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
@@ -17,8 +19,15 @@ import { populationKey, samePopulation, type ReportSelection } from "./report-se
 import { sameSsh } from "./ssh";
 export type { ReportState } from "./report-requests";
 
-/** `dashboard` is where a connection opens; `overview` is the ranked findings list (titled "Findings"). */
+/** `dashboard` is where a connection opens; `overview` is the ranked findings list (titled "Findings"). `archives` is
+ * the archive workspace: the open `archive`, or the list of saved ones when none is open. */
 export type View = "dashboard" | "overview" | "queries" | "live" | "schema" | "editor" | "plans" | "connections" | "archives";
+
+/** How an open archive is browsed: its databases' triage, or the raw published observations. */
+export type ArchiveMode = "fleet" | "publications";
+
+/** A form the Connections home opens on arrival (the sidebar's and the switcher's "Add archive"). */
+export type ConnectionsPanel = "new" | "archive";
 
 export type State = {
   connections: ConnectionInfo[];
@@ -45,6 +54,13 @@ export type State = {
   windowMinutes: WindowMinutes;
   workloadPopulation: NativeIdentity | null;
   populationCatalog: RuntimePopulationCatalog | null;
+  /** The saved archive open as the workspace (see `workspaceOf`). The last connection stays in `active`, hidden,
+   *  so choosing it again returns without a scan. */
+  archive: WarehouseConnectionRef | null;
+  archiveMode: ArchiveMode;
+  /** Saved archives, for the sidebar and the switcher; null until read. */
+  archives: WarehouseConnectionInfo[] | null;
+  connectionsPanel: ConnectionsPanel | null;
 };
 
 /** A "What changed" request with only the given fields set; the rest fall back to the defaults. */
@@ -145,6 +161,10 @@ let state: State = {
   windowMinutes: DEFAULT_WINDOW,
   workloadPopulation: null,
   populationCatalog: null,
+  archive: null,
+  archiveMode: "publications",
+  archives: null,
+  connectionsPanel: null,
 };
 
 const listeners = new Set<() => void>();
@@ -365,13 +385,13 @@ export async function openConnection(name: string, options: { rescan?: boolean }
   const connection = getState().connections.find((c) => c.name === name);
   if (!connection) return;
   if (!admitEngine(connection.engine)) {
-    setState({ view: "dashboard", report: { status: "unsupported-engine", engine: connection.engine } });
+    setState({ view: "dashboard", archive: null, report: { status: "unsupported-engine", engine: connection.engine } });
     return;
   }
   const rescan = options.rescan ?? true;
   const workloadPopulation = rememberedPopulation(name);
   const windowMinutes = rememberedWindow(name, workloadPopulation);
-  setState({ active: name, view: "dashboard", finding: null, query: null, changes: null, editorSql: null, editorSaved: null, report: { status: "loading" }, windowMinutes, workloadPopulation });
+  setState({ active: name, archive: null, view: "dashboard", finding: null, query: null, changes: null, editorSql: null, editorSaved: null, report: { status: "loading" }, windowMinutes, workloadPopulation });
   rememberLast(name);
   await reports.open(selection(name), rescan ? "refresh" : "open");
 }
@@ -429,6 +449,73 @@ export function toggleDismissed(id: string): void {
     } catch {}
     return { dismissed };
   });
+}
+
+/**
+ * What is open, for the sidebar's switcher, list and nav: a connection, an archive (`null`: the list of saved ones), or
+ * nothing yet. An open archive wins over the connection kept behind it; Plans and the Connections home belong to
+ * neither, so they leave the workspace as it was.
+ */
+export type Workspace =
+  | { kind: "connection"; name: string }
+  | { kind: "archive"; archive: WarehouseConnectionRef | null }
+  | { kind: "none" };
+
+export function workspaceOf(state: Pick<State, "view" | "active" | "archive">): Workspace {
+  if (state.archive) return { kind: "archive", archive: state.archive };
+  if (state.view === "archives") return { kind: "archive", archive: null };
+  return state.active ? { kind: "connection", name: state.active } : { kind: "none" };
+}
+
+/** The open workspace, re-derived only when one of its inputs changes. */
+export function useWorkspace(): Workspace {
+  const view = useStore((s) => s.view);
+  const active = useStore((s) => s.active);
+  const archive = useStore((s) => s.archive);
+  return useMemo(() => workspaceOf({ view, active, archive }), [view, active, archive]);
+}
+
+/** Choose a connection from the sidebar or the switcher: the open one goes back to its dashboard without a scan. */
+export function switchToConnection(name: string): void {
+  if (name === getState().active) {
+    setState({ view: "dashboard", archive: null, palette: false });
+    return;
+  }
+  void openConnection(name);
+}
+
+/** Two references name the same saved archive revision. */
+export function sameArchive(left: WarehouseConnectionRef | null | undefined, right: WarehouseConnectionRef | null | undefined): boolean {
+  return left != null && right != null && left.name === right.name && left.revision === right.revision;
+}
+
+const archiveRequests = new LatestRequest();
+
+/** Read the saved archives for the sidebar. A host that keeps none (or can't say) lists none; nothing is shown. */
+export async function loadArchives(): Promise<void> {
+  const owns = archiveRequests.start();
+  try {
+    const archives = await (await api()).warehouseConnections();
+    if (owns()) setState({ archives });
+  } catch {
+    if (owns()) setState((s) => ({ archives: s.archives ?? [] }));
+  }
+}
+
+/** Publish the saved archives a view has just read, so the sidebar lists the same ones. */
+export function recordArchives(archives: WarehouseConnectionInfo[]): void {
+  archiveRequests.invalidate();
+  setState({ archives });
+}
+
+/** Switch the workspace to a saved archive, exactly like choosing a connection; `null` lists the saved archives. */
+export function openArchive(archive: WarehouseConnectionRef | null): void {
+  setState({ view: "archives", archive, palette: false });
+}
+
+/** Open the Connections home with one of its forms (New connection, Add archive) already open. */
+export function showConnections(panel: ConnectionsPanel | null = null): void {
+  setState({ view: "connections", connectionsPanel: panel, palette: false });
 }
 
 const LAST_KEY = "culprit.last";

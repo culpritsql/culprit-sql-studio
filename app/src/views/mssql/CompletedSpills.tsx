@@ -3,22 +3,21 @@ import { digits, findingMetric } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList, ObservationSourceIssue } from "../../components/ObservationList";
+import { ReadPeriod } from "../../components/ui/When";
 
 /** The shared explanation owns counter meaning and definition binding; the UI only discloses it. */
 export function CompletedSpills({ report }: { report: CompletedSpillReport }) {
   return <div className="completed-spills">
     <ObservationList collapseEntries source={report.sources.map((source) => source.source).join(", ")}
       report={report} scope={t("ui.completed_spills.scope")} entriesLabel={t("ui.completed_spills.inspect")}
-      time={<>{t("ui.memory_failures.read_between", { from: report.context.observed_from, until: report.context.observed_until })}<br />
+      time={<><ReadPeriod from={report.context.observed_from} until={report.context.observed_until} /><br />
         {t("ui.completed_spills.counts", { native: digits(String(report.native_rows)), observed: digits(String(report.observed_rows)) })}
         {!report.read_complete && <><br />{t("ui.common.read_partial")}</>}
       </>}
       renderEntry={(entry) => <CompletedSpill key={position(entry.observation)} entry={entry} />} />
     {report.definition_read_complete != null && <details>
       <summary>{t("ui.completed_spills.definitions")}</summary>
-      {report.definition_context && <p className="muted">{t("ui.memory_failures.read_between", {
-        from: report.definition_context.observed_from, until: report.definition_context.observed_until,
-      })}</p>}
+      {report.definition_context && <p className="muted"><ReadPeriod from={report.definition_context.observed_from} until={report.definition_context.observed_until} /></p>}
       {report.definition_read_complete === false && <p className="muted">{t("ui.common.read_partial")}</p>}
       <ObservationSourceIssue sources={report.definition_sources} title={t("ui.completed_spills.definitions")} />
     </details>}

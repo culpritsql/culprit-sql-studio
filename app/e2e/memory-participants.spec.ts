@@ -6,6 +6,7 @@ import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import type { State } from "../src/lib/store";
 import { openConnection } from "./demo";
 import { requestMemoryCase } from "../src/test/memory-participants";
+import { exactTime, openAbout, openEvidence } from "./evidence";
 
 const SOURCE = "session memory";
 const TITLE = english["view.session_memory.title"];
@@ -87,22 +88,22 @@ test("memory participants stay collapsed and page exact typed native references 
   await expect(cards.first()).not.toBeVisible();
   await page.screenshot({ path: info.outputPath("memory-participants-collapsed.png") });
 
-  await region.getByText("Inspect retained participants", { exact: true }).click();
+  await openEvidence(region);
   await expect(cards.first()).toBeVisible();
   await expect(cards.first().getByRole("heading")).toHaveText("Native participant 0");
   await cards.first().getByText("Investigation and native evidence", { exact: true }).click();
   await expect(cards.first()).toContainText("18446744073709551615 B");
   await expect(cards.first()).toContainText("0 B");
-  await expect(cards.first()).toContainText(ROW_CLOCK);
-  await expect(cards.first()).toContainText(EVENT_CLOCK);
+  await expect(exactTime(cards.first(), ROW_CLOCK)).toBeAttached();
+  await expect(exactTime(cards.first(), EVENT_CLOCK)).toBeAttached();
   await expect(cards.first()).toContainText("without an established allocating statement");
   const bounds = await region.evaluate((element) => ({ width: element.clientWidth, scroll: element.scrollWidth }));
   expect(bounds.scroll).toBeLessThanOrEqual(bounds.width + 1);
   await page.screenshot({ path: info.outputPath("memory-participants-native-details.png") });
-  await region.getByRole("button", { name: "Next records", exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(2);
   await expect(cards.first().getByRole("heading")).toHaveText("Native participant 10");
-  await expect(region).toContainText("Observations 11–12 of 12");
+  await expect(region).toContainText("11–12 of 12");
 
   await inject(page, null, null, { source: SOURCE, state: "unavailable", reason: { text: "The native source could not be read safely." } });
   await expect(region).toBeVisible();
@@ -110,7 +111,7 @@ test("memory participants stay collapsed and page exact typed native references 
   await expect(region).toContainText("Not available here");
   const reason = region.getByText("The native source could not be read safely.", { exact: true });
   await expect(reason).not.toBeVisible();
-  await region.getByText("What this evidence establishes", { exact: true }).click();
+  await openAbout(region);
   await expect(reason).toBeVisible();
 });
 
@@ -144,17 +145,13 @@ test("original grant output-wait details use the shared qualified request and wi
     }
     const region = page.getByRole("region", { name: report.title, exact: true });
     await expect(region).toBeVisible();
-    const inspect = region.getByText(english["ui.memory_participants.inspect"], { exact: true });
-    const participants = region.locator(":scope > details").filter({
-      has: page.getByText(english["ui.memory_participants.inspect"], { exact: true }),
-    });
-    if ((await participants.getAttribute("open")) === null) await inspect.click();
+    await openEvidence(region);
     const card = region.locator("article").filter({ hasText: "ASYNC_NETWORK_IO" });
     const details = card.locator(":scope > details");
     if ((await details.getAttribute("open")) === null) await card.getByText(english["ui.memory_failures.investigation"], { exact: true }).click();
     await expect(card).toContainText("9007199254740993 KiB");
     await expect(card).toContainText("ASYNC_NETWORK_IO");
-    await expect(card).toContainText("2020-01-01T12:00:00.000000000Z");
+    await expect(exactTime(card, "2020-01-01T12:00:00.000000000Z")).toBeAttached();
     const statement = card.getByText(english["ui.memory_participants.current_statement"], { exact: true });
     if (name === "qualified") {
       await expect(statement).toHaveCount(1);

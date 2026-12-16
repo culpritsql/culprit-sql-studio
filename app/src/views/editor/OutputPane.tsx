@@ -1,6 +1,6 @@
 import { Bookmark } from "lucide-react";
 import type { ReactNode } from "react";
-import { LookToggle, type PlanLook } from "@culpritsql/plan-viewer";
+import type { PlanLook } from "@culpritsql/plan-viewer";
 import { PlanSurface } from "../../components/PlanSurface";
 import { NativeErrorDetail } from "../../components/NativeErrorDetail";
 import { ResultGrid } from "../../components/ResultGrid";
@@ -77,10 +77,7 @@ export function OutputPane({ output, look, onLook, empty, nativeDetail }: { outp
     case "plan":
       return (
         <div style={{ padding: 12 }}>
-          <div className="output-head">
-            <LookToggle look={look} onChange={onLook} />
-          </div>
-          <PlanSurface plan={output.plan} look={look} />
+          <PlanSurface plan={output.plan} look={look} onLookChange={onLook} />
         </div>
       );
     case "rows":

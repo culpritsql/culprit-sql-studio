@@ -1,5 +1,7 @@
 import { NativeErrorDetail } from "../../components/NativeErrorDetail";
 import { Check, Database, FolderOpen } from "lucide-react";
+import { BusyLabel } from "../../components/ui/BusyLabel";
+import { TestResult, type TestOutcome } from "../../components/ui/TestResult";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionSecurity } from "../../gen/ConnectionSecurity";
 import type { Engine } from "../../gen/Engine";
@@ -17,9 +19,10 @@ import { EnginePicker } from "./EnginePicker";
 
 import { ConnectionSecurityFields } from "./ConnectionSecurityFields";
 import { EnvironmentPicker } from "./EnvironmentPicker";
+import "./new-connection-form.css";
 import { displayedSecurity, sameSecurity, securityDraft } from "../../lib/connection-security";
 
-type TestState = { status: "idle" } | { status: "busy" } | { status: "ok"; label: string }
+type TestState = { status: "idle" } | { status: "busy"; operation: "test" | "save" } | { status: "ok"; label: string }
   | { status: "error"; error: ApiError; nativeDetail?: string; rawInputRefused?: boolean };
 
 /** The engine picked last time, picked again on the next new connection. */
@@ -67,7 +70,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   const [test, setTest] = useState<TestState>({ status: "idle" });
   const [saving, setSaving] = useState(false);
   const field = useRef<HTMLInputElement>(null);
-  const focusInput = useRef(engine !== null);
+  const focusInput = useRef(false);
   const ids = useId();
   const facts = engine ? connectFacts(engine) : null;
   const viaSsh = ssh !== null && !!facts?.ssh;
@@ -101,7 +104,8 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
     setEngine(parsed.engine);
   }, [parsed, engine]);
 
-  // Restore the input on opening or after paste detection. Manual selection keeps focus in the picker for Tab.
+  // The field has focus on opening; it gets it back after a pasted string switched the engine. Picking by hand keeps
+  // focus in the picker for Tab.
   useEffect(() => {
     if (engine && focusInput.current) {
       field.current?.focus();
@@ -183,7 +187,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
     if (!defaultsCurrent || test.status === "busy" || !form.current?.reportValidity()) return;
     const { current, signal } = startTest();
     const candidate = request();
-    setTest({ status: "busy" });
+    setTest({ status: "busy", operation });
     try {
       const client = await api(signal);
       if (!current()) return;
@@ -223,17 +227,17 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
       }}
     >
       <fieldset className="new-conn-fields" disabled={saving}>
-        <div className="eyebrow">{t("ui.connections.new")}</div>
+        <h2 className="new-conn-title">{t("ui.connections.new")}</h2>
         <div className="new-conn-connect">
           <div className="new-conn-field">
             <label htmlFor={`${ids}-engine`}>{t("ui.new_connection_form.engine")}</label>
-            <EnginePicker id={`${ids}-engine`} value={engine} onChange={pick} autoFocus={!engine} />
+            <EnginePicker id={`${ids}-engine`} value={engine} onChange={pick} />
           </div>
           <div className="new-conn-field">
             <label htmlFor={`${ids}-input`}>{facts?.file ? t("ui.new_connection_form.file") : t("ui.new_connection_form.connection_string")}</label>
             <div className="smart-input">
               <Database size={16} color="var(--text-3)" aria-hidden />
-              <input ref={field} id={`${ids}-input`} value={input} spellCheck={false}
+              <input ref={field} id={`${ids}-input`} value={input} spellCheck={false} autoFocus
                 autoComplete="off" autoCapitalize="off" placeholder={facts?.example ?? t("ui.new_connection_form.paste")}
                 aria-describedby={`${ids}-help`}
                 onChange={(event) => { setInput(event.target.value); setSwitched(false); setTest({ status: "idle" }); }} />
@@ -287,49 +291,47 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
                 <input id={`${ids}-password`} type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t("ui.new_connection_form.password_placeholder")} />
               </>
             )}
-            {!rawInputRefused && <><span />
+            {!rawInputRefused && <div className="form-grid-wide">
               <ConnectionSecurityFields engine={engine} info={parsed.security} value={resolvedSecurity} source={security ? "custom" : parsed.security?.settings.mode ? "from_string" : "default"} modeRef={securityMode} onChange={setSecurity} onError={(error) => setTest({ status: "error", error })} />
-            </>}
-            {facts?.ssh && <><span /><SshFields value={ssh} disabled={test.status === "busy"} onChange={(value) => {
+            </div>}
+            {facts?.ssh && <div className="form-grid-wide"><SshFields value={ssh} disabled={test.status === "busy"} onChange={(value) => {
               action.current.invalidate(); setSsh(value); setTest({ status: "idle" });
-            }} /></>}
-            <span />
-            <div className="new-conn-actions">
+            }} /></div>}
+            {environment === "production" && <p className="form-grid-wide new-conn-production">{t("ui.new_connection_form.production_notice")}</p>}
+            <div className="form-grid-wide new-conn-actions">
               <button type="submit" className="btn primary" disabled={!name || !defaultsCurrent || test.status === "busy"}>
-                {t("ui.new_connection_form.connect")}
+                <BusyLabel busy={test.status === "busy" && test.operation === "save"} label={t("ui.new_connection_form.connect")} busyLabel={t("ui.new_connection_form.connecting")} />
               </button>
               <button type="button" className="btn" disabled={!defaultsCurrent || test.status === "busy"} onClick={() => void submit("test")}>
-                {t("ui.new_connection_form.test")}
+                <BusyLabel busy={test.status === "busy" && test.operation === "test"} label={t("ui.new_connection_form.test")} busyLabel={t("ui.new_connection_form.testing")} />
               </button>
               {canCancel && (
                 <button type="button" className="btn ghost" onClick={onDone}>
                   {t("ui.common.cancel")}
                 </button>
               )}
-              {test.status === "busy" && <span className="spinner" />}
-              {test.status === "ok" && <span className="tag good">✓ {test.label}</span>}
             </div>
-            {test.status === "error" && (
-              <>
-                <span />
-                <div className="notice error" role="alert">
-                  <div>
-                    <b>{test.error.message}</b>
-                    {test.error.hint && <div>{test.error.hint}</div>}<NativeErrorDetail text={test.nativeDetail} />
-                    {!rawInputRefused && test.error.detail === "connection-security" && <button type="button" className="btn small" onClick={() => securityMode.current?.focus()}>{t("ui.connection_security.configure")}</button>}
-                  </div>
-                </div>
-              </>
-            )}
-            {environment === "production" && (
-              <>
-                <span />
-                <div className="notice">{t("ui.new_connection_form.production_notice")}</div>
-              </>
-            )}
+            <div className="form-grid-wide" aria-live="polite">
+              <TestResult outcome={testOutcome(test, !rawInputRefused, () => securityMode.current?.focus())} />
+            </div>
           </div>
         )}
       </fieldset>
     </form>
   );
+}
+
+/** What a test or a failed save left to say, in the one shape every connection form shows. */
+function testOutcome(test: TestState, canConfigureSecurity: boolean, configureSecurity: () => void): TestOutcome | null {
+  if (test.status === "ok") return { kind: "ok", message: test.label };
+  if (test.status !== "error") return null;
+  return {
+    kind: "error",
+    message: test.error.message,
+    hint: test.error.hint,
+    detail: <NativeErrorDetail text={test.nativeDetail} />,
+    action: canConfigureSecurity && test.error.detail === "connection-security"
+      ? <button type="button" className="btn small" onClick={configureSecurity}>{t("ui.connection_security.configure")}</button>
+      : undefined,
+  };
 }

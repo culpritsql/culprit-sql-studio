@@ -78,6 +78,7 @@ async function openDesktop(page: Page, environment = connection.environment) {
         case "catalog": return { databases: [], tables: [], truncated: false };
         case "checks":
         case "saved_queries":
+        case "warehouse_connections":
         case "lint_sql": return [];
         case "prepare_editor_sql": return { statements: [args.sql], can_open: true };
         case "prepare_run_approval": return "sample approval";
@@ -113,7 +114,7 @@ async function openDesktop(page: Page, environment = connection.environment) {
   }, { report, dashboard, live, changes, connection: { ...connection, environment } });
   await page.goto("/");
   const sidebar = page.getByRole("complementary");
-  await sidebar.getByRole("button", { name: / mssql-demo \d+$/ }).click();
+  await sidebar.getByRole("button", { name: /^mssql-demo \d+$/ }).click();
   await expect(page.locator('[data-tile="now"]')).toBeVisible();
   return async () => {
     expect(await page.evaluate(() => window.desktopTransport.unexpected)).toEqual([]);
@@ -151,9 +152,11 @@ test("The desktop sign-in event has one listener and the dialog restores prior f
   const dialog = page.getByRole("dialog", { name: "Sign in to Microsoft Entra ID" });
   await expect(dialog.getByRole("button", { name: "Open example.invalid" })).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(dialog.getByRole("button", { name: "Copy" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
   expect(await page.evaluate(() => window.desktopTransport.calls.filter(({ command }) => command === "cancel_sign_in"))).toHaveLength(1);
@@ -174,12 +177,15 @@ test("A desktop approval keeps focus on its enabled controls and Escape never ru
   const run = dialog.getByRole("button", { name: /mssql-demo/ });
   await expect(challenge).toBeFocused();
   await expect(run).toBeDisabled();
-  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(challenge).toBeFocused();
   await challenge.fill(name);
   await expect(run).toBeEnabled();
+  await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
   await expect(run).toBeFocused();
   await page.keyboard.press("Escape");

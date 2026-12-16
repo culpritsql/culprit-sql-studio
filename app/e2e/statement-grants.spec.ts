@@ -3,6 +3,7 @@ import english from "../../locales/en.json" with { type: "json" };
 import type { State } from "../src/lib/store";
 import { GRANT_SOURCE, ORIGINAL_CACHED_SQL, OTHER_CACHED_SQL, statementGrant, statementGrantRead, statementGrantReference } from "../src/test/statement-grants";
 import { openConnection, waitForReport } from "./demo";
+import { exactTime } from "./evidence";
 
 test("an independent cached-grant finding shows exact original SQL without a workload query or source action", async ({ page }, info) => {
   await openConnection(page, "mssql-demo");
@@ -49,7 +50,7 @@ test("an independent cached-grant finding shows exact original SQL without a wor
   await expect(section).not.toContainText(OTHER_CACHED_SQL);
   await expect(section.locator("script")).toHaveCount(0);
   await expect(section.getByRole("button")).toHaveCount(0);
-  await expect(section).toContainText("2026-11-01T06:00:00Z");
+  await expect(exactTime(section, "2026-11-01T06:00:00Z")).toBeAttached();
   await expect(section).toContainText("member-a");
   const screenshot = info.outputPath("original-cached-statement.png");
   await section.screenshot({ path: screenshot });

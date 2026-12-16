@@ -132,9 +132,9 @@ test("MySQL and MariaDB runtime coverage follows collected data and preserves th
       issue: null,
     }] };
     const measured = renderToStaticMarkup(createElement(RuntimeSpread, props));
-    check(measured.includes("Native histogram observation"), `${product}: collected histogram was ignored`);
+    check(measured.includes(t("ui.runtime_spread.origin.histogram")), `${product}: collected histogram was ignored`);
     const sourceKindOnly = renderToStaticMarkup(createElement(RuntimeSpread, { ...props, kind: "slow-log" }));
-    check(sourceKindOnly.includes("Native histogram observation") && !sourceKindOnly.includes("retained logged runs"), `${product}: workload kind relabeled an independent native population`);
+    check(sourceKindOnly.includes(t("ui.runtime_spread.origin.histogram")) && !sourceKindOnly.includes("retained logged runs"), `${product}: workload kind relabeled an independent native population`);
     query.spread.distributions = [{
       ...query.spread.distributions[0]!, source: "mysql.slow_log", origin: "captured-runs", population: { kind: "captured-samples", sample_count: "100" },
       p50: { kind: "sample-value", value: ms(10) }, p95: { kind: "sample-value", value: ms(50) }, p99: { kind: "sample-value", value: ms(90) },

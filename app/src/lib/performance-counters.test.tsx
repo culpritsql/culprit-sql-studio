@@ -117,7 +117,7 @@ test("Health renders shared and selected counter populations independently with 
   const report = performanceCounterHealthReport(shared);
   report.sections = [nativeSection({ kind: "performance_counters", body: [shared, selected] })];
   const html = renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="SQL Server" />);
-  expect(html.match(/class="operational-health observation-list"/g)).toHaveLength(2);
+  expect(html.match(/class="evidence-panel observation-list"/g)).toHaveLength(2);
   expect(html).toContain(t("view.performance_counters.scope"));
   expect(html).toContain("original &lt;database&gt;");
   expect(html).toContain("2020-01-01T12:00:00Z");

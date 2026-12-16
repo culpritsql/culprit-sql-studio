@@ -3,7 +3,7 @@ import { extractNativeJobs } from "./job-evidence";
 import { extractNativeActivityHistory, resolveNativeNodeHealthSummary } from "./health-evidence";
 import { JobComparisonContext } from "./report-evidence";
 import { GitCompareArrows, Search } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Category } from "../gen/Category";
 import type { ChangeRequest } from "../gen/ChangeRequest";
 import type { Finding } from "../gen/Finding";
@@ -27,6 +27,7 @@ import { FindingDetail } from "./FindingDetail";
 import { actionability, actionLabel, isActionable } from "../lib/findings";
 import { can } from "../lib/engines";
 import { queryHistoryEmptyState } from "../lib/query-history";
+import { remember, rememberedChoice } from "../lib/prefs";
 
 const CATEGORIES: Category[] = ["indexes", "queries", "maintenance", "configuration", "posture"];
 
@@ -138,7 +139,7 @@ export function Overview({ report }: { report: Report }) {
               {categoryLabel(c.category)} <span className="n">{c.count}</span>
             </button>
           ))}
-          <label className="search" style={{ minWidth: 120, maxWidth: 180 }}>
+          <label className="search">
             <Search size={13} />
             <input
               ref={searchRef}
@@ -167,18 +168,18 @@ export function Overview({ report }: { report: Report }) {
             </div>
           ))}
           {visible.length === 0 && (
-            <div className="empty" style={{ padding: 32 }}>
+            <div className="empty ov-empty">
               <h3>{noOpportunities ? t("ui.overview.empty.no_opportunities") : report.findings.length === 0 ? t("ui.overview.empty.nothing") : t("ui.overview.empty.no_match")}</h3>
               <p>{noOpportunities ? t("ui.overview.empty.no_opportunities_detail") : report.findings.length === 0 ? t("ui.overview.empty.nothing_detail") : t("ui.overview.empty.no_match_detail")}</p>
             </div>
           )}
           {contextCount > 0 && (
-            <button type="button" className="btn ghost" style={{ margin: "8px 4px" }} onClick={() => setShowContext((v) => !v)}>
+            <button type="button" className="btn ghost ov-list-toggle" onClick={() => setShowContext((v) => !v)}>
               {showContext ? t("ui.overview.hide_context", { count: String(contextCount) }) : t("ui.overview.show_context", { count: String(contextCount) })}
             </button>
           )}
           {dismissedCount > 0 && (
-            <button type="button" className="btn ghost" style={{ margin: "8px 4px" }} onClick={() => setShowDismissed((v) => !v)}>
+            <button type="button" className="btn ghost ov-list-toggle" onClick={() => setShowDismissed((v) => !v)}>
               {showDismissed ? t("ui.overview.hide_dismissed", { count: String(dismissedCount) }) : t("ui.overview.show_dismissed", { count: String(dismissedCount) })}
             </button>
           )}
@@ -285,7 +286,8 @@ function Header({
       <HealthLine report={report} onOpen={onOpenWaits} nodeSummary={resolveNativeNodeHealthSummary(report.snapshot)} />
       <ResourceFailure error={error} retry={retry} />
       {w?.timeline && w.timeline.starts.length >= 2 ? (
-        <WorkloadTrend
+        <TrendFold>
+          <WorkloadTrend
           timeline={w.timeline}
           windowStart={w.window_start}
           flags={flags}
@@ -296,7 +298,8 @@ function Header({
           onCompare={compare}
           events={events}
           actions={<MarkButton connection={snapshot.connection} />}
-        />
+          />
+        </TrendFold>
       ) : w && trendNote(w) && can(snapshot.server.engine, "periods") ? (
         <p className="trend-note">
           {trendNote(w)}{" "}
@@ -306,6 +309,27 @@ function Header({
         </p>
       ) : null}
     </div>
+  );
+}
+
+const TREND_KEY = "culprit.findings.trend";
+
+/** The database-time chart, on request: the Dashboard shows it, and here the findings come first. Remembered. */
+function TrendFold({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(() => rememberedChoice(TREND_KEY, "closed", ["open", "closed"]) === "open");
+  return (
+    <details
+      className="ov-trend"
+      open={open}
+      onToggle={(e) => {
+        const next = e.currentTarget.open;
+        setOpen(next);
+        remember(TREND_KEY, next ? "open" : "closed");
+      }}
+    >
+      <summary>{t("ui.overview.trend")}</summary>
+      {open && children}
+    </details>
   );
 }
 
@@ -338,12 +362,29 @@ function lastRan(lastSeen: string, firstScan: string | null): string {
   return t("ui.overview.last_ran", { ago: ago(lastSeen) });
 }
 
+/** What a row adds to its title. The group heading says how much it matters, the filter chips its category, the bar
+ * its share of database time; the row says when it stopped, what it is about, and its impact when there's no share. */
+function rowFacts(finding: Finding, firstScan: string | null): string[] {
+  const facts: string[] = [];
+  if (finding.inactive && finding.last_seen) facts.push(lastRan(finding.last_seen, firstScan));
+  if (finding.impact.db_time_share == null && finding.impact.label) facts.push(finding.impact.label);
+  if (finding.subject.kind !== "query") facts.push(finding.subject.name);
+  return facts;
+}
+
+/** Dismissed rows are set aside; information and history rows are quieter, never faded like dismissed ones. */
+function rowTone(finding: Finding, dismissed: boolean): string {
+  if (dismissed) return "dismissed";
+  return isActionable(finding) ? "" : "context";
+}
+
 function FindingRow({ finding, selected, dismissed, firstScan }: { finding: Finding; selected: boolean; dismissed: boolean; firstScan: string | null }) {
   const share = finding.impact.db_time_share;
   const fill = share != null ? Math.sqrt(share) : finding.impact.score / 100;
+  const facts = rowFacts(finding, firstScan);
   return (
     <button type="button"
-      className={`frow ${selected ? "selected" : ""} ${dismissed || !isActionable(finding) ? "dismissed" : ""}`}
+      className={`frow ${selected ? "selected" : ""} ${rowTone(finding, dismissed)}`}
       onClick={() => setState({ finding: finding.id, changes: null })}
     >
       <span className={`sev ${isActionable(finding) ? finding.severity : "low"}`} />
@@ -354,11 +395,13 @@ function FindingRow({ finding, selected, dismissed, firstScan }: { finding: Find
           <span style={{ width: `${Math.max(4, Math.min(100, fill * 100))}%`, background: `var(--${isActionable(finding) ? finding.severity : "low"})` }} />
         </span>
       </span>
-      <span className="meta">
-        {finding.inactive && finding.last_seen ? `${lastRan(finding.last_seen, firstScan)} · ` : ""}
-        {actionLabel(finding)} · {categoryLabel(finding.category)} · {finding.impact.label}
-        {finding.subject.kind !== "query" ? ` · ${finding.subject.name}` : ""}
-      </span>
+      {facts.length > 0 && (
+        <span className="meta" title={facts.join(" · ")}>
+          {facts.map((fact) => (
+            <span key={fact}>{fact}</span>
+          ))}
+        </span>
+      )}
     </button>
   );
 }
@@ -366,7 +409,7 @@ function FindingRow({ finding, selected, dismissed, firstScan }: { finding: Find
 function Locked({ report }: { report: Report }) {
   const [missing] = report.snapshot.server.missing;
   return (
-    <div className="notice" style={{ margin: "12px 4px 4px" }}>
+    <div className="notice ov-locked">
       <div>
         <b>{t("ui.overview.locked", { n: report.locked.length, count: String(report.locked.length) })}</b>{" "}
         {t("ui.overview.locked_needs", {

@@ -1,0 +1,10 @@
+/* Counters, bounds and related findings: each a fold inside the row, opened when wanted. */
+.operational-health-more {
+  margin-top: 12px;
+}
+
+.operational-health-more > summary {
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+  cursor: pointer;
+}

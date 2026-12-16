@@ -9,7 +9,7 @@ function choiceLabel(engine: Engine): string {
 }
 
 /** A bounded, searchable provider menu. The engine catalog owns its options and labels. */
-export function EnginePicker({ id, value, onChange, autoFocus }: { id: string; value: Engine | null; onChange: (engine: Engine) => void; autoFocus: boolean }) {
+export function EnginePicker({ id, value, onChange }: { id: string; value: Engine | null; onChange: (engine: Engine) => void }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -57,7 +57,7 @@ export function EnginePicker({ id, value, onChange, autoFocus }: { id: string; v
     <div className="engine-picker" ref={root} onBlur={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
     }}>
-      <button id={id} ref={trigger} type="button" className="engine-trigger" autoFocus={autoFocus}
+      <button id={id} ref={trigger} type="button" className="engine-trigger"
         aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
         onClick={() => open ? close() : show()}
         onKeyDown={(event) => {

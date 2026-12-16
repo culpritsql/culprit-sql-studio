@@ -1,15 +1,13 @@
-import { Database, FileCode, GitBranch, ListTree, Network, TableProperties } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Database, FileCode, ListTree, Network, TableProperties } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 import { PlanStorage, PlanTypeSchema } from "./engines/panels.js";
 import {
   allNodes,
   canPlanEstimates,
-  cost,
   findingNoShareReason,
   genericPlanContextKey,
   insightsByNode,
   noShareReason,
-  planKindLabel,
   planShares,
   remember,
   rememberedChoice,
@@ -19,8 +17,8 @@ import {
   type PlanQueryIdentity,
 } from "./host.js";
 import { NodeDetails } from "./NodeDetails.js";
-import { PlanAssessmentNotes } from "./PlanAssessmentNotes.js";
 import { PlanDiagram } from "./PlanDiagram.js";
+import { PlanHead } from "./PlanHead.js";
 import { PlanInsights } from "./PlanInsights.js";
 import { PlanObjects } from "./PlanObjects.js";
 import { PlanOperations } from "./PlanOperations.js";
@@ -85,8 +83,9 @@ export function LookToggle({
 }
 
 /**
- * A plan with everything Culprit knows about it: the insights first (what's wrong, how to fix it), then the plan in the
- * chosen view. Picking an insight selects its operator in whichever view is showing, and back.
+ * A plan with everything Culprit knows about it: one header line (kind, operators, cost; the host's controls on the
+ * right), the insights as a strip that opens into their fixes, then the plan in the chosen view. Picking an insight
+ * selects its operator in whichever view is showing, and back.
  */
 export function PlanSurface({
   plan: inputPlan,
@@ -95,6 +94,8 @@ export function PlanSurface({
   look,
   onLookChange,
   badge,
+  actions,
+  kindLabel,
 }: {
   plan: PlanInput;
   query?: PlanQueryIdentity | null;
@@ -102,27 +103,37 @@ export function PlanSurface({
   look: PlanLook;
   onLookChange?: (look: PlanLook) => void;
   badge?: string;
+  /** Controls at the end of the header line (the view switch, a menu). */
+  actions?: ReactNode;
+  /** The header's name for this plan, where the host knows better than its kind ("Last run"). */
+  kindLabel?: string;
 }) {
   const plan = inputPlan as Plan;
   const [selected, setSelected] = useState<number | null>(null);
+  // The plan's caveats belong to its kind: an ⓘ beside the label rather than a paragraph above the plan.
+  const note = plan.insights?.note
+    ?? (plan.kind === "generic"
+      ? [t("ui.plan_surface.generic"), t(genericPlanContextKey(plan.engine)), t("ui.plan_surface.generic_history")].filter(Boolean).join(" ")
+      : null);
   return (
     <div className="culprit-pv plan-surface">
+      <PlanHead
+        plan={plan}
+        kindLabel={kindLabel}
+        note={note}
+        actions={(actions || onLookChange) && (
+          <>
+            {actions}
+            {onLookChange && <LookToggle look={look} onChange={onLookChange} hasRaw={Boolean(plan.raw)} />}
+          </>
+        )}
+      />
       {plan.facts.constants_redacted && <p className="notice">{t("ui.plan_surface.redacted")}</p>}
-      {!plan.insights?.note && plan.kind === "generic" && (
-        <PlanAssessmentNotes
-          note={[t("ui.plan_surface.generic"), t(genericPlanContextKey(plan.engine)), t("ui.plan_surface.generic_history")].filter(Boolean).join(" ")}
-        />
-      )}
       <PlanInsights plan={plan} selectedNode={selected} onSelectNode={setSelected} />
       <PlanStorage plan={plan} />
       <PlanTypeSchema plan={plan} />
-      {onLookChange && (
-        <div className="pv-canvas-bar">
-          <LookToggle look={look} onChange={onLookChange} hasRaw={Boolean(plan.raw)} />
-        </div>
-      )}
-      {look === "diagram" && <PlanDiagram plan={plan} query={query} focus={focus} selectedId={selected} onSelect={setSelected} badge={badge} />}
-      {look === "tree" && <PlanView plan={plan} query={query} focus={focus} selectedId={selected} onSelect={setSelected} />}
+      {look === "diagram" && <PlanDiagram plan={plan} query={query} focus={focus} selectedId={selected} onSelect={setSelected} badge={badge} showHeader={false} />}
+      {look === "tree" && <PlanView plan={plan} query={query} focus={focus} selectedId={selected} onSelect={setSelected} header="search" />}
       {look === "operations" && <OperationsPanel plan={plan} query={query} focus={focus} selected={selected ?? focus ?? null} onSelect={setSelected} />}
       {look === "objects" && <ObjectsPanel plan={plan} query={query} focus={focus} selected={selected ?? focus ?? null} onSelect={setSelected} />}
       {look === "raw" && <PlanRaw plan={plan} />}
@@ -151,21 +162,6 @@ function OperationsPanel({
   const current = nodes.find((n) => n.id === (selected ?? start.id)) ?? null;
   return (
     <div className="plan">
-      <div className="plan-head">
-        <span className="tag">{planKindLabel(plan)}</span>
-        <span>
-          {t("ui.common.plan_operators", { count: nodes.length })}
-          {canPlanEstimates(plan.engine) &&
-            ` · ${
-              plan.facts.estimated_cost_unavailable
-                ? t("ui.common.plan_cost_unavailable")
-                : t("ui.common.plan_cost", { cost: cost(plan.total_cost || plan.root.subtree_cost) })
-            }`}
-        </span>
-        <span className="spacer" />
-        <GitBranch size={12} className="muted" />
-        <span className="muted">{t("ui.plan_surface.click_row")}</span>
-      </div>
       <PlanOperations plan={plan} query={query} focus={focus} selectedId={current?.id ?? null} onSelect={onSelect} />
       {current && (
         <NodeDetails
@@ -204,13 +200,6 @@ function ObjectsPanel({
   const current = nodes.find((n) => n.id === (selected ?? firstWithObject.id)) ?? null;
   return (
     <div className="plan">
-      <div className="plan-head">
-        <span className="tag">{planKindLabel(plan)}</span>
-        <span>{t("ui.plan_surface.objects_hint")}</span>
-        <span className="spacer" />
-        <GitBranch size={12} className="muted" />
-        <span className="muted">{t("ui.plan_surface.click_row")}</span>
-      </div>
       <PlanObjects plan={plan} query={query} selectedId={current?.id ?? null} onSelect={onSelect} />
       {current && (
         <NodeDetails

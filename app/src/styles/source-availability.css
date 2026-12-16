@@ -5,7 +5,7 @@
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-inline-start: 3px solid var(--focus);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: var(--surface);
   font-size: var(--fs-body);
   line-height: 1.5;
@@ -29,7 +29,7 @@
   gap: 8px 6px;
   margin-top: 10px;
   padding: 8px 8px 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--code-bg);
 }
 

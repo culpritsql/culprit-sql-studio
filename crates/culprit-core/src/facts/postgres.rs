@@ -458,6 +458,7 @@ pub fn bind_sessions(
     let locks = read.locks.into_iter().map(bind_backend_lock).collect::<Vec<_>>();
     let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &locks, &read.unqualified_owners);
     crate::LiveState {
+        idle_in_transaction: Vec::new(),
         taken_at: read.taken_at,
         sessions: read.sessions,
         waits,

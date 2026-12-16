@@ -10,8 +10,9 @@ import type { Report } from "../gen/Report";
 import type { TableAdvice } from "../gen/TableAdvice";
 import type { TableAdviceKind } from "../gen/TableAdviceKind";
 import { api, errorMessage, type ApiError } from "../lib/api";
-import { ago, bytes, count, percent, rowCount } from "../lib/format";
+import { bytes, count, percent, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
+import { AboutFold } from "./ui/AboutFold";
 import { language as selectedLanguage, t, useLanguage } from "../lib/i18n";
 import { catalogTableKey, tableKey } from "../lib/schema-model";
 import { setState } from "../lib/store";
@@ -178,7 +179,7 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
   if (load.status === "loading") {
     return (
       <div className="ia" aria-busy="true">
-        <Header advice={null} report={report} />
+        <Header />
         <div className="ia-tiles">
           {[0, 1, 2].map((i) => (
             <div key={i} className="ia-tile ia-skel" />
@@ -193,7 +194,7 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
   if (load.status === "error") {
     return (
       <div className="ia">
-        <Header advice={null} report={report} />
+        <Header />
         <div className="ia-note">
           <Info size={14} />
           <div>
@@ -216,7 +217,7 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
 
   return (
     <div className="ia">
-      <Header advice={a} report={report} />
+      <Header />
       {empty ? (
         <div className="ia-empty">
           <span className="ia-empty-mark">
@@ -240,13 +241,6 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
           <Tile on={filter === "tables"} n={a.tables.length} label={t("ui.index_advisor.tile.tables", { n: a.tables.length })} sub={a.tables.length ? t("ui.index_advisor.tile.shape_costs") : t("ui.index_advisor.tile.all_in_shape")} onClick={() => (setFilter((f) => (f === "tables" ? null : "tables")), setFocus(0))} />
         </div>
       )}
-
-      {a.notes.map((note) => (
-        <div key={note} className="ia-note">
-          <Info size={14} />
-          <span>{note}</span>
-        </div>
-      ))}
 
       <div className="ia-list" ref={listRef}>
         {(["add", "cleanup", "tables"] as Section[]).map((section) => {
@@ -280,6 +274,21 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
           );
         })}
       </div>
+      {a.rewrites && a.rewrites.length > 0 && (
+        <section className="ia-section ia-rewrites">
+          <h3>
+            {t("ui.index_advisor.section.rewrites")}
+            <span className="ia-count">{a.rewrites.length}</span>
+          </h3>
+          <p className="ia-rewrites-lead">{t("view.advisor.note.rewrites")}</p>
+          <Queries queries={a.rewrites} queryLink={queryLink} />
+        </section>
+      )}
+      <AboutFold>
+        <p>{a.counters ? t("ui.index_advisor.usage_counted", { counters: a.counters }) : t("ui.index_advisor.no_usage_counters")}</p>
+        {a.notes.map((note) => <p key={note}>{note}</p>)}
+        <p>{t("ui.index_advisor.suggests_only")}</p>
+      </AboutFold>
       {!empty && (
         <div className="ia-keys muted">
           <span className="kbd">j</span>
@@ -290,16 +299,11 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
   );
 }
 
-function Header({ advice, report }: { advice: IndexAdvice | null; report: Report }) {
+/** The title alone: when the scan ran is in the top bar, and how the advice is made is in the fold below it. */
+function Header() {
   return (
     <header className="ia-head">
       <h2>{t("ui.index_advisor.title")}</h2>
-      <p className="ia-sub">
-        {t("ui.index_advisor.sub", {
-          state: advice ? (advice.counters ? t("ui.index_advisor.usage_counted", { counters: advice.counters }) : t("ui.index_advisor.no_usage_counters")) : t("ui.index_advisor.loading"),
-          ago: ago(report.snapshot.taken_at),
-        })}
-      </p>
     </header>
   );
 }
@@ -361,12 +365,12 @@ function SqlBlock({ sql, onCopy }: { sql: string | null; onCopy: () => void }) {
   );
 }
 
-function Queries({ queries, queryLink, title }: { queries: AdviceQuery[]; queryLink: QueryLink; title: string }) {
+function Queries({ queries, queryLink, title }: { queries: AdviceQuery[]; queryLink: QueryLink; title?: string }) {
   if (!queries.length) return null;
   const max = Math.max(0.0001, ...queries.map((q) => q.share ?? 0));
   return (
     <div className="ia-block">
-      <div className="ia-label">{title}</div>
+      {title && <div className="ia-label">{title}</div>}
       {queries.map((q) => (
         <button type="button" key={q.id} className="ia-query" {...queryLink(q.id)}>
           <span className="ia-qbar" aria-hidden>

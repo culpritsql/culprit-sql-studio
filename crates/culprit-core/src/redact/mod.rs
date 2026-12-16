@@ -649,6 +649,7 @@ fn redact_finding_with_grammars(
             culprit_checks::slow_storage::StorageEvidence {
                 files: &pressure.files,
                 database: &snapshot.server.database,
+                taken_at: &snapshot.taken_at,
                 grouping: profile.storage_file_grouping(),
                 stamps,
             }

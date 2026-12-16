@@ -5,7 +5,8 @@ import type { ConnectionOutcomeReport } from "../src/gen/ConnectionOutcomeReport
 import type { Api } from "../src/lib/api";
 import { DISPLAY_SESSION_COUNT, EXACT_SESSION_COUNT, connectionOutcomeReport,
   unavailableConnectionOutcomes } from "../src/test/connection-outcomes";
-import { openConnection, waitForReport } from "./demo";
+import { changeLanguageUnderDialog, openConnection, waitForReport } from "./demo";
+import { openAbout, openEvidence } from "./evidence";
 
 async function inject(page: Page, view: ConnectionOutcomeReport | null) {
   await waitForReport(page);
@@ -40,7 +41,7 @@ test("connection outcomes fold and page exact Rust-rendered values without HTML 
   await expect(region).toContainText("Original rows: 17; read: 14; interpreted: 12.");
   await region.screenshot({ path: info.outputPath("connection-outcomes-folded.png") });
 
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   const first = cards.first();
   await expect(first.getByRole("heading", { level: 4 })).toHaveText(hostile);
   await expect(first.getByText(DISPLAY_SESSION_COUNT, { exact: true })).toBeVisible();
@@ -57,11 +58,11 @@ test("connection outcomes fold and page exact Rust-rendered values without HTML 
   await first.getByText(english["ui.memory_failures.investigation"], { exact: true }).click();
   await expect(first).toContainText(view.entries[0]!.verify);
 
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(2);
   await expect(cards.first().getByRole("heading", { level: 4 })).toHaveText(view.entries[10]!.title);
-  await expect(region.getByRole("button", { name: english["ui.termination_history.next"], exact: true })).toBeDisabled();
-  await region.getByRole("button", { name: english["ui.termination_history.previous"], exact: true }).click();
+  await expect(region.getByRole("button", { name: english["ui.common.next"], exact: true })).toBeDisabled();
+  await region.getByRole("button", { name: english["ui.common.previous"], exact: true }).click();
   await expect(cards).toHaveCount(10);
   await expect(cards.first().getByRole("heading", { level: 4 })).toHaveText(hostile);
   await page.setViewportSize({ width: 480, height: 800 });
@@ -79,13 +80,14 @@ test("an unavailable native source and a withheld explanation remain visible wit
   await expect(region).toBeVisible();
   await expect(region).toContainText(english["ui.dashboard.status.unavailable"]);
   await expect(region.locator("article")).toHaveCount(0);
-  await region.getByText(english["ui.memory_failures.limitations"], { exact: true }).click();
+  await openAbout(region);
   await expect(region.getByText(english["view.connection_outcomes.limit.source"], { exact: true })).toBeVisible();
   await expect(region.getByText(english["view.connection_outcomes.limit.no_facts"], { exact: true })).toBeVisible();
   await expect(region).not.toContainText(EXACT_SESSION_COUNT);
 
   await inject(page, null);
   await expect(region).toBeVisible();
+  await openEvidence(region);
   await expect(region.getByText(english["view.connection_outcomes.invalid"], { exact: true })).toBeVisible();
   await expect(region.locator("article")).toHaveCount(0);
   await expect(page.getByRole("main")).not.toContainText(english["ui.health.empty"]);
@@ -112,12 +114,12 @@ test("a language reread replaces derived connection meanings and UI captions whi
       return refreshed;
     };
   }, { apiPath: "/src/lib/api.ts", storePath: "/e2e/report-store.ts", fixturePath: "/src/test/connection-outcomes.ts" });
-  await page.locator(".language-select").selectOption("fr");
+  await changeLanguageUnderDialog(page, "fr");
   const region = page.getByRole("region", { name: french["view.connection_outcomes.title"], exact: true });
   await expect(region).toBeVisible();
   await expect(region).toContainText(french["ui.connection_outcomes.scope"]);
   await expect(region).not.toContainText(english["view.connection_outcomes.population.database"]);
-  await region.getByText(french["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   const first = region.locator("article").first();
   await expect(first).toContainText(french["view.connection_outcomes.population.database"]);
   await expect(first.getByText(DISPLAY_SESSION_COUNT, { exact: true })).toBeVisible();

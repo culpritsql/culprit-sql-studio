@@ -21,11 +21,11 @@ test("original CPU and memory node sources fold and page independently with narr
   await expect(memory).toBeVisible();
   await expect(cpu.locator("details[open]")).toHaveCount(0);
 
-  const rows = cpu.getByText(english["ui.retained_failures.observations"], { exact: true });
+  const rows = cpu.locator(".evidence-head").first();
   await rows.focus();
   await page.keyboard.press("Enter");
   await expect(cpu.locator("article")).toHaveCount(10);
-  await cpu.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await cpu.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cpu.getByRole("heading", { name: "Node 10", exact: true })).toBeVisible();
   await expect(memory.locator("details[open]")).toHaveCount(0);
 

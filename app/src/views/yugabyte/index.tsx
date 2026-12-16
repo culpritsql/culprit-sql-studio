@@ -1,30 +1,34 @@
 import type { QueryStat } from "../../lib/report-workload";
 import type { DatabaseIdentity } from "../../gen/DatabaseIdentity";
-import type { Report } from "../../gen/Report";
 import { t } from "../../lib/i18n";
 import type { EnginePanels } from "../engine-panels";
+import { EvidenceOrIssue } from "../../components/EvidenceOrIssue";
+import { GroupPanels, type HealthLayout, type HealthPanelsProps } from "../../components/health-groups";
 import { DocdbWork } from "@culpritsql/plan-viewer";
 import { NodeResourcesView } from "./NodeResources";
 import { IndexKeyDetail, TableSignalFacts } from "./Placement";
 import { TerminationHistoryView } from "./TerminationHistory";
-import { clusterWaits } from "./health";
+import { type ClusterWaits, clusterWaits } from "./health";
 
-function YugabyteOperationalHealthLeadCards({ report }: { report: Report }) {
-  const { resources, terminations, nodeIssue, terminationIssue } = clusterWaits(report.snapshot);
-  return <>
-    {resources
-      ? <NodeResourcesView key={resources.observed_until} resources={resources} />
-      : nodeIssue && <div className="operational-card">
-          <h4>{t("ui.operational_health.node_resources_unavailable")}</h4>
-          <p>{nodeIssue.reason?.text}</p>
-        </div>}
-    {terminations
-      ? <TerminationHistoryView key={terminations.requested_end} history={terminations} report={report} />
-      : terminationIssue && <div className="operational-card">
-          <h4>{t("ui.operational_health.terminations_unavailable")}</h4>
-          <p>{terminationIssue.reason?.text}</p>
-        </div>}
-  </>;
+type ClusterRow = { waits: ClusterWaits; queries: readonly QueryStat[] | undefined };
+
+function NodeResourcesRow({ waits: { resources, nodeIssue } }: ClusterRow) {
+  return <EvidenceOrIssue title={t("ui.node_resources.heading")} issue={nodeIssue}
+    evidence={resources && <NodeResourcesView key={resources.observed_until} resources={resources} />} />;
+}
+
+function TerminationsRow({ waits: { terminations, terminationIssue }, queries }: ClusterRow) {
+  return <EvidenceOrIssue title={t("ui.termination_history.heading")} issue={terminationIssue}
+    evidence={terminations && <TerminationHistoryView key={terminations.requested_end} history={terminations} queries={queries} />} />;
+}
+
+const YUGABYTE_HEALTH: HealthLayout<ClusterRow> = {
+  "cpu-memory": { "node-resources": NodeResourcesRow },
+  failures: { terminations: TerminationsRow },
+};
+
+function YugabyteHealthPanels({ report, group }: HealthPanelsProps) {
+  return <GroupPanels layout={YUGABYTE_HEALTH} group={group} props={{ waits: clusterWaits(report.snapshot), queries: report.snapshot.workload?.queries }} />;
 }
 
 function YugabyteQueryWork({ query }: { query: QueryStat; target: DatabaseIdentity | null }) {
@@ -43,6 +47,6 @@ function YugabyteQueryWork({ query }: { query: QueryStat; target: DatabaseIdenti
 export const panels = Object.freeze<EnginePanels>({
   SchemaTableFacts: TableSignalFacts,
   SchemaIndexKeyDetail: IndexKeyDetail,
-  OperationalHealthLeadCards: YugabyteOperationalHealthLeadCards,
+  HealthPanels: YugabyteHealthPanels,
   QueryWork: YugabyteQueryWork,
 });

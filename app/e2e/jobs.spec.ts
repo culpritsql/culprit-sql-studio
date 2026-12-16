@@ -4,6 +4,7 @@ import type { JobsReport } from "../src/gen/JobsReport";
 import { jobPoint, jobsEvidence, jobsReport, agentJobEvidence, agentJobsReport } from "../src/test/jobs";
 import type { JobsViewEvidence } from "../src/lib/scheduler";
 import { openConnection, waitForReport } from "./demo";
+import { openAbout, openEvidence } from "./evidence";
 
 async function installJobs(page: Page, evidence: JobsViewEvidence, history: JobsReport, comparison = false) {
   await waitForReport(page);
@@ -40,17 +41,17 @@ test("recorded native jobs disclose bounded exact points and limits without work
   const cards = region.locator(".observation-grid > .operational-card");
   await expect(cards).toHaveCount(10);
   await expect(cards.first()).not.toBeVisible();
-  await region.getByText(english["ui.jobs.inspect"], { exact: true }).click();
+  await openEvidence(region);
   await expect(cards.first()).toContainText("9007199254740993");
   await expect(cards.first()).not.toContainText("9007199254740992");
   await expect(cards.nth(1)).toContainText("9007199254740993");
   await expect(cards.first().locator("script")).toHaveCount(0);
   await cards.first().getByText(english["ui.memory_failures.investigation"], { exact: true }).click();
   await expect(cards.first()).toContainText("without executing the job");
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(2);
   await expect(cards.first().getByRole("heading")).toHaveText("Native job 1010");
-  await region.getByText(english["ui.memory_failures.limitations"], { exact: true }).click();
+  await openAbout(region);
   await expect(region).toContainText("Job history retention and logging remain incomplete.");
   const html = await region.innerHTML();
   expect(html).not.toContain("private-read-host-canary");
@@ -67,7 +68,7 @@ test("comparison history refuses a different original source without hiding its 
   const context = page.locator("details.wc-group").filter({ hasText: english["ui.what_changed.jobs_context.title"] });
   await context.locator(":scope > summary").click();
   const region = context.getByRole("region", { name: report.title, exact: true });
-  await region.getByText(english["ui.jobs.inspect"], { exact: true }).click();
+  await openEvidence(region);
   const cards = region.locator(".observation-grid > .operational-card");
   await expect(cards.first()).toContainText("9007199254740993");
   await expect(cards.nth(1)).toContainText(english["ui.memory_failures.missing_row"]);
@@ -85,13 +86,13 @@ test("Agent retained history opens as exact native text with independent local-t
   await expect(region.locator("details[open]")).toHaveCount(0);
   const card = region.locator(".observation-grid > .operational-card").first();
   await expect(card).not.toBeVisible();
-  await region.getByText(english["ui.jobs.inspect"], { exact: true }).click();
+  await openEvidence(region);
   await expect(card).toContainText("2147483647");
   await expect(card).toContainText("250101");
   await expect(card.locator("script")).toHaveCount(0);
   await card.getByText(english["ui.memory_failures.investigation"], { exact: true }).click();
   await expect(card).toContainText("without executing jobs");
-  await region.getByText(english["ui.memory_failures.limitations"], { exact: true }).click();
+  await openAbout(region);
   await expect(region).toContainText("Job local times have no recorded offset.");
   await expect(region).toContainText("An old failure does not establish a current failing job.");
   await expect(region.getByRole("button", { name: /execute|run job|kill|terminate/i })).toHaveCount(0);
@@ -114,7 +115,7 @@ test("What Changed keeps unplaced job context folded and opens the original hist
   const history = context.getByRole("region", { name: report.title, exact: true });
   const card = history.locator(".observation-grid > .operational-card").first();
   await expect(card).not.toBeVisible();
-  await history.getByText(english["ui.jobs.inspect"], { exact: true }).click();
+  await openEvidence(history);
   await expect(card).toContainText("2147483647");
   await expect(card.locator("script")).toHaveCount(0);
   const executionSummary = card.getByText(english["ui.jobs.execution.inspect"], { exact: true });

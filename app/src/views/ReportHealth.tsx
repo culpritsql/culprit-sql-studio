@@ -19,7 +19,7 @@ export function HealthTab(props: HealthTabProps) {
   const cleanupReads = extractNativeCleanupReads(snapshot);
   return <HealthFrame {...props} presentation={{
     lead: Lead && <Lead key={snapshot.id} snapshot={snapshot} />,
-    panels: <NativeHealthPanels report={report} />,
+    panels: (group) => <NativeHealthPanels report={report} group={group} />,
     hasEvidence: hasNativeHealthEvidence(report),
     hasReadIssue: hasNativeHealthReadIssue(report),
     failures,

@@ -25,7 +25,7 @@ test("table storage context folds, supports the keyboard and resets when capture
   await openConnection(page, "mssql-demo");
   await waitForReport(page);
   await setConfiguration(page, { memory_optimized: true, durability: 1, durability_desc: "SCHEMA_ONLY" });
-  const panel = page.locator(".td-head details.td-chunks").filter({
+  const panel = page.locator(".td-head details.tag-details").filter({
     has: page.getByText(english["view.table_storage.title"], { exact: true }),
   });
   await expect(panel).toBeVisible();

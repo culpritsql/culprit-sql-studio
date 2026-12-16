@@ -1,0 +1,41 @@
+.ui-popover {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.ui-popover > button {
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-popover-panel {
+  position: absolute;
+  z-index: 70;
+  display: grid;
+  gap: var(--s-2);
+  min-width: 240px;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: var(--s-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  animation: pop-in var(--dur-fast) var(--ease);
+}
+
+.ui-popover-below {
+  top: calc(100% + var(--s-1));
+}
+
+.ui-popover-above {
+  bottom: calc(100% + var(--s-1));
+}
+
+.ui-popover-start {
+  inset-inline-start: 0;
+}
+
+.ui-popover-end {
+  inset-inline-end: 0;
+}

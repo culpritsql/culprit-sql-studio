@@ -15,13 +15,13 @@
 .ch-node h4, .ch-storage h4, .ch-trend-head h4 { margin: 0; font-size: var(--fs-ui); color: var(--text); }
 .ch-node > span { margin-inline-start: auto; font-size: var(--fs-ui-sm); }
 .ch-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 8px; }
-.ch-metric { display: grid; align-content: start; gap: 8px; padding: 11px 12px; min-width: 0; background: var(--sunken); color: var(--text); border: 1px solid var(--border); border-radius: 7px; text-align: start; }
+.ch-metric { display: grid; align-content: start; gap: 8px; padding: 11px 12px; min-width: 0; background: var(--sunken); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-sm); text-align: start; }
 .ch-metric:hover { background: var(--hover); border-color: var(--border-strong); }
 .ch-metric[aria-pressed="true"] { border-color: var(--select-border); background: var(--select); }
 .ch-metric > span { font-size: var(--fs-ui-sm); color: var(--text-2); gap: 6px; }
 .ch-metric svg, .ch-coverage svg { flex-shrink: 0; }
-.ch-metric strong { font-size: 22px; line-height: 1.15; font-weight: 600; font-variant-numeric: tabular-nums; }
-.ch-trend { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px 6px; min-width: 0; }
+.ch-metric strong { font-size: var(--fs-metric); line-height: 1.15; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ch-trend { border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px 14px 6px; min-width: 0; }
 .ch-trend-head, .ch-trend-caption { justify-content: space-between; flex-wrap: wrap; }
 .ch-trend-caption { color: var(--text-2); font-size: var(--fs-ui-sm); margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
 .ch-trend-head select { max-width: 100%; }
@@ -31,7 +31,7 @@
 .ch-disk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: var(--fs-ui-sm); }
 .ch-disk-name { font-family: var(--mono); overflow-wrap: anywhere; }
 .ch-disk time { margin-inline-start: auto; color: var(--text-2); }
-.ch-capacity-bar { width: clamp(48px, 14%, 110px); height: 5px; background: var(--border); border-radius: 3px; overflow: hidden; }
+.ch-capacity-bar { width: clamp(48px, 14%, 110px); height: 5px; background: var(--border); border-radius: var(--r-xs); overflow: hidden; }
 .ch-capacity-bar i { display: block; height: 100%; background: var(--text-3); }
 .ch-coverage { margin-top: 16px; border-top: 1px solid var(--border); }
 .ch-coverage > summary { list-style: none; padding: 12px 0; cursor: pointer; }

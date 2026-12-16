@@ -274,6 +274,8 @@ impl Operation {
 
 /// One kind of file in one database whose average read (or log write) crosses its threshold over 1,000 operations.
 pub struct SlowFiles {
+    /// When the scan ran: dates read relative to it.
+    taken_at: String,
     files: Vec<FileIo>,
     references: Vec<FileReference>,
     key: String,
@@ -327,6 +329,7 @@ fn slow_files(scan: &Scan<'_>) -> Vec<SlowFiles> {
             };
             let files: Vec<_> = g.files.iter().map(|f| (*f).clone()).collect();
             Some(SlowFiles {
+                taken_at: scan.taken_at().to_string(),
                 label: file_label(scan.engine().spec().storage_file_grouping(), &files),
                 database: server.database.clone(),
                 files,
@@ -364,6 +367,8 @@ fn decision(case: SlowFiles) -> Decision<SlowFiles> {
 pub struct StorageEvidence<'a> {
     pub files: &'a [FileIo],
     pub database: &'a str,
+    /// When the scan ran: dates read relative to it.
+    pub taken_at: &'a str,
     pub grouping: StorageFileGrouping,
     pub stamps: &'a RedactionStamps,
 }
@@ -393,12 +398,31 @@ impl StorageEvidence<'_> {
                 group.avg_ms(),
                 group.ops,
                 group.avg_bytes().filter(|_| !group.write && group.bulk()),
-                &projected,
-                &database,
+                Counted { files: &projected, database: &database, taken_at: self.taken_at },
             );
             return Some((labels, public));
         }
         None
+    }
+}
+
+/// Where a group's counters come from: its files, the selected database and when the scan ran.
+struct Counted<'a> {
+    files: &'a [FileIo],
+    database: &'a str,
+    taken_at: &'a str,
+}
+
+impl Counted<'_> {
+    /// Each distinct reach and period once ("this database, since Oct 1"), dates read relative to the scan.
+    fn coverage(&self) -> String {
+        self.files
+            .iter()
+            .map(|file| file.coverage(self.database, self.taken_at))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 
@@ -408,8 +432,7 @@ fn observation_words(
     avg_ms: f64,
     ops: f64,
     bulk_size: Option<f64>,
-    files: &[FileIo],
-    database: &str,
+    counted: Counted<'_>,
 ) -> Words {
     let mut words = Words { subject_name: Some(label_name(label)), ..Default::default() };
     let label = label_words(label);
@@ -420,14 +443,7 @@ fn observation_words(
     } else {
         t!("check.slow_storage.title.average", operation = op, label = &label, average = &avg)
     };
-    let coverage = files
-        .iter()
-        .map(|file| file.coverage(database))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>()
-        .join("; ");
-    let period = t!("check.slow_storage.coverage", coverage = coverage);
+    let period = t!("check.slow_storage.coverage", coverage = counted.coverage());
     // The label starts with a database name: never capitalize it, lead with the operation instead.
     let mut summary = vec![t!(
         "check.slow_storage.summary.took",
@@ -454,8 +470,7 @@ fn words(slow: &SlowFiles) -> Words {
         slow.avg_ms,
         slow.ops,
         slow.avg_bytes.filter(|_| slow.bulk),
-        &slow.files,
-        &slow.database,
+        Counted { files: &slow.files, database: &slow.database, taken_at: &slow.taken_at },
     );
     words.fix = Some(Fix {
         summary: match slow.host {

@@ -236,7 +236,7 @@ pub struct DigestFinding {
     pub verification_basis: crate::finding::VerificationBasis,
     /// Share of database time behind it, 0–1, when it is about queries.
     pub db_time_share: Option<f64>,
-    /// How big it is in a few words: "11% of DB time", "2.0 MB unused".
+    /// How big it is in a few words: "11% of database time", "2.0 MB unused".
     pub impact: String,
     /// The severity it had in the previous digest, for a finding that got worse.
     pub was: Option<Severity>,

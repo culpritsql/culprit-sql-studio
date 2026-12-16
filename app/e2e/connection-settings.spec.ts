@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import english from "../../locales/en.json" with { type: "json" };
+import { cardAction } from "./demo";
 import type { Engine } from "../src/gen/Engine";
 import type { NewConnection } from "../src/gen/NewConnection";
 import type { ConnectionSettings } from "../src/gen/ConnectionSettings";
@@ -40,7 +42,7 @@ async function installTestApi(page: Page) {
 }
 
 async function openSettings(page: Page, name = "mysql-demo") {
-  await page.getByRole("button", { name: `Edit connection settings for ${name}`, exact: true }).click();
+  await cardAction(page, name, "Edit connection");
   return page.getByRole("dialog", { name: "Edit connection", exact: true });
 }
 
@@ -152,7 +154,7 @@ test("A new connection can recover from TLS failure and override its pasted mode
   await mode.selectOption("DISABLED");
   await expect(page.getByText("Database traffic will not be encrypted. Choose this only when you trust the network.")).toBeVisible();
   await page.getByRole("button", { name: "Test", exact: true }).click();
-  await expect(page.locator(".new-conn .tag.good")).toContainText("MariaDB");
+  await expect(page.locator(".new-conn .test-result-ok")).toContainText("MariaDB");
   expect(await page.evaluate(() => (window as unknown as { connectionSettingsTest: { newDrafts: NewConnection[] } }).connectionSettingsTest.newDrafts.at(-1)?.security?.mode)).toBe("DISABLED");
 });
 
@@ -167,14 +169,14 @@ test("Testing and cancelling a saved draft preserves it; saving persists the pol
   dialog = await openSettings(page);
   await expect(dialog.getByLabel("TLS mode", { exact: true })).toHaveValue("");
   await dialog.getByLabel("TLS mode", { exact: true }).selectOption("DISABLED");
-  await dialog.getByRole("radio", { name: "staging", exact: true }).click();
+  await dialog.getByRole("radio", { name: english["ui.environments.staging"], exact: true }).click();
   await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
   await expect(dialog).toBeHidden();
   dialog = await openSettings(page);
   await expect(dialog.getByLabel("TLS mode", { exact: true })).toHaveValue("DISABLED");
-  await expect(dialog.getByRole("radio", { name: "staging", exact: true })).toHaveAttribute("aria-checked", "true");
+  await expect(dialog.getByRole("radio", { name: english["ui.environments.staging"], exact: true })).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Edit connection settings for mysql-demo", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "More actions for mysql-demo", exact: true })).toBeFocused();
 });
 
 test("Editing or closing a draft aborts its pending connection test", async ({ page }) => {

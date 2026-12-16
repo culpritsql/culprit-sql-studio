@@ -2530,6 +2530,7 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
             }],
             finding_id: Some("over-indexed:canary_secret_table_target".into()),
         }],
+        rewrites: Vec::new(),
         notes: vec!["CANARY_ADVICE_NOTE".into()],
     };
 

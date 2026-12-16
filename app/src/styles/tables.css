@@ -136,7 +136,7 @@ table.grid td.sqlcell {
   gap: 6px;
   height: 26px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--sunken);
   color: var(--text-3);
   min-width: 180px;
@@ -154,14 +154,14 @@ table.grid td.sqlcell {
 .seg {
   display: inline-flex;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: var(--sunken);
 }
 
 .seg button {
   height: 22px;
   padding: 0 9px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   font-size: var(--fs-meta);
   font-weight: 500;
   color: var(--text-2);

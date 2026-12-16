@@ -8,14 +8,19 @@ import { languages, setLanguage, t, useLanguage } from "../lib/i18n";
 import { useTheme } from "../lib/theme";
 import { EngineBadge } from "./EngineBadge";
 import { useHotkeys } from "../lib/hotkeys";
-import { currentReport, loadSaved, openConnection, scan, setState, useStore, type View } from "../lib/store";
+import { currentReport, loadSaved, openArchive, scan, setState, showConnections, switchToConnection, useStore, useWorkspace, type View } from "../lib/store";
+import { queryLabel } from "../lib/query-label";
+import { archiveName, archiveStore } from "./archive-names";
 import { keys } from "../lib/keys";
 import { tableKey, tableLabel } from "../lib/schema-model";
 import { canScreenshot, screenshotWorkspace } from "../lib/screenshot";
 import { checkForUpdates, installUpdate, restartToUpdate, setAutoCheck, useAutoCheck, useUpdate } from "../lib/updates";
 
-/** `rank` orders equally good matches: findings keep the report's impact order. */
-type Item = { id: string; section: string; title: string; hint?: string; icon?: ReactNode; run: () => void; rank?: number };
+/**
+ * `rank` orders equally good matches: findings keep the report's impact order. `keywords` are matched but not shown (a
+ * query's id and full text). `searched` items appear only for a typed search (the other languages).
+ */
+type Item = { id: string; section: string; title: string; hint?: string; keywords?: string; icon?: ReactNode; run: () => void; rank?: number; searched?: true };
 
 /** The views the palette goes to, each with its name in the app's language. */
 function views(): { view: View; title: string; icon: ReactNode }[] {
@@ -30,6 +35,12 @@ function views(): { view: View; title: string; icon: ReactNode }[] {
     { view: "archives", title: t("ui.archives.title"), icon: <Archive size={13} /> },
     { view: "connections", title: t("ui.palette.view.connections"), icon: <Database size={13} /> },
   ];
+}
+
+/** Archives goes to the list of saved archives; every other view opens as it is. */
+function goToView(view: View): void {
+  if (view === "archives") openArchive(null);
+  else setState({ view, palette: false });
 }
 
 const SEVERITY_COLOR: Record<string, string> = { high: "var(--high-text)", medium: "var(--medium-text)", low: "var(--low-text)" };
@@ -66,15 +77,18 @@ function matchTier(text: string, query: string): number {
 
 export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void }) {
   const connections = useStore((s) => s.connections);
-  const archives = useStore((s) => s.view === "archives");
-  const report = useStore((s) => s.view === "archives" ? null : currentReport(s));
-  const active = useStore((s) => s.view === "archives" ? null : s.active);
+  const archives = useStore((s) => s.archives);
+  const workspace = useWorkspace();
+  // An archive workspace offers nothing of the connection kept behind it: no scan, views, saved queries or findings.
+  const active = workspace.kind === "connection" ? workspace.name : null;
+  const connectionReport = useStore(currentReport);
+  const report = active ? connectionReport : null;
   const saved = useStore((s) => s.saved);
   const [query, setQuery] = useState("");
 
   useEffect(() => {
-    if (!archives && saved === null) void loadSaved();
-  }, [archives, saved]);
+    if (active && saved === null) void loadSaved();
+  }, [active, saved]);
   const [index, setIndex] = useState(0);
   const [theme, , setTheme] = useTheme();
   const language = useLanguage();
@@ -88,6 +102,18 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
     const list: Item[] = [];
     const actions = t("ui.palette.section.actions");
     const goTo = t("ui.palette.section.go_to");
+    // Unsearched, the palette lists where to go, then the findings, then what to do.
+    const engine = connections.find((c) => c.name === active)?.engine;
+    const sessions = !engine || can(engine, "sessions");
+    views().filter((v) => (active || v.view === "plans" || v.view === "connections" || v.view === "archives") && (v.view !== "live" || sessions)).forEach((v) =>
+      list.push({ id: `view:${v.view}`, section: goTo, title: v.title, icon: icon(v.icon), run: () => goToView(v.view) }),
+    );
+    if (active && engine && engineFacts(engine).abilities.deadlocks) {
+      list.push({ id: "view:deadlocks", section: goTo, title: t("ui.palette.deadlocks"), hint: t("ui.palette.deadlocks_hint"), icon: icon(<Skull size={13} />), run: () => (close(), openDeadlocks()) });
+    }
+    report?.findings.forEach((f, rank) =>
+      list.push({ id: `f:${f.id}`, section: t("ui.palette.section.findings"), title: f.title, hint: f.impact.label, rank, icon: icon(<CircleDot size={12} color={SEVERITY_COLOR[f.severity]} />), run: () => setState({ view: "overview", finding: f.id, palette: false }) }),
+    );
     if (active) {
       list.push({ id: "rescan", section: actions, title: t("ui.palette.scan_now"), hint: keys("⌘R"), icon: icon(<RefreshCw size={13} />), run: () => (close(), scan(active)) });
       list.push({ id: "new-tab", section: actions, title: t("ui.palette.new_tab"), hint: keys("⌘T"), icon: icon(<Plus size={13} />), run: () => setState({ view: "editor", editorSql: " ", palette: false }) });
@@ -105,7 +131,7 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
       run: () => (setTheme(dark ? "light" : "dark"), close()),
     });
     for (const l of languages().filter((l) => l.code !== language)) {
-      list.push({ id: `language-${l.code}`, section: actions, title: t("ui.palette.show_in", { language: l.name }), hint: l.englishName, icon: icon(<Languages size={13} />), run: () => (setLanguage(l.code), close()) });
+      list.push({ id: `language-${l.code}`, section: actions, title: t("ui.palette.show_in", { language: l.name }), hint: l.englishName, icon: icon(<Languages size={13} />), run: () => (setLanguage(l.code), close()), searched: true });
     }
     if (update.status === "available" || update.status === "failed") {
       list.push({ id: "update-install", section: actions, title: t("ui.palette.update", { version: update.info.version }), icon: icon(<CircleArrowUp size={13} />), run: () => (close(), void installUpdate()) });
@@ -122,20 +148,16 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
       icon: icon(<CircleArrowUp size={13} />),
       run: () => (setAutoCheck(!autoCheck), close()),
     });
-    const engine = connections.find((c) => c.name === active)?.engine;
-    const sessions = !engine || can(engine, "sessions");
-    views().filter((v) => (active || v.view === "plans" || v.view === "connections" || v.view === "archives") && (v.view !== "live" || sessions)).forEach((v) =>
-      list.push({ id: `view:${v.view}`, section: goTo, title: v.title, icon: icon(v.icon), run: () => setState({ view: v.view, palette: false }) }),
-    );
-    if (active && engine && engineFacts(engine).abilities.deadlocks) {
-      list.push({ id: "view:deadlocks", section: goTo, title: t("ui.palette.deadlocks"), hint: t("ui.palette.deadlocks_hint"), icon: icon(<Skull size={13} />), run: () => (close(), openDeadlocks()) });
-    }
-    if (!archives) saved?.forEach((q) => {
+    list.push({ id: "new", section: actions, title: t("ui.palette.add_connection"), icon: icon(<Plus size={13} />), run: () => showConnections("new") });
+    if (active) saved?.forEach((q) => {
       const hint = q.connection ? t("ui.palette.saved_query_on", { connection: q.connection }) : t("ui.palette.saved_query");
       list.push({ id: `s:${q.name}`, section: t("ui.palette.section.saved"), title: t("ui.palette.run_saved", { name: q.name }), hint, icon: icon(<Bookmark size={13} />), run: () => setState({ view: "editor", editorSaved: { name: q.name, run: true }, palette: false }) });
     });
-    report?.findings.forEach((f, rank) =>
-      list.push({ id: `f:${f.id}`, section: t("ui.palette.section.findings"), title: f.title, hint: f.impact.label, rank, icon: icon(<CircleDot size={12} color={SEVERITY_COLOR[f.severity]} />), run: () => setState({ view: "overview", finding: f.id, palette: false }) }),
+    connections.forEach((c) =>
+      list.push({ id: `c:${c.name}`, section: t("ui.palette.section.connections"), title: c.name, hint: c.display, icon: <EngineBadge engine={c.engine} environment={c.environment} product={c.last_report?.product} decorative />, run: () => (close(), switchToConnection(c.name)) }),
+    );
+    archives?.forEach((archive) =>
+      list.push({ id: `a:${JSON.stringify(archive.reference)}`, section: t("ui.archives.title"), title: archiveName(archive.reference.name), hint: archiveStore(archive), icon: icon(<Archive size={13} />), run: () => openArchive(archive.reference) }),
     );
     report?.snapshot.tables.forEach((table) =>
       list.push({
@@ -151,19 +173,17 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
     const byId = queryLookup(queries);
     queries?.forEach((q) => {
       if (!byId(q.id)) return;
-      list.push({ id: `q:${q.id}`, section: t("ui.palette.section.queries"), title: q.text.replace(/\s+/g, " ").slice(0, 120), hint: t("ui.palette.query", { id: q.id }), icon: icon(<TextSearch size={13} />), run: () => setState({ view: "queries", query: q.id, palette: false }) });
+      // Named as people read a statement; its id and full text still match a search.
+      list.push({ id: `q:${q.id}`, section: t("ui.palette.section.queries"), title: queryLabel(q) ?? t("ui.palette.query", { id: q.id }), keywords: `${q.id} ${q.text}`, icon: icon(<TextSearch size={13} />), run: () => setState({ view: "queries", query: q.id, palette: false }) });
     });
-    connections.forEach((c) =>
-      list.push({ id: `c:${c.name}`, section: t("ui.palette.section.connections"), title: c.name, hint: c.display, icon: <EngineBadge engine={c.engine} environment={c.environment} product={c.last_report?.product} />, run: () => (close(), openConnection(c.name)) }),
-    );
-    list.push({ id: "new", section: actions, title: t("ui.palette.add_connection"), icon: icon(<Plus size={13} />), run: () => setState({ view: "connections", palette: false }) });
     return list;
-  }, [connections, report, active, saved, theme, setTheme, update, autoCheck, language, archives, openDeadlocks]);
+  }, [connections, archives, report, active, saved, theme, setTheme, update, autoCheck, language, openDeadlocks]);
 
   const results = useMemo(() => {
     const scored = items
+      .filter((item) => query || !item.searched)
       .map((item) => {
-        const text = `${item.title} ${item.hint ?? ""}`;
+        const text = `${item.title} ${item.hint ?? ""} ${item.keywords ?? ""}`;
         return { item, s: score(text, query), tier: query ? matchTier(text, query) : 0 };
       })
       .filter((x) => x.s > 0);
@@ -180,7 +200,7 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
   useHotkeys({ Escape: () => setState({ palette: false }) });
 
   return (
-    <div className="overlay" onMouseDown={() => setState({ palette: false })}>
+    <div className="palette-backdrop" onMouseDown={() => setState({ palette: false })}>
       <div ref={panel} className="palette" role="dialog" aria-modal="true" aria-label={t("ui.palette.label")} onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus

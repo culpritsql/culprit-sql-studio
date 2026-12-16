@@ -2,10 +2,10 @@
 
 use culprit_check_kit::{CheckDecl, SignalGradeKind};
 use culprit_model::finding::Finding;
-use culprit_model::i18n::{self, Message};
+use culprit_model::i18n::{self, Message, MessageKeyword, MessageValue};
 use culprit_model::resources::{Pressure, Signal, SignalStatus};
 use culprit_model::workload::RATE_MIN_HOURS;
-use culprit_model::{CheckId, Engine, MeasurementScope, ServerInfo, Severity, SignalScope, message, t};
+use culprit_model::{CheckId, Engine, MeasurementScope, ServerInfo, Severity, SignalScope, key, message, t};
 
 /// Keep available timestamps inside the requested interval. Deadlocks without a
 /// recorded time still belong to their measured history.
@@ -99,6 +99,39 @@ pub(crate) fn finding_status(severity: Option<Severity>, baseline: SignalStatus)
     }
 }
 
+/// A server-wide signal's label without the "(whole server)" it carries when it stands alone, for a list that states
+/// the scope apart from the label. `None` for any other label, including one that names a whole instance.
+pub fn label_within_server(signal: &Signal) -> Option<String> {
+    if signal.measurement_scope != Some(MeasurementScope::Server) {
+        return None;
+    }
+    let Message::Catalog { key: label_key, arguments } = &signal.label_message else {
+        return None;
+    };
+    if *label_key == key!("health.label.whole_server") {
+        return match arguments.get("label") {
+            Some(MessageValue::Message(label)) => Some(label.render()),
+            _ => None,
+        };
+    }
+    // An engine's label words its scope through a `whole` choice. SQL Server's say it for `server`, recorded as a
+    // keyword or as text, and leave it out for any other choice. MySQL's say it unless told `within`, so reports saved
+    // before that choice existed still read as they did.
+    let choices = i18n::catalog_select_branches(label_key.as_str())?;
+    let choices = choices.get("whole")?;
+    let unscoped = match arguments.get("whole") {
+        None if choices.contains("within") => "within",
+        Some(MessageValue::Keyword(whole)) if whole.as_str() == "server" => "other",
+        Some(MessageValue::Text(whole)) if whole == "server" => "other",
+        _ => return None,
+    };
+    let mut label = signal.label_message.clone();
+    if let Message::Catalog { arguments, .. } = &mut label {
+        arguments.insert("whole".into(), MessageValue::Keyword(MessageKeyword::new(unscoped)));
+    }
+    Some(label.render())
+}
+
 /// Apply the admitted source's vocabulary and scope rules to live and restored measurements.
 pub fn normalize_pressure_signals(pressure: &mut Pressure, server: &ServerInfo, owner: Engine) {
     let profile = owner.spec();
@@ -159,10 +192,46 @@ pub fn normalize_pressure_signals(pressure: &mut Pressure, server: &ServerInfo, 
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_grade, graded_check};
+    use super::{apply_grade, graded_check, label_within_server};
     use culprit_check_kit::SignalGradeKind;
+    use culprit_model::i18n::{Message, MessageValue};
     use culprit_model::resources::{Signal, SignalStatus, SignalUnit};
-    use culprit_model::{Severity, SignalScope, t};
+    use culprit_model::{MeasurementScope, Severity, SignalScope, message, t};
+
+    fn measured(label: Message, scope: MeasurementScope) -> Signal {
+        let mut signal = Signal::new("signal", label, 1.0, SignalUnit::Count, SignalScope::Now);
+        signal.measurement_scope = Some(scope);
+        signal
+    }
+
+    #[test]
+    fn a_server_wide_label_reads_without_its_scope_only_where_the_label_words_it() {
+        let server = MeasurementScope::Server;
+        // The scope this module wraps around a label.
+        let wrapped = message!("health.label.whole_server", label = message!("provider.mssql.signal.shared"));
+        assert_eq!(label_within_server(&measured(wrapped, server)).unwrap(), t!("provider.mssql.signal.shared"));
+        // SQL Server's labels choose `server` with a keyword or, in saved reports, as text.
+        let page_life = |whole: MessageValue| message!("provider.mssql.signal.page_life", whole = whole);
+        let plain = message!("provider.mssql.signal.page_life", whole = MessageValue::keyword("other")).render();
+        for whole in [MessageValue::keyword("server"), MessageValue::Text("server".into())] {
+            let signal = measured(page_life(whole), server);
+            assert_ne!(signal.label_message.render(), plain);
+            assert_eq!(label_within_server(&signal).unwrap(), plain);
+        }
+        // MySQL's say the scope unless told otherwise, so a saved label without the choice still carries it.
+        let row_locks = measured(message!("provider.mysql.signal.row_lock_time"), server);
+        let within = message!("provider.mysql.signal.row_lock_time", whole = MessageValue::keyword("within")).render();
+        assert_ne!(row_locks.label_message.render(), within);
+        assert_eq!(label_within_server(&row_locks).unwrap(), within);
+        // A whole instance is not the server; a database's label and one without the choice are left alone.
+        let instance = message!("provider.mssql.signal.plans_compiled", whole = MessageValue::keyword("instance"));
+        assert_eq!(label_within_server(&measured(instance, server)), None);
+        assert_eq!(
+            label_within_server(&measured(page_life(MessageValue::keyword("server")), MeasurementScope::Database)),
+            None
+        );
+        assert_eq!(label_within_server(&measured(message!("provider.mssql.signal.shared"), server)), None);
+    }
 
     #[test]
     fn declared_signal_key_governs_current_grade_and_zero_queue() {

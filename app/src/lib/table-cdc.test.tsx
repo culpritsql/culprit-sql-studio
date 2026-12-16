@@ -11,14 +11,16 @@ function render(tracked: boolean | null, sourceState: SourceState | null = "coll
   return renderToStaticMarkup(<CdcEnrollment engine={engine} sourceState={sourceState} table={partial<TableStat>({ mssql: { tracked_by_cdc: tracked } })} />);
 }
 
-test("captured enrollment keeps enabled, disabled and native NULL separate without a job-health verdict", () => {
-  for (const [tracked, text] of [[true, t("ui.common.yes")], [false, t("ui.common.no")], [null, t("ui.indexes.columnstore.native_null")]] as const) {
-    const html = render(tracked);
-    expect(html).toContain(`<dd>${text}</dd>`);
-    expect(html).toContain(t("view.table_cdc.qualification"));
-    expect(html).not.toContain(" open=");
-    expect(html).not.toContain('class="sev');
-  }
+test("only a tracked table carries the change-capture tag, folded, without a job-health verdict", () => {
+  const html = render(true);
+  expect(html).toContain(t("ui.table_tags.cdc"));
+  expect(html).toContain(`<dd>${t("ui.common.yes")}</dd>`);
+  expect(html).toContain(t("view.table_cdc.qualification"));
+  expect(html).not.toContain(" open=");
+  expect(html).not.toContain('class="sev');
+  // Untracked is the ordinary case and a native NULL claims nothing: neither earns a tag.
+  expect(render(false)).toBe("");
+  expect(render(null)).toBe("");
 });
 
 test("unavailable or foreign catalogs withhold enrollment and partial or unknown sources keep their qualification", () => {

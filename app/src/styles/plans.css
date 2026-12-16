@@ -34,7 +34,7 @@
 .plan {
   container: plan-box / inline-size;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   overflow: hidden;
   background: var(--surface);
   --plan-cols: minmax(0, 1fr) 164px 86px;
@@ -217,7 +217,7 @@
   width: 38px;
   height: 6px;
   flex-shrink: 0;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   background: var(--sunken);
   overflow: hidden;
   position: relative;
@@ -235,7 +235,7 @@
   gap: 3px;
   height: 17px;
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   font-size: var(--fs-micro);
   font-weight: 600;
   background: var(--medium-bg);
@@ -249,7 +249,7 @@
   align-items: center;
   height: 17px;
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   font-size: var(--fs-micro);
   font-weight: 600;
   background: var(--high-bg);
@@ -365,7 +365,7 @@
   flex-direction: column;
   gap: 2px;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--border);
   text-align: start;
   font-size: var(--fs-meta);
@@ -405,7 +405,7 @@
 .cost-bar {
   display: flex;
   height: 10px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   overflow: hidden;
   gap: 2px;
   margin: 7px 0 8px;
@@ -470,7 +470,7 @@
   gap: 2px;
   padding: 8px 10px 8px 12px;
   text-align: start;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   border: 1px solid var(--border-strong);
   background:
     linear-gradient(90deg, var(--heat) 0 4px, transparent 4px),
@@ -498,7 +498,7 @@
   align-items: center;
   font-size: var(--fs-micro);
   font-weight: 600;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
@@ -540,7 +540,7 @@
   position: absolute;
   width: 160px;
   height: 30px;
-  border-radius: 15px;
+  border-radius: var(--r-lg);
   border: 1px dashed var(--border-strong);
   background: var(--surface);
   color: var(--text-3);

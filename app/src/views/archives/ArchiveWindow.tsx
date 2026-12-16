@@ -9,21 +9,22 @@ import { ObservationList } from "../../components/ObservationList";
 import { ChangesSummary } from "../../components/WhatChanged";
 import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
 import { count, duration } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { key, t } from "../../lib/i18n";
 import { ArchiveIncident } from "./ArchiveIncident";
+import { TimedText } from "../../components/ui/When";
 const text = (value: string) => nativeTextPreview(value, 2000);
 /** A reader of canonical window results. It never assembles a current Snapshot or authorizes stored fixes. */
 export function ArchiveWindow({ value, onArtifacts }: { value: WarehouseWindowReport; onArtifacts?: InspectArtifacts }) {
   return <section aria-label={t("ui.window.title")}>
     <h3>{t("ui.window.title")}</h3>
-    <p>{t("window.cli.scope", { from: value.request.window.from, until: value.request.window.until, as_of: value.request.as_of })}</p>
+    <p><TimedText message={key("window.cli.scope")} times={{ from: value.request.window.from, until: value.request.window.until, as_of: value.request.as_of }} /></p>
     {value.request.view === "published-answers" && <p className="muted">{t("ui.window.page_scope")}</p>}
     {value.qualifications.map((reason, index) => <p className="muted" key={index}>{text(reason)}</p>)}
     {value.incidents.incidents.length > 0 || value.incidents.history.entries.length > 0 ?
       <ArchiveIncident value={{ report: value.incidents, analysis_limitations: value.incident_limitations }} onArtifacts={onArtifacts} /> : null}
     {value.published.map((analysis) => <section key={analysis.context.capture.capture.observation_id}>
       <h4>{text(analysis.context.description.display.connection_alias)}</h4>
-      <p className="muted">{t("ui.archives.original_bounds", { from: analysis.context.description.observed_from, until: analysis.context.description.observed_until })}</p>
+      <p className="muted"><TimedText message={key("ui.archives.original_bounds")} times={{ from: analysis.context.description.observed_from, until: analysis.context.description.observed_until }} /></p>
       {analysis.limitations.map((reason, index) => <p className="muted" key={index}>{text(reason)}</p>)}
       <ObservationList source={t("ui.archives.published")} scope={t("ui.archives.original_scope")}
         report={{ title: t("ui.window.findings"), summary: t("window.reader.historical_guidance"), limitations: [], sources: [], entries: analysis.findings }}
@@ -51,7 +52,6 @@ function Finding({ row, onArtifacts }: { row: WindowPublishedFinding; onArtifact
     {original.cause && <p>{text(original.cause.summary)}</p>}
     {finding.fix && <><h5>{t("ui.archives.action")}</h5><p>{text(finding.fix.summary)}</p>{finding.fix.sql && <pre>{text(finding.fix.sql)}</pre>}</>}
     {finding.verify.length > 0 && <><h5>{t("ui.archives.verification")}</h5>{finding.verify.map((verify, index) => <p key={index}>{text(verify)}</p>)}</>}
-    <p className="muted">{t("window.reader.historical_guidance")}</p>
   </article>;
 }
 function Change({ row, onArtifacts }: { row: WindowPublishedChange; onArtifacts?: InspectArtifacts }) {
@@ -69,7 +69,7 @@ type EvaluatedWindow = Extract<WarehouseWindowReport["workload"], { kind: "evalu
 function NativeSection({ section }: { section: EvaluatedWindow["analysis"]["sections"][number] }) {
   const totals = section.analysis.runtime_totals, workload = section.analysis.workload;
   return <article className="operational-card">
-    <p>{t("window.cli.native_section", { from: section.observed.from, until: section.observed.until })}</p>
+    <p><TimedText message={key("window.cli.native_section")} times={{ from: section.observed.from, until: section.observed.until }} /></p>
     {totals && <dl><NativeValue label={t("common.metric.runs")} value={totals.executions} />
       <NativeValue label={t("ui.what_changed.queries")} value={totals.query_identities} />
       <NativeValue label={t("ui.what_changed.database_time")} value={totals.duration.kind === "complete" ? duration(totals.duration.total_ms) : null} /></dl>}
@@ -85,6 +85,10 @@ function NativeSection({ section }: { section: EvaluatedWindow["analysis"]["sect
     </>}
     {workload && <ObservationList source={t("ui.window.native_sections")} scope={t("ui.archives.original_scope")}
       report={{ title: t("ui.window.queries"), summary: t("ui.window.native_scope"), limitations: [], sources: [], entries: workload.queries }}
-      renderEntry={(query) => <div key={query.id}><pre>{text(query.text)}</pre><p>{t("ui.window.query_cost", { runs: count(query.executions), mean: duration(query.mean_time_ms) })}</p><details><summary>{t("artifact.ui.retained")}</summary><pre>{query.text}</pre>{query.plan && <PlanView plan={query.plan} query={query} />}</details></div>} />}
+      renderEntry={(query) => <div key={query.id}>
+        {/* The statement once: its readable start, then the complete retained text and plan on request. */}
+        <p>{t("ui.window.query_cost", { runs: count(query.executions), mean: duration(query.mean_time_ms) })}</p>
+        <details className="archive-sql"><summary><code>{nativeTextPreview(query.text, 160)}</code></summary><pre>{query.text}</pre>{query.plan && <PlanView plan={query.plan} query={query} />}</details>
+      </div>} />}
   </article>;
 }

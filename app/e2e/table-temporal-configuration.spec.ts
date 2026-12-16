@@ -56,7 +56,7 @@ test("temporal configuration folds, supports the keyboard and resets after captu
   await openConnection(page, "mssql-demo");
   await waitForReport(page);
   await setConfiguration(page, configuration(false));
-  const panel = page.locator(".td-head details.td-chunks").filter({
+  const panel = page.locator(".td-head details.tag-details").filter({
     has: page.getByText(english["view.table_temporal.title"], { exact: true }),
   });
   await expect(panel).toBeVisible();

@@ -17,7 +17,7 @@
   "common.metric.rows_returned": "Rows returned",
   "common.metric.rows_returned_per_run": "Rows returned per run",
   "common.metric.runs": "Runs",
-  "common.metric.share_of_db_time": "Share of DB time",
+  "common.metric.share_of_db_time": "Share of database time",
   "common.metric.size": "Size",
   "common.noun.time": "{n, plural, one {time} other {times}}",
   "common.noun.write": "{n, plural, one {write} other {writes}}",

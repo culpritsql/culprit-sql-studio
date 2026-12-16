@@ -162,7 +162,8 @@ test("an archived coordinator opens recorded memory and searches only its select
   await expect(search).toBeDisabled();
   await archive.getByLabel("worker-node", { exact: true }).check();
   await search.click();
-  await expect(archive.getByText("worker-42", { exact: true })).toBeVisible();
+  // The worker's query id is a copy chip: shortened on screen, whole in its name.
+  await expect(archive.getByRole("button", { name: english["ui.common.copy_id_title"].replace("{id}", "worker-42"), exact: true })).toBeVisible();
   await assertNoNativeArchiveWork(page);
 });
 

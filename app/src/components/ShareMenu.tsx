@@ -1,6 +1,8 @@
 import { ChevronDown, Share2, ShieldCheck } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { t } from "../lib/i18n";
+import { useKeepInside } from "../lib/keep-inside";
+import { Spinner } from "./ui/Spinner";
 import { rememberRedact, rememberedRedact } from "../lib/share";
 
 export type ShareAction = {
@@ -10,6 +12,8 @@ export type ShareAction = {
   hint: string;
   /** Why it can't run here, shown instead of running it. */
   unavailable?: string;
+  /** What the item acts on, in full, on hover (an identifier the hint doesn't show). */
+  title?: string;
   /** Whether redaction applies (the menu's switch is shown when any action uses it). */
   redacts?: boolean;
   /** Awaited, so it may be async. */
@@ -26,6 +30,8 @@ export function ShareMenu({ actions, label = t("ui.share_menu.share"), primary =
   const [busy, setBusy] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const items = useRef<(HTMLButtonElement | null)[]>([]);
+  const menu = useRef<HTMLDivElement>(null);
+  useKeepInside(menu, open);
   const menuId = useId();
   const usesRedaction = actions.some((a) => a.redacts);
 
@@ -77,7 +83,7 @@ export function ShareMenu({ actions, label = t("ui.share_menu.share"), primary =
         <Share2 size={13} /> <span className="btn-label">{label}</span> <ChevronDown size={12} className="share-caret" />
       </button>
       {open && (
-        <div className="share-menu" role="menu" id={menuId}>
+        <div ref={menu} className="share-menu" role="menu" id={menuId}>
           {usesRedaction && (
             <label className="share-redact">
               <ShieldCheck size={14} />
@@ -106,10 +112,10 @@ export function ShareMenu({ actions, label = t("ui.share_menu.share"), primary =
               }}
               className="share-item"
               disabled={!!a.unavailable || busy !== null}
-              title={a.unavailable}
+              title={a.unavailable ?? a.title}
               onClick={() => run(a)}
             >
-              <span className="share-icon">{busy === a.id ? <span className="spinner" style={{ width: 12, height: 12 }} /> : a.icon}</span>
+              <span className="share-icon">{busy === a.id ? <Spinner /> : a.icon}</span>
               <span className="share-text">
                 <span className="share-label">{a.label}</span>
                 <span className="share-hint">{a.unavailable ?? a.hint}</span>

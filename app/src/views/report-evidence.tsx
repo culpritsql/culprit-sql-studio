@@ -13,7 +13,7 @@ import type { JobsReport } from "../gen/JobsReport";
 import type { Report } from "../gen/Report";
 import { fromNativeFailureFact, matchNativeFailureRow } from "./failure-evidence";
 import { fromNativeJobsFact, matchNativeJobEntry, renderNativeJobExecutionTime, resolveNativeJobsHeader } from "./job-evidence";
-import { enginePanels, NativeOperationalHealthCards, NativeOperationalHealthDetails, NativeOperationalHealthLeadCards } from "./engine-panels";
+import { enginePanels, NativeOperationalHealthCards, NativeOperationalHealthDetails } from "./engine-panels";
 import { hasNativeOperationalHealth, matchNativeCleanupFact } from "./health-evidence";
 
 type RawJobs = JobsViewEvidence | EngineFact;
@@ -52,7 +52,6 @@ export function CleanupEvidence(props: Omit<ComponentProps<typeof CleanupFrame>,
 export function operationalHealthPanels(report: Report): OperationalHealthPanels {
   return {
     hasEvidence: hasNativeOperationalHealth(report),
-    leadCards: <NativeOperationalHealthLeadCards report={report} />,
     cards: <NativeOperationalHealthCards report={report} />,
     details: <NativeOperationalHealthDetails report={report} />,
   };

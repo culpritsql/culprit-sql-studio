@@ -1,11 +1,10 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { SourceOutcome } from "../gen/SourceOutcome";
-import { digits } from "../lib/format";
 import { t } from "../lib/i18n";
-
-const PAGE_SIZE = 10;
-
-type ReadSource = { source: string; state: SourceOutcome["state"] | null; reason?: SourceOutcome["reason"] };
+import { type ReadSource, readQualification, readReason } from "../lib/source-coverage";
+import { AboutData } from "./AboutData";
+import { CoverageTag, EvidencePanel } from "./EvidencePanel";
+import { Pager, usePage } from "./ui/Pager";
 
 type ObservationReport<Entry> = {
   title: string;
@@ -14,7 +13,12 @@ type ObservationReport<Entry> = {
   entries: Entry[];
 } & ({ source_state: SourceOutcome["state"] | null; source_reason: string | null } | { sources: ReadSource[] });
 
-/** Shared presentation owns read qualification and paging; each native format owns its evidence renderer. */
+/**
+ * A list of observations from one source, as an evidence panel: the lead sentence, any extra content, the entries a
+ * page at a time, then where they came from (source, scope, period) and what they can't tell, in "About this data".
+ *
+ * `collapseEntries` folds the panel to its header row, for the long pages that list many sources.
+ */
 export function ObservationList<Entry>({ source, time, report, scope, renderEntry, collapseEntries = false, entriesLabel, children }: {
   source?: string;
   time?: ReactNode;
@@ -22,41 +26,37 @@ export function ObservationList<Entry>({ source, time, report, scope, renderEntr
   scope?: string;
   renderEntry: (entry: Entry, index: number) => ReactNode;
   collapseEntries?: boolean;
+  /** Names the entries when the panel holds more than them (another list or section beside); the title names a lone list. */
   entriesLabel?: string;
   children?: ReactNode;
 }) {
-  const [page, setPage] = useState(0);
-  const lastPage = Math.max(0, Math.ceil(report.entries.length / PAGE_SIZE) - 1);
-  const currentPage = Math.min(page, lastPage);
-  const first = currentPage * PAGE_SIZE;
+  const page = usePage(report.entries);
   const sources = "sources" in report ? report.sources : [{ source: source ?? report.title, state: report.source_state, reason: report.source_reason == null ? null : { text: report.source_reason } }];
-  const observations = <>
-    <div className="operational-grid observation-grid">
-      {report.entries.slice(first, first + PAGE_SIZE).map((entry, index) => renderEntry(entry, first + index))}
-    </div>
-    {report.entries.length > PAGE_SIZE && <div className="actions">
-      <button type="button" className="btn" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t("ui.termination_history.previous")}</button>
-      <span className="muted">{t("ui.memory_failures.page", { first: digits(String(first + 1)), last: digits(String(Math.min(first + PAGE_SIZE, report.entries.length))), total: digits(String(report.entries.length)) })}</span>
-      <button type="button" className="btn" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>{t("ui.termination_history.next")}</button>
-    </div>}
-  </>;
-  return <section className="operational-health observation-list" aria-label={report.title}>
-    <h3>{report.title}</h3>
-    {report.summary && <p>{report.summary}</p>}
-    {source && <p className="muted">{source}{scope && <> · {scope}</>}</p>}
-    {time != null && <p className="muted">{time}</p>}
-    <ObservationReadQualifications sources={sources} />
-    {children}
-    <details>
-      <summary>{t("ui.memory_failures.limitations")}</summary>
-      <ObservationReadReasons sources={sources} />
-      {report.limitations.map((limitation, index) => <p className="muted" key={index}>{limitation}</p>)}
-    </details>
-    {collapseEntries && report.entries.length > 0 ? <details>
-      <summary>{entriesLabel ?? t("ui.retained_failures.observations")}</summary>
-      {observations}
-    </details> : observations}
-  </section>;
+  return (
+    <EvidencePanel
+      title={report.title}
+      tag={<CoverageTag sources={sources} />}
+      count={report.entries.length}
+      lede={report.summary}
+      layout={collapseEntries ? "folded" : "open"}
+    >
+      {report.summary && <p className="evidence-summary">{report.summary}</p>}
+      {children}
+      {report.entries.length > 0 && (
+        <>
+          {entriesLabel && children && <h4 className="evidence-entries-label">{entriesLabel}</h4>}
+          <div className="operational-grid observation-grid">
+            {page.shown.map((entry, index) => renderEntry(entry, page.first + index))}
+          </div>
+          <Pager {...page.pager} />
+        </>
+      )}
+      <AboutData sources={sources} limitations={report.limitations}>
+        {source && <p>{source}{scope && <> · {scope}</>}</p>}
+        {time != null && <p>{time}</p>}
+      </AboutData>
+    </EvidencePanel>
+  );
 }
 
 /** A failed acquisition remains visible even when it cannot admit a typed native wrapper. */
@@ -70,25 +70,26 @@ export function observationReadIssue(source: string, sources: SourceOutcome[], r
   ) ? outcome : undefined;
 }
 
+/** A source that couldn't be read: one folded row with its state, the reason in "About this data". */
 export function ObservationSourceIssue(props: { title: string } & ({ source: SourceOutcome } | { sources: SourceOutcome[] })) {
   const sources = "sources" in props ? props.sources : [props.source];
-  return <section className="operational-health observation-list" aria-label={props.title}>
-    <h3>{props.title}</h3>
-    <ObservationReadQualifications sources={sources} />
-    <details>
-      <summary>{t("ui.memory_failures.limitations")}</summary>
-      <ObservationReadReasons sources={sources} showUnknown />
-    </details>
-  </section>;
+  return (
+    <EvidencePanel title={props.title} tag={<CoverageTag sources={sources} />} layout="folded">
+      <AboutData sources={sources} showUnknown />
+    </EvidencePanel>
+  );
 }
 
 /** Explanation admission is separate from the original source's collection outcome. */
 export function ObservationExplanationIssue({ title, reason }: { title: string; reason: string }) {
-  return <section className="operational-health observation-list" aria-label={title}>
-    <h3>{title}</h3><p className="muted">{reason}</p>
-  </section>;
+  return (
+    <EvidencePanel title={title} tag={<span className="tag">{t("ui.dashboard.status.unavailable")}</span>} layout="folded">
+      <p className="evidence-summary muted">{reason}</p>
+    </EvidencePanel>
+  );
 }
 
+/** Each source's read state, as lines, for evidence shown outside a panel. */
 export function ObservationReadQualifications({ sources }: { sources: ReadSource[] }) {
   return sources.map((source) => {
     const qualification = readQualification(source.state);
@@ -96,19 +97,10 @@ export function ObservationReadQualifications({ sources }: { sources: ReadSource
   });
 }
 
+/** Each source's reason for falling short, as lines, for evidence shown outside a panel. */
 export function ObservationReadReasons({ sources, showUnknown = false }: { sources: ReadSource[]; showUnknown?: boolean }) {
   return sources.map((source) => {
-    const reason = source.reason?.text ?? (showUnknown ? t("ui.observation_list.source_unknown") : null);
+    const reason = readReason(source, showUnknown);
     return reason && <p className="muted" key={source.source}>{sources.length > 1 && <>{source.source} · </>}{reason}</p>;
   });
-}
-
-function readQualification(state: SourceOutcome["state"] | null): string | null {
-  switch (state) {
-    case null: return t("ui.observation_list.source_unknown");
-    case "partial": return t("ui.common.read_partial");
-    case "unavailable": return t("ui.dashboard.status.unavailable");
-    case "not-applicable": return t("ui.retained_failures.not_applicable");
-    default: return null;
-  }
 }

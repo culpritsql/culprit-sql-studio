@@ -99,7 +99,7 @@ test("dashboard refuses stale per-database words and raw timelines for unqualifi
     const evidence = history(scope, [graph()]);
     evidence.counted = 72;
     const html = renderToStaticMarkup(<DeadlocksTile tile={tile()} report={overview(evidence)} />);
-    expect(html).toContain(t("evidence.deadlocks.database_scope"));
+    expect(html).toContain(t("ui.dashboard.deadlocks.not_counted"));
     expect(html).toContain("t-deadlocks unavailable");
     expect(html).toContain(t("ui.dashboard.action.deadlocks"));
     expect(html).not.toContain("Stale database count");
@@ -114,7 +114,7 @@ test("qualified database graph history and native counted zero retain their sepa
   const html = renderToStaticMarkup(<DeadlocksTile tile={tile()} report={overview(evidence)} />);
   expect(html).toContain("dash-ticks");
   expect(html).toContain("Original recorded cycle");
-  expect(html).not.toContain(t("evidence.deadlocks.database_scope"));
+  expect(html).not.toContain(t("ui.dashboard.deadlocks.not_counted"));
   evidence.deadlocks = [];
   evidence.counted = 0;
   const zero = renderToStaticMarkup(<DeadlocksTile tile={tile()} report={overview(evidence)} />);
@@ -125,7 +125,7 @@ test("qualified database graph history and native counted zero retain their sepa
 test("missing deadlock evidence cannot retain a stale healthy dashboard assessment", () => {
   const report = partial<Report>({ snapshot: { deadlocks: null, taken_at: "2026-10-11T12:00:00Z" } });
   const html = renderToStaticMarkup(<DeadlocksTile tile={tile()} report={report} />);
-  expect(html).toContain(t("evidence.deadlocks.database_scope"));
+  expect(html).toContain(t("ui.dashboard.deadlocks.not_counted"));
   expect(html).toContain("t-deadlocks unavailable");
   expect(html).toContain(t("ui.dashboard.action.deadlocks"));
   expect(html).not.toContain("Stale database count");

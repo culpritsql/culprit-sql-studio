@@ -16,7 +16,7 @@ import type { SessionActionRoute } from "../gen/SessionActionRoute";
 import { SessionActionControls } from "../components/SessionActionControls";
 import { api, operationError, type ApiError } from "../lib/api";
 import { can, engineFacts, serverName } from "../lib/engines";
-import { bytes, count, dateLocale, duration, oneLine } from "../lib/format";
+import { bytes, count, duration, oneLine, when } from "../lib/format";
 import { svgPoint } from "../lib/svg";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
@@ -84,6 +84,7 @@ function LiveSessions({ connection }: { connection: string }) {
   const census = useMemo(() => liveSessionPresentation(state), [state]);
   const [paused, setPaused] = useState(false);
   const [showIdle, setShowIdle] = useState(false);
+  const [censusOpen, setCensusOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [tab, setTab] = useState<Tab>(rememberedTab);
   const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.hidden);
@@ -191,6 +192,8 @@ function LiveSessions({ connection }: { connection: string }) {
   const sessions = state?.sessions ?? [];
   const blocked = sessions.filter((s) => s.blocked_by);
   const heads = [...new Set(blocked.map((s) => s.blocked_by!))].filter((id) => !blocked.some((b) => b.id === id));
+  // The engine's own classification, made in the backend; never read from the native state text.
+  const idleInTransaction = new Set(state?.idle_in_transaction ?? []);
   const visible = sessions.filter((s) => showIdle || !census.isIdle(s) || s.blocked_by || heads.includes(s.id));
   const chains = state?.blocking?.chains ?? [];
   const activeNow = census.active;
@@ -212,7 +215,7 @@ function LiveSessions({ connection }: { connection: string }) {
   return (
     <div className="view live-view" style={{ overflow: "hidden" }}>
       <div className="live-top">
-        <span className={`live-status ${paused || hidden || activeTab === DEADLOCK_GRAPHS_TAB ? "paused" : ""}`} title={state ? t("ui.live.last_read", { time: new Date(state.taken_at).toLocaleTimeString(dateLocale()) }) : undefined}>
+        <span className={`live-status ${paused || hidden || activeTab === DEADLOCK_GRAPHS_TAB ? "paused" : ""}`} title={state ? t("ui.live.last_read", { time: when(state.taken_at).full }) : undefined}>
           <span className="live-dot" aria-hidden /> {withElements(t("ui.common.live_freshness", { freshness: slot(0) }), [<span key="age" className="live-age">{freshness}</span>])}
         </span>
         {activeTab === "sessions" && <Sparkline samples={history} />}
@@ -231,6 +234,11 @@ function LiveSessions({ connection }: { connection: string }) {
         <span className="spacer" />
         {activeTab === "sessions" && (
           <>
+            {state?.session_census && (
+              <button type="button" className="btn ghost small" aria-expanded={censusOpen} aria-controls="live-census" onClick={() => setCensusOpen((open) => !open)}>
+                {t("ui.live.census")}
+              </button>
+            )}
             <label className="muted live-idle">
               <input type="checkbox" checked={showIdle} onChange={(e) => setShowIdle(e.target.checked)} /> {t("ui.live.show_idle")}
             </label>
@@ -286,7 +294,7 @@ function LiveSessions({ connection }: { connection: string }) {
         </div>
       )}
       {state?.notes?.length ? <details className="notice"><summary>{t("ui.live.limitations", { count: String(state.notes.length) })}</summary>{state.notes.map((note) => <p key={note}>{note}</p>)}</details> : null}
-      {state?.session_census && <details className="notice live-census"><summary>{state.session_census.title}</summary><SessionCensus report={state.session_census} /></details>}
+      {state?.session_census && censusOpen && <div id="live-census" className="live-census"><SessionCensus report={state.session_census} /></div>}
       <div className="table-wrap" ref={tableRef} style={progressSession ? { flex: "0 1 auto", maxHeight: "34%" } : undefined}>
         <table className="grid">
           <thead>
@@ -305,7 +313,7 @@ function LiveSessions({ connection }: { connection: string }) {
           </thead>
           <tbody>
             {visible.map((s) => (
-              <SessionRow key={sessionPresentationKey(s)} connection={connection} route={route} session={s} isHead={heads.includes(s.id)} located={located === s.id} actions={actions} onInterrupt={interrupt} progressAvailable={census.canInspect(s)} open={progressSession != null && watching === sessionPresentationKey(s)} onOpen={() => setWatching((w) => (w === sessionPresentationKey(s) ? null : sessionPresentationKey(s)))} />
+              <SessionRow key={sessionPresentationKey(s)} connection={connection} route={route} session={s} isHead={heads.includes(s.id)} idleInTransaction={idleInTransaction.has(s.id)} located={located === s.id} actions={actions} onInterrupt={interrupt} progressAvailable={census.canInspect(s)} open={progressSession != null && watching === sessionPresentationKey(s)} onOpen={() => setWatching((w) => (w === sessionPresentationKey(s) ? null : sessionPresentationKey(s)))} />
             ))}
           </tbody>
         </table>
@@ -360,6 +368,7 @@ function SessionRow({
   route,
   session: s,
   isHead,
+  idleInTransaction,
   located = false,
   actions,
   onInterrupt,
@@ -371,6 +380,8 @@ function SessionRow({
   route: SessionActionRoute | null;
   session: Session;
   isHead: boolean;
+  /** Open transaction, nothing running: it holds its locks while the application does something else. */
+  idleInTransaction: boolean;
   located?: boolean;
   actions: SessionAction[];
   onInterrupt: (request: SessionActionRequest) => Promise<SessionActionOutcome>;
@@ -384,17 +395,17 @@ function SessionRow({
   return (
     <tr
       data-session={s.id}
-      className={`row ${s.transaction_ms != null && (s.state === "idle in transaction" || s.state === "sleeping") ? "idle-tx" : ""} ${located ? "located" : ""} ${open ? "selected" : ""} ${progressAvailable ? "openable" : ""}`}
+      className={`row ${idleInTransaction ? "idle-tx" : ""} ${located ? "located" : ""} ${open ? "selected" : ""} ${progressAvailable ? "openable" : ""}`}
       tabIndex={progressAvailable ? 0 : undefined}
       aria-expanded={progressAvailable ? open : undefined}
       title={progressAvailable ? t("ui.live.progress_title", { key: "Enter" }) : undefined}
       onClick={(e) => progressAvailable && !(e.target as HTMLElement).closest("button") && onOpen()}
       onKeyDown={(e) => progressAvailable && e.key === "Enter" && e.target === e.currentTarget && onOpen()}
     >
-      <td className="mono">
-        {s.id}
-        {s.activity_key?.request && <small className="muted">{t("view.session_census.request_id", { request: s.activity_key.request.id })}</small>}
-        {isHead && <span className="tag high" style={{ marginLeft: 6 }}>{t("ui.live.blocking")}</span>}
+      <td>
+        <span className="mono">{s.id}</span>
+        {s.activity_key?.request && <small className="mono muted">{t("view.session_census.request_id", { request: s.activity_key.request.id })}</small>}
+        {isHead && <span className="tag high live-blocking-tag">{t("ui.live.blocking")}</span>}
       </td>
       <td>{s.state}</td>
       <td className="r">{duration(s.elapsed_ms)}</td>

@@ -6,8 +6,9 @@ import { useResource } from "../../lib/use-resource";
 import type { WarehouseArtifactReport } from "../../gen/WarehouseArtifactReport";
 import { api } from "../../lib/api";
 import { type ArchivedComparablePlan, extractComparablePlans } from "../../lib/archive-plan-compare";
-import { t, useLanguage } from "../../lib/i18n";
+import { key, t, useLanguage } from "../../lib/i18n";
 import { compare as openInPlanCompare } from "../../lib/plans";
+import { TimedText } from "../../components/ui/When";
 
 const label = (value: string) => nativeTextPreview(value, 2000);
 
@@ -33,7 +34,7 @@ export function ArchiveArtifacts({ value }: { value: WarehouseArtifactReport }) 
           <p>{record.scope.kind === "shared" ? t("artifact.ui.shared") : label(record.scope.label)}</p>
           <details>
             <summary>{t("artifact.ui.clocks")}</summary>
-            <p className="muted">{t("ui.archives.original_bounds", { from: record.collected_from, until: record.collected_until })}</p>
+            <p className="muted"><TimedText message={key("ui.archives.original_bounds")} times={{ from: record.collected_from, until: record.collected_until }} /></p>
             {record.native_clock.kind === "unknown" ? (
               <p>{t("ui.archives.native_clock_unknown")}</p>
             ) : (

@@ -3,7 +3,7 @@ import type { VerifyStatus } from "./VerifyStatus";
 
 export type VerifiedFinding = { id: string, title: string, status: VerifyStatus, 
 /**
- * Impact in the earlier scan ("31% of DB time"), when it was there.
+ * Impact in the earlier scan ("31% of database time"), when it was there.
  */
 before: string | null, 
 /**

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryFailureSourceIssue, RetainedMemoryFailures, memoryFailureReadIssue } from "../views/mssql/RetainedMemoryFailures";
+import { RetainedMemoryFailures, memoryFailureReadIssue } from "../views/mssql/RetainedMemoryFailures";
+import { EvidenceOrIssue } from "../components/EvidenceOrIssue";
+import { t } from "./i18n";
 import type { DiagnosticSourceKind } from "../gen/DiagnosticSourceKind";
 import type { RetainedFailureReport } from "../gen/RetainedFailureReport";
 import type { MemoryFailureSnapshot } from "../gen/MemoryFailureSnapshot";
@@ -66,8 +68,8 @@ test("canonical memory source issues retain actual partial results and failed re
   expect(memoryFailureReadIssue(undefined, [source])).toBe(source);
   expect(source.state).toBe("partial");
   expect(memoryFailureReadIssue("memory-failures", [source])).toBeUndefined();
-  const html = renderToStaticMarkup(<MemoryFailureSourceIssue source={source} />);
-  expect(html).toContain('aria-label="Retained memory failures"');
+  const html = renderToStaticMarkup(<EvidenceOrIssue title={t("view.memory_failures.title")} issue={source} />);
+  expect(html).toContain(`aria-label="${t("view.memory_failures.title")}"`);
   expect(html).toContain("Native positive observations were incomplete.");
 });
 
@@ -147,7 +149,7 @@ test("a large retained buffer renders only one page while preserving the native 
   const html = show(nativeEvidence(positions), explanation(positions));
   expect(html.match(/class="operational-card"/g)).toHaveLength(10);
   expect(html).toContain("11 retained observations");
-  expect(html).toContain("Observations 1–10 of 11");
+  expect(html).toContain("1–10 of 11");
 });
 
 test("a failed or partial read remains visible when no native wrapper or explanation was admitted", () => {
@@ -155,11 +157,11 @@ test("a failed or partial read remains visible when no native wrapper or explana
     const source: SourceOutcome = { source: "memory failures", state, reason: { text: "Permission or bounded completion was not established." } };
     const issue = memoryFailureReadIssue(undefined, [source]);
     expect(issue).toBe(source);
-    const html = renderToStaticMarkup(<MemoryFailureSourceIssue source={issue!} />);
-    expect(html).toContain("Retained memory failures");
+    const html = renderToStaticMarkup(<EvidenceOrIssue title={t("view.memory_failures.title")} issue={issue} />);
+    expect(html).toContain(t("view.memory_failures.title"));
     expect(html).toContain(state === "partial" ? "This read was partial." : "Not available here");
     expect(html).toContain("Permission or bounded completion was not established.");
-    expect(html).toContain("<details><summary>What this evidence establishes</summary>");
+    expect(html).toContain('<summary>About this data</summary>');
     expect(html).not.toContain("No retained rows");
     expect(html).not.toContain("0 failures");
   }
@@ -177,7 +179,7 @@ test("default unrequested reads and unrelated source failures do not add memory 
 test("an explicit unsupported memory diagnostic request remains visible without creating an empty read", () => {
   const source: SourceOutcome = { source: "memory failures", state: "not-applicable", reason: { text: "This provider has no native reader for these records." } };
   expect(memoryFailureReadIssue(undefined, [source], true)).toBe(source);
-  const html = renderToStaticMarkup(<MemoryFailureSourceIssue source={source} />);
+  const html = renderToStaticMarkup(<EvidenceOrIssue title={t("view.memory_failures.title")} issue={source} />);
   expect(html).toContain(source.reason!.text);
   expect(html).not.toContain("0 failures");
 });

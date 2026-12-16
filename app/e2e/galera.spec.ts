@@ -31,7 +31,7 @@ test("historical Galera captures page and disclose canonical native facts withou
   expect(await region.innerHTML()).not.toContain("private-galera-process");
   await page.setViewportSize({ width: 390, height: 844 }); await card.screenshot({ path: info.outputPath("galera-narrow.png") });
   expect(await card.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(region.locator("article.operational-card")).toHaveCount(2);
   const next = region.locator("article.operational-card").first();
   await next.locator(":scope > section > details").last().locator(":scope > summary").click();

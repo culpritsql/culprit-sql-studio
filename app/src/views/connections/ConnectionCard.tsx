@@ -1,43 +1,37 @@
-import { ArrowRight, Bot, Check, ChevronDown, Clock3, FileText, KeyRound, Pencil, Trash2 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
-import { ConnectionSettingsButton } from "./ConnectionSettingsButton";
-import { SshSetting } from "./SshSetting";
+import { ArrowRight, Cable, Clock3, FileText, KeyRound, MoreHorizontal, Pencil, Settings2, Trash2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { EngineBadge } from "../../components/EngineBadge";
-import type { AgentAccess } from "../../gen/AgentAccess";
+import { Menu, MenuItem } from "../../components/ui/Menu";
 import type { AuthKind } from "../../gen/AuthKind";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import { api, errorMessage, isDesktop } from "../../lib/api";
 import { requestPasswordPrompt } from "../../lib/password-prompt";
-export { requestPasswordPrompt };
 import { admitEngine, serverName, unsupportedEngineMessage } from "../../lib/engines";
-import { ago, hostAndPort } from "../../lib/format";
+import { ago, hostAndPort, moment, when } from "../../lib/format";
 import { t } from "../../lib/i18n";
-import { loadConnections, openConnection, removeConnection, renameConnection } from "../../lib/store";
+import { openConnection } from "../../lib/store";
+import { AgentAccessMenu } from "./card/AgentAccessMenu";
+import { PasswordEditor } from "./card/PasswordEditor";
+import { chooseQueryLog, QueryLogEditor } from "./card/QueryLogEditor";
+import { RemoveConfirm } from "./card/RemoveConfirm";
+import { RenameEditor } from "./card/RenameEditor";
+import { ConnectionSettingsDialog, hasConnectionSettings } from "./ConnectionSettingsDialog";
+import { SshDialog } from "./SshDialog";
+import "./card/connection-card.css";
+export { requestPasswordPrompt };
 
 const AUTH_LABEL: Partial<Record<AuthKind, string>> = { entra: "Entra ID", "aws-iam": "AWS IAM" };
 
-export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }) {
-  const [editing, setEditing] = useState(false);
-  const [alias, setAlias] = useState(c.name);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const submitted = useRef(false);
+/** What the card's ⋯ menu has opened: an editor in its footer, or a dialog over it. */
+type Editing = "none" | "rename" | "password" | "query-log" | "remove" | "settings" | "ssh";
 
-  const nameId = useId();
+export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }) {
+  const [editing, setEditing] = useState<Editing>("none");
+  const [error, setError] = useState<string | null>(null);
+  const done = () => setEditing("none");
   const facts = admitEngine(c.engine);
-  if (!facts) return (
-    <article className="conn-card">
-      <button type="button" className="conn-open" onClick={() => openConnection(c.name)}>
-        <EngineBadge engine={c.engine} environment={c.environment} size="md" />
-        <span className="conn-identity">
-          <strong>{c.name}</strong>
-          <span className="conn-meta">{c.engine}</span>
-        </span>
-        <span className="conn-summary">{unsupportedEngineMessage(c.engine)}</span>
-      </button>
-      <div className="conn-card-footer"><span className="conn-tools"><RemoveConnection name={c.name} /></span></div>
-    </article>
-  );
+  if (!facts) return <UnsupportedCard connection={c} editing={editing} onEdit={setEditing} />;
+
   const product = serverName(c.engine, c.last_report?.product);
   const file = facts.connect.file;
   const database = c.database ?? (file ? c.host.split(/[\\/]/).pop() : null);
@@ -49,45 +43,30 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
       ? t("ui.connection_card.no_query_history", { reason: c.last_report.no_workload })
       : (c.last_report.takeaway ?? t("ui.connection_card.no_takeaway"))
     : null;
-
-  const save = async () => {
-    if (submitted.current) return;
-    submitted.current = true;
-    if (alias === c.name) return setEditing(false);
-    setSaving(true);
+  const askPassword = async () => {
+    const result = await requestPasswordPrompt(c.name, await api());
+    setError(result.ok ? null : result.error);
+    if (result.ok) setEditing("password");
+  };
+  const queryLog = async () => {
+    if (!isDesktop() || c.query_log) return setEditing("query-log");
     try {
-      await renameConnection(c.name, alias);
-      setEditing(false);
+      await chooseQueryLog(c.name);
       setError(null);
     } catch (e) {
-      submitted.current = false;
       setError(errorMessage(e).message);
-    } finally {
-      setSaving(false);
     }
   };
-
-  if (editing) {
-    return (
-      <article className="conn-card conn-card-editing">
-        <EngineBadge engine={c.engine} environment={c.environment} product={c.last_report?.product} size="md" />
-        <div className="conn-edit-name">
-          <label htmlFor={nameId}>{t("ui.connection_card.name")}</label>
-          <input id={nameId} className="alias-input" autoFocus value={alias} readOnly={saving}
-            aria-label={t("ui.connection_card.rename", { name: c.name })} aria-busy={saving}
-            onChange={(event) => setAlias(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") { event.preventDefault(); void save(); }
-              if (event.key === "Escape" && !submitted.current) {
-                event.preventDefault(); submitted.current = true; setEditing(false);
-              }
-            }} onBlur={save} />
-          <span className="muted">{saving ? t("ui.common.saving") : t("ui.connection_card.rename_keys")}</span>
-          {error && <span className="error" role="alert">{error}</span>}
-        </div>
-      </article>
-    );
-  }
+  const actions = (
+    <>
+      <MenuItem icon={<Pencil size={13} />} onSelect={() => setEditing("rename")}>{t("ui.common.rename")}</MenuItem>
+      {c.auth === "password" && !c.has_secret && <MenuItem icon={<KeyRound size={13} />} onSelect={() => void askPassword()}>{t("ui.connection_card.set_password")}</MenuItem>}
+      {(file || c.query_log) && <MenuItem icon={<FileText size={13} />} hint={c.query_log?.split(/[\\/]/).pop()} onSelect={() => void queryLog()}>{t("ui.connection_card.query_log.action")}</MenuItem>}
+      {facts.connect.ssh && <MenuItem icon={<Cable size={13} />} hint={c.ssh && t("ui.ssh_setting.via", { destination: c.ssh.destination })} onSelect={() => setEditing("ssh")}>{t("ui.ssh_fields.jump_host")}</MenuItem>}
+      {hasConnectionSettings(c) && <MenuItem icon={<Settings2 size={13} />} onSelect={() => setEditing("settings")}>{t("ui.connection_settings.title")}</MenuItem>}
+      <RemoveItem onSelect={() => setEditing("remove")} />
+    </>
+  );
 
   return (
     <article className="conn-card">
@@ -104,312 +83,82 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
         <span className="conn-endpoint" title={c.display}>
           <span>{file ? t("ui.connection_card.file") : t("ui.connection_card.host")}</span><span>{endpoint}</span>
           {AUTH_LABEL[c.auth] && <span className="conn-auth">{AUTH_LABEL[c.auth]}</span>}
+          {c.ssh && <span className="conn-auth" title={t("ui.ssh_setting.via", { destination: c.ssh.destination })}>{t("ui.ssh_setting.button")}</span>}
         </span>
         {headline && <span className="conn-summary" title={headline}>{headline}</span>}
       </button>
       <div className="conn-card-footer">
-        <span className={`conn-when ${c.last_report && stale(c.last_report.taken_at) ? "stale" : ""}`}
-          title={c.last_report ? (stale(c.last_report.taken_at) ? t("ui.connection_card.stale", { time: c.last_report.taken_at }) : c.last_report.taken_at) : undefined}>
-          <Clock3 size={12} aria-hidden="true" />
-          {c.last_report ? t("ui.connection_card.scanned", { ago: ago(c.last_report.taken_at) }) : t("ui.connection_card.no_report")}
+        {editing === "rename" && <RenameEditor name={c.name} onDone={done} />}
+        {editing === "password" && <PasswordEditor name={c.name} onDone={done} />}
+        {editing === "query-log" && <QueryLogEditor connection={c} onDone={done} />}
+        {editing === "remove" && <RemoveConfirm name={c.name} onDone={done} />}
+        {!["rename", "password", "query-log", "remove"].includes(editing) && <>
+          <LastScan connection={c} />
+          <span className="conn-tools">
+            <AgentAccessMenu connection={c} />
+            <CardMenu name={c.name} actions={actions} />
+          </span>
+          {error && <span className="conn-card-error" role="alert">{error}</span>}
+        </>}
+      </div>
+      {editing === "settings" && <ConnectionSettingsDialog connection={c} onClose={done} />}
+      {editing === "ssh" && <SshDialog connection={c} onClose={done} />}
+    </article>
+  );
+}
+
+/** Everything else the card can do, behind one ⋯ so the card reads as a connection, not a toolbar. */
+function CardMenu({ name, actions }: { name: string; actions: ReactNode }) {
+  const label = t("ui.connection_card.actions_for", { name });
+  return (
+    <Menu label={label} title={label} align="end" triggerClassName="btn ghost conn-card-more" trigger={<MoreHorizontal size={14} aria-hidden />}>
+      {actions}
+    </Menu>
+  );
+}
+
+function RemoveItem({ onSelect }: { onSelect: () => void }) {
+  return <MenuItem icon={<Trash2 size={13} />} tone="danger" onSelect={onSelect}>{t("ui.common.remove")}</MenuItem>;
+}
+
+/** When the saved report was read: a day or more ago says the database may have moved on. */
+function LastScan({ connection: c }: { connection: ConnectionInfo }) {
+  if (!c.last_report) {
+    return <span className="conn-when"><Clock3 size={12} aria-hidden />{t("ui.connection_card.no_report")}</span>;
+  }
+  const old = stale(c.last_report.taken_at);
+  return (
+    <span className={`conn-when ${old ? "stale" : ""}`}
+      title={old ? t("ui.connection_card.stale", { time: moment(c.last_report.taken_at) }) : when(c.last_report.taken_at).full}>
+      <Clock3 size={12} aria-hidden />
+      {t("ui.connection_card.scanned", { ago: ago(c.last_report.taken_at) })}
+    </span>
+  );
+}
+
+/** A saved connection this build has no support for: it can only be removed. */
+function UnsupportedCard({ connection: c, editing, onEdit }: { connection: ConnectionInfo; editing: Editing; onEdit: (editing: Editing) => void }) {
+  return (
+    <article className="conn-card">
+      <button type="button" className="conn-open" onClick={() => openConnection(c.name)}>
+        <EngineBadge engine={c.engine} environment={c.environment} size="md" />
+        <span className="conn-identity">
+          <strong>{c.name}</strong>
+          <span className="conn-meta">{c.engine}</span>
         </span>
-        <span className="conn-tools">
-          {c.auth === "password" && !c.has_secret && <SetPassword name={c.name} />}
-          {(file || c.query_log) && <QueryLogSetting connection={c} />}
-          {facts.connect.ssh && <SshSetting connection={c} />}
-          <ConnectionSettingsButton connection={c} />
-          <AgentAccessMenu connection={c} />
-          <button type="button" className="btn ghost conn-rename" title={t("ui.connection_card.rename", { name: c.name })} aria-label={t("ui.connection_card.rename", { name: c.name })}
-            onClick={() => { submitted.current = false; setAlias(c.name); setError(null); setEditing(true); }}>
-            <Pencil size={12} />
-          </button>
-          <RemoveConnection name={c.name} />
-        </span>
+        <span className="conn-summary">{unsupportedEngineMessage(c.engine)}</span>
+      </button>
+      <div className="conn-card-footer">
+        {editing === "remove"
+          ? <RemoveConfirm name={c.name} onDone={() => onEdit("none")} />
+          : <span className="conn-tools"><CardMenu name={c.name} actions={<RemoveItem onSelect={() => onEdit("remove")} />} /></span>}
       </div>
     </article>
   );
 }
 
-/** Forget the connection after an inline confirmation: its metadata and keychain password go; saved reports stay. */
-function RemoveConnection({ name }: { name: string }) {
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const remove = async () => {
-    setBusy(true);
-    try {
-      await removeConnection(name);
-    } catch (e) {
-      setError(errorMessage(e).message);
-      setBusy(false);
-    }
-  };
-  if (!open) {
-    return (
-      <button type="button" className="btn ghost conn-remove" title={t("ui.connection_card.remove", { name })} aria-label={t("ui.connection_card.remove", { name })}
-        onClick={() => { setError(null); setOpen(true); }}>
-        <Trash2 size={12} />
-      </button>
-    );
-  }
-  return (
-    <span className="conn-settings-editor" role="group" aria-label={t("ui.connection_card.remove", { name })}
-      onKeyDown={(e) => { if (e.key === "Escape" && !busy) { e.stopPropagation(); setOpen(false); } }}>
-      <span className="muted">{t("ui.connection_card.remove_confirm", { name })}</span>
-      <button type="button" className="btn small danger" autoFocus disabled={busy} aria-busy={busy} onClick={remove}>
-        {busy ? t("ui.connection_card.removing") : t("ui.common.remove")}
-      </button>
-      <button type="button" className="btn small ghost" disabled={busy} onClick={() => setOpen(false)}>
-        {t("ui.common.cancel")}
-      </button>
-      {error && <span className="error" role="alert">{error}</span>}
-    </span>
-  );
-}
-
 /** A report older than a day may describe a database that has moved on. */
 function stale(iso: string): boolean {
-  const t = Date.parse(iso);
-  return !Number.isNaN(t) && Date.now() - t > 86_400_000;
-}
-
-function agentAccessOptions(): { value: AgentAccess; label: string; title: string }[] {
-  return [
-    { value: "off", label: t("ui.connection_card.agents.off"), title: t("ui.connection_card.agents.off_title") },
-    { value: "stats", label: t("ui.connection_card.agents.stats"), title: t("ui.connection_card.agents.stats_title") },
-    { value: "query", label: t("ui.connection_card.agents.query"), title: t("ui.connection_card.agents.query_title") },
-  ];
-}
-
-/** What coding agents may do with this connection through `culprit mcp`: a compact chip that opens a small menu. */
-function AgentAccessMenu({ connection: c }: { connection: ConnectionInfo }) {
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const root = useRef<HTMLSpanElement>(null);
-  const items = useRef<(HTMLButtonElement | null)[]>([]);
-  const menuId = useId();
-  const options = agentAccessOptions();
-  const currentIndex = Math.max(0, options.findIndex((a) => a.value === c.agent_access));
-  const current = options[currentIndex]!;
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("mousedown", onDown);
-    requestAnimationFrame(() => items.current[currentIndex]?.focus());
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [open, currentIndex]);
-
-  const choose = async (value: AgentAccess) => {
-    setOpen(false);
-    if (value === c.agent_access) return;
-    try {
-      await (await api()).setAgentAccess(c.name, value);
-      await loadConnections();
-      setError(null);
-    } catch (err) {
-      setError(errorMessage(err).message);
-    }
-  };
-
-  const onKey = (e: React.KeyboardEvent) => {
-    e.stopPropagation();
-    if (!open) return;
-    const at = items.current.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === "Escape") setOpen(false);
-    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      items.current[(at + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length]?.focus();
-    }
-  };
-
-  return (
-    <span className="agent-access" ref={root} onClick={(e) => e.stopPropagation()} onKeyDown={onKey}>
-      <button type="button" className={`agent-chip access-${c.agent_access}`} aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} title={current.title} onClick={() => setOpen((o) => !o)}>
-        <Bot size={12} /> {t("ui.connection_card.agents.chip", { access: current.label })}
-        <ChevronDown size={11} />
-      </button>
-      {open && (
-        <span className="agent-menu" role="menu" id={menuId}>
-          <span className="agent-menu-head">{t("ui.connection_card.agents.heading")}</span>
-          {options.map((a, i) => (
-            <button type="button"
-              key={a.value}
-              role="menuitemradio"
-              aria-checked={a.value === c.agent_access}
-              ref={(el) => {
-                items.current[i] = el;
-              }}
-              className="agent-option"
-              onClick={() => choose(a.value)}
-            >
-              <span className="agent-check">{a.value === c.agent_access && <Check size={13} />}</span>
-              <span>
-                <b>{a.label}</b>
-                <span className="muted">{a.title}</span>
-              </span>
-            </button>
-          ))}
-        </span>
-      )}
-      {error && <span className="muted"> {error}</span>}
-    </span>
-  );
-}
-
-/** The log the application's framework writes (Rails, Django, EF Core, Phoenix), which scans read the statements from
- *  when the database keeps none (SQLite). Nothing changes in the application: Culprit reads the file it already writes. */
-function QueryLogSetting({ connection: c }: { connection: ConnectionInfo }) {
-  const [open, setOpen] = useState(false);
-  const [path, setPath] = useState(c.query_log ?? "");
-  const [error, setError] = useState<string | null>(null);
-  const file = c.query_log?.split(/[\\/]/).pop();
-  const save = async (value: string | null) => {
-    try {
-      await (await api()).setQueryLog(c.name, value);
-      setOpen(false);
-      setError(null);
-      await loadConnections();
-    } catch (e) {
-      setError(errorMessage(e).message);
-    }
-  };
-  // The desktop app picks the file in the system's own dialog; the browser demo can only take a typed path.
-  const choose = async () => {
-    try {
-      const chosen = await (await api()).chooseQueryLog(c.name);
-      setError(null);
-      if (chosen) {
-        setOpen(false);
-        await loadConnections();
-      }
-    } catch (e) {
-      setError(errorMessage(e).message);
-    }
-  };
-  if (isDesktop() && open) {
-    return (
-      <span className="conn-settings-editor">
-        <span className="muted mono" title={c.query_log ?? ""}>
-          {file}
-        </span>
-        <button type="button" className="btn" onClick={choose}>
-          {t("ui.connection_card.query_log.choose_another")}
-        </button>
-        <button type="button" className="btn ghost" onClick={() => save(null)}>
-          {t("ui.common.remove")}
-        </button>
-        <button type="button" className="btn ghost" onClick={() => setOpen(false)}>
-          {t("ui.common.done")}
-        </button>
-        {error && <span className="muted">{error}</span>}
-      </span>
-    );
-  }
-  if (!open) {
-    return (
-      <button type="button"
-        className="btn ghost conn-log"
-        aria-label={c.query_log ? t("ui.connection_card.query_log.label", { name: c.name, file: file ?? "" }) : t("ui.connection_card.query_log.add_label", { name: c.name })}
-        title={c.query_log ? t("ui.connection_card.query_log.title", { path: c.query_log }) : t("ui.connection_card.query_log.add_title")}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (isDesktop() && !c.query_log) void choose();
-          else { setPath(c.query_log ?? ""); setOpen(true); }
-        }}
-      >
-        <FileText size={12} />
-      </button>
-    );
-  }
-  return (
-    <span className="conn-settings-editor">
-      <input
-        className="alias-input"
-        autoFocus
-        value={path}
-        placeholder="/path/to/log/production.log"
-        onChange={(e) => setPath(e.target.value)}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === "Enter" && path.trim()) save(path.trim());
-          if (e.key === "Escape") setOpen(false);
-        }}
-      />
-      <button type="button" className="btn" disabled={!path.trim()} onClick={() => save(path.trim())}>
-        {t("ui.common.save")}
-      </button>
-      {c.query_log && (
-        <button type="button" className="btn ghost" onClick={() => save(null)}>
-          {t("ui.common.remove")}
-        </button>
-      )}
-      {error && <span className="muted">{error}</span>}
-    </span>
-  );
-}
-
-/** Discovered password-auth databases arrive without a secret; this stores one in the OS keychain. */
-function SetPassword({ name }: { name: string }) {
-  const [open, setOpen] = useState(false);
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const openPrompt = async () => {
-    const result = await requestPasswordPrompt(name, await api());
-    if (result.ok) {
-      setError(null);
-      setOpen(true);
-    } else {
-      setError(result.error);
-    }
-  };
-  const save = async () => {
-    try {
-      await (await api()).setPassword(name, password);
-      setPassword("");
-      setOpen(false);
-      await loadConnections();
-    } catch (e) {
-      setError(errorMessage(e).message);
-    }
-  };
-  if (!open) {
-    return (
-      <>
-        <button type="button"
-          className="btn ghost conn-key" title={t("ui.connection_card.set_password")} aria-label={t("ui.connection_card.set_password_for", { name })}
-          onClick={(e) => {
-            e.stopPropagation();
-            void openPrompt();
-          }}
-        >
-          <KeyRound size={12} />
-        </button>
-        {error && <span className="muted">{error}</span>}
-      </>
-    );
-  }
-  return (
-    <span className="conn-settings-editor">
-      <input
-        className="alias-input"
-        type="password"
-        autoFocus
-        value={password}
-        placeholder={t("ui.connection_card.password_placeholder")}
-        onChange={(e) => setPassword(e.target.value)}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === "Enter") save();
-          if (e.key === "Escape") setOpen(false);
-        }}
-      />
-      <button type="button" className="btn" disabled={!password} onClick={save}>
-        {t("ui.common.save")}
-      </button>
-      {error && <span className="muted">{error}</span>}
-    </span>
-  );
+  const time = Date.parse(iso);
+  return !Number.isNaN(time) && Date.now() - time > 86_400_000;
 }

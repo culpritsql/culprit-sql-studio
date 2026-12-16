@@ -1,5 +1,5 @@
 reading: MariaDB 11.8.9 · database shop · scanned 2026-10-11T16:05:40Z
-headline: 7 opportunities. The top ones touch 53.7 s of database time over the 1 minute since statistics were reset (95%).
+headline: 7 opportunities. The top ones account for 53.7 s of database time over the 1 minute since statistics were reset (95%).
 top share: 95%
 findings: 8
 

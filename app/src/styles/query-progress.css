@@ -19,7 +19,7 @@
 .as-kicker {
   font-size: var(--fs-micro);
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-3);
 }
@@ -159,7 +159,7 @@ button.as-callout:hover {
 .actual-missing {
   padding: 18px 20px;
   border: 1px dashed var(--border-strong);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   background: var(--surface);
 }
 
@@ -182,7 +182,7 @@ button.as-callout:hover {
   gap: 10px;
   margin-top: 12px;
   padding: 8px 10px 8px 12px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--code-bg);
 }
 
@@ -211,7 +211,7 @@ button.as-callout:hover {
 
 .sk-line,
 .sk-cards > span {
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: linear-gradient(90deg, var(--sunken) 0%, var(--hover) 50%, var(--sunken) 100%);
   background-size: 200% 100%;
   animation: sk-shimmer 1.4s ease-in-out infinite;
@@ -230,7 +230,7 @@ button.as-callout:hover {
 .sk-cards > span {
   width: 180px;
   height: 64px;
-  border-radius: 9px;
+  border-radius: var(--r-md);
 }
 
 @keyframes sk-shimmer {
@@ -528,7 +528,7 @@ button.as-callout:hover {
   gap: 6px;
   margin: 10px 14px 0;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: color-mix(in srgb, var(--heat-4) 9%, var(--surface));
   font-size: var(--fs-ui);
 }
@@ -563,7 +563,7 @@ button.as-callout:hover {
 .po {
   position: absolute;
   pointer-events: none;
-  border-radius: 9px;
+  border-radius: var(--r-md);
 }
 
 .po-pending {
@@ -622,7 +622,7 @@ button.as-callout:hover {
   inset-inline-end: 1px;
   bottom: 1px;
   height: 4px;
-  border-radius: 0 0 8px 8px;
+  border-radius: 0 0 var(--r-md) var(--r-md);
   background: var(--sunken);
   overflow: hidden;
 }
@@ -694,18 +694,10 @@ button.as-callout:hover {
   display: none;
 }
 
-/* Plan section toolbar: toggles never break their labels; the row wraps instead at narrow widths. */
-.plan-bar {
-  flex-wrap: wrap;
-  row-gap: 6px;
-}
-
-.plan-bar .actions {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  row-gap: 6px;
-}
-
 .seg button {
   white-space: nowrap;
+}
+
+.sk-line-short {
+  width: 38%;
 }

@@ -186,11 +186,16 @@ fn non_storage_timings_are_visible_with_native_accounting_and_without_disk_speed
         let mut row = file("native", kind);
         row.context = FileIoContext { read, write, replica_id: Some("native-replica".into()) };
         let tile = storage(&report(vec![row]));
-        assert_eq!(tile.takeaway, t!("view.dashboard.storage.native"));
+        let value = tile.items[0].value.as_deref().unwrap();
+        // The takeaway names the highest average as its row words it, in the row's own accounting unit.
+        assert!(tile.takeaway.contains(value), "{}", tile.takeaway);
         assert!(tile.metrics.is_empty());
         assert_eq!(tile.items.len(), 1);
-        assert!(tile.items[0].value.as_deref().unwrap().contains("Native average"));
-        assert!(tile.detail.as_deref().unwrap().contains("native-replica"));
+        let unit = if kind == FileKind::Log { write } else { read };
+        assert!(value.contains(&t!("core.io.accounting", accounting = unit.key())), "{value}");
+        let detail = tile.detail.as_deref().unwrap();
+        assert!(detail.contains("native-replica"), "{detail}");
+        assert!(detail.contains("not a measure of disk speed"), "{detail}");
         assert_eq!(tile.items[0].status, Some(TileStatus::Info));
     }
 }
@@ -241,7 +246,7 @@ fn governance_and_file_gauges_keep_the_dashboard_summary_concise_and_native_acco
     let remote = storage(&report(vec![with_context]));
     assert!(remote.metrics.is_empty());
     assert_eq!(remote.items[0].status, Some(TileStatus::Info));
-    assert_eq!(remote.takeaway, t!("view.dashboard.storage.native"));
+    assert!(remote.takeaway.contains(remote.items[0].value.as_deref().unwrap()), "{}", remote.takeaway);
 }
 
 #[test]

@@ -3,6 +3,7 @@ import type { Report } from "../../gen/Report";
 import { percent } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import type { EnginePanels } from "../engine-panels";
+import { GroupPanels, type HealthLayout, type HealthPanelsProps } from "../../components/health-groups";
 import { ColumnStatistics } from "./ColumnStatistics";
 import { Galera } from "./Galera";
 import { GroupReplication } from "./GroupReplication";
@@ -23,13 +24,24 @@ function MysqlOperationalHealthCards({ report }: { report: Report }) {
   </div>;
 }
 
-function MysqlHealthPanels({ report }: { report: Report }) {
-  const groupReplication = sectionBody(report, "native", "group_replication") ?? [];
-  const galera = sectionBody(report, "native", "galera") ?? [];
-  return <>
-    {groupReplication.length > 0 && <GroupReplication key={`group-replication:${report.snapshot.id}`} reports={groupReplication} />}
-    {galera.length > 0 && <Galera key={`galera:${report.snapshot.id}`} reports={galera} />}
-  </>;
+type ClusterRow = { report: Report };
+
+function GroupReplicationRow({ report }: ClusterRow) {
+  const reports = sectionBody(report, "native", "group_replication") ?? [];
+  return reports.length > 0 && <GroupReplication key={`group-replication:${report.snapshot.id}`} reports={reports} />;
+}
+
+function GaleraRow({ report }: ClusterRow) {
+  const reports = sectionBody(report, "native", "galera") ?? [];
+  return reports.length > 0 && <Galera key={`galera:${report.snapshot.id}`} reports={reports} />;
+}
+
+const MYSQL_HEALTH: HealthLayout<ClusterRow> = {
+  replication: { "group-replication": GroupReplicationRow, galera: GaleraRow },
+};
+
+function MysqlHealthPanels({ report, group }: HealthPanelsProps) {
+  return <GroupPanels layout={MYSQL_HEALTH} group={group} props={{ report }} />;
 }
 
 export const panels = Object.freeze<EnginePanels>({

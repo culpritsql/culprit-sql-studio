@@ -6,7 +6,9 @@ import type { NumaNodeEntry } from "../../gen/NumaNodeEntry";
 import type { SchedulerEntry } from "../../gen/SchedulerEntry";
 import type { SchedulerField } from "../../gen/SchedulerField";
 import { digits } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { key, t } from "../../lib/i18n";
+import { ReadPeriod, TimedText } from "../../components/ui/When";
+import { Id } from "../../components/ui/Id";
 
 const MAX_SCHEDULER_ENTRIES = 256;
 // The one native descriptor contains 30 fields, including the separately rendered scheduler ID.
@@ -25,11 +27,11 @@ export function InstanceResources({ report }: { report: InstanceResourceReport }
         time={
           <>
             {report.observed_at != null && (
-              <>{t("view.instance_resources.observed_at", { at: report.observed_at })}<br /></>
+              <><TimedText message={key("view.instance_resources.observed_at")} times={{ at: report.observed_at }} /><br /></>
             )}
             {bounds && (
               <span className="muted">
-                {t("ui.memory_failures.read_between", { from: bounds.observed_from, until: bounds.observed_until })}
+                <ReadPeriod from={bounds.observed_from} until={bounds.observed_until} />
               </span>
             )}
           </>
@@ -42,7 +44,7 @@ export function InstanceResources({ report }: { report: InstanceResourceReport }
       {cpu && <CpuDetails report={cpu} />}
       {report.process_cpu_originals?.slice(0, 32).map((original, index) => <CpuDetails key={original.capture?.capture.observation_id ?? index} report={original} />)}
       {report.process_cpu_interval && <ObservationList collapseEntries source={report.process_cpu_interval.title} scope={t("ui.beyond_time.scope.server")}
-        time={[report.process_cpu_interval.first_context, report.process_cpu_interval.second_context].map((context, index) => context && <span key={index} style={{ display: "block" }}>{t("ui.memory_failures.read_between", { from: context.observed_from, until: context.observed_until })}</span>)}
+        time={[report.process_cpu_interval.first_context, report.process_cpu_interval.second_context].map((context, index) => context && <span key={index} style={{ display: "block" }}><ReadPeriod from={context.observed_from} until={context.observed_until} /></span>)}
         report={{ title: report.process_cpu_interval.title, summary: report.process_cpu_interval.summary, source_state: report.process_cpu_interval.available ? "collected" : "unavailable", source_reason: null, limitations: report.process_cpu_interval.limitations,
           entries: report.process_cpu_interval.fields.length ? [{ key: "cpu-interval", title: report.process_cpu_interval.title, fields: report.process_cpu_interval.fields.slice(0, 8) }] : [] }} renderEntry={renderResourceGroup} />}
 
@@ -69,13 +71,14 @@ function SchedulerDetails({ report }: { report: NonNullable<InstanceResourceRepo
     collapseEntries
     source={t("view.schedulers.source")}
     scope={t("ui.beyond_time.scope.server")}
-    time={bounds && t("ui.memory_failures.read_between", { from: bounds.observed_from, until: bounds.observed_until })}
-    report={{ ...report, entries: report.entries.slice(0, MAX_SCHEDULER_ENTRIES) }}
+    time={bounds && <ReadPeriod from={bounds.observed_from} until={bounds.observed_until} />}
+    report={{
+      ...report,
+      entries: report.entries.slice(0, MAX_SCHEDULER_ENTRIES),
+      limitations: [report.population, ...report.limitations, ...(report.entries_limited || report.entries.length > MAX_SCHEDULER_ENTRIES ? [t("view.schedulers.limit.presentation")] : [])],
+    }}
     renderEntry={renderScheduler}
-  >
-    <p className="muted">{report.population}</p>
-    {(report.entries_limited || report.entries.length > MAX_SCHEDULER_ENTRIES) && <p className="muted">{t("view.schedulers.limit.presentation")}</p>}
-  </ObservationList>;
+  />;
 }
 function renderScheduler(entry: SchedulerEntry) {
   return <article className="operational-card" key={entry.observation_key}>
@@ -101,7 +104,7 @@ function NumaDetails({ report }: { report: NumaNodeReport }) {
   const bounds = report.context?.kind === "native" ? report.context.context : report.context;
   return <>{report.populations.map((population) => <ObservationList key={population.kind} collapseEntries
     source={population.native_source.source} scope={t("ui.beyond_time.scope.server")}
-    time={bounds && t("ui.memory_failures.read_between", { from: bounds.observed_from, until: bounds.observed_until })}
+    time={bounds && <ReadPeriod from={bounds.observed_from} until={bounds.observed_until} />}
     report={{ title: population.title, summary: population.summary, source_state: population.source_state, source_reason: null, limitations: report.limitations, entries: population.entries }}
     renderEntry={renderNumaNode}>
     {population.entries_limited && <p className="muted">{t("view.schedulers.limit.presentation")}</p>}
@@ -120,10 +123,10 @@ function CpuDetails({ report }: { report: NonNullable<InstanceResourceReport["pr
   const bounds = report.context?.kind === "native" ? report.context.context : report.context;
   return <>
     <ObservationList collapseEntries source={report.title} scope={t("ui.beyond_time.scope.server")}
-      time={<>{report.capture && <span style={{ display: "block" }}>{t("ui.source_acquisitions.scope")}: <code>{report.capture.capture.observation_id}</code></span>}{report.observed_at && <>{t("view.instance_resources.observed_at", { at: report.observed_at })}<br /></>}{bounds && t("ui.memory_failures.read_between", { from: bounds.observed_from, until: bounds.observed_until })}</>}
+      time={<>{report.capture && <span style={{ display: "block" }}>{t("ui.source_acquisitions.scope")}: <Id value={report.capture.capture.observation_id} /></span>}{report.observed_at && <><TimedText message={key("view.instance_resources.observed_at")} times={{ at: report.observed_at }} /><br /></>}{bounds && <ReadPeriod from={bounds.observed_from} until={bounds.observed_until} />}</>}
       report={{ ...report, entries: report.fields.length ? [{ key: "process-cpu", title: report.title, fields: report.fields.slice(0, 8) }] : [], source_reason: null }} renderEntry={renderResourceGroup} />
     {report.populations.slice(0, 2).map((population) => <ObservationList key={population.native_source.source} collapseEntries source={population.native_source.source}
-      scope={t("ui.beyond_time.scope.server")} time={population.observed_at && t("view.instance_resources.observed_at", { at: population.observed_at })}
+      scope={t("ui.beyond_time.scope.server")} time={population.observed_at && <TimedText message={key("view.instance_resources.observed_at")} times={{ at: population.observed_at }} />}
       report={{ ...population, entries: population.entries.slice(0, 64).map((entry) => ({ ...entry, fields: entry.fields.slice(0, 8) })), source_reason: null }} renderEntry={renderResourceGroup} />)}
   </>;
 }

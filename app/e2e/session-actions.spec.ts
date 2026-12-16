@@ -26,7 +26,7 @@ test("a new request in the same session retires row cancellation rather than ado
   live.blocking = null;
   await showLiveActions(page, live);
   const row = page.locator('tr[data-session="30"]');
-  await row.getByRole("button", { name: english["ui.common.cancel"], exact: true }).click();
+  await row.getByRole("button", { name: english["ui.live.action.cancel"], exact: true }).click();
   await page.evaluate(() => {
     const session = (window as ActionWindow).liveActionProbe.frames["pg-demo"]!.sessions[0]!;
     session.action_target!.activity.request!.generation = "next-native-request";
@@ -63,7 +63,7 @@ test("changing connections cannot carry a same-ID confirmation or old rows onto 
   live.blocking = null;
   await showLiveActions(page, live);
   const row = page.locator('tr[data-session="30"]');
-  await row.getByRole("button", { name: english["ui.common.cancel"], exact: true }).click();
+  await row.getByRole("button", { name: english["ui.live.action.cancel"], exact: true }).click();
   await page.evaluate(async (storePath) => {
     const { getState, setState } = await import(storePath) as typeof import("../src/lib/store");
     const probe = (window as ActionWindow).liveActionProbe;
@@ -78,7 +78,7 @@ test("changing connections cannot carry a same-ID confirmation or old rows onto 
   await expect(row).toContainText("second_route_request");
   await expect(row.getByRole("button", { name: english["ui.live.action.cancel_confirm"].replace("{session}", "30"), exact: true })).toHaveCount(0);
   expect(await actionCalls(page)).toEqual([]);
-  await row.getByRole("button", { name: english["ui.common.cancel"], exact: true }).click();
+  await row.getByRole("button", { name: english["ui.live.action.cancel"], exact: true }).click();
   await row.getByRole("button", { name: english["ui.live.action.cancel_confirm"].replace("{session}", "30"), exact: true }).click();
   await expect.poll(() => actionCalls(page)).toHaveLength(1);
   expect((await actionCalls(page))[0]!.route.connection).toBe("second-native-route");
@@ -88,7 +88,7 @@ test("a same-name connection edit withholds the original frame while its new nat
   const live = blockingEvidence();
   live.blocking = null;
   await showLiveActions(page, live);
-  await page.locator('tr[data-session="30"]').getByRole("button", { name: english["ui.common.cancel"], exact: true }).click();
+  await page.locator('tr[data-session="30"]').getByRole("button", { name: english["ui.live.action.cancel"], exact: true }).click();
   await page.evaluate(async (storePath) => {
     const { getState, setState } = await import(storePath) as typeof import("../src/lib/store");
     const probe = (window as ActionWindow).liveActionProbe;

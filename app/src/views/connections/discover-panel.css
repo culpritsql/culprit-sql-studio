@@ -1,0 +1,195 @@
+/* Cloud discovery and import from other tools: a sentence-case title, then the search or the list. */
+.discover-panel {
+  display: grid;
+  gap: var(--s-3);
+  margin-top: var(--s-5);
+}
+
+.discover-title {
+  margin: 0;
+  font-size: var(--fs-heading);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.discover-title .mono {
+  font-size: var(--fs-ui);
+  font-weight: 500;
+}
+
+.discover-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  padding: var(--s-5) 0;
+  color: var(--text-3);
+}
+
+.discover-empty {
+  padding: var(--s-3);
+}
+
+.discover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 10px var(--s-1) 2px;
+}
+
+/* Search: words in a name, so the interface font (a pasted connection string elsewhere stays monospace). */
+.discovery-search input {
+  min-width: 0;
+  font-family: var(--font);
+}
+
+.discovery-search .discovery-regions {
+  flex: 0 0 190px;
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 10px;
+}
+
+.discover-list {
+  display: grid;
+  gap: 2px;
+  margin-top: 12px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.discover-more {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+
+/* A candidate: pick it, its engine, its name, its environment; under the name, where it connects and how it's secured. */
+.candidate {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px;
+  border-radius: var(--r-sm);
+}
+
+.candidate:hover {
+  background: var(--hover);
+}
+
+.candidate.saved {
+  opacity: 0.6;
+}
+
+.candidate .alias-input {
+  width: 100%;
+  max-width: 36em;
+  min-width: 0;
+}
+
+.candidate .alias {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.candidate-status {
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+
+.candidate-meta {
+  grid-column: 3 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 16px;
+  min-width: 0;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+
+.candidate-meta .where {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* How the connection will be secured, beside where it goes: label, then value. */
+.connection-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.connection-review dl,
+.connection-review dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin: 0;
+  min-width: 0;
+}
+
+.connection-review dl {
+  column-gap: 14px;
+}
+
+.connection-review dt {
+  color: var(--text-3);
+}
+
+.connection-review dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.connection-review .connection-review-caution {
+  height: auto;
+  min-height: 19px;
+  white-space: normal;
+}
+
+.connection-review p {
+  margin: 0;
+}
+
+.connection-review-policy {
+  margin: 8px 8px 0;
+}
+
+.import-note {
+  color: var(--medium-text);
+  font-size: var(--fs-meta);
+}
+
+/* A skipped import's reason, listed in its notice. */
+.notice .import-note {
+  margin-top: 2px;
+}
+
+@container (max-width: 560px) {
+  .discovery-search {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 10px 12px;
+  }
+
+  .discovery-search > input:first-of-type {
+    flex-basis: calc(100% - 32px);
+  }
+
+  .discovery-search .discovery-regions {
+    flex: 1;
+    border-inline-start: 0;
+    padding-inline-start: 0;
+  }
+}

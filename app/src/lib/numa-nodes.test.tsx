@@ -36,7 +36,7 @@ test("partial and denied original coverage remains visible with bounded paging a
   const html = renderToStaticMarkup(<InstanceResources report={report} />);
   expect(html).toContain("&lt;img");
   expect(html).not.toContain("<img");
-  expect(html).toContain(t("ui.termination_history.next"));
+  expect(html).toContain(t("ui.common.next"));
   expect(population.entries_limited).toBe(true);
   for (const name of ["numa_partial", "numa_cpu_denied", "numa_both_denied"] as const) {
     const saved = pageServerReadHealthReport(null);

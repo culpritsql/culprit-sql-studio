@@ -7,9 +7,9 @@ import type { ReplicationReport } from "../gen/ReplicationReport";
 import type { SourceState } from "../gen/SourceState";
 import { digits } from "../lib/format";
 import { t } from "../lib/i18n";
+import { Pager, usePage } from "./ui/Pager";
 import "./replication-evidence.css";
 
-const PAGE_SIZE = 10;
 
 function Disclosure({ summary, children, className }: { summary: ReactNode; children: ReactNode; className?: string }) {
   const [open, setOpen] = useState(false);
@@ -126,18 +126,11 @@ export function ReplicationEntryEvidence({ entry }: { entry: ReplicationEntry })
 }
 
 function Body({ report }: { report: ReplicationReport }) {
-  const [page, setPage] = useState(0);
-  const lastPage = Math.max(0, Math.ceil(report.entries.length / PAGE_SIZE) - 1);
-  const currentPage = Math.min(page, lastPage);
-  const first = currentPage * PAGE_SIZE;
+  const { shown, pager } = usePage(report.entries);
   return <div className="replication-body">
     <ReadContext report={report} />
-    <div className="replication-entries">{report.entries.slice(first, first + PAGE_SIZE).map((entry) => <ReplicationEntryEvidence entry={entry} key={`${entry.reference.source}:${entry.reference.observation_key}`} />)}</div>
-    {report.entries.length > PAGE_SIZE && <div className="actions replication-pages">
-      <button type="button" className="btn" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t("ui.termination_history.previous")}</button>
-      <span className="muted">{t("ui.memory_failures.page", { first: digits(String(first + 1)), last: digits(String(Math.min(first + PAGE_SIZE, report.entries.length))), total: digits(String(report.entries.length)) })}</span>
-      <button type="button" className="btn" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>{t("ui.termination_history.next")}</button>
-    </div>}
+    <div className="replication-entries">{shown.map((entry) => <ReplicationEntryEvidence entry={entry} key={`${entry.reference.source}:${entry.reference.observation_key}`} />)}</div>
+    <Pager {...pager} />
   </div>;
 }
 

@@ -1,0 +1,17 @@
+/* Recorded incident evidence opens from a quiet action at the very end of Health. */
+.incident-import {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.incident-import-open {
+  align-self: flex-start;
+}
+
+.incident-import-error {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--high-text);
+}

@@ -11,6 +11,7 @@ import {
   preparedRetainer, retainer, retentionEvidence, retentionReport,
 } from "../src/test/cleanup";
 import { openConnection } from "./demo";
+import { exactTime, openAbout, openEvidence } from "./evidence";
 
 const TITLE = english["view.cleanup.title"];
 
@@ -53,15 +54,15 @@ test("native PVS cleanup counts and columns stay exact escaped and source-qualif
   const card = region.locator("article").first();
   await expect(card).not.toBeVisible();
   await page.screenshot({ path: info.outputPath("cleanup-pvs-collapsed.png") });
-  await region.getByText(english["ui.cleanup.inspect"], { exact: true }).click();
+  await openEvidence(region);
   await expect(card).toContainText(EXACT_REASON_COUNT);
   await expect(card).not.toContainText("9007199254740992");
   await card.getByText(english["ui.memory_failures.investigation"], { exact: true }).click();
   const columns = card.locator("dl > div").filter({ hasText: english["ui.cleanup.native_columns"] });
   await expect(columns.locator("code")).toContainText(NATIVE_COLUMN_CANARY);
   await expect(card.locator("script")).toHaveCount(0);
-  await expect(card).toContainText("2026-11-13T10:00:00Z");
-  await expect(card).toContainText("2026-11-13T10:00:01Z");
+  await expect(exactTime(card, "2026-11-13T10:00:00Z")).toBeAttached();
+  await expect(exactTime(card, "2026-11-13T10:00:01Z")).toBeAttached();
   const bounds = await region.evaluate((element) => ({ width: element.clientWidth, scroll: element.scrollWidth }));
   expect(bounds.scroll).toBeLessThanOrEqual(bounds.width + 1);
   await page.screenshot({ path: info.outputPath("cleanup-pvs-native-columns.png") });
@@ -80,7 +81,7 @@ test("native PVS cleanup counts and columns stay exact escaped and source-qualif
   await expect(region).toBeVisible();
   await expect(region.locator("article")).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "Database health", exact: true })).not.toContainText(english["ui.health.empty"]);
-  await region.getByText(english["ui.memory_failures.limitations"], { exact: true }).click();
+  await openAbout(region);
   await expect(region).toContainText("Native cleanup permission denied.");
 });
 
@@ -99,7 +100,7 @@ test("PG cleanup joins full retainer generations pages ten records and keeps pre
   await expect(cards).toHaveCount(10);
   await expect(cards.first()).not.toBeVisible();
   await page.screenshot({ path: info.outputPath("cleanup-pg-collapsed.png") });
-  await region.getByText(english["ui.cleanup.inspect"], { exact: true }).click();
+  await openEvidence(region);
   const first = cards.first();
   await expect(first.getByRole("heading")).toHaveText("Native retainer 0");
   await first.getByText(english["ui.memory_failures.investigation"], { exact: true }).click();
@@ -110,7 +111,7 @@ test("PG cleanup joins full retainer generations pages ten records and keeps pre
   const bounds = await region.evaluate((element) => ({ width: element.clientWidth, scroll: element.scrollWidth }));
   expect(bounds.scroll).toBeLessThanOrEqual(bounds.width + 1);
   await page.screenshot({ path: info.outputPath("cleanup-pg-native-generation.png") });
-  await region.getByRole("button", { name: "Next records", exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(2);
   const later = cards.first();
   await expect(later.getByRole("heading")).toHaveText("Native retainer 10");
@@ -134,7 +135,7 @@ test("PG cleanup joins full retainer generations pages ten records and keeps pre
   const started = preparedCard.locator("dl > div").filter({ hasText: english["ui.cleanup.transaction_started"] });
   const preparation = preparedCard.locator("dl > div").filter({ hasText: english["ui.cleanup.transaction_prepared"] });
   await expect(started.locator("dd")).toHaveText(english["ui.memory_failures.not_reported"]);
-  await expect(preparation.locator("dd")).toHaveText(PREPARED_AT);
+  await expect(preparation.locator("dd time")).toHaveAttribute("datetime", PREPARED_AT);
   await expect(preparedCard.getByText("generation", { exact: true })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("cleanup-pg-prepared-context.png") });
 });

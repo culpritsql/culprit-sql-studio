@@ -3,6 +3,7 @@ import { digits } from "../lib/format";
 import { t } from "../lib/i18n";
 import { NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
+import { ReadPeriod } from "./ui/When";
 
 /** Rust supplies meanings, values and scope. Rendering never derives rates or assigns a caller. */
 export function ConnectionOutcomes({ report }: { report: ConnectionOutcomeReport }) {
@@ -10,7 +11,7 @@ export function ConnectionOutcomes({ report }: { report: ConnectionOutcomeReport
   const bounds = context.kind === "native" ? context.context : context;
   return <ObservationList collapseEntries source={report.sources.map((source) => source.source).join(", ")}
     report={report} scope={t("ui.connection_outcomes.scope")}
-    time={<>{t("ui.memory_failures.read_between", { from: bounds.observed_from, until: bounds.observed_until })}<br />
+    time={<><ReadPeriod from={bounds.observed_from} until={bounds.observed_until} /><br />
       {t("ui.connection_outcomes.counts", { native: digits(String(report.native_rows)), read: digits(String(report.observed_rows)), mapped: digits(String(report.mapped_rows)) })}</>}
     renderEntry={(entry) => <article className="operational-card" key={`${entry.reference.source}:${entry.reference.observation_key}`}>
       <h4>{entry.title}</h4><p>{entry.explanation}</p>

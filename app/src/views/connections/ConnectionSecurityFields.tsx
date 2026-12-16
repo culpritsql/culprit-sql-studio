@@ -63,15 +63,12 @@ export function ConnectionSecurityFields({ engine, info, value, source, disabled
       if (owns() && chosen) onChange({ ...value, ca_certificate: chosen });
     } catch (error) { if (owns()) onError(errorMessage(error)); }
   };
-  return <section className={`connection-security${caution ? " caution" : ""}`} aria-labelledby={`${id}-title`}>
-    <header className="connection-security-heading">
-      {caution ? <ShieldOff size={19} aria-hidden /> : <ShieldCheck size={19} aria-hidden />}
-      <div><h3 id={`${id}-title`}>{t("ui.connection_security.title")}</h3><p>{t("ui.connection_security.subtitle")}</p></div>
-      <span className="connection-security-summary">{t(SUMMARY_KEYS[summary])}</span>
-    </header>
-    <div className="connection-security-body">
-      <div className="connection-security-label"><label htmlFor={`${id}-mode`}>{t("ui.connection_security.tls_mode")}</label>{mode && <code>{facts.mode_option}={mode.value}</code>}</div>
-      <select ref={modeRef} id={`${id}-mode`} value={value.mode ?? ""} disabled={disabled} onChange={(event) => {
+  // One row: the shield, the mode and what it amounts to. The mode's description shows only when it may send plaintext.
+  return <section className={`connection-security${caution ? " caution" : ""}`} aria-label={t("ui.connection_security.title")}>
+    <div className="connection-security-row">
+      {caution ? <ShieldOff size={16} aria-hidden /> : <ShieldCheck size={16} aria-hidden />}
+      <label htmlFor={`${id}-mode`} title={mode ? `${facts.mode_option}=${mode.value}` : undefined}>{t("ui.connection_security.tls_mode")}</label>
+      <select ref={modeRef} id={`${id}-mode`} value={value.mode ?? ""} disabled={disabled} aria-describedby={`${id}-source`} onChange={(event) => {
         const selectedMode = event.target.value || null;
         const next = certificateControls(facts, info, { mode: selectedMode });
         update({ mode: selectedMode, trust_server_certificate: selectedMode !== null && next.trust === "editable" && trustServerCertificate });
@@ -80,9 +77,12 @@ export function ConnectionSecurityFields({ engine, info, value, source, disabled
         {value.mode && !mode && <option value={value.mode} disabled>{t("ui.connection_security.unknown", { mode: value.mode })}</option>}
         {facts.modes.map((mode) => <option key={mode.value} value={mode.value} disabled={requiresVerification && !mode.verifies_identity}>{t(mode.label)}</option>)}
       </select>
-      {mode && <p className={`connection-security-description${mode.allows_plaintext ? " caution" : ""}`}>{t(mode.description)}</p>}
+      <span className="connection-security-summary">{t(SUMMARY_KEYS[summary])}</span>
+    </div>
+    <div className="connection-security-body">
+      {mode?.allows_plaintext && <p className="connection-security-description caution">{t(mode.description)}</p>}
       {ca && mode?.ca_verifies_certificate && value.ca_certificate && <p className="connection-security-hint">{t("ui.connection_security.verifies_ca")}</p>}
-      <p className="connection-security-source">{t(SOURCE_KEYS[value.mode === null && source !== "custom" ? "default" : source])}</p>
+      <p id={`${id}-source`} className="connection-security-source">{t(SOURCE_KEYS[value.mode === null && source !== "custom" ? "default" : source])}</p>
       {requiresVerification && <p className="connection-security-auth">{t("ui.connection_security.required")}</p>}
       {(ca || hostname || trust !== "hidden") && <details className="connection-certificate-options">
         <summary>{t("ui.connection_security.certificate_options")}</summary>

@@ -109,6 +109,7 @@ fn live(sessions: Vec<Session>, engine: EngineId) -> LiveState {
         culprit_core::blocking::analyze_in(owner.spec(), &sessions, &[], &[])
     };
     LiveState {
+        idle_in_transaction: Vec::new(),
         activity_census: None,
         session_census: None,
         session_action_route: None,
@@ -658,11 +659,9 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
         culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let storage = tile(&d, TileKey::Storage);
-    assert_eq!(
-        storage.items.first().map(|i| i.label.as_str()),
-        Some("WAL (whole server)"),
-        "the slowest file first, with its scope"
-    );
+    assert_eq!(storage.items.first().map(|i| i.label.as_str()), Some("WAL"), "the slowest file first");
+    // Every file counts for the whole server, so the coverage line says it once rather than each row.
+    assert!(storage.detail.as_deref().is_some_and(|d| d.contains("whole server")), "{:?}", storage.detail);
     assert_eq!(storage.items[0].status, Some(TileStatus::Info), "a shared historical average is context");
     assert!(storage.metric("log-write-ms").is_some());
     let replication = tile(&d, TileKey::Replication);
@@ -934,9 +933,13 @@ fn postgres_storage_waits_and_plan_counts_keep_their_own_meaning() {
         culprit_core::analysis::dashboard_in(&culprit_core::ResolvedReport::resolve(report, &roster).unwrap())
     };
     let storage = tile(&d, TileKey::Storage);
+    // The files reach differently, so each row says how far; the coverage line says since when, once per date.
+    let labels: Vec<&str> = storage.items.iter().map(|i| i.label.as_str()).collect();
+    assert!(labels.iter().any(|l| l.ends_with("(this database)")), "{labels:?}");
+    assert!(labels.iter().any(|l| l.ends_with("(whole server)")), "{labels:?}");
     let coverage = storage.detail.as_ref().unwrap();
-    assert!(coverage.contains("this database") && coverage.contains("whole server"), "{coverage}");
-    assert!(coverage.contains("2026-10-19") && coverage.contains("2026-10-18"), "{coverage}");
+    assert!(!coverage.contains("this database") && !coverage.contains("whole server"), "{coverage}");
+    assert!(coverage.contains("Oct 19") && coverage.contains("Oct 18"), "{coverage}");
     assert!(storage.items.iter().any(|i| i.value.as_deref().is_some_and(|v| v.contains("per flush"))));
     let waits = tile(&d, TileKey::Waits);
     let io_ms: f64 = r

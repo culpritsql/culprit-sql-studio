@@ -881,7 +881,7 @@ pub(crate) fn advice_query_previews(
 ) {
     let candidate_queries = advice.candidates.iter_mut().flat_map(|candidate| &mut candidate.queries);
     let table_queries = advice.tables.iter_mut().flat_map(|table| &mut table.queries);
-    for query in candidate_queries.chain(table_queries) {
+    for query in candidate_queries.chain(table_queries).chain(&mut advice.rewrites) {
         let culprit_model::reports::advice::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
         *text = culprit_model::sql::scanner::one_line_template(&project(text), grammar, ADVICE_QUERY_CHARS);
     }

@@ -14,6 +14,6 @@ db_time_share: number | null,
  */
 time_ms_per_day: number | null, 
 /**
- * Short human label for the impact column, e.g. "31% of DB time" or "6.1 GB unused".
+ * Short human label for the impact column, e.g. "31% of database time" or "6.1 GB unused".
  */
 label: string, label_key?: string, };

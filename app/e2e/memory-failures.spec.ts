@@ -7,6 +7,7 @@ import type { MssqlOutOfMemoryObservation } from "../src/gen/MssqlOutOfMemoryObs
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import type { State } from "../src/lib/store";
 import { openConnection } from "./demo";
+import { openAbout } from "./evidence";
 
 test.use({ viewport: { width: 1000, height: 900 } });
 
@@ -101,7 +102,7 @@ test("retained memory evidence stays compact and preserves native rows, clocks a
   await page.locator('[data-tile="health"]').click();
   // Health is loaded on demand; wait for its dialog before asserting the injected evidence.
   await page.getByRole("dialog", { name: "Database health", exact: true }).waitFor();
-  const memory = page.locator(".health-tab > .operational-health").filter({ has: page.getByRole("heading", { name: "Retained memory failures", exact: true }) });
+  const memory = page.locator(".health-tab .evidence-panel").filter({ has: page.getByRole("heading", { name: "Retained memory failures", exact: true }) });
   const cards = memory.locator("article");
   await expect(memory).toBeVisible();
   await expect(memory).toContainText("12 retained observations");
@@ -115,12 +116,12 @@ test("retained memory evidence stays compact and preserves native rows, clocks a
   expect((await cards.first().boundingBox())!.height).toBeLessThan(300);
   await info.attach("memory-failures-collapsed-1000", { body: await page.screenshot({ path: info.outputPath("memory-failures-collapsed-1000.png") }), contentType: "image/png" });
 
-  await memory.getByRole("button", { name: "Next records", exact: true }).click();
+  await memory.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(2);
   await expect(cards.getByRole("heading")).toHaveText(["Retained native observation 10", "Retained native observation 11"]);
-  await expect(memory).toContainText("Observations 11–12 of 12");
-  await expect(memory.getByRole("button", { name: "Next records", exact: true })).toBeDisabled();
-  await memory.getByRole("button", { name: "Previous records", exact: true }).click();
+  await expect(memory).toContainText("11–12 of 12");
+  await expect(memory.getByRole("button", { name: english["ui.common.next"], exact: true })).toBeDisabled();
+  await memory.getByRole("button", { name: english["ui.common.previous"], exact: true }).click();
   await expect(cards).toHaveCount(10);
   await expect(cards.first().getByRole("heading")).toHaveText("Retained native observation 0");
 
@@ -160,14 +161,17 @@ test("retained memory evidence stays compact and preserves native rows, clocks a
   await info.attach("memory-failures-native-details-1000", { body: await page.screenshot({ path: info.outputPath("memory-failures-native-details-1000.png") }), contentType: "image/png" });
 
   await injectMemory(page, null, null, { source: SOURCE, state: "unavailable", reason: { text: "The native read did not establish permission or bounded completion." } });
-  await expect(memory).toBeVisible();
-  await expect(memory).toContainText("Not available here");
-  await expect(memory.locator("article")).toHaveCount(0);
-  await expect(memory.locator("details[open]")).toHaveCount(0);
-  const reason = memory.getByText("The native read did not establish permission or bounded completion.", { exact: true });
+  // With no report, the source's own title names the panel.
+  const unavailable = page.locator(".health-tab .evidence-panel").filter({ has: page.getByRole("heading", { name: english["view.memory_failures.title"], exact: true }) });
+  await expect(memory).toHaveCount(0);
+  await expect(unavailable).toBeVisible();
+  await expect(unavailable).toContainText("Not available here");
+  await expect(unavailable.locator("article")).toHaveCount(0);
+  await expect(unavailable.locator("details[open]")).toHaveCount(0);
+  const reason = unavailable.getByText("The native read did not establish permission or bounded completion.", { exact: true });
   await expect(reason).not.toBeVisible();
-  await memory.getByText("What this evidence establishes", { exact: true }).click();
+  await openAbout(unavailable);
   await expect(reason).toBeVisible();
-  await expect(memory).not.toContainText("0 failures");
+  await expect(unavailable).not.toContainText("0 failures");
   await info.attach("memory-failures-unavailable-1000", { body: await page.screenshot({ path: info.outputPath("memory-failures-unavailable-1000.png") }), contentType: "image/png" });
 });

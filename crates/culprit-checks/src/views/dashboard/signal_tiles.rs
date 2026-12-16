@@ -3,7 +3,7 @@
 use culprit_check_kit::statement_handle::query_handle;
 use culprit_check_kit::storage::{STORAGE_MIN_OPERATIONS, same_storage_population};
 use culprit_model::{
-    Capability, MetricKey, Profile, ServerInfo, Severity, catalog_key,
+    Capability, MeasurementScope, MetricKey, Profile, ServerInfo, Severity, catalog_key,
     file_kind::FileKind,
     finding::DashboardSignalSlot,
     format, i18n,
@@ -81,16 +81,69 @@ pub fn coherent_latency(files: &[FileIo], log: bool) -> Option<(f64, Waited)> {
     Some((milliseconds / operations, operation))
 }
 
-fn io_context(file: &FileIo) -> String {
-    let context = t!(
-        "core.io.context",
-        reads = t!("core.io.accounting", accounting = file.context.read.key()),
-        writes = t!("core.io.accounting", accounting = file.context.write.key())
-    );
-    match &file.context.replica_id {
-        Some(replica) => format!("{} {}", context, t!("core.io.replica", replica = replica)),
-        None => context,
+/// How far a file's counters reach, seen from the tile's database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    Server,
+    ThisDatabase,
+    /// Another database's files (named in their label) or files without a recorded scope.
+    Other,
+}
+
+fn reach(input: &StorageTileInput<'_>, file: &FileIo) -> Reach {
+    match file.scope {
+        Some(FileScope::Server) => Reach::Server,
+        Some(FileScope::Database) if file.database.as_deref().is_none_or(|database| database == input.database) => {
+            Reach::ThisDatabase
+        }
+        _ => Reach::Other,
     }
+}
+
+/// The one reach every listed file shares, if they share one.
+fn shared_reach(input: &StorageTileInput<'_>, files: &[&FileIo]) -> Option<Reach> {
+    let first = reach(input, files.first()?);
+    files.iter().all(|file| reach(input, file) == first).then_some(first)
+}
+
+/// Where the listed files' counters come from, in one line: since when they count, how far they reach when they all
+/// reach as far (otherwise each row says it) and, for a native replica's counters, which replica. Each distinct fact is
+/// said once, however many rows share it. A row's own accounting unit is in its value; `native` adds that these
+/// timings are not disk speed.
+fn coverage_line(files: &[&FileIo], reach: Option<Reach>, native: bool, taken_at: &str) -> String {
+    fn distinct(values: impl Iterator<Item = String>) -> Vec<String> {
+        let mut seen = Vec::new();
+        for value in values {
+            if !seen.contains(&value) {
+                seen.push(value);
+            }
+        }
+        seen
+    }
+    let dates = distinct(
+        files.iter().filter_map(|file| file.stats_reset.as_deref()).map(|at| format::friendly_date(at, taken_at)),
+    );
+    let unknown = files.iter().any(|file| file.stats_reset.is_none());
+    let period = match (dates.is_empty(), unknown) {
+        (false, false) => "since",
+        (false, true) => "mixed",
+        (true, _) => "unknown",
+    };
+    let scope = match reach {
+        Some(Reach::Server) => "server",
+        Some(Reach::ThisDatabase) => "database",
+        Some(Reach::Other) | None => "rows",
+    };
+    let replicas = distinct(files.iter().filter_map(|file| file.context.replica_id.clone()));
+    t!(
+        "view.dashboard.storage.coverage",
+        period = period,
+        dates = format::list(&dates),
+        scope = scope,
+        replica = if replicas.is_empty() { "none" } else { "some" },
+        replicas = format::list(&replicas),
+        native = if native { "yes" } else { "no" }
+    )
 }
 
 impl super::evidence::DashboardReadings<'_> {
@@ -110,6 +163,7 @@ impl super::evidence::DashboardReadings<'_> {
             files,
             identities,
             database: &self.server.database,
+            taken_at: self.taken_at,
             profile,
             missing_reason,
             collector_note: self.collector_note(&[
@@ -127,24 +181,25 @@ struct StorageTileInput<'a> {
     pub files: &'a [FileIo],
     pub identities: culprit_model::resources::StorageIdentities<'a>,
     pub database: &'a str,
+    /// When the scan ran: dates read relative to it.
+    pub taken_at: &'a str,
     pub profile: &'a Profile,
     pub missing_reason: String,
     pub collector_note: Option<String>,
     pub findings: &'a DashboardFindings<'a>,
 }
 
-fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize) -> Option<(f64, TileItem)> {
+/// A file's row. `scoped`: the listed files reach differently, so each row says how far its counters reach; when
+/// they all reach as far, the coverage line says it once.
+fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize, scoped: bool) -> Option<(f64, TileItem)> {
     let (average, _, operation) = waited_latency(file)?;
-    let name = file_name(file, input.profile);
-    let label = if file.scope == Some(FileScope::Server) {
-        t!("view.dashboard.storage.whole_server", file = name)
-    } else if file.scope == Some(FileScope::Database)
-        && file.database.as_deref().is_none_or(|database| database == input.database)
-    {
-        t!("view.dashboard.storage.this_database", file = name)
-    } else {
-        name
-    };
+    let label = file_name(file, input.profile);
+    let scope = match reach(input, file) {
+        Reach::Server => Some(MeasurementScope::Server),
+        Reach::ThisDatabase => Some(MeasurementScope::Database),
+        _ => None,
+    }
+    .filter(|_| scoped);
     let reference = file.reference();
     let identity = input.identities.key(&reference);
     let status = identity.as_ref().and_then(|_| input.findings.file_severity(&reference)).map(severity_status);
@@ -166,6 +221,7 @@ fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize) -> 
         )
     });
     item.status = Some(status.unwrap_or(TileStatus::Info));
+    item.scope = scope;
     Some((average, item))
 }
 
@@ -181,6 +237,24 @@ fn storage(input: StorageTileInput<'_>) -> Tile {
     let (read, log) = (coherent_latency(recorded, false), coherent_latency(recorded, true));
     let flush = log.is_some_and(|(_, operation)| operation == Waited::Flush);
     let op = if flush { "flush" } else { "write" };
+    // The rows shown are the four slowest files; how far their counters reach is said per row only when it differs.
+    // A detached file's row key is its place among the timed files, as before ranking.
+    let mut ranked: Vec<(f64, usize, &FileIo)> = files
+        .iter()
+        .enumerate()
+        .filter_map(|(ordinal, file)| waited_latency(file).map(|(average, _, _)| (average, ordinal, *file)))
+        .collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    ranked.truncate(4);
+    let shown: Vec<&FileIo> = ranked.iter().map(|(_, _, file)| *file).collect();
+    let reach = shared_reach(&input, &shown);
+    let rows: Vec<_> = ranked
+        .iter()
+        .filter_map(|(_, ordinal, file)| {
+            storage_item(&input, file, *ordinal, reach.is_none()).map(|(average, item)| (average, *file, item))
+        })
+        .collect();
+    let native = files.iter().any(|file| accounting(file) != IoAccounting::StorageOperation);
     let (status, takeaway) = match input.findings.worst(DashboardSignalSlot::SlowStorage) {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None => match (
@@ -189,8 +263,13 @@ fn storage(input: StorageTileInput<'_>) -> Tile {
         ) {
             (None, None) => (
                 TileStatus::Info,
-                if files.iter().any(|file| accounting(file) != IoAccounting::StorageOperation) {
-                    t!("view.dashboard.storage.native")
+                if let Some((_, file, item)) = rows.first().filter(|_| native) {
+                    // The highest recorded average, as its row words it; the line below says it isn't disk speed.
+                    t!(
+                        "view.dashboard.storage.highest",
+                        file = file_name(file, input.profile),
+                        value = item.value.clone().unwrap_or_default()
+                    )
                 } else if files.iter().any(|file| {
                     waited_latency(file).is_some_and(|(_, operations, _)| operations >= STORAGE_MIN_OPERATIONS)
                 }) {
@@ -223,31 +302,33 @@ fn storage(input: StorageTileInput<'_>) -> Tile {
         };
         tile.metrics.push(TileMetric::measured("log-write-ms", label, Some(avg), MetricFormat::StorageLatency));
     }
-    let mut rows: Vec<_> = files
-        .iter()
-        .enumerate()
-        .filter_map(|(ordinal, file)| storage_item(&input, file, ordinal).map(|(average, item)| (average, *file, item)))
-        .collect();
-    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
-    tile.detail = Some(
-        rows.iter()
-            .take(4)
-            .map(|(_, file, _)| {
-                format!("{}: {} {}", file_name(file, input.profile), file.coverage(input.database), io_context(file))
-            })
-            .collect::<Vec<_>>()
-            .join("; "),
-    );
-    tile.items = rows.into_iter().map(|(_, _, item)| item).take(4).collect();
+    tile.detail = Some(coverage_line(&shown, reach, native, input.taken_at));
+    tile.items = rows.into_iter().map(|(_, _, item)| item).collect();
     tile
 }
 
-/// A pressure signal as a tile row: its label, value and grade.
-pub fn signal_item(sig: &Signal) -> TileItem {
-    let mut item = TileItem::new(ItemKind::Signal, sig.key.clone(), sig.label.clone());
-    item.value = Some(signal_value(sig));
-    item.status = Some(signal_status(sig.status));
-    item
+/// Pressure signals as tile rows: each names its signal, with its value and grade, and carries how far its counters
+/// reach as a typed scope rather than in its label. When every row counts the whole server, the scope is returned for
+/// the tile to state once and the rows leave it out.
+pub(super) fn signal_rows<'a>(
+    signals: impl IntoIterator<Item = &'a Signal>,
+) -> (Vec<TileItem>, Option<MeasurementScope>) {
+    let listed: Vec<(&Signal, Option<String>)> =
+        signals.into_iter().map(|sig| (sig, crate::health::label_within_server(sig))).collect();
+    let whole_server = !listed.is_empty() && listed.iter().all(|(_, within)| within.is_some());
+    let items = listed
+        .into_iter()
+        .map(|(sig, within)| {
+            let scope = within.is_some().then_some(MeasurementScope::Server).filter(|_| !whole_server);
+            let mut item =
+                TileItem::new(ItemKind::Signal, sig.key.clone(), within.unwrap_or_else(|| sig.label.clone()));
+            item.value = Some(signal_value(sig));
+            item.status = Some(signal_status(sig.status));
+            item.scope = scope;
+            item
+        })
+        .collect();
+    (items, whole_server.then_some(MeasurementScope::Server))
 }
 
 pub(super) struct ConnectionsTileInput<'a> {
@@ -270,7 +351,11 @@ pub(super) fn connections(input: ConnectionsTileInput<'_>) -> Tile {
         tile.detail = input.collector_note;
         return tile;
     }
-    let (status, takeaway) = match input.findings.worst(DashboardSignalSlot::ConnectionChurn) {
+    let churn = input.findings.worst(DashboardSignalSlot::ConnectionChurn);
+    // The share in use leads only when nothing else does; its row would then say the takeaway again.
+    let leads_with_share =
+        used.filter(|u| churn.is_none() && rate.is_none() && u.unit == culprit_model::resources::SignalUnit::Percent);
+    let (status, takeaway) = match churn {
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None => match rate {
             Some(r) if r.value >= 1.0 => {
@@ -280,7 +365,11 @@ pub(super) fn connections(input: ConnectionsTileInput<'_>) -> Tile {
                 TileStatus::Info,
                 t!("view.dashboard.connections.per_minute", count = format::count((r.value * 60.0).round())),
             ),
-            None => (TileStatus::Info, t!("view.dashboard.connections.no_rate")),
+            // Without a rate, the share of allowed connections in use is the number to lead with.
+            None => match leads_with_share {
+                Some(u) => (TileStatus::Info, t!("view.dashboard.connections.in_use", share = signal_value(u))),
+                None => (TileStatus::Info, t!("view.dashboard.connections.no_rate")),
+            },
         },
     };
     let mut tile = Tile::new(TileKey::Connections, status, takeaway);
@@ -302,19 +391,20 @@ pub(super) fn connections(input: ConnectionsTileInput<'_>) -> Tile {
             )
         });
     }
-    if let Some(u) = used {
-        let item = signal_item(u);
-        if let Some(st @ (TileStatus::Bad | TileStatus::Watch)) = item.status {
-            tile.status = tile.status.max(st);
-        }
-        tile.items.push(item);
+    if let Some(st @ (TileStatus::Bad | TileStatus::Watch)) = used.map(|u| signal_status(u.status)) {
+        tile.status = tile.status.max(st);
     }
-    for key in input.detail_signal_keys {
-        if let Some(sig) = MetricKey::parse(key).ok().and_then(|key| find_signal(&key)) {
-            tile.items.push(signal_item(sig));
-        }
-    }
-    tile.items.truncate(4);
+    let listed = used
+        .filter(|_| leads_with_share.is_none())
+        .into_iter()
+        .chain(
+            input
+                .detail_signal_keys
+                .iter()
+                .filter_map(|key| MetricKey::parse(key).ok().and_then(|key| find_signal(&key))),
+        )
+        .take(4);
+    (tile.items, tile.scope) = signal_rows(listed);
     tile
 }
 

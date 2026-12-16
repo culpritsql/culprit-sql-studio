@@ -108,7 +108,7 @@ table.grid td.trendcell {
 
 .tc-plot:focus-visible {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 40%, transparent);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 
 .tc-plot svg {
@@ -137,7 +137,7 @@ table.grid td.trendcell {
   padding: 0 4px;
   color: var(--text-3);
   background: color-mix(in srgb, var(--surface) 86%, transparent);
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -181,7 +181,7 @@ table.grid td.trendcell {
   z-index: 3;
   transform: translateX(10px);
   padding: 6px 9px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: var(--raised);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-pop);
@@ -259,7 +259,7 @@ table.grid td.trendcell {
   font-size: var(--fs-2xs);
   font-weight: 600;
   padding: 1px 5px;
-  border-radius: 0 4px 4px 4px;
+  border-radius: 0 var(--r-xs) var(--r-xs) var(--r-xs);
   color: #fff;
   background: var(--flag);
   white-space: nowrap;
@@ -318,36 +318,26 @@ table.grid td.trendcell {
 .plan-key i {
   width: 8px;
   height: 8px;
-  border-radius: 2px;
+  border-radius: var(--r-xs);
 }
 
 /* ───────── query summary: verb, table, key predicate ───────── */
 
+/* One type style (mono, meta size) for the whole line; weight and colour carry the hierarchy. */
 .qsum {
   display: flex;
   align-items: baseline;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
   overflow: hidden;
-  white-space: nowrap;
-}
-
-.query-sample {
-  display: block;
-  overflow: hidden;
-  margin-top: 3px;
-  color: var(--text-2);
-  font: var(--fs-meta)/1.4 var(--mono);
-  text-overflow: ellipsis;
+  font-family: var(--mono);
+  font-size: var(--fs-meta);
   white-space: nowrap;
 }
 
 .qsum b {
   flex: none;
-  font-family: var(--font);
-  font-size: var(--fs-2xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-weight: 500;
   color: var(--text-3);
 }
 
@@ -356,17 +346,27 @@ table.grid td.trendcell {
   max-width: 50%;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-family: var(--mono);
   font-weight: 600;
   color: var(--text);
 }
 
+.qsum-rest,
 .qsum-pred {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-family: var(--mono);
+}
+
+.qsum-rest {
+  color: var(--text-2);
+}
+
+.qsum-pred {
   color: var(--text-3);
+}
+
+.qsum-table + .qsum-pred::before {
+  content: "· ";
 }
 
 table.grid th.col-query {
@@ -433,7 +433,7 @@ table.grid th.col-query {
 
 .wc-period {
   padding: 3px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--sunken);
   border: 1px solid var(--border);
 }
@@ -467,7 +467,7 @@ table.grid th.col-query {
   height: 24px;
   padding: 0 6px;
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--text);
   font: inherit;
@@ -484,7 +484,7 @@ table.grid th.col-query {
 .wc-skeleton {
   height: 46px;
   margin-bottom: 8px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: linear-gradient(90deg, var(--sunken), var(--hover), var(--sunken));
   background-size: 200% 100%;
   animation: shimmer 1.2s ease-in-out infinite;
@@ -497,7 +497,7 @@ table.grid th.col-query {
   padding: 10px 12px;
   margin-bottom: 14px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   background: var(--surface);
 }
 
@@ -571,7 +571,7 @@ table.grid th.col-query {
   margin: 0 0 6px;
   font-size: var(--fs-ui-sm);
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
   color: var(--text-2);
   cursor: help;
 }
@@ -601,7 +601,7 @@ table.grid th.col-query {
 
 .wc-row {
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   margin-bottom: 6px;
   background: var(--surface);
   transition: border-color 120ms ease, box-shadow 120ms ease;
@@ -620,7 +620,7 @@ table.grid th.col-query {
   width: 100%;
   padding: 8px 10px;
   text-align: start;
-  border-radius: 8px;
+  border-radius: var(--r-md);
 }
 
 .wc-main:hover {
@@ -679,7 +679,7 @@ table.grid th.col-query {
 
 .wc-ratio {
   font-size: var(--fs-ui);
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-2);
 }
@@ -712,7 +712,7 @@ table.grid th.col-query {
   position: absolute;
   top: 3.5px;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--r-xs);
   background: color-mix(in srgb, var(--text-3) 40%, transparent);
 }
 
@@ -788,7 +788,7 @@ table.grid th.col-query {
   gap: 2px;
   padding: 7px 10px;
   margin-bottom: 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--medium-bg);
   font-size: var(--fs-meta);
 }
@@ -798,7 +798,7 @@ table.grid th.col-query {
   padding: 8px 10px;
   max-height: 160px;
   overflow: auto;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--code-bg);
   font-family: var(--mono);
   font-size: var(--fs-ui-sm);

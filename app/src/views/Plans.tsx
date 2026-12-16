@@ -6,9 +6,8 @@ import { NativeEventsImport } from "./NativeEvents";
 import { PlanCatalog } from "../components/PlanCatalog";
 import { WorkspaceWelcome } from "../components/WorkspaceWelcome";
 import { PlanCompare } from "./PlanCompare";
-import { comparisonCost, planEngineName, LookToggle as PlanLookToggle, type PlanLook, rememberedLook as rememberedPlanLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
+import { comparisonCost, planEngineName, type PlanLook, rememberedLook as rememberedPlanLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
 import { PlanSurface } from "../components/PlanSurface";
-import type { Plan } from "../gen/Plan";
 import { api, type ApiError } from "../lib/api";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
@@ -33,11 +32,6 @@ import { EngineBoundary } from "../components/EngineBoundary";
 import { engineFacts } from "../lib/engines";
 import { keys } from "../lib/keys";
 import { copyAndTell } from "../lib/clipboard";
-
-function nodeCount(plan: Plan): number {
-  const walk = (n: Plan["root"]): number => 1 + n.children.reduce((s, c) => s + walk(c), 0);
-  return walk(plan.root);
-}
 
 export function Plans() {
   const items = usePlans((s) => s.items);
@@ -236,15 +230,14 @@ function Single({ item }: { item: LoadedPlan }) {
   return (
     <div className="plans-single">
       <div className="plans-head">
-        <div style={{ minWidth: 0 }}>
+        <div className="plans-head-text">
           <h2 title={item.name}>{item.name}</h2>
+          {/* Kind, operators and cost are on the plan's own header line below. */}
           <div className="muted plans-sub">
-            {t("ui.plans.sub", { engine: planEngineName(plan), kind: plan.kind, n: nodeCount(plan), count: String(nodeCount(plan)) })}
-            {item.origin !== item.name && ` · ${item.origin}`}
+            {item.origin !== item.name ? t("ui.plans.sub_origin", { engine: planEngineName(plan), origin: item.origin }) : planEngineName(plan)}
           </div>
         </div>
         <span className="spacer" />
-        <PlanLookToggle look={look} onChange={setLook} />
         <ShareMenu
           actions={[
             {
@@ -315,7 +308,7 @@ function Single({ item }: { item: LoadedPlan }) {
           <Sql text={plan.statement} />
         </div>
       )}
-      <PlanSurface key={item.id} plan={plan} query={item.query} look={look} />
+      <PlanSurface key={item.id} plan={plan} query={item.query} look={look} onLookChange={setLook} />
     </div>
   );
 }

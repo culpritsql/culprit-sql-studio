@@ -899,7 +899,10 @@ impl Execution<'_> {
             Ok(live)
         })
         .await;
-        observed.finish(result).await.map(|live| PreparedLive { engine, live })
+        observed.finish(result).await.map(|mut live| {
+            live.classify_sessions(engine.spec());
+            PreparedLive { engine, live }
+        })
     }
 
     /// Recent deadlocks on `name` (newest first, explained), with fixes linked to the latest report's findings.
@@ -1449,6 +1452,7 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/session-census.native.json");
         let mssql_census = serde_json::from_slice(&std::fs::read(census_path).unwrap()).unwrap();
         let live = culprit_core::LiveState {
+            idle_in_transaction: Vec::new(),
             activity_census: Some(Box::new(mssql_census)),
             session_census: None,
             notes: vec![],

@@ -1,5 +1,5 @@
 reading: YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12) · database culprit_yugabyte · scanned 2026-10-24T06:52:49.190547Z
-headline: 4 opportunities. The top ones touch 474 ms of database time over the 1 minute since statistics were reset (88%).
+headline: 4 opportunities. The top ones account for 474 ms of database time over the 1 minute since statistics were reset (88%).
 top share: 88%
 findings: 5
 

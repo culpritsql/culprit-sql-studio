@@ -124,7 +124,7 @@
   "summary": "The associated statements used ? min of database time over the last ? hours (?%). The Table Spool reads order_items once and replays its ? rows for each row of order_items; the join then checks `…` on every pair. ?% of this plan's work. The query forces a loop join, so the optimizer didn't weigh a hash or merge join. Seen in a read from order_items.",
   "metrics": [
     {
-      "label": "Share of DB time",
+      "label": "Share of database time",
       "value": "27%"
     },
     {
@@ -163,7 +163,7 @@
   "summary": "? min of database time over the last ? hours (?%). It ran ? times in ? hours at ? s on average: ?% of all database time in the last ? hours. Query Store recorded at least ? min of waiting (Lock); measured CPU time is ? ms.",
   "metrics": [
     {
-      "label": "Share of DB time",
+      "label": "Share of database time",
       "value": "34%"
     },
     {
@@ -306,7 +306,7 @@
   "summary": "? s of database time over the ? hours since statistics were reset (?%). One query plans to read public.orders and keep only those matching `…`. The captured scan uses ?M rows as its size basis; this scan's catalog reports ?M rows in the table. Captured estimates can predate the current table size. No index starts with customer_id, so the database has no faster way in. It accounts for ?% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.",
   "metrics": [
     {
-      "label": "Share of DB time",
+      "label": "Share of database time",
       "value": "23%"
     },
     {
@@ -549,7 +549,7 @@
   "summary": "? min of database time over the ? minutes since statistics were reset (?%). It ran ? times in ? minutes at ? s on average: ?% of all database time in the ? minutes since statistics were reset. performance_schema recorded at least ? min of waiting (Locks) for this statement.",
   "metrics": [
     {
-      "label": "Share of DB time",
+      "label": "Share of database time",
       "value": "40%"
     },
     {

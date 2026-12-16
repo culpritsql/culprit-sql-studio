@@ -4,6 +4,7 @@ import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList, ObservationReadQualifications, ObservationReadReasons } from "../../components/ObservationList";
+import { ReadPeriod } from "../../components/ui/When";
 
 /** Independent original captures remain separate; current table names and scan clocks supply no association. */
 export function TableMemory({ reports }: { reports: TableMemoryReport[] }) {
@@ -17,7 +18,7 @@ export function TableMemory({ reports }: { reports: TableMemoryReport[] }) {
         <p>{report.summary}</p>
         <ObservationReadQualifications sources={[report.source]} />
         {original && <>
-          <p className="muted">{t("ui.memory_failures.read_between", { from: original.context.observed_from, until: original.context.observed_until })}</p>
+          <p className="muted"><ReadPeriod from={original.context.observed_from} until={original.context.observed_until} /></p>
           <dl>
             <NativeValue label={t("view.database_properties.native_database_id")} value={digits(String(original.target.database_id))} />
             <NativeValue label={t("view.table_memory.object_id")} value={digits(String(original.target.object_id))} />

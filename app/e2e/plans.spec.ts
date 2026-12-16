@@ -15,14 +15,15 @@ async function openSamplePlan(page: Page) {
 
 test("A sample plan draws its steps, a step explains itself, and the view tabs follow the arrow keys", async ({ page }) => {
   const main = await openSamplePlan(page);
-  const assessment = main.locator(".ins-context");
-  await expect(assessment.locator("summary")).toHaveText("Assessment notes");
-  await expect(assessment.locator(".ins-note")).toBeHidden();
-  await assessment.locator("summary").focus();
+  // The assessment's caveats sit behind an ⓘ beside the plan's kind on its header line.
+  const about = main.locator(".pv-head .pv-info");
+  await expect(about.locator("summary")).toHaveAttribute("aria-label", "About this plan");
+  await expect(about.getByRole("note")).toBeHidden();
+  await about.locator("summary").focus();
   await page.keyboard.press("Enter");
-  await expect(assessment.locator(".ins-note")).toBeVisible();
+  await expect(about.getByRole("note")).toBeVisible();
   await page.keyboard.press("Space");
-  await expect(assessment.locator(".ins-note")).toBeHidden();
+  await expect(about.getByRole("note")).toBeHidden();
 
   await main.getByRole("button", { name: "Seq Scan on orders, 43% of the work" }).click();
   await expect(main.getByRole("heading", { name: "What it does" })).toBeVisible();

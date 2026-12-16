@@ -35,6 +35,7 @@ pub fn bind_live(read: LiveReading) -> Result<LiveState> {
     };
     let (sessions, session_actions, waits) = projected.into_live_parts();
     Ok(LiveState {
+        idle_in_transaction: Vec::new(),
         session_census: None,
         activity_census: Some(Box::new(activity_census)),
         notes: read.notes,

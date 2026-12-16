@@ -498,7 +498,7 @@
       "last_seen": "2026-10-11T14:19:10Z",
       "metrics": [
         {
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.34120252699679854
@@ -904,7 +904,7 @@
       "id": "plan-insights:nested-loops:query-263",
       "impact": {
         "db_time_share": 0.2673650901995407,
-        "label": "27% of DB time",
+        "label": "27% of database time",
         "label_key": "support.impact.share",
         "score": 51.707358296430186,
         "time_ms_per_day": null
@@ -914,7 +914,7 @@
       "metrics": [
         {
           "key": "common.metric.share_of_db_time",
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.2673650901995407
@@ -983,7 +983,7 @@
       "id": "plan-insights:parallelism-blocked:query-263",
       "impact": {
         "db_time_share": 0.2673650901995407,
-        "label": "27% of DB time",
+        "label": "27% of database time",
         "label_key": "support.impact.share",
         "score": 51.707358296430186,
         "time_ms_per_day": null
@@ -993,7 +993,7 @@
       "metrics": [
         {
           "key": "common.metric.share_of_db_time",
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.2673650901995407
@@ -1061,7 +1061,7 @@
       "last_seen": "2026-10-11T14:19:10Z",
       "metrics": [
         {
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.21278048143517983
@@ -1278,7 +1278,7 @@
       "id": "plan-warnings:implicit-conversion:customers.email",
       "impact": {
         "db_time_share": 0.06577964676947273,
-        "label": "7% of DB time",
+        "label": "7% of database time",
         "label_key": "support.impact.share",
         "score": 25.647543112250094,
         "time_ms_per_day": null
@@ -1287,7 +1287,7 @@
       "last_seen": "2026-10-11T12:13:36Z",
       "metrics": [
         {
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.06577964676947273
@@ -1428,7 +1428,7 @@
       "metrics": [
         {
           "key": "common.metric.share_of_db_time",
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.06033893214724244
@@ -1904,7 +1904,7 @@
       "metrics": [
         {
           "key": "common.metric.share_of_db_time",
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.014778470818232064
@@ -13928,7 +13928,7 @@
         "table": "ticket_events"
       }
     ],
-    "headline": "22 opportunities. The top ones touch 3 min of database time over the last 5 hours (61%).",
+    "headline": "22 opportunities. The top ones account for 3 min of database time over the last 5 hours (61%).",
     "headline_message": {
       "kind": "sequence",
       "messages": [
@@ -16684,7 +16684,7 @@
         "table": "hot"
       }
     ],
-    "takeaway": "The top ones touch 3 min of database time over the last 5 hours (61%).",
+    "takeaway": "The top ones account for 3 min of database time over the last 5 hours (61%).",
     "takeaway_message": {
       "kind": "sequence",
       "messages": [

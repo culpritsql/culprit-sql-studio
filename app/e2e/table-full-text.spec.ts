@@ -44,7 +44,7 @@ test("full-text details fold, support the keyboard and reset when native catalog
   await openConnection(page, "mssql-demo");
   await waitForReport(page);
   await setCatalog(page, true);
-  const panel = page.locator(".td-head details.td-chunks").filter({
+  const panel = page.locator(".td-head details.tag-details").filter({
     has: page.getByText(english["view.table_full_text.title"], { exact: true }),
   });
   await expect(panel).toBeVisible();
@@ -64,9 +64,7 @@ test("full-text details fold, support the keyboard and reset when native catalog
   await expect(panel).not.toHaveAttribute("open");
   await panel.locator(":scope > summary").click();
   await expect(panel.locator("dd")).toHaveText(english["view.storage.no"]);
+  // Without a full-text index the table carries no tag.
   await setCatalog(page, null);
-  await expect(panel).not.toHaveAttribute("open");
-  await panel.locator(":scope > summary").click();
-  await expect(panel.getByText(english["view.table_full_text.absent"], { exact: true })).toBeVisible();
-  await expect(panel.locator("dd")).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
 });

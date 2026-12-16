@@ -7,7 +7,8 @@ import type { Report } from "../gen/Report";
 import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
 import type { Snapshot } from "../gen/Snapshot";
 import { ENGINES } from "../lib/engines";
-import type { HealthSection, HealthTabProps } from "../components/Health";
+import type { HealthTabProps } from "../components/Health";
+import type { HealthSection } from "../components/HealthEvidence";
 import { adapterFor, firstAvailable } from "../lib/engine-adapters";
 import * as readers from "./health-readers";
 

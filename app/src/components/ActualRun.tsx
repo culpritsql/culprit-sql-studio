@@ -1,5 +1,5 @@
 import { Activity, Check, Copy, History, Play } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { QueryStat } from "../lib/report-workload";
 import type { Engine } from "../gen/Engine";
 import type { Plan } from "../gen/Plan";
@@ -12,7 +12,7 @@ import { currentReport, useStore } from "../lib/store";
 import { NativeErrorDetail } from "./NativeErrorDetail";
 import { takePlanRead } from "../lib/query-plan-reads";
 import { LatestRequest } from "../lib/requests";
-import { type PlanLook } from "@culpritsql/plan-viewer";
+import { PlanHead, type PlanLook } from "@culpritsql/plan-viewer";
 import { PlanSurface } from "./PlanSurface";
 import { copyAndTell } from "../lib/clipboard";
 import { measurementOrigin } from "../lib/measurement";
@@ -52,8 +52,8 @@ type State =
  * The actual run of a query: SQL Server's kept last actual plan when it has one, otherwise a calm explanation of why not
  * and the safe ways to get one (turn the setting on, measure once, or open it in the editor with real values).
  */
-export function LastActualRun(props: { connection: string; engine: Engine; query: QueryStat; planId: string | null; reportId?: string; look: PlanLook }) {
-  const { connection, engine, query, planId, reportId, look } = props;
+export function LastActualRun(props: { connection: string; engine: Engine; query: QueryStat; planId: string | null; reportId?: string; look: PlanLook; actions?: ReactNode }) {
+  const { connection, engine, query, planId, reportId, look, actions } = props;
   const product = useStore((s) => currentReport(s)?.snapshot.server.product);
   const [state, setRun] = useState<State>({ status: "loading" });
   const [copied, setCopied] = useState(false);
@@ -91,17 +91,22 @@ export function LastActualRun(props: { connection: string; engine: Engine; query
     }
   };
 
+  // Without a plan to head, the controls keep their place on the plan's header line.
+  const head = actions ? <PlanHead kindLabel={t("ui.common.last_run")} actions={actions} /> : null;
   if (state.status === "loading" || state.status === "measuring") {
     return (
-      <div className="plan-skeleton" aria-busy="true">
-        <div className="sk-line" style={{ width: "38%" }} />
-        <div className="sk-cards">
-          <span />
-          <span />
-          <span />
+      <>
+        {head}
+        <div className="plan-skeleton" aria-busy="true">
+          <div className="sk-line sk-line-short" />
+          <div className="sk-cards">
+            <span />
+            <span />
+            <span />
+          </div>
+          <div className="muted">{state.status === "measuring" ? t("ui.actual_run.measuring") : t("ui.actual_run.loading")}</div>
         </div>
-        <div className="muted">{state.status === "measuring" ? t("ui.actual_run.measuring") : t("ui.actual_run.loading")}</div>
-      </div>
+      </>
     );
   }
   if (state.status === "ready") {
@@ -112,7 +117,7 @@ export function LastActualRun(props: { connection: string; engine: Engine; query
             <Activity size={12} /> {measurementOrigin(state.plan.facts.execution_protection)}
           </div>
         )}
-        <PlanSurface key={`actual-${query.id}-${planId}`} plan={state.plan} look={look} />
+        <PlanSurface key={`actual-${query.id}-${planId}`} plan={state.plan} look={look} actions={actions} />
       </>
     );
   }
@@ -122,45 +127,48 @@ export function LastActualRun(props: { connection: string; engine: Engine; query
   const identityUnverified = state.error.detail === "actual-plan-identity-unverified";
   const canRun = !populationUnverified && !identityUnverified && runnable(query.text);
   return (
-    <div className="actual-missing">
-      <div className="am-title">{settingOff ? t("ui.actual_run.setting_off") : state.error.message}</div>
-      <p className="am-body">
-        {populationUnverified || identityUnverified ? state.error.hint : settingOff ? (
-          tx("ui.actual_run.setting_explain", {}, { setting: <span className="mono">LAST_QUERY_PLAN_STATS</span> })
-        ) : evidencePresentation(engine).retained_actual_plans ? (
-          state.error.hint
-        ) : (
-          <>
-            {t("ui.actual_run.only_while_measured", { engine: serverName(engine, product) })} {canRun ? t("ui.actual_run.can_run") : t("ui.actual_run.placeholders")}
-          </>
+    <>
+      {head}
+      <div className="actual-missing">
+        <div className="am-title">{settingOff ? t("ui.actual_run.setting_off") : state.error.message}</div>
+        <p className="am-body">
+          {populationUnverified || identityUnverified ? state.error.hint : settingOff ? (
+            tx("ui.actual_run.setting_explain", {}, { setting: <span className="mono">LAST_QUERY_PLAN_STATS</span> })
+          ) : evidencePresentation(engine).retained_actual_plans ? (
+            state.error.hint
+          ) : (
+            <>
+              {t("ui.actual_run.only_while_measured", { engine: serverName(engine, product) })} {canRun ? t("ui.actual_run.can_run") : t("ui.actual_run.placeholders")}
+            </>
+          )}
+        </p>
+        <NativeErrorDetail text={state.nativeDetail} />
+        {settingOff && (
+          <div className="am-code">
+            <code>{TURN_ON}</code>
+            <button type="button"
+              className="btn small"
+              onClick={() =>
+                copyAndTell(TURN_ON).then((ok) => {
+                  if (!ok) return;
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                })
+              }
+            >
+              {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? t("ui.common.copied") : t("ui.common.copy")}
+            </button>
+          </div>
         )}
-      </p>
-      <NativeErrorDetail text={state.nativeDetail} />
-      {settingOff && (
-        <div className="am-code">
-          <code>{TURN_ON}</code>
-          <button type="button"
-            className="btn small"
-            onClick={() =>
-              copyAndTell(TURN_ON).then((ok) => {
-                if (!ok) return;
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              })
-            }
-          >
-            {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? t("ui.common.copied") : t("ui.common.copy")}
-          </button>
+        <div className="am-actions">
+          {canRun && (
+            <button type="button" className="btn primary" onClick={measure} title={t("ui.actual_run.measure_hint")}>
+              <Play size={13} /> {t("ui.actual_run.measure")}
+            </button>
+          )}
+          <OpenQueryInEditor engine={engine} query={query} />
         </div>
-      )}
-      <div className="am-actions">
-        {canRun && (
-          <button type="button" className="btn primary" onClick={measure} title={t("ui.actual_run.measure_hint")}>
-            <Play size={13} /> {t("ui.actual_run.measure")}
-          </button>
-        )}
-        <OpenQueryInEditor engine={engine} query={query} />
       </div>
-    </div>
+    </>
   );
 }

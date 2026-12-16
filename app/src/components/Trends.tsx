@@ -218,6 +218,12 @@ function linePath(points: (number | null)[], b: Bucket[], x: (t: number) => numb
   return d;
 }
 
+/** Whether a query has enough readings for a sparkline (three), so a table can drop a column of dashes. */
+export function hasSparkline(query: QueryStat, timeline: Timeline | null | undefined): boolean {
+  if (!timeline) return false;
+  return meanPoints(query, timeline, bucketsOf(timeline)).filter((p) => p != null).length >= 3;
+}
+
 /** A tiny line of the query's average duration over the window, for the Queries table. */
 export function Sparkline({ query, timeline, alert }: { query: QueryStat; timeline: Timeline | null | undefined; alert?: boolean }) {
   const b = useMemo(() => (timeline ? bucketsOf(timeline) : []), [timeline]);

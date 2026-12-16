@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { LiveState } from "../src/gen/LiveState";
 import type { ObservedWaitResource } from "../src/gen/ObservedWaitResource";
 import type { Api } from "../src/lib/api";
-import { openConnection } from "./demo";
+import { chooseLanguage, openConnection } from "./demo";
 
 const cases: { connection: string; kind: ObservedWaitResource["kind"]; wait: string; id: string; english: string; spanish: string }[] = [
   { connection: "mssql-demo", kind: "memory-page", wait: "PAGELATCH_EX", id: "5:1:4144", english: "Memory page", spanish: "Página en memoria" },
@@ -31,7 +31,7 @@ for (const example of cases) {
     await expect(row).toContainText(`${example.english} ${example.id}`);
     await expect(row.locator("td").nth(4)).toHaveText("");
     await expect(row).toContainText("SELECT id FROM app.orders");
-    await page.getByRole("complementary").getByRole("combobox").selectOption("es");
+    await chooseLanguage(page, "es");
     await expect(row).toContainText(`${example.spanish} ${example.id}`);
     await expect(row.locator("td").nth(4)).toHaveText("");
     if (example.kind === "memory-page") await page.screenshot({ path: info.outputPath("live-wait-resource.png") });

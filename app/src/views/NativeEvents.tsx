@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Dialog } from "../components/ui/Dialog";
 import type { NativeLogAnalysis } from "../gen/NativeLogAnalysis";
 import { api, errorMessage } from "../lib/api";
 import { contextPreview } from "../lib/context-preview";
 import { admitEngine, unsupportedEngineMessage } from "../lib/engines";
-import { useFocusTrap } from "../lib/focus";
 import { t, useLanguage } from "../lib/i18n";
 import { RetainedNativeFailures } from "./report-evidence";
 
@@ -17,16 +17,12 @@ export function NativeEventsImport({ open = openArtifact }: { open?: OpenArtifac
 }
 
 function EventSelection({ open }: { open: OpenArtifact }) {
-  const titleId = useId();
   const pending = useRef<AbortController | null>(null);
-  const dialog = useRef<HTMLElement>(null);
   const choose = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [analysis, setAnalysis] = useState<NativeLogAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useFocusTrap(dialog, visible, close);
-  useEffect(() => { if (visible) choose.current?.focus(); }, [visible]);
   useEffect(() => () => pending.current?.abort(), []);
   function close() {
     pending.current?.abort();
@@ -55,21 +51,14 @@ function EventSelection({ open }: { open: OpenArtifact }) {
   }
   return <>
     <button type="button" className="btn ghost" onClick={() => setVisible(true)}>{t("native_events.import.open")}</button>
-    {visible && <div className="overlay">
-      <section ref={dialog} className="dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} style={{ width: "min(72rem, 94vw)", maxHeight: "90vh", overflow: "auto" }} onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === "Escape") { event.preventDefault(); close(); }
-      }}>
-        <h2 id={titleId}>{t("native_events.import.title")}</h2>
-        <p className="muted">{t("native_events.import.intro")}</p>
-        <div className="actions">
-          <button ref={choose} type="button" className="btn" onClick={() => void select()} aria-busy={busy}>{busy ? t("view.incident_history.import.replace") : t("native_events.import.choose")}</button>
-          <button type="button" className="btn ghost" onClick={close}>{t("ui.common.close")}</button>
-        </div>
+    {visible && (
+      <Dialog size="xl" title={t("native_events.import.title")} subtitle={t("native_events.import.intro")} onClose={close}
+        initialFocus={choose}
+        footer={<button ref={choose} type="button" className="btn primary" onClick={() => void select()} aria-busy={busy}>{busy ? t("view.incident_history.import.replace") : t("native_events.import.choose")}</button>}>
         {error && <p role="alert">{contextPreview(error).text}</p>}
         {analysis && <NativeEventsRead analysis={analysis} />}
-      </section>
-    </div>}
+      </Dialog>
+    )}
   </>;
 }
 

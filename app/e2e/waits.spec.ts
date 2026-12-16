@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { WaitsReport } from "../src/gen/WaitsReport";
 import type { Api } from "../src/lib/api";
-import { openConnection } from "./demo";
+import { changeLanguageUnderDialog, openConnection } from "./demo";
 
 test.use({ viewport: { width: 1000, height: 900 } });
 
@@ -33,7 +33,7 @@ test("independent native wait totals remain visible without contribution percent
   await expect(row).not.toContainText("of its time");
 
   for (const language of ["en", "es"]) {
-    await page.getByRole("complementary").getByRole("combobox").selectOption(language);
+    await changeLanguageUnderDialog(page, language);
     await expect(page.locator("html")).toHaveAttribute("lang", language);
     const metadata = row.locator(".wq-meta");
     await expect(metadata).toContainText(language === "en" ? "2 runs" : "2 ejecuciones");
@@ -52,7 +52,7 @@ test("The waits sheet keeps navigation local and returns focus to the dashboard"
   const trigger = page.locator('[data-tile="waits"]');
   await trigger.press("Enter");
   const dialog = page.locator(".waits-sheet");
-  await expect(dialog).toBeFocused();
+  await expect(dialog.getByRole("tab", { selected: true })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(dialog.locator(":focus")).toHaveCount(1);
   await page.keyboard.press("Tab");

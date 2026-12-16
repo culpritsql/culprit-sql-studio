@@ -6,7 +6,7 @@ import { EnginePicker } from "./EnginePicker";
 test("the picker keeps an unregistered saved selection with its generated label", () => {
   withSeventhProfile(() => {
     const html = renderToStaticMarkup(
-      <EnginePicker id="engine" value={seventh} onChange={() => {}} autoFocus={false} />,
+      <EnginePicker id="engine" value={seventh} onChange={() => {}} />,
     );
     expect(html).toContain('class="engine-trigger"');
     expect(html).toContain('aria-label="Seventh"');

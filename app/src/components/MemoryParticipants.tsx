@@ -11,20 +11,21 @@ import { key, t } from "../lib/i18n";
 import { nativeIdentityKey } from "../lib/native-identity";
 import { activityPresentationKey } from "../lib/live-census";
 import { observationRows } from "../lib/observation-rows";
-import { NativeProperties, NativeReference, NativeValue } from "./NativeObservationFields";
+import { NativeProperties, NativeReference, NativeTime, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
+import { TimedText } from "./ui/When";
 
 type ParticipantReport = SectionBody<"request_memory" | "session_memory">;
 
 export function RequestMemoryParticipants({ evidence, report }: { evidence: NonNullable<Pressure["request_memory"]>; report: ParticipantReport }) {
   return <ParticipantList observations={evidence.observations} source={evidence.source} report={report}
-    scope={t("ui.memory_participants.request_scope")} time={t("ui.memory_participants.observed_at", { at: evidence.observed_at })}
+    scope={t("ui.memory_participants.request_scope")} time={<TimedText message={key("ui.memory_participants.observed_at")} times={{ at: evidence.observed_at }} />}
     renderNative={(row, entry) => <RequestMetadata row={row} entry={entry} />} />;
 }
 
 export function SessionMemoryParticipants({ evidence, report }: { evidence: SessionMemorySnapshot; report: ParticipantReport }) {
   return <ParticipantList observations={evidence.observations} source={evidence.source} report={report}
-    scope={t("ui.memory_failures.scope.server")} time={t("ui.memory_participants.observed_between", { from: evidence.observed_from, until: evidence.observed_until })}
+    scope={t("ui.memory_failures.scope.server")} time={<TimedText message={key("ui.memory_participants.observed_between")} times={{ from: evidence.observed_from, until: evidence.observed_until }} />}
     renderNative={(row) => <SessionMetadata row={row} />} />;
 }
 
@@ -87,7 +88,7 @@ function RequestMetadata({ row, entry }: { row: NonNullable<Pressure["request_me
   return <>
     <dl>
       <NativeValue label={t("ui.memory_participants.state")} value={GRANT_STATE[row.state]()} />
-      <NativeValue label={t("ui.memory_participants.observed_at_label")} value={<code>{row.observed_at}</code>} />
+      <NativeTime label={t("ui.memory_participants.observed_at_label")} at={row.observed_at} />
       <NativeValue label={t("ui.memory_participants.session")} value={request && <code>{request.key.session.id}</code>} />
       <NativeValue label={t("ui.memory_participants.generation")} value={request && <code>{request.key.session.generation}</code>} />
       <NativeValue label={t("ui.memory_participants.request")} value={request?.key.request && <code>{request.key.request.id}</code>} />
@@ -154,12 +155,12 @@ function SessionMetadata({ row }: { row: SessionMemoryObservation }) {
   return <><dl>
     <NativeValue label={t("ui.memory_participants.session")} value={<code>{row.session.id}</code>} />
     <NativeValue label={t("ui.memory_participants.generation")} value={<code>{row.session.generation}</code>} />
-    <NativeValue label={t("ui.memory_participants.observed_at_label")} value={<code>{row.observed_at}</code>} />
+    <NativeTime label={t("ui.memory_participants.observed_at_label")} at={row.observed_at} />
     <NativeValue label={t("ui.memory_participants.tracking_enabled")} value={t(row.tracking_enabled ? "ui.common.yes" : "ui.common.no")} />
     {SESSION_FIELDS.map(([field, label]) => <NativeValue key={field} label={t(label)}
       value={row[field] == null ? null : t("common.bytes.b", { n: digits(row[field]) })} />)}
     {context && <>
-      <NativeValue label={t("ui.memory_participants.context_at")} value={<code>{context.observed_at}</code>} />
+      <NativeTime label={t("ui.memory_participants.context_at")} at={context.observed_at} />
       <NativeValue label={t("ui.memory_participants.current_event")} value={<code>{context.request.id}</code>} />
       <NativeValue label={t("ui.memory_participants.event_generation")} value={<code>{context.request.generation}</code>} />
       <NativeValue label={t("ui.native_failures.database_context")} value={context.database} />

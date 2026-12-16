@@ -4,6 +4,7 @@ import { ObservationList } from "../../components/ObservationList";
 import type { PerformanceCounterReport } from "./reports";
 import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
+import { ReadPeriod } from "../../components/ui/When";
 
 /** Native semantics and exact formatting belong to the shared Rust view. */
 export function PerformanceCounters({ report }: { report: PerformanceCounterReport }) {
@@ -20,7 +21,7 @@ export function PerformanceCounters({ report }: { report: PerformanceCounterRepo
     <ObservationList collapseEntries source={t("view.performance_counters.source")}
       scope={scope} report={report}
       time={<>{t("view.performance_counters.counts", { native_sets: count(report.native_observations), sets: count(report.observed_observations), native: count(report.native_counter_rows), observed: count(report.observed_counter_rows), presented: count(report.presented_counter_rows) })}
-        {bounds && <span> · {t("ui.memory_failures.read_between", { from: bounds.observed_from, until: bounds.observed_until })}</span>}</>}
+        {bounds && <span> · <ReadPeriod from={bounds.observed_from} until={bounds.observed_until} /></span>}</>}
       renderEntry={(entry) => <article className="operational-card" key={`${entry.observation_key}:${entry.counter_key}`}>
         <h4>{entry.metric.label}</h4><p>{entry.explanation}</p>
         <dl><NativeValue label={entry.family_label} value={entry.metric.text} /></dl>

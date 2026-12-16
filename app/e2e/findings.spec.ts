@@ -9,7 +9,7 @@ test("A finding opens in place with its evidence, its fix and how to verify it",
   await page.getByRole("button", { name: /^orders is read in full to find rows by customer_id/ }).click();
   const main = page.getByRole("main");
   await expect(main.getByRole("heading", { name: "orders is read in full to find rows by customer_id" })).toBeVisible();
-  for (const part of [/^Evidence/, /^Fix/, "How to verify"]) {
+  for (const part of [/^Affected queries/, /^Fix/, "How to verify"]) {
     await expect(main.getByRole("heading", { name: part })).toBeVisible();
   }
 });

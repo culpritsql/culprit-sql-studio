@@ -1,6 +1,7 @@
 import type { ClickHousePlanComparison } from "../../gen/ClickHousePlanComparison";
 import { count, dateFormat } from "../../lib/format";
 import { t } from "../../lib/i18n";
+import { Id } from "../../components/ui/Id";
 
 export function RecordedPlanComparison({ comparison }: { comparison: ClickHousePlanComparison }) {
   const { earlier, recent, earlier_shape, recent_shape } = comparison;
@@ -27,7 +28,7 @@ export function RecordedPlanComparison({ comparison }: { comparison: ClickHouseP
           <tbody>
             {runs.map(({ label, request, shape }) => (
               <tr key={String(request.ended_us)}>
-                <th scope="row">{label} · <code>{request.query_id}</code></th>
+                <th scope="row">{label} <Id value={request.query_id} /></th>
                 <td>{clock.format(Number(request.ended_us) / 1000)}</td>
                 <td>{count(shape.steps)}</td><td>{count(shape.joins)}</td>
                 <td>{count(shape.sorts)}</td><td>{count(shape.aggregates)}</td>

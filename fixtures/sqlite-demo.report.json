@@ -204,7 +204,7 @@
       "id": "unindexed-fk:main.orders(customer_id)",
       "impact": {
         "db_time_share": 0.9887727501019123,
-        "label": "99% of DB time",
+        "label": "99% of database time",
         "label_key": "support.impact.share",
         "score": 99.43705295823646,
         "time_ms_per_day": null
@@ -2869,7 +2869,7 @@
         "table": "orders"
       }
     ],
-    "headline": "5 opportunities. The top ones touch 43.9 s of database time over the 90 minutes the Rails log covers (99%).",
+    "headline": "5 opportunities. The top ones account for 43.9 s of database time over the 90 minutes the Rails log covers (99%).",
     "headline_message": {
       "kind": "sequence",
       "messages": [
@@ -3867,7 +3867,7 @@
         "table": "products"
       }
     ],
-    "takeaway": "The top ones touch 43.9 s of database time over the 90 minutes the Rails log covers (99%).",
+    "takeaway": "The top ones account for 43.9 s of database time over the 90 minutes the Rails log covers (99%).",
     "takeaway_message": {
       "kind": "sequence",
       "messages": [

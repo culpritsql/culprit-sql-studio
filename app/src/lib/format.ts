@@ -303,3 +303,17 @@ export function hostAndPort(host: string, port: number | null | undefined): stri
   const address = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
   return `${address}:${port}`;
 }
+
+/** A moment for running text: "today 8:45 PM", "Dec 13, 8:45 PM"; the raw value only when it isn't a date. */
+export function moment(iso: string | null | undefined): string {
+  return when(iso).short || (iso ?? "");
+}
+
+/** "Read between Dec 13, 8:45 PM and 8:46 PM." A read's bounds as people say them, the day once when it's shared. */
+export function readBetween(from: string | null | undefined, until: string | null | undefined): string {
+  const start = from ? new Date(from) : null;
+  const end = until ? new Date(until) : null;
+  const sameDay = start && end && !Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime()) && start.toDateString() === end.toDateString();
+  const endText = sameDay ? end.toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit" }) : moment(until);
+  return t("ui.memory_failures.read_between", { from: moment(from), until: endText });
+}

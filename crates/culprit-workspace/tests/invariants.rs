@@ -1189,7 +1189,7 @@ fn scans_rule_holds(name: &str, report: &Report) -> usize {
             let took = q
                 .few_runs_took()
                 .map_or_else(|| format!("{} average", format::duration(cost.mean_ms)), |t| format!("which took {t}"));
-            let said = format!(" — {} of DB time, {}, {took}", format::percent(cost.share), cost.runs);
+            let said = format!(" — {} of database time, {}, {took}", format::percent(cost.share), cost.runs);
             assert!(
                 line.contains(&said),
                 "{name} {}: the brief's line for {id} isn't what it costs ({said}): {line}",
@@ -1242,7 +1242,7 @@ fn scans_rule_holds(name: &str, report: &Report) -> usize {
         let lead = format!("{} of Culprit's own scans", s.length());
         assert!(f.summary.contains(&lead), "{name} {}: the summary doesn't lead with the scans: {}", f.id, f.summary);
         let metric = |label: &str| f.metrics.iter().find(|m| m.label == label).map(|m| m.value);
-        assert_eq!(metric("Share of DB time over Culprit's scans"), Some(s.share()), "{name} {}", f.id);
+        assert_eq!(metric("Share of database time over Culprit's scans"), Some(s.share()), "{name} {}", f.id);
         assert_eq!(metric("Average duration over Culprit's scans"), s.mean_ms(), "{name} {}", f.id);
         // The totals since the source began counting are given beside the scans' only where they differ twofold.
         let totals = format!("over {}", w.window_phrase());
@@ -1277,7 +1277,7 @@ fn a_statement_on_running_totals_is_read_by_culprits_scans_everywhere() {
             .take(3)
             .flat_map(|f| f.queries.iter().filter_map(|r| w.query(&r.id)))
             .collect();
-        if report.summary.headline.contains("The top ones touch") && top.iter().all(|q| w.scans_of(q).is_some()) {
+        if report.summary.headline.contains("The top ones account for") && top.iter().all(|q| w.scans_of(q).is_some()) {
             assert!(report.summary.headline.contains("of Culprit's scans"), "{name}: {}", report.summary.headline);
         }
     }

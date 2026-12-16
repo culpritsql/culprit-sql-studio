@@ -2,6 +2,7 @@ import type { QueryStat } from "../lib/report-workload";
 import type { TableSignalProps, FindingEvidenceProps } from "../components/BeyondTime";
 import type { ComponentType, ReactNode } from "react";
 import type { ArchiveLookupProps } from "../components/ProviderEvidencePanels";
+import type { HealthPanelsProps } from "../components/health-groups";
 import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
 import type { DeadlockReport } from "../gen/DeadlockReport";
 import type { Engine } from "../gen/Engine";
@@ -17,13 +18,14 @@ import type { EngineAdapters } from "../lib/engine-adapters";
 import * as registry from "./engine-registry";
 
 export type StatementGrantProps = { snapshot: Snapshot; reference: StatementGrantReference };
+export type SchemaTableProps = { report: Report; table: TableStat; sourceState: SourceState | null };
 
 export type EnginePanels = {
-  OperationalHealthLeadCards?: ComponentType<{ report: Report }>;
   OperationalHealthCards?: ComponentType<{ report: Report }>;
   OperationalHealthDetails?: ComponentType<{ report: Report }>;
   HealthLeadPanel?: ComponentType<{ snapshot: Snapshot }>;
-  HealthPanels?: ComponentType<{ report: Report }>;
+  /** An engine's own Health rows, asked for one question at a time; each row sits under exactly one. */
+  HealthPanels?: ComponentType<HealthPanelsProps>;
   CountedDeadlockDetails?: ComponentType<{ report: DeadlockReport }>;
   ArchivePanel?: ComponentType<{ telemetry: WindowTelemetry }>;
   ArchiveLookupPanel?: ComponentType<ArchiveLookupProps>;
@@ -33,7 +35,10 @@ export type EnginePanels = {
   schemaTableHeading?: (table: TableStat) => { badge: string | null; counts: ReactNode };
   SchemaTableFacts?: ComponentType<TableSignalProps>;
   SchemaColumnStatistics?: ComponentType<TableSignalProps>;
-  SchemaTableHeaderPanels?: ComponentType<{ report: Report; table: TableStat; sourceState: SourceState | null }>;
+  /** Table properties worth knowing, as tags beside the table's name that open their details. */
+  SchemaTableTags?: ComponentType<SchemaTableProps>;
+  /** Wider table context under the header's facts (a hypertable's chunks). */
+  SchemaTableHeaderPanels?: ComponentType<SchemaTableProps>;
   SchemaIndexKeyDetail?: ComponentType<{ index: IndexStat }>;
   SchemaIndexRows?: ComponentType<{ report: Report; index: IndexStat; sourceState: SourceState | null }>;
 };
@@ -76,15 +81,11 @@ export function NativeQueryWork({ query, target }: { query: QueryStat; target: D
   })}</>;
 }
 
-function reportPanels(report: Report, slot: "OperationalHealthLeadCards" | "OperationalHealthCards" | "OperationalHealthDetails" | "HealthPanels") {
+function reportPanels(report: Report, slot: "OperationalHealthCards" | "OperationalHealthDetails") {
   return <>{ENGINES.map((engine) => {
     const Panel = enginePanels(engine)?.[slot];
     return Panel ? <Panel key={engine} report={report} /> : null;
   })}</>;
-}
-
-export function NativeOperationalHealthLeadCards({ report }: { report: Report }) {
-  return reportPanels(report, "OperationalHealthLeadCards");
 }
 
 export function NativeOperationalHealthCards({ report }: { report: Report }) {
@@ -95,11 +96,19 @@ export function NativeOperationalHealthDetails({ report }: { report: Report }) {
   return reportPanels(report, "OperationalHealthDetails");
 }
 
-export function NativeHealthPanels({ report }: { report: Report }) {
-  return reportPanels(report, "HealthPanels");
+export function NativeHealthPanels({ report, group }: HealthPanelsProps) {
+  return <>{ENGINES.map((engine) => {
+    const Panel = enginePanels(engine)?.HealthPanels;
+    return Panel ? <Panel key={engine} report={report} group={group} /> : null;
+  })}</>;
 }
 
-export function NativeSchemaTableHeaderPanels({ report, table, sourceState }: { report: Report; table: TableStat; sourceState: SourceState | null }) {
+export function NativeSchemaTableTags({ report, table, sourceState }: SchemaTableProps) {
+  const Tags = enginePanels(report.snapshot.server.engine)?.SchemaTableTags;
+  return Tags ? <Tags report={report} table={table} sourceState={sourceState} /> : null;
+}
+
+export function NativeSchemaTableHeaderPanels({ report, table, sourceState }: SchemaTableProps) {
   const Panels = enginePanels(report.snapshot.server.engine)?.SchemaTableHeaderPanels;
   return Panels ? <Panels report={report} table={table} sourceState={sourceState} /> : null;
 }

@@ -23,6 +23,17 @@ export function sameIoContext(left: FileIo["context"], right: FileIo["context"])
   return left.read === right.read && left.write === right.write && left.replica_id === right.replica_id;
 }
 
+/** The accounting most of these files share, so a table can say it once and name only the files that differ. */
+export function commonIoContext(files: readonly FileIo[]): FileIo["context"] | null {
+  const tally: { context: FileIo["context"]; count: number }[] = [];
+  for (const file of files) {
+    const entry = tally.find((seen) => sameIoContext(seen.context, file.context));
+    if (entry) entry.count += 1;
+    else tally.push({ context: file.context, count: 1 });
+  }
+  return tally.reduce<(typeof tally)[number] | null>((best, entry) => (best == null || entry.count > best.count ? entry : best), null)?.context ?? null;
+}
+
 function sameMeasurement(left: FileIo, right: FileIo): boolean {
   return left.kind === right.kind && left.database === right.database && sameIoContext(left.context, right.context) &&
     (left.scope ?? null) === (right.scope ?? null) && (left.stats_reset ?? null) === (right.stats_reset ?? null) &&
@@ -54,12 +65,12 @@ export function storageAverage(files: FileIo[], write: boolean): { ms: number; k
   return Number.isFinite(average) ? { ms: average, kind: write ? (first.write_operation === "flush" ? "flushes" : "writes") : "reads" } : null;
 }
 
-export function ioContext(file: FileIo): string {
-  const context = t("core.io.context", {
-    reads: t("core.io.accounting", { accounting: file.context.read }),
-    writes: t("core.io.accounting", { accounting: file.context.write }),
+export function ioContext(context: FileIo["context"]): string {
+  const text = t("core.io.context", {
+    reads: t("core.io.accounting", { accounting: context.read }),
+    writes: t("core.io.accounting", { accounting: context.write }),
   });
-  return file.context.replica_id == null ? context : `${context} ${t("core.io.replica", { replica: file.context.replica_id })}`;
+  return context.replica_id == null ? text : `${text} ${t("core.io.replica", { replica: context.replica_id })}`;
 }
 
 /** React ownership includes the native measurement identity, not only a possibly reused display filename. */

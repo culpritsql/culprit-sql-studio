@@ -10,10 +10,11 @@ import type { SourceOutcome } from "../../gen/SourceOutcome";
 import { count, when } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { CLICKHOUSE_OBSERVATION_SOURCES, QUERY_FAMILY_OBSERVATION } from "./observation-sources";
+import { Pager, usePage } from "../../components/ui/Pager";
+import { queryRef } from "./query-ref";
 
 const sources = CLICKHOUSE_OBSERVATION_SOURCES satisfies Record<ClickHouseObservation["kind"], string>;
 
-const pageSize = 10;
 
 export function clickhouseObservations(snapshot: Pick<Snapshot, "observations">): ClickHouseObservation[] {
   const out: ClickHouseObservation[] = [];
@@ -25,7 +26,11 @@ export function clickhouseObservations(snapshot: Pick<Snapshot, "observations">)
   return out;
 }
 
-function recordLabel(point: ClickHouseObservation): string {
+/** The query id as recorded, for a tooltip that keeps it whole. */
+const wholeId = (id: string) => id;
+
+/** A record's name; `id` writes its query ids (`queryRef` on screen, `wholeId` in the tooltip). */
+function recordLabel(point: ClickHouseObservation, id: (queryId: string) => string): string {
   switch (point.kind) {
     case "node-minute": case "activity-minute": return `${point.observation.node} · ${when(new Date(Number(point.observation.minute) * 1000).toISOString()).short}`;
     case "worker-pool-window": return point.observation.node;
@@ -33,12 +38,12 @@ function recordLabel(point: ClickHouseObservation): string {
     case "plan-comparison": return point.observation.family;
     case "part-retention": return point.observation.part_name;
     case "disk-space": return point.observation.disk;
-    case "failure": return `${point.observation.exception_name} · ${point.observation.query_id}`;
-    case "worker-execution": case "query-sample": return point.observation.query_id;
-    case "execution-pressure": return `${point.observation.event} · ${point.observation.request.query_id}`;
+    case "failure": return `${point.observation.exception_name} · ${id(point.observation.query_id)}`;
+    case "worker-execution": case "query-sample": return id(point.observation.query_id);
+    case "execution-pressure": return `${point.observation.event} · ${id(point.observation.request.query_id)}`;
     case "distributed-regression": return point.observation.family;
     case "view-event": return point.observation.view_name;
-    case "execution": return point.observation.focus.query_id;
+    case "execution": return id(point.observation.focus.query_id);
     case QUERY_FAMILY_OBSERVATION: return point.observation.sample.state === "available" ? point.observation.sample.text : point.observation.family;
     default: return `${point.observation.database}.${point.observation.table}`;
   }
@@ -54,12 +59,11 @@ function fieldValue(value: unknown): string {
 }
 
 export function SourceRecords({ rows, target }: { rows: ClickHouseObservation[]; target: DatabaseIdentity | null }) {
-  const [requestedPage, setPage] = useState(0);
-  const page = Math.min(requestedPage, Math.max(0, Math.ceil(rows.length / pageSize) - 1));
+  const { first, shown, pager } = usePage(rows);
   return <>
-    {rows.slice(page * pageSize, (page + 1) * pageSize).map((point, index) =>
-      <details key={page * pageSize + index}>
-        <summary title={recordLabel(point)}><span className="ch-record-label">{recordLabel(point)}</span></summary>
+    {shown.map((point, index) =>
+      <details key={first + index}>
+        <summary title={recordLabel(point, wholeId)}><span className="ch-record-label">{recordLabel(point, queryRef)}</span></summary>
         {point.kind === QUERY_FAMILY_OBSERVATION && point.observation.sample.state === "available" && <pre>{point.observation.sample.text}</pre>}
         {point.kind === QUERY_FAMILY_OBSERVATION && point.observation.resources ? <ClickHouseQueryWork resources={point.observation.resources} executions={Number(point.observation.executions)} target={target} /> :
         point.kind === "execution" ? <ExecutionDetails execution={point.observation} target={target} /> : <dl className="obs-fields">
@@ -70,10 +74,7 @@ export function SourceRecords({ rows, target }: { rows: ClickHouseObservation[];
         {point.kind === "execution-pressure" && <CollectorSelection request={point.observation.request} target={target} />}
         {point.kind === "failure" && <CollectorSelection request={point.observation} tables={point.observation.tables} target={target} />}
       </details>)}
-    {rows.length > pageSize && <div className="actions">
-      <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>{t("ui.common.previous")}</button>
-      <button type="button" disabled={(page + 1) * pageSize >= rows.length} onClick={() => setPage(page + 1)}>{t("ui.common.next")}</button>
-    </div>}
+    <Pager {...pager} />
   </>;
 }
 

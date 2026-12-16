@@ -9,26 +9,28 @@ import {
   EMPTY_RANGE, browseRequest, fleetTarget, nextBrowsePage, publicationTarget, readBrowse,
 } from "../../lib/archive-reads";
 import { admitEngine } from "../../lib/engines";
-import { t } from "../../lib/i18n";
+import { key, t } from "../../lib/i18n";
 import { useResource } from "../../lib/use-resource";
 import { ArchiveFleet } from "./ArchiveFleet";
 import { ArchiveInvestigation } from "./ArchiveInvestigation";
 import { ArchiveRange } from "./ArchiveRange";
+import { TimedText, When } from "../../components/ui/When";
 
 const text = (value: string) => nativeTextPreview(value, 256);
 
 type BrowserProps = {
   source: ArchiveSource;
+  /** Chosen in the sidebar; a change reads the same range in the other mode. */
   mode: BrowseMode;
-  onMode: (mode: BrowseMode) => void;
   onRemoved?: () => void;
 };
 
 /** Mounted for one saved revision and language. An edited range is a draft until
  * refresh, so it cannot retain the previous page, target or comparison. */
-export function ArchiveBrowser({ source, mode, onMode, onRemoved }: BrowserProps) {
+export function ArchiveBrowser({ source, mode, onRemoved }: BrowserProps) {
   const [range, setRange] = useState<RangeInputs>(EMPTY_RANGE);
   const [request, setRequest] = useState<BrowseRequest | null>(() => browseRequest(mode, EMPTY_RANGE));
+  const [shownMode, setShownMode] = useState(mode);
   const [invalid, setInvalid] = useState(false);
   const [target, setTarget] = useState<ArchiveTarget | null>(null);
   const result = useResource(request, (selection, signal) => readBrowse(source, selection, signal));
@@ -37,10 +39,15 @@ export function ArchiveBrowser({ source, mode, onMode, onRemoved }: BrowserProps
 
   function refresh(nextMode: BrowseMode) {
     const next = browseRequest(nextMode, range);
-    onMode(nextMode);
     setInvalid(!next);
     setTarget(null);
     setRequest(next);
+  }
+
+  // The sidebar switched modes: read the current range in the new one.
+  if (shownMode !== mode) {
+    setShownMode(mode);
+    refresh(mode);
   }
 
   function edit(next: RangeInputs) {
@@ -58,28 +65,20 @@ export function ArchiveBrowser({ source, mode, onMode, onRemoved }: BrowserProps
   }
 
   return (
-    <section>
-      <h2>{text(source.connection.name)}</h2>
-      <p className="muted">{t("ui.archives.read_only")}</p>
-      <div className="actions">
-        <span className="seg" role="group" aria-label={t("ui.archives.title")}>
-          <button type="button" className={mode === "fleet" ? "on" : ""} aria-pressed={mode === "fleet"}
-            onClick={() => refresh("fleet")}>{t("ui.archives.mode.fleet")}</button>
-          <button type="button" className={mode === "publications" ? "on" : ""} aria-pressed={mode === "publications"}
-            onClick={() => refresh("publications")}>{t("ui.archives.mode.publications")}</button>
-        </span>
-        {mode === "fleet" && target && <button type="button" className="btn"
-          onClick={() => setTarget(null)}>{t("ui.archives.fleet.back_to_fleet")}</button>}
+    <section className="archive-browser" aria-label={text(source.connection.name)}>
+      <div className="archive-toolbar">
+        <ArchiveRange value={range} onChange={edit} acquisition />
+        <div className="actions">
+          <button type="button" className="btn primary" onClick={() => refresh(mode)} disabled={busy}>
+            {t("ui.common.refresh")}
+          </button>
+          {mode === "fleet" && target && <button type="button" className="btn"
+            onClick={() => setTarget(null)}>{t("ui.archives.fleet.back_to_fleet")}</button>}
+          {onRemoved && <RemoveConnection source={source} disabled={busy} onRemoved={onRemoved} />}
+        </div>
       </div>
-      <ArchiveRange value={range} onChange={edit} acquisition />
-      <div className="actions">
-        <button type="button" className="btn" onClick={() => refresh(mode)} disabled={busy}>
-          {t("ui.common.refresh")}
-        </button>
-        {onRemoved && <RemoveConnection source={source} disabled={busy} onRemoved={onRemoved} />}
-      </div>
-      {busy && <p role="status">{t("ui.archives.reading")}</p>}
-      {invalid && <p role="alert">{t("ui.archives.time_invalid")}</p>}
+      {busy && <p className="muted" role="status">{t("ui.archives.reading")}</p>}
+      {invalid && <p className="archive-error" role="alert">{t("ui.archives.time_invalid")}</p>}
       {result.status === "error" && <ResourceFailure error={result.error} retry={result.reload} />}
       {page?.mode === "fleet" && <ArchiveFleet
         report={page.fleet} selectedResourceId={target?.resourceId ?? null} busy={busy}
@@ -101,16 +100,15 @@ function Publications({ page, select, onNext }: {
 }) {
   return (
     <>
-      <p className="muted">{t("ui.archives.as_of", { at: page.as_of })}</p>
-      {!page.discovery_complete && <p role="status">{t("ui.archives.partial")}</p>}
+      <p className="muted"><TimedText message={key("ui.archives.as_of")} times={{ at: page.as_of }} /></p>
+      {!page.discovery_complete && <p className="muted" role="status">{t("ui.archives.partial")}</p>}
       {page.resources.length === 0 && <p>{t("ui.archives.no_resources")}</p>}
-      <div className="conn-grid">
+      <div className="conn-grid archive-resources">
         {page.resources.map((original) => (
-          <button type="button" className="btn" key={JSON.stringify(original.position)}
+          <button type="button" className="btn archive-resource" key={JSON.stringify(original.position)}
             onClick={() => select(publicationTarget(original))}>
-            {text(original.database_name)} · {text(original.source_name)}
-            <br />
-            {t("ui.archives.original_bounds", { from: original.collected_from, until: original.collected_until })}
+            <span className="archive-resource-name">{text(original.database_name)} · {text(original.source_name)}</span>
+            <When at={original.collected_until} className="archive-resource-meta" />
           </button>
         ))}
       </div>
@@ -139,18 +137,20 @@ function RemoveConnection({ source, disabled, onRemoved }: {
     }
   }
   if (removal.status === "idle") {
-    return <button type="button" className="btn" onClick={() => setRemoval({ status: "confirm" })} disabled={busy}>
+    return <button type="button" className="btn ghost archive-remove" onClick={() => setRemoval({ status: "confirm" })} disabled={busy}>
       {t("ui.common.remove")}
     </button>;
   }
   return (
-    <div>
+    <div className="archive-remove-confirm" role="group" aria-label={t("ui.common.remove")}>
       <p>{t("ui.archives.remove_confirm")}</p>
-      {removal.status === "error" && <p role="alert">{text(removal.message)}</p>}
-      <button type="button" className="btn" onClick={remove} disabled={busy}>{t("ui.common.remove")}</button>
-      <button type="button" className="btn" onClick={() => setRemoval({ status: "idle" })} disabled={busy}>
-        {t("ui.common.cancel")}
-      </button>
+      {removal.status === "error" && <p className="archive-error" role="alert">{text(removal.message)}</p>}
+      <div className="actions">
+        <button type="button" className="btn danger" onClick={remove} disabled={busy}>{t("ui.common.remove")}</button>
+        <button type="button" className="btn" onClick={() => setRemoval({ status: "idle" })} disabled={busy}>
+          {t("ui.common.cancel")}
+        </button>
+      </div>
     </div>
   );
 }

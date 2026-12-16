@@ -1,5 +1,4 @@
-import { sectionBody } from "../lib/report-sections";
-import { useState, type MouseEvent } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import type { Engine } from "../gen/Engine";
 import type { OpenTransaction } from "../gen/OpenTransaction";
 import type { Pressure } from "../gen/Pressure";
@@ -9,30 +8,18 @@ import type { Signal } from "../gen/Signal";
 import type { SignalStatus } from "../gen/SignalStatus";
 import { evidencePresentation } from "../lib/engines";
 import { dateFormat, duration, percent, percentValue } from "../lib/format";
-import { svgPoint } from "../lib/svg";
 import { findingStatus, transactionState, worstFinding } from "../lib/health";
-import { SOURCE_IDS } from "../lib/health-sources";
 import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
-import { statementWork as statementWorkOf } from "../lib/observations";
+import { sectionBody } from "../lib/report-sections";
+import { svgPoint } from "../lib/svg";
 import { SIGNAL_SCOPE, isHistoricalSignalScope, signalValue } from "../lib/waits";
-import type { ReactNode } from "react";
-import type { SessionMemorySnapshot } from "../gen/SessionMemorySnapshot";
-import { QueryWaitFragments, RuntimeFragments } from "./QueryHistoryFragments";
-import { portableSections } from "./ReportSections";
-import type { NativeFailureViewEvidence } from "./RetainedNativeFailures";
 import { Replication, StorageLatency } from "./BeyondTime";
-import type { CleanupEvidence, CleanupRead } from "./CleanupEvidence";
-import type { ComponentProps } from "react";
-import { ConnectionOutcomes } from "./ConnectionOutcomes";
+import { HealthEvidence, type HealthPresentation, hasSharedEvidence, hasSharedReadIssue, readSharedHealth } from "./HealthEvidence";
 import { IncidentHistoryImport } from "./IncidentHistory";
-import { RequestMemoryParticipants, SessionMemoryParticipants } from "./MemoryParticipants";
-import { ObservationExplanationIssue, ObservationSourceIssue, observationReadIssue } from "./ObservationList";
-import { OperationalHealth, hasOperationalHealth, type OperationalHealthPanels } from "./OperationalHealth";
-import { NativeFailureSourceIssue, nativeFailureReadIssue } from "./RetainedNativeFailures";
-import { SourceAcquisitions } from "./SourceAcquisitions";
-import { StatementWork } from "./StatementWork";
-import { WaitCounters } from "./WaitCounters";
+import { portableSections } from "./ReportSections";
+import { InfoTip } from "./ui/InfoTip";
+import "./health.css";
 
 type ResourceSample = Snapshot["resources"][number];
 
@@ -49,7 +36,7 @@ export function SignalTile({ signal }: { signal: Signal }) {
       <div className="signal-value">{signalValue(signal)}</div>
       <div className="signal-meta">
         <span className="scope">{SIGNAL_SCOPE[signal.scope]}</span>
-        {signal.healthy && <span className="healthy">{signal.healthy}</span>}
+        {signal.healthy && <span className="healthy" title={signal.healthy}>{signal.healthy}</span>}
       </div>
     </div>
   );
@@ -89,162 +76,81 @@ export type HealthTabProps = {
   report: Report;
   engineLabel: string;
   engine?: Engine;
+  /** What the cloud measured for this server, drawn with the charts above the evidence. */
+  cloud?: ReactNode;
 };
 
-export type HealthSection = { hasEvidence: boolean; content: ReactNode };
-export type HealthPresentation = {
-  lead?: ReactNode;
-  panels?: ReactNode;
-  hasEvidence: boolean;
-  hasReadIssue: boolean;
-  failures: NativeFailureViewEvidence | null;
-  failurePanel?: ReactNode;
-  sessions: SessionMemorySnapshot | null;
-  cleanupReads: CleanupRead[];
-  renderCleanup: (props: Omit<ComponentProps<typeof CleanupEvidence>, "matchFact">) => ReactNode;
-  operational?: OperationalHealthPanels;
-  configuredLogRate?: HealthSection;
-  instance?: HealthSection;
-};
-
-export function HealthTab({ pressure, resources, report, engineLabel, engine, presentation }: HealthTabProps & { presentation: HealthPresentation }) {
+/**
+ * The Health tab, most useful first: the signals, the graded summaries (open transaction, storage, replication), the
+ * charts, then every source of evidence as one folded row, grouped by the question it answers.
+ */
+export function HealthTab({ pressure, resources, report, engineLabel, engine, cloud, presentation }: HealthTabProps & { presentation: HealthPresentation }) {
   const signals = [...(pressure?.signals ?? [])].sort((a, b) => RANK[a.status] - RANK[b.status]);
-  const currentSignals = signals.filter((s) => !isHistoricalSignalScope(s.scope));
-  const historicalSignals = signals.filter((s) => isHistoricalSignalScope(s.scope));
-  const sources = report.snapshot.sources ?? [];
-  const nativeFailures = presentation.failures;
-  const sections = portableSections(report);
-  const jobsAssessed = report.sections.some((section) => section.kind === "jobs");
-  const explicitNativeFailureSource = sources.some((outcome) => outcome.source === (nativeFailures?.source ?? SOURCE_IDS.NATIVE_FAILURES));
-  const nativeIssue = nativeFailureReadIssue(nativeFailures?.source, sources, report.snapshot.scan_request?.collect_native_failures === true && (!jobsAssessed || explicitNativeFailureSource));
-  const requests = report.snapshot.pressure?.request_memory;
-  const requestReport = sectionBody(report, "native", "request_memory");
-  const requestIssue = observationReadIssue(requests?.source ?? SOURCE_IDS.CURRENT_REQUEST_MEMORY, sources, report.snapshot.scan_request?.collect_request_memory === true);
-  const sessions = presentation.sessions;
-  const sessionReport = sectionBody(report, "native", "session_memory");
-  const sessionIssue = observationReadIssue(sessions?.source ?? SOURCE_IDS.SESSION_MEMORY, sources, report.snapshot.scan_request?.collect_session_memory === true);
-  const statementWork = statementWorkOf(report.snapshot);
-  const statementWorkReport = sectionBody(report, "shared", "statement_work");
-  const statementWorkUnexplained = Boolean(statementWork && !statementWorkReport);
-  const waitCounters = sectionBody(report, "shared", "wait_counters");
-  const waitCounterRead = pressure?.wait_counters;
-  const waitCounterIssue = observationReadIssue(SOURCE_IDS.WAITS, sources);
-  const runtime = sectionBody(report, "native", "runtime_fragments");
-  const waits = sectionBody(report, "native", "query_wait_fragments");
-  const sourceAcquisitions = sectionBody(report, "shared", "source_acquisitions") ?? [];
-  const connectionOutcomes = sectionBody(report, "shared", "connection_outcomes");
-  const connectionOutcomesRead = report.snapshot.pressure?.connection_outcomes;
-  const connectionOutcomesIssue = observationReadIssue(SOURCE_IDS.SESSIONS, sources);
-  const cleanup = sectionBody(report, "shared", "cleanup");
-  const cleanupReads = presentation.cleanupReads;
-  const retention = pressure?.retention ?? null;
-  const cleanupSources = new Set([SOURCE_IDS.PERSISTENT_VERSION_STORE, SOURCE_IDS.OPEN_TRANSACTIONS, ...cleanupReads.map((read) => read.source), ...(retention?.sources.map((source) => source.source) ?? [])]);
-  const cleanupIssues = [...cleanupSources].map((source) => observationReadIssue(source, sources)).filter((source) => source !== undefined);
-  const cleanupUnexplained = !cleanup && (cleanupReads.length > 0 || retention !== null);
-  const reportEngine = report.snapshot.server?.engine;
-  const targetEngine = engine ?? reportEngine;
-  const configuredLogRateEvidence = presentation.configuredLogRate;
-  const instanceEvidence = presentation.instance;
-  const hasDetailedEvidence = [
-    presentation.lead,
-    sourceAcquisitions.length > 0,
-    presentation.failurePanel,
-    requests && requestReport,
-    sessions && sessionReport,
-    statementWork,
-    waitCounters,
-    waitCounterRead,
-    configuredLogRateEvidence?.hasEvidence,
-    instanceEvidence?.hasEvidence,
-    connectionOutcomes,
-    connectionOutcomesRead,
-    sections.length > 0,
-    runtime,
-    waits,
-    cleanup,
-    cleanupUnexplained,
-    sectionBody(report, "shared", "replication"),
-    presentation.hasEvidence,
-  ].some(Boolean);
-  const hasReadIssue = [
-    nativeIssue,
-    requestIssue,
-    sessionIssue,
-    waitCounterIssue,
-    connectionOutcomesIssue,
-    presentation.hasReadIssue,
-  ].some(Boolean) || cleanupIssues.length > 0;
-  if (!signals.length && !resources.length && !hasOperationalHealth(report, presentation.operational) && !hasDetailedEvidence && !hasReadIssue) {
+  const health = readSharedHealth(report, pressure, presentation);
+  const hasEvidence = hasSharedEvidence(health)
+    || Boolean(presentation.lead)
+    || presentation.hasEvidence
+    || portableSections(report).length > 0
+    || Boolean(sectionBody(report, "shared", "replication"));
+  const hasReadIssue = hasSharedReadIssue(health) || presentation.hasReadIssue;
+  if (!signals.length && !resources.length && !hasEvidence && !hasReadIssue) {
+    const targetEngine = engine ?? report.snapshot.server?.engine;
     return (
       <div className="health-tab">
         <div className="waits-empty">
           <h3>{t("ui.health.empty")}</h3>
-          <p>
-            {targetEngine ? t(evidencePresentation(targetEngine).health_empty) : ""}
-          </p>
+          <p>{targetEngine ? t(evidencePresentation(targetEngine).health_empty) : ""}</p>
         </div>
+        {cloud}
         <IncidentHistoryImport key={`incident-history:${report.snapshot.connection}`} />
       </div>
     );
   }
-  const uptime = pressure?.uptime_hours;
-  const showUptime = uptime != null && signals.some((s) => s.scope === "since-startup") && !signals.some((s) => s.scope === "cumulative");
   return (
     <div className="health-tab">
-      {signals.length > 0 && (
-        <>
-          <div className="health-intro">
-            {t("ui.health.intro")} {showUptime ? `${t("ui.health.since_start", { duration: duration(uptime * 3_600_000), engine: engineLabel })} ` : ""}
-            {t("ui.health.coverage")}
-          </div>
-          <div className="signal-grid">
-            {currentSignals.map((s) => <SignalTile key={s.key} signal={s} />)}
-          </div>
-          {historicalSignals.length > 0 && (
-            <details className="historical-signals">
-              <summary>{t("ui.health.historical")}</summary>
-              <div className="signal-grid">
-                {historicalSignals.map((s) => <SignalTile key={s.key} signal={s} />)}
-              </div>
-            </details>
-          )}
-        </>
-      )}
+      {signals.length > 0 && <HealthSignals signals={signals} uptimeHours={pressure?.uptime_hours ?? null} engineLabel={engineLabel} />}
       {report.snapshot.server?.platform === "azure-sql-database" && !signals.some((s) => s.key === "cpu-use") && (
-        <p className="muted">{t("ui.health.cpu_unmeasured")}</p>
+        <p className="muted health-note">{t("ui.health.cpu_unmeasured")}</p>
       )}
       {pressure?.oldest_transaction && <OpenTransactionCard txn={pressure.oldest_transaction} status={findingStatus(worstFinding(report, (f) => f.facts?.signal_slot === "held-cleanup"))} />}
       {engine && <StorageLatency files={pressure?.files ?? []} engine={engine} report={report} />}
       <Replication replicas={pressure?.replicas ?? []} report={report} />
-      <OperationalHealth report={report} panels={presentation.operational} />
       {presentation.lead}
-      <SourceAcquisitions reports={sourceAcquisitions} />
-      {presentation.failurePanel}
-      {!presentation.failurePanel && nativeIssue && <NativeFailureSourceIssue source={nativeIssue} />}
-      {requests && requestReport && <RequestMemoryParticipants key={`request-memory-participants:${requests.observed_at}`} evidence={requests} report={requestReport} />}
-      {!(requests && requestReport) && requestIssue && <ObservationSourceIssue source={requestIssue} title={t("view.request_memory.title")} />}
-      {sessions && sessionReport && <SessionMemoryParticipants key={`session-memory-participants:${sessions.observed_until}`} evidence={sessions} report={sessionReport} />}
-      {!(sessions && sessionReport) && sessionIssue && <ObservationSourceIssue source={sessionIssue} title={t("view.session_memory.title")} />}
-      {sections}
-      {runtime && <RuntimeFragments key={`runtime:${report.snapshot.id}`} report={runtime} />}
-      {waits && <QueryWaitFragments key={`query-waits:${report.snapshot.id}`} report={waits} />}
-      {statementWork && statementWorkReport && <StatementWork key={`statement-work:${report.snapshot.id}`} evidence={statementWork} report={statementWorkReport} />}
-      {statementWorkUnexplained && <ObservationExplanationIssue title={t("view.statement_work.title")} reason={t("view.statement_work.invalid")} />}
-      {configuredLogRateEvidence?.content}
-      {waitCounters && <WaitCounters key={`wait-counters:${report.snapshot.id}`} report={waitCounters} />}
-      {!waitCounters && waitCounterIssue && <ObservationSourceIssue source={waitCounterIssue} title={t("view.wait_counters.title")} />}
-      {!waitCounters && waitCounterRead && !waitCounterIssue && <ObservationExplanationIssue title={t("view.wait_counters.title")} reason={t("view.wait_counters.invalid")} />}
-      {instanceEvidence?.content}
-      {presentation.panels}
-      {connectionOutcomes && <ConnectionOutcomes key={`connection-outcomes:${report.snapshot.id}`} report={connectionOutcomes} />}
-      {!connectionOutcomes && connectionOutcomesIssue && <ObservationSourceIssue source={connectionOutcomesIssue} title={t("view.connection_outcomes.title")} />}
-      {connectionOutcomesRead && !connectionOutcomes && !connectionOutcomesIssue && <ObservationExplanationIssue title={t("view.connection_outcomes.title")} reason={t("view.connection_outcomes.invalid")} />}
-      {cleanup && presentation.renderCleanup({ reads: cleanupReads, retention, report: cleanup })}
-      {!cleanup && cleanupIssues.length > 0 && <ObservationSourceIssue sources={cleanupIssues} title={t("view.cleanup.title")} />}
-      {cleanupUnexplained && cleanupIssues.length === 0 && <ObservationExplanationIssue title={t("view.cleanup.title")} reason={t("view.cleanup.invalid")} />}
       {resources.length >= 4 && <ResourceCharts samples={resources} signals={signals} />}
+      {cloud}
+      <HealthEvidence health={health} report={report} panels={presentation.panels} />
       <IncidentHistoryImport key={`incident-history:${report.snapshot.connection}`} />
     </div>
+  );
+}
+
+/** The signal grid, worst first, under one short line; how they were measured is in the ⓘ, past totals in a fold. */
+function HealthSignals({ signals, uptimeHours, engineLabel }: { signals: Signal[]; uptimeHours: number | null; engineLabel: string }) {
+  const current = signals.filter((s) => !isHistoricalSignalScope(s.scope));
+  const historical = signals.filter((s) => isHistoricalSignalScope(s.scope));
+  const showUptime = uptimeHours != null && signals.some((s) => s.scope === "since-startup") && !signals.some((s) => s.scope === "cumulative");
+  const method = [
+    t("ui.health.intro"),
+    showUptime ? t("ui.health.since_start", { duration: duration(uptimeHours * 3_600_000), engine: engineLabel }) : null,
+    t("ui.health.coverage"),
+  ].filter(Boolean).join(" ");
+  return (
+    <section className="health-signals" aria-label={t("ui.health.signals")}>
+      <div className="health-lead">
+        {t("ui.health.lead")} <InfoTip text={method} label={t("ui.common.how_measured")} />
+      </div>
+      <div className="signal-grid">
+        {current.map((s) => <SignalTile key={s.key} signal={s} />)}
+      </div>
+      {historical.length > 0 && (
+        <details className="historical-signals">
+          <summary title={t("ui.health.historical_note")}>{t("ui.health.historical")}</summary>
+          <div className="signal-grid">
+            {historical.map((s) => <SignalTile key={s.key} signal={s} />)}
+          </div>
+        </details>
+      )}
+    </section>
   );
 }
 
@@ -282,10 +188,11 @@ export function ResourceCharts({ samples, signals }: { samples: ResourceSample[]
   return (
     <section className="resource-charts">
       <div className="resource-head">
-        <h4>{t("ui.health.limits")}</h4>
+        <h3 className="resource-title">{t("ui.health.limits")}</h3>
         <span className="muted">
           {t("ui.health.limits_about", { from: timeFmt().format(times[0]!), to: timeFmt().format(times[times.length - 1]!) })}
         </span>
+        <InfoTip text={t("ui.health.limits_method")} label={t("ui.common.how_measured")} />
       </div>
       <div className="resource-grid">
         {dimensions(samples).map((d) => (
@@ -324,16 +231,16 @@ function ResourceChart({ label, qualification, status, times, values }: { label:
   return (
     <div className="resource-chart">
       <div className="resource-chart-head">
-        <span className="resource-label">
+        <div className="resource-label">
           <i className={`sig-dot ${status}`} /> {label}
-        </span>
+          {qualification && <InfoTip text={qualification} label={t("ui.common.how_measured")} />}
+        </div>
         <span className="resource-sentence">
           {atLimit >= 0.01
             ? tx("ui.health.at_limit", {}, { share: <b>{percent(atLimit)}</b> })
             : t("ui.health.recorded_peak", { peak: percentValue(peak) })}
         </span>
       </div>
-      {qualification && <p className="muted">{qualification}</p>}
       <div className="resource-plot" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
         <div className="resource-yaxis" aria-hidden>
           <span style={{ top: "0%" }}>100%</span>

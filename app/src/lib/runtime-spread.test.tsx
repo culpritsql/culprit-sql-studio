@@ -5,6 +5,7 @@ import type { PlanVariant, QueryStat } from "./report-workload";
 import type { Plan } from "../gen/Plan";
 import type { RuntimeDistribution } from "../gen/RuntimeDistribution";
 import { partial } from "../test/fixtures";
+import { t } from "./i18n";
 
 function plan(id: string, compiled: string | null): PlanVariant {
   return partial<PlanVariant>({
@@ -80,14 +81,14 @@ function observed(...distributions: RuntimeDistribution[]): QueryStat {
 
 test("native histogram bounds stay visible beyond a different summary maximum without borrowing its sample count", () => {
   const markup = show(observed(histogram()));
-  expect(markup).toContain("Native histogram observation");
-  expect(markup).toContain("Observed bucket samples: 1,000");
+  expect(markup).toContain(t("ui.runtime_spread.origin.histogram"));
+  expect(markup).toContain(t("ui.runtime_spread.population.native", { samples: "1,000" }));
   expect(markup).toContain("p99 bucket: 500 ms to 1.0 s");
-  const lane = markup.slice(markup.indexOf("Native histogram observation"));
+  const lane = markup.slice(markup.indexOf(t("ui.runtime_spread.origin.histogram")));
   expect(lane).not.toContain('title="slowest 1 ms"');
   expect(lane).not.toContain('title="average 1 ms"');
   expect(markup).not.toContain("1 in 100");
-  expect(markup).toContain("Native counters may reset independently");
+  expect(markup).toContain("can reset each count separately");
 });
 
 test("native summary and later histogram estimates retain separate lanes and unknown populations", () => {
@@ -96,12 +97,12 @@ test("native summary and later histogram estimates retain separate lanes and unk
     p50: null, p95: null, p99: { kind: "histogram-upper-bound", lower: null, upper: ms(900) }, histogram: [], issue: null,
   };
   const markup = show(observed(summary, histogram()));
-  expect(markup).toContain("Native summary quantiles");
-  expect(markup).toContain("Sample count unavailable");
+  expect(markup).toContain(t("ui.runtime_spread.origin.summary"));
+  expect(markup).toContain(t("ui.runtime_spread.population.unknown"));
   expect(markup).toContain("p99 upper estimate: 900 ms");
   expect(markup).toContain("p99 bucket: 500 ms to 1.0 s");
-  const summaryLane = markup.slice(markup.indexOf("Native summary quantiles"), markup.indexOf("Native histogram observation"));
-  expect(summaryLane).not.toContain("Observed bucket samples: 1,000");
+  const summaryLane = markup.slice(markup.indexOf(t("ui.runtime_spread.origin.summary")), markup.indexOf(t("ui.runtime_spread.origin.histogram")));
+  expect(summaryLane).not.toContain(t("ui.runtime_spread.population.native", { samples: "1,000" }));
   expect(summaryLane).not.toContain('class="rs-dot"');
 });
 
@@ -111,11 +112,11 @@ test("retained sample percentiles use their own count even when fewer than one h
     p50: { kind: "sample-value", value: ms(150) }, p95: null, p99: { kind: "sample-value", value: ms(4000) }, histogram: [], issue: null,
   };
   const markup = show(observed(sample));
-  expect(markup).toContain("Retained samples: 80");
+  expect(markup).toContain(t("ui.runtime_spread.population.samples", { samples: "80" }));
   expect(markup).toContain("p99 of retained samples: 4.0 s");
   expect(markup).toContain("may omit other executions");
   expect(markup).not.toContain("1 in 100");
-  expect(markup).not.toContain("Native histogram observation");
+  expect(markup).not.toContain(t("ui.runtime_spread.origin.histogram"));
 });
 
 test("unavailable populations remain explicit beside valid independent estimates", () => {
@@ -135,7 +136,7 @@ test("exact native counts and picosecond bounds survive finite presentation with
   huge.histogram = [{ lower: { unit: "picoseconds", value: "9007199254740993" }, upper: { unit: "picoseconds", value: "18446744073709551615" }, samples: "9007199254740993" }];
   huge.p50 = huge.p95 = huge.p99 = { kind: "histogram-upper-bound", lower: huge.histogram[0]!.lower, upper: huge.histogram[0]!.upper };
   const markup = show(observed(huge));
-  expect(markup).toContain("Observed bucket samples: 9,007,199,254,740,993");
+  expect(markup).toContain(t("ui.runtime_spread.population.native", { samples: "9,007,199,254,740,993" }));
   expect(markup).not.toContain("9,007,199,254,740,992");
   expect(markup).not.toContain("Infinity");
   expect(huge.histogram[0]!.upper).toEqual({ unit: "picoseconds", value: "18446744073709551615" });

@@ -9,6 +9,7 @@ import { count, duration, percent } from "../lib/format";
 import { planColor } from "./Trends";
 import { serverName, statementMetrics } from "../lib/engines";
 import { key, t } from "../lib/i18n";
+import { AboutFold } from "./ui/AboutFold";
 
 /** Plans, statement statistics and independently observed distributions retain separate lanes and populations. */
 type Lane = {
@@ -170,10 +171,9 @@ export function RuntimeSpread({
           return (
             <div key={lane.key} className="rs-lane">
               <div className="rs-label">
-                <span className="rs-name"><i style={{ background: lane.color }} />{lane.label}</span>
+                <span className="rs-name" title={lane.observed?.source}><i style={{ background: lane.color }} />{lane.label}</span>
                 <span className="muted rs-population">{lane.observed ? population(lane.observed) : lane.runs == null ? "—" : t("ui.runtime_spread.runs", { n: lane.runs, runs: count(lane.runs) })}{lane.kind === "plan" && query.executions > 0 && lane.runs != null ? ` · ${percent(lane.runs / query.executions)}` : ""}</span>
                 {lane.compiled && <span className="rs-compiled" title={t("ui.runtime_spread.compiled_title")}>{t("ui.runtime_spread.compiled_for", { values: lane.compiled })}</span>}
-                {lane.observed && <span className="muted rs-source" title={lane.observed.source}>{lane.observed.source}</span>}
                 {issue && <span className="muted">{t(ISSUE_LABEL[issue])}</span>}
               </div>
               <div className="rs-track" style={{ ["--lane" as string]: lane.color }}>
@@ -197,8 +197,10 @@ export function RuntimeSpread({
         })}
         <div className="rs-axis"><span /><div className="rs-ticks">{ticks.map((time) => <span key={time} style={{ left: `${pos(time)}%`, transform: `translateX(${pos(time) > 88 ? -100 : pos(time) < 8 ? 0 : -50}%)` }}>{tick(time)}</span>)}</div><span className="muted rs-legend">{hasDistributions ? t("ui.runtime_spread.legend.observed") : t("ui.runtime_spread.legend_average")}</span></div>
       </div>
-      <p className="rs-note">{hasDistributions ? t("ui.runtime_spread.population_note") : coverage(engine, hasHistogram, product, kind)}</p>
-      {ls.some((lane) => lane.observed?.population.kind === "captured-samples") && <p className="rs-note">{t("ui.runtime_spread.sample_note")}</p>}
+      <AboutFold>
+        <p>{hasDistributions ? t("ui.runtime_spread.population_note") : coverage(engine, hasHistogram, product, kind)}</p>
+        {ls.some((lane) => lane.observed?.population.kind === "captured-samples") && <p>{t("ui.runtime_spread.sample_note")}</p>}
+      </AboutFold>
     </section>
   );
 }

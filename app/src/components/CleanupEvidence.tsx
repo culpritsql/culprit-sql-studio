@@ -12,8 +12,9 @@ import { nativeIdentityKey } from "../lib/native-identity";
 import { observationRowsBySource } from "../lib/observation-rows";
 import type { Observation } from "../gen/Observation";
 import type { ObservationBody } from "../gen/ObservationBody";
-import { NativeReference, NativeValue } from "./NativeObservationFields";
+import { NativeReference, NativeTime, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
+import { ReadPeriod } from "./ui/When";
 
 export type CleanupRead = CleanupSnapshot<Observation>;
 
@@ -40,7 +41,7 @@ export function CleanupEvidence({ reads, retention, report, matchFact }: {
       const entryKey = JSON.stringify([reference.source, reference.observation_key]);
       return matched ? <CleanupEntry key={entryKey} entry={entry}>
         {holder && <RetainerContext holder={holder} />}
-        {row && <p className="muted">{t("ui.memory_failures.read_between", { from: row.read.observed_from, until: row.read.observed_until })}</p>}
+        {row && <p className="muted"><ReadPeriod from={row.read.observed_from} until={row.read.observed_until} /></p>}
         {nativeMatch?.detail}
       </CleanupEntry> : <article className="operational-card" key={entryKey}><p>{t("ui.memory_failures.missing_row")}</p></article>;
     }} />;
@@ -62,12 +63,12 @@ function CleanupEntry({ entry, children }: { entry: CleanupExplanation; children
 function RetainerContext({ holder }: { holder: RetentionObservation }) {
   return <>
     <dl>
-      <NativeValue label={t("ui.cleanup.observed_at")} value={holder.observed_at} />
+      <NativeTime label={t("ui.cleanup.observed_at")} at={holder.observed_at} />
       <NativeValue label={t("ui.cleanup.native_session")} value={activityReference(holder.session)} />
       {holder.unresolved_session_id != null && <NativeValue label={t("ui.cleanup.unresolved_session")} value={holder.unresolved_session_id} />}
       <NativeValue label={t("ui.cleanup.native_transaction")} value={holder.transaction?.native_id} />
-      <NativeValue label={t("ui.cleanup.transaction_started")} value={holder.transaction?.started_at} />
-      <NativeValue label={t("ui.cleanup.transaction_prepared")} value={holder.transaction?.prepared_at} />
+      <NativeTime label={t("ui.cleanup.transaction_started")} at={holder.transaction?.started_at} />
+      <NativeTime label={t("ui.cleanup.transaction_prepared")} at={holder.transaction?.prepared_at} />
     </dl>
     {holder.query && <dl>
       <NativeValue label={t("ui.cleanup.query_relationship")} value={t(holder.query.relationship === "executing-at-observation" ? key("ui.cleanup.query_current") : key("ui.cleanup.query_previous"))} />

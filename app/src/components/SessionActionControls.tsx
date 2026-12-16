@@ -5,6 +5,8 @@ import type { SessionActionOutcome } from "../gen/SessionActionOutcome";
 import type { SessionActionRequest } from "../gen/SessionActionRequest";
 import type { SessionActionRoute } from "../gen/SessionActionRoute";
 import { NativeErrorDetail } from "./NativeErrorDetail";
+import { InfoTip } from "./ui/InfoTip";
+import "./session-action-controls.css";
 import { operationError } from "../lib/api";
 import { t } from "../lib/i18n";
 import { sessionActionCandidate, sessionActionIsCurrent } from "../lib/session-actions";
@@ -76,25 +78,30 @@ export function SessionActionControls({ connection, route, session, actions, var
       <button type="button" className="btn ghost small" onClick={() => setState({ status: "idle" })}>{t("ui.common.ok")}</button>
     </span>
   );
-  if (state.status === "confirm") {
-    const { confirmation } = state;
-    const words = actionCopy(variant, confirmation.request.action, confirmation.label);
-    return (
-      <span className="inline-confirm session-action-confirm" onKeyDown={(event) => event.key === "Escape" && setState({ status: "idle" })}>
-        <span className="muted">{words.explain} {t("ui.session_actions.prechecked")}</span>
-        <span className="inline-confirm">
-          <button type="button" className="btn danger small" autoFocus onClick={() => run(confirmation)}>{words.confirm}</button>
-          <button type="button" className="btn ghost small" onClick={() => setState({ status: "idle" })}>{variant === "blocker" ? t("ui.blocking_chains.keep") : t("ui.live.keep")}</button>
-        </span>
-      </span>
-    );
-  }
-  return (
+  const buttons = (
     <span className={variant === "blocker" ? "block-actions" : "session-actions"}>
       {actions.filter((action) => sessionActionCandidate(connection, route, session, actions, action) !== null).map((action) => {
         const words = actionCopy(variant, action, session.id);
         return <button type="button" key={action} className="btn ghost small" title={words.explain} onClick={() => confirm(action)}>{words.button}</button>;
       })}
+    </span>
+  );
+  if (state.status !== "confirm") return buttons;
+  const { confirmation } = state;
+  const words = actionCopy(variant, confirmation.request.action, confirmation.label);
+  // One sentence and two buttons beside the action; what Culprit checks before signalling sits in the ⓘ.
+  return (
+    <span className="inline-confirm session-action-anchor">
+      {buttons}
+      <span role="dialog" aria-label={words.confirm} className="session-action-pop" onKeyDown={(event) => event.key === "Escape" && setState({ status: "idle" })}>
+        <span className="session-action-question">
+          {words.explain} <InfoTip text={t("ui.session_actions.prechecked")} label={t("ui.session_actions.about")} />
+        </span>
+        <span className="session-action-choices">
+          <button type="button" className="btn danger small" autoFocus onClick={() => run(confirmation)}>{words.confirm}</button>
+          <button type="button" className="btn ghost small" onClick={() => setState({ status: "idle" })}>{variant === "blocker" ? t("ui.blocking_chains.keep") : t("ui.live.keep")}</button>
+        </span>
+      </span>
     </span>
   );
 }
@@ -106,6 +113,6 @@ function actionCopy(variant: Props["variant"], action: SessionAction, session: s
       : { button: t("ui.blocking_chains.terminate.button"), confirm: t("ui.blocking_chains.terminate.confirm", { session }), explain: t("ui.blocking_chains.terminate.explain") };
   }
   return action === "cancel"
-    ? { button: t("ui.common.cancel"), confirm: t("ui.live.action.cancel_confirm", { session }), explain: t("ui.live.action.cancel_explain") }
+    ? { button: t("ui.live.action.cancel"), confirm: t("ui.live.action.cancel_confirm", { session }), explain: t("ui.live.action.cancel_explain") }
     : { button: t("ui.live.action.end"), confirm: t("ui.live.action.end_confirm", { session }), explain: t("ui.live.action.end_explain") };
 }

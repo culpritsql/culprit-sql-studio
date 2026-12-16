@@ -48,16 +48,14 @@ code, .mono, .sql, .cm-editor, .diagram-scroll, .tc-plot, .tc-axis, .tc-lane,
   gap: 9px;
   width: 100%;
   padding: 7px 8px;
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   text-align: start;
-  margin-bottom: 10px;
 }
 
-.conn-switch:hover {
+.conn-switch:hover,
+.conn-switch[aria-expanded="true"] {
   background: var(--hover);
 }
-
-.archive-switch-label { min-width: 0; }
 
 .conn-switch .name {
   font-weight: 600;
@@ -119,7 +117,7 @@ code, .mono, .sql, .cm-editor, .diagram-scroll, .tc-plot, .tc-axis, .tc-lane,
   align-items: center;
   gap: 9px;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   color: var(--text-2);
   font-weight: 500;
 }
@@ -146,44 +144,27 @@ code, .mono, .sql, .cm-editor, .diagram-scroll, .tc-plot, .tc-axis, .tc-lane,
   color: var(--text-2);
 }
 
-.nav-item .key {
-  margin-inline-start: auto;
-  font-size: var(--fs-micro);
-  color: var(--text-3);
-  opacity: 0;
-}
-
-.nav-item:hover .key {
-  opacity: 1;
-}
-
-.nav-item:hover .count + .key {
-  display: none;
-}
-
-.sidebar-section {
-  font-size: var(--fs-micro);
-  font-weight: 600;
-  color: var(--text-3);
-  letter-spacing: 0.02em;
-  padding: 16px 8px 6px;
-}
-
 .sidebar-foot {
-  margin-top: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }
 
+/* When the report was read, in the top bar; clicking it scans again. */
 .scan-status {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
   color: var(--text-3);
   font-size: var(--fs-meta);
-  border-radius: 6px;
+  white-space: nowrap;
+  border-radius: var(--r-sm);
 }
 
 .scan-status:hover {
@@ -200,7 +181,7 @@ code, .mono, .sql, .cm-editor, .diagram-scroll, .tc-plot, .tc-axis, .tc-lane,
   color: var(--accent);
   font-size: var(--fs-meta);
   font-weight: 500;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 
 button.update-item:hover {
@@ -252,53 +233,7 @@ button.update-item:hover {
   flex: 1;
 }
 
-.scan-failure-page {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  display: grid;
-  padding: clamp(16px, 4vw, 48px);
-}
-.scan-failure {
-  width: min(100%, 560px);
-  min-width: 0;
-  margin: auto;
-  display: grid;
-  gap: 12px;
-  overflow-wrap: anywhere;
-}
-.scan-failure h2, .scan-failure p, .scan-failure dl { margin: 0; }
-.scan-failure h2 { font-size: var(--fs-strong); }
-.scan-failure dt { color: var(--text-3); }
-.scan-failure dd { margin: 0; }
-.scan-failure dl {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 6px 16px;
-  border-inline-start: 2px solid var(--border-strong);
-  padding-inline-start: 12px;
-}
-.scan-failure .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.scan-failure .btn { justify-self: start; }
-.scan-failure label { display: flex; align-items: baseline; gap: 8px; }
-.scan-failure details > summary, .saved-scan-notice > summary { cursor: pointer; }
-.scan-error-details textarea {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  resize: vertical;
-  max-height: min(28vh, 14rem);
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  margin: 8px 0 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--sunken);
-  font: inherit;
-  color: var(--text);
-}
+.saved-scan-notice > summary { cursor: pointer; }
 .saved-scan-reason { display: block; margin-top: 3px; color: var(--text-2); overflow-wrap: anywhere; }
 .saved-scan-notice[open] .saved-scan-reason { display: none; }
 .saved-scan-notice {
@@ -309,7 +244,6 @@ button.update-item:hover {
   max-height: 48%;
   overflow: auto;
 }
-.saved-scan-notice .scan-failure { margin: 14px 0; }
 
 /* While the webview takes a screenshot of the workspace, the button that asked for it and any toast stay out of it. */
 .capturing .shot-btn {
@@ -347,7 +281,7 @@ button.update-item:hover {
   gap: 6px;
   height: 26px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   color: var(--text-2);
   font-weight: 500;
   font-size: var(--fs-ui);
@@ -357,12 +291,6 @@ button.update-item:hover {
 .picker[aria-expanded="true"] {
   background: var(--hover);
   color: var(--text);
-}
-
-.picker-note {
-  color: var(--text-3);
-  font-size: var(--fs-meta);
-  white-space: nowrap;
 }
 
 .population-picker {
@@ -417,7 +345,7 @@ button.update-item:hover {
   z-index: 40;
   width: 260px;
   padding: 5px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--border-strong);
   background: var(--raised);
   box-shadow: var(--shadow-pop);
@@ -430,7 +358,7 @@ button.update-item:hover {
   width: 100%;
   height: 30px;
   padding: 0 9px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   text-align: start;
 }
 

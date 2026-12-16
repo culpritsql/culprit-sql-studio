@@ -28,22 +28,61 @@ Temporary-resource counters keep their native meaning: block traffic, internal-t
 
 ```
 Connections (start)
-└─ Connected workspace
-   ├─ Dashboard  the database at a glance; where it opens     (1)
-   ├─ Findings   ranked opportunities + finding detail      (2)
-   ├─ Queries    workload explorer + query detail + plan     (3)
-   ├─ Live       sessions, blocking chains, waits           (4)
-   ├─ Schema     table and index health (not a browser)      (5)
-   ├─ Editor     SQL, explain, run, compare plans            (6)
+├─ Connection workspace
+│  ├─ Dashboard  the database at a glance; where it opens     (1)
+│  ├─ Findings   ranked opportunities + finding detail      (2)
+│  ├─ Queries    workload explorer + query detail + plan     (3)
+│  ├─ Live       sessions, blocking chains, waits           (4)
+│  ├─ Schema     table and index health (not a browser)      (5)
+│  └─ Editor     SQL, explain, run, compare plans            (6)
+├─ Archive workspace
+│  ├─ Estate triage
+│  └─ Raw publications
+└─ Tools
    └─ Plans      open, paste and compare plans               (7)
 ⌘K command palette reaches every view, finding, query, table and action.
 ```
+
+The sidebar has one switcher at the top that names what is open, a connection or an archive. Its menu lists both,
+then **Manage connections…** and **Add an archive**. Below the search, the nav shows only the open workspace's views:
+a connection's six views or an archive's two modes. The **Connections** and **Archives** lists follow. Their headings
+stay fixed while the list scrolls and fades at its edges; each has a quiet **+**. Plans sits under **Tools** at the
+foot, beside the update offer and a **Settings** button whose popover holds the theme and the language. A nav row shows
+its name and, where it has one, a count; its key is in the tooltip. Opening a connection leaves an open archive.
+Plans and the connections page keep the open workspace.
+
+## Visual system
+
+One look everywhere, so a screen reads as facts rather than as text. `app/src/test/design-rules.test.ts` enforces the
+token rules below, so a stray size or a domain import fails `bun test` rather than a review.
+
+- **Type.** Six sizes from `styles/design-system.css`: caption 11, meta 12, body 13, lead 15, title 18 (one per view)
+  and metric 22 (big numbers only). Weights are 400, 500 and 600. Uppercase only for labels of three words or fewer,
+  never for a sentence. Corner radii are `--r-xs`, `--r-sm`, `--r-md` and `--r-lg`.
+- **The kit.** `app/src/components/ui/` holds the generic parts: `Dialog`, `Menu`, `Popover`, `InfoTip`, `Pager` with
+  `usePage`, `Id`, `When`, `TimedText`, `ReadPeriod`, `StatePanel`, `TestResult`, `Spinner`, `BusyLabel`, `AboutFold`
+  and `TagDetails`. They know nothing about reports, engines, the store or the views; each keeps its CSS beside it.
+  Feature components live with their view and import their own stylesheet. Every modal is a `Dialog`: centred
+  (`sm` to `xl`) or a full-height `side` sheet beside what it inspects, and with `layout="fill"` when the content keeps
+  its own bars and scrolling region (tabs, an inspector). Only the command palette has its own overlay.
+- **Evidence panels.** One source of evidence is one `EvidencePanel`: a header row (title, a coverage tag only when the
+  read fell short, a count), the lead sentence, the data a page at a time. Where it came from, its scope and period and
+  what it cannot tell sit one fold down in **About this data**, which is absent when there is nothing to say. Pages
+  that list many sources fold each panel to its header row.
+- **Times and ids.** Times read as people say them ("today 8:45 PM"), the exact recorded value in the tooltip. An id is
+  a small chip that copies it; a query is named by what it does (`queryLabel`: verb · table · predicate), not by id.
+- **Copy.** Lead with the number or the state, then one plain sentence. Say "database time" in prose. Titles and lead
+  sentences avoid "native", "establish" and "retained"; caveats and method go behind ⓘ or **About this data**, never
+  in a headline. Say each fact once per screen.
 
 ## Screens
 
 ### Archives
 
-Archives uses the Plans welcome card to introduce incident investigation, show the supported stores and open a saved archive or add one. A typed form selects
+An archive is a workspace like a connection: saved archives are listed in the sidebar, and **Add an archive** on the
+connections page or in the switcher adds one. With no archive open, the Archives page (⌘K, *Archives*) uses the
+Plans welcome card to introduce incident investigation, show the supported stores and open a saved archive or add one.
+An open archive has one toolbar: its time range, one primary action, and Remove. A typed form selects
 the warehouse, original-evidence location and independent credentials. Select a published database observation,
 then a UTC time to inspect retained incident evidence and history. Acquisition bounds and native clocks stay
 distinct. Coverage and query details start folded; affected queries, culprits and candidates remain separate.
@@ -70,12 +109,12 @@ For a recorded query incident, the fleet collector attaches an automatic focused
 - The database type and connection string share a row, stacking only when space is limited. A searchable dropdown shows provider logos in a bounded list; Arrow keys and Enter select, Escape closes the list, and Tab moves to the connection field. A pasted connection string can still select its own engine.
 - Engine badges show the provider's logo with a separate environment dot. The app and website bundle the same transparent SVG assets locally. Product identities, including MariaDB and TimescaleDB, come from the core engine specifications.
 - **Connection security** is part of new and saved connections. A new connection reads TLS options from the pasted string and shows the effective provider default when none are supplied; an explicit choice in the controls takes precedence. Supported TLS modes, certificate authorities and certificate-trust controls come from the engine facts. SQL Server uses its encryption and trust settings; PostgreSQL, YugabyteDB and MySQL/MariaDB use their native modes. SQLite explains that TLS does not apply to a local file. Token authentication requires verified TLS, and unsupported weaker choices are disabled.
-- Each saved card has **Edit connection settings**, including imported and cloud-discovered connections. Its dialog shows the database identity and existing credential availability, and edits the environment and security policy. Test uses the draft with saved credentials without writing it. Save updates only those settings, retaining the database endpoint, credentials, SSH route and reports. Cancel discards the draft; editing or closing cancels a pending test. Rename stays a separate action. TLS errors in either form offer **Configure TLS**, which focuses the relevant control.
+- A saved card shows its name, product, endpoint, latest finding and when it was scanned; its footer keeps the **Agents** chip and one **⋯** menu with Rename, Set password, Query log, SSH jump host, **Edit connection** and Remove. Every saved connection has **Edit connection**, including imported and cloud-discovered connections. Its dialog shows the database identity and existing credential availability, and edits the environment and security policy. Test uses the draft with saved credentials without writing it. Save updates only those settings, retaining the database endpoint, credentials, SSH route and reports. Cancel discards the draft; editing or closing cancels a pending test. Rename stays a separate action. TLS errors in either form offer **Configure TLS**, which focuses the relevant control.
 - Environment tag is required and drives safety rules.
 - Cloud discovery returns and shows at most 20 matching databases. The backend reads bounded cloud pages and stops once it knows there are more matches. The UI says more may be available rather than inventing a remaining count; incomplete searches show the reason. Refining the search reads later cloud pages, and hidden rows cannot be preselected or added. Editing terms clears the old results, and newer searches own their results. CLI `conn discover --save` requires a complete search; refine `--match` or `--region` if it is incomplete.
 - **Find Azure SQL databases**: lists databases the Azure CLI login can see (Resource Graph, metadata only), with suggested aliases and environments inferred from names (`prd` → production, `alp`/`stg` → staging). Saved with Entra ID, so nothing secret is stored. Production entries are unticked by default.
-- Saved connections also live in the sidebar, grouped by environment, so switching is one click from anywhere.
-- Any saved connection, imported, discovered or added by hand, can be removed from its card's footer after an inline confirmation (Escape cancels). Removing forgets its metadata and this device's scratch editor tabs, and leaves the workspace if it was open. Culprit attempts to delete a saved keychain password. If deletion fails, a dialog identifies the keychain account for manual cleanup even if retiring saved reports also fails. A connection the CLI already removed simply leaves the list.
+- Saved connections also live in the sidebar, so switching is one click from anywhere.
+- Any saved connection, imported, discovered or added by hand, can be removed from its card's ⋯ menu after an inline confirmation (Escape cancels). Removing forgets its metadata and this device's scratch editor tabs, and leaves the workspace if it was open. Culprit attempts to delete a saved keychain password. If deletion fails, a dialog identifies the keychain account for manual cleanup even if retiring saved reports also fails. A connection the CLI already removed simply leaves the list.
 - Saved reports outlive a removed connection, like `culprit conn rm`, but never another connection that takes its name: adding, importing, discovering or renaming into the name first moves the old reports to `reports/.removed/`, so the card and the first open show only this database's scans. A connection saved without a password never reads one from the keychain, so a password left under a reused name can't reach another server.
 - A saved scan records which saved connection and target produced it. A rename keeps access to those reports.
   If a saved ID is edited to point at a different target, its old reports remain available as local files.
@@ -109,13 +148,14 @@ For a recorded query incident, the fleet collector attaches an automatic focused
 
 One line that answers "what am I looking at, and can I trust it":
 `● shop-staging · SQL Server 2022 (Azure SQL Database) · Query Store on, 7 days · read-only · scanned 12 s ago ↻`
-Missing capabilities show as a quiet chip ("3 checks locked") that opens Doctor.
+Missing capabilities show as a quiet chip ("3 checks locked") that opens Doctor. *Scanned 2 min ago ↻* sits at the
+right of the top bar and re-scans on click (⌘R).
 
 **Screenshot** (camera at the right end of the top bar, or *Screenshot this view* in ⌘K): a PNG of the workspace, the top bar and the view, never the sidebar and its connection names. The webview takes it itself, so it is exactly what the window shows (scroll positions, theme, Retina resolution); the button and any toast are hidden for that frame. It goes on the clipboard only (nothing is written to disk) and the toast says *Screenshot copied*. Desktop app on macOS for now; elsewhere the button isn't shown.
 
 ### Workload window
 
-Query Store keeps history by time, so Dashboard, Findings, Queries and Schema carry a **Last hour / Last 6 hours / Last 24 hours / Last 7 days / Last 30 days** picker in the top bar (`W` cycles it). The choice is remembered per connection and exact execution group. Each group and window has its own cached report: changing the window shows its saved result while a fresh scan runs. When the store holds less history than asked for, the bar says so ("Query Store holds 13 days"). Cumulative sources (`pg_stat_statements`, the SQL Server plan cache) show "since <reset>" instead of a picker. Shares based on an older subset of scans state its dates; more recent observed calls keep their own period and are not diluted into a lifetime daily rate. CLI: `culprit scan <conn> --window 6h` (days, hours or minutes: `6h`, `90m`, `2d`, `1d12h`, up to 90 days), or `--window-days 1|7|30`; `dashboard` and `waits` take the same flags to read that window's latest scan. Query Store keeps history in intervals (often an hour), so a window starts at the start of the interval its edge falls in, and the workload says how many hours it actually covers.
+Query Store keeps history by time, so Dashboard, Findings, Queries and Schema carry a **Last hour / Last 6 hours / Last 24 hours / Last 7 days / Last 30 days** picker in the top bar (`W` cycles it). The choice is remembered per connection and exact execution group. Each group and window has its own cached report: changing the window shows its saved result while a fresh scan runs. When the store holds less history than asked for, the picker names what the numbers cover ("Last 13 days (all kept)") and marks the longer choices that would show the same data. Cumulative sources (`pg_stat_statements`, the SQL Server plan cache) show "since <reset>" instead of a picker. Shares based on an older subset of scans state its dates; more recent observed calls keep their own period and are not diluted into a lifetime daily rate. CLI: `culprit scan <conn> --window 6h` (days, hours or minutes: `6h`, `90m`, `2d`, `1d12h`, up to 90 days), or `--window-days 1|7|30`; `dashboard` and `waits` take the same flags to read that window's latest scan. Query Store keeps history in intervals (often an hour), so a window starts at the start of the interval its edge falls in, and the workload says how many hours it actually covers.
 
 ### Query history groups
 
@@ -130,7 +170,8 @@ An execution group describes recorded history; the connection keeps its configur
 One database at a glance, and where a connection opens. Not a wall of charts: a calm grid of fourteen tiles, each answering one question in a plain sentence first (*"Database time is up 2.3× in the last day compared with the 6 days before."*), then a small honest picture, then one quiet line on what the numbers cover. Clicking a tile (or Enter on it) opens the view that explains it.
 
 - **Headline.** The most urgent tile's sentence, with a dot in its colour, and chips for every tile that needs a look (bad first, then by urgency: right now, database time, findings, query statistics, deadlocks, health, waits, plans, indexes). When nothing does: *"Nothing needs a look right now."* Below it, what the numbers cover (*"Query Store, the last 7 days · scanned 2 min ago"*).
-- **Tiles.** *Database time*: per day (or measured totals under 20 hours), runs, CPU share, the step chart with plan flags, brush to compare, **What changed?**, and the queries that switched plans. *Findings*: counts by severity as one bar and the top three. *Top queries*: five rows (verb, table, predicate, trend line, share). *Where time goes*: the wait mix as one bar and a legend. *Right now*: running, blocked and idle-in-transaction sessions, a five-minute activity line, the blocking chain's sentence; read every 5 s, *"Updated 3 s ago"*, paused while the window is hidden. *Health*: every signal as a coloured square, the worst named. *Deadlocks*: ticks across the period and the patterns; Postgres shows its counter. *Indexes*: to add (with the share of database time behind them) and to clean up (with the space). *Plans*: captured plans as squares, the flagged ones amber, the commonest problems. *Query statistics*: what the source covers, or the one statement that turns it on (copy, open in the editor, re-scan).
+- **Tiles.** *Database time*: per day (or measured totals under 20 hours), runs, CPU share, the step chart with plan flags, brush to compare, **What changed?**, and the queries that switched plans. *Findings*: counts by severity as one bar and the top three. *Top queries*: five rows (verb, table, predicate, trend line, share). *Where time goes*: the wait mix as one bar and a legend. *Right now*: running, blocked and idle-in-transaction sessions, a five-minute activity line, the blocking chain's sentence; read every 5 s, *"Updated 3 s ago"*, paused while the window is hidden. *Health*: every graded signal as a coloured square, the worst named; with none graded, only the measurements. *Deadlocks*: ticks across the period and the patterns; Postgres shows its counter. *Indexes*: to add (with the share of database time behind them) and to clean up (with the space). *Plans*: how many captured plans have something to fix, and the commonest problems. *Query statistics*: what the source covers, or the one statement that turns it on (copy, open in the editor, re-scan).
+- **Numbers first.** A tile leads with its numbers or picture; its sentence follows in quieter type, and its last line (where the counters come from) stays to two lines with the rest on hover. The page headline is the most urgent tile's sentence, so that tile doesn't repeat it.
 - **Honest everywhere.** Every engine gets every tile. When an engine, login or scan can't show a signal, the tile is *unavailable* and says why in the engine's words (*"PostgreSQL keeps no history of what sessions wait on."*, *"MariaDB isn't counting waits: performance_schema is off"*) with the fix where there is one. Without query statistics, turning them on leads the page and the tiles that need them sink to the end.
 - **Beyond time: storage, connections, replication, failing queries.** Four small tiles under the health row. *Storage* leads with the slowest file by what it's waited on for (data reads, log writes; "under 0.01 ms" rather than "0.00"). *Connections* says whether connections are reused or opened per request, and how many of the allowed are in use. *Replication* lists replicas and slots worst first, and says plainly when there's nothing to fall behind. *Failing queries* ranks statements by how often their runs fail or are cancelled; PostgreSQL, which keeps no per-statement error count, says so. Each leads with its check's finding when there is one, so the tile and the finding never disagree.
 - **Same words as the CLI.** The tiles come from `culprit_checks::dashboard`, the code behind `culprit dashboard` and the MCP `dashboard` tool; only *Right now* is polled by the app (it words its tile identically).
@@ -145,9 +186,9 @@ Why it leads instead of the findings list: the list answers "what should I fix",
 - Vital signs strip: database time per day, what the database waits on (CPU / IO / locks / memory / network), size, data window.
 - Information and history are folded away by default, with their own count and an explicit label when opened. Historical counters do not mean that a query stopped running.
 - Filter chips: All · Indexes · Queries · Maintenance · Config · Health, with counts.
-- Ranked list. Each row: impact bar, severity dot, human headline, subject (table / query), confidence.
-- Detail pane on the right; the first finding is selected on open. `j`/`k` move, `Enter` focuses detail.
-- Below the vitals, **database time per hour** across the window (a step chart; hover for each bucket's time, runs and range). Query Store's intervals on SQL Server; for sources with running totals only (`pg_stat_statements`, `performance_schema`, the plan cache) the buckets are the gaps between Culprit's own scans, so a trend appears from the second scan on and the chart says "between N scans".
+- Ranked list. Each row: impact bar, severity dot, human headline and only what the group, the chips and the bar don't already say: the subject (a table, an index), "Last ran…" for stopped findings, and the impact when there is no share of database time. Information and history rows are one step quieter, never faded like dismissed ones.
+- Detail pane on the right; the first finding is selected on open. `j`/`k` move, `Enter` focuses detail. One tag says how much it matters, with what to do and the confidence in quiet text beside it; the summary's first sentence leads and the rest is one **Full explanation** fold away; every metric is reachable (**Show N more**). The finding's ID is in **Share → Copy finding ID**, never on screen.
+- Below the vitals, folded under **Database time chart** (remembered), **database time per hour** across the window (a step chart; hover for each bucket's time, runs and range). Query Store's intervals on SQL Server; for sources with running totals only (`pg_stat_statements`, `performance_schema`, the plan cache) the buckets are the gaps between Culprit's own scans, so a trend appears from the second scan on and the chart says "between N scans".
 - Findings whose queries stopped running (silent for 20× their usual interval, and for 20 hours or more, before the window ends) sink into a dimmed **Stopped running** group with "Last ran 7 h ago". A multi-day window otherwise keeps ranking yesterday's already-fixed problem first. Quiet for less than that, a finding stays active and says so ("This query hasn't run in the last 1 h 38 min of this scan's data: too short a time to say it stopped"): a request every two hours, or a batch an hour ago, comes back. A finding on statements that stopped is told in the past (its title, and the summary's lead), offers no SQL that creates an index or statistics for them, and names the statement that may have replaced them.
 - Findings about statements that ran once in the window (an export, a backfill, a query someone ran by hand) are Low, rank low and say so first: one run shows what it cost, not that it will run again. Every engine and every check that rests on how statements ran; one run is never "stopped running", and the index advisor, the dashboard's plan tiles and foreign-key evidence leave such statements out like stopped ones.
 - **Advice has to hold.** A type mismatch is only a column SQL Server implicitly converts to compare it with a value of another type (`converts_column`, shared by the plan parser, insights and checks); a `CONVERT` the query writes itself, or a converted parameter, is not one. Every suggestion of an index for a scan uses one bar (`INDEX_KEEPS_AT_MOST`: the filter keeps at most a tenth of the rows read); past it the scan is the right plan, and the advice is to read fewer rows or columns.
@@ -379,7 +420,7 @@ shared analysis reports.
 
 ### Command palette (⌘K)
 
-Fuzzy search over views, findings, queries, tables, connections and actions (re-scan, switch connection, toggle theme, copy fix, check for updates, turn the daily update check on or off).
+Fuzzy search over views, findings, queries, tables, connections, archives and actions (re-scan, switch connection, toggle theme, copy fix, check for updates, turn the daily update check on or off). With nothing typed it lists Go to, then findings, then actions; languages appear only in search results. Queries are listed by what they do, not their IDs.
 
 ### Updates
 
@@ -440,7 +481,8 @@ MariaDB runs on the MySQL provider and is first-class, not "MySQL with gaps" (th
 
 | Key | Action |
 |---|---|
-| `1`–`7` | Switch view: Dashboard, Findings, Queries, Live, Schema, Editor, Plans |
+| `1`–`6` | Switch view in a connection: Dashboard, Findings, Queries, Live, Schema, Editor |
+| `7` | Plans |
 | `⌘K` | Command palette |
 | `j` / `k`, `↑` / `↓` | Move in lists |
 | `/` | Filter current list |

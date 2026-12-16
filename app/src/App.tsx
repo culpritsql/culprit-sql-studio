@@ -3,18 +3,24 @@ import { EngineBoundary, EngineRefusal } from "./components/EngineBoundary";
 import { t, useLanguage } from "./lib/i18n";
 import { ScanFailure, scanFailureSummary, scanNeedsVerification } from "./components/ScanFailure";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { RefreshCw } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
 import { ScreenshotButton } from "./components/ScreenshotButton";
 import { SignInDialog } from "./components/SignInDialog";
 import { Sidebar } from "./components/Sidebar";
+import { CONNECTION_VIEWS, PLANS_KEY } from "./components/sidebar/WorkspaceNav";
 import { WindowPicker } from "./components/WindowPicker";
 import { PopulationPicker } from "./components/PopulationPicker";
 import { editorScope } from "./lib/editor-tabs";
-import { when, windowSpan } from "./lib/format";
+import { ago, when, windowSpan } from "./lib/format";
+import { keys } from "./lib/keys";
+import { environmentLabel } from "./lib/environments";
 import { useHotkeys } from "./lib/hotkeys";
 import { installPlanPaste } from "./lib/plans";
-import { getState, lastConnection, loadConnections, notifyError, onScanFailureDisplay, openConnection, scan, setState, useStore, type View } from "./lib/store";
+import { currentReport, getState, lastConnection, loadArchives, loadConnections, notifyError, onScanFailureDisplay, openConnection, scan, setState, showConnections, useStore, workspaceOf, type View } from "./lib/store";
+import { Spinner } from "./components/ui/Spinner";
 import { Connections } from "./views/Connections";
+import { EditConnectionButton } from "./views/connections/ConnectionSettingsDialog";
 import { Live, openDeadlockGraphs } from "./views/Live";
 import { Overview } from "./views/Overview";
 import { Queries } from "./views/Queries";
@@ -61,7 +67,6 @@ function viewTitle(view: View): string {
 /** The sources a scan's query history comes from; when one is missing, its reason says why there is no workload. */
 
 
-const VIEW_KEYS: View[] = ["dashboard", "overview", "queries", "live", "schema", "editor", "plans"];
 
 export function App() {
   // A new language re-renders the whole app: every component words itself with t() as it renders.
@@ -78,10 +83,13 @@ export function App() {
 
   useEffect(() => installPlanPaste(() => getState().view), []);
   useEffect(() => startUpdateChecks(), []);
+  // Saved archives sit in the sidebar beside connections; a host without any lists none.
+  useEffect(() => { void loadArchives(); }, []);
 
   useEffect(() => {
     if (isArchiveWeb() && getState().view === "connections") {
-      setState({ view: "archives" });
+      // The read-only web archive opens on its estate: there is nothing to scan from here.
+      setState({ view: "archives", archiveMode: "fleet" });
       return;
     }
     let cancelled = false;
@@ -106,17 +114,19 @@ export function App() {
   useHotkeys({
     "mod+k": () => setState((s) => ({ palette: !s.palette })),
     "mod+r": () => {
-      const state = getState();
-      if (state.view !== "archives" && state.active) scan(state.active);
+      const workspace = workspaceOf(getState());
+      if (workspace.kind === "connection") scan(workspace.name);
     },
     ...Object.fromEntries(
-      VIEW_KEYS.map((v, i) => [
-        String(i + 1),
+      CONNECTION_VIEWS.map((item) => [
+        item.key,
         () => {
-          if (getState().active || v === "plans") setState({ view: v });
+          // An open archive has none of a connection's views; its own two are in the sidebar.
+          if (workspaceOf(getState()).kind === "connection") setState({ view: item.view });
         },
       ]),
     ),
+    [PLANS_KEY]: () => setState({ view: "plans" }),
     Escape: () => {
       if (getState().palette) setState({ palette: false });
     },
@@ -132,7 +142,7 @@ export function App() {
           <EngineBoundary key={JSON.stringify([view, active])}>
             {showRefusal ? (
               <EngineRefusal engine={unsupportedEngine}>
-                <button type="button" className="btn" onClick={() => setState({ view: "connections" })}>{viewTitle("connections")}</button>
+                <button type="button" className="btn" onClick={() => showConnections()}>{viewTitle("connections")}</button>
               </EngineRefusal>
             ) : view === "archives" ? (
               <Suspense fallback={<div className="empty"><div className="spinner" /></div>}><Archives /></Suspense>
@@ -238,12 +248,27 @@ function TopBar() {
               : t("ui.app.environment_connection", { environment })
           }
         >
-          {t("ui.common.environment", { environment })}
+          {environmentLabel(environment)}
         </span>
       )}
       <span className="spacer" />
+      <ScanStatus />
       <ScreenshotButton />
     </header>
+  );
+}
+
+/** When the open report was read; clicking scans again (⌘R does the same). */
+function ScanStatus() {
+  const active = useStore((s) => s.active);
+  const report = useStore(currentReport);
+  const scanning = useStore((s) => (s.report.status === "ready" && s.report.scanning) || s.report.status === "loading");
+  if (!active) return null;
+  return (
+    <button type="button" className="scan-status" onClick={() => scan(active)} title={keys(t("ui.sidebar.rescan_title"))}>
+      {scanning ? <Spinner /> : <RefreshCw size={13} aria-hidden />}
+      {scanning ? t("ui.sidebar.scanning") : report ? t("ui.sidebar.scanned", { ago: ago(report.snapshot.taken_at) }) : t("ui.sidebar.scan")}
+    </button>
   );
 }
 
@@ -265,7 +290,8 @@ function Workspace({ view, name, scanFailure }: { view: View; name: string; scan
     if (!scanNeedsVerification(state.error) && connection?.auth === "password" && (state.error.code === "auth_failed" || !connection.has_secret)) {
       return <PasswordNeeded connection={connection} message={state.error.message} nativeDetail={nativeDetail} />;
     }
-    return <div className="scan-failure-page"><ScanFailure key={name} name={name} error={state.error} nativeDetail={nativeDetail} recoveryRoute={state.scanRecovery} /></div>;
+    return <ScanFailure key={name} layout="page" name={name} error={state.error} nativeDetail={nativeDetail} recoveryRoute={state.scanRecovery}
+      actions={connection && <EditConnectionButton connection={connection} />} />;
   }
   const report = state.report;
   let content: ReactNode;
@@ -289,7 +315,7 @@ function Workspace({ view, name, scanFailure }: { view: View; name: string; scan
           <summary>{t("ui.scan_recovery.saved", { time: when(report.snapshot.taken_at).full })}
             <span className="saved-scan-reason">{scanNeedsVerification(state.scanError) ? t("ui.scan_recovery.paused") : scanFailureSummary(state.scanError)}</span>
           </summary>
-          <ScanFailure key={name} name={name} error={state.scanError} nativeDetail={nativeDetail} recoveryRoute={state.scanRecovery} />
+          <ScanFailure key={name} layout="inline" name={name} error={state.scanError} nativeDetail={nativeDetail} recoveryRoute={state.scanRecovery} />
         </details>
       )}
       {content}

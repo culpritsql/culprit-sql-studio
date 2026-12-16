@@ -370,14 +370,6 @@
   }
 }
 
-.culprit-pv .pv-canvas-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-}
-
 .culprit-pv .pv-toolbar {
   display: flex;
   align-items: center;
@@ -955,61 +947,6 @@
 .culprit-pv .ins-empty-title {
   font-weight: 600;
   font-size: var(--fs-body);
-}
-
-.culprit-pv .ins-note {
-  margin-top: 2px;
-  font-size: var(--fs-meta);
-  color: var(--text-3);
-  line-height: 1.45;
-}
-
-.culprit-pv .ins-context {
-  border-bottom: 1px solid var(--border);
-}
-
-.culprit-pv .ins-context > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  color: var(--text-3);
-  font-size: var(--fs-meta);
-  cursor: pointer;
-  list-style: none;
-}
-
-.culprit-pv .ins-context > summary::-webkit-details-marker {
-  display: none;
-}
-
-.culprit-pv .ins-context > summary:hover {
-  color: var(--text-2);
-}
-
-.culprit-pv .ins-context-chevron {
-  margin-inline-start: auto;
-}
-
-.culprit-pv .ins-context[open] .ins-context-chevron {
-  transform: rotate(180deg);
-}
-
-.culprit-pv .ins-context .ins-note {
-  margin: 0;
-  padding: 0 12px 10px;
-}
-
-.culprit-pv .empty-insights .ins-context {
-  border: 0;
-}
-
-.culprit-pv .empty-insights .ins-context > summary {
-  padding: 6px 0;
-}
-
-.culprit-pv .empty-insights .ins-context .ins-note {
-  padding: 0;
 }
 
 .culprit-pv .look-toggle button {
@@ -3752,4 +3689,208 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ───────── one header line above a plan ───────── */
+
+/* Kind (with its caveat behind an ⓘ) · operators · cost, then the host's controls: the only band above a plan. */
+.culprit-pv .pv-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 28px;
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+
+.culprit-pv .pv-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.culprit-pv .pv-facts {
+  color: var(--text-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.culprit-pv .pv-head .spacer {
+  flex: 1;
+}
+
+/* When the line wraps, the controls keep to the end. */
+.culprit-pv .pv-head-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+/* An ⓘ that opens its note in place. */
+.culprit-pv .pv-info {
+  position: relative;
+  display: inline-flex;
+}
+
+.culprit-pv .pv-info > summary {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.culprit-pv .pv-info > summary::before {
+  content: none;
+}
+
+.culprit-pv .pv-info > summary:hover,
+.culprit-pv .pv-info[open] > summary {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.culprit-pv .pv-info-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  inset-inline-start: -8px;
+  z-index: 30;
+  width: min(360px, 80vw);
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: normal;
+  text-align: start;
+}
+
+.culprit-pv .pv-info-pop p {
+  margin: 0;
+}
+
+.culprit-pv .pv-info-pop p + p {
+  margin-top: 6px;
+}
+
+/* Insights as one line (count and the top finding) that opens into the list. */
+.culprit-pv.insights.ins-strip .ins-head, .culprit-pv .insights.ins-strip .ins-head {
+  padding: 0 8px 0 0;
+  border-bottom: 0;
+}
+
+.culprit-pv.insights.ins-strip.open .ins-head, .culprit-pv .insights.ins-strip.open .ins-head {
+  border-bottom: 1px solid var(--border);
+}
+
+.culprit-pv .ins-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  text-align: start;
+}
+
+.culprit-pv .ins-toggle:hover {
+  color: var(--text);
+}
+
+.culprit-pv .ins-toggle .ins-counts {
+  flex: none;
+}
+
+.culprit-pv .ins-toggle .ins-chev {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.culprit-pv .ins-strip.open .ins-toggle .ins-chev {
+  transform: rotate(180deg);
+}
+
+.culprit-pv .ins-top {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: var(--fs-body);
+}
+
+.culprit-pv.empty-insights.ins-strip, .culprit-pv .empty-insights.ins-strip {
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  color: var(--text-2);
+}
+
+.culprit-pv.empty-insights.ins-strip .ok, .culprit-pv .empty-insights.ins-strip .ok {
+  margin-top: 0;
+}
+
+.culprit-pv.empty-insights.ins-strip .ins-empty-title, .culprit-pv .empty-insights.ins-strip .ins-empty-title {
+  font-weight: 500;
+}
+
+/* Where the cost goes: a short label, then any caveat as plain text. */
+.culprit-pv .cost-strip-label {
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
+.culprit-pv .cost-strip-note {
+  margin: 4px 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+}
+
+/* Lens, search and zoom float over the diagram's corner when the plan has no header of its own. */
+.culprit-pv .diagram-float {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: calc(100% - 20px);
+}
+
+.culprit-pv .diagram-float .plan-lens {
+  background: transparent;
+}
+
+.culprit-pv .diagram-float .plan-search {
+  min-width: 168px;
+}
+
+.culprit-pv .diagram-float .zoom {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.culprit-pv .pv-info > summary {
+  list-style: none;
+}
+
+.culprit-pv .pv-info > summary::-webkit-details-marker {
+  display: none;
 }

@@ -1,5 +1,5 @@
 import { type Page, expect, test } from "@playwright/test";
-import { openConnection, section } from "./demo";
+import { openConnection, section, chooseLanguage } from "./demo";
 
 async function openEditor(page: Page) {
   await openConnection(page, "pg-demo");
@@ -48,7 +48,7 @@ test("Tabs open and close from the keyboard, and keep their SQL across a reload"
   await expect(page.locator(".cm-content")).toContainText("SELECT 1 AS kept");
 
   await page.reload();
-  await page.getByRole("complementary").getByRole("button", { name: "Editor 6", exact: true }).click();
+  await page.getByRole("complementary").getByRole("button", { name: "Editor", exact: true }).click();
   await expect(section(page)).toHaveText("Editor");
   await expect(page.locator(".cm-content")).toContainText("SELECT 1 AS kept");
 });
@@ -59,8 +59,8 @@ test("Each tab keeps its own text and undo history while another is shown", asyn
   await page.keyboard.press("ControlOrMeta+t");
   await replaceSql(page, "SELECT 2 AS second");
   // A language change reconfigures completions in hidden tabs too. It must keep their undo history.
-  await page.locator(".language-select").selectOption("fr");
-  await page.locator(".language-select").selectOption("en");
+  await chooseLanguage(page, "fr");
+  await chooseLanguage(page, "en");
   await page.getByRole("tab", { name: "Query 1" }).click();
   await expect(page.getByRole("tab", { name: "Query 1" })).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".cm-content")).toContainText("SELECT 1 AS first");
@@ -101,7 +101,7 @@ test("the desktop editor action retires the previous query and retries only the 
   await page.keyboard.press("3");
   await expect(page.locator("body")).toHaveAttribute("data-draft", "started");
   await page.locator("tr.row:not(.selected) .col-query").first().click();
-  const toolbar = page.locator(".query-detail .crumbs");
+  const toolbar = page.locator(".query-detail .qd-title-row");
   await toolbar.getByTitle("Draft unavailable").click();
   const open = toolbar.getByRole("button", { name: "Open in editor" });
   await expect(open).toBeVisible();

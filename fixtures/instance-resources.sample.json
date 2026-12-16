@@ -15003,7 +15003,7 @@
         "read_complete": true,
         "scope": "server",
         "summary": "CPU and memory node observations retain separate native populations.",
-        "title": "Native CPU and memory nodes"
+        "title": "CPU and memory nodes"
       },
       "observed_at": null,
       "process_cpu": null,
@@ -15013,7 +15013,7 @@
       "schedulers": null,
       "source_state": "unavailable",
       "summary": "CPU and memory node observations retain separate native populations.",
-      "title": "Native CPU and memory nodes"
+      "title": "CPU and memory nodes"
     },
     "source": {
       "continuity": "unverified",
@@ -15293,7 +15293,7 @@
         "read_complete": true,
         "scope": "server",
         "summary": "CPU and memory node observations retain separate native populations.",
-        "title": "Native CPU and memory nodes"
+        "title": "CPU and memory nodes"
       },
       "observed_at": null,
       "process_cpu": null,
@@ -15303,7 +15303,7 @@
       "schedulers": null,
       "source_state": "partial",
       "summary": "CPU and memory node observations retain separate native populations.",
-      "title": "Native CPU and memory nodes"
+      "title": "CPU and memory nodes"
     },
     "source": {
       "continuity": "unverified",
@@ -15728,7 +15728,7 @@
         "read_complete": true,
         "scope": "server",
         "summary": "CPU and memory node observations retain separate native populations.",
-        "title": "Native CPU and memory nodes"
+        "title": "CPU and memory nodes"
       },
       "observed_at": null,
       "process_cpu": null,
@@ -15738,7 +15738,7 @@
       "schedulers": null,
       "source_state": "collected",
       "summary": "CPU and memory node observations retain separate native populations.",
-      "title": "Native CPU and memory nodes"
+      "title": "CPU and memory nodes"
     },
     "source": {
       "continuity": "unverified",
@@ -52883,7 +52883,7 @@
         "read_complete": true,
         "scope": "server",
         "summary": "CPU and memory node observations retain separate native populations.",
-        "title": "Native CPU and memory nodes"
+        "title": "CPU and memory nodes"
       },
       "observed_at": null,
       "process_cpu": null,
@@ -52893,7 +52893,7 @@
       "schedulers": null,
       "source_state": "collected",
       "summary": "CPU and memory node observations retain separate native populations.",
-      "title": "Native CPU and memory nodes"
+      "title": "CPU and memory nodes"
     },
     "source": {
       "continuity": "unverified",
@@ -53318,7 +53318,7 @@
         "read_complete": true,
         "scope": "server",
         "summary": "CPU and memory node observations retain separate native populations.",
-        "title": "Native CPU and memory nodes"
+        "title": "CPU and memory nodes"
       },
       "observed_at": null,
       "process_cpu": null,
@@ -53328,7 +53328,7 @@
       "schedulers": null,
       "source_state": "collected",
       "summary": "CPU and memory node observations retain separate native populations.",
-      "title": "Native CPU and memory nodes"
+      "title": "CPU and memory nodes"
     },
     "source": {
       "continuity": "unverified",
@@ -53753,7 +53753,7 @@
         "read_complete": true,
         "scope": "server",
         "summary": "CPU and memory node observations retain separate native populations.",
-        "title": "Native CPU and memory nodes"
+        "title": "CPU and memory nodes"
       },
       "observed_at": null,
       "process_cpu": null,
@@ -53763,7 +53763,7 @@
       "schedulers": null,
       "source_state": "partial",
       "summary": "CPU and memory node observations retain separate native populations.",
-      "title": "Native CPU and memory nodes"
+      "title": "CPU and memory nodes"
     },
     "source": {
       "continuity": "unverified",
@@ -54188,7 +54188,7 @@
         "read_complete": true,
         "scope": "server",
         "summary": "CPU and memory node observations retain separate native populations.",
-        "title": "Native CPU and memory nodes"
+        "title": "CPU and memory nodes"
       },
       "observed_at": null,
       "process_cpu": null,
@@ -54198,7 +54198,7 @@
       "schedulers": null,
       "source_state": "collected",
       "summary": "CPU and memory node observations retain separate native populations.",
-      "title": "Native CPU and memory nodes"
+      "title": "CPU and memory nodes"
     },
     "source": {
       "continuity": "unverified",
@@ -54623,7 +54623,7 @@
         "read_complete": true,
         "scope": "server",
         "summary": "CPU and memory node observations retain separate native populations.",
-        "title": "Native CPU and memory nodes"
+        "title": "CPU and memory nodes"
       },
       "observed_at": null,
       "process_cpu": null,
@@ -54633,7 +54633,7 @@
       "schedulers": null,
       "source_state": "collected",
       "summary": "CPU and memory node observations retain separate native populations.",
-      "title": "Native CPU and memory nodes"
+      "title": "CPU and memory nodes"
     },
     "source": {
       "continuity": "unverified",

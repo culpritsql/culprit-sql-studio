@@ -109,7 +109,7 @@
 
 .waits-bar span {
   min-width: 3px;
-  border-radius: 2px;
+  border-radius: var(--r-xs);
   transition: transform 120ms var(--ease-out), opacity 120ms var(--ease-out);
 }
 
@@ -151,7 +151,7 @@
 .waits-legend i {
   width: 6px;
   height: 6px;
-  border-radius: 2px;
+  border-radius: var(--r-xs);
 }
 
 .waits-cta {
@@ -189,7 +189,7 @@
   gap: 6px;
   height: 22px;
   padding: 0 9px;
-  border-radius: 11px;
+  border-radius: var(--r-lg);
   border: 1px solid var(--border);
   background: var(--surface);
   font-size: var(--fs-meta);
@@ -222,64 +222,9 @@ button.health-pill:hover {
 
 /* The panel */
 
-.waits-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: rgba(10, 10, 9, 0.42);
-  backdrop-filter: blur(2px);
-  animation: waits-fade 160ms var(--ease-out);
-}
-
+/* The panel is a Dialog (xl, fill); it keeps one height so switching tabs doesn't make it jump. */
 .waits-sheet {
-  display: flex;
-  flex-direction: column;
-  width: min(1060px, 100%);
-  height: min(760px, 100%);
-  background: var(--raised);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow-pop);
-  overflow: hidden;
-  outline: none;
-  animation: waits-rise 200ms var(--ease-out);
-}
-
-@keyframes waits-fade {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes waits-rise {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.995);
-  }
-}
-
-.waits-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 22px 10px;
-}
-
-.waits-header h2 {
-  margin: 0;
-  font-size: var(--fs-title);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.waits-sub {
-  margin-top: 3px;
-  font-size: var(--fs-ui);
-  color: var(--text-3);
+  height: min(760px, calc(100dvh - 48px));
 }
 
 .waits-tabs {
@@ -308,10 +253,6 @@ button.health-pill:hover {
 .waits-tabs button.on {
   color: var(--text);
   border-bottom-color: var(--text);
-}
-
-.waits-tabs .kbd {
-  color: var(--text-3);
 }
 
 .waits-body {
@@ -354,7 +295,7 @@ button.health-pill:hover {
 
 .waits-strip span {
   min-width: 3px;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
 }
 
 .waits-row {
@@ -363,7 +304,7 @@ button.health-pill:hover {
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   text-align: start;
   border: 1px solid transparent;
   transition: background 120ms var(--ease-out);
@@ -383,7 +324,7 @@ button.health-pill:hover {
 .sample-row .swatch {
   width: 10px;
   height: 10px;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   background: var(--cat);
 }
 
@@ -438,6 +379,12 @@ button.health-pill:hover {
   animation: waits-fade 160ms var(--ease-out);
 }
 
+@keyframes waits-fade {
+  from {
+    opacity: 0;
+  }
+}
+
 .detail-head {
   display: flex;
   align-items: center;
@@ -447,7 +394,7 @@ button.health-pill:hover {
 
 .detail-head h3 {
   margin: 0;
-  font-size: var(--fs-metric);
+  font-size: var(--fs-title);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -455,12 +402,12 @@ button.health-pill:hover {
 .swatch.big {
   width: 12px;
   height: 12px;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
 }
 
 .detail-head .pill {
   padding: 2px 8px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--sunken);
   border: 1px solid var(--border);
   font-size: var(--fs-meta);
@@ -486,7 +433,7 @@ button.health-pill:hover {
   align-items: flex-start;
   margin-top: 14px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: var(--sunken);
   border: 1px solid var(--border);
   font-size: var(--fs-body);
@@ -523,7 +470,7 @@ button.health-pill:hover {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   overflow: hidden;
 }
 
@@ -593,7 +540,7 @@ button.health-pill:hover {
   gap: 9px;
   align-items: flex-start;
   padding: 9px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: var(--sunken);
   font-size: var(--fs-ui);
   line-height: 1.5;
@@ -636,7 +583,7 @@ button.health-pill:hover {
 .skeleton-row {
   height: 44px;
   margin: 4px 6px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: linear-gradient(90deg, var(--sunken), var(--hover), var(--sunken));
   background-size: 200% 100%;
   animation: shimmer 1.2s linear infinite;
@@ -748,7 +695,7 @@ button.health-pill:hover {
 
 .sample-rows {
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   overflow: hidden;
 }
 
@@ -811,17 +758,11 @@ button.health-pill:hover {
 /* Health */
 
 .health-tab {
-  padding: 20px 26px 26px;
+  padding: 18px 26px 22px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
-}
-
-.health-intro {
-  font-size: var(--fs-body);
-  color: var(--text-2);
-  max-width: 80ch;
-  line-height: 1.5;
+  gap: 22px;
+  min-width: 0;
 }
 
 .signal-grid {
@@ -830,8 +771,8 @@ button.health-pill:hover {
   gap: 10px;
 }
 
-.historical-signals { margin-top: 14px; }
-.historical-signals summary { color: var(--text-2); font-size: var(--fs-ui-sm); cursor: pointer; margin-bottom: 10px; }
+.historical-signals { margin-top: 4px; }
+.historical-signals summary { color: var(--text-2); font-size: var(--fs-meta); cursor: pointer; margin-bottom: 10px; }
 
 .signal-grid.compact {
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
@@ -842,7 +783,7 @@ button.health-pill:hover {
   flex-direction: column;
   gap: 4px;
   padding: 11px 13px 12px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--border);
   background: var(--surface);
   min-width: 0;
@@ -888,10 +829,17 @@ button.health-pill:hover {
 }
 
 .signal-meta .scope {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   font-size: var(--fs-micro);
-  font-weight: 600;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+/* What healthy looks like, in three lines at most; the whole sentence is in the tooltip. */
+.signal-meta .healthy {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 
 .open-txn {
@@ -899,7 +847,7 @@ button.health-pill:hover {
   gap: 10px;
   align-items: flex-start;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--border);
   background: var(--surface);
 }
@@ -932,12 +880,6 @@ button.health-pill:hover {
   flex-wrap: wrap;
 }
 
-.resource-head h4 {
-  margin: 0;
-  font-size: var(--fs-strong);
-  font-weight: 600;
-}
-
 .resource-head .muted {
   font-size: var(--fs-meta);
 }
@@ -950,7 +892,7 @@ button.health-pill:hover {
 
 .resource-chart {
   padding: 12px 14px 8px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid var(--border);
   background: var(--surface);
 }
@@ -1062,7 +1004,7 @@ button.health-pill:hover {
   top: -4px;
   transform: translate(-50%, -100%);
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   background: var(--text);
   color: var(--text-inverse);
   font-size: var(--fs-micro);
@@ -1114,8 +1056,6 @@ button.health-pill:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .waits-backdrop,
-  .waits-sheet,
   .waits-detail,
   .skeleton-row {
     animation: none;
@@ -1158,7 +1098,7 @@ button.health-pill:hover {
 .usual {
   margin-top: 26px;
   padding: 16px 18px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px dashed var(--border-strong);
   max-width: 760px;
 }
@@ -1197,7 +1137,7 @@ button.health-pill:hover {
 .usual-legend i {
   width: 8px;
   height: 8px;
-  border-radius: 2px;
+  border-radius: var(--r-xs);
 }
 
 .usual-legend b {

@@ -26,7 +26,7 @@ test("independent original histories fold, page by keyboard and remain bounded o
   const original = feed.getByRole("region", { name: english["view.change_feed.title"], exact: true });
   const entries = original.locator(":scope > details").last().locator(":scope > summary");await entries.focus();await page.keyboard.press("Space");
   await expect(original.locator("article.change-capture-entry")).toHaveCount(10);
-  await original.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await original.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(original.locator("article.change-capture-entry")).toHaveCount(5);
   await expect(original.getByText("9007199254740993", { exact: true }).first()).toBeVisible();
   await expect(original.locator(".sig-dot, .sev")).toHaveCount(0);

@@ -1,4 +1,4 @@
-import { SquarePen } from "lucide-react";
+import { SquarePen, TriangleAlert } from "lucide-react";
 import { useMemo } from "react";
 import type { QueryStat } from "../lib/report-workload";
 import type { Engine } from "../gen/Engine";
@@ -24,8 +24,9 @@ export function OpenQueryInEditor({ engine, query, small }: Props) {
   });
   const className = small ? "btn small" : "btn";
   if (draft.status === "error") {
-    return <button type="button" className={className} title={draft.error.message} onClick={draft.reload}>
-      {t("ui.common.try_again")}
+    // The failure is named on the button itself; its message is the tooltip, and pressing it tries again.
+    return <button type="button" className={`${className} ghost`} title={t("ui.common.open_in_editor_failed_title", { message: draft.error.message })} onClick={draft.reload}>
+      <TriangleAlert size={small ? 12 : 13} /> {t("ui.common.open_in_editor_failed")}
     </button>;
   }
   if (!input || draft.status !== "ready" || !draft.value.can_open) return null;

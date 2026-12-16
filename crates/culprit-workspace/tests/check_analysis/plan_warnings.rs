@@ -236,8 +236,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
         [
             "A type mismatch on customers.email slows down a read from customers · Low · Medium\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[shop].[customers].[email],0)`). SQL Server warns that the conversion may affect its row estimates, which can lead it to a poorer plan; it doesn't say an index can't be used. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -245,8 +245,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "A type mismatch on customers.email stopped a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 varchar(200)`.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -254,8 +254,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. This often happens when an application sends strings as nvarchar (Unicode) to a varchar column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -263,10 +263,10 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "A type mismatch on customers.email stops 2 queries from seeking an index · Low · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column. The same mismatch appears in 2 queries that together take 100% of database time.\n\
-                impact: 100% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 100% of database time\n\
+                metric: Share of database time\n\
                 metric: Queries affected\n\
-                metric: DB time per day\n\
+                metric: Database time per day\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
                 note: Implicit conversion\n\
@@ -274,8 +274,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "A type mismatch on customers.email slowed down 2 queries · Low · Medium\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[shop].[customers].[email],0)`). SQL Server warns that the conversion may affect its row estimates, which can lead it to a poorer plan; it doesn't say an index can't be used. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column. The same mismatch appears in 2 queries that together take 100% of database time.\n\
-                impact: 100% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 100% of database time\n\
+                metric: Share of database time\n\
                 metric: Queries affected\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -304,8 +304,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
         [
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -313,16 +313,16 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "A read from customers: Nested Loops spilled to tempdb · Medium · High\n\
                 Nested Loops used tempdb for part of this execution’s work. The spill alone does not establish its elapsed cost or underlying cause.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: Spills to disk\n\
                 fix: Compare input rows and width with estimates, then inspect requested, granted and used memory, applicable limits and concurrent demand. Reduce unnecessary input work where possible; check native memory grant feedback eligibility and status before relying on it.\n\
                 verify: Compare representative runs under equivalent load: spill warnings or volume, elapsed time, CPU and grant waiting. Fewer spills alone do not establish a better result; a larger grant can increase concurrency pressure.",
             "A type mismatch on customers.email stopped a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -330,32 +330,32 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "A read from customers: Nested Loops spilled to tempdb · Medium · High\n\
                 Nested Loops used tempdb for part of this execution’s work. The spill alone does not establish its elapsed cost or underlying cause.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: Spills to disk\n\
                 fix: Compare input rows and width with estimates, then inspect requested, granted and used memory, applicable limits and concurrent demand. Reduce unnecessary input work where possible; check native memory grant feedback eligibility and status before relying on it.\n\
                 verify: Compare representative runs under equivalent load: spill warnings or volume, elapsed time, CPU and grant waiting. Fewer spills alone do not establish a better result; a larger grant can increase concurrency pressure.",
             "A read from orders: Gather Merge recorded temporary-file work · Medium · High\n\
                 This operator recorded temporary work under its native memory policy. Its volume or batch count alone does not establish elapsed cost or a suitable work_mem value.\n\
-                impact: 45% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 45% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: Spills to disk\n\
                 fix: Compare actual input rows, row width and operator memory use with work_mem and, for hash operations, hash_mem_multiplier. Reduce unnecessary input work where possible; test any session or role memory change under representative concurrency before choosing a value.\n\
                 verify: Compare representative executions under equivalent load: temporary-file use or batches, elapsed time, CPU and waiting. A larger work_mem can multiply memory demand across operators, workers and concurrent executions; fewer spills alone do not establish a better result.",
             "A read from orders: Query block reported a spill · Low · High\n\
                 The operator reported a spill without a recorded merge-pass count. The warning alone does not establish temporary I/O volume, elapsed cost or the responsible memory setting.\n\
-                impact: 77% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 77% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: Spills to disk\n\
                 fix: Identify whether the native spill came from filesort or an internal temporary table. Compare input size and the applicable sort_buffer_size or temporary-table limits before changing session memory, then test equivalent work under concurrency.\n\
                 verify: Compare equivalent input and concurrency: merge passes or temporary-file work, latency and CPU. Measure the effect of any session-memory change; a zero pass count is not required for a better result.",
             "A read from orders has a recorded spill warning · Medium · High\n\
                 The captured plan reports a spill. This warning alone does not establish its size, elapsed cost or cause.\n\
-                impact: 50% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 50% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: Spills to disk\n\
                 fix: Identify the spilling operator and compare actual input rows, row width, memory use and limits for representative executions. Establish the mechanism before changing statistics, indexes or memory settings.\n\
@@ -380,8 +380,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
         [
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -389,16 +389,16 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "A read from customers joins tables without a join condition · Medium · Medium\n\
                 Part of this plan combines every row of one input with every row of another (a cross join), and the statement has no condition joining them: no ON clause and no comparison of one table's column with another's. A missing join condition multiplies the rows the query reads and returns.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: No join predicate\n\
                 fix: Check the query's joins and add the missing condition.\n\
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -406,16 +406,16 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "A read from customers's plan joins two inputs without a join condition · Low · Medium\n\
                 Part of this plan combines every row of one input with every row of another, though the statement does join them. SQL Server does this when both join columns are compared with the same value (a.x = @v AND a.x = b.x): it filters each side by the value and drops the join condition as redundant. That is harmless while both sides keep few rows.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: No join predicate\n\
                 fix: Nothing to change while both inputs keep few rows. If the plan multiplies many rows, check the join columns and the filters on them in the plan.\n\
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "A type mismatch on customers.email stopped a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -423,8 +423,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "A read from customers asked for a cross join · Low · Medium\n\
                 Part of this plan combines every row of one input with every row of another, and the statement asks for it (CROSS JOIN or CROSS APPLY). That multiplies rows: fine for a small list of values, costly for two large tables.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: No join predicate\n\
                 fix: Make sure the cross join is intended and both inputs stay small.\n\
@@ -470,8 +470,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
         [
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -479,8 +479,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "The captured plan for a read from support_tickets reported a statistics warning on priority · Low · Medium\n\
                 SQL Server reported no usable statistics on priority when this plan was compiled. These columns appear in seek keys of ix_support_tickets_priority. An index has statistics, but its histogram describes only the first key; the seek alone does not establish that each named column has a histogram or that the statistics are out of date. Query Store can retain the original warning after statistics change. Current catalog: The statistics of ix_support_tickets_priority were last updated on Aug 28, when the table had 1 row, and have counted 95 changes since. The table held 300K rows when this plan was compiled, and holds 300K now.\n\
-                impact: 14% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 14% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\
@@ -488,8 +488,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -497,8 +497,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "The captured plan for a read from support_tickets reported a statistics warning on priority · Low · Medium\n\
                 SQL Server reported no usable statistics on priority when this plan was compiled. These columns appear in seek keys of ix_support_tickets_priority. An index has statistics, but its histogram describes only the first key; the seek alone does not establish that each named column has a histogram or that the statistics are out of date. Query Store can retain the original warning after statistics change. Current catalog: The statistics of ix_support_tickets_priority were last updated on Aug 28, when the table had 5.0K rows, and have counted 1 change since. The table held 300K rows when this plan was compiled.\n\
-                impact: 14% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 14% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\
@@ -506,8 +506,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -515,8 +515,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "The captured plan for a read from support_tickets reported a statistics warning on priority · Low · Medium\n\
                 SQL Server reported no usable statistics on priority when this plan was compiled. These columns appear in seek keys of ix_support_tickets_priority. An index has statistics, but its histogram describes only the first key; the seek alone does not establish that each named column has a histogram or that the statistics are out of date. Query Store can retain the original warning after statistics change. Current catalog: The statistics of ix_support_tickets_priority were last updated on Aug 28, with no changes counted since. The table holds 300K rows now.\n\
-                impact: 14% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 14% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\
@@ -524,8 +524,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -533,8 +533,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "The captured plan for a read from support_tickets reported a statistics warning on priority · Low · Medium\n\
                 SQL Server reported no usable statistics on priority when this plan was compiled. These columns appear in seek keys of ix_support_tickets_priority. An index has statistics, but its histogram describes only the first key; the seek alone does not establish that each named column has a histogram or that the statistics are out of date. Query Store can retain the original warning after statistics change. Current catalog: The statistics of ix_support_tickets_priority were last updated on Aug 28, when the table had 5.0K rows.\n\
-                impact: 14% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 14% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\
@@ -542,8 +542,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -551,8 +551,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "The captured plan for a read from support_tickets reported a statistics warning · Low · Medium\n\
                 SQL Server reported unavailable statistics at compilation time. The saved warning alone does not establish missing or stale statistics now, or a slow plan.\n\
-                impact: 14% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 14% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: Missing statistics\n\
                 fix: Inspect current column statistics and automatic statistics settings, then compare a newly compiled plan before choosing a statistics change.\n\
@@ -570,8 +570,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
         [
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -579,8 +579,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "The captured plan for a read from support_tickets reported a statistics warning on priority · Low · Medium\n\
                 SQL Server reported no usable statistics on priority when this plan was compiled. These columns appear in seek keys of ix_support_tickets_priority. An index has statistics, but its histogram describes only the first key; the seek alone does not establish that each named column has a histogram or that the statistics are out of date. Query Store can retain the original warning after statistics change. Current catalog: The statistics of ix_support_tickets_priority were last updated on Aug 28. The table held 300K rows when this plan was compiled, and holds 300K now.\n\
-                impact: 14% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 14% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\
@@ -588,8 +588,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -597,8 +597,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "The captured plan for a read from support_tickets reported a statistics warning on priority · Low · Medium\n\
                 SQL Server reported no usable statistics on priority when this plan was compiled. These columns appear in seek keys of ix_support_tickets_priority. An index has statistics, but its histogram describes only the first key; the seek alone does not establish that each named column has a histogram or that the statistics are out of date. Query Store can retain the original warning after statistics change. Current catalog: The statistics of ix_support_tickets_priority were last updated on Aug 28, and have counted 3 changes since. The table held 300K rows when this plan was compiled, and holds 300K now.\n\
-                impact: 14% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 14% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\
@@ -606,8 +606,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Capture a newly compiled plan after any justified statistics change and compare its warning and estimates with representative runs. Query Store may retain the original XML, so a re-scan of that saved plan alone cannot verify the change.",
             "A type mismatch on customers.email stops a read from customers from seeking an index · Medium · High\n\
                 The database has to convert customers.email before comparing it with a parameter of a different type (`CONVERT_IMPLICIT(nvarchar(200),[culprit_demo].[shop].[customers].[email],0)=[@P1]`). SQL Server warns that the conversion keeps it from searching an index, so it reads every row instead. The application declares its parameters as `@P1 nvarchar(4000)`: Unicode strings compared with a non-Unicode column.\n\
-                impact: 54% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 54% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 metric: Column: customers.email\n\
                 note: Implicit conversion\n\
@@ -615,8 +615,8 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
                 verify: Re-scan after the change; the warning should be gone from this query's plan.",
             "The captured plan for a read from support_tickets reported a statistics warning on priority · Low · Medium\n\
                 SQL Server reported no usable statistics on priority when this plan was compiled. These columns appear in seek keys of ix_support_tickets_priority. An index has statistics, but its histogram describes only the first key; the seek alone does not establish that each named column has a histogram or that the statistics are out of date. Query Store can retain the original warning after statistics change. Current catalog: The statistics of ix_support_tickets_priority were last updated on Aug 28, when the table had 5.0K rows, with no changes counted since. The table held 300K rows when this plan was compiled, and holds 300K now.\n\
-                impact: 14% of DB time\n\
-                metric: Share of DB time\n\
+                impact: 14% of database time\n\
+                metric: Share of database time\n\
                 metric: Average duration\n\
                 note: Missing statistics\n\
                 fix: Inspect the current column and index statistics and AUTO_CREATE_STATISTICS before choosing a change. An index histogram describes only its first key, so a column appearing in a seek does not prove that it has a usable histogram. Refresh or create statistics only where current evidence supports it; compare actual rows with estimates if the query is costly.\n\

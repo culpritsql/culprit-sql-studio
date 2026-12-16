@@ -13,6 +13,64 @@
   container-type: inline-size;
 }
 
+.conn-env-group {
+  margin-bottom: var(--s-5);
+}
+
+.conn-env-label {
+  margin-bottom: var(--s-2);
+}
+
+/* First run: an archive is the one way in that is not a database. */
+.conn-add-archive {
+  margin-top: var(--s-3);
+}
+
+/* Saved archives, under the connections: one quiet row each. */
+.conn-archives {
+  margin-top: var(--s-6);
+}
+
+.conn-archives-list {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.conn-archive {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--text-3);
+  text-align: start;
+}
+
+.conn-archive:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.conn-archive-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
+
+.conn-archive-text b {
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -36,7 +94,7 @@
   align-items: center;
   gap: 8px;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   padding: 0 6px 0 12px;
   background: var(--raised);
   height: 44px;
@@ -68,7 +126,7 @@
   margin-top: 16px;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--r-md);
 }
 
 .form-grid label,
@@ -80,7 +138,7 @@
 .form-grid input {
   height: 28px;
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   padding: 0 8px;
   background: var(--raised);
   outline: 0;
@@ -95,7 +153,7 @@
   gap: 10px;
   align-items: flex-start;
   padding: 10px 12px;
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   background: var(--sunken);
   color: var(--text-2);
   font-size: var(--fs-ui);
@@ -107,32 +165,10 @@
   color: var(--high-text);
 }
 
-.side-connections {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  overflow-y: auto;
-  min-height: 0;
-  margin-bottom: 8px;
-}
-
-.conn-item .env-dot {
-  width: 7px;
-  height: 7px;
-  box-shadow: none;
-}
-
-.conn-item .conn-name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 500;
-}
-
 .alias-input {
   height: 26px;
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   padding: 0 8px;
   background: var(--raised);
   outline: 0;
@@ -144,126 +180,9 @@
   border-color: var(--focus);
 }
 
-.discover-list {
-  margin-top: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 6px;
-}
-
-.discover-row {
-  display: grid;
-  grid-template-columns: auto auto minmax(160px, 240px) 1fr auto;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
-  border-radius: 7px;
-}
-
-.discover-row:hover {
-  background: var(--hover);
-}
-
-.discover-row.saved {
-  opacity: 0.6;
-}
-
-.discover-row .alias {
-  font-weight: 600;
-}
-
-.discover-row .where {
-  font-size: var(--fs-meta);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.connection-review {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 5px 12px;
-  margin: 0 8px 8px 52px;
-  color: var(--text-2);
-  font-size: var(--fs-meta);
-  overflow-wrap: anywhere;
-}
-.connection-review dl,
-.connection-review dl > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 6px;
-  margin: 0;
-  min-width: 0;
-}
-.connection-review dl { column-gap: 14px; }
-.connection-review dt { color: var(--text-3); }
-.connection-review dd { margin: 0; min-width: 0; }
-.connection-review .connection-review-caution { height: auto; min-height: 19px; white-space: normal; }
-
-.connection-review p { margin: 0; }
-.connection-review-policy { margin: 8px 8px 0; }
-
 .connection-save-warning {
   margin-bottom: 12px;
   flex-wrap: wrap;
   background: var(--medium-bg);
   color: var(--medium-text);
-}
-
-.discovery-search input {
-  min-width: 0;
-}
-.discovery-search .discovery-regions {
-  flex: 0 0 190px;
-  border-inline-start: 1px solid var(--border);
-  padding-inline-start: 10px;
-}
-.cloud-discovery .discover-row {
-  grid-template-columns: auto auto minmax(100px, 240px) minmax(0, 1fr) auto;
-}
-.cloud-discovery .discover-row .where {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.cloud-discovery .alias-input {
-  min-width: 0;
-  width: 100%;
-}
-.discover-more {
-  padding: 10px 4px 4px;
-  margin: 0;
-  font-size: var(--fs-meta);
-  line-height: 1.5;
-}
-@container (max-width: 560px) {
-  .discovery-search {
-    flex-wrap: wrap;
-    height: auto;
-    padding: 10px 12px;
-  }
-  .discovery-search > input:first-of-type {
-    flex-basis: calc(100% - 32px);
-  }
-  .discovery-search .discovery-regions {
-    flex: 1;
-    border-inline-start: 0;
-    padding-inline-start: 0;
-  }
-  .discover-list .discover-row {
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
-    gap: 6px 10px;
-  }
-  .discover-list .discover-row .where {
-    grid-column: 3 / -1;
-    grid-row: 2;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .discover-list .discover-row > span:last-child {
-    grid-column: 4;
-    grid-row: 1;
-  }
-  .discover-list .discover-row .alias-input { width: 100%; }
 }

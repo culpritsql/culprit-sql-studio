@@ -1,36 +1,43 @@
-import { ChevronLeft, ChevronRight, GitCompareArrows, Search, SquareArrowOutUpRight } from "lucide-react";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { LookToggle, planKindLabel, type PlanLook, rememberedLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
+import { ArrowDown, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, GitCompareArrows, Search, SquareArrowOutUpRight } from "lucide-react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { LookToggle, PlanHead, planKindLabel, type PlanLook, rememberedLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
 import { PlanSurface } from "../components/PlanSurface";
 import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { LastActualRun, PlanSourceToggle, type PlanSource } from "../components/ActualRun";
 import { evidencePresentation, measuresRuns, statementMetrics } from "../lib/engines";
-import { QueryTrend, Sparkline } from "../components/Trends";
+import { hasSparkline, QueryTrend, Sparkline } from "../components/Trends";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { PlanForcingStatus } from "../components/PlanForcingStatus";
 import { QueryCostsPanel } from "../components/QueryCostsPanel";
+import { AboutFold } from "../components/ui/AboutFold";
+import { Id } from "../components/ui/Id";
+import { InfoTip } from "../components/ui/InfoTip";
+import { Menu, MenuItem } from "../components/ui/Menu";
+import { TimedText } from "../components/ui/When";
 import { NativeQueryWork } from "./engine-panels";
-import { RESOURCE_MEASURES, formatResource, hasExecutionWindow, hasStorageEntries, isResourceMeasure, readsPerRun, resourceLabel, resourceValue, type ResourceMeasure } from "./query-measurements";
-import { queryLookup, type QueryStat } from "../lib/report-workload";
+import { RESOURCE_MEASURES, formatResource, hasStorageEntries, isResourceMeasure, readsPerRun, resourceLabel, resourceValue, runsFigure, runsNote, type ResourceMeasure } from "./query-measurements";
+import { queryLookup, type PlanVariant, type QueryStat } from "../lib/report-workload";
+import type { Finding } from "../gen/Finding";
 import type { Plan } from "../gen/Plan";
 import type { Report } from "../gen/Report";
 import { api, operationError, type ApiError } from "../lib/api";
 import { OpenQueryInEditor } from "../components/OpenQueryInEditor";
 import { regressedQueryIds } from "../lib/findings";
-import { count, duration, oneLine, percent, when } from "../lib/format";
+import { count, duration, oneLine, percent } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t } from "../lib/i18n";
 import { addPlan, compare } from "../lib/plans";
 import { askForPlanRead, queryPlanReads, retirePlanRead, takePlanRead } from "../lib/query-plan-reads";
 import { LatestRequest } from "../lib/requests";
-import { querySummary } from "../lib/query-summary";
-import { workloadSource, figures, honest, workloadKind, windowPhrase, type Figures } from "../lib/rates";
+import { queryLabel, queryLabelParts } from "../lib/query-label";
+import { workloadSource, figures, honest, workloadKind, windowPhrase, type Figures, type Honest } from "../lib/rates";
 import { setState, toast, useStore } from "../lib/store";
 import { compareSince } from "./Overview";
 import { remember, rememberedChoice } from "../lib/prefs";
 import { tabListKeys } from "../lib/keys";
 import { slot, withElements } from "../lib/message-parts";
 import { QueryHistoryEmpty } from "../components/QueryHistoryEmpty";
+import "./queries.css";
 
 const PAGE_SIZE = 100;
 type QueryEntry = { position: number; query: QueryStat; figures: Figures; search: string };
@@ -45,6 +52,14 @@ const readLabels = {
   rows_read: key("ui.queries.metric.rows_read"),
 };
 
+/** A measure column's heading: one short word, its full name in the tooltip. */
+const MEASURE_HEADING = {
+  cpu: key("ui.queries.col.cpu"),
+  bytes_read: key("ui.queries.col.bytes_read"),
+  memory: key("ui.queries.col.memory"),
+  p95: key("ui.queries.col.p95"),
+};
+
 /** `optional` columns step aside on narrow panes (container queries) before the table would scroll sideways. */
 const COLUMNS: { key: ColumnKey; optional?: boolean }[] = [
   { key: "runs" },
@@ -54,28 +69,37 @@ const COLUMNS: { key: ColumnKey; optional?: boolean }[] = [
   { key: "reads", optional: true },
 ];
 
-function SortHeader({ field, selected, onSort, label, title, optional }: {
-  field: ColumnKey | "share";
+/** A header that sorts by its column, largest first: one button, its arrow showing which column orders the table. */
+function SortHeader({ field, selected, onSort, label, title, optional, children }: {
+  field: SortKey;
   selected: SortKey;
   onSort: (field: SortKey) => void;
   label: string;
   title?: string;
   optional?: boolean;
+  /** Anything beside the button in the header (a measure chooser). */
+  children?: ReactNode;
 }) {
   const active = selected === field;
   return (
     <th scope="col" aria-sort={active ? "descending" : undefined}
-      className={`sortable ${field === "share" ? "" : "r"} ${active ? "sorted" : ""} ${optional ? "col-optional" : ""}`}>
-      <button type="button" onClick={() => onSort(field)} title={title}>{label}</button>
+      className={`queries-sortable ${field === "share" ? "" : "r"} ${active ? "sorted" : ""} ${optional ? "col-optional" : ""}`}>
+      <span className="queries-sort">
+        <button type="button" onClick={() => onSort(field)} title={title}>
+          <span>{label}</span>
+          {active ? <ArrowDown size={12} aria-hidden /> : <ArrowUpDown size={12} aria-hidden />}
+        </button>
+        {children}
+      </span>
     </th>
   );
 }
 
 /** A column heading reflects the native measurements present in this workload. */
-function columnLabel(key: ColumnKey, storageEntries: boolean): string {
+function columnLabel(key: ColumnKey, storageEntries: boolean, runsHeader: string): string {
   switch (key) {
     case "runs":
-      return t("ui.queries.col.runs");
+      return runsHeader;
     case "avg":
       return t("ui.queries.col.avg");
     case "max":
@@ -87,18 +111,39 @@ function columnLabel(key: ColumnKey, storageEntries: boolean): string {
   }
 }
 
+function columnTitle(key: ColumnKey, storageEntries: boolean, rates: Honest): string | undefined {
+  if (key === "reads" && storageEntries) return t("ui.queries.col.entries_title");
+  if (key === "runs" && !rates.perDay) return t("ui.queries.col.runs_title", { suffix: rates.suffix });
+  return undefined;
+}
+
+/**
+ * One unit per column: the header says runs a day or runs in the window, and a row counted another way (a burst, the
+ * latest interval only, a daily rate under a total) carries a mark whose tooltip says how it was counted.
+ */
+function RunsCell({ f, perDay }: { f: Figures; perDay: boolean }) {
+  const note = runsNote(f, perDay);
+  if (!note) return <span title={f.said ?? (f.over ? t("ui.common.over", { over: f.over }) : undefined)}>{runsFigure(f)}</span>;
+  return (
+    <span title={note}>
+      {runsFigure(f)}
+      <span className="queries-runs-flag" role="img" aria-label={note}>*</span>
+    </span>
+  );
+}
+
 /** Verb, table and key predicate on one line ("SELECT orders · customer_id = @P1"); the statement on hover. */
 function QueryCell({ q }: { q: QueryStat }) {
-  const s = querySummary(q.text, q.object_name, q.resolved_write_target);
+  const s = queryLabelParts(q);
+  const text = oneLine(q.text);
+  if (!s) return <span className="qsum" title={text}>{text}</span>;
+  const subject = s.target ?? s.rest;
   return (
-    <>
-      <span className="qsum" title={oneLine(q.text)}>
-        <b>{s.verb}</b>
-        {s.target && <span className="qsum-table">{s.target}</span>}
-        {s.predicate ? <span className="qsum-pred">{s.predicate}</span> : !s.target && <span className="qsum-pred">{oneLine(q.text)}</span>}
-      </span>
-      {hasExecutionWindow(q) && s.target && <small className="query-sample" title={oneLine(q.text)}>{oneLine(q.text)}</small>}
-    </>
+    <span className="qsum" title={text}>
+      <b>{s.verb}</b>
+      {subject && <span className={s.target ? "qsum-table" : "qsum-rest"}>{subject}</span>}
+      {s.predicate && <span className="qsum-pred">{s.predicate}</span>}
+    </span>
   );
 }
 
@@ -120,8 +165,29 @@ function value(entry: QueryEntry, key: SortKey): number {
       return q.executions > 0 ? (q.rows ?? 0) / q.executions : 0;
     case "reads":
       return readsPerRun(q) ?? 0;
-
   }
+}
+
+/** The measure column's header: sorts by the shown measure; the chevron picks another. */
+function MeasureHeader({ measure, measures, selected, onSort, onChoose }: {
+  measure: ResourceMeasure;
+  measures: ResourceMeasure[];
+  selected: SortKey;
+  onSort: (field: SortKey) => void;
+  onChoose: (measure: ResourceMeasure) => void;
+}) {
+  return (
+    <SortHeader field={measure} selected={selected} onSort={onSort} label={t(MEASURE_HEADING[measure])} title={resourceLabel(measure)}>
+      {measures.length > 1 && (
+        <Menu label={t("ui.queries.choose_measure")} title={t("ui.queries.choose_measure")} trigger={<ChevronDown size={12} />}
+          triggerClassName="queries-measure-choose" className="queries-measure-menu" align="end">
+          {measures.map((item) => (
+            <MenuItem key={item} checked={item === measure} onSelect={() => onChoose(item)}>{resourceLabel(item)}</MenuItem>
+          ))}
+        </Menu>
+      )}
+    </SortHeader>
+  );
 }
 
 export function Queries({ report }: { report: Report }) {
@@ -132,6 +198,9 @@ export function Queries({ report }: { report: Report }) {
   const availableMeasures = useMemo(() =>
     RESOURCE_MEASURES.filter(metric => workload?.queries.some(query => resourceValue(query, metric) != null)), [workload]);
   const sort = isResourceMeasure(selectedSort) && !availableMeasures.includes(selectedSort) ? "share" : selectedSort;
+  // The measure column shows one resource at a time; its header picks which, and sorting by it sorts by that one.
+  const [chosenMeasure, setMeasure] = useState<ResourceMeasure | null>(null);
+  const measure = isResourceMeasure(sort) ? sort : chosenMeasure && availableMeasures.includes(chosenMeasure) ? chosenMeasure : availableMeasures[0] ?? null;
   const [filter, setFilter] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const tableRef = useRef<HTMLDivElement>(null);
@@ -144,6 +213,8 @@ export function Queries({ report }: { report: Report }) {
     figures: figures(report, query),
     search: `${query.text} ${query.id} ${query.object_name ?? ""}`.toLowerCase(),
   })), [report, workload]);
+  // A column of dashes says nothing: the trend shows only when some query has enough readings to draw one.
+  const showTrend = useMemo(() => entries.some(({ query }) => hasSparkline(query, workload?.timeline)), [entries, workload]);
   const rows = useMemo(() => {
     const q = deferredFilter.trim().toLowerCase();
     return entries.filter((entry) => !q || entry.search.includes(q))
@@ -186,7 +257,10 @@ export function Queries({ report }: { report: Report }) {
   // Per-day only over windows long enough to mean it; measured totals otherwise. A burst, or fewer runs than days, is
   // its count, with when it ran (`figures`).
   const rates = honest(report);
-  const resourceSort = isResourceMeasure(sort) ? sort : null;
+  const chooseMeasure = (item: ResourceMeasure) => {
+    setMeasure(item);
+    setSort(item);
+  };
 
   return (
     <div className="split">
@@ -194,66 +268,52 @@ export function Queries({ report }: { report: Report }) {
         <div className="toolbar">
           <label className="search">
             <Search size={13} />
-            <input ref={searchRef} value={filter} placeholder={t("ui.queries.filter")} onChange={(e) => setFilter(e.target.value)} />
+            <input ref={searchRef} value={filter} placeholder={t("ui.queries.filter")} aria-label={t("ui.queries.filter")} onChange={(e) => setFilter(e.target.value)} />
           </label>
-          {availableMeasures.length > 0 && <label>{t("ui.queries.rank")} <select value={sort} onChange={e => setSort(e.target.value as SortKey)}>
-            {(["share", ...availableMeasures, "runs", "avg", "max", "rows", "reads"] as const).map(key =>
-              <option key={key} value={key}>{isResourceMeasure(key) ? resourceLabel(key) : t(`ui.queries.col.${key}`)}</option>)}
-          </select></label>}
           <span className="spacer" />
-          <span className="muted">
-            {t("ui.queries.shown", { n: workload.query_count, shown: String(rows.length), total: count(workload.query_count), source: workloadSource(workload) })}
+          <span className="muted queries-count">
+            {rows.length === workload.query_count
+              ? t("ui.queries.count_all", { n: workload.query_count, total: count(workload.query_count) })
+              : t("ui.queries.count", { n: workload.query_count, shown: count(rows.length), total: count(workload.query_count) })}
           </span>
         </div>
         <div className="table-wrap" ref={tableRef}>
-          <table className="grid">
+          <table className="grid queries-table">
             <thead>
               <tr>
                 <SortHeader field="share" selected={sort} onSort={setSort} label={t("ui.queries.col.share")} />
-                <th className="col-query">{t("ui.queries.col.query")}</th>
-                <th className="col-trend" title={t("ui.queries.col.trend_title")}>
-                  {t("ui.queries.col.trend")}
-                </th>
-                {resourceSort && <th scope="col" aria-sort="descending" className="r">{resourceLabel(resourceSort)}</th>}
+                <th scope="col" className="col-query">{t("ui.queries.col.query")}</th>
+                {showTrend && <th scope="col" className="col-trend" title={t("ui.queries.col.trend_title")}>{t("ui.queries.col.trend")}</th>}
+                {measure && <MeasureHeader measure={measure} measures={availableMeasures} selected={sort} onSort={setSort} onChoose={chooseMeasure} />}
                 {COLUMNS.map((c) => (
                   <SortHeader key={c.key} field={c.key} optional={c.optional} selected={sort} onSort={setSort}
-                    label={columnLabel(c.key, storageEntries)}
-                    title={c.key === "reads" && storageEntries ? t("ui.queries.col.entries_title") : c.key === "runs" && !rates.perDay ? t("ui.queries.col.runs_title", { suffix: rates.suffix }) : undefined}
-                  />
+                    label={columnLabel(c.key, storageEntries, rates.runsHeader)} title={columnTitle(c.key, storageEntries, rates)} />
                 ))}
               </tr>
             </thead>
             <tbody>
               {pageRows.map(({ query: q, position, figures: f }) => {
                 const addressable = byId(q.id) === q;
-                const share = f.share;
                 return (
                   <tr key={position} aria-disabled={!addressable || undefined} className={`row ${q === current ? "selected" : ""}`} onClick={addressable ? () => setState({ query: q.id }) : undefined}>
                     <td>
                       <span className="sharecell" title={f.over ? t("ui.common.over", { over: f.over }) : undefined}>
                         <span className="bar">
-                          <span style={{ width: `${Math.max(2, Math.sqrt(share) * 100)}%`, background: f.shareBand ? `var(--${f.shareBand})` : undefined }} />
+                          <span style={{ width: `${Math.max(2, Math.sqrt(f.share) * 100)}%`, background: f.shareBand ? `var(--${f.shareBand})` : undefined }} />
                         </span>
-                        <span className="num">{percent(share)}</span>
+                        <span className="num">{percent(f.share)}</span>
                       </span>
                     </td>
                     <td className="sqlcell col-query">
                       <QueryCell q={q} />
                     </td>
-                    <td className="trendcell col-trend">
-                      <Sparkline query={q} timeline={workload.timeline} alert={addressable && regressed.has(q.id)} />
-                    </td>
-                    {resourceSort && <td className="r">{formatResource(q, resourceSort)}</td>}
-                    <td className="r">
-                      {f.said != null ? (
-                        <span className={rates.perDay ? "muted" : undefined} title={f.said}>
-                          {f.activity?.incomplete ? "≥ " : ""}
-                          {f.activity ? t("ui.queries.runs_observed", { runs: count(f.runs) }) : rates.perDay ? t("ui.queries.runs_in_all", { runs: count(f.runs) }) : count(f.runs)}
-                        </span>
-                      ) : (
-                        <span title={f.over ? t("ui.common.over", { over: f.over }) : undefined}>{f.perDay ? t("ui.queries.runs_per_day", { runs: count(f.runs) }) : count(f.runs)}</span>
-                      )}
-                    </td>
+                    {showTrend && (
+                      <td className="trendcell col-trend">
+                        <Sparkline query={q} timeline={workload.timeline} alert={addressable && regressed.has(q.id)} />
+                      </td>
+                    )}
+                    {measure && <td className="r">{formatResource(q, measure)}</td>}
+                    <td className="r"><RunsCell f={f} perDay={rates.perDay} /></td>
                     <td className="r">{duration(f.mean)}</td>
                     <td className="r col-optional">{duration(q.max_time_ms)}</td>
                     <td className="r col-optional">{q.rows != null && q.executions > 0 ? count(q.rows / q.executions) : "—"}</td>
@@ -278,73 +338,174 @@ export function Queries({ report }: { report: Report }) {
   );
 }
 
-type DetailTab = "summary" | "plan" | "history";
+type DetailTab = "summary" | "plan";
 const TAB_KEY = "culprit.query.tab";
 
 function rememberedTab(): DetailTab {
-  return rememberedChoice<DetailTab>(TAB_KEY, "summary", ["summary", "plan", "history"]);
+  return rememberedChoice<DetailTab>(TAB_KEY, "summary", ["summary", "plan"]);
 }
 
-/** Open Queries on this tab next time it shows a query (the dashboard opens a query on its plan). */
-export function rememberQueryTab(tab: DetailTab): void {
-  remember(TAB_KEY, tab);
+/** Open Queries on this tab next time it shows a query (the dashboard opens a query on its plan). The plans a query
+ * used are listed on its Plan tab, so "history" opens that. */
+export function rememberQueryTab(tab: DetailTab | "history"): void {
+  remember(TAB_KEY, tab === "history" ? "plan" : tab);
 }
 
 export function initialQueryPlanId(query: QueryStat): string | null {
   return query.plan_history?.kind === "cache" ? null : query.plan_id ?? query.plans[0]?.id ?? null;
 }
 
+/** The statement, a few lines of it until asked for the rest. */
+function Statement({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.split("\n").length > 5 || text.length > 360;
+  return (
+    <section className="qd-statement">
+      <div className={`codeblock qd-sql ${long && !open ? "clamped" : ""}`}>
+        <Sql text={text} />
+      </div>
+      {long && (
+        <button type="button" className="btn ghost small qd-sql-more" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {open ? t("ui.queries.statement_less") : t("ui.queries.statement_more")}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function Metric({ value, label }: { value: string; label: string }) {
+  return (
+    <div className="qd-metric">
+      <div className="qd-metric-value">{value}</div>
+      <div className="qd-metric-label" title={label}>{label}</div>
+    </div>
+  );
+}
+
+/** The runs figure in the unit the table uses: a daily rate, the latest interval, or a count over the window. */
+function runsMetric(stated: Figures, rates: Honest): { value: string; label: string } {
+  const value = runsFigure(stated);
+  if (stated.activity) return { value, label: t("ui.queries.metric.runs_observed") };
+  if (stated.perDay) return { value, label: t("ui.queries.metric.runs_per_day") };
+  if (stated.over || stated.said != null) return { value, label: t("ui.queries.metric.runs_count", { n: stated.runs }) };
+  return { value, label: t("ui.queries.metric.runs_over", { suffix: rates.suffix }) };
+}
+
+/** Share, runs, average, slowest and per-run work, each a number over a short label. */
+function QueryMetrics({ query, stated, rates, readsLabel }: { query: QueryStat; stated: Figures; rates: Honest; readsLabel: string }) {
+  const runs = runsMetric(stated, rates);
+  const perRun = (total: number) => count(total / Math.max(1, query.executions));
+  return (
+    <div className="qd-metrics">
+      <Metric value={percent(stated.share)} label={t("ui.queries.metric.share")} />
+      <Metric value={runs.value} label={runs.label} />
+      <Metric value={duration(stated.mean)} label={t("ui.queries.metric.average")} />
+      <Metric value={duration(query.max_time_ms)} label={t("ui.queries.metric.slowest")} />
+      {query.rows != null && <Metric value={perRun(query.rows)} label={t("ui.queries.metric.rows")} />}
+      {query.logical_reads != null && <Metric value={perRun(query.logical_reads)} label={readsLabel} />}
+    </div>
+  );
+}
+
+/** How the figures above were counted: the window, the run burst, an interval too short for a rate. */
+function CountingNotes({ stated, window }: { stated: Figures; window: string }) {
+  const over = stated.over;
+  const notes = [
+    stated.said != null && <p key="said">{t("ui.queries.runs_said", { said: stated.said })}</p>,
+    over && (
+      <p key="over">
+        {stated.activity
+          ? stated.totals
+            ? t("ui.queries.over.activity_totals", { over, totals: stated.totals, window })
+            : t("ui.queries.over.activity", { over, window })
+          : stated.totals
+            ? t("ui.queries.over.all_totals", { over, totals: stated.totals, window })
+            : t("ui.queries.over.all", { over, window })}
+      </p>
+    ),
+    stated.activity && <p key="activity">{stated.activity.incomplete ? t("ui.queries.activity.evicted") : t("ui.queries.activity.short")}</p>,
+    stated.activity && !over && <p key="cumulative">{t("ui.queries.activity.cumulative", { window })}</p>,
+  ].filter(Boolean);
+  return notes.length > 0 ? <AboutFold>{notes}</AboutFold> : null;
+}
+
+function RelatedFindings({ findings }: { findings: Finding[] }) {
+  if (findings.length === 0) return null;
+  return (
+    <section>
+      <h3>{t("ui.queries.findings")}</h3>
+      {findings.map((f) => (
+        <button type="button" key={f.id} className="frow" onClick={() => setState({ view: "overview", finding: f.id })}>
+          <span className={`sev ${f.severity}`} />
+          <span className="title">{f.title}</span>
+          <span />
+        </button>
+      ))}
+    </section>
+  );
+}
+
+function RequestGroups({ requests }: { requests: NonNullable<QueryStat["requests"]> }) {
+  return (
+    <section>
+      <h3>{t("ui.queries.requests.heading")}</h3>
+      <p>{t("ui.queries.requests.summary", { requestCount: requests.requests, requests: count(requests.requests), repeatedCount: requests.repeated_requests, repeated: count(requests.repeated_requests), callCount: requests.most_calls, calls: count(requests.most_calls) })}</p>
+      <AboutFold><p>{requests.sample_truncated ? t("ui.queries.requests.note_partial") : t("ui.queries.requests.note")}</p></AboutFold>
+    </section>
+  );
+}
+
+type Severity = "high" | "medium" | "low";
+
+function worstSeverity(items: { severity: Severity }[]): Severity | null {
+  if (items.some((i) => i.severity === "high")) return "high";
+  if (items.some((i) => i.severity === "medium")) return "medium";
+  return items.length ? "low" : null;
+}
+
 function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
   const w = report.snapshot.workload!;
+  const engine = report.snapshot.server.engine;
   // Share, runs and average as the report states them: over Culprit's scans where they measured it, with the totals
   // since the source began counting beside them where those differ twofold.
   const stated = figures(report, query);
-  const share = stated.share;
-  const rates = honest(report);
-  // A burst, or fewer runs than days: its count and when it ran ("runs on Oct 11, 15:51–15:55 UTC").
-  const ran = stated.said;
   const related = report.findings.filter((f) => f.queries.some((r) => r.id === query.id));
   const focus = related.flatMap((f) => f.queries.filter((r) => r.id === query.id).map((r) => r.plan_node)).find((n) => n != null) ?? null;
   const [tab, setTab] = useState<DetailTab>(rememberedTab);
   const [planId, setPlanId] = useState<string | null>(() => initialQueryPlanId(query));
   const insights = query.plan?.insights?.items ?? [];
-  const worst = insights.find((i) => i.severity === "high") ? "high" : insights.find((i) => i.severity === "medium") ? "medium" : insights.length ? "low" : null;
+  const worst = worstSeverity(insights);
 
-  const choose = (next: DetailTab, id = planId) => {
-    if (next === "plan" && next !== tab) askForPlanRead([report.snapshot.connection, report.snapshot.id, query.id, id, "plan"]);
+  const choose = (next: DetailTab) => {
+    if (next === "plan" && next !== tab) askForPlanRead([report.snapshot.connection, report.snapshot.id, query.id, planId, "plan"]);
     if (next !== "plan") retirePlanRead();
     setTab(next);
     remember(TAB_KEY, next);
   };
   useHotkeys({ p: () => choose(tab === "plan" ? "summary" : "plan") });
 
-  const tabs: { tab: DetailTab; label: string; extra?: React.ReactNode; hint?: string }[] = [
+  const tabs: { tab: DetailTab; label: string; extra?: ReactNode }[] = [
     { tab: "summary", label: t("ui.queries.tab.summary") },
-    {
-      tab: "plan",
-      label: t("ui.queries.tab.plan"),
-      hint: "P",
-      extra: insights.length > 0 ? <span className={`tab-count ${worst}`}>{insights.length}</span> : null,
-    },
-    { tab: "history", label: t("ui.queries.tab.history"), extra: query.plans.length > 1 ? <span className="tab-count">{query.plans.length}</span> : null },
+    { tab: "plan", label: t("ui.queries.tab.plan"), extra: insights.length > 0 ? <span className={`tab-count ${worst}`}>{insights.length}</span> : null },
   ];
 
   return (
     <div className="detail query-detail">
       <div className="qd-head">
-        <div className="crumbs">
-          <span className="tag mono">{t("ui.queries.query_id", { id: query.id })}</span>
-          {query.object_name && <span className="tag mono">{query.object_name}</span>}
-          {query.plans.length > 1 && <span className="tag medium">{t("ui.queries.plan_count", { n: query.plans.length, count: String(query.plans.length) })}</span>}
-          <span style={{ flex: 1 }} />
-          <OpenQueryInEditor engine={report.snapshot.server.engine} query={query} />
+        <div className="qd-title-row">
+          <h2 className="qd-title" title={oneLine(query.text)}>{queryLabel(query) ?? t("ui.queries.untitled")}</h2>
+          <OpenQueryInEditor engine={engine} query={query} />
+        </div>
+        <div className="qd-meta">
+          {query.object_name && <span className="tag mono" title={query.object_name}>{query.object_name}</span>}
+          <Id value={query.id} label={t("ui.queries.copy_id")} />
         </div>
         <div className="qd-tabs" role="tablist" aria-label={t("ui.queries.detail")} onKeyDown={tabListKeys}>
           {tabs.map((item) => (
-            <button type="button" key={item.tab} role="tab" aria-selected={tab === item.tab} tabIndex={tab === item.tab ? 0 : -1} className={`qd-tab ${tab === item.tab ? "on" : ""}`} onClick={() => choose(item.tab)}>
+            <button type="button" key={item.tab} role="tab" aria-selected={tab === item.tab} tabIndex={tab === item.tab ? 0 : -1}
+              className={`qd-tab ${tab === item.tab ? "on" : ""}`} onClick={() => choose(item.tab)}>
               {item.label}
               {item.extra}
-              {item.hint && <span className="kbd">{item.hint}</span>}
             </button>
           ))}
         </div>
@@ -352,147 +513,90 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
       <div className="qd-body">
         {tab === "summary" && (
           <>
-            <section style={{ marginTop: 4 }}>
-              <div className="metrics">
-                <Metric value={percent(share)} label={t("ui.queries.metric.share")} />
-                {stated.activity ? (
-                  <Metric value={`${stated.activity.incomplete ? "≥ " : ""}${count(stated.runs)}`} label={t("ui.queries.metric.runs_observed")} />
-                ) : ran != null ? (
-                  <Metric label={ran} />
-                ) : stated.over ? (
-                  <Metric value={count(stated.runs)} label={stated.perDay ? t("ui.queries.metric.runs_per_day") : t("ui.queries.metric.runs_count", { n: stated.runs })} />
-                ) : (
-                  <Metric value={count(stated.runs)} label={t("ui.queries.metric.runs_over", { suffix: rates.suffix })} />
-                )}
-                <Metric value={duration(stated.mean)} label={t("ui.queries.metric.average")} />
-                <Metric value={duration(query.max_time_ms)} label={t("ui.queries.metric.slowest")} />
-                {query.rows != null && <Metric value={count(query.rows / Math.max(1, query.executions))} label={t("ui.queries.metric.rows")} />}
-                {query.logical_reads != null && <Metric value={count(query.logical_reads / Math.max(1, query.executions))} label={t(readLabels[statementMetrics(report.snapshot.server.engine).reads])} />}
-              </div>
-              {stated.over && (
-                <p className="muted">
-                  {stated.activity
-                    ? stated.totals
-                      ? t("ui.queries.over.activity_totals", { over: stated.over, totals: stated.totals, window: windowPhrase(w) })
-                      : t("ui.queries.over.activity", { over: stated.over, window: windowPhrase(w) })
-                    : stated.totals
-                      ? t("ui.queries.over.all_totals", { over: stated.over, totals: stated.totals, window: windowPhrase(w) })
-                      : t("ui.queries.over.all", { over: stated.over, window: windowPhrase(w) })}
-                </p>
-              )}
-              {stated.activity && (
-                <p className="muted">
-                  {stated.said}. {stated.activity.incomplete ? t("ui.queries.activity.evicted") : t("ui.queries.activity.short")}{" "}
-                  {!stated.over && t("ui.queries.activity.cumulative", { window: windowPhrase(w) })}
-                </p>
-              )}
+            <Statement text={query.text} />
+            <section>
+              <QueryMetrics query={query} stated={stated} rates={honest(report)} readsLabel={t(readLabels[statementMetrics(engine).reads])} />
+              <CountingNotes stated={stated} window={windowPhrase(w)} />
             </section>
-            {insights.length > 0 && (
+            <RelatedFindings findings={related} />
+            {worst && (
               <button type="button" className={`plan-teaser ${worst}`} onClick={() => choose("plan")}>
                 <span className="pt-label">{t("ui.queries.in_the_plan")}</span>
                 <span className="pt-title">{insights[0]!.title}</span>
-                {insights.length > 1 && <span className="muted">{t("ui.common.more", { count: insights.length - 1 })}</span>}
                 <span className="pt-go">
                   {t("ui.queries.open_the_plan")} <span className="kbd">P</span>
                 </span>
               </button>
             )}
             {w.timeline && query.trend && <QueryTrend query={query} timeline={w.timeline} onSince={compareSince} />}
-            <RuntimeSpread query={query} engine={report.snapshot.server.engine} windowed={w.windowed} product={report.snapshot.server.product} kind={workloadKind(w)} />
-            {query.requests && <section>
-              <h3>{t("ui.queries.requests.heading")}</h3>
-              <p>{t("ui.queries.requests.summary", { requestCount: query.requests.requests, requests: count(query.requests.requests), repeatedCount: query.requests.repeated_requests, repeated: count(query.requests.repeated_requests), callCount: query.requests.most_calls, calls: count(query.requests.most_calls) })}</p>
-              <p className="muted">{query.requests.sample_truncated ? t("ui.queries.requests.note_partial") : t("ui.queries.requests.note")}</p>
-            </section>}
+            <RuntimeSpread query={query} engine={engine} windowed={w.windowed} product={report.snapshot.server.product} kind={workloadKind(w)} />
+            {query.requests && <RequestGroups requests={query.requests} />}
             <QueryCostsPanel report={report} query={query} />
             <NativeQueryWork query={query} target={report.snapshot.identity ?? null} />
-            {related.length > 0 && (
-              <section>
-                <h3>{t("ui.queries.findings")}</h3>
-                {related.map((f) => (
-                  <button type="button" key={f.id} className="frow" onClick={() => setState({ view: "overview", finding: f.id })}>
-                    <span className={`sev ${f.severity}`} />
-                    <span className="title">{f.title}</span>
-                    <span />
-                  </button>
-                ))}
-              </section>
-            )}
-            <section>
-              <h3>{t("ui.queries.statement")}</h3>
-              <div className="codeblock">
-                <Sql text={query.text} />
-              </div>
-            </section>
           </>
         )}
         {tab === "plan" && <QueryPlans key={query.id} report={report} query={query} focus={focus} planId={planId} setPlanId={setPlanId} />}
-        {tab === "history" && <PlanHistory query={query} planId={planId} onOpen={(id) => (setPlanId(id), choose("plan", id))} />}
       </div>
     </div>
   );
 }
 
-function Metric({ value, label }: { value?: string; label: string }) {
+type PlanState = { status: "idle" } | { status: "loading" } | { status: "ready"; plan: Plan } | { status: "error"; error: ApiError; nativeDetail?: string };
+
+/** A first or last seen time as recorded; sources that write no zone mean UTC. */
+function recordedAt(text: string | null | undefined): string | null {
+  if (!text) return null;
+  return /[zZ]$|[+-]\d\d:?\d\d$/.test(text) ? text : `${text.replace(" ", "T")}Z`;
+}
+
+/** When a plan was in use: first to last seen where both are known, else when it was last seen. */
+function VariantSeen({ variant }: { variant: PlanVariant }) {
+  const first = recordedAt(variant.first_seen);
+  const last = recordedAt(variant.last_seen);
+  if (!last) return null;
   return (
-    <div className="metric">
-      {value != null && <div className="value">{value}</div>}
-      <div className="label">{label}</div>
+    <span className="muted">
+      {" · "}
+      {first
+        ? <TimedText message={key("ui.queries.variant_seen")} times={{ first, last }} />
+        : <TimedText message={key("ui.queries.last_seen")} times={{ time: last }} />}
+    </span>
+  );
+}
+
+/** The plans a query used, one button each; the one that took the most time first. */
+function PlanVariants({ query, planId, onChoose }: { query: QueryStat; planId: string | null; onChoose: (id: string | null) => void }) {
+  const variants = query.plans;
+  const cachedHistory = query.plan_history?.kind === "cache";
+  if (variants.length < 2 && !(cachedHistory && variants.length > 0)) return null;
+  const best = variants.length > 1 ? Math.min(...variants.map((v) => v.mean_time_ms)) : null;
+  return (
+    <div className="plan-variants" role="group" aria-label={t("ui.queries.plans")}>
+      {cachedHistory && <button type="button" className={`variant ${planId === null ? "on" : ""}`} aria-pressed={planId === null} onClick={() => onChoose(null)}>
+        <span className="v-name">{t("ui.queries.current_estimate")}</span>
+        <span className="v-stats">{t("ui.queries.current_estimate_detail")}</span>
+      </button>}
+      {variants.map((v, i) => (
+        <button type="button" key={v.id} className={`variant ${planId === v.id ? "on" : ""}`} aria-pressed={planId === v.id} onClick={() => onChoose(v.id)}>
+          <span className="v-name">
+            {t("ui.queries.plan_name", { id: v.id })}
+            {i === 0 && <span className="tag">{cachedHistory ? t("ui.queries.most_retained_time") : t("ui.queries.most_time")}</span>}
+            <PlanForcingStatus isForced={v.is_forced} />
+          </span>
+          <span className="v-stats">
+            {withElements(t("ui.queries.variant_stats", { duration: slot(0), n: v.executions, runs: count(v.executions) }), [
+              <b key="avg" className={!cachedHistory && best != null && v.mean_time_ms > best * 2 ? "slow" : ""}>{duration(v.mean_time_ms)}</b>,
+            ])}
+            <VariantSeen variant={v} />
+          </span>
+        </button>
+      ))}
+      {query.plan_history && (
+        <InfoTip label={t("ui.queries.about_plans")} text={[query.plan_history.source.text, query.plan_history.note.text]} />
+      )}
     </div>
   );
 }
-
-/** The plans the engine kept for this query, best first by average time, and when each was used. */
-function PlanHistory({ query, planId, onOpen }: { query: QueryStat; planId: string | null; onOpen: (id: string) => void }) {
-  if (query.plans.length === 0) {
-    return <div className="empty" style={{ padding: 30 }}>{query.plan_history ? t("ui.queries.history.none_retained", { note: query.plan_history.note.text }) : t("ui.queries.history.none")}</div>;
-  }
-  const best = Math.min(...query.plans.map((v) => v.mean_time_ms));
-  return (
-    <section>
-      <h3>
-        {t("ui.queries.history.heading")} <span className="muted">{query.plans.length}</span>
-      </h3>
-      {query.plan_history && <p className="muted">{query.plan_history.source.text}. {query.plan_history.note.text}</p>}
-      <table className="grid history-table">
-        <thead>
-          <tr>
-            <th>{t("ui.queries.history.plan")}</th>
-            <th className="r">{t("ui.queries.history.average")}</th>
-            <th className="r">{t("ui.queries.history.runs")}</th>
-            <th>{t("ui.queries.history.first_seen")}</th>
-            <th>{t("ui.queries.history.last_seen")}</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {query.plans.map((v, i) => (
-            <tr key={v.id} className={`row ${planId === v.id ? "selected" : ""}`} onClick={() => onOpen(v.id)}>
-              <td>
-                <b style={query.plan_history?.kind === "cache" ? { display: "block" } : undefined}>{t("ui.queries.plan_name", { id: v.id })}</b>
-                {i === 0 && <span className="tag" style={{ marginLeft: query.plan_history?.kind === "cache" ? 0 : 6 }}>{query.plan_history?.kind === "cache" ? t("ui.queries.most_retained_time") : t("ui.queries.most_time")}</span>}
-                <PlanForcingStatus isForced={v.is_forced} />
-              </td>
-              <td className={`r ${query.plan_history?.kind !== "cache" && query.plans.length > 1 && v.mean_time_ms > best * 2 ? "slow" : ""}`}>{duration(v.mean_time_ms)}</td>
-              <td className="r">{count(v.executions)}</td>
-              <td className="muted" title={v.first_seen ? seenAt(v.first_seen).full : undefined}>
-                {v.first_seen ? seenAt(v.first_seen).short : "—"}
-              </td>
-              <td className="muted" title={v.last_seen ? seenAt(v.last_seen).full : undefined}>
-                {v.last_seen ? seenAt(v.last_seen).short : "—"}
-              </td>
-              <td className="r">
-                <span className="link">{t("ui.common.open_plan")} →</span>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
-  );
-}
-
-type PlanState = { status: "idle" } | { status: "loading" } | { status: "ready"; plan: Plan } | { status: "error"; error: ApiError; nativeDetail?: string };
 
 /** Every plan the engine kept for the query, its numbers, and the selected one drawn as a diagram or a tree. */
 function QueryPlans(props: { report: Report; query: QueryStat; focus: number | null; planId: string | null; setPlanId: (id: string | null) => void }) {
@@ -553,7 +657,6 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
     setLook(next);
     rememberLook(next);
   };
-  const best = variants.length > 1 ? Math.min(...variants.map((v) => v.mean_time_ms)) : null;
   const [comparing, setComparing] = useState(false);
   const [comparisonFailure, setComparisonFailure] = useState<{ selection: string; error: ApiError; nativeDetail: string } | null>(null);
   const comparisonRequests = useRef(new LatestRequest()).current;
@@ -566,8 +669,10 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const origin = t("ui.queries.origin", { connection, id: query.id });
-  const nameOf = (id: string | null) => (id ? t("ui.queries.plan_name", { id }) : t("ui.queries.query_name", { id: query.id }));
+  // Plans opened in the Plans library are named by the statement (verb and table, no values), not by its id.
+  const statement = queryLabel(query, { predicate: false }) ?? t("ui.queries.untitled");
+  const origin = connection;
+  const nameOf = (id: string | null) => (id ? t("ui.queries.plan_named", { id, query: statement }) : statement);
   const planOrigin = (id: string | null) => ({ connection, reportId, queryId, planId: id });
   const comparisonOrigin = (plan: Plan) => {
     const history = query.plan_history;
@@ -623,72 +728,49 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
     : evidencePresentation(report.snapshot.server.engine).retained_actual_plans
       ? (report.snapshot.workload ? workloadSource(report.snapshot.workload) : t("ui.queries.tab.plan"))
       : t("ui.queries.estimated_plan");
+  const ready = source === "plan" && state.status === "ready" ? state.plan : null;
+  const chooseSource = (next: PlanSource) => {
+    if (next === source) return;
+    retirePlanRead();
+    if (next === "actual") askForPlanRead([connection, reportId, queryId, planId, "actual"]);
+    setSource(next);
+    retireComparison();
+    if (next === "actual") setLoaded((previous) => previous.state.status === "error"
+      ? { ...previous, state: { status: "error", error: previous.state.error } } : previous);
+  };
+
+  // Opening in Plans and comparing are occasional: they wait behind one menu at the end of the header line.
+  const controls = (
+    <>
+      {measuresRuns(report.snapshot.server.engine) && <PlanSourceToggle value={source} onChange={chooseSource} />}
+      <LookToggle look={look} onChange={chooseLook} />
+      {(ready || variants.length > 1) && (
+        <Menu label={t("ui.queries.plan_actions")} title={t("ui.queries.plan_actions")} triggerClassName="btn icon ghost" align="end"
+          trigger={comparing ? <span className="spinner small" /> : <Ellipsis size={14} />}>
+          {ready && (
+            <MenuItem icon={<SquareArrowOutUpRight size={13} />}
+              onSelect={() => addPlan(ready, nameOf(planId), origin, { source: planOrigin(planId), comparisonSource: comparisonOrigin(ready), query: planQuery ? { ...planQuery, plan_id: planId } : undefined })}>
+              {t("ui.queries.open_in_plans")}
+            </MenuItem>
+          )}
+          {variants.length > 1 && (
+            <MenuItem icon={<GitCompareArrows size={13} />} disabled={comparing} onSelect={() => void compareVariants()}>
+              {t("ui.queries.compare_plans")}
+            </MenuItem>
+          )}
+        </Menu>
+      )}
+    </>
+  );
 
   return (
-    <section>
-      <h3 className="plan-bar">
-        {variants.length > 1 ? (
-          <>
-            {t("ui.queries.plans")} <span className="muted">{variants.length}</span>
-          </>
-        ) : (
-          <span className="muted plan-source">{sourceLabel}</span>
-        )}
-        <span className="actions">
-          {variants.length > 1 && (
-            <button type="button" className="btn ghost" disabled={comparing} title={t("ui.queries.compare_title")} onClick={compareVariants}>
-              {comparing ? <span className="spinner" style={{ width: 11, height: 11 }} /> : <GitCompareArrows size={13} />} {t("ui.common.compare")}
-            </button>
-          )}
-          {state.status === "ready" && (
-            <button type="button" className="btn ghost" title={t("ui.queries.open_in_plans_title")} onClick={() => addPlan(state.plan, nameOf(planId), origin, { source: planOrigin(planId), comparisonSource: comparisonOrigin(state.plan), query: planQuery ? { ...planQuery, plan_id: planId } : undefined })}>
-              <SquareArrowOutUpRight size={13} /> {t("ui.queries.open_in_plans")}
-            </button>
-          )}
-          {measuresRuns(report.snapshot.server.engine) && <PlanSourceToggle value={source} onChange={(next) => {
-            if (next === source) return;
-            retirePlanRead();
-            if (next === "actual") askForPlanRead([connection, reportId, queryId, planId, "actual"]);
-            setSource(next);
-            retireComparison();
-            if (next === "actual") setLoaded((previous) => previous.state.status === "error"
-              ? { ...previous, state: { status: "error", error: previous.state.error } } : previous);
-          }} />}
-          <LookToggle look={look} onChange={chooseLook} />
-        </span>
-      </h3>
-      {cachedHistory && <p className="muted">{query.plan_history!.source.text}. {query.plan_history!.note.text}</p>}
-      {(variants.length > 1 || (cachedHistory && variants.length > 0)) && (
-        <div className="plan-variants">
-          {cachedHistory && <button type="button" className={`variant ${planId === null ? "on" : ""}`} onClick={() => requestPlan(null)}>
-            <span className="v-name">{t("ui.queries.current_estimate")}</span>
-            <span className="v-stats">{t("ui.queries.current_estimate_detail")}</span>
-          </button>}
-          {variants.map((v, i) => (
-            <button type="button" key={v.id} className={`variant ${planId === v.id ? "on" : ""}`} onClick={() => requestPlan(v.id)}>
-              <span className="v-name">
-                {t("ui.queries.plan_name", { id: v.id })}
-                {i === 0 && <span className="tag" style={{ marginLeft: 6 }}>{cachedHistory ? t("ui.queries.most_retained_time") : t("ui.queries.most_time")}</span>}
-                <PlanForcingStatus isForced={v.is_forced} />
-              </span>
-              <span className="v-stats">
-                {withElements(t("ui.queries.variant_stats", { duration: slot(0), n: v.executions, runs: count(v.executions) }), [
-                  <b key="avg" className={!cachedHistory && best != null && v.mean_time_ms > best * 2 ? "slow" : ""}>{duration(v.mean_time_ms)}</b>,
-                ])}
-                {v.last_seen && (
-                  <span className="muted" title={seenAt(v.last_seen).full}>
-                    {" "}
-                    · {t("ui.queries.last_seen", { time: seenAt(v.last_seen).short })}
-                  </span>
-                )}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-      {source === "actual" && <LastActualRun connection={connection} engine={report.snapshot.server.engine} query={query} planId={planId} reportId={report.snapshot.id} look={look} />}
+    <section className="query-plans">
+      <PlanVariants query={query} planId={planId} onChoose={requestPlan} />
+      {source === "actual" && <LastActualRun connection={connection} engine={report.snapshot.server.engine} query={query} planId={planId} reportId={report.snapshot.id} look={look} actions={controls} />}
+      {ready && <PlanSurface key={`${query.id}-${planId}`} plan={ready} query={planQuery ? { ...planQuery, plan_id: planId } : undefined} focus={planId === capturedId ? focus : null} look={look} actions={controls} kindLabel={sourceLabel} />}
+      {source === "plan" && !ready && <PlanHead kindLabel={sourceLabel} actions={controls} />}
       {source === "plan" && state.status === "loading" && (
-        <div className="empty" style={{ padding: 30 }}>
+        <div className="empty query-plans-loading">
           <div className="spinner" />
           {t("ui.queries.loading_plan")}
         </div>
@@ -703,13 +785,6 @@ function QueryPlans(props: { report: Report; query: QueryStat; focus: number | n
           </div>
         </div>
       )}
-      {source === "plan" && state.status === "ready" && <PlanSurface key={`${query.id}-${planId}`} plan={state.plan} query={planQuery ? { ...planQuery, plan_id: planId } : undefined} focus={planId === capturedId ? focus : null} look={look} />}
     </section>
   );
-}
-
-/** A first or last seen time as people say it ("today 3:55 PM"); sources that write no zone mean UTC. */
-function seenAt(text: string): { short: string; full: string } {
-  const iso = /[zZ]$|[+-]\d\d:?\d\d$/.test(text) ? text : `${text.replace(" ", "T")}Z`;
-  return when(iso);
 }

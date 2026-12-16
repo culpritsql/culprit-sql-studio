@@ -27,7 +27,7 @@
   align-items: center;
   justify-content: center;
   border: 2px dashed var(--focus);
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   background: color-mix(in srgb, var(--surface) 86%, transparent);
   color: var(--link);
   font-weight: 600;
@@ -83,7 +83,7 @@
   position: relative;
   display: flex;
   align-items: flex-start;
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   border: 1px solid transparent;
 }
 
@@ -136,7 +136,8 @@
   opacity: 0;
 }
 
-.plan-row:hover .plan-row-remove {
+.plan-row:hover .plan-row-remove,
+.plan-row:focus-within .plan-row-remove {
   opacity: 1;
 }
 
@@ -178,7 +179,7 @@
   gap: 12px;
   padding: 28px 30px 24px;
   border: 1px dashed var(--border-strong);
-  border-radius: 14px;
+  border-radius: var(--r-lg);
   background: var(--surface);
 }
 
@@ -212,7 +213,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   overflow: hidden;
 }
 
@@ -258,6 +259,10 @@
   gap: 8px;
 }
 
+.plans-head-text {
+  min-width: 0;
+}
+
 .plans-head h2 {
   margin: 0;
   font-size: var(--fs-heading);
@@ -276,7 +281,7 @@
   max-height: 64px;
   overflow: hidden;
   padding: 8px 12px;
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   background: var(--code-bg);
   font-size: var(--fs-meta);
   cursor: pointer;
@@ -313,11 +318,11 @@
   justify-content: center;
   width: 18px;
   height: 18px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   background: var(--text);
   color: var(--text-inverse);
   font-size: var(--fs-micro);
-  font-weight: 700;
+  font-weight: 600;
   flex: none;
 }
 
@@ -338,7 +343,7 @@
   max-width: 300px;
   height: 28px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--border-strong);
   background: var(--raised);
   color: var(--text);
@@ -352,7 +357,7 @@
   gap: 12px;
   padding: 14px 16px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--surface);
 }
 
@@ -396,7 +401,7 @@
 
 .diff-ratio {
   padding: 3px 8px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   font-size: var(--fs-meta);
   font-weight: 600;
   background: var(--sunken);
@@ -434,7 +439,7 @@
   align-items: baseline;
   gap: 8px;
   padding: 5px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   text-align: start;
   font-size: var(--fs-ui);
 }
@@ -448,7 +453,7 @@
 }
 
 .dc-icon {
-  font: 700 var(--fs-meta)/1 var(--mono);
+  font: 600 var(--fs-meta)/1 var(--mono);
   text-align: center;
   color: var(--text-3);
 }
@@ -528,9 +533,9 @@
 
 .pc-mark {
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   font-size: var(--fs-2xs);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
   margin-inline-end: 4px;
 }
 

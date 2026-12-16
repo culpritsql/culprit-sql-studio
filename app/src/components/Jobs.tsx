@@ -8,8 +8,9 @@ import type { ReactNode } from "react";
 import type { JobEntry } from "../gen/JobEntry";
 import type { JobExecutionTime } from "../gen/JobExecutionTime";
 import type { ObservationBody } from "../gen/ObservationBody";
-import { NativeValue } from "./NativeObservationFields";
+import { NativeTime, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
+import { ReadPeriod, When } from "./ui/When";
 
 export type JobsHeaderPresentation = {
   source: string;
@@ -31,7 +32,7 @@ export function Jobs({ evidence, report, presentation }: { evidence: JobsViewEvi
   const sameRead = sameJobRead(evidence, report);
   return <ObservationList collapseEntries source={header.source} report={report}
     scope={header.scope} entriesLabel={t("ui.jobs.inspect")}
-    time={<>{t("ui.memory_failures.read_between", { from: evidence.context.observed_from, until: evidence.context.observed_until })} {header.windowNote}</>}
+    time={<><ReadPeriod from={evidence.context.observed_from} until={evidence.context.observed_until} /> {header.windowNote}</>}
     renderEntry={(entry) => {
       const { row } = entry;
       const original = sources.get(row.source)?.get(row.observation_key);
@@ -53,8 +54,8 @@ function ExecutionFields({ entry, renderLocalTime }: { entry: JobExecution; rend
     <p>{t("ui.jobs.execution.status", { status: entry.status === "in-progress" ? "progress" : entry.status })}</p>
     <p>{entry.placement === "source-qualified-window" ? t("ui.jobs.execution.window_placement") : t("ui.jobs.execution.placement", { placement: entry.placement === "native-local" ? "local" : entry.placement === "no-native-run-identity" ? "unidentified" : entry.placement === "ambiguous-native-identity" ? "ambiguous" : "utc" })}</p>
     <dl>{time.kind === "utc" ? <>
-      <NativeValue label={t("view.jobs.metric.started_at")} value={time.started_at} />
-      <NativeValue label={t("view.jobs.metric.finished_at")} value={time.reported_until ?? t("ui.jobs.not_reported")} />
+      <NativeTime label={t("view.jobs.metric.started_at")} at={time.started_at} />
+      <NativeValue label={t("view.jobs.metric.finished_at")} value={time.reported_until ? <When at={time.reported_until} /> : t("ui.jobs.not_reported")} />
     </> : renderLocalTime(time)}</dl>
   </details>;
 }

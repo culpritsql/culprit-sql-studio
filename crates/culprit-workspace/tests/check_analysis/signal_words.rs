@@ -2077,7 +2077,7 @@ fn guessed_filters_on_mysql_and_mariadb() {
         r#"id: missing-histogram:shop.customers
 title: MySQL guesses how many customers rows match flavor and size: no histogram
 summary: A read from customers filters customers on flavor and size, which no index starts with and no histogram describes, so MySQL assumes a fixed share of rows match (10% for =, a third for ranges); EXPLAIN shows filtered = 3.33%, from those guesses. When the real share is far off, common for status flags and skewed values, it picks the wrong join order or access path. A histogram costs nothing at query time and changes only when you run ANALYZE again.
-impact: 77% of DB time
+impact: 77% of database time
 metric: Columns = flavor, size
 metric: EXPLAIN filtered
 fix: Build a histogram for these columns. It reads the table once; MySQL doesn't refresh it on its own, so run it again after large data changes.
@@ -2088,7 +2088,7 @@ verify: Re-scan: the columns should have histograms, and EXPLAIN ANALYZE should 
 id: missing-histogram:shop.customers
 title: MySQL guesses how many customers rows match flavor and size: no histogram
 summary: 2 of the heaviest queries filter customers on flavor and size, which no index starts with and no histogram describes, so MySQL assumes a fixed share of rows match (10% for =, a third for ranges); EXPLAIN shows filtered = 3.33%, from those guesses. When the real share is far off, common for status flags and skewed values, it picks the wrong join order or access path. A histogram costs nothing at query time and changes only when you run ANALYZE again.
-impact: 86% of DB time
+impact: 86% of database time
 metric: Columns = flavor, size
 metric: EXPLAIN filtered
 fix: Build a histogram for these columns. It reads the table once; MySQL doesn't refresh it on its own, so run it again after large data changes.
@@ -2099,7 +2099,7 @@ verify: Re-scan: the columns should have histograms, and EXPLAIN ANALYZE should 
 id: missing-histogram:shop.customers
 title: MariaDB guesses how many customers rows match flavor and size: no column statistics
 summary: A read from customers filters customers on flavor and size, which no index starts with and no statistics describe, so MariaDB assumes the condition keeps every row (EXPLAIN shows filtered = 100%). When it actually keeps few, common for status flags and skewed values, it picks the wrong join order or access path. Column statistics cost nothing at query time and change only when you run ANALYZE again.
-impact: 77% of DB time
+impact: 77% of database time
 metric: Columns = flavor, size
 metric: EXPLAIN filtered
 fix: Collect a histogram for these columns. MariaDB uses it when use_stat_tables is PREFERABLY_FOR_QUERIES and optimizer_use_condition_selectivity is 4 or more, the defaults since 10.4. Run it again after large data changes.
@@ -2346,7 +2346,7 @@ fn slow_storage_on_postgres_and_mysql() {
         &findings,
         r#"id: slow-storage:29c8f2b507b914764eea66bd3644a92b78733ab9d8c057879df4b95c07d53e93
 title: Recorded reads from table and index files averaged 30 ms
-summary: Reads from table and index files took 30 ms on average across 5.0K reads (this database, since 2026-10-01T00:00:00Z). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
+summary: Reads from table and index files took 30 ms on average across 5.0K reads (this database, since Oct 1). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
 metric: Average read
 metric: Reads

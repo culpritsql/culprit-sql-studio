@@ -1,0 +1,20 @@
+/* An agent's statement waiting for a yes: the countdown runs along the dialog's top edge. */
+.approval-dialog-sql {
+  max-height: 280px;
+  overflow: auto;
+}
+
+.approval-dialog-countdown {
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+
+.approval-dialog .btn.danger {
+  border-color: var(--high);
+  background: var(--high);
+  color: var(--text-inverse);
+}
+
+.approval-dialog .btn.danger:hover {
+  filter: brightness(0.95);
+}

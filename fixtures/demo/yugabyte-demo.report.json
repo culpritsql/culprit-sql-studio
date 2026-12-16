@@ -211,7 +211,7 @@
       "last_seen": null,
       "metrics": [
         {
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.4713046123353097
@@ -307,7 +307,7 @@
       "id": "unindexed-fk:public.orders(customer_id)",
       "impact": {
         "db_time_share": 0.21223372725547016,
-        "label": "21% of DB time",
+        "label": "21% of database time",
         "label_key": "support.impact.share",
         "score": 46.068831899177795,
         "time_ms_per_day": null
@@ -395,7 +395,7 @@
       "last_seen": null,
       "metrics": [
         {
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.19968633007435768
@@ -477,7 +477,7 @@
       "last_seen": null,
       "metrics": [
         {
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.0965762311226704
@@ -563,7 +563,7 @@
       "metrics": [
         {
           "key": "common.metric.share_of_db_time",
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.21223372725547016
@@ -8170,7 +8170,7 @@
         "table": "orders"
       }
     ],
-    "headline": "4 opportunities. The top ones touch 474 ms of database time over the 1 minute since statistics were reset (88%).",
+    "headline": "4 opportunities. The top ones account for 474 ms of database time over the 1 minute since statistics were reset (88%).",
     "headline_message": {
       "kind": "sequence",
       "messages": [
@@ -8291,7 +8291,7 @@
         "table": "orders"
       }
     ],
-    "takeaway": "The top ones touch 474 ms of database time over the 1 minute since statistics were reset (88%).",
+    "takeaway": "The top ones account for 474 ms of database time over the 1 minute since statistics were reset (88%).",
     "takeaway_message": {
       "kind": "sequence",
       "messages": [

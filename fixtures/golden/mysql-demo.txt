@@ -1,5 +1,5 @@
 reading: MySQL 8.4.11 · database shop · scanned 2026-10-11T12:09:00Z
-headline: 7 opportunities. The top ones touch 39.8 s of database time over the 2 minutes since statistics were reset (89%).
+headline: 7 opportunities. The top ones account for 39.8 s of database time over the 2 minutes since statistics were reset (89%).
 top share: 89%
 findings: 8
 

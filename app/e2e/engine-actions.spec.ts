@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import english from "../../locales/en.json" with { type: "json" };
+import { cardAction } from "./demo";
 import type { ApprovalRequest } from "../src/gen/ApprovalRequest";
 import type { ServerInfo } from "../src/gen/ServerInfo";
 import { unknownEngine } from "../src/test/seventh-engine";
@@ -95,19 +97,19 @@ test("a probe with an unknown engine cannot show new-connection success or autho
   await startNewConnection(page);
   await page.getByRole("button", { name: "Test", exact: true }).click();
   await expect(page.locator(".new-conn")).toContainText(refusal);
-  await expect(page.locator(".new-conn .tag.good")).toHaveCount(0);
+  await expect(page.locator(".new-conn .test-result-ok")).toHaveCount(0);
   await page.getByRole("button", { name: "Connect and scan", exact: true }).click();
   await expect(page.locator(".new-conn")).toContainText(refusal);
   expect(await probeCounts(page)).toEqual({ tests: 2, saves: 0, aborted: false });
 });
 
 for (const [action, title, save] of [
-  ["Edit connection settings for pg-demo", "Edit connection", "Save changes"],
-  ["SSH settings for pg-demo", "SSH jump host", "Save settings"],
+  ["Edit connection", "Edit connection", "Save changes"],
+  ["SSH jump host", "SSH jump host", "Save settings"],
 ] as const) {
   test(`an unknown probe result refuses ${title} Test and prevents Save`, async ({ page }) => {
     await installConnectionProbe(page, false);
-    await page.getByRole("button", { name: action, exact: true }).click();
+    await cardAction(page, "pg-demo", new RegExp(`^${action}`));
     const dialog = page.getByRole("dialog", { name: title, exact: true });
     await dialog.getByRole("button", { name: "Test connection", exact: true }).click();
     await expect(dialog.getByRole("alert")).toHaveText(refusal);
@@ -119,9 +121,9 @@ for (const [action, title, save] of [
 for (const change of ["policy", "route"] as const) {
   test(`replacing a saved ${change} under the same alias retires its draft and pending Test`, async ({ page }) => {
     await installConnectionProbe(page, true);
-    await page.getByRole("button", { name: "Edit connection settings for pg-demo", exact: true }).click();
+    await cardAction(page, "pg-demo", "Edit connection");
     const dialog = page.getByRole("dialog", { name: "Edit connection", exact: true });
-    await dialog.getByRole("radio", { name: "staging", exact: true }).click();
+    await dialog.getByRole("radio", { name: english["ui.environments.staging"], exact: true }).click();
     await expect(dialog.getByText("Unsaved changes")).toBeVisible();
     await dialog.getByRole("button", { name: "Test connection", exact: true }).click();
     await expect.poll(async () => (await probeCounts(page)).tests).toBe(1);
@@ -171,7 +173,8 @@ test("a refreshed agent target with no facts has neither a Run button nor a work
   await expect(dialog.getByRole("button", { name: /^Run once/ })).toHaveCount(0);
   await page.keyboard.press("Control+Enter");
   await page.keyboard.press("Meta+Enter");
-  await dialog.getByRole("button", { name: /^Deny/ }).click();
+  // The ✕ denies too, under the same name; this is the footer's Deny.
+  await dialog.locator(".ui-dialog-foot").getByRole("button", { name: /^Deny/ }).click();
   await expect(dialog).toHaveCount(0);
   const decisions = () => page.evaluate(() => (window as unknown as { admissionApproval: { decisions: boolean[] } }).admissionApproval.decisions);
   expect(await decisions()).toEqual([false]);

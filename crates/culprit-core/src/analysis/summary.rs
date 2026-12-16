@@ -130,7 +130,7 @@ mod window_tests {
         );
     }
 
-    /// Every headline, word for word, as English has always said it: how many opportunities, what the top ones touch,
+    /// Every headline, word for word, as English has always said it: how many opportunities, what the top ones account for,
     /// and the findings on statements that stopped running.
     #[test]
     fn every_headline_reads_as_english_writes_it() {
@@ -157,12 +157,12 @@ mod window_tests {
         let stopped_too = on("d", &[q(3)], true);
         let unnamed = on("e", &[], true);
         let unnamed_too = on("f", &[], true);
-        let top = "The top ones touch 22.2 s of database time over the last 5 hours (54%).";
+        let top = "The top ones account for 22.2 s of database time over the last 5 hours (54%).";
         for (findings, want) in [
             (vec![active.clone()], format!("1 opportunity. {top}")),
             (
                 vec![active.clone(), other.clone()],
-                "2 opportunities. The top ones touch 28.9 s of database time over the last 5 hours (71%).".into(),
+                "2 opportunities. The top ones account for 28.9 s of database time over the last 5 hours (71%).".into(),
             ),
             (
                 vec![active.clone(), stopped.clone()],
@@ -218,7 +218,7 @@ mod window_tests {
                 )
             }
             .headline,
-            "1 opportunity. The top ones touch 54% of database time over the last 5 hours."
+            "1 opportunity. The top ones account for 54% of database time over the last 5 hours."
         );
         let mut none = snapshot.clone();
         none.workload = None;

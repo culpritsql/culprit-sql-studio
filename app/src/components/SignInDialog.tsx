@@ -2,12 +2,14 @@ import { Copy, ExternalLink } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { DeviceCodePrompt } from "../gen/DeviceCodePrompt";
 import { api, errorMessage } from "../lib/api";
-import { useFocusTrap } from "../lib/focus";
 import { t } from "../lib/i18n";
 import { toast } from "../lib/store";
 import { copyAndTell } from "../lib/clipboard";
+import { Dialog } from "./ui/Dialog";
+import { Spinner } from "./ui/Spinner";
+import "./sign-in-dialog.css";
 
-type Dialog = { status: "closed" } | { status: "code"; prompt: DeviceCodePrompt; until: number } | { status: "failed"; message: string };
+type SignIn = { status: "closed" } | { status: "code"; prompt: DeviceCodePrompt; until: number } | { status: "failed"; message: string };
 
 function remaining(until: number): string {
   const seconds = Math.max(0, Math.round((until - Date.now()) / 1000));
@@ -16,9 +18,8 @@ function remaining(until: number): string {
 
 /** Microsoft Entra ID device-code sign-in, shown when a connection needs a token and the Azure CLI can't provide one. */
 export function SignInDialog() {
-  const [dialog, setDialog] = useState<Dialog>({ status: "closed" });
+  const [dialog, setDialog] = useState<SignIn>({ status: "closed" });
   const [, tick] = useState(0);
-  const panel = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLButtonElement>(null);
 
   const close = () => {
@@ -27,11 +28,6 @@ export function SignInDialog() {
       api().then((client) => client.cancelSignIn()).catch((error) => toast(errorMessage(error).message));
     }
   };
-  useFocusTrap(panel, dialog.status !== "closed", close);
-  useEffect(() => {
-    if (dialog.status !== "closed") action.current?.focus();
-  }, [dialog.status]);
-
   useEffect(() => {
     let unsubscribe: (() => void) | undefined;
     let gone = false;
@@ -66,46 +62,32 @@ export function SignInDialog() {
 
   if (dialog.status === "closed") return null;
 
+  if (dialog.status === "failed") {
+    return (
+      <Dialog title={t("ui.sign_in_dialog.title")} size="sm" onClose={close} initialFocus={action}
+        footer={<button type="button" className="btn" ref={action} onClick={close}>{t("ui.common.close")}</button>}>
+        <p>{dialog.message}</p>
+      </Dialog>
+    );
+  }
+  const site = dialog.prompt.verification_uri.replace("https://", "");
+  const openPage = () => api().then((client) => client.openSignInPage()).catch((error) => toast(errorMessage(error).message));
   return (
-    <div className="overlay">
-      <div ref={panel} className="dialog" role="dialog" aria-modal="true" aria-labelledby="sign-in-title"
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === "Escape") close();
-        }}>
-        <h2 id="sign-in-title">{t("ui.sign_in_dialog.title")}</h2>
-        {dialog.status === "code" ? (
-          <>
-            <p>{t("ui.sign_in_dialog.enter_code")}</p>
-            <div className="device-code">
-              <span className="code">{dialog.prompt.user_code}</span>
-              <button type="button" className="btn ghost" onClick={() => copyAndTell(dialog.prompt.user_code, t("ui.sign_in_dialog.code_copied"))}>
-                <Copy size={13} /> {t("ui.common.copy")}
-              </button>
-            </div>
-            <div className="actions">
-              <button type="button" className="btn primary" ref={action} onClick={() => api().then((client) => client.openSignInPage()).catch((error) => toast(errorMessage(error).message))}>
-                <ExternalLink size={13} /> {t("ui.sign_in_dialog.open", { site: dialog.prompt.verification_uri.replace("https://", "") })}
-              </button>
-              <button type="button" className="btn ghost" onClick={close}>
-                {t("ui.common.cancel")}
-              </button>
-            </div>
-            <div className="waiting">
-              <span className="spinner" /> {t("ui.sign_in_dialog.waiting", { time: remaining(dialog.until) })}
-            </div>
-          </>
-        ) : (
-          <>
-            <p>{dialog.message}</p>
-            <div className="actions">
-              <button type="button" className="btn" ref={action} onClick={close}>
-                {t("ui.common.close")}
-              </button>
-            </div>
-          </>
-        )}
+    <Dialog title={t("ui.sign_in_dialog.title")} size="sm" onClose={close} initialFocus={action}
+      footerStart={<span className="sign-in-waiting"><Spinner /> {t("ui.sign_in_dialog.waiting", { time: remaining(dialog.until) })}</span>}
+      footer={<>
+        <button type="button" className="btn ghost" onClick={close}>{t("ui.common.cancel")}</button>
+        <button type="button" className="btn primary" ref={action} onClick={() => void openPage()}>
+          <ExternalLink size={13} aria-hidden /> {t("ui.sign_in_dialog.open", { site })}
+        </button>
+      </>}>
+      <p>{t("ui.sign_in_dialog.enter_code")}</p>
+      <div className="sign-in-code">
+        <span className="sign-in-code-value">{dialog.prompt.user_code}</span>
+        <button type="button" className="btn ghost" onClick={() => copyAndTell(dialog.prompt.user_code, t("ui.sign_in_dialog.code_copied"))}>
+          <Copy size={13} aria-hidden /> {t("ui.common.copy")}
+        </button>
       </div>
-    </div>
+    </Dialog>
   );
 }

@@ -1,0 +1,24 @@
+/* The card's ⋯ menu button and the editors it opens in the footer. */
+.conn-card-more {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--text-3);
+}
+
+.conn-card-more:hover,
+.conn-card-more[aria-expanded="true"] {
+  color: var(--text);
+}
+
+.conn-card-editor {
+  flex: 1;
+}
+
+.conn-card-error {
+  flex-basis: 100%;
+  color: var(--high-text);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}

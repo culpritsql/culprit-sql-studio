@@ -244,10 +244,10 @@ test("participant records start collapsed and render only the first bounded page
   const rows = Array.from({ length: 12 }, (_, index) => session(String(index)));
   const view = report(rows.map((row) => row.identity));
   const html = renderToStaticMarkup(<SessionMemoryParticipants evidence={sessionEvidence(rows)} report={view} />);
-  expect(html).toContain("<details><summary>Inspect retained participants</summary>");
+  expect(html).toContain('<details class="evidence"><summary class="evidence-head">');
   expect(html).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/);
   expect(html.match(/class="operational-card"/g)).toHaveLength(10);
-  expect(html).toContain("Observations 1–10 of 12");
+  expect(html).toContain("1–10 of 12");
   expect(html).toContain("Backend participant 9");
   expect(html).not.toContain("Backend participant 10");
 });

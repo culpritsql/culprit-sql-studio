@@ -6,7 +6,7 @@ import type { Report } from "../gen/Report";
 import { evidencePresentation, constraintLabel } from "../lib/engines";
 import { bytes, count, duration, storageLatency } from "../lib/format";
 import { t } from "../lib/i18n";
-import { fileIoKey, ioContext, recordedIoDetails, storageAverage } from "../lib/file-io";
+import { commonIoContext, fileIoKey, ioContext, recordedIoDetails, sameIoContext, storageAverage } from "../lib/file-io";
 import { replicaState, replicaStatus, storageStatus, worstFinding } from "../lib/health";
 import type { ReactNode } from "react";
 import type { Finding } from "../gen/Finding";
@@ -16,6 +16,7 @@ export type TableSignalProps = { report: Report; table: TableStat };
 export type FindingEvidenceProps = { report: Report; finding: Finding };
 import { IoHeader, IoRow, TableFact } from "./EvidenceLayout";
 import { SignalTile } from "./Health";
+import { InfoTip } from "./ui/InfoTip";
 import { ReplicationEvidence } from "./ReplicationEvidence";
 
 /** Storage, replication and table signals draw on their matching findings. */
@@ -40,6 +41,13 @@ function kindLabel(kind: FileIo["kind"]): string {
 function avg(ms: number | null, n: number): number | null {
   const average = ms != null && Number.isFinite(ms) && ms >= 0 && Number.isFinite(n) && n > 0 ? ms / n : null;
   return average != null && Number.isFinite(average) ? average : null;
+}
+
+/** Where a file's numbers come from, said once under its name: its database, or the whole server. */
+function fileWhere(f: FileIo): string | null {
+  if (f.scope === "server") return t("ui.beyond_time.scope.server");
+  if (f.scope === "database") return f.database ?? t("ui.beyond_time.scope.this_database");
+  return f.database ?? null;
 }
 
 function fileName(f: FileIo): string {
@@ -99,21 +107,24 @@ function NativeFileFacts({ file }: { file: FileIo }) {
   );
 }
 
-/** Average read and write time per file since startup, slowest first, under one sentence. */
+/**
+ * Average read and write time per file since startup, slowest first, under one sentence. What the counts mean is said
+ * once under the table for the accounting most files share, and on a row only when that file counts differently.
+ */
 export function StorageLatency({ files, engine, report, compact }: { files: FileIo[]; engine: Engine; report: Report; compact?: boolean }) {
   if (files.length === 0) return null;
   const lead = storageLead(files, engine, report);
   const written = files.filter((f) => f.writes > 0);
   const hasFlushes = written.some((f) => f.write_operation === "flush");
   const writeHeading = hasFlushes ? (written.every((f) => f.write_operation === "flush") ? t("ui.beyond_time.flushes") : t("ui.beyond_time.writes_flushes")) : t("ui.beyond_time.writes");
+  const shown = files.slice(0, compact ? 8 : 12);
+  const common = commonIoContext(shown);
   return (
     <section className="io-panel">
       {!compact && (
         <div className="io-head">
           <h4>{t("ui.beyond_time.storage.title")}</h4>
-          <span className="muted">
-            {t("ui.beyond_time.storage.about")}
-          </span>
+          <InfoTip text={t(evidencePresentation(engine).storage_about)} label={t("ui.common.how_measured")} />
         </div>
       )}
       <p className={`beyond-lead ${lead.status}`}>{lead.text}</p>
@@ -123,24 +134,29 @@ export function StorageLatency({ files, engine, report, compact }: { files: File
           <IoHeader>{t("ui.beyond_time.reads")}</IoHeader>
           <IoHeader>{writeHeading}</IoHeader>
         </IoRow>
-        {files.slice(0, compact ? 8 : 12).map((f) => (
-          <IoRow key={fileIoKey(f)}>
-            <div className="io-source" role="cell">
-              <span className="io-name">
-                <i className={`sig-dot ${storageStatus(report, f)}`} aria-hidden />
-                <span className="io-file" title={f.stats_reset ? t("ui.beyond_time.stats_since", { file: fileName(f), reset: f.stats_reset }) : t("ui.beyond_time.stats_unrecorded", { file: fileName(f) })}>
-                  {fileName(f)}
+        {shown.map((f) => {
+          const where = fileWhere(f);
+          return (
+            <IoRow key={fileIoKey(f)}>
+              <div className="io-source" role="cell">
+                <span className="io-name">
+                  <i className={`sig-dot ${storageStatus(report, f)}`} aria-hidden />
+                  <span className="io-file" title={f.stats_reset ? t("ui.beyond_time.stats_since", { file: fileName(f), reset: f.stats_reset }) : t("ui.beyond_time.stats_unrecorded", { file: fileName(f) })}>
+                    {f.name}
+                  </span>
+                  {where && <span className="io-where">{where}</span>}
+                  <span className={`io-kind ${f.kind}`}>{kindLabel(f.kind)}</span>
                 </span>
-                <span className={`io-kind ${f.kind}`}>{kindLabel(f.kind)}</span>
-              </span>
-              <span className="io-context muted">{ioContext(f)}</span>
-              <NativeFileFacts file={f} />
-            </div>
-            <Latency ms={f.read_ms} n={f.reads} kind="reads" />
-            <Latency ms={f.write_ms} n={f.writes} kind={f.write_operation === "flush" ? "flushes" : "writes"} />
-          </IoRow>
-        ))}
+                {common && !sameIoContext(f.context, common) && <span className="io-context muted">{ioContext(f.context)}</span>}
+                <NativeFileFacts file={f} />
+              </div>
+              <Latency ms={f.read_ms} n={f.reads} kind="reads" />
+              <Latency ms={f.write_ms} n={f.writes} kind={f.write_operation === "flush" ? "flushes" : "writes"} />
+            </IoRow>
+          );
+        })}
       </div>
+      {common && <p className="io-foot">{ioContext(common)}</p>}
     </section>
   );
 }

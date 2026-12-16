@@ -602,7 +602,7 @@
       "metrics": [
         {
           "key": "common.metric.share_of_db_time",
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.23358130099961572
@@ -1045,7 +1045,7 @@
       "metrics": [
         {
           "key": "common.metric.share_of_db_time",
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.042080061020187354
@@ -2023,7 +2023,7 @@
       "last_seen": null,
       "metrics": [
         {
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.1175241790094473
@@ -2114,7 +2114,7 @@
       "last_seen": null,
       "metrics": [
         {
-          "label": "Share of DB time",
+          "label": "Share of database time",
           "text": null,
           "unit": "ratio",
           "value": 0.12411350992902503
@@ -10534,7 +10534,7 @@
         "table": "order_items"
       }
     ],
-    "headline": "13 opportunities. The top ones touch 2 min of database time over the 5 hours since statistics were reset (67%).",
+    "headline": "13 opportunities. The top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).",
     "headline_message": {
       "kind": "sequence",
       "messages": [
@@ -12159,7 +12159,7 @@
         "table": "wide"
       }
     ],
-    "takeaway": "The top ones touch 2 min of database time over the 5 hours since statistics were reset (67%).",
+    "takeaway": "The top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).",
     "takeaway_message": {
       "kind": "sequence",
       "messages": [

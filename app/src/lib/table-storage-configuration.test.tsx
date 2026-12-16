@@ -19,11 +19,12 @@ function render(value: TableStat, sourceState: SourceState | null = "collected",
   return renderToStaticMarkup(<StorageConfiguration engine={engine} table={value} sourceState={sourceState} />);
 }
 
-test("table configuration is folded context with exact native durability values and no health badge", () => {
-  for (const [memory, code, description] of [[false, 0, "SCHEMA_AND_DATA"], [true, 0, "SCHEMA_AND_DATA"], [true, 1, "SCHEMA_ONLY"]] as const) {
-    const html = render(table(memory, code, description));
+test("a memory-optimized table carries a folded tag with exact native durability values and no health badge", () => {
+  for (const [code, description, label] of [[0, "SCHEMA_AND_DATA", "ui.table_tags.memory_optimized"], [1, "SCHEMA_ONLY", "ui.table_tags.memory_optimized_schema_only"]] as const) {
+    const html = render(table(true, code, description));
     expect(html).toContain("<details"); expect(html).not.toContain(" open=");
-    expect(html).toContain(`<dd>${t(memory ? "ui.common.yes" : "ui.common.no")}</dd>`);
+    expect(html).toContain(t(label));
+    expect(html).toContain(`<dd>${t("ui.common.yes")}</dd>`);
     expect(html).toContain(`<dd>${code}</dd>`);
     expect(html).toContain(`<code>${description}</code>`);
     expect(html).toContain(t("view.table_storage.qualification"));
@@ -31,9 +32,11 @@ test("table configuration is folded context with exact native durability values 
   }
 });
 
-test("native NULLs remain unknown rather than rowstore or default durability", () => {
-  const html = render(table(null, null, null));
-  expect(Array.from(html.match(/<dd>[^<]*<\/dd>/g) ?? [])).toEqual(Array(3).fill(`<dd>${t("ui.indexes.columnstore.native_null")}</dd>`));
+test("ordinary or unknown storage carries no tag, and native NULL durability stays unknown", () => {
+  expect(render(table(false, 0, "SCHEMA_AND_DATA"))).toBe("");
+  expect(render(table(null, null, null))).toBe("");
+  const html = render(table(true, null, null));
+  expect(Array.from(html.match(/<dd>[^<]*<\/dd>/g) ?? [])).toEqual([`<dd>${t("ui.common.yes")}</dd>`, ...Array(2).fill(`<dd>${t("ui.indexes.columnstore.native_null")}</dd>`)]);
 });
 
 test("source refusal withholds settings while partial and unknown scope keep their original qualification", () => {

@@ -1,0 +1,83 @@
+/* A whole view's state (needs a password, couldn't scan): centred, scrolls when its details are long. */
+.state-panel-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  padding: 48px 24px;
+}
+
+.state-panel {
+  margin: auto;
+  width: min(480px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.state-panel-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  color: var(--text-2);
+}
+
+.state-panel.error .state-panel-icon {
+  background: var(--high-bg);
+  color: var(--high-text);
+}
+
+.state-panel-title {
+  margin: 4px 0 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.state-panel-body {
+  color: var(--text-2);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.state-panel-body p {
+  margin: 0 0 6px;
+}
+
+.state-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.state-panel-details {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.state-panel-details > details > summary {
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+
+.state-panel-details pre {
+  margin: 8px 0 0;
+  max-height: 14rem;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  font: var(--fs-meta)/1.55 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}

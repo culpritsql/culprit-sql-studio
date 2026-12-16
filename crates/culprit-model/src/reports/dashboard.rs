@@ -127,6 +127,10 @@ pub struct Tile {
     pub fix_sql: Option<crate::SuggestedSql>,
     /// Where an agent looks next, e.g. `culprit top <connection>`.
     pub next: Option<String>,
+    /// How far every row's counters reach, when they all reach as far: said once for the tile instead of on each row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scope: Option<crate::MeasurementScope>,
 }
 
 /// The next operation supported by the admitted profile and the tile's evidence.
@@ -187,6 +191,7 @@ impl Tile {
             items: Vec::new(),
             fix_sql: None,
             next: None,
+            scope: None,
         }
     }
 
@@ -360,6 +365,10 @@ pub struct TileItem {
     pub finding_id: Option<String>,
     /// When it happened (RFC 3339), for plan changes and deadlocks.
     pub at: Option<String>,
+    /// How far this row's counters reach, when the tile's rows reach differently. The label leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scope: Option<crate::MeasurementScope>,
 }
 
 impl TileItem {
@@ -374,6 +383,7 @@ impl TileItem {
             query_id: None,
             finding_id: None,
             at: None,
+            scope: None,
         }
     }
 }

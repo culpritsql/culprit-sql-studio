@@ -249,6 +249,7 @@ fn bind_live(owner: ResolvedEngine, reply: LiveReply) -> LiveState {
         })
         .collect();
     LiveState {
+        idle_in_transaction: Vec::new(),
         activity_census: None,
         session_census: None,
         notes: reply.notes,

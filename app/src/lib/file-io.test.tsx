@@ -5,7 +5,7 @@ import type { FileIo } from "../gen/FileIo";
 import type { Report } from "../gen/Report";
 import { StorageLatency } from "../components/BeyondTime";
 import { partial } from "../test/fixtures";
-import { fileIoKey, ioContext, recordedIoDetails, storageAverage } from "./file-io";
+import { commonIoContext, fileIoKey, ioContext, recordedIoDetails, storageAverage } from "./file-io";
 import { t } from "./i18n";
 
 function file(name: string, extra: Partial<FileIo> = {}): FileIo {
@@ -58,7 +58,8 @@ test("The storage UI retains cache, remote, simulated and replica evidence witho
     expect(markup).toContain(t("core.io.accounting", { accounting: native.context.read }));
     expect(markup).toContain(t("core.io.accounting", { accounting: native.context.write }));
     expect(markup).not.toContain("Reads average");
-    expect(ioContext(native)).toContain(native.context.replica_id == null ? "Native accounting" : `Native replica: ${native.context.replica_id}`);
+    const replica = native.context.replica_id;
+    expect(ioContext(native.context)).toContain(replica == null ? t("core.io.accounting", { accounting: native.context.read }) : t("core.io.replica", { replica }));
   }
   const writes = file("log-write", { kind: "log", writes: 1000, write_ms: 2000 });
   const flushes = file("log-flush", { kind: "log", writes: 1000, write_ms: 3000, write_operation: "flush" });
@@ -98,4 +99,15 @@ test("Storage keeps recorded file facts inside a collapsed list and omits a disc
   expect(markup).not.toMatch(/<details\b[^>]*\bopen(?:[ =>])/);
   const unavailable = renderToStaticMarkup(createElement(StorageLatency, { files: [file("unknown")], engine: "mssql", report }));
   expect(unavailable).not.toContain('class="io-facts"');
+});
+
+test("a storage table states the accounting most files share once and names only the files that differ", () => {
+  const plain = { read: "storage-operation", write: "storage-operation", replica_id: null } as const;
+  const cache = { read: "cache-page", write: "unknown", replica_id: null } as const;
+  const files = [file("a", { context: plain }), file("b", { context: cache }), file("c", { context: { ...plain } })];
+  expect(commonIoContext(files)).toEqual(plain);
+  expect(commonIoContext([])).toBeNull();
+  const markup = renderToStaticMarkup(createElement(StorageLatency, { files, engine: "mssql", report: partial<Report>({ findings: [] }) }));
+  expect(markup.split(ioContext(plain)).length - 1).toBe(1);
+  expect(markup).toContain(ioContext(cache));
 });

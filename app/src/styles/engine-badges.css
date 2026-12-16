@@ -8,14 +8,14 @@
   flex: none;
   width: 22px;
   height: 22px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   user-select: none;
 }
 
 .engine-badge.size-md {
   width: 28px;
   height: 28px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 
 .engine-badge img {
@@ -42,8 +42,7 @@
   height: 9px;
 }
 
-.nav-item.active .engine-badge,
-.conn-item.active .engine-badge {
+.nav-item.active .engine-badge {
   --badge-ring: var(--active-ring, var(--sidebar));
 }
 
@@ -51,10 +50,6 @@
 .palette .engine-badge,
 .saved-rail .engine-badge {
   --badge-ring: var(--surface);
-}
-
-.conn-item {
-  gap: 9px;
 }
 
 .palette .item .engine-badge {
@@ -70,7 +65,7 @@
 .saved-conn .engine-badge {
   width: 16px;
   height: 16px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 
 .saved-conn .engine-badge img { padding: 0; }
@@ -107,7 +102,7 @@
   align-items: center;
   height: 20px;
   padding: 0 8px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   font-size: var(--fs-ui-sm);
   font-weight: 600;
   white-space: nowrap;

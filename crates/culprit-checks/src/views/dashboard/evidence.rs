@@ -17,6 +17,8 @@ pub struct DashboardReadings<'a> {
     pub access: culprit_model::EngineAccess,
     pub wait_policy: culprit_check_kit::wait_policy::DashboardWaitPolicy,
     pub server: &'a culprit_model::ServerInfo,
+    /// When the scan ran: dates read relative to it.
+    pub taken_at: &'a str,
     pub pressure: Option<&'a culprit_model::resources::Pressure>,
     pub has_operational_health: bool,
     pub settings: &'a [culprit_model::catalog::Setting],

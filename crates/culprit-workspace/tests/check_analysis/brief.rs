@@ -1647,7 +1647,7 @@ fn a_heavy_query_line_states_the_share_its_finding_states() {
     let w = postgres.snapshot.workload.as_ref().expect("a workload");
     let q = w.query(&heavy.queries[0].id).expect("its statement");
     assert_eq!(heavy.impact.db_time_share, Some(w.statement_share(q)));
-    let said = format!(" — {} of DB time, ", culprit_model::format::percent(w.statement_share(q)));
+    let said = format!(" — {} of database time, ", culprit_model::format::percent(w.statement_share(q)));
     heavy.impact.db_time_share = Some(0.42);
     for check in ["heavy-query", "unstable-query"] {
         heavy.check = culprit_model::CheckId::parse(check).unwrap();
@@ -1659,7 +1659,7 @@ fn a_heavy_query_line_states_the_share_its_finding_states() {
             culprit_core::analysis::agent_brief_in(&admitted, &heavy).unwrap()
         };
         let line = brief.lines().find(|l| l.starts_with("Query `")).expect("a query line");
-        assert!(line.contains(&said) && !line.contains(" — 42% of DB time, "), "{line}");
+        assert!(line.contains(&said) && !line.contains(" — 42% of database time, "), "{line}");
     }
 }
 

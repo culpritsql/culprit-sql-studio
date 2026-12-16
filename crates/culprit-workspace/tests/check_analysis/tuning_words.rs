@@ -412,7 +412,7 @@ description: Plan-forcing and index recommendations from automatic tuning, force
         r#"id: tuning-advice:force:7 · Medium · High · score 73.75477290129452 · share Some(0.5439766525721529)
 title: SQL Server suggests forcing plan 815 for a read from customers (estimated 73% less CPU per run)
 summary: Automatic tuning noticed that query 7 got slower when it switched to plan 685 and recommends going back to plan 815 (since 2026-10-09 10:00:00). Forcing is reversible and Query Store keeps both plans.
-impact: 54% of DB time
+impact: 54% of database time
 metric: Estimated CPU saved per run: 0.73 Ratio
 metric: Recommended plan: 815
 metric: Current plan: 685
@@ -459,7 +459,7 @@ caveat: Query 123456 has not run since 2026-10-08 06:00 (3.3 days before this sc
 id: tuning-advice:force:9 · Low · High · score 40.678776880387865 · share Some(0.16547628884843782)
 title: SQL Server suggests forcing plan 9 for a read from order_items
 summary: Automatic tuning noticed that query 9 got slower when it switched to plan 3 and recommends going back to plan 9. Forcing is reversible and Query Store keeps both plans.
-impact: 17% of DB time
+impact: 17% of database time
 metric: Recommended plan: 9
 metric: Current plan: 3
 query: 9 None -
@@ -825,7 +825,7 @@ fn a_forced_plan_that_scans_past_an_index_says_so() {
         r#"id: tuning-advice:forced-scan:9 · Low · Medium · score 40.678776880387865 · share Some(0.16547628884843782)
 title: A forced plan makes a read from order_items scan order_items though ix_order_items_order_id could seek it
 summary: Plan 9 is forced by automatic tuning on Oct 3 for query 9. SQL Server runs a forced plan as it is, even after an index is added, so this one reads all of shop.order_items (1.5M rows) and keeps about <1% of them to find the rows by order_id, while ix_order_items_order_id leads with it and could seek them. ix_order_items_order_id doesn't hold product_id, quantity and unit_price, so a seek would look each row it finds up in the table: still far less than reading every row for the <1% it keeps.
-impact: 17% of DB time
+impact: 17% of database time
 metric: Forced plan: 9
 metric: Index that could seek: ix_order_items_order_id
 metric: Rows in table: 1500000 Rows
@@ -838,7 +838,7 @@ verify: If it gets slower, force the plan again: EXEC sp_query_store_force_plan 
 id: tuning-advice:forced-scan:9 · Low · Medium · score 40.678776880387865 · share Some(0.16547628884843782)
 title: A forced plan makes a read from order_items scan order_items though ix_order_items_order_id could seek it
 summary: Plan 9 is forced by automatic tuning on Oct 3 for query 9. SQL Server runs a forced plan as it is, even after an index is added, so this one reads all of shop.order_items (1.5M rows) and keeps about <1% of them to find the rows by order_id, while ix_order_items_order_id leads with it and could seek them. ix_order_items_order_id doesn't hold product_id, quantity and unit_price, so a seek would look each row it finds up in the table: still far less than reading every row for the <1% it keeps. ix_order_items_order_id may be new (Culprit dates it to Oct 8 at the latest), so this plan was most likely forced before it existed.
-impact: 17% of DB time
+impact: 17% of database time
 metric: Forced plan: 9
 metric: Index that could seek: ix_order_items_order_id
 metric: Rows in table: 1500000 Rows
@@ -851,7 +851,7 @@ verify: If it gets slower, force the plan again: EXEC sp_query_store_force_plan 
 id: tuning-advice:forced-scan:9 · Low · Medium · score 40.678776880387865 · share Some(0.16547628884843782)
 title: A forced plan makes a read from order_items scan order_items though ix_order_items_order_id could seek it
 summary: Plan 9 is forced by hand for query 9. SQL Server runs a forced plan as it is, even after an index is added, so this one reads all of shop.order_items (1.5M rows) and keeps about <1% of them to find the rows by order_id, while ix_order_items_order_id leads with it and could seek them. ix_order_items_order_id may be new (Culprit dates it to Oct 8 at the latest), so this plan was most likely forced before it existed.
-impact: 17% of DB time
+impact: 17% of database time
 metric: Forced plan: 9
 metric: Index that could seek: ix_order_items_order_id
 metric: Rows in table: 1500000 Rows
@@ -864,7 +864,7 @@ verify: If it gets slower, force the plan again: EXEC sp_query_store_force_plan 
 id: tuning-advice:forced-scan:9 · Low · Medium · score 40.678776880387865 · share Some(0.16547628884843782)
 title: A forced plan makes a read from order_items scan order_items though ix_order_items_order_id could seek it
 summary: Plan 9 is forced for query 9. SQL Server runs a forced plan as it is, even after an index is added, so this one reads all of shop.order_items (1.5M rows) and keeps about <1% of them to find the rows by order_id, while ix_order_items_order_id leads with it and could seek them. ix_order_items_order_id may be new (Culprit dates it to Oct 8 at the latest), so this plan was most likely forced before it existed.
-impact: 17% of DB time
+impact: 17% of database time
 metric: Forced plan: 9
 metric: Index that could seek: ix_order_items_order_id
 metric: Rows in table: 1500000 Rows

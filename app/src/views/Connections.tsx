@@ -1,11 +1,13 @@
-import { Bot, Cloud, Database, Import, LockKeyhole, Plus, Search, ShieldCheck } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Archive, Bot, Cloud, Database, Import, LockKeyhole, Plus, Search, ShieldCheck } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Logo } from "../components/Logo";
 import type { Cloud as CloudKind } from "../gen/Cloud";
 import { serverName } from "../lib/engines";
-import { ENVIRONMENT_LABEL, groupByEnvironment } from "../lib/environments";
+import { environmentLabel, groupByEnvironment } from "../lib/environments";
 import { t } from "../lib/i18n";
-import { useStore } from "../lib/store";
+import { setState, useStore, type ConnectionsPanel } from "../lib/store";
+import { AddArchive } from "./archives/AddArchive";
+import { SavedArchives } from "./connections/SavedArchives";
 import { ConnectionCard } from "./connections/ConnectionCard";
 import { DiscoverPanel, ImportPanel } from "./connections/DiscoverPanel";
 import { NewConnectionForm } from "./connections/NewConnectionForm";
@@ -15,6 +17,13 @@ export function Connections() {
   const connections = useStore((s) => s.connections);
   const [panel, setPanel] = useState<Panel>("none");
   const active = panel;
+  // The sidebar's "+" and the switcher's "Add archive" arrive with the form to open.
+  const requested = useStore((s) => s.connectionsPanel);
+  useEffect(() => {
+    if (!requested) return;
+    setPanel(requested);
+    setState({ connectionsPanel: null });
+  }, [requested]);
   const firstRun = connections.length === 0;
   const [filter, setFilter] = useState("");
   const q = filter.trim().toLowerCase();
@@ -46,13 +55,22 @@ export function Connections() {
             <button type="button" className={`btn ${active === "import" ? "primary" : ""}`} onClick={() => setPanel(active === "import" ? "none" : "import")} title={t("ui.connections.import_title")}>
               <Import size={14} /> {t("ui.connections.import")}
             </button>
+            <button type="button" className={`btn ${active === "archive" ? "primary" : ""}`} onClick={() => setPanel(active === "archive" ? "none" : "archive")} title={t("ui.archives.intro")}>
+              <Archive size={14} /> {t("ui.archives.add")}
+            </button>
           </div>
+        )}
+        {firstRun && active !== "archive" && (
+          <button type="button" className="btn ghost conn-add-archive" onClick={() => setPanel("archive")}>
+            <Archive size={14} /> {t("ui.archives.add")}
+          </button>
         )}
         {active !== "none" && (
           <div className="conn-panel">
             {active === "new" && <NewConnectionForm onDone={() => setPanel("none")} canCancel />}
             {(active === "azure" || active === "aws") && <DiscoverPanel key={active} cloud={active} onDone={() => setPanel("none")} />}
             {active === "import" && <ImportPanel onDone={() => setPanel("none")} />}
+            {active === "archive" && <AddArchive onCancel={() => setPanel("none")} />}
           </div>
         )}
         {connections.filter((connection) => connection.save_warning === "legacy_reports_not_moved").map(({ name }) => (
@@ -68,21 +86,22 @@ export function Connections() {
         )}
         {q && shown.length === 0 && <p className="muted">{t("ui.connections.no_match", { filter })}</p>}
         {groupByEnvironment(shown).map((group) => (
-          <section key={group.environment} style={{ marginBottom: 18 }}>
-            <div className="eyebrow" style={{ marginBottom: 8 }}>
-              {ENVIRONMENT_LABEL[group.environment]}
+          <section key={group.environment} className="conn-env-group">
+            <div className="eyebrow conn-env-label">
+              {environmentLabel(group.environment)}
             </div>
             <div className="conn-grid">
               {group.items.map((c) => <ConnectionCard key={c.name} connection={c} />)}
             </div>
           </section>
         ))}
+        <SavedArchives />
       </div>
     </div>
   );
 }
 
-type Panel = "none" | "new" | "import" | CloudKind;
+type Panel = "none" | "import" | CloudKind | ConnectionsPanel;
 
 function firstRunTiles(): { panel: Exclude<Panel, "none">; icon: ReactNode; title: string; text: string }[] {
   return [

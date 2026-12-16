@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openConnection, section } from "./demo";
+import { openConnection, openSettings, section } from "./demo";
 
 test("Number keys move between a connection's sections, and type as text inside the editor", async ({ page }) => {
   await openConnection(page, "pg-demo");
@@ -38,16 +38,19 @@ test("⌘K searches sections and actions; Enter opens the choice and Escape clos
 
 test("The theme applies at once and is remembered", async ({ page }) => {
   await page.goto("/");
+  await openSettings(page);
   await page.getByRole("radio", { name: "Dark" }).check();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await openSettings(page);
   await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
 });
 
 
 test("Theme colors follow system and explicit choices with the original palettes", async ({ page }) => {
   await page.goto("/");
+  await openSettings(page);
   for (const system of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: system });
     for (const choice of [

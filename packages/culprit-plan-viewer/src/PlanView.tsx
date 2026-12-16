@@ -34,6 +34,10 @@ type Props = {
   compact?: boolean;
   selectedId?: number | null;
   onSelect?: (id: number) => void;
+  /** `full`: kind, operator count, cost, warnings and search; `search`: search alone, where the host's header line
+   * already says the rest; `none`: no header. */
+  header?: "full" | "search" | "none";
+  /** The published spelling of `header`: `false` is `header="none"`. */
   showHeader?: boolean;
   showActualSummary?: boolean;
   showProps?: boolean;
@@ -84,6 +88,7 @@ export function PlanView({
   compact,
   selectedId,
   onSelect,
+  header: headerProp,
   showHeader = true,
   showActualSummary = true,
   showProps = true,
@@ -91,6 +96,7 @@ export function PlanView({
   theme,
   className,
 }: Props) {
+  const header = headerProp ?? (showHeader ? "full" : "none");
   const nodes = useMemo(() => walk(plan.root), [plan]);
   const flagged = useMemo(() => (showInsights ? insightsByNode(plan) : new Map<number, PlanInsight[]>()), [plan, showInsights]);
   const shares = useMemo(() => planShares(plan, query), [plan, query]);
@@ -171,8 +177,9 @@ export function PlanView({
 
   return (
     <div className={`culprit-pv plan ${className ?? ""}`} data-theme={theme && theme !== "system" ? theme : undefined}>
-      {showHeader && (
+      {(header === "full" || (header === "search" && !compact)) && (
         <div className="plan-head">
+        {header === "full" && <>
         <span className="tag">{planKindLabel(plan)}</span>
         <span>
           {t("ui.common.plan_operators", { count: nodes.length })}
@@ -189,6 +196,7 @@ export function PlanView({
             {plan.warnings.map(warningLabel).join(", ")}
           </span>
         )}
+        </>}
         <span className="spacer" />
         {!compact && (
           <div className="search plan-search">

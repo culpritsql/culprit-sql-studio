@@ -4,12 +4,12 @@ import type { DashboardLive } from "../../gen/DashboardLive";
 import type { LiveState } from "../../gen/LiveState";
 import type { Tile } from "../../gen/Tile";
 import { api, type ApiError } from "../../lib/api";
-import { dateLocale } from "../../lib/format";
+import { when } from "../../lib/format";
 import { svgPoint } from "../../lib/svg";
 import { t } from "../../lib/i18n";
 import { observeResource } from "../../lib/use-resource";
 import { openLive } from "../Live";
-import { Frame, metricText, metricValue } from "./Tiles";
+import { Detail, Frame, metricText, metricValue } from "./Tiles";
 
 /** Sessions are read this often while the dashboard is on screen; never while the window is hidden. */
 const REFRESH_MS = 5000;
@@ -112,35 +112,42 @@ export function NowTile({ tile, live, sessions }: { tile: Tile; live: LiveNow; s
           : t("ui.common.updated_seconds_ago", { seconds: String(live.age) });
   const blocking = tile.items.filter((i) => i.status === "bad");
   const foot = (
-    <p className={`dash-live ${live.hidden || (live.error && !live.state) ? "paused" : ""}`} title={live.state ? t("ui.dashboard.now_tile.read_at", { time: new Date(live.state.taken_at).toLocaleTimeString(dateLocale()) }) : undefined}>
+    <p className={`dash-live ${live.hidden || (live.error && !live.state) ? "paused" : ""}`} title={live.state ? t("ui.dashboard.now_tile.read_at", { time: when(live.state.taken_at).full }) : undefined}>
       <span className="live-dot" aria-hidden /> {t("ui.common.live_freshness", { freshness })}
     </p>
   );
   if (!live.state && !live.error) {
     return (
-      <Frame tile={{ ...tile, takeaway: t("ui.dashboard.now_tile.reading_sessions"), status: "info" }} foot={foot}>
-        <div className="dash-counts">
-          {[t("ui.dashboard.now_tile.running"), t("ui.dashboard.now_tile.blocked"), t("ui.dashboard.now_tile.idle_in_tx")].map((l) => (
-            <div key={l} className="dash-count">
-              <b className="skeleton" style={{ width: 18, height: 18, display: "block" }} />
-              <span>{l}</span>
-            </div>
-          ))}
-        </div>
-      </Frame>
+      <Frame
+        tile={{ ...tile, takeaway: t("ui.dashboard.now_tile.reading_sessions"), status: "info" }}
+        foot={foot}
+        hero={
+          <div className="dash-counts">
+            {[t("ui.dashboard.now_tile.running"), t("ui.dashboard.now_tile.blocked"), t("ui.dashboard.now_tile.idle_in_tx")].map((l) => (
+              <div key={l} className="dash-count">
+                <b className="skeleton dash-count-skeleton" />
+                <span>{l}</span>
+              </div>
+            ))}
+          </div>
+        }
+      />
     );
   }
   if (live.error && tile.status !== "unavailable") {
     return (
       <Frame tile={{ ...tile, status: "unavailable", takeaway: t("ui.dashboard.now_tile.refresh_failed"), detail: null }} foot={foot}>
-        <p className="dash-detail">{live.error.message}</p>
+        <Detail text={live.error.message} />
       </Frame>
     );
   }
   return (
-    <Frame tile={tile} action={blocking.length ? t("ui.dashboard.action.blocking") : t("ui.dashboard.action.sessions")} onOpen={() => openLive("sessions")} foot={foot}>
-      {tile.status !== "unavailable" && (
-        <>
+    <Frame
+      tile={tile}
+      action={blocking.length ? t("ui.dashboard.action.blocking") : t("ui.dashboard.action.sessions")}
+      onOpen={() => openLive("sessions")}
+      foot={foot}
+      hero={tile.status !== "unavailable" && (
           <div className="dash-counts">
             <div className="dash-count">
               <b>{metricText(tile, "active") ?? "0"}</b>
@@ -155,9 +162,9 @@ export function NowTile({ tile, live, sessions }: { tile: Tile; live: LiveNow; s
               <span>{t("ui.dashboard.now_tile.idle_in_tx")}</span>
             </div>
           </div>
-          <Activity samples={live.history} />
-        </>
       )}
+    >
+      {tile.status !== "unavailable" && <Activity samples={live.history} />}
     </Frame>
   );
 }

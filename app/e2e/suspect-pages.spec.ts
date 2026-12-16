@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import { openConnection, waitForReport } from "./demo";
+import { openAbout } from "./evidence";
 
 test("retained page history disclosure preserves local clock, no fake health and native statuses", async ({ page }) => {
   await openConnection(page, "mssql-demo");
@@ -20,9 +21,9 @@ test("retained page history disclosure preserves local clock, no fake health and
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/suspect-pages.ts" });
   await page.locator('[data-tile="health"]').click();
   const section = page.getByRole("region", { name: english["view.suspect_pages.title"] });
-  const disclosure = section.locator("details");
+  const disclosure = section.locator("details.about-fold");
   await expect(disclosure).not.toHaveAttribute("open", "");
-  await section.getByText(english["ui.memory_failures.limitations"], { exact: true }).click();
+  await openAbout(section);
   await expect(disclosure).toHaveAttribute("open", "");
   await expect(section.getByText("<img src=x onerror=alert(1)>🧪", { exact: true })).toBeVisible();
   await expect(section.locator("img")).toHaveCount(0);

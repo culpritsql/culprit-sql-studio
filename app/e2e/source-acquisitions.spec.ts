@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import { openConnection, waitForReport } from "./demo";
+import { openEvidence } from "./evidence";
 async function inject(page: Page, withheld = false) {
   await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath, withheld, words }) => {
@@ -23,7 +24,7 @@ test("historical acquisition metadata is folded and paged independently of curre
   await region.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("source-acquisitions-folded.png") });
   await expect(cards).toHaveCount(10); await expect(cards.first()).not.toBeVisible();
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).first().click();
+  await openEvidence(region);
   await expect(cards.first().getByRole("heading", { name: "original-capture-0" })).toBeVisible();
   await cards.first().getByText(english["ui.retained_failures.observations"], { exact: true }).click();
   await expect(cards.first()).toContainText("9007199254740993");
@@ -32,14 +33,14 @@ test("historical acquisition metadata is folded and paged independently of curre
   expect(await cards.first().evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await page.screenshot({ path: info.outputPath("source-acquisitions-details-narrow.png") });
   expect(await region.innerHTML()).not.toContain("private-manifest-digest");
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(3); await expect(cards.first().getByRole("heading", { name: "original-capture-10" })).toBeVisible();
 });
 test("sharing withdrawal stays visible without historical clocks or invented zero work", async ({ page }) => {
   await openConnection(page, "mssql-demo"); await inject(page, true);
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: english["view.source_overhead.title"], exact: true }).first();
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   await expect(region).toContainText(english["view.source_overhead.sharing_withheld"]);
   await expect(region).not.toContainText("2020-01-01"); await expect(region).not.toContainText("9007199254740993");
 });

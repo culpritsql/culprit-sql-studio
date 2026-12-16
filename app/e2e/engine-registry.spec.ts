@@ -65,7 +65,8 @@ test("A restored demo connection for an unknown engine is refused and can still 
   await card.locator(".conn-open").click();
   await expect(main.getByRole("alert")).toHaveText(new RegExp(unsupported));
   await main.getByRole("button", { name: "Connections", exact: true }).click();
-  await card.locator(".conn-remove").click();
+  await card.getByRole("button", { name: "More actions for pg-demo", exact: true }).click();
+  await card.getByRole("menuitem", { name: "Remove", exact: true }).click();
   await card.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(card).toHaveCount(0);
 });

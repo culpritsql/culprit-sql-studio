@@ -1,5 +1,6 @@
 import { Info, Cloud, CloudAlert, RefreshCw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
+import { Prose } from "@culpritsql/plan-viewer";
 import type { CloudSeries } from "../gen/CloudSeries";
 import type { CloudSignals } from "../gen/CloudSignals";
 import type { ThrottleEpisode } from "../gen/ThrottleEpisode";
@@ -64,8 +65,8 @@ export function CloudLimits({ connection, windowMinutes, onCompare }: { connecti
       {state.status === "loading" && <div className="cloud-note muted">{t("ui.cloud_limits.loading")}</div>}
       {state.status === "error" && (
         <div className="cloud-note">
-          <b>{state.error.message}</b>
-          {state.error.hint && <div className="muted">{state.error.hint}</div>}
+          <b><Prose text={state.error.message} /></b>
+          {state.error.hint && <div className="muted"><Prose text={state.error.hint} /></div>}
         </div>
       )}
       {state.status === "ready" && <Signals signals={state.signals} onCompare={onCompare} />}
@@ -82,7 +83,7 @@ function Signals({ signals, onCompare }: { signals: CloudSignals; onCompare?: (f
     <>
       <div className={`cloud-summary ${bad ? "bad" : warned ? "watch" : "info"}`}>
         {warned ? <CloudAlert size={14} color={bad ? "var(--high-text)" : "var(--medium-text)"} /> : <Info size={14} />}
-        <span>{signals.summary}</span>
+        <span><Prose text={signals.summary} /></span>
       </div>
       {warned && (
         <ul className="cloud-episodes">
@@ -90,7 +91,7 @@ function Signals({ signals, onCompare }: { signals: CloudSignals; onCompare?: (f
             <li key={`${e.kind}-${e.start}`}>
               <span>
                 <b>{e.title}</b> <span className="when">{episodeWhen(e)}</span>
-                <div className="muted">{e.detail}</div>
+                <div className="muted"><Prose text={e.detail} /></div>
                 {onCompare && (
                   <button type="button" className="link-button" onClick={() => onCompare(Date.parse(e.start), Date.parse(e.end))}>
                     {t("ui.cloud_limits.what_changed")}
@@ -107,7 +108,8 @@ function Signals({ signals, onCompare }: { signals: CloudSignals; onCompare?: (f
         ))}
       </div>
       <div className="cloud-foot">
-        {signals.notes.join(" ")} {Number.isFinite(fetched) && t("ui.cloud_limits.read_at", { time: clock().format(fetched) })}
+        {signals.notes.map((note) => <Fragment key={note}><Prose text={note} />{" "}</Fragment>)}
+        {Number.isFinite(fetched) && t("ui.cloud_limits.read_at", { time: clock().format(fetched) })}
       </div>
     </>
   );

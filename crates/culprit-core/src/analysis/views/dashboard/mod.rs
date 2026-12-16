@@ -34,6 +34,7 @@ fn readings<'a>(source: &crate::ResolvedSnapshot<'a>) -> DashboardReadings<'a> {
         access: source.access(),
         wait_policy: crate::native_spec(source.engine()).waits().dashboard,
         server: &s.server,
+        taken_at: &s.taken_at,
         pressure: s.pressure.as_ref().map(|pressure| &pressure.base),
         has_operational_health: s.has_operational_health(),
         settings: &s.settings,

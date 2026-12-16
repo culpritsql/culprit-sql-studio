@@ -15,7 +15,7 @@ export function LintPanel({ findings, onFix, onFixAll }: { findings: Finding[]; 
             <strong>{t("ui.editor.lint.fixable", { count: fixable })}</strong>
             <span>{t("ui.editor.lint.fixable_detail")}</span>
           </div>
-          <button type="button" className="btn ghost sm" onClick={onFixAll} title={t("ui.editor.lint.fix_all_title")}>
+          <button type="button" className="btn ghost small" onClick={onFixAll} title={t("ui.editor.lint.fix_all_title")}>
             <WandSparkles size={12} /> {t("ui.editor.lint.fix_all")}
           </button>
         </div>
@@ -28,7 +28,7 @@ export function LintPanel({ findings, onFix, onFixAll }: { findings: Finding[]; 
             <span>{f.fix?.summary ?? f.summary}</span>
           </div>
           {f.fix?.sql && (
-            <button type="button" className="btn ghost sm" onClick={() => onFix(f)} title={t("ui.editor.lint.fix_title")}>
+            <button type="button" className="btn ghost small" onClick={() => onFix(f)} title={t("ui.editor.lint.fix_title")}>
               <WandSparkles size={12} /> {t("ui.editor.lint.fix")}
             </button>
           )}

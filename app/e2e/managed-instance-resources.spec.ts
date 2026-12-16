@@ -26,7 +26,7 @@ test("original instance history folds, pages and resets on immutable saved repor
   await expect(region).toBeVisible(); await expect(region.locator("article")).toHaveCount(0);
   await region.locator(":scope > details > summary").focus(); await page.keyboard.press("Enter");
   await expect(region.locator("article")).toHaveCount(10); await expect(region.getByText("9007199254740993", { exact: true }).first()).toBeVisible();
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click(); await expect(region.locator("article")).toHaveCount(2);
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click(); await expect(region.locator("article")).toHaveCount(2);
   await page.screenshot({ path: info.outputPath("mi-history-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: info.outputPath("mi-history-narrow.png") });
   expect(await region.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);

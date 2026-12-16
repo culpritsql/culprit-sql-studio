@@ -1,0 +1,136 @@
+.ui-menu-anchor {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+.ui-menu-anchor-stretch {
+  display: flex;
+  width: 100%;
+}
+
+.ui-menu-anchor-stretch > button {
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-menu {
+  position: absolute;
+  z-index: 70;
+  display: grid;
+  gap: 1px;
+  min-width: 200px;
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: min(70vh, 480px);
+  overflow-y: auto;
+  padding: var(--s-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  animation: pop-in var(--dur-fast) var(--ease);
+  cursor: default;
+}
+
+.ui-menu-below {
+  top: calc(100% + var(--s-1));
+}
+
+.ui-menu-above {
+  bottom: calc(100% + var(--s-1));
+}
+
+.ui-menu-start {
+  inset-inline-start: 0;
+}
+
+.ui-menu-end {
+  inset-inline-end: 0;
+}
+
+.ui-menu-stretch {
+  inset-inline: 0;
+  min-width: 0;
+  max-width: none;
+}
+
+.ui-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+  min-height: 30px;
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--fs-body);
+  text-align: start;
+}
+
+.ui-menu-item:not(:disabled):hover,
+.ui-menu-item:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.ui-menu-item:disabled {
+  opacity: 0.5;
+}
+
+.ui-menu-item-checked {
+  background: var(--active);
+  font-weight: 500;
+}
+
+.ui-menu-item-danger {
+  color: var(--high-text);
+}
+
+.ui-menu-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 18px;
+  color: var(--text-3);
+}
+
+.ui-menu-item-danger .ui-menu-icon {
+  color: inherit;
+}
+
+.ui-menu-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-menu-label,
+.ui-menu-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-menu-hint {
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  font-weight: 400;
+}
+
+.ui-menu-group + .ui-menu-group {
+  margin-top: 2px;
+}
+
+.ui-menu-group-label {
+  padding: var(--s-2) var(--s-2) 2px;
+  color: var(--text-3);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+}
+
+.ui-menu-separator {
+  height: 1px;
+  margin: var(--s-1) 2px;
+  background: var(--border);
+}

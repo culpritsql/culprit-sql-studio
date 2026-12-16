@@ -160,7 +160,7 @@ export function CostStrip({ plan, query, focus, onPick }: { plan: Plan; query?: 
   if (shares.basis !== "time" && !canPlanEstimates(plan.engine)) {
     return (
       <div className="cost-strip">
-        <div className="eyebrow">{t("ui.plan_diagram.access_path_only", { engine: serverName(plan.engine) })}</div>
+        <p className="cost-strip-note">{t("ui.plan_diagram.access_path_only", { engine: serverName(plan.engine) })}</p>
       </div>
     );
   }
@@ -172,14 +172,15 @@ export function CostStrip({ plan, query, focus, onPick }: { plan: Plan; query?: 
   if (top.length === 0 && note) {
     return (
       <div className="cost-strip">
-        <div className="eyebrow">{t("ui.plan_diagram.cost_goes_note", { note })}</div>
+        <div className="cost-strip-label">{t("ui.plan_diagram.cost_goes")}</div>
+        <p className="cost-strip-note">{note}</p>
       </div>
     );
   }
   const rest = Math.max(0, 1 - top.reduce((s, n) => s + own(n), 0));
   return (
     <div className="cost-strip">
-      <div className="eyebrow">{shares.basis === "time" ? t("ui.plan_diagram.time_went", { time: duration(shares.total) }) : t("ui.plan_diagram.cost_goes")}</div>
+      <div className="cost-strip-label">{shares.basis === "time" ? t("ui.plan_diagram.time_went", { time: duration(shares.total) }) : t("ui.plan_diagram.cost_goes")}</div>
       <div className="cost-bar">
         {top.map((n) => (
           <button
@@ -203,7 +204,7 @@ export function CostStrip({ plan, query, focus, onPick }: { plan: Plan; query?: 
           </button>
         ))}
       </div>
-      {shares.note && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{shares.note}</div>}
+      {shares.note && <p className="cost-strip-note">{shares.note}</p>}
     </div>
   );
 }
@@ -295,6 +296,7 @@ export function PlanDiagram(props: {
 
   // Search & match navigation across the diagram
   const [searchText, setSearchText] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [matchCursor, setMatchCursor] = useState(0);
   const trimmedSearch = searchText.trim().toLowerCase();
   const matchedIds = useMemo(() => {
@@ -568,6 +570,72 @@ export function PlanDiagram(props: {
     el.scrollTop = Math.max(0, worldY * zoom - el.clientHeight / 2);
   };
 
+  const lensControl = availableLenses.length > 1 && (
+    <span className="seg plan-lens" role="group" aria-label={t("ui.plan_diagram.lens.label")}>
+      {availableLenses.map((item) => (
+        <button key={item} type="button" className={lens === item ? "on" : ""} aria-pressed={lens === item} onClick={() => setLens(item)}>
+          {lensLabel(item)}
+        </button>
+      ))}
+    </span>
+  );
+  const searchControl = (
+    <div className="search plan-search">
+      <Search size={12} />
+      <input
+        value={searchText}
+        aria-label={t("ui.plan_diagram.search_placeholder")}
+        placeholder={t("ui.plan_diagram.search_placeholder")}
+        autoFocus={!showHeader && searchOpen}
+        onChange={(e) => setSearchText(e.target.value)}
+        onBlur={() => {
+          if (!searchText.trim()) setSearchOpen(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            stepMatch(e.shiftKey ? -1 : 1);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            if (searchText) setSearchText("");
+            else setSearchOpen(false);
+          }
+        }}
+      />
+      {trimmedSearch && (
+        <>
+          <span className="plan-search-count num">
+            {matchedIds.length > 0
+              ? t("ui.plan_diagram.search_matches", { current: String(matchCursor + 1), total: String(matchedIds.length) })
+              : t("ui.plan_diagram.search_none")}
+          </span>
+          {matchedIds.length > 1 && (
+            <>
+              <button type="button" className="plan-search-btn" title={t("ui.plan_diagram.search_prev")} aria-label={t("ui.plan_diagram.search_prev")} onClick={() => stepMatch(-1)}>
+                <ChevronUp size={12} />
+              </button>
+              <button type="button" className="plan-search-btn" title={t("ui.plan_diagram.search_next")} aria-label={t("ui.plan_diagram.search_next")} onClick={() => stepMatch(1)}>
+                <ChevronDown size={12} />
+              </button>
+            </>
+          )}
+          <button type="button" className="plan-search-btn" title={t("ui.plan_diagram.search_clear")} aria-label={t("ui.plan_diagram.search_clear")} onClick={() => setSearchText("")}>
+            <X size={12} />
+          </button>
+        </>
+      )}
+    </div>
+  );
+  const zoomControls = (
+    <ZoomControls
+      zoom={zoom}
+      setZoom={setZoom}
+      fit={fit}
+      showMinimap={showMinimap}
+      onToggleMinimap={() => setMinimapPref((prev) => !(prev ?? autoMinimap))}
+    />
+  );
+
   const scrollStyle =
     customHeight != null
       ? { height: typeof customHeight === "number" ? `${customHeight}px` : customHeight, maxHeight: "none" }
@@ -592,63 +660,9 @@ export function PlanDiagram(props: {
             </span>
           )}
           <span className="spacer" />
-          {availableLenses.length > 1 && (
-            <span className="seg plan-lens" role="group" aria-label={t("ui.plan_diagram.lens.label")}>
-              {availableLenses.map((item) => (
-                <button key={item} type="button" className={lens === item ? "on" : ""} onClick={() => setLens(item)}>
-                  {lensLabel(item)}
-                </button>
-              ))}
-            </span>
-          )}
-          <div className="search plan-search">
-            <Search size={12} />
-            <input
-              value={searchText}
-              placeholder={t("ui.plan_diagram.search_placeholder")}
-              onChange={(e) => setSearchText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  stepMatch(e.shiftKey ? -1 : 1);
-                } else if (e.key === "Escape" && searchText) {
-                  e.preventDefault();
-                  setSearchText("");
-                }
-              }}
-            />
-            {trimmedSearch && (
-              <>
-                <span className="plan-search-count num">
-                  {matchedIds.length > 0
-                    ? t("ui.plan_diagram.search_matches", { current: String(matchCursor + 1), total: String(matchedIds.length) })
-                    : t("ui.plan_diagram.search_none")}
-                </span>
-                {matchedIds.length > 1 && (
-                  <>
-                    <button type="button" className="plan-search-btn" title={t("ui.plan_diagram.search_prev")} onClick={() => stepMatch(-1)}>
-                      <ChevronUp size={12} />
-                    </button>
-                    <button type="button" className="plan-search-btn" title={t("ui.plan_diagram.search_next")} onClick={() => stepMatch(1)}>
-                      <ChevronDown size={12} />
-                    </button>
-                  </>
-                )}
-                <button type="button" className="plan-search-btn" title={t("ui.plan_diagram.search_clear")} onClick={() => setSearchText("")}>
-                  <X size={12} />
-                </button>
-              </>
-            )}
-          </div>
-          {showControls && (
-            <ZoomControls
-              zoom={zoom}
-              setZoom={setZoom}
-              fit={fit}
-              showMinimap={showMinimap}
-              onToggleMinimap={() => setMinimapPref((prev) => !(prev ?? autoMinimap))}
-            />
-          )}
+          {lensControl}
+          {searchControl}
+          {showControls && zoomControls}
         </div>
       )}
       {showActualSummary && plan.kind === "actual" && <ActualSummary plan={plan} onPick={select} />}
@@ -670,14 +684,18 @@ export function PlanDiagram(props: {
         }}
       >
         {!showHeader && showControls && (
+          // Without a header, the lens, search and zoom float over the canvas's corner.
           <div className="diagram-float">
-            <ZoomControls
-              zoom={zoom}
-              setZoom={setZoom}
-              fit={fit}
-              showMinimap={showMinimap}
-              onToggleMinimap={() => setMinimapPref((prev) => !(prev ?? autoMinimap))}
-            />
+            {!bare && lensControl}
+            {!bare &&
+              (searchOpen || trimmedSearch ? (
+                searchControl
+              ) : (
+                <button type="button" className="btn icon ghost" title={t("ui.plan_diagram.search_open")} aria-label={t("ui.plan_diagram.search_open")} onClick={() => setSearchOpen(true)}>
+                  <Search size={13} />
+                </button>
+              ))}
+            {zoomControls}
           </div>
         )}
         <div

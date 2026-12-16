@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { chooseLanguage } from "./demo";
 import type { NativeLogAnalysis } from "../src/gen/NativeLogAnalysis";
 import english from "../../locales/en.json" with { type: "json" };
 
@@ -19,8 +20,8 @@ type Controls = {
 /** Presentation/IPC timing only. Rust owns actual selected-file parsing, admission and CPU settlement controls. */
 export async function installEventApi(page: Page) {
   await page.goto("/");
-  await expect(page.getByRole("complementary").getByRole("button", { name: / mssql-demo \d+$/ })).toBeVisible();
-  await page.locator(".language-select").selectOption("en");
+  await expect(page.getByRole("complementary").getByRole("button", { name: /^mssql-demo \d+$/ })).toBeVisible();
+  await chooseLanguage(page, "en");
   await page.evaluate(async () => {
     const apiPath = "/src/lib/api.ts", filesPath = "/src/lib/api/files.ts", storePath = "/src/lib/store.ts";
     const fixturePath = "/src/test/native-events.ts";

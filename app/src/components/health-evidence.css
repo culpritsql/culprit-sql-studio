@@ -1,0 +1,37 @@
+/* Evidence by source: small question headings, each source one folded row. A question with nothing to show
+   disappears, and so does the section when every question is empty. */
+.health-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.health-evidence:not(:has(.health-evidence-rows:not(:empty))) {
+  display: none;
+}
+
+.health-evidence-title {
+  margin: 0;
+  font-size: var(--fs-strong);
+  font-weight: 600;
+}
+
+.health-evidence-group {
+  min-width: 0;
+}
+
+.health-evidence-group:has(> .health-evidence-rows:empty) {
+  display: none;
+}
+
+.health-evidence-group-title {
+  margin: 0 0 4px;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.health-evidence-rows {
+  min-width: 0;
+}

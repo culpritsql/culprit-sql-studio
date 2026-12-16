@@ -4,6 +4,7 @@ import type { StatementCounterSnapshot } from "../src/lib/observations";
 import type { StatementWorkReport } from "../src/components/StatementWork";
 import { statementEvidence, statementPoint, statementReport } from "../src/test/statement-work";
 import { openConnection, waitForReport } from "./demo";
+import { exactTime, openAbout, openEvidence } from "./evidence";
 
 async function inject(page: Page, evidence: StatementCounterSnapshot, view: StatementWorkReport | null) {
   await waitForReport(page);
@@ -39,17 +40,17 @@ test("statement outcomes stay folded and paged while preserving exact errors, me
   await expect(records.first()).not.toBeVisible();
   await region.screenshot({ path: info.outputPath("statement-outcomes-collapsed.png") });
 
-  await region.getByText(english["ui.statement_work.inspect"], { exact: true }).click();
+  await openEvidence(region);
   const first = records.first();
   await expect(first).toContainText("9007199254740993");
   await expect(first).not.toContainText("9007199254740992");
   await expect(first.locator("dd")).toContainText(["0"]);
-  await expect(first).toContainText("2020-01-01T12:00:00.123456Z");
+  await expect(exactTime(first, "2020-01-01T12:00:00.123456Z")).toBeAttached();
   await first.getByText(english["ui.memory_participants.native_properties"], { exact: true }).click();
   await expect(first.getByText(label, { exact: true })).toBeVisible();
   await expect(first.locator("script, img, a")).toHaveCount(0);
 
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(records).toHaveCount(2);
   await records.first().getByText(english["ui.memory_participants.native_properties"], { exact: true }).click();
   await expect(records.first()).toContainText("schema-10");
@@ -68,7 +69,7 @@ test("statement source failures and a changed native schema cannot turn into bor
   await inject(page, statementEvidence([changed]), view);
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: view.title, exact: true });
-  await region.getByText(english["ui.statement_work.inspect"], { exact: true }).click();
+  await openEvidence(region);
   await expect(region).toContainText(english["ui.memory_failures.missing_row"]);
   await expect(region).not.toContainText("9007199254740993");
 
@@ -80,7 +81,7 @@ test("statement source failures and a changed native schema cannot turn into bor
   failed.source_reason = "Native statement permission denied.";
   await inject(page, unavailable, failed);
   await expect(region.locator("article")).toHaveCount(0);
-  await region.getByText(english["ui.memory_failures.limitations"], { exact: true }).click();
+  await openAbout(region);
   await expect(region).toContainText(failed.source_reason);
   await expect(region).not.toContainText("9007199254740993");
 
@@ -88,6 +89,7 @@ test("statement source failures and a changed native schema cannot turn into bor
   const withheld = page.getByRole("region", { name: english["view.statement_work.title"], exact: true });
   await expect(withheld).toBeVisible();
   await expect(withheld).not.toContainText(english["ui.health.empty"]);
+  await openEvidence(withheld);
   await expect(withheld.getByText(english["view.statement_work.invalid"], { exact: true })).toBeVisible();
 });
 
@@ -110,7 +112,7 @@ test("a node statement displays the retry reasons supplied by its offline report
   await inject(page, evidence, report);
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: report.title, exact: true });
-  await region.getByText(english["ui.statement_work.inspect"], { exact: true }).click();
+  await openEvidence(region);
   await expect(region.getByText(label, { exact: true })).toBeVisible();
   await expect(region.getByText("1220", { exact: true })).toBeVisible();
 });

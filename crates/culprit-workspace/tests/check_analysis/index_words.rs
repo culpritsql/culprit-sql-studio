@@ -773,7 +773,7 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
         r#"scan-heavy:public.events · Medium · Medium · OptionalImprovement
 title: events is read in full about 100 times a day (30.0M rows a day)
 summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. 2 of the captured statements read it in full (their plans scan it), and 1 more without a captured plan may; explain them to check the access path, then measure rows kept in representative runs. A read from events (query all-events) reads it in full too, on purpose: it has no WHERE clause, so no index on a filter changes that.
-impact: 16% of DB time
+impact: 16% of database time
 metric: Full reads per day: 100
 metric: Rows read without an index per day: 30000000
 metric: Rows in table: 300000
@@ -792,7 +792,7 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
         r#"scan-heavy:public.events · Medium · Medium · OptionalImprovement
 title: events is read in full about 100 times a day (30.0M rows a day)
 summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. 2 of the captured statements read it in full (their plans scan it), and 1 more without a captured plan may; explain them to check the access path, then measure rows kept in representative runs. 2 statements with no WHERE clause (queries all-events and all-events-2) read it in full too, on purpose: no index on a filter changes that.
-impact: 16% of DB time
+impact: 16% of database time
 metric: Full reads per day: 100
 metric: Rows read without an index per day: 30000000
 metric: Rows in table: 300000
@@ -811,7 +811,7 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
         r#"scan-heavy:public.events · Medium · Medium · OptionalImprovement
 title: events is read in full about 100 times a day (30.0M rows a day)
 summary: public.events has 300K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 30.0M rows a day read without an index. 2 of the captured statements read it in full (their plans scan it), and 1 more without a captured plan may; explain them to check the access path, then measure rows kept in representative runs. 2 statements with no WHERE clause (queries all-events and all-events-2) read it in full too, on purpose: no index on a filter changes that.
-impact: 16% of DB time
+impact: 16% of database time
 metric: Full reads per day: 100
 metric: Rows read without an index per day: 30000000
 metric: Rows in table: 300000
@@ -951,7 +951,7 @@ fn a_table_read_in_full_by_rows_examined() {
         r#"scan-heavy:shop.customers · Low · Medium · OptionalImprovement
 title: customers is read in full about 100 times a day (19.9M rows a day)
 summary: shop.customers has 199K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 19.9M rows a day read without an index. 1 of the captured statements reads it in full (it examines 199K rows a run, about the whole table); explain it to check the access path, then measure rows kept in representative runs.
-impact: 1% of DB time
+impact: 1% of database time
 metric: Full reads per day: 100
 metric: Rows read without an index per day: 19911600
 metric: Rows in table: 199116
@@ -969,7 +969,7 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
         r#"scan-heavy:shop.customers · Low · Medium · OptionalImprovement
 title: customers is read in full about 100 times a day (19.9M rows a day)
 summary: shop.customers has 199K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 19.9M rows a day read without an index. 2 of the captured statements read it in full (each examines half its rows or more a run); explain them to check the access path, then measure rows kept in representative runs.
-impact: 2% of DB time
+impact: 2% of database time
 metric: Full reads per day: 100
 metric: Rows read without an index per day: 19911600
 metric: Rows in table: 199116
@@ -987,7 +987,7 @@ caveat: Counters accumulate since statistics were last reset; one nightly report
         r#"scan-heavy:shop.customers · Low · Medium · OptionalImprovement
 title: customers is read in full about 100 times a day (19.9M rows a day)
 summary: shop.customers has 199K rows, and queries have read all of it about 100 times a day in the 10 days since the server last restarted: 19.9M rows a day read without an index. 3 of the captured statements read it in full (by their plans, or by the rows they examine a run); explain them to check the access path, then measure rows kept in representative runs.
-impact: 3% of DB time
+impact: 3% of database time
 metric: Full reads per day: 100
 metric: Rows read without an index per day: 19911600
 metric: Rows in table: 199116
@@ -1014,8 +1014,8 @@ fn a_scan_told_in_the_past_on_a_foreign_key() {
         r#"filtered-scan:public.orders(customer_id) · Medium · High · OptionalImprovement
 title: orders was read in full to find rows by customer_id
 summary: One query read public.orders and kept only those matching `(orders.customer_id = $1)`. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size. No index starts with customer_id, so the database had no faster way in. It accounted for 24% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.
-impact: 24% of DB time
-metric: Share of DB time: 0.23975915432338366
+impact: 24% of database time
+metric: Share of database time: 0.23975915432338366
 metric: Captured scan size basis: 1999995
 metric: Queries: 1
 fix: Test an index on customer_id as a way for the query to find matching rows without a full scan.
@@ -1039,8 +1039,8 @@ fn a_scan_by_two_statements() {
         r#"filtered-scan:public.orders(customer_id) · Medium · High · OptionalImprovement
 title: orders is read in full to find rows by customer_id
 summary: 2 queries plan to read public.orders and keep only those matching `(orders.customer_id = $1)`. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size. No index starts with customer_id, so the database has no faster way in. Together they account for 39% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.
-impact: 39% of DB time
-metric: Share of DB time: 0.38678343852074343
+impact: 39% of database time
+metric: Share of database time: 0.38678343852074343
 metric: Captured scan size basis: 1999995
 metric: Queries: 2
 fix: Test an index on customer_id as a way for these queries to find matching rows without a full scan.
@@ -1057,8 +1057,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         r#"filtered-scan:public.orders(customer_id) · Medium · High · OptionalImprovement
 title: orders was read in full to find rows by customer_id
 summary: 2 queries read public.orders and kept only those matching `(orders.customer_id = $1)`. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size. No index starts with customer_id, so the database had no faster way in. Together they accounted for 39% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.
-impact: 39% of DB time
-metric: Share of DB time: 0.38678343852074343
+impact: 39% of database time
+metric: Share of database time: 0.38678343852074343
 metric: Captured scan size basis: 1999995
 metric: Queries: 2
 fix: Test an index on customer_id as a way for these queries to find matching rows without a full scan.
@@ -1081,8 +1081,8 @@ fn a_scan_past_an_invalid_index() {
         r#"filtered-scan:public.orders(customer_id) · Medium · High · OptionalImprovement
 title: orders is read in full to find rows by customer_id
 summary: One query plans to read public.orders and keep only those matching `(orders.customer_id = $1)`. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size. Only orders_customer_idx, which is disabled, starts with customer_id, so the database has no faster way in. It accounts for 24% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.
-impact: 24% of DB time
-metric: Share of DB time: 0.23975915432338366
+impact: 24% of database time
+metric: Share of database time: 0.23975915432338366
 metric: Captured scan size basis: 1999995
 metric: Queries: 1
 fix: orders_customer_idx has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable; if it was set aside because nothing read it, the queries below now would.
@@ -1097,8 +1097,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         r#"filtered-scan:public.orders(customer_id) · Medium · High · OptionalImprovement
 title: orders was read in full to find rows by customer_id
 summary: One query read public.orders and kept only those matching `(orders.customer_id = $1)`. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size. Only orders_customer_idx, which is disabled, starts with customer_id, so the database had no faster way in. It accounted for 24% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.
-impact: 24% of DB time
-metric: Share of DB time: 0.23975915432338366
+impact: 24% of database time
+metric: Share of database time: 0.23975915432338366
 metric: Captured scan size basis: 1999995
 metric: Queries: 1
 fix: orders_customer_idx has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable; if it was set aside because nothing read it, the queries below now would.
@@ -1135,8 +1135,8 @@ fn a_scan_of_a_table_that_is_gone() {
         r#"filtered-scan:public.order_items(product_id) · Low · High · OptionalImprovement
 title: order_items is read in full to find rows by product_id
 summary: One query plans to read public.order_items and keep only those matching `(order_items.product_id = $1)`. The captured scan uses 1.0M rows as its size basis; this scan's catalog reports 1.0M rows in the table. Captured estimates can predate the current table size. No index starts with product_id, so the database has no faster way in. It accounts for 4% of database time. product_id is also the foreign key to products, so deletes there scan this table too. An index on product_id did exist: pg_stat_statements recorded `CREATE INDEX ix_items_product ON public.order_items (product_id)` on Oct 11 at 08:00 UTC, and the catalog doesn't list ix_items_product now, so it was dropped or renamed since.
-impact: 4% of DB time
-metric: Share of DB time: 0.04140462131320083
+impact: 4% of database time
+metric: Share of database time: 0.04140462131320083
 metric: Captured scan size basis: 1000000
 metric: Queries: 1
 fix: Test an index on product_id as a way for the query to find matching rows without a full scan.
@@ -1150,8 +1150,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         r#"filtered-scan:public.order_items(product_id) · Low · High · History
 title: order_items was read in full to find rows by product_id
 summary: One query read public.order_items and kept only those matching `(order_items.product_id = $1)`. The captured scan uses 1.0M rows as its size basis; the current table row count is unavailable. This is not a measured count of rows read on every execution. The plan it last ran with had no index starting with product_id to seek. It accounted for 4% of database time. product_id is also the foreign key to products, so deletes there scan this table too. public.order_items isn't in the database's catalog any more. An index on product_id did exist: pg_stat_statements recorded `CREATE INDEX ix_items_product ON public.order_items (product_id)` on Oct 11 at 08:00 UTC.
-impact: 4% of DB time
-metric: Share of DB time: 0.04140462131320083
+impact: 4% of database time
+metric: Share of database time: 0.04140462131320083
 metric: Captured scan size basis: 1000000
 metric: Queries: 1
 fix: Nothing to create: public.order_items isn't in the database's catalog any more, so it was dropped or renamed since these statements ran. If they now read a table under another name, a scan of it says whether that one needs an index.
@@ -1169,8 +1169,8 @@ verify: Nothing to check: public.order_items is gone, and this finding goes once
         r#"filtered-scan:public.order_items(product_id) · Medium · High · History
 title: order_items was read in full to find rows by product_id
 summary: 2 queries read public.order_items and kept only those matching `(order_items.product_id = $1)`. The captured scan uses 1.0M rows as its size basis; the current table row count is unavailable. This is not a measured count of rows read on every execution. The plans they last ran with had no index starting with product_id to seek. Together they accounted for 8% of database time. product_id is also the foreign key to products, so deletes there scan this table too. public.order_items isn't in the database's catalog any more. An index on product_id did exist: pg_stat_statements recorded `CREATE INDEX ix_items_product ON public.order_items (product_id)` on Oct 11 at 08:00 UTC.
-impact: 8% of DB time
-metric: Share of DB time: 0.07951687646822618
+impact: 8% of database time
+metric: Share of database time: 0.07951687646822618
 metric: Captured scan size basis: 1000000
 metric: Queries: 2
 fix: Nothing to create: public.order_items isn't in the database's catalog any more, so it was dropped or renamed since these statements ran. If they now read a table under another name, a scan of it says whether that one needs an index.
@@ -1190,8 +1190,8 @@ fn a_scan_on_sql_server() {
         r#"filtered-scan:shop.order_items(order_id) · Low · High · OptionalImprovement
 title: order_items is read in full to find rows by order_id
 summary: One query plans to read shop.order_items and keep only those matching `[culprit_demo].[shop].[order_items].[order_id]=[@P1]`. The captured scan uses 1.5M rows as its size basis; this scan's catalog reports 1.5M rows in the table. Captured estimates can predate the current table size. No index starts with order_id, so the database has no faster way in. It accounts for 17% of database time. order_id is also the foreign key to orders, so deletes there scan this table too.
-impact: 17% of DB time
-metric: Share of DB time: 0.16547628884843782
+impact: 17% of database time
+metric: Share of database time: 0.16547628884843782
 metric: Captured scan size basis: 1500000
 metric: Queries: 1
 fix: Test an index on order_id as a way for the query to find matching rows without a full scan.
@@ -1207,8 +1207,8 @@ verify: Re-scan after representative runs and compare reads and time per run wit
         r#"filtered-scan:shop.orders(shipped_at) · Low · High · OptionalImprovement
 title: orders is read in full to find rows by shipped_at
 summary: One query plans to read shop.orders and keep only those matching `[culprit_demo].[shop].[orders].[shipped_at]>=dateadd(day,[@P1],'2026-01-01 00:00:00.000') AND [culprit_demo].[shop].[orders].[shipped_at]<dateadd(day,[@P2],'2026-01-01 00:00:00.000')`. The captured scan uses 1.0M rows as its size basis; this scan's catalog reports 1.0M rows in the table. Captured estimates can predate the current table size. No index starts with shipped_at, so the database has no faster way in. It accounts for 12% of database time.
-impact: 12% of DB time
-metric: Share of DB time: 0.12221322978535604
+impact: 12% of database time
+metric: Share of database time: 0.12221322978535604
 metric: Captured scan size basis: 1000000
 metric: Queries: 1
 fix: Test an index on shipped_at as a way for the query to find matching rows without a full scan.
@@ -1229,9 +1229,9 @@ fn a_scan_over_two_days() {
         r#"filtered-scan:public.orders(customer_id) · Low · High · OptionalImprovement
 title: orders is read in full to find rows by customer_id
 summary: One query plans to read public.orders and keep only those matching `(orders.customer_id = $1)`. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size. No index starts with customer_id, so the database has no faster way in. It accounts for 24% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.
-impact: 24% of DB time
-metric: Share of DB time: 0.23975915432338366
-metric: DB time per day: 18839.242554000015
+impact: 24% of database time
+metric: Share of database time: 0.23975915432338366
+metric: Database time per day: 18839.242554000015
 metric: Captured scan size basis: 1999995
 metric: Queries: 1
 fix: Test an index on customer_id as a way for the query to find matching rows without a full scan.
@@ -1307,8 +1307,8 @@ fn a_scan_on_yugabyte() {
         r#"filtered-scan:public.orders(customer_id) · Medium · High · OptionalImprovement
 title: orders is read in full to find rows by customer_id
 summary: One query plans to read public.orders and keep only those matching `(orders.customer_id = $1)`. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size. No index starts with customer_id, so the database has no faster way in. It accounts for 24% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.
-impact: 24% of DB time
-metric: Share of DB time: 0.23975915432338366
+impact: 24% of database time
+metric: Share of database time: 0.23975915432338366
 metric: Captured scan size basis: 1999995
 metric: Queries: 1
 fix: Test an index on customer_id as a way for the query to find matching rows without a full scan.
@@ -1357,7 +1357,7 @@ verify: Re-scan once the index exists: this finding should be gone, and a delete
         r#"unindexed-fk:public.orders(customer_id) · Medium · Low · OptionalImprovement
 title: orders has no index on customer_id, its foreign key to customers
 summary: Deleting a row from public.customers, or changing its key, makes the database look for matching rows in public.orders (2.0M rows) without an index, which means reading the whole table. Queries that load orders rows for one customers row can't seek either. This foreign key is declared ON DELETE SET NULL: deleting a row from public.customers not only reads all of public.orders without an index, it also locks and updates every matching row in public.orders in the same transaction. The statements that go through it take 24% of database time. public.customers has had no deletes in the 10 days since the server last restarted and no updates, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
-impact: 24% of DB time
+impact: 24% of database time
 metric: Rows in table: 1999995
 metric: Foreign key: orders_customer_id_fkey
 metric: On delete: ON DELETE SET NULL
@@ -1389,7 +1389,7 @@ fn a_foreign_key_whose_parent_never_deletes() {
         r#"unindexed-fk:public.order_items(order_id,product_id) · Low · Low · OptionalImprovement
 title: order_items has no index on order_id and product_id, its foreign key to orders
 summary: Deleting a row from public.orders, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one orders row can't seek either. The statements that go through it take 4% of database time. public.orders has had no deletes in the 10 days since the server last restarted and no updates, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
-impact: 4% of DB time
+impact: 4% of database time
 metric: Rows in table: 1000000
 metric: Foreign key: order_items_order_id_fkey
 fix: Index the foreign key columns on public.order_items.
@@ -1408,7 +1408,7 @@ caveat: order_items_open_idx leads with these columns but is filtered ((quantity
         r#"unindexed-fk:public.order_items(order_id,product_id) · Low · Low · OptionalImprovement
 title: order_items has no index on order_id and product_id, its foreign key to orders
 summary: Deleting a row from public.orders, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one orders row can't seek either. The statements that go through it take 4% of database time. public.orders has had no deletes in the 10 days since the server last restarted, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
-impact: 4% of DB time
+impact: 4% of database time
 metric: Rows in table: 1000000
 metric: Foreign key: order_items_order_id_fkey
 fix: Index the foreign key columns on public.order_items.
@@ -1446,7 +1446,7 @@ caveat: SQLite looks for matching child rows only on connections that enable PRA
         r#"unindexed-fk:main.orders(customer_id) · High · High · OptionalImprovement
 title: orders has no index on customer_id, its foreign key to customers
 summary: Deleting a row from main.customers, or changing its key, makes the database look for matching rows in main.orders (200K rows) without an index, which means reading the whole table. Queries that load orders rows for one customers row can't seek either. The statements that go through it take 99% of database time.
-impact: 99% of DB time
+impact: 99% of database time
 metric: Rows in table: 200000
 metric: Foreign key: orders_fk_0
 fix: Index the foreign key column on main.orders.
@@ -1478,7 +1478,7 @@ fn a_foreign_key_the_statements_read_by() {
         r#"unindexed-fk:shop.ticket_events(ticket_id) · Medium · High · OptionalImprovement
 title: ticket_events has no index on ticket_id, its foreign key to support_tickets
 summary: Deleting a row from shop.support_tickets, or changing its key, makes the database look for matching rows in shop.ticket_events (800K rows) without an index, which means reading the whole table. Queries that load ticket_events rows for one support_tickets row can't seek either. The statements that go through it take 33% of database time.
-impact: 33% of DB time
+impact: 33% of database time
 metric: Rows in table: 800000
 metric: Foreign key: fk_ticket_events_ticket
 fix: Index the foreign key column on shop.ticket_events.
@@ -1497,7 +1497,7 @@ verify: Re-scan after the workload has run: the query's time per run should drop
         r#"unindexed-fk:shop.ticket_events(ticket_id) · Medium · High · OptionalImprovement
 title: ticket_events has no index on ticket_id, its foreign key to support_tickets
 summary: Deleting a row from shop.support_tickets, or changing its key, makes the database look for matching rows in shop.ticket_events (800K rows) without an index, which means reading the whole table. Queries that load ticket_events rows for one support_tickets row can't seek either. The statements that go through it take 50% of database time.
-impact: 50% of DB time
+impact: 50% of database time
 metric: Rows in table: 800000
 metric: Foreign key: fk_ticket_events_ticket
 fix: Index the foreign key column on shop.ticket_events.
@@ -1519,7 +1519,7 @@ verify: Re-scan after the workload has run: the queries' time per run should dro
         r#"unindexed-fk:public.order_items(product_id) · Medium · Low · OptionalImprovement
 title: order_items has no index on product_id, its foreign key to products
 summary: Deleting a row from public.products, or changing its key, makes the database look for matching rows in public.order_items (1.0M rows) without an index, which means reading the whole table. Queries that load order_items rows for one products row can't seek either. The statements that go through it take 8% of database time. public.products has had no deletes in the 10 days since the server last restarted, though: the database looks for matching rows only when a parent row is deleted or its key changes, so the index would mostly serve joins.
-impact: 8% of DB time
+impact: 8% of database time
 metric: Rows in table: 1000000
 metric: Foreign key: order_items_product_id_fkey
 fix: Index the foreign key column on public.order_items.
@@ -1827,8 +1827,8 @@ fn requests_with_and_without_their_queries() {
         r#"missing-index:shop.order_items(order_id) · Low · High · OptionalImprovement
 title: order_items is searched by order_id without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The query that asked for it accounts for 17% of database time.
-impact: 17% of DB time
-metric: Share of DB time: 0.16547628884843782
+impact: 17% of database time
+metric: Share of database time: 0.16547628884843782
 metric: Lookups that wanted it: 300
 metric: Estimated improvement: 0.9947
 metric: Rows in table: 1500000
@@ -1845,8 +1845,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.orders(shipped_at) · Low · High · OptionalImprovement
 title: orders is searched by shipped_at without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.orders (1.0M rows) than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 12% of database time.
-impact: 12% of DB time
-metric: Share of DB time: 0.12221322978535604
+impact: 12% of database time
+metric: Share of database time: 0.12221322978535604
 metric: Lookups that wanted it: 150
 metric: Estimated improvement: 0.81
 metric: Rows in table: 1000000
@@ -1882,8 +1882,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.order_items(order_id) · Low · High · OptionalImprovement
 title: order_items is searched by order_id without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The query that asked for it accounts for 17% of database time. Azure SQL's automatic tuning recommends the same index, scoring it 64 out of 100.
-impact: 17% of DB time
-metric: Share of DB time: 0.16547628884843782
+impact: 17% of database time
+metric: Share of database time: 0.16547628884843782
 metric: Lookups that wanted it: 300
 metric: Estimated improvement: 0.9947
 metric: Rows in table: 1500000
@@ -1902,8 +1902,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.order_items(order_id) · Low · High · OptionalImprovement
 title: order_items is searched by order_id without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.order_items (1.5M rows) than it needs to. It estimates the index would make them about 99% cheaper. The query that asked for it accounts for 17% of database time. Azure SQL's automatic tuning recommends the same index.
-impact: 17% of DB time
-metric: Share of DB time: 0.16547628884843782
+impact: 17% of database time
+metric: Share of database time: 0.16547628884843782
 metric: Lookups that wanted it: 300
 metric: Estimated improvement: 0.9947
 metric: Rows in table: 1500000
@@ -1931,8 +1931,8 @@ fn a_request_of_two_queries() {
         r#"missing-index:shop.support_tickets(customer_id,is_deleted) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id and is_deleted without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id and is_deleted) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The 2 queries that asked for it account for 70% of database time.
-impact: 70% of DB time
-metric: Share of DB time: 0.7046436248448801
+impact: 70% of database time
+metric: Share of database time: 0.7046436248448801
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -1954,8 +1954,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id,is_deleted) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id and is_deleted without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id and is_deleted) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The 2 queries that asked for it account for 70% of database time.
-impact: 70% of DB time
-metric: Share of DB time: 0.7046436248448801
+impact: 70% of database time
+metric: Share of database time: 0.7046436248448801
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -1974,8 +1974,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id,is_deleted) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id and is_deleted without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id and is_deleted) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The 2 queries that asked for it account for 70% of database time.
-impact: 70% of DB time
-metric: Share of DB time: 0.7046436248448801
+impact: 70% of database time
+metric: Share of database time: 0.7046436248448801
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2002,8 +2002,8 @@ fn requests_an_existing_index_serves() {
         r#"missing-index:shop.support_tickets(customer_id,created_at) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id and created_at without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id and created_at) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for 54% of database time.
-impact: 54% of DB time
-metric: Share of DB time: 0.5439766525721529
+impact: 54% of database time
+metric: Share of database time: 0.5439766525721529
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2025,8 +2025,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id,created_at) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id and created_at without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id and created_at) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for 54% of database time.
-impact: 54% of DB time
-metric: Share of DB time: 0.5439766525721529
+impact: 54% of database time
+metric: Share of database time: 0.5439766525721529
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2046,8 +2046,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for 54% of database time.
-impact: 54% of DB time
-metric: Share of DB time: 0.5439766525721529
+impact: 54% of database time
+metric: Share of database time: 0.5439766525721529
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2066,8 +2066,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for 54% of database time.
-impact: 54% of DB time
-metric: Share of DB time: 0.5439766525721529
+impact: 54% of database time
+metric: Share of database time: 0.5439766525721529
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2086,8 +2086,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id,priority,is_deleted) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id, priority and is_deleted without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id, priority and is_deleted) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for 54% of database time.
-impact: 54% of DB time
-metric: Share of DB time: 0.5439766525721529
+impact: 54% of database time
+metric: Share of database time: 0.5439766525721529
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2107,8 +2107,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id,priority,is_deleted) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id, priority and is_deleted without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id, priority and is_deleted) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for 54% of database time.
-impact: 54% of DB time
-metric: Share of DB time: 0.5439766525721529
+impact: 54% of database time
+metric: Share of database time: 0.5439766525721529
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2128,8 +2128,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id,priority,is_deleted,kind) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id, priority, is_deleted and kind without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id, priority, is_deleted and kind) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for 54% of database time.
-impact: 54% of DB time
-metric: Share of DB time: 0.5439766525721529
+impact: 54% of database time
+metric: Share of database time: 0.5439766525721529
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2154,8 +2154,8 @@ fn requests_an_existing_index_serves_in_part() {
         r#"missing-index:shop.support_tickets(customer_id,created_at) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id and created_at without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id and created_at) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for 54% of database time.
-impact: 54% of DB time
-metric: Share of DB time: 0.5439766525721529
+impact: 54% of database time
+metric: Share of database time: 0.5439766525721529
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2175,8 +2175,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id,created_at) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id and created_at without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id and created_at) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The 2 queries that asked for it account for 70% of database time.
-impact: 70% of DB time
-metric: Share of DB time: 0.7046436248448801
+impact: 70% of database time
+metric: Share of database time: 0.7046436248448801
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2212,8 +2212,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id,is_deleted,opened_at) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id, is_deleted and opened_at without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id, is_deleted and opened_at) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for 54% of database time.
-impact: 54% of DB time
-metric: Share of DB time: 0.5439766525721529
+impact: 54% of database time
+metric: Share of database time: 0.5439766525721529
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2232,8 +2232,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id,is_deleted,opened_at) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id, is_deleted and opened_at without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id, is_deleted and opened_at) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for 54% of database time.
-impact: 54% of DB time
-metric: Share of DB time: 0.5439766525721529
+impact: 54% of database time
+metric: Share of database time: 0.5439766525721529
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2346,8 +2346,8 @@ fn requests_on_a_small_table() {
         r#"missing-index:shop.support_tickets(customer_id,is_deleted,opened_at) · Low · Medium · Information
 title: SQL Server asks for an index on support_tickets, which is too small for one to pay off
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id, is_deleted and opened_at) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (160 rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for <1% of database time.
-impact: <1% of DB time
-metric: Share of DB time: 0.0006626321856110306
+impact: <1% of database time
+metric: Share of database time: 0.0006626321856110306
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 160
@@ -2362,8 +2362,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id,is_deleted,opened_at) · Low · Medium · Information
 title: SQL Server asks for an index on support_tickets, which is too small for one to pay off
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id, is_deleted and opened_at) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (1.2K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for <1% of database time.
-impact: <1% of DB time
-metric: Share of DB time: 0.0006626321856110306
+impact: <1% of database time
+metric: Share of database time: 0.0006626321856110306
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 1200
@@ -2380,8 +2380,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id,is_deleted,opened_at) · Low · Medium · Information
 title: SQL Server asks for an index on support_tickets, which is too small for one to pay off
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id, is_deleted and opened_at) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (1.2K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for <1% of database time.
-impact: <1% of DB time
-metric: Share of DB time: 0.0006626321856110306
+impact: <1% of database time
+metric: Share of database time: 0.0006626321856110306
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 1200
@@ -2401,8 +2401,8 @@ caveat: Missing-index suggestions are per-query and ignore the cost of maintaini
         r#"missing-index:shop.support_tickets(customer_id,is_deleted,opened_at) · Low · Medium · Information
 title: SQL Server asked for an index on support_tickets, which is too small for one to pay off
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id, is_deleted and opened_at) 400 times in the 10 days since the server last restarted. Without it, each of those lookups read more of shop.support_tickets (160 rows) than it needed to. It estimated the index would make them about 95% cheaper. The query that asked for it accounted for <1% of database time.
-impact: <1% of DB time
-metric: Share of DB time: 0.0006626321856110306
+impact: <1% of database time
+metric: Share of database time: 0.0006626321856110306
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 160
@@ -2499,8 +2499,8 @@ verify: A later scan must show a new request inside its workload window and enou
         r#"missing-index:shop.order_items(order_id) · Low · High · History
 title: order_items was searched by order_id without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the recorded counters. Without it, each of those lookups read more of shop.order_items (1.5M rows) than it needed to. It estimated the index would make them about 99% cheaper. The query that asked for it accounted for 14% of database time.
-impact: 14% of DB time
-metric: Share of DB time: 0.14198168631293098
+impact: 14% of database time
+metric: Share of database time: 0.14198168631293098
 metric: Lookups that wanted it: 300
 metric: Estimated improvement: 0.9947
 metric: Rows in table: 1500000
@@ -2518,8 +2518,8 @@ caveat: SQL Server's optimizer last asked for this index on Aug 1, 71.1 days bef
         r#"missing-index:shop.order_items(order_id) · Low · High · History
 title: order_items was searched by order_id without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.order_items (order_id) 300 times in the 10 days since the server last restarted. Without it, each of those lookups read more of shop.order_items (1.5M rows) than it needed to. It estimated the index would make them about 99% cheaper. The query that asked for it accounted for 14% of database time.
-impact: 14% of DB time
-metric: Share of DB time: 0.14198168631293098
+impact: 14% of database time
+metric: Share of database time: 0.14198168631293098
 metric: Lookups that wanted it: 300
 metric: Estimated improvement: 0.9947
 metric: Rows in table: 1500000
@@ -2570,8 +2570,8 @@ fn a_request_including_one_large_column() {
         r#"missing-index:shop.support_tickets(customer_id,is_deleted) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id and is_deleted without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id and is_deleted) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for 54% of database time.
-impact: 54% of DB time
-metric: Share of DB time: 0.5439766525721529
+impact: 54% of database time
+metric: Share of database time: 0.5439766525721529
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2596,8 +2596,8 @@ fn a_request_led_by_a_filtered_index_it_doesnt_fit() {
         r#"missing-index:shop.support_tickets(customer_id,priority,kind) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id, priority and kind without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id, priority and kind) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The query that asked for it accounts for 54% of database time.
-impact: 54% of DB time
-metric: Share of DB time: 0.5439766525721529
+impact: 54% of database time
+metric: Share of database time: 0.5439766525721529
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2679,8 +2679,8 @@ fn a_filtered_index_widened_for_two_queries() {
         r#"missing-index:shop.support_tickets(customer_id,priority,is_deleted) · Medium · High · OptionalImprovement
 title: support_tickets is searched by customer_id, priority and is_deleted without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.support_tickets (customer_id, priority and is_deleted) 400 times in the 10 days since the server last restarted. Without it, each of those lookups reads more of shop.support_tickets (300K rows) than it needs to. It estimates the index would make them about 95% cheaper. The 2 queries that asked for it account for 70% of database time.
-impact: 70% of DB time
-metric: Share of DB time: 0.7046436248448801
+impact: 70% of database time
+metric: Share of database time: 0.7046436248448801
 metric: Lookups that wanted it: 400
 metric: Estimated improvement: 0.95
 metric: Rows in table: 300000
@@ -2724,8 +2724,8 @@ caveat: None of the last 60 minutes' statements asked for it: SQL Server's optim
         r#"missing-index:shop.orders(shipped_at) · Low · Medium · OptionalImprovement
 title: orders is searched by shipped_at without a supporting index
 summary: SQL Server's optimizer asked for an index on shop.orders (shipped_at) 150 times in the recorded counters. Without it, each of those lookups reads more of shop.orders than it needs to. It estimates the index would make them about 81% cheaper. The query that asked for it accounts for 12% of database time.
-impact: 12% of DB time
-metric: Share of DB time: 0.12221322978535604
+impact: 12% of database time
+metric: Share of database time: 0.12221322978535604
 metric: Lookups that wanted it: 150
 metric: Estimated improvement: 0.81
 fix: Create an index on shipped_at, including total.
@@ -2886,8 +2886,8 @@ fn a_scan_past_a_dropped_index_of_unknown_date() {
         r#"filtered-scan:public.order_items(product_id) · Low · High · OptionalImprovement
 title: order_items is read in full to find rows by product_id
 summary: One query plans to read public.order_items and keep only those matching `(order_items.product_id = $1)`. The captured scan uses 1.0M rows as its size basis; this scan's catalog reports 1.0M rows in the table. Captured estimates can predate the current table size. No index starts with product_id, so the database has no faster way in. It accounts for 4% of database time. product_id is also the foreign key to products, so deletes there scan this table too. An index on product_id did exist: pg_stat_statements recorded `CREATE INDEX ix_items_product ON public.order_items (product_id)`, and the catalog doesn't list ix_items_product now, so it was dropped or renamed since.
-impact: 4% of DB time
-metric: Share of DB time: 0.04140462131320083
+impact: 4% of database time
+metric: Share of database time: 0.04140462131320083
 metric: Captured scan size basis: 1000000
 metric: Queries: 1
 fix: Test an index on product_id as a way for the query to find matching rows without a full scan.
@@ -2901,8 +2901,8 @@ verify: pg_stat_statements keeps running totals, so a later scan's runs, share a
         r#"filtered-scan:public.order_items(product_id) · Low · High · History
 title: order_items was read in full to find rows by product_id
 summary: One query read public.order_items and kept only those matching `(order_items.product_id = $1)`. The captured scan uses 1.0M rows as its size basis; the current table row count is unavailable. This is not a measured count of rows read on every execution. The plan it last ran with had no index starting with product_id to seek. It accounted for 4% of database time. product_id is also the foreign key to products, so deletes there scan this table too. public.order_items isn't in the database's catalog any more. An index on product_id did exist: pg_stat_statements recorded `CREATE INDEX ix_items_product ON public.order_items (product_id)`.
-impact: 4% of DB time
-metric: Share of DB time: 0.04140462131320083
+impact: 4% of database time
+metric: Share of database time: 0.04140462131320083
 metric: Captured scan size basis: 1000000
 metric: Queries: 1
 fix: Nothing to create: public.order_items isn't in the database's catalog any more, so it was dropped or renamed since these statements ran. If they now read a table under another name, a scan of it says whether that one needs an index.
@@ -2928,8 +2928,8 @@ fn two_scans_past_an_invalid_index() {
         r#"filtered-scan:public.orders(customer_id) · Medium · High · OptionalImprovement
 title: orders is read in full to find rows by customer_id
 summary: 2 queries plan to read public.orders and keep only those matching `(orders.customer_id = $1)`. The captured scan uses 2.0M rows as its size basis; this scan's catalog reports 2.0M rows in the table. Captured estimates can predate the current table size. Only orders_customer_idx, which is disabled, starts with customer_id, so the database has no faster way in. Together they account for 39% of database time. customer_id is also the foreign key to customers, so deletes there scan this table too.
-impact: 39% of DB time
-metric: Share of DB time: 0.38678343852074343
+impact: 39% of database time
+metric: Share of database time: 0.38678343852074343
 metric: Captured scan size basis: 1999995
 metric: Queries: 2
 fix: orders_customer_idx has these keys, but it is invalid (a build that didn't finish), so PostgreSQL never reads it. Rebuilding it makes it usable; if it was set aside because nothing read it, the queries below now would.

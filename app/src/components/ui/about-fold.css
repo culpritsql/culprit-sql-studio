@@ -1,0 +1,23 @@
+.about-fold {
+  margin-top: 12px;
+}
+
+.about-fold > summary {
+  display: inline-block;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+
+.about-fold-body {
+  margin-top: 6px;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border);
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+  max-width: 80ch;
+}
+
+.about-fold-body p {
+  margin: 0 0 4px;
+}

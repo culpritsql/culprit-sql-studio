@@ -49,7 +49,7 @@ test("import review row renders not-imported option names and unnamed counts wit
       alias={row.alias}
       checked={true}
       busy={false}
-      identity="PostgreSQL · orders.example:5432/shop · reader"
+      identity={{ summary: "orders.example:5432/shop · reader", full: "PostgreSQL · orders.example:5432/shop · reader" }}
       onPick={() => {}}
       onAlias={() => {}}
     />,

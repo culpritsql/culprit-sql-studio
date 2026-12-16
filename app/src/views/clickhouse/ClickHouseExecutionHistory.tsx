@@ -4,6 +4,7 @@ import { t } from "../../lib/i18n";
 import { RecordedPlanComparison } from "./ClickHouseRecordedPlanComparison";
 import { PartRetentionTable } from "./ClickHousePartRetention";
 import { CLICKHOUSE_OBSERVATION_SOURCES } from "./observation-sources";
+import { Id } from "../../components/ui/Id";
 
 export function ClickHouseExecutionHistory({ capture }: { capture: WindowClickHouseCapture }) {
   const execution = capture.observations.find(row => row.kind === "execution");
@@ -19,7 +20,7 @@ export function ClickHouseExecutionHistory({ capture }: { capture: WindowClickHo
     <section className="ch-capture-history">
       <h4>{t("ui.clickhouse.execution_history")}</h4>
       <p>
-        {execution.observation.focus.node} · <code>{execution.observation.focus.query_id}</code>
+        {execution.observation.focus.node} · <Id value={execution.observation.focus.query_id} />
       </p>
       {samples.length > 0 ? (
         <div className="table-wrap">

@@ -1,9 +1,10 @@
 import type { HistoricalSourceOverhead } from "../lib/acquisition";
 import { contextPreview } from "../lib/context-preview";
 import { digits } from "../lib/format";
-import { t } from "../lib/i18n";
+import { key, t } from "../lib/i18n";
 import { ObservationList } from "./ObservationList";
 import { ConnectionWorkDetails, NativeReadDetails, ReadTemplateValues } from "./ReadWorkDetails";
+import { TimedText } from "./ui/When";
 
 /** Historical capture acquisition only. No current database, native owner or request scope is inferred. */
 export function SourceAcquisitions({ reports }: { reports: HistoricalSourceOverhead[] }) {
@@ -23,8 +24,8 @@ export function SourceAcquisitions({ reports }: { reports: HistoricalSourceOverh
       return <article className="operational-card" key={identity}>
         <h4><code>{contextPreview(evidence.capture.observation_id).text}</code></h4>
         <p>{report.summary}</p>
-        <p className="muted">{evidence.finished_at == null ? t("view.source_overhead.cli.unfinished", { from: evidence.started_at })
-          : t("view.source_overhead.cli.bounds", { from: evidence.started_at, until: evidence.finished_at })}</p>
+        <p className="muted">{evidence.finished_at == null ? <TimedText message={key("view.source_overhead.cli.unfinished")} times={{ from: evidence.started_at }} />
+          : <TimedText message={key("view.source_overhead.cli.bounds")} times={{ from: evidence.started_at, until: evidence.finished_at }} />}</p>
         {evidence.source_queries != null && <p>{t("view.source_overhead.cli.total", { count: digits(String(evidence.source_queries)) })}</p>}
         {report.connection_work && <ConnectionWorkDetails report={report.connection_work}/>}
         {report.native_interval && <NativeReadDetails report={report.native_interval}/>}

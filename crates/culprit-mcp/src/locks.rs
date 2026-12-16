@@ -361,6 +361,7 @@ mod tests {
 
     fn live() -> LiveState {
         LiveState {
+            idle_in_transaction: Vec::new(),
             activity_census: None,
             session_census: None,
             session_action_route: None,

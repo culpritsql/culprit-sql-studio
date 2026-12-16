@@ -5,6 +5,7 @@ import type { CompilerAdmissionSnapshot } from "../src/views/mssql/facts";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import { compilerAdmissionEvidence, compilerAdmissionReport, compilerGateway, compilerWaiter, COMPILER_ADMISSION_SOURCE } from "../src/test/compiler-admission";
 import { openConnection, waitForReport } from "./demo";
+import { openAbout, openEvidence } from "./evidence";
 
 async function inject(page: Page, evidence: CompilerAdmissionSnapshot | null, view: CompilerAdmissionReport | null, source: SourceOutcome) {
   await waitForReport(page);
@@ -44,7 +45,7 @@ test("compiler admission separates the affected actor from gateway context and k
   await expect(cards).toHaveCount(10);
   await expect(cards.first()).not.toBeVisible();
   await expect(region).toContainText(english["ui.compiler_admission.window_unknown"]);
-  await region.getByText(english["ui.compiler_admission.inspect"], { exact: true }).click();
+  await openEvidence(region);
   await cards.first().getByText(english["ui.memory_failures.investigation"], { exact: true }).click();
   await expect(cards.first()).toContainText("original-session");
   await expect(cards.first()).toContainText("original-request");
@@ -57,10 +58,10 @@ test("compiler admission separates the affected actor from gateway context and k
   }
   await cards.nth(3).getByText(english["ui.memory_participants.native_properties"], { exact: true }).first().click();
   await expect(cards.nth(3)).toContainText("9007199254740993");
-  await region.getByRole("button", { name: "Next records", exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(3);
   await inject(page, null, null, { source: COMPILER_ADMISSION_SOURCE, state: "unavailable", reason: { text: "Native compiler permission denied." } });
   await expect(region.locator("article")).toHaveCount(0);
-  await region.getByText(english["ui.memory_failures.limitations"], { exact: true }).click();
+  await openAbout(region);
   await expect(region).toContainText("Native compiler permission denied.");
 });

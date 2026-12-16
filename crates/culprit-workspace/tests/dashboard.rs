@@ -62,6 +62,24 @@ fn recorded() -> LiveState {
     all.remove("postgres").unwrap()
 }
 
+// The browser demo shows this capture as recorded, so its idle-in-transaction list must be what each engine's own
+// classifier says about the captured sessions.
+#[test]
+fn the_live_sample_lists_the_sessions_each_engine_classifies_idle_in_a_transaction() {
+    let all: std::collections::BTreeMap<String, LiveState> =
+        serde_json::from_str(include_str!("../../../fixtures/live.sample.json")).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    for (key, engine) in
+        [("mssql", engine_ids::MSSQL), ("mysql", engine_ids::MYSQL), ("postgres", engine_ids::POSTGRES)]
+    {
+        let recorded = &all[key];
+        let mut classified = recorded.clone();
+        classified.classify_sessions(roster.require(&engine).unwrap().spec());
+        assert!(!classified.idle_in_transaction.is_empty(), "{key} has an idle transaction to show");
+        assert_eq!(recorded.idle_in_transaction, classified.idle_in_transaction, "{key}");
+    }
+}
+
 const CHOSEN_REPORT: &str = "20261110T080000Z";
 
 fn dashboard() -> Dashboard {

@@ -392,33 +392,33 @@ Findings Good Findings: Nothing stands out.
   metric Medium: 0
   metric Low: 0
   metric Information and history: 5
-Findings Bad Findings: 1 opportunity; the top ones touch 2 min of database time over the last 5 hours (34%).
+Findings Bad Findings: 1 opportunity; the top ones account for 2 min of database time over the last 5 hours (34%).
   metric High: 1
   metric Medium: 0
   metric Low: 0
   metric Information and history: 5
   item An update of orders takes 2 min of database time over the last 5 hours (34%), with at least 2 min of recorded waiting (Lock): 2 min of database time over the last 5 hours (34%)
-Findings Bad Findings: 1 opportunity; the top ones touch 2 min of database time over the last 5 hours (34%).
+Findings Bad Findings: 1 opportunity; the top ones account for 2 min of database time over the last 5 hours (34%).
   metric High: 1
   metric Medium: 0
   metric Low: 0
   metric Information and history: 5
   item An update of orders takes 2 min of database time over the last 5 hours (34%), with at least 2 min of recorded waiting (Lock): 2 min of database time over the last 5 hours (34%)
-Findings Bad Findings: 2 opportunities; the top ones touch 3 min of database time over the last 5 hours (61%).
+Findings Bad Findings: 2 opportunities; the top ones account for 3 min of database time over the last 5 hours (61%).
   metric High: 2
   metric Medium: 0
   metric Low: 0
   metric Information and history: 5
   item An update of orders takes 2 min of database time over the last 5 hours (34%), with at least 2 min of recorded waiting (Lock): 2 min of database time over the last 5 hours (34%)
   item A read from order_items times out on every run, at about 15 s: 100% of runs fail
-Findings Bad Findings: 2 opportunities; the top ones touch 3 min of database time over the last 5 hours (61%).
+Findings Bad Findings: 2 opportunities; the top ones account for 3 min of database time over the last 5 hours (61%).
   metric High: 2
   metric Medium: 0
   metric Low: 0
   metric Information and history: 5
   item An update of orders takes 2 min of database time over the last 5 hours (34%), with at least 2 min of recorded waiting (Lock): 2 min of database time over the last 5 hours (34%)
   item A read from order_items times out on every run, at about 15 s: 100% of runs fail
-Findings Bad Findings: 3 opportunities; the top ones touch 3 min of database time over the last 5 hours (61%).
+Findings Bad Findings: 3 opportunities; the top ones account for 3 min of database time over the last 5 hours (61%).
   metric High: 3
   metric Medium: 0
   metric Low: 0
@@ -426,7 +426,7 @@ Findings Bad Findings: 3 opportunities; the top ones touch 3 min of database tim
   item An update of orders takes 2 min of database time over the last 5 hours (34%), with at least 2 min of recorded waiting (Lock): 2 min of database time over the last 5 hours (34%)
   item A read from order_items times out on every run, at about 15 s: 100% of runs fail
   item A read from orders fails 25% of the time: 25% of runs fail
-Findings Bad Findings: 3 opportunities; the top ones touch 3 min of database time over the last 5 hours (61%).
+Findings Bad Findings: 3 opportunities; the top ones account for 3 min of database time over the last 5 hours (61%).
   metric High: 3
   metric Medium: 0
   metric Low: 0
@@ -434,7 +434,7 @@ Findings Bad Findings: 3 opportunities; the top ones touch 3 min of database tim
   item An update of orders takes 2 min of database time over the last 5 hours (34%), with at least 2 min of recorded waiting (Lock): 2 min of database time over the last 5 hours (34%)
   item A read from order_items times out on every run, at about 15 s: 100% of runs fail
   item A read from orders fails 25% of the time: 25% of runs fail
-Findings Bad Findings: 21 opportunities; the top ones touch 3 min of database time over the last 5 hours (61%).
+Findings Bad Findings: 21 opportunities; the top ones account for 3 min of database time over the last 5 hours (61%).
   detail: 1 more is about a query that stopped running: a deploy may have changed it.
   metric High: 2
   metric Medium: 9
@@ -444,7 +444,7 @@ Findings Bad Findings: 21 opportunities; the top ones touch 3 min of database ti
   item A read from order_items times out on every run, at about 15 s: 100% of runs fail
   item A read from orders fails 25% of the time: 25% of runs fail
   item An update of orders has at least 2 min of recorded lock waits: Recorded lock waits: 2 min
-Findings Bad Findings: 21 opportunities; the top ones touch 3 min of database time over the last 5 hours (61%).
+Findings Bad Findings: 21 opportunities; the top ones account for 3 min of database time over the last 5 hours (61%).
   detail: 1 more is about a query that stopped running: a deploy may have changed it.
   metric High: 2
   metric Medium: 9
@@ -454,7 +454,7 @@ Findings Bad Findings: 21 opportunities; the top ones touch 3 min of database ti
   item A read from order_items times out on every run, at about 15 s: 100% of runs fail
   item A read from orders fails 25% of the time: 25% of runs fail
   item An update of orders has at least 2 min of recorded lock waits: Recorded lock waits: 2 min
-Findings Bad Findings: 20 opportunities; the top ones touch 3 min of database time over the last 5 hours (61%).
+Findings Bad Findings: 20 opportunities; the top ones account for 3 min of database time over the last 5 hours (61%).
   detail: 2 more are about queries that stopped running: a deploy may have changed them.
   metric High: 1
   metric Medium: 9
@@ -463,8 +463,8 @@ Findings Bad Findings: 20 opportunities; the top ones touch 3 min of database ti
   metric Stopped running: 2
   item A read from orders fails 25% of the time: 25% of runs fail
   item An update of orders has at least 2 min of recorded lock waits: Recorded lock waits: 2 min
-  item Compares each of 1.5M rows of order_items with 999 rows the Table Spool replays (1.5B pairs): 27% of DB time
-Findings Bad Findings: 20 opportunities; the top ones touch 3 min of database time over the last 5 hours (61%).
+  item Compares each of 1.5M rows of order_items with 999 rows the Table Spool replays (1.5B pairs): 27% of database time
+Findings Bad Findings: 20 opportunities; the top ones account for 3 min of database time over the last 5 hours (61%).
   detail: 2 more are about queries that stopped running: a deploy may have changed them.
   metric High: 1
   metric Medium: 9
@@ -473,26 +473,26 @@ Findings Bad Findings: 20 opportunities; the top ones touch 3 min of database ti
   metric Stopped running: 2
   item A read from orders fails 25% of the time: 25% of runs fail
   item An update of orders has at least 2 min of recorded lock waits: Recorded lock waits: 2 min
-  item Compares each of 1.5M rows of order_items with 999 rows the Table Spool replays (1.5B pairs): 27% of DB time
-Findings Watch Findings: 18 opportunities; the top ones touch 3 min of database time over the last 5 hours (48%).
+  item Compares each of 1.5M rows of order_items with 999 rows the Table Spool replays (1.5B pairs): 27% of database time
+Findings Watch Findings: 18 opportunities; the top ones account for 3 min of database time over the last 5 hours (48%).
   detail: 4 more are about queries that stopped running: a deploy may have changed them.
   metric High: 0
   metric Medium: 8
   metric Low: 10
   metric Information and history: 5
   metric Stopped running: 4
-  item Compares each of 1.5M rows of order_items with 999 rows the Table Spool replays (1.5B pairs): 27% of DB time
-  item This plan runs on one CPU because its statement says OPTION (MAXDOP 1): 27% of DB time
+  item Compares each of 1.5M rows of order_items with 999 rows the Table Spool replays (1.5B pairs): 27% of database time
+  item This plan runs on one CPU because its statement says OPTION (MAXDOP 1): 27% of database time
   item A read from orders takes 1 min of database time over the last 5 hours (21%), with at least 1 min of recorded waiting (Lock): 1 min of database time over the last 5 hours (21%)
-Findings Watch Findings: 18 opportunities; the top ones touch 3 min of database time over the last 5 hours (48%).
+Findings Watch Findings: 18 opportunities; the top ones account for 3 min of database time over the last 5 hours (48%).
   detail: 4 more are about queries that stopped running: a deploy may have changed them.
   metric High: 0
   metric Medium: 8
   metric Low: 10
   metric Information and history: 5
   metric Stopped running: 4
-  item Compares each of 1.5M rows of order_items with 999 rows the Table Spool replays (1.5B pairs): 27% of DB time
-  item This plan runs on one CPU because its statement says OPTION (MAXDOP 1): 27% of DB time
+  item Compares each of 1.5M rows of order_items with 999 rows the Table Spool replays (1.5B pairs): 27% of database time
+  item This plan runs on one CPU because its statement says OPTION (MAXDOP 1): 27% of database time
   item A read from orders takes 1 min of database time over the last 5 hours (21%), with at least 1 min of recorded waiting (Lock): 1 min of database time over the last 5 hours (21%)"#;
 
 #[test]
@@ -596,13 +596,13 @@ Health Bad Health: Reads served from shared_buffers: 55.29%; Reads served by Pos
   item Reads served from shared_buffers: 55.29%
   item Temporary files written since reset: 661 MB
   item Commits: 0.7/s
-Health Info Health: 1 signal recorded; none has a threshold to grade.
+Health Info Health: 1 measurement, none graded.
   detail: Each signal states the period it measures.
   metric Bad: 0
   metric Watch: 0
   metric Healthy: 0
   item Reads served from shared_buffers: 55.29%
-Health Info Health: 2 signals recorded; none has a threshold to grade.
+Health Info Health: 2 measurements, none graded.
   detail: Each signal states the period it measures.
   metric Bad: 0
   metric Watch: 0
@@ -615,7 +615,7 @@ Health Watch Health: Reads served from shared_buffers: 55.29%.
   metric Watch: 1
   metric Healthy: 0
   item Reads served from shared_buffers: 55.29%
-Health Info Health: 10 signals recorded; none has a threshold to grade.
+Health Info Health: 10 measurements, none graded.
   detail: Each signal states the period it measures.
   metric Bad: 0
   metric Watch: 0
@@ -974,6 +974,7 @@ fn live(sessions: Vec<Session>, chains: bool) -> LiveState {
         })
         .flatten();
     LiveState {
+        idle_in_transaction: Vec::new(),
         activity_census: None,
         session_census: None,
         session_action_route: None,
@@ -1095,7 +1096,7 @@ Now Watch Right now: 2 sessions are waiting on another session's lock.
   item Session 54 · active: 2.0 s
 Now Unavailable Right now: Couldn't read sessions: Permission denied for pg_stat_activity
   detail: Everything else here comes from the latest scan.
-headline: 13 opportunities; the top ones touch 2 min of database time over the 5 hours since statistics were reset (67%).
+headline: 13 opportunities; the top ones account for 2 min of database time over the 5 hours since statistics were reset (67%).
 headline: Nothing needs a look right now.
 headline: Nothing needs a look in what this scan can see; one tile has no data here.
 headline: Nothing needs a look in what this scan can see; 2 tiles have no data here."#;
@@ -1309,20 +1310,20 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
     same(&out.join("\n"), SIGNALS);
 }
 
-const SIGNALS: &str = r#"Storage Info Storage: Recorded storage averages: log flushes 500 µs.
-  detail: temporary files: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; WAL: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; tables and indexes: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.
+const SIGNALS: &str = r#"Storage Info Storage: Log flushes average 500 µs.
+  detail: Counting period unknown · whole server
   metric Avg log flush: 500 µs
-  item temporary files (whole server): 3 ms per read
-  item WAL (whole server): 500 µs per flush
-  item tables and indexes (whole server): 20 µs per read
-Storage Info Storage: Too few measured storage operations for a storage-speed assessment.
-  detail: temporary files: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; WAL: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; tables and indexes: whole server, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.
-  item temporary files (whole server): 3 ms per read
-  item WAL (whole server): 500 µs per flush
-  item tables and indexes (whole server): 20 µs per read
-Storage Info Storage: Native I/O timings are recorded; their accounting does not establish physical storage speed.
-  detail: tempdb log: tempdb, over an unknown statistics period Native accounting: reads count storage operations; writes count non-durable log work.; culprit_demo log: this database, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; culprit_demo: this database, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.; tempdb: tempdb, over an unknown statistics period Native accounting: reads count storage operations; writes count storage operations.
-  item tempdb log: Native average: 2.2 ms (non-durable log work).
+  item temporary files: 3 ms per read
+  item WAL: 500 µs per flush
+  item tables and indexes: 20 µs per read
+Storage Info Storage: Too few storage operations to judge speed.
+  detail: Counting period unknown · whole server
+  item temporary files: 3 ms per read
+  item WAL: 500 µs per flush
+  item tables and indexes: 20 µs per read
+Storage Info Storage: tempdb log has the highest recorded average: 2.2 ms (non-durable log work).
+  detail: Counting period unknown · not a measure of disk speed
+  item tempdb log: 2.2 ms (non-durable log work)
   item culprit_demo log (this database): 632 µs per write
   item culprit_demo (this database): 40 µs per read
   item tempdb: 31 µs per read
@@ -1330,7 +1331,7 @@ Storage Unavailable Storage: This scan has no storage timings.
 Connections Info Connections: The whole server recorded 12.5 new connections a second on average.
   metric New per second: 12.5
   item Connections in use (whole server): 4.64%
-Connections Info Connections: This scan has no count of new connections; the ones in use are below.
+Connections Info Connections: 4.64% of allowed connections are in use.
   item Connections in use (whole server): 4.64%
 Replication Watch Replication: The replica standby-a is 42.0 s behind.
   item standby-a (replica): 42.0 s behind

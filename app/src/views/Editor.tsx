@@ -311,7 +311,7 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
     if (query) openQuery(query, openSaved.run);
   }, [openSaved, saved, openQuery]);
 
-  const { split, body, drag } = useSplit();
+  const { split, body, drag, keys: splitKeys } = useSplit();
 
   const savedQuery = saved?.find((q) => q.name === activeTab.saved);
   // One question at a time: the active tab's when it asked one, else the first tab's that did.
@@ -370,7 +370,8 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
           <LintPanel findings={liveLint?.findings ?? []} onFix={applyLintFix} onFixAll={applyAllLintFixes} />
           <div className="editor-body" ref={body}>
             <div className="editor-host" ref={views.host} style={{ flex: `0 0 ${split * 100}%` }} />
-            <div className="editor-splitter" onPointerDown={drag} role="separator" aria-orientation="horizontal" />
+            <div className="editor-splitter" onPointerDown={drag} onKeyDown={splitKeys} role="separator" tabIndex={0} aria-orientation="horizontal"
+              aria-label={t("ui.editor.splitter")} aria-valuemin={20} aria-valuemax={80} aria-valuenow={Math.round(split * 100)} />
             <div className="editor-output">
               <OutputPane
                 empty={<EmptyOutput saved={(saved ?? []).filter((q) => q.connection === connection.name).slice(0, 4)} onOpen={(q) => openQuery(q, false)} />}

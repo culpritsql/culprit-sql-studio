@@ -78,7 +78,7 @@ test("a recycled PID wrong source or duplicate native identity cannot supply ano
 test("prepared time stays separate from an unknown transaction start and session generation", () => {
   const holder = preparedRetainer();
   const html = show([], retentionEvidence([holder]), retentionReport([holder]));
-  expect(html).toContain(`<dt>${english["ui.cleanup.transaction_prepared"]}</dt><dd>${PREPARED_AT}</dd>`);
+  expect(html).toContain(`<dt>${english["ui.cleanup.transaction_prepared"]}</dt><dd><time dateTime="${PREPARED_AT}"`);
   expect(html).toContain(`<dt>${english["ui.cleanup.transaction_started"]}</dt><dd>${english["ui.memory_failures.not_reported"]}</dd>`);
   expect(html).toContain(`<dt>${english["ui.cleanup.native_session"]}</dt><dd>${english["ui.memory_failures.not_reported"]}</dd>`);
   expect(html).not.toContain("<code>generation</code>");

@@ -214,7 +214,7 @@ mod counter_verification_tests {
         out.push(still_present_note(&was, &now, &totals).unwrap_or_default());
         now.queries.clear();
         now.impact.score = was.impact.score * 0.2;
-        now.impact.label = "1% of DB time".into();
+        now.impact.label = "1% of database time".into();
         out.push(still_present_note(&was, &now, &before).unwrap_or_default());
         for actionability in
             [culprit_model::finding::Actionability::History, culprit_model::finding::Actionability::Information]
@@ -256,7 +256,7 @@ mod counter_verification_tests {
                 "It is measured from the Rails log Culprit read, which still includes runs from before the change. \
                  Scan again with a log written since."
                     .into(),
-                "Smaller than before: 100% of runs fail → 1% of DB time.".into(),
+                "Smaller than before: 100% of runs fail → 1% of database time.".into(),
                 format!("History: {context}"),
                 format!("Information: {context}"),
                 "The new scan has no query history (no statement statistics), so this can't be confirmed.".into(),

@@ -50,6 +50,6 @@ test("a complete known source has one qualification disclosure without inventing
   report.source.reason = null;
   const html = renderToStaticMarkup(<TableMemory reports={[report]} />);
   expect(html).not.toContain(t("ui.observation_list.source_unknown"));
-  expect(html.match(/<h3>/g)).toHaveLength(1);
+  expect(html.match(/<h3 class="evidence-title">/g)).toHaveLength(1);
   expect(html).toContain(t("view.table_memory.limit.point"));
 });

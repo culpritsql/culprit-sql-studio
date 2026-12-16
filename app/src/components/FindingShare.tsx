@@ -1,10 +1,12 @@
-import { CircleAlert, CircleCheck, ClipboardCopy, FileCode, Info, RotateCw, X } from "lucide-react";
+import { Prose } from "@culpritsql/plan-viewer";
+import { CircleAlert, CircleCheck, ClipboardCopy, FileCode, Hash, Info, RotateCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Finding } from "../gen/Finding";
 import type { Report } from "../gen/Report";
 import type { VerifiedFinding } from "../gen/VerifiedFinding";
 import { api, operationError, type ApiError } from "../lib/api";
-import { useHotkeys } from "../lib/hotkeys";
+import { copyAndTell } from "../lib/clipboard";
+import { Spinner } from "./ui/Spinner";
 import { language, subscribe, t } from "../lib/i18n";
 import { LatestRequest } from "../lib/requests";
 import { deliver, exportOptions } from "../lib/share";
@@ -15,7 +17,7 @@ import { NativeErrorDetail } from "./NativeErrorDetail";
 
 type Result = { status: "running" } | { status: "done"; item: VerifiedFinding; summary: string; newCount: number; afterReportId: string | null } | { status: "error"; error: ApiError; nativeDetail?: string };
 
-/** "Share" (copy for a PR, save HTML) for the action bar. */
+/** "Share" (copy for a PR, save HTML, copy the finding's ID) for the action bar. */
 export function FindingShareMenu({ report, finding }: { report: Report; finding: Finding }) {
   const name = report.snapshot.connection;
   return (
@@ -37,12 +39,22 @@ export function FindingShareMenu({ report, finding }: { report: Report; finding:
           redacts: true,
           run: (redact) => deliver(api().then((c) => c.exportFinding(name, report.snapshot.id, finding.id, "html", exportOptions(redact))), "save", redact),
         },
+        {
+          // The stable ID the CLI, agents and tickets use; people never need to read it, so it is on hover only.
+          id: "id",
+          icon: <Hash size={15} />,
+          label: t("ui.finding_share.copy_id"),
+          hint: t("ui.finding_share.copy_id_hint"),
+          title: finding.id,
+          run: () => copyAndTell(finding.id, t("ui.common.copied")),
+        },
       ]}
     />
   );
 }
 
-/** "Verify fix": re-scan and say whether this finding is gone, without leaving it. Shortcut V. */
+/** "Verify fix": re-scan and say whether this finding is gone, without leaving it. No single-key shortcut: it scans
+ * the database again, and `v` is What changed. */
 export function useVerify(report: Report, finding: Finding) {
   const [result, setResult] = useState<Result | null>(null);
   const alive = useRef(true);
@@ -78,15 +90,13 @@ export function useVerify(report: Report, finding: Finding) {
       }
     }
   };
-  useHotkeys({ v: run });
   return { result, run, clear: () => { owner.current.invalidate(); setResult(null); } };
 }
 
 export function VerifyButton({ running, onRun }: { running: boolean; onRun: () => void }) {
   return (
     <button type="button" className="btn" onClick={onRun} disabled={running} title={t("ui.finding_share.verify_hint")}>
-      {running ? <span className="spinner" style={{ width: 12, height: 12 }} /> : <RotateCw size={13} />} {running ? t("ui.finding_share.verifying") : t("ui.finding_share.verify")}
-      {!running && <span className="kbd">V</span>}
+      {running ? <Spinner /> : <RotateCw size={13} />} {running ? t("ui.finding_share.verifying") : t("ui.finding_share.verify")}
     </button>
   );
 }
@@ -99,8 +109,14 @@ export function VerifyResult({ result, report, onClose }: { result: Result | nul
       <div className="verify-card neutral" role="status">
         <Info size={16} />
         <div>
-          <b>{result.error.message}</b>
-          {result.error.hint && <div className="muted">{result.error.hint}</div>}
+          <b>
+            <Prose text={result.error.message} />
+          </b>
+          {result.error.hint && (
+            <div className="muted">
+              <Prose text={result.error.hint} />
+            </div>
+          )}
           <NativeErrorDetail text={result.nativeDetail} />
         </div>
         <button type="button" className="btn icon ghost" aria-label={t("ui.common.close")} onClick={onClose}>

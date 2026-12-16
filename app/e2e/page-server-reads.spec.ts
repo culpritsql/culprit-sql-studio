@@ -4,7 +4,8 @@ import french from "../../locales/fr.json" with { type: "json" };
 import type { PageServerReadReport } from "../src/views/mssql/reports";
 import type { Api } from "../src/lib/api";
 import { EXACT_PAGE_SERVER_PAGES, pageServerReadReport, unavailablePageServerReads } from "../src/test/page-server-reads";
-import { openConnection, waitForReport } from "./demo";
+import { changeLanguageUnderDialog, openConnection, waitForReport } from "./demo";
+import { openAbout } from "./evidence";
 
 async function inject(page: Page, view: PageServerReadReport | null) {
   await waitForReport(page);
@@ -36,16 +37,16 @@ test("page-server history folds, pages exact Rust text and exposes no definition
   const rows = region.locator(".observation-grid > article");
   await expect(rows).toHaveCount(10);
   await expect(rows.first()).not.toBeVisible();
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   await expect(rows.first().getByText(EXACT_PAGE_SERVER_PAGES, { exact: true })).toHaveCount(2);
   await expect(region).not.toContainText("9007199254740992");
   await rows.first().getByText(english["ui.page_server_reads.identities"], { exact: true }).click();
   await expect(rows.first()).toContainText(english["view.page_server_reads.limit.definition_link"]);
   await expect(region.locator("a, img, script, .sig-dot")).toHaveCount(0);
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(rows).toHaveCount(2);
   await expect(rows.first().getByRole("heading", { level: 4 })).toHaveText(report.entries[10]!.explanation.title);
-  await region.getByRole("button", { name: english["ui.termination_history.previous"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.previous"], exact: true }).click();
   await expect(rows).toHaveCount(10);
 });
 
@@ -58,7 +59,7 @@ test("known unavailable columns and an absent invalid carrier stay visible witho
   await expect(region.locator("article")).toHaveCount(0);
   await inject(page, null);
   await expect(region).toContainText(english["ui.dashboard.status.unavailable"]);
-  await region.getByText(english["ui.memory_failures.limitations"], { exact: true }).click();
+  await openAbout(region);
   await expect(region).toContainText(english["view.page_server_reads.invalid"]);
   await expect(page.getByRole("main")).not.toContainText(english["ui.health.empty"]);
 });
@@ -84,10 +85,10 @@ test("language reread replaces derived words and preserves the exact historical 
       return refreshed;
     };
   }, { apiPath: "/src/lib/api.ts", storePath: "/e2e/report-store.ts", fixturePath: "/src/test/page-server-reads.ts" });
-  await page.locator(".language-select").selectOption("fr");
+  await changeLanguageUnderDialog(page, "fr");
   const region = page.getByRole("region", { name: french["view.page_server_reads.title"], exact: true });
   await expect(region).toContainText(french["ui.page_server_reads.scope"]);
-  await region.getByText(french["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   await expect(region).toContainText(french["view.page_server_reads.observed"]);
   await expect(region).not.toContainText(english["view.page_server_reads.observed"]);
   await expect(region.getByText(EXACT_PAGE_SERVER_PAGES, { exact: true })).toHaveCount(2);

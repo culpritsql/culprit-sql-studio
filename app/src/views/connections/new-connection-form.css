@@ -1,0 +1,44 @@
+/* The new connection form: a sentence-case title, then label and control pairs; full-width rows sit under the controls. */
+.new-conn-title {
+  margin: 0;
+  font-size: var(--fs-heading);
+  font-weight: 600;
+}
+
+.new-conn .form-grid {
+  margin-top: 0;
+  padding: var(--s-4) 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+}
+
+.new-conn .form-grid input {
+  height: 32px;
+}
+
+.new-conn .form-grid input:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent);
+}
+
+.form-grid-wide {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.new-conn-production {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+
+@container (max-width: 560px) {
+  .new-conn .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .form-grid-wide {
+    grid-column: 1;
+  }
+}

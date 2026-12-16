@@ -7,8 +7,9 @@ import type { TaskSpaceSnapshot } from "./facts";
 import { digits } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import { observationRows } from "../../lib/observation-rows";
-import { NativeReference, NativeValue } from "../../components/NativeObservationFields";
+import { NativeReference, NativeTime, NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
+import { ReadPeriod, TimedText } from "../../components/ui/When";
 
 function reference(task: TaskSpaceIdentity): string {
   return JSON.stringify([task.session_id, task.request_id, task.execution_context_id]);
@@ -19,7 +20,7 @@ export function TaskSpace({ evidence, report }: { evidence: TaskSpaceSnapshot; r
   const rows = observationRows(evidence.observations, evidence.source, (row) => reference(row.task));
   return <ObservationList collapseEntries source={evidence.source} report={report}
     scope={t("ui.task_space.scope")} entriesLabel={t("ui.task_space.inspect")}
-    time={t("ui.memory_failures.read_between", { from: evidence.observed_from, until: evidence.observed_until })}
+    time={<ReadPeriod from={evidence.observed_from} until={evidence.observed_until} />}
     renderEntry={(entry) => {
       const row = rows.get(reference(entry.task));
       return row ? <TaskCard key={entry.observation_key} row={row} entry={entry} />
@@ -35,7 +36,7 @@ function TaskCard({ row, entry }: { row: TaskSpaceSnapshot["observations"][numbe
       <summary>{t("ui.memory_failures.investigation")}</summary>
       <p>{entry.investigation}</p><p>{entry.verify}</p>
       <dl>
-        <NativeValue label={t("ui.task_space.observed_at")} value={<code>{row.observed_at}</code>} />
+        <NativeTime label={t("ui.task_space.observed_at")} at={row.observed_at} />
         <NativeValue label={t("ui.memory_participants.session")} value={<code>{row.task.session_id}</code>} />
         <NativeValue label={t("ui.memory_participants.request")} value={<code>{row.task.request_id}</code>} />
         <NativeValue label={t("ui.task_space.execution_context")} value={<code>{row.task.execution_context_id}</code>} />
@@ -65,7 +66,7 @@ function CurrentRequest({ context }: { context: TaskSpaceCurrentRequest }) {
   const statement = context.statement;
   return <details>
     <summary>{t("view.task_space.current_request.title")}</summary>
-    <p className="muted">{t("view.task_space.current_request.interval", { from: context.observed_from, until: context.observed_until })}</p>
+    <p className="muted"><TimedText message={key("view.task_space.current_request.interval")} times={{ from: context.observed_from, until: context.observed_until }} /></p>
     <p className="muted">{t("view.task_space.current_request.qualification")}</p>
     {statement.state === "available"
       ? <pre className="observation-statement">{contextPreview(statement.text).text}</pre>
@@ -92,7 +93,7 @@ const CHECKS = {
 
 function RequestCheck({ title, check }: { title: string; check: TaskRequestCheck | null }) {
   return <div><h5>{title}</h5>{check ? <dl>
-    <NativeValue label={t("ui.page_waits.recheck.at")} value={<code>{check.observed_at}</code>} />
+    <NativeTime label={t("ui.page_waits.recheck.at")} at={check.observed_at} />
     <NativeValue label={t("ui.page_waits.recheck.request")} value={t(CHECKS[check.state])} />
   </dl> : <p className="muted">{t("ui.page_waits.recheck.missing")}</p>}</div>;
 }

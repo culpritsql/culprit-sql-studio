@@ -6,9 +6,11 @@ import type { Report } from "../gen/Report";
 import { duration } from "../lib/format";
 import { t } from "../lib/i18n";
 import { fromRust, partial } from "../test/fixtures";
+import { setState } from "../lib/store";
 import Dashboard from "./Dashboard";
 import { Overview } from "./Overview";
 import { Queries } from "./Queries";
+import { honest } from "../lib/rates";
 import { Connections } from "./Connections";
 
 test("Dashboard never borrows a previous model while selecting the current report", () => {
@@ -40,8 +42,9 @@ test("Queries offers native sort controls and identifies the ordered column", ()
   const report = fromRust<Report>(demo);
   const html = renderToStaticMarkup(<Queries report={report} />);
   expect(html.match(/aria-sort="descending"/g)).toHaveLength(1);
-  expect(html).toContain(`<button type="button">${t("ui.queries.col.share")}</button>`);
-  expect(html).toContain(`>${t("ui.queries.col.runs")}</button>`);
+  // The sorted column is the one whose header button holds the label, and the runs header names its unit.
+  expect(html).toMatch(new RegExp(`<th[^>]*aria-sort="descending"[^>]*><span class="queries-sort"><button type="button"><span>${t("ui.queries.col.share")}</span>`));
+  expect(html).toContain(`<span>${honest(report).runsHeader}</span>`);
 });
 
 test("Connections offers setup choices without starting a discovery or import", () => {
@@ -49,4 +52,25 @@ test("Connections offers setup choices without starting a discovery or import", 
   expect(html).toContain(t("ui.connections.first_run.new_title"));
   expect(html).toContain(t("ui.connections.first_run.import_title"));
   expect(html).not.toContain('aria-busy="true"');
+});
+
+test("Finding rows add only what their group, the chips and the impact bar don't already say", () => {
+  const report = fromRust<Report>(demo);
+  const html = renderToStaticMarkup(<Overview report={report} />);
+  const metas = [...html.matchAll(/<span class="meta"[^>]*>(.*?)<\/span><\/button>/g)].map((m) => m[1]!);
+  expect(metas.length).toBeGreaterThan(0);
+  for (const meta of metas) {
+    expect(meta).not.toContain(t("ui.overview.category.indexes"));
+    expect(meta).not.toContain(t("ui.overview.category.queries"));
+  }
+  const subject = report.findings.find((f) => f.subject.kind !== "query")!;
+  expect(metas.some((meta) => meta.includes(subject.subject.name))).toBe(true);
+  // Information and history rows read one step quieter, never faded like a dismissed finding.
+  const info = report.findings[0]!;
+  report.findings = report.findings.map((f) => (f.id === info.id ? { ...f, actionability: "information" } : f));
+  setState({ finding: info.id });
+  const context = renderToStaticMarkup(<Overview report={report} />);
+  expect(context).toContain('class="frow selected context"');
+  expect(context).not.toContain("dismissed\"");
+  setState({ finding: null });
 });

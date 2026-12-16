@@ -1,3 +1,6 @@
+import { Spinner } from "../../components/ui/Spinner";
+import { TestResult } from "../../components/ui/TestResult";
+import "./discover-panel.css";
 import { Search } from "lucide-react";
 import { useEffect, useMemo, useId, useRef, useState } from "react";
 import { EngineBadge } from "../../components/EngineBadge";
@@ -103,17 +106,12 @@ function useCandidateSelection<T extends Candidate>(items: T[], keyOf: (row: T) 
 }
 
 function PreviewNotice({ loading, error, retry }: { loading: string | null; error: ApiError | null; retry: () => void }) {
-  if (loading) return <div className="empty" role="status" style={{ padding: 24 }}><div className="spinner" />{loading}</div>;
+  if (loading) return <p className="discover-loading" role="status"><Spinner />{loading}</p>;
   if (!error) return null;
-  return (
-    <div className="notice error" role="alert" style={{ marginTop: 12 }}>
-      <div>
-        <b>{error.message}</b>
-        {error.hint && <div>{error.hint}</div>}
-        <button type="button" className="btn small" onClick={retry}>{t("ui.common.try_again")}</button>
-      </div>
-    </div>
-  );
+  return <TestResult outcome={{
+    kind: "error", message: error.message, hint: error.hint,
+    action: <button type="button" className="btn small" onClick={retry}>{t("ui.common.try_again")}</button>,
+  }} />;
 }
 
 export function DiscoverPanel({ cloud, onDone }: { cloud: CloudKind; onDone: () => void }) {
@@ -145,10 +143,10 @@ export function DiscoverPanel({ cloud, onDone }: { cloud: CloudKind; onDone: () 
   }
 
   return (
-    <div className="cloud-discovery" style={{ marginTop: 18 }}>
-      <div className="eyebrow" style={{ marginBottom: 8 }}>
+    <div className="discover-panel">
+      <h2 className="discover-title">
         {withElements(copy.heading, [<span key="login" className="mono">{copy.login}</span>])}
-      </div>
+      </h2>
       <label className="smart-input discovery-search">
         <Search size={16} color="var(--text-3)" />
         <input value={terms} aria-label={t("ui.discover_panel.search_label")} disabled={adding} placeholder={t("ui.discover_panel.search_placeholder")}
@@ -181,7 +179,7 @@ function DiscoveryResults({ page, terms, note, adding, save }: SaveProps & { pag
   const { selected, review, selection } = useCandidateSelection(page.items, discoveryKey, () => preselectedDiscoveries(page, terms));
   return (
   <div className="discover-list">
-    {page.items.length === 0 && <div className="muted" style={{ padding: 12 }}>{page.has_more ? t("ui.discover_panel.incomplete_no_match") : t("ui.discover_panel.no_match")}</div>}
+    {page.items.length === 0 && <div className="muted discover-empty">{page.has_more ? t("ui.discover_panel.incomplete_no_match") : t("ui.discover_panel.no_match")}</div>}
     {page.has_more && (
       <p className="discover-more muted" role="status">
         {t("ui.discover_panel.more", { count: page.items.length })}
@@ -198,7 +196,7 @@ function DiscoveryResults({ page, terms, note, adding, save }: SaveProps & { pag
     })}
     {page.items.length > 0 && <>
       <p className="connection-review-policy muted">{t("ui.discover_panel.tls_policy")}</p>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "10px 4px 2px" }}>
+      <div className="discover-actions">
         <button type="button" className="btn primary" disabled={selected.length === 0 || adding} onClick={() => save(selection)}>
           {t("ui.discover_panel.add", { count: selected.length })}
         </button>
@@ -234,8 +232,8 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
     return { items, skipped };
   });
   return (
-    <div style={{ marginTop: 18 }}>
-      <div className="eyebrow" style={{ marginBottom: 8 }}>{t("ui.import_panel.heading")}</div>
+    <div className="discover-panel">
+      <h2 className="discover-title">{t("ui.import_panel.heading")}</h2>
       <PreviewNotice loading={result.status === "loading" ? t("ui.import_panel.busy") : null}
         error={result.status === "error" ? result.error : write.error}
         retry={() => { write.reset(); result.reload(); }} />
@@ -283,7 +281,7 @@ function ImportResults({ items, skipped: allSkipped, adding, save }: SaveProps &
         </div>
       )}
       {items.length === 0 && allSkipped.length === 0 && (
-        <div className="notice" style={{ marginTop: 12 }}>
+        <div className="notice">
           <div>
             {withElements(t("ui.import_panel.none", { command: slot(0) }), [<span key="command" className="mono">culprit conn import --file …</span>])}
           </div>
@@ -298,7 +296,7 @@ function ImportResults({ items, skipped: allSkipped, adding, save }: SaveProps &
             {selectedElsewhere.map(renderRow)}
           </>}
           <p className="connection-review-policy muted">{t("ui.import_panel.tls_policy")}</p>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "10px 4px 2px" }}>
+          <div className="discover-actions">
             <button type="button" className="btn primary" disabled={selected.length === 0 || adding} onClick={() => save(selection)}>
               {t("ui.import_panel.import", { count: selected.length })}
             </button>
@@ -319,8 +317,19 @@ function authLabel(auth: ConnectionReview["auth"]): string | undefined {
   }
 }
 
-function reviewedIdentity(target: Pick<ConnectionReview, "engine" | "host" | "port" | "database" | "default_port" | "auth" | "user">, server?: string, location?: string): string {
-  return [server, engineLabel(target.engine), reviewedTarget(target), location, target.user, authLabel(target.auth)].filter(Boolean).join(" · ");
+/**
+ * Where a candidate connects. `summary` is what tells the rows apart: the server and region of a discovered database,
+ * the address of an imported one, then who signs in and how. `full` adds the engine and the whole address, for the
+ * tooltip; the engine's icon already shows which it is.
+ */
+type CandidateIdentity = { summary: string; full: string };
+
+function reviewedIdentity(target: Pick<ConnectionReview, "engine" | "host" | "port" | "database" | "default_port" | "auth" | "user">, server?: string, location?: string): CandidateIdentity {
+  const signIn = [target.user, authLabel(target.auth)];
+  return {
+    summary: [server ?? reviewedTarget(target), location, ...signIn].filter(Boolean).join(" · "),
+    full: [server, engineLabel(target.engine), reviewedTarget(target), location, ...signIn].filter(Boolean).join(" · "),
+  };
 }
 
 type CandidateRowProps = {
@@ -328,7 +337,7 @@ type CandidateRowProps = {
   alias: string;
   checked: boolean;
   busy: boolean;
-  identity: string;
+  identity: CandidateIdentity;
   title?: string;
   note?: string | null;
   onPick: (checked: boolean) => void;
@@ -338,7 +347,7 @@ type CandidateRowProps = {
 export function SkippedImportNotices({ items }: { items: SkippedImport[] }) {
   if (items.length === 0) return null;
   return (
-    <div className="notice" style={{ marginTop: 12 }}>
+    <div className="notice">
       <div>
         <b>{t("ui.import_panel.skipped_heading", { count: items.length })}</b>
         {items.map((item, index) => (
@@ -360,19 +369,21 @@ export function CandidateRow({ row, alias, checked, busy, identity, title, note,
   const unavailable = !row.saved_as && !row.review && row.candidate_id === undefined;
   const reviewId = unavailable || (review && hasReviewDetails(review, notImported, unnamedNotImported)) ? `${id}-review` : undefined;
   const selectable = canSelect(row);
-  return <div role="group" aria-labelledby={identityId}>
-    <div className={`discover-row ${row.saved_as ? "saved" : ""}`}>
-      <input type="checkbox" aria-label={t("ui.discover_panel.select_connection", { name: alias })} aria-describedby={reviewId}
-        disabled={busy || !selectable} checked={Boolean(row.saved_as) || (selectable && checked)} onChange={(e) => onPick(e.target.checked)} />
-      <EngineBadge engine={review?.engine ?? row.engine} environment={row.environment} />
-      {row.saved_as ? <span className="alias">{row.saved_as}</span> : <input className="alias-input" aria-label={t("ui.connection_card.name")}
-        disabled={busy || !selectable} value={alias} onChange={(e) => onAlias(e.target.value)} />}
-      <span className="where muted" id={identityId} title={title ?? identity}>{identity}</span>
-      <span className="muted">{!admitEngine(row.engine) ? unsupportedEngineMessage(row.engine) : row.saved_as ? t("ui.discover_panel.saved") : t("ui.common.environment", { environment: row.environment })}</span>
+  // Line one: pick it, what it is, what to call it, its environment. Line two, under the name: where it connects and
+  // how it will be secured.
+  return <div role="group" aria-labelledby={identityId} className={`candidate ${row.saved_as ? "saved" : ""}`}>
+    <input type="checkbox" aria-label={t("ui.discover_panel.select_connection", { name: alias })} aria-describedby={reviewId}
+      disabled={busy || !selectable} checked={Boolean(row.saved_as) || (selectable && checked)} onChange={(e) => onPick(e.target.checked)} />
+    <EngineBadge engine={review?.engine ?? row.engine} environment={row.environment} />
+    {row.saved_as ? <span className="alias">{row.saved_as}</span> : <input className="alias-input" aria-label={t("ui.connection_card.name")}
+      disabled={busy || !selectable} value={alias} onChange={(e) => onAlias(e.target.value)} />}
+    <span className="candidate-status">{!admitEngine(row.engine) ? unsupportedEngineMessage(row.engine) : row.saved_as ? t("ui.discover_panel.saved") : t("ui.common.environment", { environment: row.environment })}</span>
+    <div className="candidate-meta">
+      <span className="where" id={identityId} title={title ?? identity.full}>{identity.summary}</span>
+      {review && reviewId && <ReviewSecurity review={review} id={reviewId} optionsNotImported={notImported} unnamedOptionsNotImported={unnamedNotImported} />}
+      {unavailable && <p className="connection-review" id={reviewId}>{t("ui.discover_panel.review_unavailable")}</p>}
+      {note && <div className="import-note">{note}</div>}
     </div>
-    {review && reviewId && <ReviewSecurity review={review} id={reviewId} optionsNotImported={notImported} unnamedOptionsNotImported={unnamedNotImported} />}
-    {unavailable && <p className="connection-review" id={reviewId}>{t("ui.discover_panel.review_unavailable")}</p>}
-    {note && <div className="import-note">{note}</div>}
   </div>;
 }
 

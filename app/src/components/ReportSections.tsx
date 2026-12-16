@@ -14,13 +14,14 @@ import { digits, findingMetric, metric } from "../lib/format";
 import { t } from "../lib/i18n";
 import { NativeValue, nativeTextPreview } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
+import { ReadPeriod } from "./ui/When";
 
 const SECTION_TEXT_LIMIT = 1024;
 
 /** Only the sections with a self-contained presentation belong here. The other typed panels
  * pair their own report with the associated snapshot evidence in the owning view. */
-export function portableSections(report: Report): ReactElement[] {
-  return report.sections.map((section) => renderSection(report.snapshot.id, section)).filter((element) => element !== null);
+export function portableSections(report: Report, select: (section: ReportSection) => boolean = () => true): ReactElement[] {
+  return report.sections.filter(select).map((section) => renderSection(report.snapshot.id, section)).filter((element) => element !== null);
 }
 
 function renderSection(scanId: string, section: ReportSection): ReactElement | null {
@@ -69,7 +70,7 @@ type MaintenanceProgressReport = Extract<SharedDetail, { kind: "maintenance_prog
 
 function MaintenanceProgress({ header, report }: { header: SectionHeader; report: MaintenanceProgressReport }) {
   return <SectionFrame header={header} summary={report.summary} limitations={report.limitations}
-    time={t("ui.memory_failures.read_between", { from: report.context.observed_from, until: report.context.observed_until })}
+    time={<ReadPeriod from={report.context.observed_from} until={report.context.observed_until} />}
     entries={report.entries} renderEntry={row =>
       <article className="operational-card" key={row.observation_key}>
         <h4>{displayText(row.title)}</h4>
@@ -95,12 +96,11 @@ function SectionFrame<Row>({ header, summary, time, limitations = [], entries, e
     header.sources.length > 1 ? t("view.counter_ratios.cli.metric", { label: source, value: message.text }) : message.text);
   return <ObservationList collapseEntries time={time} entriesLabel={entriesLabel} report={{
     title: header.title.text, summary: summary ?? "", sources: header.sources, entries,
-    limitations: [...reasons, ...header.limitations.map(limit => limit.text), ...limitations],
+    limitations: [
+      ...(header.observed_rows != null ? [t("view.counter_ratios.cli.metric", { label: t("ui.replication.observed_rows"), value: digits(String(header.observed_rows)) })] : []),
+      ...reasons, ...header.limitations.map(limit => limit.text), ...limitations,
+    ],
   }} renderEntry={renderEntry}>
-    {header.observed_rows != null &&
-      <p className="muted">{t("view.counter_ratios.cli.metric", {
-        label: t("ui.replication.observed_rows"), value: digits(String(header.observed_rows)),
-      })}</p>}
     {children}
   </ObservationList>;
 }

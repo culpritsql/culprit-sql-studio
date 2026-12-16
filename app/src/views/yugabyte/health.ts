@@ -18,6 +18,8 @@ function yugabyteActivityHistory(snapshot: HasObservations): ActivityHistory | n
 
 type WaitEvidenceSnapshot = Pick<Snapshot, "server" | "observations" | "sources">;
 
+export type ClusterWaits = ReturnType<typeof clusterWaits>;
+
 export function clusterWaits(snapshot: WaitEvidenceSnapshot) {
   let resources: NodeResources | null = null;
   let terminations: TerminationHistory | null = null;
@@ -39,9 +41,13 @@ export function clusterWaits(snapshot: WaitEvidenceSnapshot) {
 
 export const health = Object.freeze<HealthReader>({
   waitHistoryReason: (snapshot) => snapshot.sources?.find((source) => source.source === "docdb-activity-history")?.reason?.text,
-  hasOperationalHealth: (report: Report) => {
-    const { resources, terminations, nodeIssue, terminationIssue } = clusterWaits(report.snapshot);
-    return Boolean(resources || terminations || nodeIssue || terminationIssue);
+  hasHealthEvidence: (report: Report) => {
+    const { resources, terminations } = clusterWaits(report.snapshot);
+    return Boolean(resources || terminations);
+  },
+  hasHealthReadIssue: (report: Report) => {
+    const { nodeIssue, terminationIssue } = clusterWaits(report.snapshot);
+    return Boolean(nodeIssue || terminationIssue);
   },
   extractActivityHistory: yugabyteActivityHistory,
   hasTerminationHistory: (snapshot) => Boolean(clusterWaits(snapshot).terminations),

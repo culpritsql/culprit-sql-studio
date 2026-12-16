@@ -4,6 +4,7 @@ import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
+import { ReadPeriod } from "../../components/ui/When";
 
 /** Each entry describes its own authenticated original; current table names and scan clocks supply no join. */
 export function FullTextPopulations({ reports }: { reports: FullTextPopulationReport[] }) {
@@ -20,7 +21,7 @@ export function FullTextPopulations({ reports }: { reports: FullTextPopulationRe
         })}</p>}
         {original && <dl><NativeValue label={t("view.storage.field.observed_at")} value={original.metadata.observed_at} /></dl>}
         <ObservationList collapseEntries source={t("provider.mssql.source.full_text_populations")} scope={t("view.full_text_populations.scope")}
-          time={original ? t("ui.memory_failures.read_between", { from: original.context.observed_from, until: original.context.observed_until }) : null}
+          time={original ? <ReadPeriod from={original.context.observed_from} until={original.context.observed_until} /> : null}
           report={{ title: report.title, summary: report.summary, sources: [report.source], limitations: report.limitations, entries: report.entries }}
           renderEntry={(entry) => <div className="operational-card" key={entry.observation_key}>
             <h4>{entry.summary}</h4>

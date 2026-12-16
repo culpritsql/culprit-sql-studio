@@ -965,7 +965,9 @@ impl FileIo {
         details
     }
 
-    pub fn coverage(&self, selected_database: &str) -> String {
+    /// Which files the counters cover and since when, the date as people read it relative to the scan (`taken_at`), so
+    /// the words stay the same whenever the report is read.
+    pub fn coverage(&self, selected_database: &str, taken_at: &str) -> String {
         let database = self.database.as_deref().unwrap_or_default();
         let scope = match self.scope {
             Some(FileScope::Server) => "server",
@@ -974,7 +976,15 @@ impl FileIo {
             None => "unknown",
         };
         match self.stats_reset.as_deref() {
-            Some(at) => t!("core.io.coverage.since", scope = scope, database = database, at = at),
+            // A date people read ("Oct 11", with the year when it isn't the scan's), never the raw timestamp.
+            Some(at) => {
+                t!(
+                    "core.io.coverage.since",
+                    scope = scope,
+                    database = database,
+                    at = format::friendly_date(at, taken_at)
+                )
+            }
             None => t!("core.io.coverage.unknown", scope = scope, database = database),
         }
     }
@@ -1639,10 +1649,10 @@ mod signal_tests {
     fn file_coverage_uses_its_own_period_and_localizes_independently_of_engine() {
         let mut file = log(FileIoContext::STORAGE);
         file.stats_reset = None;
-        assert_eq!(file.coverage("culprit_demo"), "shop, over an unknown statistics period");
-        assert_eq!(file.coverage("shop"), "this database, over an unknown statistics period");
-        let translated = crate::i18n::scope("fr", || file.coverage("culprit_demo"));
-        assert_ne!(translated, file.coverage("culprit_demo"));
+        assert_eq!(file.coverage("culprit_demo", "2026-10-11T12:00:00Z"), "shop, over an unknown statistics period");
+        assert_eq!(file.coverage("shop", "2026-10-11T12:00:00Z"), "this database, over an unknown statistics period");
+        let translated = crate::i18n::scope("fr", || file.coverage("culprit_demo", "2026-10-11T12:00:00Z"));
+        assert_ne!(translated, file.coverage("culprit_demo", "2026-10-11T12:00:00Z"));
     }
 
     #[test]

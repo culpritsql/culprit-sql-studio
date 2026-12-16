@@ -24,10 +24,10 @@ test("metadata context stays folded, pages exact native consumers and resets wit
   const cards = region.locator(".operational-card");
   await expect(region).toBeVisible(); await expect(region.locator("details[open]")).toHaveCount(0);
   await expect(cards).toHaveCount(10); await expect(cards.first()).not.toBeVisible();
-  await region.getByText(english["ui.retained_failures.observations"], { exact: true }).click();
+  await region.locator(".evidence-head").first().click();
   await expect(cards.first().getByText("9007199254740993", { exact: true })).toBeVisible();
   await expect(cards.first().getByText("0", { exact: true })).toBeVisible();
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(2); await expect(cards.first()).toContainText("consumer-10");
   await inject(page, "unknown", "metadata-original-b");
   await expect(cards).toHaveCount(0); await expect(region).not.toContainText("9007199254740993");

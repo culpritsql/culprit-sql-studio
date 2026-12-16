@@ -5,6 +5,7 @@ import type { CompletedSpillReport } from "../src/views/mssql/reports";
 import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import { COMPLETED_SPILL_SOURCE, EXACT_SPILL_COUNT, SPILL_FROM, SPILL_UNTIL, completedSpillFixture, partialCompletedSpillFixture } from "../src/test/completed-spills";
 import { openConnection, waitForReport } from "./demo";
+import { exactTime, openAbout, openEvidence } from "./evidence";
 
 const TITLE = english["view.completed_spills.title"];
 
@@ -38,13 +39,13 @@ test("completed-spill records disclose exact native values and statement evidenc
   const region = page.getByRole("region", { name: TITLE, exact: true });
   const records = region.locator(".observation-grid > .operational-card");
   await expect(region).toBeVisible();
-  await expect(region).toContainText(SPILL_FROM);
-  await expect(region).toContainText(SPILL_UNTIL);
+  await expect(exactTime(region, SPILL_FROM)).toBeAttached();
+  await expect(exactTime(region, SPILL_UNTIL)).toBeAttached();
   await expect(region.locator("details[open]")).toHaveCount(0);
   await expect(records).toHaveCount(10);
   await expect(records.first()).not.toBeVisible();
   await expect(region.getByText(fixture.report.limitations[0]!, { exact: true })).not.toBeVisible();
-  await region.getByText(english["ui.completed_spills.inspect"], { exact: true }).click();
+  await openEvidence(region);
   await expect(records.first()).toBeVisible();
   await expect(records.first()).toContainText(EXACT_SPILL_COUNT);
   await expect(records.first()).not.toContainText("9007199254740992");
@@ -60,11 +61,11 @@ test("completed-spill records disclose exact native values and statement evidenc
   for (const privateValue of ["private-native-host", "private-native-process", "0xaabbccdd", "0xeeff0011"]) {
     expect(await region.evaluate((element) => element.outerHTML)).not.toContain(privateValue);
   }
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(records).toHaveCount(2);
   await expect(records.first().getByRole("heading")).toHaveText("Completed statement 11");
   await expect(records.first()).toContainText(EXACT_SPILL_COUNT);
-  await region.getByRole("button", { name: english["ui.termination_history.previous"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.previous"], exact: true }).click();
   await page.setViewportSize({ width: 480, height: 800 });
   const bounds = await region.evaluate((element) => ({ width: element.clientWidth, scroll: element.scrollWidth }));
   expect(bounds.scroll).toBeLessThanOrEqual(bounds.width + 1);
@@ -82,13 +83,13 @@ test("partial definition and runtime reads stay independent, and empty or unavai
   await expect(region).toContainText("Original rows: 3. Rows read: 1.");
   await expect(region).toContainText(english["ui.common.read_partial"]);
   await expect(component.locator("details[open]")).toHaveCount(0);
-  await expect(component.getByText("2026-11-13T10:01:00Z", { exact: false })).not.toBeVisible();
+  await expect(exactTime(component, "2026-11-13T10:01:00Z")).not.toBeVisible();
   await component.getByText(english["ui.completed_spills.definitions"], { exact: true }).first().click();
-  await expect(component.getByText("2026-11-13T10:01:00Z", { exact: false })).toBeVisible();
+  await expect(exactTime(component, "2026-11-13T10:01:00Z")).toBeVisible();
   const definitions = component.getByRole("region", { name: english["ui.completed_spills.definitions"], exact: true });
-  await definitions.getByText(english["ui.memory_failures.limitations"], { exact: true }).click();
+  await openAbout(definitions);
   await expect(definitions).toContainText("Some definition bodies were not read.");
-  await region.getByText(english["ui.completed_spills.inspect"], { exact: true }).click();
+  await openEvidence(region);
   const entry = region.locator("article").first();
   await expect(entry).toContainText(english["view.completed_spills.binding.not_observed"]);
   await entry.getByText(english["ui.completed_spills.statement"], { exact: true }).click();
@@ -98,12 +99,12 @@ test("partial definition and runtime reads stay independent, and empty or unavai
   await expect(region.locator("article")).toHaveCount(0);
   await expect(region).toContainText(english["view.completed_spills.summary.missing"]);
   await expect(region).not.toContainText(EXACT_SPILL_COUNT);
-  await expect(component.getByText("2026-11-13T10:01:00Z", { exact: false })).toHaveCount(0);
+  await expect(exactTime(component, "2026-11-13T10:01:00Z")).toHaveCount(0);
   await inject(page, null, null, { source: COMPLETED_SPILL_SOURCE, state: "unavailable", reason: { text: "Native completed-spill source denied." } });
   await expect(region).toBeVisible();
   await expect(region.locator("article")).toHaveCount(0);
   await expect(region).not.toContainText(EXACT_SPILL_COUNT);
-  await region.getByText(english["ui.memory_failures.limitations"], { exact: true }).click();
+  await openAbout(region);
   await expect(region).toContainText("Native completed-spill source denied.");
   await inject(page, fixture.read, null);
   await expect(region).toContainText(english["view.completed_spills.invalid"]);

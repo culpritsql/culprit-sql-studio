@@ -5,6 +5,7 @@ import { HealthTab } from "../views/ReportHealth";
 import { taskSpace, taskSpaceEvidence, taskSpaceReport } from "../test/task-space";
 import { t } from "./i18n";
 import { healthReportFixture } from "../test/health-report";
+import { moment } from "./format";
 
 test("task rows join exact capture-local tuples despite native order and preserve exact counts, zero and unknown", () => {
   const wanted = taskSpace();
@@ -58,7 +59,7 @@ test("task observations stay collapsed and paged rather than filling Health with
   const html = renderToStaticMarkup(<TaskSpace evidence={taskSpaceEvidence(rows)} report={taskSpaceReport(rows)} />);
   expect(html).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/);
   expect(html.match(/class="operational-card"/g)).toHaveLength(10);
-  expect(html).toContain("Observations 1–10 of 12");
+  expect(html).toContain("1–10 of 12");
   expect(html).not.toContain("Native task 10");
 });
 
@@ -85,7 +86,7 @@ test("current request SQL comes only from the canonical report child and keeps i
   expect(html).toContain("canonical_current_context");
   expect(html).toContain("raw-current-database-marker");
   expect(html).not.toContain("private_raw_current_context");
-  expect(html).toContain(t("view.task_space.current_request.interval", { from: context.observed_from, until: context.observed_until }));
+  expect(html).toContain(t("view.task_space.current_request.interval", { from: moment(context.observed_from), until: moment(context.observed_until) }));
   expect(html).toContain(t("view.task_space.current_request.qualification"));
   expect(html).toContain(row.observed_at);
   report.entries[0]!.current_request = null;

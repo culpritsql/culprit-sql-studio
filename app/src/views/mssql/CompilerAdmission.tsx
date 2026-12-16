@@ -5,8 +5,9 @@ import { digits } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { nativeIdentityKey } from "../../lib/native-identity";
 import { observationRows } from "../../lib/observation-rows";
-import { NativeReference, NativeValue } from "../../components/NativeObservationFields";
+import { NativeReference, NativeTime, NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
+import { ReadPeriod } from "../../components/ui/When";
 
 type Entry = { kind: "waiter"; value: CompilerAdmissionReport["waiters"][number] }
   | { kind: "gateway"; value: CompilerAdmissionReport["gateways"][number] };
@@ -20,7 +21,7 @@ export function CompilerAdmission({ evidence, report }: { evidence: CompilerAdmi
   ];
   return <ObservationList collapseEntries source={evidence.source} report={{ ...report, entries }}
     scope={t("ui.compiler_admission.scope")} entriesLabel={t("ui.compiler_admission.inspect")}
-    time={evidence.context ? t("ui.memory_failures.read_between", { from: evidence.context.observed_from, until: evidence.context.observed_until })
+    time={evidence.context ? <ReadPeriod from={evidence.context.observed_from} until={evidence.context.observed_until} />
       : t("ui.compiler_admission.window_unknown")}
     renderEntry={(entry) => {
       const value = entry.value;
@@ -35,7 +36,7 @@ export function CompilerAdmission({ evidence, report }: { evidence: CompilerAdmi
           <details><summary>{t("ui.memory_failures.investigation")}</summary>
             <p>{entry.value.investigation}</p><p>{entry.value.verify}</p>
             <dl>
-              <NativeValue label={t("ui.memory_participants.observed_at_label")} value={<code>{waiter.observed_at}</code>} />
+              <NativeTime label={t("ui.memory_participants.observed_at_label")} at={waiter.observed_at} />
               <NativeValue label={t("ui.memory_participants.session")} value={<code>{request.key.session.id}</code>} />
               <NativeValue label={t("ui.memory_participants.generation")} value={<code>{request.key.session.generation}</code>} />
               <NativeValue label={t("ui.memory_participants.request")} value={request.key.request?.id} />

@@ -1,5 +1,5 @@
 reading: SQL Server 2022 · database culprit_demo · scanned 2026-10-11T12:13:47Z
-headline: 22 opportunities. The top ones touch 3 min of database time over the last 5 hours (61%).
+headline: 22 opportunities. The top ones account for 3 min of database time over the last 5 hours (61%).
 top share: 61%
 findings: 27
 

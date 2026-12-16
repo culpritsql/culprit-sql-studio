@@ -1078,7 +1078,7 @@ fn support_phrases_read_as_english_writes_them() {
         ("runs_of", "1.2K times in 5 hours".into()),
         ("runs_of_all", "1.8K times in 5 hours".into()),
         ("cost", "22.2 s of database time over the last 5 hours (54%)".into()),
-        ("share", "31% of DB time".into()),
+        ("share", "31% of database time".into()),
         ("runs short", "3 times in 5 hours".into()),
         ("runs unknown", "3 times over the recorded workload window".into()),
         ("statement_runs burst", r#"("750 times in 5 hours", "")"#.into()),

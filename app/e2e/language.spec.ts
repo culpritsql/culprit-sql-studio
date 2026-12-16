@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { openConnection } from "./demo";
+import { chooseLanguage, openConnection, openSettings } from "./demo";
 import type { IndexAdvice } from "../src/gen/IndexAdvice";
 import type { ConnectionInfo } from "../src/gen/ConnectionInfo";
 import type { Api } from "../src/lib/api";
@@ -19,13 +19,15 @@ const expectedOptionLabels = catalogCodes
 
 test("The language picked in the sidebar is the page's, and stays across a reload", async ({ page }) => {
   await openConnection(page, "pg-demo");
+  await openSettings(page);
   const picker = page.getByRole("complementary").getByRole("combobox");
   await expect(picker).toHaveValue("en");
   await expect(picker.locator("option")).toHaveText(expectedOptionLabels);
-  await picker.selectOption("es");
+  await chooseLanguage(page, "es");
   await expect(page.locator("html")).toHaveAttribute("lang", "es");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang", "es");
+  await openSettings(page);
   await expect(page.getByRole("complementary").getByRole("combobox")).toHaveValue("es");
 });
 
@@ -34,6 +36,7 @@ for (const code of catalogCodes.filter((c) => c !== "en")) {
   test(`The app reads in ${code} once it is picked`, async ({ page }) => {
     const words = catalog(code) as Record<string, string>;
     await openConnection(page, "pg-demo");
+    await openSettings(page);
     await page.getByRole("complementary").getByRole("combobox").selectOption(code);
     const sidebar = page.getByRole("complementary");
     const startsWith = (text: string) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|\\s)`);
@@ -60,11 +63,10 @@ test("Index advice belongs to the selected language, including a cached report",
   await expect(page.locator(".ia")).toContainText("advice:en");
   const requests = () => page.evaluate(() => (window as AdviceCacheProbeWindow).adviceRequests);
   const englishRequests = (await requests()).filter((code) => code === "en").length;
-  const picker = page.locator(".language-select");
-  await picker.selectOption("fr");
+  await chooseLanguage(page, "fr");
   await expect(page.locator(".ia")).toContainText("advice:fr");
   await expect(page.locator(".ia")).not.toContainText("advice:en");
-  await picker.selectOption("en");
+  await chooseLanguage(page, "en");
   await expect(page.locator(".ia")).toContainText("advice:en");
   expect(new Set(await requests())).toEqual(new Set(["en", "fr"]));
   expect((await requests()).filter((code) => code === "en")).toHaveLength(englishRequests);
@@ -119,8 +121,7 @@ async function settleLanguage(page: Page, code: string, fail = false): Promise<v
 
 test("Advice waits for language application and skips superseded language choices", async ({ page }) => {
   await controlledAdvice(page);
-  const picker = page.locator(".language-select");
-  await picker.selectOption("fr");
+  await chooseLanguage(page, "fr");
   await expect.poll(() => page.evaluate(() => (window as ProbeWindow).languageProbe.pending[0]?.code)).toBe("fr");
   await expect(page.locator(".ia")).toHaveAttribute("aria-busy", "true");
   expect(await page.evaluate(() => (window as ProbeWindow).languageProbe.requests)).toEqual(["en"]);
@@ -129,15 +130,15 @@ test("Advice waits for language application and skips superseded language choice
   await page.evaluate(async (path) => (await import(path)).reread(), "/src/lib/store.ts");
   await expect(page.locator(".ia")).toContainText("backend-advice:fr");
 
-  await picker.selectOption("de");
+  await chooseLanguage(page, "de");
   await expect.poll(() => page.evaluate(() => (window as ProbeWindow).languageProbe.pending[0]?.code)).toBe("de");
-  await picker.selectOption("es");
+  await chooseLanguage(page, "es");
   await settleLanguage(page, "de");
   await settleLanguage(page, "es");
   await expect(page.locator(".ia")).toContainText("backend-advice:es");
   expect(await page.evaluate(() => (window as ProbeWindow).languageProbe.requests)).toEqual(["en", "fr", "es"]);
 
-  await picker.selectOption("en");
+  await chooseLanguage(page, "en");
   await settleLanguage(page, "en");
   await expect(page.locator(".ia")).toContainText("backend-advice:en");
   expect(await page.evaluate(() => (window as ProbeWindow).languageProbe.requests)).toEqual(["en", "fr", "es"]);
@@ -145,11 +146,11 @@ test("Advice waits for language application and skips superseded language choice
 
 test("A failed language application cannot cache advice and a later choice recovers", async ({ page }) => {
   await controlledAdvice(page);
-  await page.locator(".language-select").selectOption("fr");
+  await chooseLanguage(page, "fr");
   await settleLanguage(page, "fr", true);
   await expect(page.locator(".ia-note")).toContainText("Language application failed");
   expect(await page.evaluate(() => (window as ProbeWindow).languageProbe.requests)).toEqual(["en"]);
-  await page.locator(".language-select").selectOption("de");
+  await chooseLanguage(page, "de");
   await settleLanguage(page, "de");
   await expect(page.locator(".ia")).toContainText("backend-advice:de");
   expect(await page.evaluate(() => (window as ProbeWindow).languageProbe.requests)).toEqual(["en", "de"]);
@@ -169,10 +170,9 @@ test("Connection takeaways refresh when language changes with no report open", a
       },
     }));
   }, ["/src/lib/api.ts", "/src/lib/i18n.ts"]);
-  const picker = page.getByRole("complementary").getByRole("combobox");
-  await picker.selectOption("fr");
+  await chooseLanguage(page, "fr");
   await expect(page.locator(".conn-summary").first()).toHaveText("takeaway:fr");
-  await picker.selectOption("en");
+  await chooseLanguage(page, "en");
   await expect(page.locator(".conn-summary").first()).toHaveText("takeaway:en");
 });
 
@@ -198,9 +198,8 @@ test("Workload source labels refresh with the report without displaying its coun
     };
   }, ["/src/lib/api.ts", "/src/lib/i18n.ts"]);
   await page.keyboard.press("3");
-  const picker = page.locator(".language-select");
   for (const code of ["fr", "de", "en"]) {
-    await picker.selectOption(code);
+    await chooseLanguage(page, code);
     await expect(page.getByRole("main")).toContainText(`source:${code}`);
     await expect(page.getByRole("main")).not.toContainText("fixed-counter-source");
   }
@@ -212,20 +211,20 @@ test("A catalog selects RTL layout while SQL keeps its reading direction", async
   await page.evaluate(async ({ path, catalog }) => {
     (await import(path)).registerCatalogs({ ar: catalog });
   }, { path: "/src/lib/i18n.ts", catalog: rtl });
-  await page.locator(".language-select").selectOption("ar");
+  await chooseLanguage(page, "ar");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   await expect(page.locator("html")).toHaveAttribute("lang", "ar");
   const sidebar = await page.locator(".sidebar").boundingBox();
   const content = await page.getByRole("main").boundingBox();
   expect(sidebar!.x).toBeGreaterThan(content!.x);
   const editorLabel = await page.evaluate(async (path) => (await import(path)).t("ui.common.view.editor"), "/src/lib/i18n.ts");
-  await page.locator(".sidebar").getByRole("button", { name: `${editorLabel} 6`, exact: true }).click();
+  await page.locator(".sidebar").getByRole("button", { name: editorLabel, exact: true }).click();
   await expect(page.locator(".cm-content")).toHaveAttribute("dir", "ltr");
   await page.locator(".cm-content").click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("SELECT 'العربية' AS language;");
   await expect(page.locator(".cm-content")).toContainText("SELECT 'العربية' AS language;");
   await test.info().attach("rtl-editor", { body: await page.screenshot(), contentType: "image/png" });
-  await page.locator(".language-select").selectOption("en");
+  await chooseLanguage(page, "en");
   await expect(page.locator("html")).toHaveAttribute("dir", "ltr");
 });

@@ -1,3 +1,4 @@
+import { Prose } from "@culpritsql/plan-viewer";
 import { GitCompareArrows, Radio } from "lucide-react";
 import { lazy, Suspense, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { chartEvents } from "../components/ChangeTimeline";
@@ -27,8 +28,10 @@ import { hasNativeTerminationHistory } from "./health-evidence";
 import { NowTile, useLiveNow } from "./dashboard/NowTile";
 import {
   DeadlocksTile,
+  Detail,
   Fix,
   Frame,
+  HeadlineTile,
   HealthTile,
   IndexesTile,
   metricValue,
@@ -75,8 +78,14 @@ export default function Dashboard({ report, connection }: { report: Report; conn
     return (
       <div className="empty">
         <h3>{t("ui.dashboard.failed")}</h3>
-        <p>{loaded.error.message}</p>
-        {loaded.error.hint && <p className="muted">{loaded.error.hint}</p>}
+        <p>
+          <Prose text={loaded.error.message} />
+        </p>
+        {loaded.error.hint && (
+          <p className="muted">
+            <Prose text={loaded.error.hint} />
+          </p>
+        )}
         <button type="button" className="btn" onClick={loaded.reload}>{t("ui.common.try_again")}</button>
         <button type="button" className="btn" onClick={() => setState({ view: "overview" })}>
           {t("ui.dashboard.open_findings")}
@@ -137,6 +146,7 @@ export default function Dashboard({ report, connection }: { report: Report; conn
         </div>
       </header>
 
+      <HeadlineTile.Provider value={keys[0] ?? null}>
       <div className={`dash-grid ${noWorkload ? "no-workload" : ""}`} ref={gridRef}>
         <DbTimeTile tile={tile("db-time")} report={report} />
         <FindingsTile tile={tile("findings")} report={report} />
@@ -159,6 +169,7 @@ export default function Dashboard({ report, connection }: { report: Report; conn
         />
         <StatisticsTile tile={tile("statistics")} report={report} />
       </div>
+      </HeadlineTile.Provider>
 
       {waits && (
         <Suspense fallback={null}>
@@ -230,17 +241,25 @@ function DbTimeTile({ tile, report }: { tile: Tile; report: Report }) {
   const periods = can(report.snapshot.server.engine, "periods");
   const flags = planFlags(w, compareSince);
   const hasTrend = !!w.timeline && w.timeline.starts.length >= 2;
+  // The tile's numbers first. The period they cover is in the sentence, so it isn't a number of its own.
   const stats = tile.metrics.filter((m) => m.key !== "window-hours");
   return (
-    <Frame tile={tile} action={periods ? t("ui.dashboard.action.what_changed") : undefined} onOpen={periods ? compare : undefined} foot={tile.items.length > 0 || !hasTrend ? null : undefined}>
-      <div className="dash-stats">
-        {stats.map((m) => (
-          <div key={m.key} className="dash-stat">
-            <b>{m.text}</b>
-            <span>{m.label}</span>
-          </div>
-        ))}
-      </div>
+    <Frame
+      tile={tile}
+      action={periods ? t("ui.dashboard.action.what_changed") : undefined}
+      onOpen={periods ? compare : undefined}
+      foot={tile.items.length > 0 || !hasTrend ? null : undefined}
+      hero={stats.length > 0 && (
+        <div className="dash-stats">
+          {stats.map((m) => (
+            <div key={m.key} className="dash-stat">
+              <b>{m.text}</b>
+              <span>{m.label}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    >
       {hasTrend && w.timeline ? (
         <div className="dash-chart" data-own-click>
           <ResourceFailure error={error} retry={retry} />
@@ -263,10 +282,12 @@ function DbTimeTile({ tile, report }: { tile: Tile; report: Report }) {
         // Where the chart will be: why there's none yet, in the chart's place, so every engine's tile has the same shape.
         <div className="dash-chart-empty">
           <p>
-            {tile.detail ??
-              (periods
-                ? (trendNote(w) ?? t("ui.dashboard.db_time.no_trend"))
-                : t("ui.dashboard.db_time.no_history", { server: serverName(report.snapshot.server.engine) }))}
+            <Prose
+              text={tile.detail ??
+                (periods
+                  ? (trendNote(w) ?? t("ui.dashboard.db_time.no_trend"))
+                  : t("ui.dashboard.db_time.no_history", { server: serverName(report.snapshot.server.engine) }))}
+            />
           </p>
           {periods && (
             <button type="button" className="btn small" onClick={compare} title={t("ui.common.compare_periods", { key: "V" })}>
@@ -316,8 +337,7 @@ function FindingsTile({ tile, report }: { tile: Tile; report: Report }) {
         }))
       : tile.items.map((i) => ({ id: i.id, label: i.label, value: i.value, status: i.status }));
   return (
-    <Frame tile={tile} action={t("ui.dashboard.action.all_findings")} onOpen={() => setState({ view: "overview", changes: null })}>
-      {total > 0 && (
+    <Frame tile={tile} action={t("ui.dashboard.action.all_findings")} onOpen={() => setState({ view: "overview", changes: null })} hero={total > 0 && (
         <div className="dash-sevbar" role="img" aria-label={counts.map((c) => t("ui.dashboard.findings.severity_count", { severity: c.s, n: c.n, count: String(c.n) })).join(", ")}>
           <div className="dash-sevbar-track">
             {counts.map((c) => (c.n > 0 ? <span key={c.s} className={c.s} style={{ flexGrow: c.n }} /> : null))}
@@ -330,7 +350,7 @@ function FindingsTile({ tile, report }: { tile: Tile; report: Report }) {
             ))}
           </div>
         </div>
-      )}
+      )}>
       {rows.length > 0 && (
         <ul className="dash-rows">
           {rows.map((item) => (
@@ -346,7 +366,7 @@ function FindingsTile({ tile, report }: { tile: Tile; report: Report }) {
           ))}
         </ul>
       )}
-      {hidden > 0 && <p className="dash-detail">{t("ui.dashboard.findings.dismissed", { n: hidden, count: String(hidden) })}</p>}
+      {hidden > 0 && <Detail text={t("ui.dashboard.findings.dismissed", { n: hidden, count: String(hidden) })} />}
     </Frame>
   );
 }

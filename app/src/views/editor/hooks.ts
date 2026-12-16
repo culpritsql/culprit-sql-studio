@@ -1,5 +1,5 @@
 import type { EditorView } from "@codemirror/view";
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import type { Finding } from "../../gen/Finding";
 import { api } from "../../lib/api";
 import { t } from "../../lib/i18n";
@@ -50,9 +50,35 @@ export function useLiveLint(connection: string, tab: { id: string; sql: string }
 
 const SPLIT_KEY = "culprit.editor.split";
 
-/** The editor's share of the height above its output (remembered), the box it divides, and the splitter's drag. */
-export function useSplit(): { split: number; body: RefObject<HTMLDivElement | null>; drag: (event: ReactPointerEvent) => void } {
-  const [split, setSplit] = useState(() => rememberedAs(SPLIT_KEY, (v) => Math.min(0.8, Math.max(0.2, Number(v) || 0.45)), 0.45));
+const MIN_SPLIT = 0.2;
+const MAX_SPLIT = 0.8;
+const clampSplit = (value: number) => Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, value));
+
+/** Where a key moves the splitter: arrows by a twentieth, Page keys by a fifth, Home and End to either limit. Null for
+ * any other key. */
+export function splitAfterKey(key: string, split: number): number | null {
+  const to: Record<string, number> = {
+    ArrowUp: split - 0.05,
+    ArrowDown: split + 0.05,
+    PageUp: split - 0.2,
+    PageDown: split + 0.2,
+    Home: MIN_SPLIT,
+    End: MAX_SPLIT,
+  };
+  return key in to ? clampSplit(to[key]!) : null;
+}
+
+/**
+ * The editor's share of the height above its output (remembered), the box it divides, the splitter's drag, and its
+ * keys (`splitAfterKey`).
+ */
+export function useSplit(): {
+  split: number;
+  body: RefObject<HTMLDivElement | null>;
+  drag: (event: ReactPointerEvent) => void;
+  keys: (event: ReactKeyboardEvent) => void;
+} {
+  const [split, setSplit] = useState(() => rememberedAs(SPLIT_KEY, (v) => clampSplit(Number(v) || 0.45), 0.45));
   const body = useRef<HTMLDivElement>(null);
   const drag = (event: ReactPointerEvent) => {
     const box = body.current?.getBoundingClientRect();
@@ -60,7 +86,7 @@ export function useSplit(): { split: number; body: RefObject<HTMLDivElement | nu
     event.preventDefault();
     let latest = split;
     const move = (e: PointerEvent) => {
-      latest = Math.min(0.8, Math.max(0.2, (e.clientY - box.top) / box.height));
+      latest = clampSplit((e.clientY - box.top) / box.height);
       setSplit(latest);
     };
     const up = () => {
@@ -71,5 +97,13 @@ export function useSplit(): { split: number; body: RefObject<HTMLDivElement | nu
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
-  return { split, body, drag };
+  const keys = (event: ReactKeyboardEvent) => {
+    const next = splitAfterKey(event.key, split);
+    if (next === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSplit(next);
+    remember(SPLIT_KEY, String(next));
+  };
+  return { split, body, drag, keys };
 }

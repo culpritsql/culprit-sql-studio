@@ -1,7 +1,8 @@
 import type { QueryStat } from "../lib/report-workload";
 import { type EngineAdapters, firstAvailable } from "../lib/engine-adapters";
 import * as sources from "./query-readers";
-import { bytes, duration } from "../lib/format";
+import { bytes, count, decimal, duration } from "../lib/format";
+import type { Figures } from "../lib/rates";
 import { t } from "../lib/i18n";
 
 type QueryCosts = Pick<QueryStat, "costs">;
@@ -53,6 +54,23 @@ export function readsPerRun(query: Pick<QueryStat, "costs" | "executions" | "log
   return reads != null && query.executions > 0 ? reads / query.executions : null;
 }
 
-export function hasExecutionWindow(query: Pick<QueryStat, "costs">): boolean {
-  return queryExecutionWindow(query) != null;
+/**
+ * Runs as the Queries table shows them: whole from ten up, one decimal below and never a trailing ".0"; "≥ " where
+ * the interval lost entries, so the count is a floor.
+ */
+export function runsFigure(f: Pick<Figures, "runs" | "activity">): string {
+  const value = f.runs >= 10 ? count(Math.round(f.runs)) : decimal(f.runs, 1, { omitZeroFraction: true });
+  return f.activity?.incomplete ? `≥ ${value}` : value;
+}
+
+/**
+ * Why a row's runs are not in its column's unit (runs a day where `perDayColumn`, else runs over the window), for
+ * the mark beside them: a burst, the latest interval only, a daily rate under a total. Null when they are.
+ */
+export function runsNote(f: Pick<Figures, "runs" | "perDay" | "said" | "activity">, perDayColumn: boolean): string | null {
+  const args = { n: f.runs, runs: runsFigure(f) };
+  if (f.activity) return f.said ?? t("ui.queries.runs_note.interval", args);
+  if (f.said != null) return perDayColumn ? f.said : null;
+  if (f.perDay === perDayColumn) return null;
+  return f.perDay ? t("ui.queries.runs_note.per_day", args) : t("ui.queries.runs_note.total", args);
 }

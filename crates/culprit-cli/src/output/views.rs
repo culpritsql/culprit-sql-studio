@@ -633,6 +633,13 @@ impl Out {
                 println!("  {}  {}", self.paint(BOLD, &format!("{}.{}", t.schema, t.table)), t.reason);
             }
         }
+        if !a.rewrites.is_empty() {
+            // Projected with the rest of the advice: each statement is a bounded one-line preview.
+            println!("\n{}", self.paint(DIM, &t!("view.advisor.note.rewrites")));
+            for query in &a.rewrites {
+                println!("  {}", query.text);
+            }
+        }
         for note in &a.notes {
             println!("\n{}", self.paint(DIM, note));
         }

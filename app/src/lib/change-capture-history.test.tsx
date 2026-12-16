@@ -39,7 +39,7 @@ test("entry and capture lists are independently folded and paged without merging
     expect(report.entries.length).toBeGreaterThan(10);
     const html = renderToStaticMarkup(<ChangeCaptureHistory title="Saved histories" reports={[report]} />);
     expect(html.match(/class="operational-card change-capture-entry"/g)).toHaveLength(10);
-    expect(html).toContain(t("ui.termination_history.next"));
+    expect(html).toContain(t("ui.common.next"));
     expect(html).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/);
   }
 });

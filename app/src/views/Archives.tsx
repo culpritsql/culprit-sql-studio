@@ -1,31 +1,32 @@
 import { Archive, Database, FolderOpen, Plus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { nativeTextPreview } from "../components/NativeObservationFields";
+import { archiveName, archiveStore } from "../components/archive-names";
 import { ResourceFailure } from "../components/ResourceFailure";
+import { Spinner } from "../components/ui/Spinner";
 import { WorkspaceWelcome } from "../components/WorkspaceWelcome";
-import type { WarehouseConnectionRef } from "../gen/WarehouseConnectionRef";
 import { api, isArchiveWeb } from "../lib/api";
-import { archiveForms, archiveStoreLabel } from "../lib/archive-connection";
-import type { ArchiveLoader, BrowseMode } from "../lib/archive-reads";
+import { archiveForms } from "../lib/archive-connection";
+import type { ArchiveLoader } from "../lib/archive-reads";
 import { t, useLanguage } from "../lib/i18n";
+import { openArchive, recordArchives, sameArchive, useStore } from "../lib/store";
 import { useResource } from "../lib/use-resource";
 import { ArchiveBrowser } from "./archives/ArchiveBrowser";
 import { ArchiveConnectionForm } from "./archives/ArchiveConnectionForm";
 import "./archives/archives.css";
 
-const text = (value: string) => nativeTextPreview(value, 256);
-
 function adapterNames(entries: readonly { label: string }[], language: string) {
   return new Intl.ListFormat(language, { type: "disjunction" }).format(entries.map(({ label }) => t(label)));
 }
 
-function sameConnection(left: WarehouseConnectionRef | null, right: WarehouseConnectionRef) {
-  return left?.name === right.name && left.revision === right.revision;
-}
-
+/**
+ * The archive workspace. With an archive open (chosen in the sidebar, like a connection) it browses that archive in
+ * the mode the sidebar shows; with none, it lists the saved archives and offers to add one.
+ */
 export default function Archives({ load = api }: { load?: ArchiveLoader }) {
   const language = useLanguage();
   const webReadOnly = isArchiveWeb();
+  const archive = useStore((s) => s.archive);
+  const mode = useStore((s) => s.archiveMode);
   const installed = useResource(webReadOnly ? null : load, async (loadClient, signal) => {
     const client = await loadClient(signal);
     signal.throwIfAborted();
@@ -39,9 +40,11 @@ export default function Archives({ load = api }: { load?: ArchiveLoader }) {
     return client.warehouseConnections(signal);
   });
   const connections = directory.status === "ready" ? directory.value : null;
-  const [selection, setSelection] = useState<WarehouseConnectionRef | null>(null);
-  const selected = connections?.find(({ reference }) => sameConnection(selection, reference));
-  const [mode, setMode] = useState<BrowseMode>(webReadOnly ? "fleet" : "publications");
+  // The sidebar lists the same saved archives this view has just read.
+  useEffect(() => {
+    if (connections) recordArchives(connections);
+  }, [connections]);
+  const selected = connections?.find(({ reference }) => sameArchive(archive, reference));
   const [adding, setAdding] = useState(false);
   const addButton = useRef<HTMLButtonElement>(null);
   const returnToAdd = useRef(false);
@@ -60,9 +63,9 @@ export default function Archives({ load = api }: { load?: ArchiveLoader }) {
             returnToAdd.current = true;
             setAdding(false);
           }} onSaved={(saved) => {
-            setSelection(saved.reference);
             setAdding(false);
             directory.reload();
+            openArchive(saved.reference);
           }} />
         </div>
       </div>
@@ -70,49 +73,61 @@ export default function Archives({ load = api }: { load?: ArchiveLoader }) {
   }
   const failed = directory.status === "error" ? directory : installed;
   const failure = failed.status === "error" && <ResourceFailure error={failed.error} retry={failed.reload} />;
+
+  if (selected) {
+    const modeTitle = mode === "fleet" ? t("ui.archives.mode.fleet") : t("ui.archives.mode.publications");
+    return (
+      <div className="archives archive-workspace">
+        <header className="topbar" data-tauri-drag-region>
+          <h1>{modeTitle}</h1>
+          <span className="context" title={t("ui.archives.read_only")}>
+            {t("ui.sidebar.archive_title", { name: archiveName(selected.reference.name), store: archiveStore(selected) })}
+          </span>
+        </header>
+        <div className="archive-body">
+          <div className="archive-inner">
+            {failure}
+            <ArchiveBrowser
+              key={JSON.stringify([selected.reference, language])}
+              source={{ load, connection: selected.reference }}
+              mode={mode}
+              onRemoved={webReadOnly ? undefined : () => {
+                openArchive(null);
+                directory.reload();
+              }}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // An archive chosen in the sidebar is being looked up: wait for it instead of flashing the list.
+  if (archive && directory.status === "loading") {
+    return <div className="archives archive-landing"><div className="empty" role="status" aria-label={t("ui.archives.loading")}><Spinner size="md" /></div></div>;
+  }
+
   const add = forms && <button ref={addButton} type="button" className="btn primary" onClick={() => setAdding(true)}>
     <Plus size={14} aria-hidden />{t("ui.archives.add")}
   </button>;
   const choices = connections && connections.length > 0 && <div className="conn-grid">
     {connections.map((connection) => <button type="button" className="btn" key={JSON.stringify(connection.reference)}
-      aria-pressed={selected === connection} onClick={() => setSelection(connection.reference)}>{text(connection.reference.name)} · {t(archiveStoreLabel(connection.settings.warehouse.kind))}</button>)}
+      onClick={() => openArchive(connection.reference)}>{archiveName(connection.reference.name)} · {archiveStore(connection)}</button>)}
   </div>;
-  if (!webReadOnly && !selected) {
-    return <div className="archives archive-landing">
+  return (
+    <div className="archives archive-landing">
       <header className="topbar" data-tauri-drag-region><h1>{t("ui.archives.title")}</h1></header>
       <WorkspaceWelcome icon={Archive} heading={t("ui.archives.welcome.heading")} description={t("ui.archives.intro")} actions={add}>
         {failure}
         {directory.status === "loading" && <p className="muted" role="status">{t("ui.archives.loading")}</p>}
         {choices && <section aria-label={t("ui.archives.welcome.saved")}><h3>{t("ui.archives.welcome.saved")}</h3>{choices}</section>}
-        {connections?.length === 0 && forms && <dl className="formats archive-formats">
-          <div className="format-row"><dt><Database size={15} aria-hidden />{t("ui.archives.form_warehouse")}</dt><dd>{adapterNames(forms.store.choices, language)}</dd></div>
-          <div className="format-row"><dt><FolderOpen size={15} aria-hidden />{t("ui.archives.form_originals")}</dt><dd>{adapterNames(forms.recovery.choices, language)}</dd></div>
-        </dl>}
+        {connections?.length === 0 && (forms
+          ? <dl className="formats archive-formats">
+              <div className="format-row"><dt><Database size={15} aria-hidden />{t("ui.archives.form_warehouse")}</dt><dd>{adapterNames(forms.store.choices, language)}</dd></div>
+              <div className="format-row"><dt><FolderOpen size={15} aria-hidden />{t("ui.archives.form_originals")}</dt><dd>{adapterNames(forms.recovery.choices, language)}</dd></div>
+            </dl>
+          : <p className="muted">{t("ui.archives.none")}</p>)}
       </WorkspaceWelcome>
-    </div>;
-  }
-  return (
-    <div className="connections archives">
-      <div className="connections-inner">
-        <header className="archive-heading">
-          <div><h1><Archive size={22} aria-hidden />{t("ui.archives.title")}</h1><p>{t("ui.archives.intro")}</p></div>
-          {add}
-        </header>
-        {failure}
-        {choices}
-        {connections?.length === 0 && <p className="muted">{t("ui.archives.none")}</p>}
-        {webReadOnly && directory.status === "loading" && <p role="status">{t("ui.archives.loading")}</p>}
-        {selected && <ArchiveBrowser
-          key={JSON.stringify([selected.reference, language])}
-          source={{ load, connection: selected.reference }}
-          mode={mode}
-          onMode={setMode}
-          onRemoved={webReadOnly ? undefined : () => {
-            setSelection((current) => sameConnection(current, selected.reference) ? null : current);
-            directory.reload();
-          }}
-        />}
-      </div>
     </div>
   );
 }

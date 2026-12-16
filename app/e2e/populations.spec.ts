@@ -5,7 +5,7 @@ import type { Finding } from "../src/gen/Finding";
 import type { Report } from "../src/gen/Report";
 import type { Api } from "../src/lib/api";
 import type { State } from "../src/lib/store";
-import { openConnection, waitForReport } from "./demo";
+import { openConnection, waitForReport, chooseLanguage } from "./demo";
 
 type Read = { kind: "cache" | "scan"; name: string; minutes: number; population: NativeIdentity | null; language: string };
 type PopulationProbe = {
@@ -242,7 +242,7 @@ test("A late or failing group cache and a language reread cannot replace another
   });
   await expect(page.locator("main")).toContainText("execution_group_18");
   await expect(page.locator(".saved-scan-notice")).toHaveCount(0);
-  await page.locator(".language-select").selectOption("fr");
+  await chooseLanguage(page, "fr");
   await expect(page.locator("html")).toHaveAttribute("lang", "fr");
   await expect.poll(async () => page.evaluate(() => (window as ProbeWindow).populationProbe.calls.some((read) => read.kind === "cache" && read.population?.id === "18" && read.language === "fr"))).toBe(true);
   await expect.poll(async () => (await state(page)).report).toBe("fixture-mssql-demo-18-10080");

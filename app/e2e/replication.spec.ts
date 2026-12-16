@@ -117,7 +117,7 @@ test("partial and unavailable replication stays visible without legacy rows and 
   const entries = region.locator(".replication-entry");
   await expect(entries).toHaveCount(10);
   const firstTitle = await entries.first().locator(":scope > summary").innerText();
-  await region.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(entries.first().locator(":scope > summary")).not.toHaveText(firstTitle);
   await expect(entries).toHaveCount(Math.min(10, limited.entries.length - 10));
   await expect(region.locator(".replication-entry-body")).toHaveCount(0);

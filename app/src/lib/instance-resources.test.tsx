@@ -94,7 +94,7 @@ test("scheduler renderer bounds malformed extra rows and fields and renders nati
   expect(html).not.toContain("<img");
   expect(html).not.toContain("OFFSCREEN-FIELD-CANARY");
   expect(html).not.toContain("OFFSCREEN-ROW-CANARY");
-  expect(html).toContain(t("ui.memory_failures.page", { first: "1", last: "10", total: "256" }));
+  expect(html).toContain(t("ui.termination_history.page", { first: "1", last: "10", total: "256" }));
   expect(html).toContain(t("view.schedulers.limit.presentation"));
 });
 
@@ -171,7 +171,7 @@ test("native CPU values remain text and bounded fields preserve later raw contex
 test("native resource-pool originals use the existing folded pagination and retain later pools", () => {
   const { report } = instanceResourceCase("cpu_profile_manypools");
   const html = renderToStaticMarkup(<InstanceResources report={report} />);
-  expect(html).toContain(t("ui.memory_failures.page", { first: "1", last: "10", total: "12" }));
+  expect(html).toContain(t("ui.termination_history.page", { first: "1", last: "10", total: "12" }));
   expect(html).not.toContain(t("view.process_cpu.pool.title", { id: "11" }));
   expect(html).toContain(report.process_cpu_interval!.summary);
 });

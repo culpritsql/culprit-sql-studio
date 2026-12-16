@@ -11,14 +11,12 @@
 @import "./styles/command-palette.css";
 @import "./styles/connections.css";
 @import "./styles/editor.css";
-@import "./styles/agents.css";
 @import "./styles/query-history.css";
 @import "./styles/runtime-spread.css";
 @import "./styles/environment-drift.css";
 @import "./styles/session-dialogs.css";
 @import "./styles/schema.css";
 @import "./styles/plan-library.css";
-@import "./styles/password-dialog.css";
 @import "./styles/index-advisor.css";
 @import "./styles/live-panels.css";
 @import "./styles/source-availability.css";

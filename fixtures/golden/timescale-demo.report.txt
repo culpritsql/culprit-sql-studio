@@ -1,5 +1,5 @@
 reading: TimescaleDB 2.31.0 (PostgreSQL 17.11) · database culprit_timescale · scanned 2026-10-23T21:32:41Z
-headline: 2 opportunities. The top ones touch 767 ms of database time over the 1 minute since statistics were reset (99%).
+headline: 2 opportunities. The top ones account for 767 ms of database time over the 1 minute since statistics were reset (99%).
 top share: 99%
 findings: 2
 

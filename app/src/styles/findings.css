@@ -21,7 +21,7 @@
 
 .ov-head h2 {
   margin: 0 0 4px;
-  font-size: var(--fs-metric);
+  font-size: var(--fs-title);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -38,7 +38,7 @@
   margin-top: 14px;
   background: var(--border);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   overflow: hidden;
 }
 
@@ -73,10 +73,29 @@
   text-overflow: ellipsis;
 }
 
+/* The database-time chart, folded under the vitals until asked for. */
+.ov-trend {
+  margin-top: var(--s-3);
+}
+
+.ov-trend > summary {
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.ov-trend > summary:hover {
+  color: var(--text-2);
+}
+
+.ov-trend[open] > summary {
+  margin-bottom: var(--s-2);
+}
+
 .waitbar {
   display: flex;
   height: 5px;
-  border-radius: 3px;
+  border-radius: var(--r-xs);
   overflow: hidden;
   margin: 6px 0 3px;
   gap: 1px;
@@ -99,6 +118,8 @@
 
 .filters .search {
   margin-inline-start: auto;
+  min-width: 120px;
+  max-width: 180px;
 }
 
 .list {
@@ -115,7 +136,7 @@
   width: 100%;
   text-align: start;
   padding: 9px 10px 10px;
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   border: 1px solid transparent;
 }
 
@@ -150,6 +171,11 @@
   text-overflow: ellipsis;
 }
 
+.frow .meta > span + span::before {
+  content: "·";
+  margin-inline: var(--s-1);
+}
+
 .frow .impact {
   display: flex;
   flex-direction: column;
@@ -174,6 +200,24 @@
   opacity: 0.45;
 }
 
+/* Information and history: read like the rest, one step quieter. */
+.frow.context .title {
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.ov-empty {
+  padding: var(--s-8);
+}
+
+.ov-list-toggle {
+  margin: var(--s-2) var(--s-1);
+}
+
+.ov-locked {
+  margin: var(--s-3) var(--s-1) var(--s-1);
+}
+
 .group-label {
   padding: 14px 10px 6px;
 }
@@ -190,15 +234,8 @@
   max-width: 760px;
 }
 
-.detail .crumbs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
 .detail h2 {
-  font-size: var(--fs-metric);
+  font-size: var(--fs-title);
   line-height: 1.3;
   font-weight: 600;
   letter-spacing: -0.012em;
@@ -242,7 +279,7 @@
   grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   overflow: hidden;
 }
 
@@ -297,7 +334,7 @@
 
 .qcard {
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   overflow: hidden;
   background: var(--surface);
 }
@@ -369,19 +406,29 @@
   gap: 10px;
   align-items: flex-start;
   padding: 10px 12px;
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   background: var(--select);
   border: 1px solid var(--select-border);
   margin-top: 8px;
+}
+
+.hotnode > svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--heat-4);
 }
 
 .hotnode .op {
   font-weight: 600;
 }
 
+.hotnode-line {
+  margin-top: 2px;
+}
+
 .codeblock {
   position: relative;
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   background: var(--code-bg);
   border: 1px solid var(--border);
   padding: 12px 14px;
@@ -460,6 +507,10 @@
   line-height: 1.55;
 }
 
+.caveats li {
+  white-space: pre-wrap;
+}
+
 .actionbar {
   position: sticky;
   bottom: -40px;
@@ -481,7 +532,7 @@
   font: 0.92em/1 var(--mono);
   background: var(--sunken);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   padding: 1px 4px;
   word-break: break-word;
   color: var(--text);

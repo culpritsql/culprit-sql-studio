@@ -6,7 +6,7 @@
   gap: 6px;
   height: 26px;
   padding: 0 10px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--border-strong);
   background: var(--raised);
   font-weight: 500;
@@ -14,12 +14,14 @@
   white-space: nowrap;
 }
 
-.btn:hover {
+.btn:not(:disabled):hover {
   background: var(--sunken);
 }
 
+/* Disabled looks disabled under the pointer too: no hover rule above applies to it. */
 .btn:disabled {
   opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .btn.primary {
@@ -28,8 +30,20 @@
   border-color: var(--text);
 }
 
-.btn.primary:hover {
+.btn.primary:not(:disabled):hover {
+  background: var(--text);
   opacity: 0.88;
+}
+
+.btn.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.btn.danger:not(:disabled):hover {
+  background: var(--danger);
+  opacity: 0.9;
 }
 
 .btn.ghost {
@@ -38,9 +52,15 @@
   color: var(--text-2);
 }
 
-.btn.ghost:hover {
+.btn.ghost:not(:disabled):hover {
   background: var(--hover);
   color: var(--text);
+}
+
+.btn.small {
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--fs-meta);
 }
 
 .btn.icon {
@@ -56,7 +76,7 @@
   min-width: 17px;
   height: 17px;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   border: 1px solid var(--border-strong);
   border-bottom-width: 2px;
   font: 500 var(--fs-micro)/1 var(--font);
@@ -82,7 +102,7 @@
   gap: 5px;
   height: 24px;
   padding: 0 9px;
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   color: var(--text-2);
   font-weight: 500;
   font-size: var(--fs-meta);
@@ -112,9 +132,13 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   height: 19px;
   padding: 0 6px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   font-size: var(--fs-micro);
   font-weight: 600;
   background: var(--sunken);
@@ -184,7 +208,7 @@
 
 .bar {
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--r-xs);
   background: var(--sunken);
   overflow: hidden;
   position: relative;
@@ -193,7 +217,7 @@
 .bar > span {
   position: absolute;
   inset: 0 auto 0 0;
-  border-radius: 2px;
+  border-radius: var(--r-xs);
   background: var(--text-2);
 }
 

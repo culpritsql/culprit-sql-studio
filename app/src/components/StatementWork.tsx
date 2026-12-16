@@ -6,8 +6,9 @@ import { key, t } from "../lib/i18n";
 import { nativeIdentityKey } from "../lib/native-identity";
 import { observationRows } from "../lib/observation-rows";
 import type { StatementCounterSnapshot } from "../lib/observations";
-import { NativeReference, NativeValue } from "./NativeObservationFields";
+import { NativeReference, NativeTime, NativeValue } from "./NativeObservationFields";
 import { ObservationList } from "./ObservationList";
+import { ReadPeriod } from "./ui/When";
 
 export type StatementWorkReport = Extract<SharedDetail, { kind: "statement_work" }>["body"];
 type StatementWorkEntry = StatementWorkReport["entries"][number];
@@ -19,7 +20,7 @@ export function StatementWork({ evidence, report }: { evidence: StatementCounter
   const rows = observationRows(evidence.observations, evidence.source, (row) => row.key ?? "");
   return <ObservationList collapseEntries source={evidence.source} report={report} scope={t("ui.statement_work.scope")}
     entriesLabel={t("ui.statement_work.inspect")}
-    time={evidence.context && t("ui.memory_failures.read_between", { from: evidence.context.observed_from, until: evidence.context.observed_until })}
+    time={evidence.context && <ReadPeriod from={evidence.context.observed_from} until={evidence.context.observed_until} />}
     renderEntry={(entry) => {
       const row = rows.get(entry.observation_key);
       const native = row?.body.kind === "statement-counters" ? row.body.data : null;
@@ -52,7 +53,7 @@ function StatementPoint({ entry }: { entry: StatementWorkEntry }) {
     <NativeReference identity={{ id: entry.identity.query_id, qualifiers: entry.identity.qualifiers }} />
     <dl>
       <NativeValue label={t("ui.statement_work.point_scope")} value={scopeLabel(entry.scope)} />
-      <NativeValue label={t("ui.memory_participants.observed_at_label")} value={entry.observed_at} />
+      <NativeTime label={t("ui.memory_participants.observed_at_label")} at={entry.observed_at} />
       <NativeValue label={t("ui.statement_work.reset")} value={entry.reset.kind === "unknown"
         ? t("ui.statement_work.reset_unknown") : <code>{entry.reset.value}</code>} />
       {STANDARD_OUTCOMES.map((key) => <NativeValue key={key} label={t(key)} value={entry.outcome_metrics.find((metric) => metric.key === key)?.text} />)}

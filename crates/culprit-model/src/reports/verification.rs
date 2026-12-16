@@ -26,7 +26,7 @@ pub struct VerifiedFinding {
     pub id: String,
     pub title: String,
     pub status: VerifyStatus,
-    /// Impact in the earlier scan ("31% of DB time"), when it was there.
+    /// Impact in the earlier scan ("31% of database time"), when it was there.
     pub before: Option<String>,
     /// Impact in the new scan, when it is still there.
     pub after: Option<String>,

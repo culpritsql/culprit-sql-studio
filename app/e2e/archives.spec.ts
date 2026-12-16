@@ -2,13 +2,13 @@ import { expect, test } from "@playwright/test";
 import english from "../../locales/en.json" with { type: "json" };
 import {
   archiveIncident, archiveState, assertNoNativeArchiveWork, fillArchiveForm, holdArchivePhase,
-  installArchiveApi, openArchives, releaseArchivePhase, selectArchive, selectArchiveResource,
+  installArchiveApi, leaveArchive, openArchives, releaseArchivePhase, selectArchive, selectArchiveResource,
 } from "./archives";
 
 test("an archive-only user saves typed roles and investigates published originals with escaped causal roles and retained history", async ({ page }, info) => {
   await installArchiveApi(page, { saved: false });
   await openArchives(page);
-  await expect(page.locator(".side-connections")).toHaveCount(0);
+  await expect(page.getByRole("complementary").getByRole("button", { name: english["ui.common.view.dashboard"], exact: true })).toHaveCount(0);
   const welcome = page.locator(".archives .workspace-welcome");
   await expect(welcome.getByRole("heading", { name: english["ui.archives.welcome.heading"] })).toBeVisible();
   await expect(welcome.getByText("Azure Blob Storage or Amazon S3", { exact: true })).toBeVisible();
@@ -139,23 +139,23 @@ test("Archives isolates a populated native palette and retires pending work when
   await page.locator(".archives").getByRole("button", { name: english["ui.archives.investigate"], exact: true }).click();
   await expect.poll(async () => (await archiveState(page)).incidents.length).toBe(1);
   const old = (await archiveState(page)).incidents[0]!;
-  await page.locator(".conn-switch").click();
+  await leaveArchive(page);
   await expect(page.locator(".archives")).toHaveCount(0);
   await expect.poll(async () => (await archiveState(page)).commands.some((call) => call.command === "cancel_warehouse_read" && call.requestId === old.requestId)).toBe(true);
   await releaseArchivePhase(page, "incident", "STALE_LEAVE");
   await expect.poll(async () => (await archiveState(page)).finished.incident).toBe(1);
   await expect(page.getByRole("main")).not.toContainText("STALE_LEAVE");
-  await page.getByRole("complementary").getByRole("button", { name: english["ui.archives.title"], exact: true }).click();
+  await openArchives(page);
   await holdArchivePhase(page, "save");
   await page.locator(".archives").getByRole("button", { name: english["ui.archives.add"], exact: true }).click();
   const form = await fillArchiveForm(page, "Late saved archive");
   await form.getByRole("button", { name: english["ui.common.save"], exact: true }).click();
   await expect.poll(async () => (await archiveState(page)).drafts.length).toBe(1);
   const reads = (await archiveState(page)).resources.length;
-  await page.locator(".conn-switch").click();
+  await leaveArchive(page);
   await releaseArchivePhase(page, "save");
   await expect.poll(async () => (await archiveState(page)).finished.save).toBe(1);
-  await page.getByRole("complementary").getByRole("button", { name: english["ui.archives.title"], exact: true }).click();
+  await openArchives(page);
   await expect(page.locator(".archives").getByRole("button", { name: /^Late saved archive ·/ })).toBeVisible();
   expect((await archiveState(page)).resources.length).toBe(reads);
   await expect(archiveIncident(page)).toHaveCount(0);
@@ -170,12 +170,12 @@ test("cancel during pending registration dispatches no archive read and does not
   await expect.poll(async () => (await archiveState(page)).commands.filter((call) => call.command === "begin_warehouse_read").length).toBe(1);
   const before = await archiveState(page);
   const pending = before.commands.find((call) => call.command === "begin_warehouse_read")!;
-  await page.locator(".conn-switch").click();
+  await leaveArchive(page);
   await releaseArchivePhase(page, "begin");
   await expect.poll(async () => (await archiveState(page)).commands.some((call) => call.command === "cancel_warehouse_read" && call.requestId === pending.requestId)).toBe(true);
   expect((await archiveState(page)).resources).toHaveLength(0);
   expect((await archiveState(page)).incidents).toHaveLength(0);
-  await page.getByRole("complementary").getByRole("button", { name: english["ui.archives.title"], exact: true }).click();
+  await openArchives(page);
   await selectArchive(page, "Archive Beta");
   await expect(page.locator(".archives").getByRole("button", { name: /^orders-beta ·/ })).toBeVisible();
   const after = await archiveState(page);

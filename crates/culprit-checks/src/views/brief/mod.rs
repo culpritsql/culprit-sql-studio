@@ -105,7 +105,7 @@ pub fn render_agent_brief<'a, P, C, V, W, Facts: PortableFacts>(
             );
             let _ = writeln!(
                 out,
-                "Query `{}`{} — {} of DB time, {}, {took}{period_note}{}{}:\n",
+                "Query `{}`{} — {} of database time, {}, {took}{period_note}{}{}:\n",
                 q.id,
                 q.object_name.as_deref().map(|o| format!(" in `{o}`")).unwrap_or_default(),
                 format::percent(cost.share),

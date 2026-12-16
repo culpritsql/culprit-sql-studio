@@ -1,23 +1,26 @@
 /* ───────── palette ───────── */
 
-.overlay {
+.palette-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.18);
+  z-index: 50;
   display: flex;
   justify-content: center;
   align-items: flex-start;
   padding-top: 14vh;
-  z-index: 50;
+  background: rgba(10, 10, 9, 0.48);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
 }
 
 .palette {
   width: min(620px, calc(100vw - 32px));
   background: var(--raised);
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--r-lg);
   box-shadow: var(--shadow-pop);
   overflow: hidden;
+  animation: pop-in var(--dur) var(--ease);
 }
 
 .palette input {
@@ -44,7 +47,7 @@
   width: 100%;
   text-align: start;
   padding: 8px 10px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   color: var(--text-2);
 }
 
@@ -82,7 +85,7 @@
   background: var(--text);
   color: var(--text-inverse);
   padding: 8px 14px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   font-weight: 500;
   box-shadow: var(--shadow-pop);
   z-index: 60;
@@ -94,4 +97,44 @@
     opacity: 0;
     transform: translate(-50%, 6px);
   }
+}
+
+/* Results: an icon tile, the name, then its key. */
+
+.palette .item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.palette .item .p-icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: var(--r-xs);
+  color: var(--text-3);
+  background: var(--hover);
+}
+
+.palette .item.on .p-icon {
+  color: var(--text);
+  background: var(--active);
+}
+
+.palette-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-micro);
+  color: var(--text-3);
+}
+
+.palette-foot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }

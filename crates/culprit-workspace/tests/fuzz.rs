@@ -707,6 +707,7 @@ mod leak {
             engine: Some(engine.clone()),
             taken_at: "2026-01-01T00:00:00Z".into(),
             counters: format!("counters {VALUE}"),
+            rewrites: Vec::new(),
             notes: vec![format!("note {VALUE}")],
             candidates: vec![culprit_model::reports::advice::IndexCandidate {
                 schema: SCHEMA.into(),

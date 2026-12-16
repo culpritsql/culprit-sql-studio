@@ -323,19 +323,19 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
     let admitted = dashboard_in(&source);
     assert_eq!(
         culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "839560f97a8d169bb5de71acef6bb9220f68c9dde67f537c02f0186f61bfa19b"
+        "c2ff1655efb9f8348393e7bd265352bb873b7a7338e466b6adf6c23e7d87b09a"
     );
     let admitted = crate::analysis::digest_in(&source, None, 5, 5).unwrap();
     assert_eq!(
         culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "2705e68daef2f129f286474c3837bdf39825e495bf3c39399ef5819db28d44b8"
+        "cba595afe874e17c32af82a7cc22fc33c4bc055f9df87634cb50ab9deeb4428c"
     );
     // Rendering the typed index advice must reproduce the original public digest byte for byte.
     let target = culprit_model::AdvicePresentation::granted_for(owner);
     let presented = culprit_model::present_json_string(&admitted, target).unwrap();
     assert_eq!(
         culprit_model::plan::digest(presented.as_bytes()),
-        "990478de0ea56de8a5d9b93c9d6ae8c127e76fc3f5201b2da7b4feccf971d8d4"
+        "830713d5213c229efa5685e8263cda385f9aaf950edd048cfa8ad9548bddfd80"
     );
 }
 

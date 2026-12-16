@@ -1,5 +1,5 @@
 reading: SQLite · database demo.db · scanned 2026-10-16T21:01:15Z
-headline: 5 opportunities. The top ones touch 43.9 s of database time over the 90 minutes the Rails log covers (99%).
+headline: 5 opportunities. The top ones account for 43.9 s of database time over the 90 minutes the Rails log covers (99%).
 top share: 99%
 findings: 5
 

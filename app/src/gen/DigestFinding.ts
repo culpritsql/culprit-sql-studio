@@ -15,7 +15,7 @@ id: string, title: string, severity: Severity, actionability: Actionability, ver
  */
 db_time_share: number | null, 
 /**
- * How big it is in a few words: "11% of DB time", "2.0 MB unused".
+ * How big it is in a few words: "11% of database time", "2.0 MB unused".
  */
 impact: string, 
 /**

@@ -85,42 +85,51 @@ export function ArchiveInvestigation({ source, target, page }: Scope) {
       <section className="archive-investigation">
         <h3>{nativeTextPreview(target.databaseName, 256)}</h3>
         {target.rawResource && <OriginalEvidence resource={target.rawResource} />}
-        <h4>{t("ui.window.title")}</h4>
-        <p className="muted">{t("ui.window.intro")}</p>
-        <ArchiveRange value={range} onChange={changeRange} />
-        <div className="actions">
-          {ARCHIVE_WINDOW_PRESETS.map((minutes) => {
-            const label = minutes === 60 ? "ui.window_picker.short_1h" : minutes === 1440 ? "ui.window_picker.short_24h" : "ui.window_picker.short_7d";
-            const anchor = archiveUtcInput(range.until) ? range.until : target.anchorUntil;
-            return <button type="button" className="btn" key={minutes}
-              onClick={() => changeRange(archivePresetWindowInputs(anchor, minutes))}>{t(label)}</button>;
-          })}
-          <button type="button" className="btn primary" disabled={busy} onClick={() => browseWindow("published-answers")}>
-            {t("ui.window.answers")}
-          </button>
-          <button type="button" className="btn" disabled={busy} onClick={() => browseWindow("compatible-workload")}>
-            {t("ui.window.workload")}
-          </button>
-          {current && <button type="button" className="btn" onClick={() => setBaseline(current)}>
-            {t("ui.archives.window_compare.pin_baseline")}
-          </button>}
+        {/* One time picker: the window (typed, or a preset ending at its end) and, for an incident, a moment in it. */}
+        <div className="archive-picker" role="group" aria-labelledby="archive-window-title">
+          <h4 id="archive-window-title">{t("ui.window.title")}</h4>
+          <p className="muted">{t("ui.window.intro")}</p>
+          <div className="archive-picker-range">
+            <ArchiveRange value={range} onChange={changeRange} />
+            <span className="seg archive-presets">
+              {ARCHIVE_WINDOW_PRESETS.map((minutes) => {
+                const label = minutes === 60 ? "ui.window_picker.short_1h" : minutes === 1440 ? "ui.window_picker.short_24h" : "ui.window_picker.short_7d";
+                const anchor = archiveUtcInput(range.until) ? range.until : target.anchorUntil;
+                return <button type="button" key={minutes}
+                  onClick={() => changeRange(archivePresetWindowInputs(anchor, minutes))}>{t(label)}</button>;
+              })}
+            </span>
+          </div>
+          <div className="actions">
+            <button type="button" className="btn primary" disabled={busy} onClick={() => browseWindow("published-answers")}>
+              {t("ui.window.answers")}
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={() => browseWindow("compatible-workload")}>
+              {t("ui.window.workload")}
+            </button>
+            {current && <button type="button" className="btn ghost" onClick={() => setBaseline(current)}>
+              {t("ui.archives.window_compare.pin_baseline")}
+            </button>}
+          </div>
+          <div className="archive-picker-around">
+            <label className="field">
+              {t("ui.archives.around")}
+              <input type="datetime-local" value={around} onChange={(event) => {
+                setAround(event.target.value);
+                setInvalid(false);
+                setRequest(null);
+              }} />
+            </label>
+            <button type="button" className="btn" disabled={busy || at == null} onClick={() => {
+              if (!at) return;
+              setInvalid(false);
+              setRequest({ kind: "incident", at });
+            }}>{t("ui.archives.investigate")}</button>
+          </div>
         </div>
-        <label className="field">
-          {t("ui.archives.around")}
-          <input type="datetime-local" value={around} onChange={(event) => {
-            setAround(event.target.value);
-            setInvalid(false);
-            setRequest(null);
-          }} />
-        </label>
-        <button type="button" className="btn primary" disabled={busy || at == null} onClick={() => {
-          if (!at) return;
-          setInvalid(false);
-          setRequest({ kind: "incident", at });
-        }}>{t("ui.archives.investigate")}</button>
       </section>
-      {invalid && <p role="alert">{t("ui.archives.time_invalid")}</p>}
-      {busy && <p role="status">{t("ui.archives.reading")}</p>}
+      {invalid && <p className="archive-error" role="alert">{t("ui.archives.time_invalid")}</p>}
+      {busy && <p className="muted" role="status">{t("ui.archives.reading")}</p>}
       {result.status === "error" && <ResourceFailure error={result.error} retry={result.reload} />}
       {baseline && current && current !== baseline &&
         <ArchiveWindowCompare baseline={baseline} current={current} onClear={() => setBaseline(null)} />}

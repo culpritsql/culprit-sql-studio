@@ -9188,7 +9188,7 @@
         },
         "observed_sessions": 2,
         "outside_window_sessions": 0,
-        "reported_label_policy": "culprit-reported-client-tools-v1",
+        "reported_label_policy": "",
         "source": {
           "reason": {
             "source": {
@@ -9202,7 +9202,7 @@
           "state": "unavailable"
         },
         "unknown_sessions": 2,
-        "window_ms": 3600000
+        "window_ms": 0
       },
       "scope": "database",
       "sources": [
@@ -9868,7 +9868,7 @@
         },
         "observed_sessions": 2,
         "outside_window_sessions": 0,
-        "reported_label_policy": "culprit-reported-client-tools-v1",
+        "reported_label_policy": "",
         "source": {
           "reason": {
             "source": {
@@ -9882,7 +9882,7 @@
           "state": "unavailable"
         },
         "unknown_sessions": 2,
-        "window_ms": 3600000
+        "window_ms": 0
       },
       "scope": "database",
       "sources": [
@@ -10549,7 +10549,7 @@
         },
         "observed_sessions": 2,
         "outside_window_sessions": 0,
-        "reported_label_policy": "culprit-reported-client-tools-v1",
+        "reported_label_policy": "",
         "source": {
           "reason": {
             "source": {
@@ -10563,7 +10563,7 @@
           "state": "unavailable"
         },
         "unknown_sessions": 2,
-        "window_ms": 3600000
+        "window_ms": 0
       },
       "scope": "database",
       "sources": [
@@ -12075,7 +12075,7 @@
         },
         "observed_sessions": 3,
         "outside_window_sessions": 0,
-        "reported_label_policy": "culprit-reported-client-tools-v1",
+        "reported_label_policy": "",
         "source": {
           "reason": {
             "source": {
@@ -12089,7 +12089,7 @@
           "state": "unavailable"
         },
         "unknown_sessions": 3,
-        "window_ms": 3600000
+        "window_ms": 0
       },
       "scope": "database",
       "sources": [
@@ -12978,7 +12978,7 @@
         },
         "observed_sessions": 3,
         "outside_window_sessions": 0,
-        "reported_label_policy": "culprit-reported-client-tools-v1",
+        "reported_label_policy": "",
         "source": {
           "reason": {
             "source": {
@@ -12992,7 +12992,7 @@
           "state": "unavailable"
         },
         "unknown_sessions": 3,
-        "window_ms": 3600000
+        "window_ms": 0
       },
       "scope": "database",
       "sources": [

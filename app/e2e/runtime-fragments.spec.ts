@@ -42,7 +42,7 @@ test("runtime originals fold and page independently from waits, preserving exact
   await expect(runtime.locator("details[open]")).toHaveCount(0);
   await runtime.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("runtime-fragments-folded-desktop.png") });
-  await runtime.getByText(english["ui.retained_failures.observations"], { exact: true }).focus();
+  await runtime.locator(".evidence-head").first().focus();
   await page.keyboard.press("Enter");
   await expect(runtime.locator("article")).toHaveCount(10);
   await expect(runtime.locator("article h4").first()).toContainText("9007199254740993");
@@ -51,7 +51,7 @@ test("runtime originals fold and page independently from waits, preserving exact
   await expect(runtime.getByText("9007199254740993 µs", { exact: true }).first()).toBeVisible();
   await expect(runtime.getByText(english["view.runtime_fragments.unknown"], { exact: true }).first()).toBeVisible();
   await expect(waits.locator("details[open]")).toHaveCount(0);
-  await runtime.getByRole("button", { name: english["ui.termination_history.next"], exact: true }).click();
+  await runtime.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(runtime.locator("article")).toHaveCount(2);
   await page.setViewportSize({ width: 390, height: 844 });
   await runtime.locator("article").first().scrollIntoViewIfNeeded();

@@ -6,6 +6,7 @@ import type { SourceOutcome } from "../src/gen/SourceOutcome";
 import type { State } from "../src/lib/store";
 import { TASK_SOURCE, taskSpace, taskSpaceEvidence, taskSpaceReport } from "../src/test/task-space";
 import { openConnection } from "./demo";
+import { exactTime, openAbout, openEvidence } from "./evidence";
 
 const TITLE = english["view.task_space.title"];
 
@@ -53,15 +54,15 @@ test("task tempdb counts retain exact native tuples and checked SQL context in c
   await expect(cards).toHaveCount(10);
   await expect(cards.first()).not.toBeVisible();
   await page.screenshot({ path: info.outputPath("task-space-collapsed.png") });
-  await region.getByText(english["ui.task_space.inspect"], { exact: true }).click();
+  await openEvidence(region);
   const first = cards.first();
   await first.getByText(english["ui.memory_failures.investigation"], { exact: true }).click();
   await expect(first).toContainText("9223372036854775807");
   await expect(first).toContainText("9007199254740993");
-  await expect(first).toContainText("2026-11-13T10:00:00.200000Z");
+  await expect(exactTime(first, "2026-11-13T10:00:00.200000Z")).toBeAttached();
   await first.getByText(english["ui.task_space.checks"], { exact: true }).click();
-  await expect(first).toContainText("2026-11-13T10:00:00.300000Z");
-  await expect(first).toContainText("2026-11-13T10:00:00.700000Z");
+  await expect(exactTime(first, "2026-11-13T10:00:00.300000Z")).toBeAttached();
+  await expect(exactTime(first, "2026-11-13T10:00:00.700000Z")).toBeAttached();
   await first.getByText(english["view.task_space.current_request.title"], { exact: true }).click();
   await expect(first.locator("pre")).toHaveText("SELECT * FROM [orders] WHERE name=N'<script>canary</script>'");
   await expect(first.locator("script")).toHaveCount(0);
@@ -72,12 +73,12 @@ test("task tempdb counts retain exact native tuples and checked SQL context in c
   await changed.getByText(english["ui.memory_failures.investigation"], { exact: true }).click();
   await expect(changed.getByText(english["view.task_space.current_request.title"], { exact: true })).toHaveCount(0);
   await expect(changed).not.toContainText("task-native-statement");
-  await region.getByRole("button", { name: "Next records", exact: true }).click();
+  await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(2);
   await expect(cards.first().getByRole("heading")).toHaveText("Native task 10");
   await inject(page, null, null, { source: TASK_SOURCE, state: "unavailable", reason: { text: "Task visibility could not be established." } });
   await expect(region).toBeVisible();
   await expect(region.locator("article")).toHaveCount(0);
-  await region.getByText("What this evidence establishes", { exact: true }).click();
+  await openAbout(region);
   await expect(region).toContainText("Task visibility could not be established.");
 });
