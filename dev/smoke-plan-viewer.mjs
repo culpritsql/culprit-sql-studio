@@ -416,9 +416,13 @@ try {
       const tabs = [...mount.querySelectorAll(".look-toggle [role='tab']")];
       ensure(tabs.length === 5, `Expected 5 plan tabs (Diagram/Tree/Operations/Tables/Raw), got ${tabs.length}`);
 
-      // Verify diagram search highlight and minimap toggle
-      const searchInput = mount.querySelector(".plan-search input");
-      ensure(searchInput, "Diagram search input missing");
+      // The surface's diagram keeps search behind a button until it is opened.
+      ensure(!mount.querySelector(".plan-search input"), "Diagram search input shown before it was opened");
+      const searchOpen = mount.querySelector(".plan-search-open");
+      ensure(searchOpen, "Diagram search button missing");
+      searchOpen.click();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      ensure(mount.querySelector(".plan-search input"), "Diagram search input missing after opening search");
       const minimapBtn = mount.querySelector(".zoom button:last-child");
       ensure(minimapBtn, "Minimap toggle button missing");
       minimapBtn.click();

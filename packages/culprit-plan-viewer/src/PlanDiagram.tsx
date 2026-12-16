@@ -691,7 +691,7 @@ export function PlanDiagram(props: {
               (searchOpen || trimmedSearch ? (
                 searchControl
               ) : (
-                <button type="button" className="btn icon ghost" title={t("ui.plan_diagram.search_open")} aria-label={t("ui.plan_diagram.search_open")} onClick={() => setSearchOpen(true)}>
+                <button type="button" className="btn icon ghost plan-search-open" title={t("ui.plan_diagram.search_open")} aria-label={t("ui.plan_diagram.search_open")} onClick={() => setSearchOpen(true)}>
                   <Search size={13} />
                 </button>
               ))}
