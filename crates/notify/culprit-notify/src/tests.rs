@@ -42,6 +42,7 @@ async fn recorded_calls_are_independent_owned_snapshots() {
     assert!(content_type.expose_secret() == "application/json");
 }
 
+mod clocks;
 mod incident_history;
 mod lifecycle_validation;
 mod limits;

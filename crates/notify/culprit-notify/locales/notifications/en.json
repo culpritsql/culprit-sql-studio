@@ -1,6 +1,7 @@
 {
   "_meta": {},
   "notify.config.invalid_file": "The notification configuration file could not be read or validated.",
+  "notify.config.invalid_finding": "The alert contains an unknown finding severity or actionability.",
   "notify.config.invalid_history_key": "Alert history keys must be nonempty and free of control characters. A finding key must include both a resource ID and a finding ID.",
   "notify.config.invalid_origin": "Notification endpoints must use a valid canonical HTTPS origin.",
   "notify.config.invalid_policy": "The alert evaluation policy thresholds are out of range.",
@@ -12,6 +13,7 @@
   "notify.delivery.encode_failed": "The outbound notification payload could not be encoded as JSON.",
   "notify.delivery.http_failed": "Notification sink {sink} returned HTTP status {status}.",
   "notify.delivery.invalid_secret_target": "The resolved secret webhook target does not match the configured HTTPS origin.",
+  "notify.delivery.response_interrupted": "The notification sink response ended before the body could be read.",
   "notify.delivery.response_too_large": "The notification sink response exceeded the maximum allowed size.",
   "notify.delivery.transport_failed": "The HTTPS request to the notification sink failed.",
   "notify.event.availability_degraded_summary": "Published warehouse evidence for {alias} is currently degraded: {detail}.",

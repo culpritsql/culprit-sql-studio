@@ -16,14 +16,17 @@ fn alternating() -> DeduplicationState {
         state: "observed".into(),
         input_read_complete: true,
         context_issues: vec![],
+        observed_at: "2026-11-25T11:59:00Z".into(),
         ..degraded.clone()
     };
-    let state = stage_routed_batch(AlertBatchInput {
+    let mut state = stage_routed_batch(AlertBatchInput {
         evaluated_at: STAMP.into(),
-        availability: vec![degraded.clone(), healthy, degraded],
+        availability: vec![sample_availability("2026-11-25T11:58:00Z"), healthy, degraded],
         ..Default::default()
     });
     assert_eq!(state.pending_deliveries.len(), 3);
+    // Historical journals can contain two openings with exactly the same event and queue timestamp.
+    state.pending_deliveries[0].event = state.pending_deliveries[2].event.clone();
     state
 }
 
@@ -200,11 +203,13 @@ async fn alternating_openings_round_trip_with_partial_acknowledgements_and_route
     let notifier = Notifier::new().with_sink(Arc::new(CustomSink));
     let credentials = StaticSecretCredentials::single("test", "token");
     let evaluator = AlertEvaluator::new(Default::default()).unwrap();
-    let stage = |states: &[&str], state: DeduplicationState, routes: &[NotificationRoute]| {
+    let mut minute = 0;
+    let mut stage = |states: &[&str], state: DeduplicationState, routes: &[NotificationRoute]| {
         notifier.validate_routes(routes, &credentials).unwrap();
         let mut batch = AlertBatchInput { evaluated_at: STAMP.into(), ..Default::default() };
         for observation in states {
-            let mut item = sample_availability(STAMP);
+            minute += 1;
+            let mut item = sample_availability(&format!("2026-11-25T11:{minute:02}:00Z"));
             if *observation == "observed" {
                 item.state = "observed".into();
                 item.input_read_complete = true;

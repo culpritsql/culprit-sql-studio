@@ -1,10 +1,7 @@
 use crate::{
     AlertCategory, AlertSeverity, AlertTransition, SanitizedAlertEvent, deterministic_dedup_key,
     event::AlertFacts,
-    store::{
-        DeduplicationState, EpisodeAlertStatus, IncidentIdentity, TrackedAvailability, TrackedEpisode, TrackedFinding,
-        valid_history_key,
-    },
+    store::{DeduplicationState, IncidentIdentity, TrackedFinding, valid_history_key},
 };
 use chrono::{DateTime, Duration, Utc};
 use culprit_model::{EngineRefusal, Result, Roster, t};
@@ -13,6 +10,10 @@ use std::{
     collections::{BTreeSet, btree_map::Entry},
     sync::Arc,
 };
+
+mod availability;
+mod findings;
+mod incidents;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,7 +48,15 @@ impl Default for AlertEvaluationPolicy {
 }
 
 impl AlertEvaluationPolicy {
+    fn novelty_horizon(&self) -> Result<Duration> {
+        i64::try_from(self.novelty_horizon_seconds)
+            .ok()
+            .and_then(Duration::try_seconds)
+            .ok_or_else(|| culprit_model::Error::invalid(t!("notify.config.invalid_policy")))
+    }
+
     pub fn validate(&self) -> Result<()> {
+        self.novelty_horizon()?;
         if self.novelty_horizon_seconds == 0 || self.min_consecutive_windows == 0 || self.min_consecutive_windows > 32 {
             return Err(culprit_model::Error::invalid(t!("notify.config.invalid_policy")));
         }
@@ -291,195 +300,17 @@ impl AlertEvaluator {
         let batch = batch.0;
         self.admit_alert_owners(batch)?;
         let now = parse_utc(&batch.evaluated_at)?;
-        let horizon_cutoff = now - Duration::seconds(self.policy.novelty_horizon_seconds as i64);
+        let horizon_cutoff = now
+            .checked_sub_signed(self.policy.novelty_horizon()?)
+            .ok_or_else(|| culprit_model::Error::invalid(t!("notify.config.invalid_policy")))?;
         let mut emitted = Vec::new();
 
-        self.evaluate_incidents(&batch.incidents, horizon_cutoff, &batch.evaluated_at, state, &mut emitted)?;
-        self.evaluate_findings(
-            &batch.findings,
-            &batch.assessed_finding_resources,
-            horizon_cutoff,
-            &batch.evaluated_at,
-            state,
-            &mut emitted,
-        )?;
+        self.evaluate_incidents(&batch.incidents, horizon_cutoff, now, state, &mut emitted)?;
+        self.evaluate_findings(batch, now, horizon_cutoff, state, &mut emitted)?;
         self.evaluate_regressions(&batch.regressions, horizon_cutoff, state, &mut emitted)?;
         self.evaluate_availability(&batch.availability, state, &mut emitted);
 
         Ok(emitted)
-    }
-
-    fn evaluate_incidents(
-        &self,
-        incidents: &[IncidentAlertInput],
-        horizon_cutoff: DateTime<Utc>,
-        evaluated_at: &str,
-        state: &mut DeduplicationState,
-        emitted: &mut Vec<SanitizedAlertEvent>,
-    ) -> Result<()> {
-        for incident in incidents {
-            let storage_key = incident.canonical_storage_key();
-            let dedup_key = storage_key.dedup_key();
-            let first_obs = parse_utc(&incident.first_recorded_observation)?;
-
-            match incident.lifecycle.as_str() {
-                "active" => match state.episodes.get(&storage_key).map(|entry| &entry.status) {
-                    Some(EpisodeAlertStatus::Triggered | EpisodeAlertStatus::SuppressedBackfill) => {
-                        // Revised enrichments, newer Revision numbers, AnalysisId, or rules_version updates never re-page.
-                        if let Some(existing) = state.episodes.get_mut(&storage_key) {
-                            existing.updated_at = incident.observed_until.clone();
-                            existing.headline = incident.title.clone();
-                        }
-                    }
-                    Some(EpisodeAlertStatus::Resolved) | None => {
-                        if first_obs < horizon_cutoff {
-                            state.episodes.insert(
-                                storage_key,
-                                TrackedEpisode {
-                                    delivered: false,
-                                    status: EpisodeAlertStatus::SuppressedBackfill,
-                                    first_observed_at: incident.first_recorded_observation.clone(),
-                                    updated_at: incident.observed_until.clone(),
-                                    resource_alias: incident.connection_alias.clone(),
-                                    database_name: incident.database_name.clone(),
-                                    environment: incident.environment.clone(),
-                                    headline: incident.title.clone(),
-                                },
-                            );
-                            continue;
-                        }
-                        state.episodes.insert(
-                            storage_key,
-                            TrackedEpisode {
-                                delivered: false,
-                                status: EpisodeAlertStatus::Triggered,
-                                first_observed_at: incident.first_recorded_observation.clone(),
-                                updated_at: incident.observed_until.clone(),
-                                resource_alias: incident.connection_alias.clone(),
-                                database_name: incident.database_name.clone(),
-                                environment: incident.environment.clone(),
-                                headline: incident.title.clone(),
-                            },
-                        );
-                        emitted.push(self.publish(AlertFacts {
-                            dedup_key,
-                            category: AlertCategory::Incident,
-                            transition: AlertTransition::Triggered,
-                            severity: AlertSeverity::Critical,
-                            engine: incident.engine.as_ref(),
-                            has_database: incident.database_name.is_some(),
-                            environment: incident.environment.as_deref(),
-                            culprit_query: incident.culprit_query.as_deref(),
-                            observed_at: if incident.observed_until.is_empty() {
-                                evaluated_at
-                            } else {
-                                &incident.observed_until
-                            },
-                        }));
-                    }
-                },
-                "resolved" => {
-                    if let Some(tracked) = state.episodes.get_mut(&storage_key)
-                        && tracked.status == EpisodeAlertStatus::Triggered
-                    {
-                        tracked.status = EpisodeAlertStatus::Resolved;
-                        tracked.delivered = false;
-                        tracked.updated_at = incident.observed_until.clone();
-                        emitted.push(self.publish(AlertFacts {
-                            dedup_key,
-                            category: AlertCategory::Incident,
-                            transition: AlertTransition::Resolved,
-                            severity: AlertSeverity::Info,
-                            engine: incident.engine.as_ref(),
-                            has_database: incident.database_name.is_some(),
-                            environment: incident.environment.as_deref(),
-                            culprit_query: incident.culprit_query.as_deref(),
-                            observed_at: if incident.observed_until.is_empty() {
-                                evaluated_at
-                            } else {
-                                &incident.observed_until
-                            },
-                        }));
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    fn evaluate_findings(
-        &self,
-        findings: &[FindingAlertInput],
-        assessed_resources: &BTreeSet<String>,
-        horizon_cutoff: DateTime<Utc>,
-        evaluated_at: &str,
-        state: &mut DeduplicationState,
-        emitted: &mut Vec<SanitizedAlertEvent>,
-    ) -> Result<()> {
-        let mut active_findings = BTreeSet::new();
-        for finding in findings {
-            let actionable = matches!(finding.actionability.as_str(), "needs-attention" | "optional-improvement");
-            if finding.inactive || finding.severity != "high" || !actionable {
-                continue;
-            }
-            let obs_until = parse_utc(&finding.observed_until)?;
-            if obs_until < horizon_cutoff {
-                continue;
-            }
-            active_findings.insert((finding.resource_id.as_str(), finding.finding_id.as_str()));
-
-            let resource_findings = state.findings.entry(finding.resource_id.clone()).or_default();
-            let entry = resource_findings.entry(finding.finding_id.clone()).or_insert_with(|| TrackedFinding {
-                delivered: false,
-                consecutive_windows: 0,
-                last_window_until: String::new(),
-                alerted: false,
-                engine: finding.engine.clone(),
-                resource_alias: finding.connection_alias.clone(),
-                database_name: finding.database_name.clone(),
-                environment: finding.environment.clone(),
-                headline: finding.title.clone(),
-            });
-            if entry.last_window_until != finding.observed_until {
-                entry.consecutive_windows = entry.consecutive_windows.saturating_add(1);
-                entry.last_window_until = finding.observed_until.clone();
-            }
-            entry.engine = finding.engine.clone();
-            entry.headline = finding.title.clone();
-            if !entry.alerted && entry.consecutive_windows >= self.policy.min_consecutive_windows {
-                entry.alerted = true;
-                emitted.push(self.publish(AlertFacts {
-                    dedup_key: finding_dedup_key(&finding.resource_id, &finding.finding_id),
-                    category: AlertCategory::HighFinding,
-                    transition: AlertTransition::Triggered,
-                    severity: AlertSeverity::High,
-                    engine: finding.engine.as_ref(),
-                    has_database: finding.database_name.is_some(),
-                    environment: finding.environment.as_deref(),
-                    culprit_query: finding.query_sql.as_deref(),
-                    observed_at: &finding.observed_until,
-                }));
-            }
-        }
-
-        // Resolve previously alerted findings whose resource was completely evaluated without the finding recurring.
-        for resource in assessed_resources {
-            let Some(records) = state.findings.get_mut(resource) else { continue };
-            records.retain(|id, tracked| {
-                if active_findings.contains(&(resource.as_str(), id.as_str())) {
-                    return true;
-                }
-                if tracked.alerted {
-                    emitted.push(finding_resolution(self, resource, id, tracked, evaluated_at));
-                }
-                false
-            });
-            if records.is_empty() {
-                state.findings.remove(resource);
-            }
-        }
-        Ok(())
     }
 
     fn evaluate_regressions(
@@ -493,7 +324,7 @@ impl AlertEvaluator {
             let obs_until = parse_utc(&regression.observed_until)?;
             let resource_regressions = state.regressions.entry(regression.resource_id.clone()).or_default();
             let Entry::Vacant(record) = resource_regressions.entry(regression.regression_id.clone()) else { continue };
-            record.insert(regression.observed_until.clone());
+            let observed_at = record.insert(timestamp(obs_until));
             if obs_until < horizon_cutoff {
                 continue;
             }
@@ -507,59 +338,10 @@ impl AlertEvaluator {
                 has_database: regression.database_name.is_some(),
                 environment: regression.environment.as_deref(),
                 culprit_query: regression.query_sql.as_deref(),
-                observed_at: &regression.observed_until,
+                observed_at,
             }));
         }
         Ok(())
-    }
-
-    fn evaluate_availability(
-        &self,
-        availability: &[AvailabilityAlertInput],
-        state: &mut DeduplicationState,
-        emitted: &mut Vec<SanitizedAlertEvent>,
-    ) {
-        for item in availability {
-            let healthy = item.state == "observed" && item.input_read_complete && item.context_issues.is_empty();
-            let dedup_key = availability_dedup_key(&item.resource_id);
-
-            match state.availability.get_mut(&item.resource_id) {
-                Some(tracked) => {
-                    if !healthy && !tracked.degraded {
-                        tracked.degraded = true;
-                        tracked.last_state = item.state.clone();
-                        tracked.updated_at = item.observed_at.clone();
-                        emitted.push(availability_event(self, item, dedup_key, true));
-                    } else if healthy && tracked.degraded {
-                        tracked.degraded = false;
-                        tracked.delivered = false;
-                        tracked.last_state = item.state.clone();
-                        tracked.updated_at = item.observed_at.clone();
-                        emitted.push(availability_event(self, item, dedup_key, false));
-                    } else {
-                        tracked.last_state = item.state.clone();
-                        tracked.updated_at = item.observed_at.clone();
-                    }
-                }
-                None => {
-                    state.availability.insert(
-                        item.resource_id.clone(),
-                        TrackedAvailability {
-                            delivered: false,
-                            degraded: !healthy,
-                            last_state: item.state.clone(),
-                            updated_at: item.observed_at.clone(),
-                            resource_alias: item.connection_alias.clone(),
-                            database_name: item.database_name.clone(),
-                            environment: item.environment.clone(),
-                        },
-                    );
-                    if !healthy {
-                        emitted.push(availability_event(self, item, dedup_key, true));
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -600,6 +382,7 @@ fn availability_event(
     item: &AvailabilityAlertInput,
     dedup_key: String,
     degraded: bool,
+    observed_at: &str,
 ) -> SanitizedAlertEvent {
     let (transition, severity) = if degraded {
         (AlertTransition::AvailabilityDegraded, AlertSeverity::Warning)
@@ -615,7 +398,7 @@ fn availability_event(
         has_database: item.database_name.is_some(),
         environment: item.environment.as_deref(),
         culprit_query: None,
-        observed_at: &item.observed_at,
+        observed_at,
     })
 }
 
@@ -623,4 +406,8 @@ pub(crate) fn parse_utc(value: &str) -> Result<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value)
         .map(|dt| dt.with_timezone(&Utc))
         .map_err(|_| culprit_model::Error::invalid(t!("notify.config.invalid_timestamp")))
+}
+
+fn timestamp(instant: DateTime<Utc>) -> String {
+    instant.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
 }

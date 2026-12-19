@@ -121,6 +121,9 @@ mod journal {
         pub episodes: BTreeMap<IncidentIdentity, TrackedEpisode>,
         #[serde(deserialize_with = "unique::nested")]
         pub findings: ResourceHistory<TrackedFinding>,
+        /// A complete assessment still owns its time after its last finding has resolved.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "unique::flat")]
+        pub assessed_until: BTreeMap<String, chrono::DateTime<chrono::Utc>>,
         #[serde(deserialize_with = "unique::nested")]
         pub regressions: ResourceHistory<String>,
         #[serde(deserialize_with = "unique::flat")]
@@ -141,13 +144,13 @@ mod journal {
                     && (!episode.delivered || episode.status == EpisodeAlertStatus::Triggered)
             }) && valid_resource_history(&self.findings, |finding| {
                 finding.retention_time().is_ok() && (!finding.delivered || finding.alerted)
-            }) && valid_resource_history(&self.regressions, |stamp| {
-                crate::evaluator::parse_utc(stamp).is_ok()
-            }) && self.availability.iter().all(|(key, item)| {
-                valid_history_key(key)
-                    && !item.updated_at.contains(char::is_control)
-                    && (!item.delivered || item.degraded)
-            });
+            }) && self.assessed_until.keys().all(|key| valid_history_key(key))
+                && valid_resource_history(&self.regressions, |stamp| crate::evaluator::parse_utc(stamp).is_ok())
+                && self.availability.iter().all(|(key, item)| {
+                    valid_history_key(key)
+                        && !item.updated_at.contains(char::is_control)
+                        && (!item.delivered || item.degraded)
+                });
             (valid && self.valid_pending_openings())
                 .then_some(())
                 .ok_or_else(|| Error::internal(t!("notify.store.failed")))
@@ -185,6 +188,7 @@ mod journal {
         let state = DeduplicationState {
             episodes: state.episodes,
             findings: state.findings,
+            assessed_until: state.assessed_until,
             regressions: state.regressions,
             availability: state.availability,
             pending_deliveries,
@@ -199,6 +203,7 @@ impl Default for DeduplicationState {
         Self {
             episodes: BTreeMap::new(),
             findings: BTreeMap::new(),
+            assessed_until: BTreeMap::new(),
             regressions: BTreeMap::new(),
             availability: BTreeMap::new(),
             pending_deliveries: Vec::new(),

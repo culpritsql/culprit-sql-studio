@@ -37,7 +37,10 @@ impl CredentialResolver for WebhookCredentials {
 }
 
 fn availability_batch(resource_id: &str, state: &str) -> AlertBatchInput {
-    let stamp = "2026-11-25T12:00:00Z";
+    availability_at(resource_id, state, "2026-11-25T12:00:00Z")
+}
+
+fn availability_at(resource_id: &str, state: &str, stamp: &str) -> AlertBatchInput {
     AlertBatchInput {
         evaluated_at: stamp.into(),
         availability: vec![AvailabilityAlertInput {

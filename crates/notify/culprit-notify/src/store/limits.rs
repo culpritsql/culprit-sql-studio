@@ -14,8 +14,14 @@ fn history_limit() -> Error {
 }
 
 impl<Event> State<Event> {
-    fn history_counts(&self) -> [usize; 4] {
-        [self.episodes.len(), record_count(&self.findings), record_count(&self.regressions), self.availability.len()]
+    fn history_counts(&self) -> [usize; 5] {
+        [
+            self.episodes.len(),
+            record_count(&self.findings),
+            record_count(&self.regressions),
+            self.availability.len(),
+            self.assessed_until.len(),
+        ]
     }
 
     pub(super) fn check_capacity(&self) -> Result<()> {
@@ -27,13 +33,13 @@ impl<Event> State<Event> {
 }
 
 impl TrackedEpisode {
-    pub(super) fn retention_time(&self) -> Result<DateTime<Utc>> {
+    pub(crate) fn retention_time(&self) -> Result<DateTime<Utc>> {
         parse_utc(&self.updated_at).or_else(|_| parse_utc(&self.first_observed_at))
     }
 }
 
 impl TrackedFinding {
-    pub(super) fn retention_time(&self) -> Result<Option<DateTime<Utc>>> {
+    pub(crate) fn retention_time(&self) -> Result<Option<DateTime<Utc>>> {
         if self.last_window_until.is_empty() && self.consecutive_windows == 0 {
             return Ok(None);
         }
@@ -102,7 +108,7 @@ impl DeduplicationState {
         if counts.into_iter().all(|count| count <= MAX_TRACKED_KEYS) {
             return Ok(());
         }
-        let [episodes, findings, regressions, availability] = counts;
+        let [episodes, findings, regressions, availability, assessments] = counts;
         let pending = self.pending_deliveries.iter().filter(|d| !d.opening_ended).map(|d| (d.route.as_str(), &d.event));
         // A standalone evaluator hands every emitted event to its caller, independently of configured routes.
         let returned = emitted.iter().map(|event| ("", event));
@@ -138,10 +144,14 @@ impl DeduplicationState {
             }),
         )?;
 
+        let assessments =
+            Evictions::plan(assessments, self.assessed_until.values().map(|time| (false, Ok(Some(*time)))))?;
+
         episodes.apply(&mut self.episodes);
         findings.apply_scoped(&mut self.findings);
         regressions.apply_scoped(&mut self.regressions);
         availability.apply(&mut self.availability);
+        assessments.apply(&mut self.assessed_until);
         Ok(())
     }
 }

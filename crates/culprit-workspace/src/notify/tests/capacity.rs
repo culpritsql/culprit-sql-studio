@@ -7,6 +7,8 @@ use culprit_notify::{DeduplicationState, FindingAlertInput, RegressionAlertInput
 use std::collections::BTreeSet;
 
 const STAMP: &str = "2026-11-25T12:00:00Z";
+const EARLIER: &str = "2026-11-25T11:58:00Z";
+const CLEARED: &str = "2026-11-25T11:59:00Z";
 const HISTORY_LIMIT: usize = 16_384;
 
 fn config(directory: &Path) -> NotifierConfig {
@@ -86,7 +88,7 @@ fn open_findings(count: usize) -> DeduplicationState {
     let tracked = TrackedFinding {
         delivered: true,
         consecutive_windows: 1,
-        last_window_until: STAMP.into(),
+        last_window_until: EARLIER.into(),
         alerted: true,
         engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
         resource_alias: "shop".into(),
@@ -184,7 +186,7 @@ async fn complete_assessment_at_history_limit_uses_net_open_findings() {
 async fn unrouted_degradations_are_evictable_while_a_routed_degradation_stays_resolvable() {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = config(dir.path());
-    let mut input = availability_batch("protected", "stale");
+    let mut input = availability_at("protected", "stale", EARLIER);
     cfg.routes[0].categories.insert(culprit_notify::AlertCategory::EvidenceAvailability);
     cfg.routes[0].min_severity = culprit_notify::AlertSeverity::Warning;
     let transport = RecordedTransport::default();
@@ -215,9 +217,9 @@ async fn acknowledging_a_previous_recovery_leaves_an_unrouted_reopening_evictabl
     let mut cfg = config(dir.path());
     cfg.routes[0].categories.insert(culprit_notify::AlertCategory::EvidenceAvailability);
     cfg.routes[0].min_severity = culprit_notify::AlertSeverity::Warning;
-    for status in ["stale", "observed"] {
+    for (status, stamp) in [("stale", EARLIER), ("observed", CLEARED)] {
         let offline = RecordedTransport::ok_json(503, &json!({}));
-        run(&cfg, &availability_batch("shop", status), false, &offline).await.unwrap_err();
+        run(&cfg, &availability_at("shop", status, stamp), false, &offline).await.unwrap_err();
     }
     let mut waiting = saved(dir.path());
     let protected = culprit_notify::store::TrackedAvailability {
@@ -241,16 +243,16 @@ async fn acknowledging_a_previous_recovery_leaves_an_unrouted_reopening_evictabl
     assert!(!state.availability["shop"].delivered);
 }
 
-// A partial acknowledgement can fall between two openings of exactly the same identity and timestamp.
+// A partial acknowledgement can fall between two openings of the same identity.
 async fn check_partial_acknowledgement(routed_reopening: bool) {
     use culprit_notify::AlertCategory::EvidenceAvailability;
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = config(dir.path());
     cfg.routes[0].categories.insert(EvidenceAvailability);
     cfg.routes[0].min_severity = culprit_notify::AlertSeverity::Warning;
-    for status in ["stale", "observed"] {
+    for (status, stamp) in [("stale", EARLIER), ("observed", CLEARED)] {
         let offline = RecordedTransport::ok_json(503, &json!({}));
-        run(&cfg, &availability_batch("shop", status), false, &offline).await.unwrap_err();
+        run(&cfg, &availability_at("shop", status, stamp), false, &offline).await.unwrap_err();
     }
     if !routed_reopening {
         cfg.routes[0].categories.remove(&EvidenceAvailability);
@@ -309,9 +311,9 @@ async fn an_unrouted_recovery_still_ends_its_pending_trigger_lifecycle() {
     cfg.routes[0].categories.insert(EvidenceAvailability);
     cfg.routes[0].min_severity = culprit_notify::AlertSeverity::Warning;
     let fail = || RecordedTransport::ok_json(503, &json!({}));
-    run(&cfg, &availability_batch("shop", "stale"), false, &fail()).await.unwrap_err();
+    run(&cfg, &availability_at("shop", "stale", EARLIER), false, &fail()).await.unwrap_err();
     cfg.routes[0].categories.remove(&EvidenceAvailability);
-    run(&cfg, &availability_batch("shop", "observed"), false, &fail()).await.unwrap_err();
+    run(&cfg, &availability_at("shop", "observed", CLEARED), false, &fail()).await.unwrap_err();
     let queued = saved(dir.path()).pending_deliveries;
     assert_eq!(queued.len(), 1);
     assert!(queued[0].opening_ended);

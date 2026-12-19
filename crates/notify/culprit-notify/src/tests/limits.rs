@@ -162,9 +162,14 @@ fn open_incidents_and_degraded_resources_outlive_newer_closed_records() {
     availability.state = "observed".into();
     availability.input_read_complete = true;
     availability.context_issues.clear();
+    let conflicting =
+        AlertBatchInput { evaluated_at: LATER.into(), availability: vec![availability.clone()], ..Default::default() };
+    assert!(evaluator.evaluate(&conflicting, &mut state).unwrap().is_empty());
+    assert!(state.availability[&resource].degraded);
+    availability.observed_at = LATER.into();
     let cleared = AlertBatchInput {
         evaluated_at: LATER.into(),
-        incidents: vec![IncidentAlertInput { lifecycle: "resolved".into(), ..incident }],
+        incidents: vec![IncidentAlertInput { lifecycle: "resolved".into(), observed_until: LATER.into(), ..incident }],
         availability: vec![availability],
         ..Default::default()
     };

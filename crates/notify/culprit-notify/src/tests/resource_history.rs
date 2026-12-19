@@ -15,9 +15,10 @@ fn finding(resource: &str, id: &str) -> FindingAlertInput {
 
 fn evaluate(state: &mut DeduplicationState, batch: AlertBatchInput) -> Vec<SanitizedAlertEvent> {
     let policy = AlertEvaluationPolicy { min_consecutive_windows: 1, ..Default::default() };
+    let evaluated_at = if batch.findings.is_empty() { "2026-11-25T12:01:00Z" } else { STAMP };
     AlertEvaluator::new(policy)
         .unwrap()
-        .evaluate(&AlertBatchInput { evaluated_at: STAMP.into(), ..batch }, state)
+        .evaluate(&AlertBatchInput { evaluated_at: evaluated_at.into(), ..batch }, state)
         .unwrap()
 }
 

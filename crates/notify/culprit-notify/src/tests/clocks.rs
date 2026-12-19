@@ -1,0 +1,170 @@
+use super::{
+    AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, AlertTransition, AvailabilityAlertInput,
+    DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore, fixture_evaluator, sample_availability,
+    sample_finding, sample_incident,
+};
+
+const BEFORE: &str = "2026-11-25T11:59:00Z";
+const NOON: &str = "2026-11-25T12:00:00Z";
+const OFFSET: &str = "2026-11-25T13:00:00.000+01:00";
+const LATER: &str = "2026-11-25T12:04:00Z";
+
+fn findings(stamps: &[&str]) -> AlertBatchInput {
+    AlertBatchInput {
+        evaluated_at: LATER.into(),
+        findings: stamps.iter().map(|stamp| sample_finding("slow", stamp)).collect(),
+        ..Default::default()
+    }
+}
+
+fn healthy(stamp: &str) -> AvailabilityAlertInput {
+    AvailabilityAlertInput {
+        state: "observed".into(),
+        input_read_complete: true,
+        context_issues: vec![],
+        ..sample_availability(stamp)
+    }
+}
+
+fn availability(rows: Vec<AvailabilityAlertInput>) -> AlertBatchInput {
+    AlertBatchInput { evaluated_at: LATER.into(), availability: rows, ..Default::default() }
+}
+
+#[test]
+fn windows_are_distinct_instants_in_observation_order() {
+    let evaluator = fixture_evaluator();
+    let mut baseline = DeduplicationState::default();
+    let events = evaluator.evaluate(&findings(&[BEFORE, NOON]), &mut baseline).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].observed_at, NOON);
+    for order in [[OFFSET, BEFORE, NOON], [BEFORE, NOON, OFFSET], [NOON, OFFSET, BEFORE]] {
+        let mut state = DeduplicationState::default();
+        assert_eq!(evaluator.evaluate(&findings(&order), &mut state).unwrap(), events);
+        assert_eq!(state, baseline);
+    }
+}
+
+#[test]
+fn replay_across_restart_cannot_page_or_recover_from_older_or_equivalent_observations() {
+    let evaluator = fixture_evaluator();
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = DeduplicationState::default();
+    let mut batch = findings(&[OFFSET, NOON, "2026-11-25T12:00:00.000Z"]);
+    batch.availability = vec![sample_availability(OFFSET)];
+    assert_eq!(evaluator.evaluate(&batch, &mut state).unwrap().len(), 1);
+    let tracked = state.findings.get_mut("res-1").unwrap().values_mut().next().unwrap();
+    assert_eq!(tracked.last_window_until, NOON);
+    assert_eq!(tracked.consecutive_windows, 1);
+    assert_eq!(state.availability["res-2"].updated_at, NOON);
+
+    // V4 journals written by earlier releases can spell the same moment with a different offset.
+    tracked.last_window_until = OFFSET.into();
+    state.availability.get_mut("res-2").unwrap().updated_at = OFFSET.into();
+    DurableFileDeduplicationStore::open(dir.path(), &evaluator).unwrap().save(&state).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &evaluator).unwrap();
+    let mut loaded = store.load().unwrap().state;
+    for at in [NOON, BEFORE, OFFSET] {
+        let mut replay = findings(&[at]);
+        replay.availability = vec![healthy(at)];
+        assert!(evaluator.evaluate(&replay, &mut loaded).unwrap().is_empty());
+        assert_eq!(loaded, state);
+    }
+
+    let mut fresh = findings(&[LATER]);
+    fresh.availability = vec![healthy(LATER)];
+    let events = evaluator.evaluate(&fresh, &mut loaded).unwrap();
+    let transitions: Vec<_> = events.iter().map(|event| event.transition).collect();
+    assert_eq!(transitions, [AlertTransition::Triggered, AlertTransition::AvailabilityRecovered]);
+    assert!(evaluator.evaluate(&fresh, &mut loaded).unwrap().is_empty());
+    assert_eq!(loaded.availability["res-2"].updated_at, LATER);
+    assert!(!loaded.availability["res-2"].degraded);
+}
+
+#[test]
+fn a_complete_assessment_must_be_newer_to_resolve_and_prevents_reopening_on_replay() {
+    let evaluator =
+        AlertEvaluator::new(AlertEvaluationPolicy { min_consecutive_windows: 1, ..Default::default() }).unwrap();
+    let mut state = DeduplicationState::default();
+    let opening = findings(&[NOON]);
+    assert_eq!(evaluator.evaluate(&opening, &mut state).unwrap().len(), 1);
+    let mut assessment = AlertBatchInput { assessed_finding_resources: ["res-1".into()].into(), ..Default::default() };
+    for at in [BEFORE, OFFSET] {
+        assessment.evaluated_at = at.into();
+        assert!(evaluator.evaluate(&assessment, &mut state).unwrap().is_empty());
+        assert!(state.findings.contains_key("res-1"));
+    }
+    assessment.evaluated_at = LATER.into();
+    let resolved = evaluator.evaluate(&assessment, &mut state).unwrap();
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved[0].transition, AlertTransition::Resolved);
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &evaluator).unwrap();
+    store.save(&state).unwrap();
+    let mut replayed = store.load().unwrap().state;
+    assert!(evaluator.evaluate(&opening, &mut replayed).unwrap().is_empty());
+    assert_eq!(replayed, state);
+    assert!(state.findings.is_empty());
+}
+
+#[test]
+fn unknown_policy_values_cannot_count_as_absence_or_commit_a_partial_batch() {
+    let evaluator = fixture_evaluator();
+    let mut state = DeduplicationState::default();
+    evaluator.evaluate(&findings(&[BEFORE, NOON]), &mut state).unwrap();
+    let prior = state.clone();
+    let mut invalid = findings(&[LATER]);
+    invalid.incidents.push(sample_incident("1", "active", NOON, NOON));
+    invalid.assessed_finding_resources.insert("res-1".into());
+    invalid.findings[0].severity = "urgent".into();
+    assert!(evaluator.evaluate(&invalid, &mut state).is_err());
+    invalid.findings[0].severity = "high".into();
+    invalid.findings[0].actionability = "unknown".into();
+    assert!(evaluator.evaluate(&invalid, &mut state).is_err());
+    assert_eq!(prior, state);
+    assert!(
+        AlertEvaluator::new(AlertEvaluationPolicy { novelty_horizon_seconds: u64::MAX, ..Default::default() }).is_err()
+    );
+}
+
+#[test]
+fn availability_is_ordered_and_degradation_wins_same_time_conflicts() {
+    let evaluator = fixture_evaluator();
+    let mut expected = DeduplicationState::default();
+    let events = evaluator.evaluate(&availability(vec![sample_availability(NOON)]), &mut expected).unwrap();
+    for rows in [
+        vec![healthy(BEFORE), sample_availability(NOON)],
+        vec![sample_availability(NOON), healthy(BEFORE)],
+        vec![sample_availability(OFFSET), healthy(NOON)],
+        vec![healthy(OFFSET), sample_availability(NOON)],
+    ] {
+        let mut state = DeduplicationState::default();
+        assert_eq!(evaluator.evaluate(&availability(rows), &mut state).unwrap(), events);
+        assert_eq!(state, expected);
+    }
+    let mut state = DeduplicationState::default();
+    assert!(evaluator.evaluate(&availability(vec![healthy(NOON)]), &mut state).unwrap().is_empty());
+    assert_eq!(evaluator.evaluate(&availability(vec![sample_availability(OFFSET)]), &mut state).unwrap(), events);
+    assert!(evaluator.evaluate(&availability(vec![healthy("")]), &mut state).unwrap().is_empty());
+    assert_eq!(state, expected);
+}
+
+#[test]
+fn an_older_incident_cannot_reopen_after_explicit_resolution() {
+    let evaluator = fixture_evaluator();
+    let mut state = DeduplicationState::default();
+    let mut batch = AlertBatchInput {
+        evaluated_at: LATER.into(),
+        incidents: vec![
+            sample_incident("2", "resolved", BEFORE, LATER),
+            sample_incident("1", "active", BEFORE, OFFSET),
+        ],
+        ..Default::default()
+    };
+    let events = evaluator.evaluate(&batch, &mut state).unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].observed_at, NOON);
+    assert_eq!(events[1].transition, AlertTransition::Resolved);
+    batch.incidents.remove(0);
+    assert!(evaluator.evaluate(&batch, &mut state).unwrap().is_empty());
+    assert_eq!(state.episodes.values().next().unwrap().updated_at, LATER);
+}
