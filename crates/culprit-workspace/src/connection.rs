@@ -1105,6 +1105,7 @@ impl Connections<'_> {
         Ok(provider)
     }
 
+    #[cfg(feature = "collector")]
     pub(crate) fn route_revision(&self, name: &str) -> Result<String> {
         self.revision_for(name, &self.store.get(name)?)
     }
