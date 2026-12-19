@@ -1,21 +1,17 @@
 import { Check, Flame, Pause, Play, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { NodeProgress } from "../gen/NodeProgress";
 import type { PlanNode } from "../gen/PlanNode";
-import type { QueryProgress } from "../lib/query-progress";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import { useSessionProgress } from "../lib/use-session-progress";
 import { count, decimal, duration, percent, rowCount } from "../lib/format";
 import { engineFacts } from "../lib/engines";
 import { EngineBoundary } from "./EngineBoundary";
 import { t } from "../lib/i18n";
 import { PlanDiagram } from "@culpritsql/plan-viewer";
 import { slot, withElements } from "../lib/message-parts";
-import { ProgressPlanCache } from "../lib/query-progress";
 import { QueryProgressMeters } from "./QueryProgressMeters";
 import { CurrentRequestWork } from "./CurrentRequestWork";
 import { RequestPageServerReads } from "./RequestPageServerReads";
-
-const REFRESH_MS = 1000;
 
 /** Plain-language reading of the waits a running statement most often shows. */
 const WAIT_WORDS: [RegExp, () => string][] = [
@@ -78,8 +74,6 @@ function ProgressOverlay({ p, hot, box }: { p: NodeProgress | undefined; hot: bo
   );
 }
 
-type Load = { status: "loading" } | { status: "ready"; progress: QueryProgress } | { status: "error"; error: ApiError };
-
 /**
  * A running statement, refreshed every second while it's on screen: how long it has run, how far along it is, the step
  * doing the work right now, and (SQL Server) every operator's progress drawn on the plan. PostgreSQL and MySQL show the
@@ -92,53 +86,7 @@ export function QueryProgressPanel({ connection, session, onClose }: { connectio
 }
 
 function SessionProgress({ connection, session, onClose }: { connection: string; session: string; onClose: () => void }) {
-  const [load, setLoad] = useState<Load>({ status: "loading" });
-  const [paused, setPaused] = useState(false);
-  const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState === "visible");
-  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
-  const [, tick] = useState(0);
-  const plans = useRef(new ProgressPlanCache());
-
-  useEffect(() => {
-    const onVisibility = () => setVisible(document.visibilityState === "visible");
-    document.addEventListener("visibilitychange", onVisibility);
-    const clock = setInterval(() => tick((n) => n + 1), 250);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      clearInterval(clock);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (paused || !visible) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        const client = await api();
-        if (cancelled) return;
-        const read = plans.current.beginRead();
-        const next = await client.queryProgress(connection, session, read.withPlan);
-        if (cancelled) return;
-        if (next.session !== session) throw { code: "integrity", message: t("ui.query_progress.unavailable"), hint: null };
-        setLoad({ status: "ready", progress: plans.current.accept(next, read) });
-        setUpdatedAt(Date.now());
-        if (next.running === false) return;
-      } catch (e) {
-        if (!cancelled) {
-          plans.current.unavailable();
-          setLoad({ status: "error", error: errorMessage(e) });
-        }
-      }
-      if (!cancelled) timer = setTimeout(poll, REFRESH_MS);
-    };
-    poll();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [connection, session, paused, visible]);
-
+  const { load, paused, visible, age, toggle } = useSessionProgress(connection, session);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -153,7 +101,6 @@ function SessionProgress({ connection, session, onClose }: { connection: string;
   const byId = useMemo(() => new Map((progress?.nodes ?? []).map((n) => [n.node_id, n])), [progress]);
   const hotNode = useMemo(() => (progress?.plan && progress.hot_node != null ? nodesOf(progress.plan.root).find((n) => n.id === progress.hot_node) ?? null : null), [progress]);
   const hotProgress = hotNode ? byId.get(hotNode.id) : undefined;
-  const age = updatedAt ? (Date.now() - updatedAt) / 1000 : null;
   const panel = useRef<HTMLElement>(null);
 
   // Bring the operator doing the work into view when it changes (the diagram can be taller than the panel).
@@ -190,7 +137,7 @@ function SessionProgress({ connection, session, onClose }: { connection: string;
           <span className="dot" />
           {paused ? t("ui.query_progress.paused") : !visible ? t("ui.common.paused_while_hidden") : load.status === "error" ? t("ui.query_progress.cant_refresh") : progress?.running === false ? t("ui.query_progress.stopped") : age != null ? age < 1 ? t("ui.query_progress.live_now") : t("ui.query_progress.live_ago", { seconds: decimal(age, 0) }) : t("ui.query_progress.connecting")}
         </span>
-        <button type="button" className="btn ghost small" onClick={() => setPaused((p) => !p)} title={paused ? t("ui.query_progress.resume") : t("ui.query_progress.pause")}>
+        <button type="button" className="btn ghost small" onClick={toggle} title={paused ? t("ui.query_progress.resume") : t("ui.query_progress.pause")}>
           {paused ? <Play size={12} /> : <Pause size={12} />}
         </button>
         <button type="button" className="btn ghost small" onClick={onClose} title={t("ui.common.close_esc")}>

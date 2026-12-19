@@ -3,11 +3,12 @@ import type { Dashboard as DashboardModel } from "../../gen/Dashboard";
 import type { DashboardLive } from "../../gen/DashboardLive";
 import type { LiveState } from "../../gen/LiveState";
 import type { Tile } from "../../gen/Tile";
-import { api, type ApiError } from "../../lib/api";
+import { api, errorMessage, type ApiError } from "../../lib/api";
 import { when } from "../../lib/format";
 import { svgPoint } from "../../lib/svg";
 import { t } from "../../lib/i18n";
-import { observeResource } from "../../lib/use-resource";
+import { pollResource } from "../../lib/use-resource";
+import { usePollClock } from "../../lib/use-poll-clock";
 import { openLive } from "../Live";
 import { Detail, Frame, metricText, metricValue } from "./Tiles";
 
@@ -33,20 +34,7 @@ export function useLiveNow(connection: string, enabled: boolean, selection: [Das
   const current = read?.scope === scope && read.selection === selection ? read : null;
   const state = current?.view?.live ?? null;
   const error = current?.error ?? current?.view?.error ?? null;
-  const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.hidden);
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    const onVisibility = () => setHidden(document.hidden);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, []);
-
-  useEffect(() => {
-    if (hidden) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [hidden]);
+  const { hidden, now } = usePollClock();
 
   const refusedBinding = useRef<string | null>(null);
   const hasRead = useRef(false);
@@ -56,12 +44,11 @@ export function useLiveNow(connection: string, enabled: boolean, selection: [Das
     if (!enabled || !selection || (hidden && hasRead.current)) return;
     const [dashboard, binding] = selection;
     if (!binding || refusedBinding.current === binding) return;
-    let retire: (() => void) | undefined;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = () => {
-      retire?.();
-      retire = observeResource(binding, async (key, signal) =>
-        (await api(signal)).dashboardLive(connection, dashboard, key), (response) => {
+    return pollResource({
+      intervalMs: REFRESH_MS,
+      load: async (_, signal) => (await api(signal)).dashboardLive(connection, dashboard, binding),
+      classify: errorMessage,
+      publish: (response) => {
         if (response.status === "error") {
           const { error } = response;
           setRead((old) => ({
@@ -70,7 +57,7 @@ export function useLiveNow(connection: string, enabled: boolean, selection: [Das
           }));
           if (error.code === "unsupported" || error.code === "invalid_input" || error.code === "not_found") {
             refusedBinding.current = binding;
-            return;
+            return "stop";
           }
         } else {
           const next = response.value;
@@ -82,16 +69,11 @@ export function useLiveNow(connection: string, enabled: boolean, selection: [Das
             const history = next.live && active != null ? [...previous.slice(-(HISTORY - 1)), { at: Date.now(), active, blocked }] : previous;
             return { scope, selection, view: next, error: null, history };
           });
-          if (next.error?.code === "unsupported") return;
+          if (next.error?.code === "unsupported") return "stop";
         }
-        if (!document.hidden) timer = setTimeout(tick, REFRESH_MS);
-      });
-    };
-    tick();
-    return () => {
-      retire?.();
-      clearTimeout(timer);
-    };
+        return document.hidden ? "stop" : "repeat";
+      },
+    });
   }, [connection, hidden, enabled, selection, scope]);
 
   const age = state ? Math.max(0, Math.round((now - Date.parse(state.taken_at)) / 1000)) : null;

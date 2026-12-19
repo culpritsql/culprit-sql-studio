@@ -3,7 +3,7 @@ import type { LiveState } from "../gen/LiveState";
 import type { Session } from "../gen/Session";
 import { sessionCensusLive } from "../test/session-census";
 import { partial } from "../test/fixtures";
-import { liveSessionPresentation } from "./live-census";
+import { liveSessionPresentation, sessionPresentationKey } from "./live-census";
 
 function singleCurrentState() {
   const state = sessionCensusLive("mars");
@@ -41,4 +41,25 @@ test("a current provider without acquired census retains independent session ins
   expect(liveSessionPresentation(state).canInspect(session)).toBe(true);
   session.state = "sleeping";
   expect(liveSessionPresentation(state).canInspect(session)).toBe(false);
+});
+
+test("detail belongs to an inspectable activity, never the next request under the same session ID", () => {
+  const state = singleCurrentState();
+  const session = state.sessions[0]!;
+  session.progress_eligible = true;
+  const key = sessionPresentationKey(session);
+  expect(liveSessionPresentation(state).inspectable(key)).toBe(session);
+  session.progress_eligible = false;
+  expect(liveSessionPresentation(state).inspectable(key)).toBeNull();
+  session.progress_eligible = true;
+  session.activity_key!.request!.generation = "replacement";
+  expect(liveSessionPresentation(state).inspectable(key)).toBeNull();
+  expect(liveSessionPresentation(state).inspectable(sessionPresentationKey(session))).toBe(session);
+});
+
+test("ambiguous session-only observations cannot open a detail request", () => {
+  const session = partial<Session>({ id: "42", state: "running" });
+  const census = liveSessionPresentation(partial<LiveState>({ sessions: [session, { ...session }] }));
+  expect(census.canInspect(session)).toBe(false);
+  expect(census.inspectable("42")).toBeNull();
 });

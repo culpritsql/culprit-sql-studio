@@ -21,12 +21,15 @@ export function liveSessionPresentation(state: LiveState | null) {
   // The existing progress endpoint accepts only a session ID, so an ambiguous current request stays unselected.
   const canInspect = (session: Session): boolean => state?.activity_census
     ? session.progress_eligible === true
-    : !isIdle(session) && (!session.activity_key || (
-      session.activity_key.request != null && rowsBySession.get(session.id) === 1
-    ));
+    : !isIdle(session) && rowsBySession.get(session.id) === 1 && (!session.activity_key || session.activity_key.request != null);
+  const inspectable = (key: string | null) => {
+    if (key === null) return null;
+    const row = state?.sessions.find((session) => sessionPresentationKey(session) === key);
+    return row && canInspect(row) ? row : null;
+  };
   const active = state?.session_census?.observed_active_sessions
     ?? new Set(state?.sessions.filter((row) => !isIdle(row)).map((row) => row.id)).size;
   const blocked = state?.session_census?.observed_blocked_sessions
     ?? new Set(state?.sessions.filter((row) => row.blocked_by).map((row) => row.id)).size;
-  return { isIdle, canInspect, active, blocked };
+  return { isIdle, canInspect, inspectable, active, blocked };
 }

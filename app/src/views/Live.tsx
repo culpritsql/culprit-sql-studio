@@ -1,20 +1,22 @@
 import { databaseDeadlockGraphCount } from "../lib/deadlock-scope";
 import { Lock, Pause, Play } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { BlockingChains } from "../components/BlockingChains";
 import { SessionCensus } from "../components/SessionCensus";
-import { liveSessionPresentation, sessionPresentationKey } from "../lib/live-census";
+import { sessionPresentationKey } from "../lib/live-census";
+import { savedConnectionRouteKey } from "../lib/saved-connection-route";
+import { LIVE_REFRESH_MS, type Sample, useLiveSessions } from "../lib/use-live-sessions";
+import { useSessionDetail, useSessionLocation } from "../lib/use-session-detail";
 import { EngineBoundary } from "../components/EngineBoundary";
-import type { LiveState } from "../gen/LiveState";
-import type { ConnectionInfo } from "../gen/ConnectionInfo";
+import type { Engine } from "../gen/Engine";
 import type { Session } from "../gen/Session";
 import type { SessionAction } from "../gen/SessionAction";
 import type { SessionActionOutcome } from "../gen/SessionActionOutcome";
 import type { SessionActionRequest } from "../gen/SessionActionRequest";
 import type { SessionActionRoute } from "../gen/SessionActionRoute";
 import { SessionActionControls } from "../components/SessionActionControls";
-import { api, operationError, type ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { can, engineFacts, serverName } from "../lib/engines";
 import { bytes, count, duration, oneLine, when } from "../lib/format";
 import { svgPoint } from "../lib/svg";
@@ -29,14 +31,10 @@ import { slot, withElements } from "../lib/message-parts";
 
 const Deadlocks = lazy(() => import("./Deadlocks"));
 
-const REFRESH_MS = 2500;
-/** Five minutes of samples for the activity sparkline. */
-const HISTORY = Math.round((5 * 60 * 1000) / REFRESH_MS);
 const TAB_KEY = "culprit.live.tab";
 const DEADLOCK_GRAPHS_TAB = "deadlock-graphs";
 
 type Tab = "sessions" | typeof DEADLOCK_GRAPHS_TAB;
-type Sample = { at: number; active: number; blocked: number };
 
 function rememberedTab(): Tab {
   return rememberedChoice<Tab>(TAB_KEY, "sessions", ["sessions", DEADLOCK_GRAPHS_TAB]);
@@ -61,8 +59,10 @@ export function Live({ connection }: { connection: string }) {
 }
 
 function LiveContents({ connection }: { connection: string }) {
-  const engine = useStore((s) => s.connections.find((c) => c.name === connection)?.engine);
-  if (engine && !can(engine, "sessions")) {
+  const owner = useStore((s) => s.connections.find((c) => c.name === connection));
+  if (!owner) return null;
+  const { engine } = owner;
+  if (!can(engine, "sessions")) {
     return (
       <div className="empty" style={{ padding: 40 }}>
         <h3>{t("ui.live.no_sessions")}</h3>
@@ -70,121 +70,43 @@ function LiveContents({ connection }: { connection: string }) {
       </div>
     );
   }
-  return <LiveSessions key={connection} connection={connection} />;
+  return <LiveSessions key={savedConnectionRouteKey(owner)} connection={connection} engine={engine} />;
 }
 
-type LiveRead = { owner: ConnectionInfo | undefined; value: LiveState };
-type LiveError = { owner: ConnectionInfo | undefined; value: ApiError; nativeDetail?: string };
-
-function LiveSessions({ connection }: { connection: string }) {
-  const owner = useStore((s) => s.connections.find((c) => c.name === connection));
-  const [read, setLive] = useState<LiveRead | null>(null);
-  const [failure, setError] = useState<LiveError | null>(null);
-  const state = read && read.owner === owner ? read.value : null;
-  const error = failure && failure.owner === owner ? failure.value : null;
-  const census = useMemo(() => liveSessionPresentation(state), [state]);
-  const [paused, setPaused] = useState(false);
+function LiveSessions({ connection, engine }: { connection: string; engine: Engine }) {
   const [showIdle, setShowIdle] = useState(false);
   const [censusOpen, setCensusOpen] = useState(false);
-  const [refresh, setRefresh] = useState(0);
   const [tab, setTab] = useState<Tab>(rememberedTab);
-  const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.hidden);
-  const [history, setHistory] = useState<Sample[]>([]);
-  const [located, setLocated] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  const engine = owner?.engine;
-  const canDeadlocks = engine ? engineFacts(engine).abilities.deadlocks : false;
+  const canDeadlocks = engineFacts(engine).abilities.deadlocks;
   const activeTab: Tab = canDeadlocks ? tab : "sessions";
   const recentDeadlocks = useStore((s) => databaseDeadlockGraphCount(currentReport(s)?.snapshot.deadlocks));
-  const tableRef = useRef<HTMLDivElement>(null);
-  const stopped = paused || hidden || activeTab !== "sessions";
-  const stoppedRef = useRef(stopped);
-  stoppedRef.current = stopped;
-  const [watching, setWatching] = useState<string | null>(null);
+  const { state, failure, census, history, age, paused, hidden, togglePolling, returningToSessions, refresh } =
+    useLiveSessions(connection, activeTab === "sessions");
+  const error = failure?.error;
+  const detail = useSessionDetail(census, activeTab === "sessions");
+  const { tableRef, located, locate } = useSessionLocation();
 
-  const requestedRead = useRef(false);
   const requestedDeadlocks = useRef(false);
   const takeDeadlockRequest = useCallback(() => {
     const askedFor = requestedDeadlocks.current;
     requestedDeadlocks.current = false;
     return askedFor;
   }, []);
-  const togglePolling = () => {
-    if (paused && !hidden && activeTab === "sessions") requestedRead.current = true;
-    setPaused(!paused);
-  };
   useHotkeys({ " ": togglePolling });
 
   const chooseTab = (next: Tab) => {
     if (next !== activeTab) {
       const sessions = next === "sessions";
-      requestedRead.current = sessions && !paused && !hidden;
+      if (sessions) returningToSessions();
       requestedDeadlocks.current = !sessions;
     }
     setTab(next);
     remember(TAB_KEY, next);
   };
 
-  // Polling stops while the window is hidden; the freshness label says so.
-  useEffect(() => {
-    const onVisibility = () => setHidden(document.hidden);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, []);
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    if (!state) return;
-    const { active, blocked } = census;
-    setHistory((h) => [...h.slice(-(HISTORY - 1)), { at: Date.now(), active, blocked }]);
-  }, [state, census]);
-
-  // `state` only gates the first read; depending on it would restart the timer on every tick.
-  const hasRead = useEffectEvent(() => state != null);
-  useEffect(() => {
-    // The first read always happens; after that, polling stops while paused, hidden, or on Deadlocks.
-    if (stopped && hasRead()) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = async (askedFor = false) => {
-      try {
-        const client = await api();
-        if (cancelled) return;
-        const next = await client.live(connection, askedFor);
-        if (cancelled) return;
-        setLive({ owner, value: next });
-        setError(null);
-      } catch (e) {
-        if (cancelled) return;
-        const { error, nativeDetail } = operationError(e);
-        setError({ owner, value: error, nativeDetail: askedFor ? nativeDetail : undefined });
-        // An engine that can't answer won't answer on the next tick either.
-        if (error.code === "unsupported") return;
-      }
-      if (!cancelled && !stoppedRef.current) timer = setTimeout(tick, REFRESH_MS);
-    };
-    const askedFor = !stopped && requestedRead.current;
-    requestedRead.current = false;
-    void tick(askedFor);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [connection, owner, stopped, refresh]);
-
-  const locate = (id: string) => {
-    setLocated(id);
-    tableRef.current?.querySelector(`[data-session="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    setTimeout(() => setLocated((l) => (l === id ? null : l)), 1800);
-  };
-
   const interrupt = async (request: SessionActionRequest): Promise<SessionActionOutcome> => {
     const outcome = await (await api()).interruptSession(request, true);
-    setRefresh((n) => n + 1);
+    refresh();
     return outcome;
   };
   const actions = error ? [] : state?.session_actions ?? [];
@@ -198,9 +120,6 @@ function LiveSessions({ connection }: { connection: string }) {
   const visible = sessions.filter((s) => showIdle || !census.isIdle(s) || s.blocked_by || heads.includes(s.id));
   const chains = state?.blocking?.chains ?? [];
   const activeNow = census.active;
-  const watched = sessions.find((session) => sessionPresentationKey(session) === watching);
-  const progressSession = watched && census.canInspect(watched) ? watched.id : null;
-  const age = state ? Math.max(0, Math.round((now - Date.parse(state.taken_at)) / 1000)) : null;
   const freshness = paused
     ? t("ui.live.paused")
     : hidden
@@ -249,7 +168,7 @@ function LiveSessions({ connection }: { connection: string }) {
           </>
         )}
       </div>
-      {activeTab === DEADLOCK_GRAPHS_TAB && engine ? (
+      {activeTab === DEADLOCK_GRAPHS_TAB ? (
         <Suspense fallback={<div className="empty"><div className="spinner" /></div>}>
           <Deadlocks connection={connection} engine={engine} takeOpenRequest={takeDeadlockRequest} />
         </Suspense>
@@ -296,7 +215,7 @@ function LiveSessions({ connection }: { connection: string }) {
       )}
       {state?.notes?.length ? <details className="notice"><summary>{t("ui.live.limitations", { count: String(state.notes.length) })}</summary>{state.notes.map((note) => <p key={note}>{note}</p>)}</details> : null}
       {state?.session_census && censusOpen && <div id="live-census" className="live-census"><SessionCensus report={state.session_census} /></div>}
-      <div className="table-wrap" ref={tableRef} style={progressSession ? { flex: "0 1 auto", maxHeight: "34%" } : undefined}>
+      <div className="table-wrap" ref={tableRef} style={detail.selected ? { flex: "0 1 auto", maxHeight: "34%" } : undefined}>
         <table className="grid">
           <thead>
             <tr>
@@ -314,7 +233,7 @@ function LiveSessions({ connection }: { connection: string }) {
           </thead>
           <tbody>
             {visible.map((s) => (
-              <SessionRow key={sessionPresentationKey(s)} connection={connection} route={route} session={s} isHead={heads.includes(s.id)} idleInTransaction={idleInTransaction.has(s.id)} located={located === s.id} actions={actions} onInterrupt={interrupt} progressAvailable={census.canInspect(s)} open={progressSession != null && watching === sessionPresentationKey(s)} onOpen={() => setWatching((w) => (w === sessionPresentationKey(s) ? null : sessionPresentationKey(s)))} />
+              <SessionRow key={sessionPresentationKey(s)} connection={connection} route={route} session={s} isHead={heads.includes(s.id)} idleInTransaction={idleInTransaction.has(s.id)} located={located === s.id} actions={actions} onInterrupt={interrupt} progressAvailable={census.canInspect(s)} open={detail.selected === s} onOpen={() => detail.toggle(s)} />
             ))}
           </tbody>
         </table>
@@ -325,11 +244,11 @@ function LiveSessions({ connection }: { connection: string }) {
           </div>
         )}
       </div>
-      {progressSession && (
+      {detail.selected && (
         <Suspense fallback={null}>
-          <QueryProgressPanel connection={connection} session={progressSession} onClose={() => setWatching(null)} />
+          <QueryProgressPanel key={sessionPresentationKey(detail.selected)} connection={connection} session={detail.selected.id} onClose={detail.close} />
         </Suspense>
-          )}
+      )}
         </>
       )}
     </div>
@@ -351,7 +270,7 @@ function Sparkline({ samples }: { samples: Sample[] }) {
   const anyBlocked = samples.some((s) => s.blocked > 0);
   const area = `${line("active")} L ${svgPoint(x(samples.length - 1), h)} L ${svgPoint(x(0), h)} Z`;
   const blockedPeak = Math.max(...samples.map((s) => s.blocked));
-  const sparkMinutes = Math.round((samples.length * REFRESH_MS) / 60000) || 1;
+  const sparkMinutes = Math.max(1, Math.round((samples.at(-1)!.at - samples[0]!.at + LIVE_REFRESH_MS) / 60000));
   return (
     <svg className="live-spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={anyBlocked
       ? t("ui.live.spark.label_blocked", { n: sparkMinutes, minutes: String(sparkMinutes), peak: String(peak), blocked: String(blockedPeak) })
