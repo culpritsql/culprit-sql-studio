@@ -1,6 +1,7 @@
 //! Snapshot orchestration: collect independent source groups and account for their coverage once.
 use super::{
     catalog::{columns, foreign_keys, indexes, measure_innodb_catalog, replica_role, settings, tables},
+    digest_status::ServerDigestStatus,
     probe::probe,
     workload::collect_workload,
 };
@@ -70,7 +71,12 @@ async fn acquire_with_event_validation(
     };
     let db = probe.database.clone();
     // Metadata readers share one native owner. A scan does not multiply pressure with parallel source connections.
-    let workload = collect_workload(&mut reader, host, &probe, options).await;
+    let digest_status = if probe.performance_schema {
+        ServerDigestStatus::read(&mut reader).await
+    } else {
+        ServerDigestStatus::default()
+    };
+    let workload = collect_workload(&mut reader, host, &probe, options, &digest_status).await;
     let tables_result = tables(&mut reader, &db).await;
     let columns_result = columns(&mut reader, &db).await;
     let indexes_result = indexes(&mut reader, &db, &probe).await;
@@ -160,7 +166,11 @@ async fn acquire_with_event_validation(
     if !waits_out.is_empty() {
         coverage.delivered(Capability::WaitStats);
     }
-    let settings_out = coverage.read_rows(&sources::SETTINGS, settings_result).unwrap_or_default();
+    let mut settings_out = coverage.read_rows(&sources::SETTINGS, settings_result).unwrap_or_default();
+    if digest_status.partial {
+        coverage.note("workload", culprit_model::message!("provider.mysql.workload.digest_status_partial"));
+    }
+    settings_out.extend(digest_status.settings());
     let pressure_out = Some(pressure);
     let (waits, wait_categories) = if waits_out.is_empty() {
         (source_waits, std::collections::BTreeMap::new())

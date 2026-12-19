@@ -1,10 +1,9 @@
 //! Database catalog, usage counters, configuration and replication role. No plan capture or scan orchestration.
 use crate::catalog::{
-    CatalogRow, INDEX_USAGE_SQL, INNODB_PAGE_SIZE_SQL, IndexPages, InnoDbDictionary, InnoDbLeaf,
-    STATEMENT_STATUS_CONSUMERS_SQL, TABLE_ENGINES, TABLE_FULL_SCAN_SQL, TABLE_IO_SUMMARY_SQL, UNTRACKED_STATEMENTS_SQL,
-    USERSTAT_INDEX_SQL, USERSTAT_TABLE_SQL, WARNING_COUNT_SQL, decode_consumer_status_settings,
-    decode_untracked_statement_settings, index_definition_sql, innodb_analyze_times_query,
-    innodb_dictionary_limited_query, innodb_index_pages_query, innodb_leaves_query, innodb_schema_path,
+    CatalogRow, INDEX_USAGE_SQL, INNODB_PAGE_SIZE_SQL, IndexPages, InnoDbDictionary, InnoDbLeaf, TABLE_ENGINES,
+    TABLE_FULL_SCAN_SQL, TABLE_IO_SUMMARY_SQL, USERSTAT_INDEX_SQL, USERSTAT_TABLE_SQL, WARNING_COUNT_SQL,
+    index_definition_sql, innodb_analyze_times_query, innodb_dictionary_limited_query, innodb_index_pages_query,
+    innodb_leaves_query, innodb_schema_path,
 };
 use crate::reads::session::Value;
 use crate::{
@@ -459,29 +458,7 @@ pub async fn settings(conn: &mut impl crate::reads::session::QueryRead, flavor: 
             settings.push(setting);
         }
     }
-    // Existing optional status work remains a separate scan source, never part of the guarded Settings body.
-    settings.extend(statement_status(conn).await);
     Ok(settings)
-}
-
-/// Whether performance_schema keeps up with the workload: digests it had no room for, statements lumped into the
-/// overflow row, and the consumer that has to be on for digests at all. Best effort; each part may be unreadable.
-async fn statement_status(conn: &mut impl crate::reads::session::QueryRead) -> Vec<Setting> {
-    let mut out = Vec::new();
-    let status =
-        |name: &str, value: String| Setting { name: name.into(), value, default_value: None, scope: "status".into() };
-    if let Ok(found) = vars::status(conn, &["Performance_schema_digest_lost"]).await
-        && let Some(lost) = found.get("Performance_schema_digest_lost")
-    {
-        out.push(status("performance_schema_digest_lost", lost.to_string()));
-    }
-    if let Ok(Some(r)) = query_one(conn, UNTRACKED_STATEMENTS_SQL).await {
-        out.extend(decode_untracked_statement_settings(&r));
-    }
-    if let Ok(rows) = query(conn, STATEMENT_STATUS_CONSUMERS_SQL).await {
-        out.extend(decode_consumer_status_settings(&rows));
-    }
-    out
 }
 
 #[cfg(test)]

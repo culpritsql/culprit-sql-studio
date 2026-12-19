@@ -734,7 +734,13 @@ fn autovacuum_scale_names_the_biggest_table() {
             t.rows = Some(30_000_000.0 + s.tables.len() as f64);
             s.tables.push(t);
         }
-        all.extend(only(&s, "config:autovacuum-scale"));
+        let selected = only(&s, "config:autovacuum-scale");
+        s.tables.reverse();
+        assert_eq!(
+            selected[0].fix.as_ref().unwrap().sql,
+            only(&s, "config:autovacuum-scale")[0].fix.as_ref().unwrap().sql
+        );
+        all.extend(selected);
     }
     pin(
         "config_postgres_autovacuum_scale",
@@ -742,22 +748,22 @@ fn autovacuum_scale_names_the_biggest_table() {
         &all,
         r#"id: config:autovacuum-scale · Low · Medium · score 6.4 · share None
 title: Autovacuum waits for 20% of orders to change before cleaning it
-summary: autovacuum_vacuum_scale_factor is 0.2: public.orders (20.0M rows, with updates and deletes) is only vacuumed after about 4.0M rows change, so dead rows pile up between runs and each run is long.
+summary: With autovacuum_vacuum_scale_factor at 0.2, the update and delete threshold for public.orders (20.0M rows) is about 4.0M rows. Dead rows can accumulate between runs.
 impact: Setting
 fix: Lower it for the big tables only.
-sql: ALTER TABLE public.orders SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);
+sql: ALTER TABLE public.orders SET (autovacuum_vacuum_scale_factor = 0.01);
 verify: Re-scan: the tables have their own scale factor and this finding is gone.
 
 id: config:autovacuum-scale · Low · Medium · score 6.4 · share None
 title: Autovacuum waits for 20% of orders_6 to change before cleaning it
-summary: autovacuum_vacuum_scale_factor is 0.2: public.orders_6 (30.0M rows, with updates and deletes) is only vacuumed after about 6.0M rows change, so dead rows pile up between runs and each run is long.
+summary: With autovacuum_vacuum_scale_factor at 0.2, the update and delete threshold for public.orders_6 (30.0M rows) is about 6.0M rows. Dead rows can accumulate between runs.
 impact: Setting
 fix: Lower it for the big tables only.
-sql: ALTER TABLE public.orders SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);
-ALTER TABLE public.customers SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);
-ALTER TABLE public.order_items SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);
-ALTER TABLE public.products SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);
-ALTER TABLE public.events SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);
+sql: ALTER TABLE public.orders_6 SET (autovacuum_vacuum_scale_factor = 0.01);
+ALTER TABLE public.orders_5 SET (autovacuum_vacuum_scale_factor = 0.01);
+ALTER TABLE public.events SET (autovacuum_vacuum_scale_factor = 0.01);
+ALTER TABLE public.products SET (autovacuum_vacuum_scale_factor = 0.01);
+ALTER TABLE public.order_items SET (autovacuum_vacuum_scale_factor = 0.01);
 verify: Re-scan: the tables the SQL changed have their own scale factor and drop out of this finding; the next ones it names need the same change."#,
     );
 }
@@ -1313,6 +1319,40 @@ verify: Re-scan after the server has restarted with the change: this finding is 
 }
 
 #[test]
+fn mysql_digest_loss_does_not_depend_on_the_database_total_or_invent_missing_counters() {
+    const ID: &str = "config:performance_schema_digests_size";
+    let mut snapshot = fixture("mysql-demo.json");
+    snapshot
+        .settings
+        .retain(|s| !matches!(s.name.as_str(), "performance_schema_digest_lost" | "performance_schema.untracked_ms"));
+    snapshot.workload.as_mut().unwrap().untracked_time_ms = None;
+    assert!(only(&snapshot, ID).is_empty());
+    set(&mut snapshot, "performance_schema.untracked_ms", "25000");
+    let first = only(&snapshot, ID).pop().unwrap();
+    assert_eq!(first.metrics.len(), 1);
+    assert_eq!(first.metrics[0].value, 25_000.0);
+    assert_eq!(first.metrics[0].unit, culprit_model::Unit::Ms);
+    assert!(first.fix.as_ref().unwrap().sql.is_none());
+    snapshot.workload.as_mut().unwrap().total_time_ms *= 10.0;
+    let second = only(&snapshot, ID).pop().unwrap();
+    assert_eq!(second.severity, first.severity);
+    assert_eq!(second.actionability, first.actionability);
+    assert_eq!(second.metrics, first.metrics);
+    set(&mut snapshot, "performance_schema_digest_lost", "0");
+    let zero = only(&snapshot, ID).pop().unwrap();
+    assert_eq!(zero.metrics.len(), 2);
+    assert_eq!(zero.metrics[0].value, 0.0);
+    assert_eq!(zero.metrics[0].unit, culprit_model::Unit::Count);
+    set(&mut snapshot, "performance_schema.untracked_ms", "0");
+    assert!(only(&snapshot, ID).is_empty());
+    snapshot.settings.retain(|s| s.name != "performance_schema.untracked_ms");
+    set(&mut snapshot, "performance_schema_digest_lost", "42");
+    let count = only(&snapshot, ID).pop().unwrap();
+    assert_eq!(count.metrics.len(), 1);
+    assert_eq!(count.metrics[0].value, 42.0);
+}
+
+#[test]
 fn mysql_digests_say_what_they_lose() {
     let mut s = fixture("mysql-demo.json");
     set(&mut s, "performance_schema.consumer.statements_digest", "NO");
@@ -1331,9 +1371,8 @@ fn mysql_digests_say_what_they_lose() {
         SignalScope::SinceStartup,
     ));
     let mut all = config(&s);
-    // Untracked time in the anonymous row, on a managed server; and waits that make it Medium.
-    let total = s.workload.as_ref().unwrap().total_time_ms;
-    set(&mut s, "performance_schema.untracked_ms", &format!("{}", total * 0.5));
+    // A server-wide time remains an absolute measurement, including on managed servers.
+    set(&mut s, "performance_schema.untracked_ms", "25000");
     set(&mut s, "performance_schema_digests_size", "-1");
     {
         let server = &mut s.server;
@@ -1366,17 +1405,13 @@ sql: UPDATE performance_schema.setup_consumers SET ENABLED = 'YES' WHERE NAME = 
 verify: Re-scan once the change has taken effect: this finding is gone.
 
 id: config:performance_schema_digests_size · Low · High · score 6.4 · share None
-title: performance_schema ran out of room for statement digests
-summary: Its digest table holds 10000 statements and is full: 1.2K new statements were lumped into one anonymous row. Those statements are invisible to per-query analysis. It usually means the app sends many distinct statements (generated SQL, unparameterized literals).
+title: The server lost statement digest detail
+summary: Performance Schema could not track all statements separately. The anonymous row covers the entire server. The share of statement time lost for this database is unknown.
 impact: Setting
-metric: Digests lost: 1200 Count
-fix: Raise the table size and truncate the summary to start fresh. Set it in the server configuration (my.cnf) and restart.
-sql: -- In the server configuration (my.cnf), then restart:
-[mysqld]
-performance_schema_digests_size = 50000
--- or start over now:
-TRUNCATE TABLE performance_schema.events_statements_summary_by_digest;
-verify: Re-scan after the restart: no digests lost, and no statement time left in the anonymous row. After a truncate alone, compare the lost count between two scans: it should stop growing.
+metric: Digests lost on the server: 1200 Count
+metric: Unattributed server time: 0 Ms
+fix: Review digest usage and statement patterns across the server before changing performance_schema_digests_size.
+verify: Compare the server counters across two scans under normal load without a reset. Check whether more statements enter the anonymous row.
 
 id: config:max_digest_length · Low · Medium · score 6.4 · share None
 title: 3 statements are cut off at 1,024 characters
@@ -1399,16 +1434,14 @@ metric: Buffer pool free-page waits: 500 Count
 fix: If the buffer pool is undersized for the working set, grow innodb_buffer_pool_size; if write bursts dirty pages faster than background flushing cleans them, raise innodb_io_capacity (and innodb_io_capacity_max) to match the storage's IOPS.
 verify: Compare Innodb_buffer_pool_wait_free between two scans under normal write load: it should stop growing.
 
-id: config:performance_schema_digests_size · Medium · High · score 17.6 · share None
-title: performance_schema ran out of room for statement digests
-summary: Its digest table holds -1 statements and is full: 1.2K new statements were lumped into one anonymous row, which holds 33% of statement time. Those statements are invisible to per-query analysis. It usually means the app sends many distinct statements (generated SQL, unparameterized literals).
+id: config:performance_schema_digests_size · Low · High · score 6.4 · share None
+title: The server lost statement digest detail
+summary: Performance Schema could not track all statements separately. The anonymous row covers the entire server. The share of statement time lost for this database is unknown.
 impact: Setting
-metric: Digests lost: 1200 Count
-metric: Untracked time: 0.33333333333333337 Ratio
-fix: Raise the table size and truncate the summary to start fresh. Set performance_schema_digests_size to 50000 in the instance's DB parameter group. It takes effect after a reboot.
-sql: -- Start over now:
-TRUNCATE TABLE performance_schema.events_statements_summary_by_digest;
-verify: Re-scan after the restart: no digests lost, and no statement time left in the anonymous row. After a truncate alone, compare the lost count between two scans: it should stop growing.
+metric: Digests lost on the server: 1200 Count
+metric: Unattributed server time: 25000 Ms
+fix: Review digest usage and statement patterns across the server before changing performance_schema_digests_size.
+verify: Compare the server counters across two scans under normal load without a reset. Check whether more statements enter the anonymous row.
 
 id: config:max_digest_length · Low · Medium · score 6.4 · share None
 title: 3 statements are cut off at 1,024 characters

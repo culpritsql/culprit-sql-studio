@@ -105,8 +105,6 @@ pub const STATEMENT_CONSUMERS_SQL: &str =
 pub const OVERFLOW_CALLS_SQL: &str =
     "SELECT COUNT_STAR AS calls FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST IS NULL";
 
-pub const UNTRACKED_TIME_SQL: &str = "SELECT SUM_TIMER_WAIT AS total_ps FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST IS NULL";
-
 pub const DISABLED_STATEMENT_CONSUMERS_SQL: &str = "SELECT NAME AS name FROM performance_schema.setup_consumers
       WHERE NAME IN ('events_statements_current', 'events_statements_history_long') AND ENABLED = 'NO'";
 

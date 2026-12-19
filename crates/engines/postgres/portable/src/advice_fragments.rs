@@ -53,6 +53,7 @@ culprit_model::declare_advice_fragments! {
         SETTING_ON => "on",
         TRACK_TOP => "top",
         AUTOVACUUM_TABLE => "ALTER TABLE ",
+        AUTOVACUUM_SCALE => " SET (autovacuum_vacuum_scale_factor = 0.01);",
         AUTOVACUUM_THRESHOLDS => " SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);",
         SET_SHARED_BUFFERS => "-- A quarter of the server's memory (4GB on a 16 GB server); takes effect after a restart.\nALTER SYSTEM SET shared_buffers = '<a quarter of RAM>';",
         JIT_ROLE_OFF => "-- For the role the application connects as (takes effect on its next connections):\nALTER ROLE <app_role> SET jit = off;",

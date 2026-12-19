@@ -17,7 +17,7 @@
   "check.config.autovacuum.summary": "Dead rows from updates and deletes are never cleaned up automatically, tables and indexes keep growing, planner statistics go stale, and transaction-ID wraparound becomes a real risk.",
   "check.config.autovacuum.title": "Autovacuum is off",
   "check.config.autovacuum_scale.fix": "Lower it for the big tables only.",
-  "check.config.autovacuum_scale.summary": "autovacuum_vacuum_scale_factor is {factor}: {table} ({rows} rows, with updates and deletes) is only vacuumed after about {changed} rows change, so dead rows pile up between runs and each run is long.",
+  "check.config.autovacuum_scale.summary": "With autovacuum_vacuum_scale_factor at {factor}, the update and delete threshold for {table} ({rows} rows) is about {changed} rows. Dead rows can accumulate between runs.",
   "check.config.autovacuum_scale.title": "Autovacuum waits for {share} of {table} to change before cleaning it",
   "check.config.autovacuum_scale.verify.gone": "Re-scan: the tables have their own scale factor and this finding is gone.",
   "check.config.autovacuum_scale.verify.more_tables": "Re-scan: the tables the SQL changed have their own scale factor and drop out of this finding; the next ones it names need the same change.",

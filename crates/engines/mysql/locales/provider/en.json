@@ -207,6 +207,7 @@
   "provider.mysql.wait_sample.nothing_seen": "No enabled wait instrument recorded anything and no session was busy. Many instruments are off by default; enable them in performance_schema.setup_instruments to see more.",
   "provider.mysql.wait_sample.performance_schema_off": "performance_schema is off, so the server times no waits; these come from sampling what each busy session was doing once a second.",
   "provider.mysql.wait_sample.whole_server": "These wait and connection counters cover the whole server, including other databases. They do not establish pressure in the selected database.",
+  "provider.mysql.workload.digest_status_partial": "Some server digest counters or instrumentation settings were unavailable. Their values remain unknown.",
   "provider.mysql.workload.digests_full": "performance_schema's digest table is full (performance_schema_digests_size), so {time} of statement time across the server went into one catch-all row and isn't in these totals: shares are of the time it could attribute.",
   "provider.mysql.workload.distributions_partial": "Some runtime distribution observations could not be read or validated. Independent statement statistics and valid distribution observations are retained.",
   "provider.native_failures.not_requested": "Native failure details were not requested.",

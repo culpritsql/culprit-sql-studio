@@ -18,6 +18,7 @@ use crate::{
 const EXTRA_CONFIGURATION_NAMES: &[&str] = &["read_only", "thread_cache_size", "wsrep_on"];
 const EXTRA_STATUS_NAMES: &[&str] = &["Innodb_row_lock_time_avg", "Performance_schema_digest_lost"];
 pub const DIGEST_LOST: &str = "performance_schema_digest_lost";
+pub const UNTRACKED_MS: &str = "performance_schema.untracked_ms";
 pub const NON_CONFIG_SETTINGS: &[&str] = &[DIGEST_LOST];
 
 pub const SOURCE: &str = "global-variables";
@@ -43,9 +44,9 @@ pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {
         }
         "status" => matches!(
             name,
-            "performance_schema_digest_lost"
+            DIGEST_LOST
                 | "performance_schema.untracked_statements"
-                | "performance_schema.untracked_ms"
+                | UNTRACKED_MS
                 | "performance_schema.consumer.statements_digest"
                 | "performance_schema.consumer.events_statements_current"
                 | "performance_schema.consumer.global_instrumentation"

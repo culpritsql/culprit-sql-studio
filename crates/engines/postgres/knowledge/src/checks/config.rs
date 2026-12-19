@@ -80,18 +80,99 @@ fn statement_evictions(base: &SnapshotBase) -> Option<Case<'_>> {
     Some(Case::StatementsEvicted { evicted, since, severity })
 }
 
+const MAX_VACUUM_TARGETS: usize = 5;
+
+#[derive(Clone, Copy)]
+struct VacuumTarget<'s> {
+    table: &'s TableStat,
+    rows: f64,
+    trigger: f64,
+}
+
+/// Both the headline and the SQL start with the largest table eligible for the proposed setting.
+#[derive(Clone)]
+pub struct VacuumScaleAdvice<'s> {
+    configured_factor: String,
+    largest: VacuumTarget<'s>,
+    additional: Vec<&'s TableStat>,
+    more_tables: bool,
+}
+
+impl<'s> VacuumScaleAdvice<'s> {
+    fn select(tables: &'s [TableStat], configuration: &PostgresConfigurationAdvice) -> Option<Self> {
+        use crate::autovacuum::{self, Autovacuum};
+
+        let configured = configuration.setting(autovacuum::SCALE_FACTOR)?;
+        let factor = configured.value.trim().parse::<f64>().ok()?;
+        let mut targets: Vec<_> = tables
+            .iter()
+            .filter(|table| autovacuum::server_scale_applies(table, Some(factor)))
+            .filter_map(|table| {
+                let rows = table.rows?;
+                let maintenance = Autovacuum::new(autovacuum::options(table), &configuration.settings);
+                let trigger = maintenance.reducible_trigger(rows)?;
+                Some(VacuumTarget { table, rows, trigger })
+            })
+            .collect();
+        targets.sort_unstable_by(|a, b| {
+            b.rows
+                .total_cmp(&a.rows)
+                .then_with(|| a.table.schema.cmp(&b.table.schema))
+                .then_with(|| a.table.name.cmp(&b.table.name))
+        });
+        let more_tables = targets.len() > MAX_VACUUM_TARGETS;
+        let mut selected = targets.into_iter().take(MAX_VACUUM_TARGETS);
+        Some(Self {
+            configured_factor: configured.value.clone(),
+            largest: selected.next()?,
+            additional: selected.map(|target| target.table).collect(),
+            more_tables,
+        })
+    }
+
+    fn words(&self) -> Words {
+        let VacuumTarget { table, rows, trigger } = self.largest;
+        let targets = std::iter::once(table).chain(self.additional.iter().copied());
+        let sql = AdviceSql::join(
+            targets.map(|target| {
+                let mut sql = AdviceSql::builder();
+                sql.fragment(frag::AUTOVACUUM_TABLE)
+                    .qualified_object(
+                        &[&target.schema, &target.name],
+                        &frag::ADVICE_SYNTAX,
+                        AdviceIdentifierQuote::Engine,
+                    )
+                    .fragment(frag::AUTOVACUUM_SCALE);
+                sql.build()
+            }),
+            frag::family::NEWLINE,
+        );
+        let mut words = setting_words(
+            t!("check.config.autovacuum_scale.title", share = format::percent(trigger / rows), table = &table.name),
+            t!(
+                "check.config.autovacuum_scale.summary",
+                factor = &self.configured_factor,
+                table = table.qualified(),
+                rows = format::count(rows),
+                changed = format::count(trigger)
+            ),
+            Fix { summary: t!("check.config.autovacuum_scale.fix"), sql: sql.map(SuggestedSql::advice), cost: None },
+        );
+        words.verify = vec![if self.more_tables {
+            t!("check.config.autovacuum_scale.verify.more_tables")
+        } else {
+            t!("check.config.autovacuum_scale.verify.gone")
+        }];
+        words
+    }
+}
+
 /// What PostgreSQL's settings establish, one finding each.
 #[derive(Clone)]
 pub enum Case<'s> {
     TrackIoTiming,
     AutovacuumOff,
-    /// Big tables that churn and follow the server's scale factor (`factor`), the biggest first in `biggest`.
-    AutovacuumScale {
-        factor: f64,
-        configured_factor: String,
-        big: Vec<&'s TableStat>,
-        biggest: &'s TableStat,
-    },
+    AutovacuumScale(VacuumScaleAdvice<'s>),
     StatementsNotTracked,
     /// pg_stat_statements ran out of room: its evictions, and the rounds since the scan the count is read against.
     StatementsEvicted {
@@ -130,26 +211,8 @@ fn health<'s>(base: &'s SnapshotBase, configuration: Option<&PostgresConfigurati
         out.push(Case::AutovacuumOff);
     }
 
-    // Big tables that churn and still follow the server's scale factor. A table that only grows (no updates or
-    // deletes) leaves no dead rows for the factor to wait for, and one with its own factor isn't following it.
-    let configured_factor = configuration.and_then(|read| read.setting(crate::autovacuum::SCALE_FACTOR));
-    let factor = configured_factor.and_then(|setting| setting.value.trim().parse::<f64>().ok());
-    let big: Vec<&TableStat> =
-        fields.tables.iter().filter(|t| crate::autovacuum::server_scale_applies(t, factor)).collect();
-    if let Some(factor) = factor
-        && !big.is_empty()
-    {
-        let biggest = big
-            .iter()
-            .copied()
-            .max_by(|a, b| a.rows.unwrap_or(0.0).total_cmp(&b.rows.unwrap_or(0.0)))
-            .expect("non-empty");
-        out.push(Case::AutovacuumScale {
-            factor,
-            configured_factor: configured_factor.expect("a parsed factor has its original value").value.clone(),
-            biggest,
-            big,
-        });
+    if let Some(advice) = configuration.and_then(|read| VacuumScaleAdvice::select(&fields.tables, read)) {
+        out.push(Case::AutovacuumScale(advice));
     }
 
     if value(base, &["pg_stat_statements.track"]).is_some_and(|v| v.eq_ignore_ascii_case("none")) {
@@ -219,7 +282,7 @@ fn evidence<'s>(
     let (key, metrics) = match &case {
         Case::TrackIoTiming => (crate::settings::IO_TIMING, vec![]),
         Case::AutovacuumOff => ("autovacuum", vec![]),
-        Case::AutovacuumScale { .. } => ("autovacuum-scale", vec![]),
+        Case::AutovacuumScale(_) => ("autovacuum-scale", vec![]),
         Case::StatementsNotTracked => ("pg_stat_statements.track", vec![]),
         Case::StatementsEvicted { evicted, since, .. } => {
             let count = |value| MetricEvidence { key: None, value: MetricValue::Number { value, unit: Unit::Count } };
@@ -285,45 +348,7 @@ fn words<P, C, V, W>(
                 },
             )
         }
-        Case::AutovacuumScale { factor, ref configured_factor, ref big, biggest } => {
-            let rows = biggest.rows.unwrap_or(0.0);
-            let mut words = setting_words(
-                t!("check.config.autovacuum_scale.title", share = format::percent(factor), table = &biggest.name),
-                t!(
-                    "check.config.autovacuum_scale.summary",
-                    factor = configured_factor,
-                    table = biggest.qualified(),
-                    rows = format::count(rows),
-                    changed = format::count(rows * factor)
-                ),
-                Fix {
-                    summary: t!("check.config.autovacuum_scale.fix"),
-                    sql: AdviceSql::join(
-                        big.iter().take(5).map(|table| {
-                            let mut sql = AdviceSql::builder();
-                            sql.fragment(frag::AUTOVACUUM_TABLE)
-                                .qualified_object(
-                                    &[&table.schema, &table.name],
-                                    &frag::ADVICE_SYNTAX,
-                                    AdviceIdentifierQuote::Engine,
-                                )
-                                .fragment(frag::AUTOVACUUM_THRESHOLDS);
-                            sql.build()
-                        }),
-                        frag::family::NEWLINE,
-                    )
-                    .map(SuggestedSql::advice),
-                    cost: None,
-                },
-            );
-            // The SQL names the five biggest: more tables may follow the server's factor after it.
-            words.verify = vec![if big.len() > 5 {
-                t!("check.config.autovacuum_scale.verify.more_tables")
-            } else {
-                t!("check.config.autovacuum_scale.verify.gone")
-            }];
-            words
-        }
+        Case::AutovacuumScale(ref advice) => advice.words(),
         Case::StatementsNotTracked => {
             let change = setting_change(
                 server,
@@ -747,6 +772,43 @@ culprit_check_kit::diagnose!(PostgresConfigDiagnosis);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scale_advice_uses_the_effective_trigger_and_breaks_size_ties_by_qualified_name() {
+        use culprit_model::catalog::Setting;
+        let setting = |name: &str, value: &str| Setting {
+            name: name.into(),
+            value: value.into(),
+            default_value: None,
+            scope: "server".into(),
+        };
+        let mut read = PostgresConfigurationAdvice {
+            settings: vec![
+                setting("autovacuum_vacuum_scale_factor", "0.2"),
+                setting("autovacuum_vacuum_max_threshold", "1000"),
+                setting("autovacuum", "on"),
+            ],
+            limitations: Vec::new(),
+        };
+        let tables = [("b", "orders"), ("a", "sales"), ("a", "orders")].map(|(schema, name)| {
+            serde_json::from_value(serde_json::json!({
+                "schema": schema, "name": name, "has_primary_key": true,
+                "rows": 10_000_000.0, "updates": 200_000.0
+            }))
+            .unwrap()
+        });
+        assert!(VacuumScaleAdvice::select(&tables, &read).is_none());
+        read.settings[1].value = "900000".into();
+        let advice = VacuumScaleAdvice::select(&tables, &read).unwrap();
+        assert_eq!(advice.largest.table.qualified(), "a.orders");
+        assert_eq!(advice.largest.trigger, 900_000.0);
+        assert_eq!(advice.additional[0].qualified(), "a.sales");
+        assert_eq!(advice.additional[1].qualified(), "b.orders");
+        read.settings[2].value = "off".into();
+        assert!(VacuumScaleAdvice::select(&tables, &read).is_none());
+        read.settings.clear();
+        assert!(VacuumScaleAdvice::select(&tables, &read).is_none());
+    }
 
     #[test]
     fn bytes_parses_postgres_pretty_units() {

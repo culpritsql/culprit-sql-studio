@@ -246,7 +246,7 @@ fn large_table_autovacuum_scale<'s>(snapshot: &'s SnapshotBase, behind: &[String
                 return None;
             }
             let maintenance = Autovacuum::new(autovacuum::options(t), &snapshot.fields().settings);
-            let trigger = maintenance.vacuum_trigger(live)?;
+            let trigger = maintenance.reducible_trigger(live)?;
             let factor = maintenance.vacuum_scale();
             if factor < 0.1 || trigger < 500_000.0 {
                 return None;

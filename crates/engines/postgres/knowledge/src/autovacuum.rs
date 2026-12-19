@@ -4,6 +4,8 @@ use culprit_model::catalog::{Setting, TableOptions, TableStat};
 const LARGE_TABLE_ROWS: f64 = 10_000_000.0;
 const MIN_CHURN_SHARE: f64 = 0.01;
 const EXPENSIVE_SCALE: f64 = 0.2;
+/// Printed by AUTOVACUUM_SCALE in the engine's static SQL vocabulary.
+const PROPOSED_SCALE: f64 = 0.01;
 pub(crate) const SCALE_FACTOR: &str = "autovacuum_vacuum_scale_factor";
 const DEFAULT_VACUUM_FACTOR: f64 = 0.2;
 const DEFAULT_ANALYZE_FACTOR: f64 = 0.1;
@@ -19,13 +21,15 @@ pub(crate) fn options(table: &TableStat) -> TableOptions<'_> {
 /// The configuration finding covers busy tables inheriting a costly server scale.
 /// A matching table must not also receive its own scale-factor finding.
 pub(crate) fn server_scale_applies(table: &TableStat, factor: Option<f64>) -> bool {
-    let Some(rows) = table.rows.filter(|rows| *rows >= LARGE_TABLE_ROWS) else {
+    let Some(rows) = table.rows.filter(|rows| rows.is_finite() && *rows >= LARGE_TABLE_ROWS) else {
         return false;
     };
-    let churn = table.updates.unwrap_or(0.0) + table.deletes.unwrap_or(0.0);
+    // A single measured counter can establish a lower bound. Missing counters alone establish no churn.
+    let measured: f64 =
+        [table.updates, table.deletes].into_iter().flatten().filter(|value| value.is_finite() && *value >= 0.0).sum();
     let options = options(table);
-    factor.is_some_and(|value| value >= EXPENSIVE_SCALE)
-        && (table.updates.is_none() && table.deletes.is_none() || churn >= rows * MIN_CHURN_SHARE)
+    factor.is_some_and(|value| value.is_finite() && value >= EXPENSIVE_SCALE)
+        && measured >= rows * MIN_CHURN_SHARE
         && options.number(SCALE_FACTOR).is_none()
         && !table_disabled(options)
 }
@@ -85,10 +89,19 @@ impl<'a> Autovacuum<'a> {
         if !self.enabled() {
             return None;
         }
+        Some(self.trigger_for_scale(live, self.vacuum_scale()))
+    }
+
+    /// The current threshold is relevant to scale advice only when the proposed change would lower it.
+    pub(crate) fn reducible_trigger(&self, live: f64) -> Option<f64> {
+        self.vacuum_trigger(live).filter(|current| self.trigger_for_scale(live, PROPOSED_SCALE) < *current)
+    }
+
+    fn trigger_for_scale(&self, live: f64, scale: f64) -> f64 {
         let base = self.number("autovacuum_vacuum_threshold").unwrap_or(DEFAULT_THRESHOLD);
-        let trigger = base + self.vacuum_scale() * live;
+        let trigger = base + scale * live;
         let maximum = self.number("autovacuum_vacuum_max_threshold").filter(|maximum| *maximum >= 0.0);
-        Some(maximum.map_or(trigger, |cap| trigger.min(cap)))
+        maximum.map_or(trigger, |cap| trigger.min(cap))
     }
 
     pub fn analyze_trigger(&self, live: f64) -> Option<f64> {
@@ -116,6 +129,8 @@ mod tests {
         }))
         .unwrap();
         assert!(!server_scale_applies(&table, None));
+        assert!(!server_scale_applies(&table, Some(0.2)));
+        table.updates = Some(100_000.0);
         assert!(server_scale_applies(&table, Some(0.2)));
         table.updates = Some(99_999.0);
         assert!(!server_scale_applies(&table, Some(0.2)));

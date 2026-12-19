@@ -58,9 +58,7 @@ impl CheckpointPressure<'_> {
 }
 
 pub fn inherits_expensive_autovacuum_scale(table: &TableStat, factor: Option<f64>) -> bool {
-    factor.is_some_and(f64::is_finite)
-        && table.rows.is_some_and(f64::is_finite)
-        && crate::autovacuum::server_scale_applies(table, factor)
+    crate::autovacuum::server_scale_applies(table, factor)
 }
 
 pub fn shared_buffers(shared: Option<f64>, data: f64, managed: bool, measured_slow_storage: bool) -> Option<Verdict> {

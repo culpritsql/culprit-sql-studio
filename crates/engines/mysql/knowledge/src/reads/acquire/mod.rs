@@ -2,6 +2,7 @@
 pub mod catalog;
 pub mod collect;
 pub mod deadlocks;
+mod digest_status;
 mod events;
 pub mod fingerprint;
 pub mod live;

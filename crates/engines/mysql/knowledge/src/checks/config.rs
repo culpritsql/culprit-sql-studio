@@ -31,9 +31,43 @@ fn is_on(value: &str) -> bool {
     matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
 }
 
+/// The anonymous digest and loss counter cover the entire server. Local database time cannot establish
+/// a share for either one. The two counters can also reset independently.
+#[derive(Clone, Copy)]
+pub struct ServerDigestLoss {
+    lost: Option<f64>,
+    untracked_ms: Option<f64>,
+}
+
+impl ServerDigestLoss {
+    fn observed(base: &SnapshotBase) -> Option<Self> {
+        let status = |name: &str| {
+            let mut readings = base.fields().settings.iter().filter(|setting| setting.name.eq_ignore_ascii_case(name));
+            let reading = readings.next()?;
+            (readings.next().is_none() && matches!(reading.scope.as_str(), "status" | "server"))
+                .then(|| reading.value.trim())
+        };
+        let lost = status(crate::settings::DIGEST_LOST)
+            .and_then(culprit_model::native_counters::exact_count)
+            .map(|count| count as f64);
+        let untracked_ms = status(crate::settings::UNTRACKED_MS)
+            .and_then(|value| value.parse::<f64>().ok())
+            .or_else(|| {
+                base.fields()
+                    .workload
+                    .as_ref()
+                    .filter(|workload| workload.kind() == Some(WorkloadKind::PerformanceSchema))?
+                    .untracked_time_ms
+            })
+            .filter(|ms| ms.is_finite() && *ms >= 0.0);
+        (lost.is_some_and(|count| count > 0.0) || untracked_ms.is_some_and(|ms| ms > 0.0))
+            .then_some(Self { lost, untracked_ms })
+    }
+}
+
 /// What MySQL's and MariaDB's settings establish, one finding each.
 #[derive(Clone)]
-pub enum Case<'s> {
+pub enum Case {
     /// The buffer pool, smaller than half the InnoDB data, serving under 99% of reads from memory.
     BufferPool {
         pool: f64,
@@ -53,14 +87,7 @@ pub enum Case<'s> {
         enable_slow_log: Vec<(&'static str, SettingValue<'static>)>,
     },
     StatementsDigest,
-    /// The digest table is full: its size as set, the digests lost, the share of statement time in the anonymous row,
-    /// and the size to set.
-    DigestsLost {
-        size: &'s str,
-        lost: f64,
-        untracked_share: f64,
-        room: i64,
-    },
+    DigestsLost(ServerDigestLoss),
     /// Statements cut off at max_digest_length.
     DigestLength {
         truncated: usize,
@@ -72,13 +99,13 @@ pub enum Case<'s> {
     },
 }
 
-fn decide(base: &SnapshotBase) -> Vec<Case<'_>> {
+fn decide(base: &SnapshotBase) -> Vec<Case> {
     let mut out = settings(base);
     out.extend(health(base));
     out
 }
 
-fn settings(base: &SnapshotBase) -> Vec<Case<'_>> {
+fn settings(base: &SnapshotBase) -> Vec<Case> {
     let mut out = Vec::new();
     out.extend(buffer_pool(base));
     // With performance_schema off, its finding already leads with the slow query log.
@@ -96,7 +123,7 @@ fn settings(base: &SnapshotBase) -> Vec<Case<'_>> {
 /// A buffer pool smaller than the data is a problem only when reads miss it: a large, mostly cold schema served
 /// from memory 99.9% of the time needs nothing. Graded on the hit rate and how much it reads from disk, since the
 /// server started (at least an hour of it). The server's memory isn't known, so no size is proposed.
-fn buffer_pool(base: &SnapshotBase) -> Option<Case<'_>> {
+fn buffer_pool(base: &SnapshotBase) -> Option<Case> {
     let pool = value(base, &["innodb_buffer_pool_size"]).and_then(|v| v.parse::<f64>().ok()).filter(|p| *p > 0.0)?;
     let data = innodb_bytes(base);
     if data < 1024.0 * 1024.0 * 1024.0 || pool >= data * 0.5 {
@@ -112,7 +139,7 @@ fn buffer_pool(base: &SnapshotBase) -> Option<Case<'_>> {
     Some(Case::BufferPool { pool, data, hit, reads })
 }
 
-fn health(base: &SnapshotBase) -> Vec<Case<'_>> {
+fn health(base: &SnapshotBase) -> Vec<Case> {
     let mut out = Vec::new();
     if value(base, &["performance_schema"]).is_some_and(|v| !is_on(v)) {
         let logged = base.fields().workload.as_ref().is_some_and(|w| w.kind() == Some(WorkloadKind::SlowLog));
@@ -125,16 +152,8 @@ fn health(base: &SnapshotBase) -> Vec<Case<'_>> {
     if value(base, &["performance_schema.consumer.statements_digest"]).is_some_and(|v| v.eq_ignore_ascii_case("NO")) {
         out.push(Case::StatementsDigest);
     }
-    let lost = number(base, "performance_schema_digest_lost").unwrap_or(0.0);
-    let untracked_ms = number(base, "performance_schema.untracked_ms").unwrap_or(0.0);
-    let total_ms = base.fields().workload.as_ref().map(|w| w.total_time_ms).unwrap_or(0.0);
-    if lost > 0.0 || (total_ms > 0.0 && untracked_ms / (total_ms + untracked_ms) >= 0.05) {
-        let size = value(base, &["performance_schema_digests_size"]).unwrap_or("10000");
-        let untracked_share =
-            if total_ms + untracked_ms > 0.0 { untracked_ms / (total_ms + untracked_ms) } else { 0.0 };
-        // More room than it has now (-1 is "sized automatically"): 50,000, or twice what it holds.
-        let room = size.trim().parse::<f64>().ok().filter(|s| *s > 0.0).map_or(50_000.0, |s| (s * 2.0).max(50_000.0));
-        out.push(Case::DigestsLost { size, lost, untracked_share, room: room.round_ties_even() as i64 });
+    if let Some(loss) = ServerDigestLoss::observed(base) {
+        out.push(Case::DigestsLost(loss));
     }
     let truncated = base.queries().iter().filter(|q| q.text.trim_end().ends_with("...")).count();
     if truncated >= 3 && number(base, "max_digest_length").is_some_and(|v| v <= 1024.0) {
@@ -151,22 +170,20 @@ fn health(base: &SnapshotBase) -> Vec<Case<'_>> {
     out
 }
 
-fn verdict(case: &Case<'_>) -> Verdict {
+fn verdict(case: &Case) -> Verdict {
     let (severity, confidence) = match *case {
         Case::PerformanceSchemaOff { logged, .. } => {
             (if logged { Severity::Medium } else { Severity::High }, Confidence::High)
         }
         Case::StatementsDigest => (Severity::Medium, Confidence::Medium),
-        Case::DigestsLost { untracked_share, .. } => {
-            (if untracked_share >= 0.2 { Severity::Medium } else { Severity::Low }, Confidence::High)
-        }
+        Case::DigestsLost(_) => (Severity::Low, Confidence::High),
         Case::BufferPoolWaitFree { severity, .. } => (severity, Confidence::Medium),
         _ => (Severity::Low, Confidence::Medium),
     };
     Verdict { category: Category::Configuration, severity, confidence, actionability: Default::default() }
 }
 
-fn evidence<'s>(case: Case<'s>, clock: CounterClock, profile: &'static Profile) -> Decision<MysqlConfigCase<'s>> {
+fn evidence(case: Case, clock: CounterClock, profile: &'static Profile) -> Decision<MysqlConfigCase> {
     let severity = verdict(&case).severity;
     let (key, metrics) = match &case {
         Case::BufferPool { hit, reads, .. } => {
@@ -182,11 +199,14 @@ fn evidence<'s>(case: Case<'s>, clock: CounterClock, profile: &'static Profile) 
         Case::SlowQueryLog { .. } => ("slow_query_log", vec![]),
         Case::PerformanceSchemaOff { .. } => ("performance_schema", vec![]),
         Case::StatementsDigest => ("statements_digest", vec![]),
-        Case::DigestsLost { lost, untracked_share, .. } => {
-            let mut metrics = vec![numeric(catalog_key!("check.config.digests_lost.metric.lost"), *lost, Unit::Count)];
-            metrics.extend((*untracked_share > 0.0).then(|| {
-                numeric(catalog_key!("check.config.digests_lost.metric.untracked"), *untracked_share, Unit::Ratio)
-            }));
+        Case::DigestsLost(loss) => {
+            let mut metrics = Vec::new();
+            if let Some(lost) = loss.lost {
+                metrics.push(numeric(catalog_key!("check.config.digests_lost.metric.lost"), lost, Unit::Count));
+            }
+            if let Some(ms) = loss.untracked_ms {
+                metrics.push(numeric(catalog_key!("check.config.digests_lost.metric.untracked"), ms, Unit::Ms));
+            }
             ("performance_schema_digests_size", metrics)
         }
         Case::DigestLength { .. } => ("max_digest_length", vec![]),
@@ -198,10 +218,7 @@ fn evidence<'s>(case: Case<'s>, clock: CounterClock, profile: &'static Profile) 
     let slow_log = matches!(case, Case::SlowQueryLog { .. });
     let statistics_capture = matches!(
         case,
-        Case::PerformanceSchemaOff { .. }
-            | Case::StatementsDigest
-            | Case::DigestsLost { .. }
-            | Case::DigestLength { .. }
+        Case::PerformanceSchemaOff { .. } | Case::StatementsDigest | Case::DigestsLost(_) | Case::DigestLength { .. }
     );
     let mut decision = setting_decision(MysqlConfigCase { case, clock, profile }, key, severity);
     decision.evidence.metrics = metrics;
@@ -214,7 +231,7 @@ fn evidence<'s>(case: Case<'s>, clock: CounterClock, profile: &'static Profile) 
     decision
 }
 
-fn words(case: &Case<'_>, server: &ServerInfo, profile: &Profile, clock: CounterClock) -> Words {
+fn words(case: &Case, server: &ServerInfo, profile: &Profile, clock: CounterClock) -> Words {
     let product = profile.product(&server.product);
     let name = product.map_or_else(|| profile.label(), |product| product.label);
     match *case {
@@ -311,35 +328,17 @@ fn words(case: &Case<'_>, server: &ServerInfo, profile: &Profile, clock: Counter
                 cost: None,
             },
         ),
-        Case::DigestsLost { size, lost, untracked_share, room } => {
-            let change =
-                restart_change(server, profile, &[("performance_schema_digests_size", SettingValue::number(room))]);
+        Case::DigestsLost(loss) => {
             let mut words = setting_words(
                 t!("check.config.digests_lost.title"),
-                t!(
-                    "check.config.digests_lost.summary",
-                    size = size,
-                    lost = format::count(lost),
-                    untracked = if untracked_share > 0.0 { "yes" } else { "no" },
-                    share = format::percent(untracked_share)
-                ),
-                Fix {
-                    summary: [t!("check.config.digests_lost.fix"), change.how].join(" "),
-                    sql: {
-                        let prefix = match change.sql {
-                            Some(restart) => restart.concat(AdviceSql::from_fragment(frag::ALTERNATE_RESET_GUIDANCE)),
-                            None => AdviceSql::from_fragment(frag::RESET_GUIDANCE),
-                        };
-                        Some(SuggestedSql::advice(prefix.concat(AdviceSql::from_fragment(frag::RESET_DIGESTS))))
-                    },
-                    cost: None,
-                },
+                t!("check.config.digests_lost.summary"),
+                Fix { summary: t!("check.config.digests_lost.fix"), sql: None, cost: None },
             );
-            // Digests lost is a status counter: a restart starts it over; after a truncate alone, its growth is what
-            // tells.
             words.verify = vec![t!("check.config.digests_lost.verify")];
-            words.metric_labels.push(t!("check.config.digests_lost.metric.lost"));
-            if untracked_share > 0.0 {
+            if loss.lost.is_some() {
+                words.metric_labels.push(t!("check.config.digests_lost.metric.lost"));
+            }
+            if loss.untracked_ms.is_some() {
                 words.metric_labels.push(t!("check.config.digests_lost.metric.untracked"));
             }
             words
@@ -496,8 +495,8 @@ fn innodb_bytes(base: &SnapshotBase) -> f64 {
         .sum()
 }
 
-pub struct MysqlConfigCase<'s> {
-    case: Case<'s>,
+pub struct MysqlConfigCase {
+    case: Case,
     clock: CounterClock,
     profile: &'static Profile,
 }
@@ -513,7 +512,7 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 });
 
 impl Diagnosis for ConfigDiagnosis {
-    type Case<'s> = MysqlConfigCase<'s>;
+    type Case<'s> = MysqlConfigCase;
 
     fn declaration(&self) -> &CheckDecl {
         &DECLARATION

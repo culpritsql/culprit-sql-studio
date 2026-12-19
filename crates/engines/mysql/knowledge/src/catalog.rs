@@ -49,12 +49,13 @@ pub const USERSTAT_INDEX_SQL: &str = "SELECT TABLE_NAME AS t, INDEX_NAME AS i, R
 pub const WARNING_COUNT_SQL: &str = "SELECT @@warning_count AS warnings";
 pub const INNODB_PAGE_SIZE_SQL: &str = "SELECT @@innodb_page_size AS page";
 
-pub const UNTRACKED_STATEMENTS_SQL: &str = "SELECT COUNT_STAR AS calls, SUM_TIMER_WAIT / 1000000000 AS total_ms
+pub const UNTRACKED_STATEMENTS_SQL: &str = "SELECT COUNT_STAR AS calls, SUM_TIMER_WAIT AS total_ps
        FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST IS NULL";
 
 pub const STATEMENT_STATUS_CONSUMERS_SQL: &str =
     "SELECT NAME AS name, ENABLED AS enabled FROM performance_schema.setup_consumers
-      WHERE NAME IN ('statements_digest', 'events_statements_current', 'global_instrumentation')";
+      WHERE NAME IN ('statements_digest', 'events_statements_current', 'global_instrumentation',
+                     'thread_instrumentation', 'events_statements_cpu')";
 
 pub fn innodb_leaves_query(limit: usize) -> String {
     format!("{INNODB_LEAVES} LIMIT {limit}")
@@ -114,21 +115,14 @@ pub fn index_definition_sql(
     }
 }
 
-pub fn decode_untracked_statement_settings(row: &impl ScanRow) -> Vec<culprit_model::catalog::Setting> {
-    let status = |name: &str, value: String| culprit_model::catalog::Setting {
-        name: name.into(),
-        value,
-        default_value: None,
-        scope: "status".into(),
-    };
-    vec![
-        status("performance_schema.untracked_statements", row.string("calls")),
-        status("performance_schema.untracked_ms", row.string("total_ms")),
-    ]
-}
-
 pub fn decode_consumer_status_settings(rows: &[impl ScanRow]) -> Vec<culprit_model::catalog::Setting> {
     rows.iter()
+        .filter(|row| {
+            matches!(
+                row.string("name").as_str(),
+                "statements_digest" | "events_statements_current" | "global_instrumentation"
+            )
+        })
         .map(|row| culprit_model::catalog::Setting {
             name: format!("performance_schema.consumer.{}", row.string("name")),
             value: row.string("enabled"),

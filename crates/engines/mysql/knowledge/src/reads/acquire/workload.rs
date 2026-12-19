@@ -1,5 +1,5 @@
 //! Statement digests, slow-log fallback, samples and safe estimated plan capture.
-use super::native_plan::MysqlPlan;
+use super::{digest_status::ServerDigestStatus, native_plan::MysqlPlan};
 use crate::reads::session::Value;
 use crate::{
     probe::Probe,
@@ -47,11 +47,12 @@ const PICOS_PER_MS: f64 = 1e9;
 
 use crate::reads::native::runtime_distributions as distributions;
 
-pub async fn collect_workload(
+pub(super) async fn collect_workload(
     conn: &mut impl crate::reads::session::QueryRead,
     host: &std::sync::Arc<impl SessionHost>,
     probe: &Probe,
     options: &SnapshotOptions,
+    status: &ServerDigestStatus,
 ) -> Result<Option<CollectedWorkload>> {
     if !probe.performance_schema {
         return match probe.slow_log_table() {
@@ -84,18 +85,12 @@ pub async fn collect_workload(
             None,
         ),
     )?;
-    let all: Vec<Digest> = rows.iter().map(|r| digest(r, has("SUM_CPU_TIME"), &available)).collect::<Result<_>>()?;
+    let cpu_enabled = has("SUM_CPU_TIME") && status.cpu_enabled;
+    let all: Vec<Digest> = rows.iter().map(|r| digest(r, cpu_enabled, &available)).collect::<Result<_>>()?;
     drop(rows);
     drop(native_rows);
     let total_time_ms: f64 = all.iter().map(|d| d.stat.total_time_ms).sum();
-    // SUM_CPU_TIME stays 0 unless CPU instrumentation is on; all zeros means unknown, not free.
-    let total_cpu_ms: Option<f64> = has("SUM_CPU_TIME")
-        .then(|| all.iter().filter_map(|d| d.stat.cpu_time_ms).sum::<f64>())
-        .filter(|cpu| *cpu > 0.0);
-    let mut all = all;
-    if total_cpu_ms.is_none() {
-        all.iter_mut().for_each(|d| d.stat.cpu_time_ms = None);
-    }
+    let total_cpu_ms = cpu_total(&all, cpu_enabled);
     let total_executions: f64 = all.iter().map(|d| d.stat.executions).sum();
     let query_count = all.len() as f64;
     let window_start = all.iter().filter_map(|d| d.stat.first_seen.clone()).min().or(probe.started_at.clone());
@@ -127,8 +122,8 @@ pub async fn collect_workload(
         }
     }
     let queries = kept.into_iter().map(|d| d.stat).collect();
-    let untracked_time_ms = untracked_ms(conn).await;
-    if let Some(ms) = untracked_time_ms {
+    let untracked_time_ms = status.untracked_ms;
+    if let Some(ms) = untracked_time_ms.filter(|ms| *ms > 0.0) {
         notes.push(("workload", digests_full(ms)));
     }
     Ok(Some(CollectedWorkload {
@@ -168,16 +163,12 @@ fn digests_full(ms: f64) -> Message {
     culprit_model::message!("provider.mysql.workload.digests_full", time = MessageValue::Duration(ms))
 }
 
-/// Statement time performance_schema couldn't keep per digest once its table was full: the row with no digest. It is
-/// the whole server's (it has no schema). `None` when there is none, or it can't be read.
-async fn untracked_ms(conn: &mut impl crate::reads::session::QueryRead) -> Option<f64> {
-    query_one(conn, crate::workload::UNTRACKED_TIME_SQL)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|r| r.number("total_ps"))
-        .map(|ps| ps / PICOS_PER_MS)
-        .filter(|ms| *ms > 0.0)
+/// Enabled instrumentation can measure zero. A missing row value makes the total unknown.
+fn cpu_total(digests: &[Digest], enabled: bool) -> Option<f64> {
+    if !enabled || digests.is_empty() {
+        return None;
+    }
+    digests.iter().map(|digest| digest.stat.cpu_time_ms).sum()
 }
 
 /// Statements recorded in the slow query log table over the scan window, grouped by shape.
@@ -258,7 +249,7 @@ fn digest(r: &Rec, has_cpu: bool, columns: &BTreeSet<String>) -> Result<Digest> 
             mean_time_ms: if executions > 0.0 { total / executions } else { 0.0 },
             max_time_ms: r.number("max_ps").map(|p| p / PICOS_PER_MS),
             stddev_time_ms: None,
-            cpu_time_ms: if has_cpu { r.number("sum_cpu_time").map(|p| p / PICOS_PER_MS) } else { None },
+            cpu_time_ms: if has_cpu { r.unsigned("sum_cpu_time")?.map(|p| p as f64 / PICOS_PER_MS) } else { None },
             rows: r.number("rows_sent"),
             logical_reads: r.number("rows_examined"),
             physical_reads: None,
@@ -1001,6 +992,16 @@ mod tests {
         );
         assert_eq!(PlanOutcome { planned: 5, not_reads: 2, ..Default::default() }.note(), None);
         assert!(reads_shape(" (SELECT 1)") && !reads_shape("UPDATE t SET a = 1"));
+    }
+
+    #[test]
+    fn cpu_requires_enabled_instrumentation_and_preserves_a_measured_zero() {
+        let mut measured = digest("cpu", 2.0, 1.0, 1.0);
+        measured.stat.cpu_time_ms = Some(3.0);
+        assert_eq!(cpu_total(std::slice::from_ref(&measured), false), None);
+        measured.stat.cpu_time_ms = Some(0.0);
+        assert_eq!(cpu_total(std::slice::from_ref(&measured), true), Some(0.0));
+        assert_eq!(cpu_total(&[measured, digest("unknown", 2.0, 1.0, 1.0)], true), None);
     }
 
     #[test]
