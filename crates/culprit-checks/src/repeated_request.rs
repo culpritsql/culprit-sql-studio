@@ -11,7 +11,6 @@ use culprit_model::finding::{Category, Confidence, QueryRef, Subject, SubjectKin
 use culprit_model::{Capability, CheckId, FindingFacts, Fix, MetricKey, Result, Severity, Unit, t};
 
 const MIN_REPEATED_REQUESTS: u32 = 3;
-const MIN_CALLS_IN_ONE_REQUEST: u32 = 10;
 
 fn queries<'s>(scan: &Scan<'s>) -> impl Iterator<Item = &'s culprit_model::workload::QueryStat> {
     scan.base().fields().workload.iter().flat_map(|workload| &workload.queries)
@@ -117,13 +116,8 @@ fn repeated(
     most_calls: u32,
     sample_truncated: bool,
 ) -> Option<RepeatedRequest<'_>> {
-    (repeated_requests >= MIN_REPEATED_REQUESTS && most_calls >= MIN_CALLS_IN_ONE_REQUEST).then_some(RepeatedRequest {
-        query_id,
-        requests,
-        repeated_requests,
-        most_calls,
-        sample_truncated,
-    })
+    (repeated_requests >= MIN_REPEATED_REQUESTS && culprit_model::workload::RequestEvidence::is_repeated(most_calls))
+        .then_some(RepeatedRequest { query_id, requests, repeated_requests, most_calls, sample_truncated })
 }
 
 fn verdict() -> Verdict {

@@ -18,7 +18,7 @@ use std::collections::HashMap;
 
 use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::sql::fingerprint::{fingerprint_for_grammar, id};
-use culprit_model::workload::{LoggedFailure, QueryStat, StatementOrigin, Workload};
+use culprit_model::workload::{LoggedFailure, QueryStat, RequestEvidence, StatementOrigin, Workload};
 
 pub use formats::formats;
 
@@ -317,7 +317,8 @@ impl Aggregator {
         let total_executions: f64 = self.shapes.values().map(|s| s.runs).sum();
         let query_count = self.shapes.len() as f64;
         let mut shapes: Vec<(String, Shape)> = self.shapes.into_iter().collect();
-        shapes.sort_by(|a, b| b.1.total_ms.total_cmp(&a.1.total_ms));
+        // Only the first `top` shapes reach analysis. Break ties with the normalized SQL, independent of input order.
+        shapes.sort_unstable_by(|a, b| b.1.total_ms.total_cmp(&a.1.total_ms).then_with(|| a.0.cmp(&b.0)));
         // Transaction control and pragmas are the framework's bookkeeping, not statements to tune: they count in the
         // totals (a slow COMMIT is time the database spent), but aren't ranked as queries.
         let queries = shapes
@@ -330,9 +331,13 @@ impl Aggregator {
                     recompile_on_execution: None,
                     native_identity: None,
                     native_plan_identity: None,
-                    requests: (!s.requests.is_empty()).then(|| culprit_model::workload::RequestEvidence {
+                    requests: (!s.requests.is_empty()).then(|| RequestEvidence {
                         requests: s.requests.len() as u32,
-                        repeated_requests: s.requests.values().filter(|v| **v >= 10).count() as u32,
+                        repeated_requests: s
+                            .requests
+                            .values()
+                            .filter(|calls| RequestEvidence::is_repeated(**calls))
+                            .count() as u32,
                         most_calls: s.requests.values().copied().max().unwrap_or(0),
                         sample_truncated: s.requests_truncated,
                     }),
@@ -467,6 +472,42 @@ mod budget_tests {
 
     fn sqlite() -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap().require(&engine_ids::SQLITE).unwrap()
+    }
+
+    #[test]
+    fn normalized_shape_breaks_ties_before_the_workload_cutoff() {
+        let grammar = sqlite().grammar();
+        for order in [["c", "a", "b"], ["b", "c", "a"], ["a", "b", "c"]] {
+            let mut reader = Aggregator::with_grammar(grammar);
+            for table in order {
+                reader.add(&Entry { sql: format!("SELECT * FROM {table}"), ms: 1.0, ..Default::default() });
+            }
+            let workload: Workload = reader.workload("test", 2);
+            assert_eq!(workload.total_time_ms, 3.0);
+            let tables = workload.queries.iter().map(|query| query.text.to_lowercase()).collect::<Vec<_>>();
+            assert_eq!(tables, ["select * from a", "select * from b"]);
+        }
+    }
+
+    #[test]
+    fn repetition_counts_keep_the_saved_contract_at_nine_ten_and_eleven_calls() {
+        let mut reader = Aggregator::with_grammar(sqlite().grammar());
+        for calls in [9, 10, 11] {
+            for _ in 0..calls {
+                reader.add(&Entry {
+                    sql: "SELECT * FROM orders".into(),
+                    ms: 1.0,
+                    request_id: Some(calls.to_string()),
+                    ..Default::default()
+                });
+            }
+        }
+        let workload: Workload = reader.workload("test", 1);
+        let counts = workload.queries[0].requests.as_ref().unwrap();
+        let saved: RequestEvidence =
+            serde_json::from_str(r#"{"requests":3,"repeated_requests":2,"most_calls":11,"sample_truncated":false}"#)
+                .unwrap();
+        assert_eq!(counts, &saved);
     }
 
     #[test]

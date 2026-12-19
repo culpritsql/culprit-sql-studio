@@ -34,6 +34,15 @@ pub struct RequestEvidence {
     pub sample_truncated: bool,
 }
 
+impl RequestEvidence {
+    /// A saved `repeated_requests` count includes requests reaching this many calls of the same shape.
+    pub const REPEATED_CALLS: u32 = 10;
+
+    pub fn is_repeated(calls: u32) -> bool {
+        calls >= Self::REPEATED_CALLS
+    }
+}
+
 /// Previous adjacent interval for the same native statement generation, with two measured endpoints.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[serde(deny_unknown_fields)]
