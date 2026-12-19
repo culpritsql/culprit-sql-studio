@@ -14,6 +14,7 @@ use culprit_model::{
 use culprit_mysql_knowledge::session_context::MysqlSessionContext;
 use culprit_protocol::{
     CollectionTarget, TelemetryStream, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetRequest,
+    WarehouseFleetRowFacts,
 };
 use std::sync::Arc;
 
@@ -185,7 +186,7 @@ async fn fleet_authenticates_derived_diagnoses_and_detects_staleness() {
     assert_eq!(row.recent_changes, 1, "the archived deployment mark remains visible");
     assert_eq!(row.recent_regressions, 0, "a deployment mark carries no measured direction");
     assert_eq!(fresh.summary.regression_resources, 0);
-    assert!(fresh.summary.evaluated_resources == 1);
+    assert_eq!(fresh.summary.evaluated_resources, 1);
 
     let mut reply = fresh;
     let owner = &reply.rows[0].engine.clone();
@@ -197,7 +198,7 @@ async fn fleet_authenticates_derived_diagnoses_and_detects_staleness() {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(owner)).unwrap();
     reply.request.filter.engine = Some(excluded.clone());
     assert_eq!(roster.admit_value(&reply), Ok(()));
-    reply.rows[0].engine = excluded.clone();
+    reply.rows[0] = WarehouseFleetRowFacts { engine: excluded.clone(), ..(*reply.rows[0]).clone() }.into_row();
     assert_eq!(
         roster.admit_value(&reply),
         Err(culprit_model::ValueAdmissionError::Refused(roster.resolve(&excluded).unwrap_err()))
