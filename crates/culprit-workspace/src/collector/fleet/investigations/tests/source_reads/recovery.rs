@@ -55,11 +55,14 @@ async fn sealed_source_read(runtime: &mut Runtime) -> (String, String, String) {
         )
         .await
         .unwrap();
-    let mut writer = crate::collector::record_verification::create(
+    let binding = lease.binding_seal().expect("both originals and their result share the saved route");
+    let mut writer = crate::collector::record_verification::create_bound(
+        crate::collector::capture::test_capture_admission(),
         lease.directory(),
         request,
         lease.identity().clone(),
         Some(DiagnosticInvestigationLineage::from_intent(&intent).unwrap()),
+        Some(binding),
     )
     .unwrap();
     lease.source_started().await.unwrap();
@@ -92,7 +95,7 @@ async fn recovery_rechecks_both_originals_before_making_a_sealed_result_ready() 
         let status = outbox.status(100, None).await.unwrap();
         let entry = status.entries.iter().find(|row| row.capture.observation_id == result).unwrap();
         if damage == "none" {
-            assert_eq!((recovered.committed, recovered.quarantined), (1, 0));
+            assert_eq!((recovered.committed, recovered.quarantined), (1, 0), "{recovered:?}");
             assert_eq!(entry.state, OutboxCaptureState::Ready);
             let input = outbox.diagnostic_input(&result, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
             assert_eq!(
@@ -100,7 +103,7 @@ async fn recovery_rechecks_both_originals_before_making_a_sealed_result_ready() 
                 DiagnosticInputState::Pending
             );
         } else {
-            assert_eq!((recovered.committed, recovered.quarantined), (0, 2), "{damage}");
+            assert_eq!((recovered.committed, recovered.quarantined), (0, 2), "{damage}: {recovered:?}");
             assert_eq!(entry.state, OutboxCaptureState::Quarantined, "{damage}");
             assert_eq!(
                 entry.quarantine_rule.as_ref().unwrap().as_str(),
@@ -178,7 +181,7 @@ async fn sealed_result_can_use_the_authenticated_restored_basis_without_local_fi
     let mut reopened = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
     reopened.cache_diagnostic_evidence("saved-source", restored).await.unwrap();
     let recovered = reopened.recover().await.unwrap();
-    assert_eq!((recovered.committed, recovered.quarantined), (1, 0));
+    assert_eq!((recovered.committed, recovered.quarantined), (1, 0), "{recovered:?}");
     assert!(reopened.diagnostic_input(&result, DIAGNOSTIC_CONTROLLER_VERSION).await.is_ok());
 }
 
