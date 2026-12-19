@@ -10,7 +10,7 @@ import type { WarehouseConnectionInfo } from "../gen/WarehouseConnectionInfo";
 import type { WarehouseConnectionRef } from "../gen/WarehouseConnectionRef";
 import { api, errorMessage, hostApi, isArchiveWeb, type ApiError } from "./api";
 import { type Dismissals, dismissalScope, dismissedFindings, loadDismissals, toggleDismissal } from "./dismissals";
-import { removeEditorTabs, renameEditorTabs } from "./editor-tabs";
+import { removeEditorTabs, renameLegacyEditorTabs } from "./editor-tabs";
 import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
 import { LatestRequest } from "./requests";
 import { retirePlanRead } from "./query-plan-reads";
@@ -18,6 +18,7 @@ import { language } from "./i18n";
 import { admitEngine, unsupportedEngineMessage } from "./engines";
 import { populationKey, samePopulation, type ReportSelection } from "./report-selection";
 import { sameSsh } from "./ssh";
+import { sameSavedTarget } from "./saved-target";
 export type { ReportState } from "./report-requests";
 
 /** `dashboard` is where a connection opens; `overview` is the ranked findings list (titled "Findings"). `archives` is
@@ -143,7 +144,7 @@ let state: State = {
   connections: [],
   connectionListFailure: null,
   active: null,
-  view: "connections",
+  view: isArchiveWeb() ? "archives" : "connections",
   report: { status: "none" },
   ...emptyConnection,
   palette: false,
@@ -153,7 +154,7 @@ let state: State = {
   windowMinutes: DEFAULT_WINDOW,
   populationCatalog: null,
   archive: null,
-  archiveMode: "publications",
+  archiveMode: isArchiveWeb() ? "fleet" : "publications",
   archives: null,
   connectionsPanel: null,
 };
@@ -302,12 +303,12 @@ export function recordConnectionSaves(saved: readonly ConnectionInfo[]): void {
   setState({ connections: [...connections.values()] });
 }
 
-/** Update only the committed SSH setting. Keep newer scan metadata for the same target. */
-export function recordSsh(connection: ConnectionInfo, ssh: ConnectionInfo["ssh"]): void {
-  setState(({ connections }) => ({
-    connections: connections.map((row) =>
-      row.name === connection.name && sameConnectionTarget(row, connection) ? { ...row, ssh } : row),
-  }));
+/** An identity file changes credentials. A different jump host can change the database. */
+export function recordSsh(connection: ConnectionInfo, saved: ConnectionInfo): void {
+  const current = getState().connections.find((row) => row.name === connection.name);
+  if (!current || saved.name !== connection.name || !sameConnectionTarget(current, connection)) return;
+  const updated = sameSavedTarget(current, saved) ? { ...current, ssh: saved.ssh } : saved;
+  recordConnectionSaves([updated]);
 }
 
 /** A refresh can fail independently of an already committed save. */
@@ -318,7 +319,7 @@ export function showCommittedSave(saved: readonly ConnectionInfo[], close?: () =
 }
 
 function sameConnectionTarget(a: ConnectionInfo, b: ConnectionInfo): boolean {
-  return a.preference_scope === b.preference_scope && a.engine === b.engine && a.host === b.host && a.port === b.port && a.database === b.database
+  return sameSavedTarget(a, b) && a.host === b.host && a.port === b.port && a.database === b.database
     && a.user === b.user && a.auth === b.auth && sameSsh(a.ssh, b.ssh);
 }
 
@@ -342,16 +343,33 @@ export async function loadConnections(onRefreshFailure?: (error: unknown) => voi
   return connections;
 }
 
-/** Carry the current UI session and its preferences to the saved alias without changing the selected view. */
 export async function renameConnection(old: string, next: string): Promise<ConnectionInfo> {
-  const engine = getState().connections.find((c) => c.name === old)?.engine;
-  if (engine !== undefined && !admitEngine(engine)) throw { code: "unsupported", message: unsupportedEngineMessage(engine), hint: null };
+  const expected = getState().connections.find((c) => c.name === old);
+  if (expected && !admitEngine(expected.engine)) throw { code: "unsupported", message: unsupportedEngineMessage(expected.engine), hint: null };
   const saved = await (await api()).renameConnection(old, next);
-  connectionRequests.invalidate();
+  if (expected) recordConnectionRename(expected, saved);
+  // A failed metadata refresh must not turn a successful rename into a retry against the retired alias.
+  void loadConnections().catch(() => {});
+  return saved;
+}
+
+/** Carry a report only when the saved row is the target that initiated the rename. */
+export function recordConnectionRename(expected: ConnectionInfo, saved: ConnectionInfo): void {
   const current = getState();
+  const old = expected.name;
+  const previous = current.connections.find((row) => row.name === old);
+  if (!previous || !sameSavedTarget(previous, expected)) return;
+  connectionRequests.invalidate();
+  const connections = current.connections
+    .filter((row) => row.name !== saved.name || row.name === old)
+    .map((row) => row.name === old ? saved : row);
+  if (!sameSavedTarget(previous, saved)) {
+    // Another client reused this alias. Removing the old target retires its session.
+    setState({ connections });
+    return;
+  }
   const active = current.active === old;
-  const previous = current.connections.find((c) => c.name === old) ?? { ...saved, name: old };
-  const tabError = renameEditorTabs(previous, saved);
+  const tabError = renameLegacyEditorTabs(previous, saved);
   if (tabError) toast(tabError);
   try {
     if (active) localStorage.setItem(windowKey(old, current.workloadPopulation), String(current.windowMinutes));
@@ -359,9 +377,6 @@ export async function renameConnection(old: string, next: string): Promise<Conne
   if (old !== saved.name) moveReportPreferences(old, saved.name);
   if (active || lastConnection() === old) rememberLast(saved.name);
   const resume = active && (current.report.status === "loading" || (current.report.status === "ready" && current.report.scanning));
-  const connections = current.connections.some((c) => c.name === old)
-    ? current.connections.map((c) => c.name === old ? saved : c)
-    : [...current.connections.filter((c) => c.name !== saved.name), saved];
   setState({ connections, ...(active ? {
     active: saved.name,
     report: current.report.status === "ready"
@@ -369,9 +384,6 @@ export async function renameConnection(old: string, next: string): Promise<Conne
       : current.report,
   } : {}) });
   if (resume) void reports.open(selection(saved.name), "refresh");
-  // A failed metadata refresh must not turn a successful rename into a retry against the retired alias.
-  void loadConnections().catch(() => {});
-  return saved;
 }
 
 function closedConnection(state: State): Partial<State> {

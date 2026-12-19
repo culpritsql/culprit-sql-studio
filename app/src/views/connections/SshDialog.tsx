@@ -59,7 +59,7 @@ export function SshDialog({ connection, onClose }: { connection: ConnectionInfo;
       if (!current()) return;
       const saved = await client.setSsh(connection.name, candidate);
       if (!current()) return;
-      recordSsh(connection, saved.ssh);
+      recordSsh(connection, saved);
       toast(saved.ssh ? t("ui.ssh_setting.saved", { name: connection.name }) : t("ui.ssh_setting.disabled", { name: connection.name }));
       onClose();
     } catch (error) { if (current()) setStatus({ kind: "error", error: errorMessage(error) }); }

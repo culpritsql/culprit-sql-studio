@@ -1,5 +1,6 @@
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import type { Report } from "../gen/Report";
+import { savedTargetKey } from "./saved-target";
 
 /** Legacy keys identified only the finding, so they cannot be assigned to any target safely. */
 const STORAGE_KEY = "culprit.dismissed.v2";
@@ -11,7 +12,7 @@ type Owner = Pick<ConnectionInfo, "name" | "engine" | "preference_scope">;
 export function dismissalScope({ snapshot }: Report, owner?: Owner): string {
   const engine = snapshot.server.engine;
   if (owner?.preference_scope && owner.name === snapshot.connection && owner.engine === engine) {
-    return JSON.stringify(["target", engine, owner.preference_scope]);
+    return savedTargetKey(owner);
   }
   return JSON.stringify(["report", engine, snapshot.connection, snapshot.id, snapshot.taken_at]);
 }

@@ -41,6 +41,7 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
   const [tabStorage] = useState(() => new EditorTabStorage(connection, placeholder()));
   const [tabs, setTabs] = useState<Tabs>(tabStorage.initial);
   const [persistenceError, setPersistenceError] = useState(tabStorage.error);
+  const [offerRecovery, setOfferRecovery] = useState(tabStorage.hasLegacyTabs);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -213,6 +214,17 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
     [show, updateTabs],
   );
 
+  const recoverTabs = () => {
+    if (!mounted.current || getState().active !== connection.name) return;
+    const before = tabsRef.current;
+    const restored = tabStorage.recover(before);
+    if (typeof restored === "string") return toast(restored);
+    if (!restored.tabs.some((tab) => tab.id === before.active)) forget(before.active);
+    updateTabs(() => restored);
+    show(restored.tabs.find((tab) => tab.id === restored.active)!);
+    setOfferRecovery(false);
+  };
+
   const newTab = useCallback(
     (sql = "", title?: string, savedName: string | null = null) => {
       if (tabsRef.current.tabs.length >= MAX_EDITOR_TABS) {
@@ -346,6 +358,11 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
         onClose={closeTab}
         onNew={() => newTab()}
       />
+      {offerRecovery && !persistenceError && <div className="editor-storage-error">
+        <span>{t("ui.editor_tabs.legacy_notice")}</span>
+        <button type="button" className="btn" onClick={recoverTabs}>{t("ui.editor_tabs.recover")}</button>
+        <button type="button" className="btn ghost" onClick={() => setOfferRecovery(false)}>{t("ui.common.dismiss")}</button>
+      </div>}
       {persistenceError && <div className="editor-storage-error" role="alert">
         <TriangleAlert size={15} /><span>{persistenceError}</span>
         <button type="button" className="btn" onClick={() => save()}>{t("ui.editor.save_query")}</button>

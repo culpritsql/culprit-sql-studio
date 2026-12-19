@@ -1,21 +1,26 @@
 import { expect, test } from "bun:test";
-import { EditorTabStorage, MAX_EDITOR_TABS, editorScope, newEditorTab, removeEditorTabs, renameEditorTabs, tabTitle, type EditorTabs } from "./editor-tabs";
+import { EditorTabStorage, MAX_EDITOR_TABS, editorScope, newEditorTab, removeEditorTabs, renameLegacyEditorTabs, tabTitle, type EditorTabs } from "./editor-tabs";
+
+class MemoryStorage {
+  values = new Map<string, string>();
+  writes: string[] = [];
+  fail: string | null = null;
+  getItem(key: string) { return this.values.get(key) ?? null; }
+  setItem(key: string, value: string) {
+    if (this.fail === "all" || key === this.fail) throw new Error("Quota exceeded");
+    this.writes.push(key); this.values.set(key, value);
+  }
+  denyRemoval = false;
+  removeItem(key: string) {
+    if (this.denyRemoval) throw new Error("Cannot remove");
+    this.values.delete(key);
+  }
+}
+const a = { name: "shop", engine: "postgres" as const, host: "db.example", port: 5432, database: "shop", preference_scope: "first" };
 
 test("Editor tabs: scoped restore, exact SQL, incremental writes, rename, removal, bounded storage, corruption and quotas", () => {
   function check(ok: unknown, message: string): asserts ok { if (!ok) throw new Error(message); }
-  class MemoryStorage {
-    values = new Map<string, string>();
-    writes: string[] = [];
-    fail: string | null = null;
-    getItem(key: string) { return this.values.get(key) ?? null; }
-    setItem(key: string, value: string) {
-      if (this.fail === "all" || key === this.fail) throw new Error("Quota exceeded");
-      this.writes.push(key); this.values.set(key, value);
-    }
-    removeItem(key: string) { this.values.delete(key); }
-  }
-  const a = { name: "shop", engine: "postgres" as const, host: "db.example", port: 5432, database: "shop" };
-  const b = { ...a, name: "other" };
+  const b = { ...a, name: "other", preference_scope: "second" };
   const storage = new MemoryStorage();
   const session = new EditorTabStorage(a, "-- Start here", storage);
   check(session.initial.tabs.length === 1 && session.initial.tabs[0]!.sql === "-- Start here", "A new connection starts with one tab");
@@ -26,19 +31,20 @@ test("Editor tabs: scoped restore, exact SQL, incremental writes, rename, remova
   const restored = new EditorTabStorage(a, "", storage).initial;
   check(restored.active === second.id && restored.tabs.length === 2 && restored.tabs.every((t, i) => { const expected = tabs.tabs[i]!; return t.id === expected.id && t.sql === expected.sql && t.title === expected.title && t.saved === expected.saved; }), "SQL, order, selection and saved links must restore exactly");
   check(new EditorTabStorage(b, "", storage).initial.tabs[0]!.sql === "", "Connection aliases must not share tabs");
-  check(new EditorTabStorage({ ...a, host: "different.example" }, "", storage).initial.tabs[0]!.sql === "", "Reusing an alias for another database must not restore unrelated SQL");
-  check(editorScope(a) === editorScope({ ...a, ssh: { destination: "bastion" } } as typeof a), "Transport settings must not change the database workspace");
+  const replacement = { ...a, preference_scope: "recreated" };
+  check(new EditorTabStorage(replacement, "", storage).initial.tabs[0]!.sql === "", "Reusing an alias must not restore unrelated SQL");
   storage.writes = [];
   const edited = { ...tabs, tabs: [first, { ...second, sql: "SELECT 'latest'" }] };
   check(session.write(edited) === null && storage.writes.length === 1 && storage.writes[0]!.endsWith(second.id), "Typing must write only the changed body, not the index or other SQL");
   check(new EditorTabStorage(a, "", storage).initial.tabs[1]!.sql === "SELECT 'latest'", "The last keystroke must survive an immediate restart");
   storage.writes = [];
   check(session.write({ ...edited, active: first.id }) === null && storage.writes.length === 1 && storage.writes[0] === editorScope(a), "Activating a tab must write only metadata");
-  check(renameEditorTabs(a, { ...a, name: "renamed" }, storage) === null, "Renaming should move the workspace");
-  check(storage.getItem(editorScope(a)) === null && new EditorTabStorage({ ...a, name: "renamed" }, "", storage).initial.tabs[1]!.sql === "SELECT 'latest'", "Rename must preserve the latest SQL without copying bodies");
+  const renamed = { ...a, name: "renamed" };
+  storage.writes = [];
+  check(renameLegacyEditorTabs(a, renamed, storage) === null && storage.writes.length === 0, "Renaming a saved target requires no writes");
+  check(new EditorTabStorage(renamed, "", storage).initial.tabs[1]!.sql === "SELECT 'latest'", "Rename must preserve SQL without copying bodies");
   check(![...storage.values.values()].some((text) => text.includes('"results"')), "Query output must not be persisted");
 
-  const renamed = { ...a, name: "renamed" };
   const closer = new EditorTabStorage(renamed, "", storage);
   const closed = { tabs: [first], active: first.id };
   storage.fail = editorScope(renamed);
@@ -67,12 +73,8 @@ test("Editor tabs: scoped restore, exact SQL, incremental writes, rename, remova
   check(new EditorTabStorage(a, "", missing).initial.active === first.id, "An invalid active ID must select the first valid tab");
 
   check(new EditorTabStorage(a, "", null).write(tabs), "Unavailable storage must return a visible error");
-  const renaming = new MemoryStorage();
-  check(new EditorTabStorage(a, "", renaming).write(tabs) === null, "A workspace should save");
-  renaming.fail = editorScope(b);
-  check(renameEditorTabs(a, b, renaming) && renaming.getItem(editorScope(a)) !== null, "Failed rename must retain the original workspace");
   const leaving = new MemoryStorage();
-  const stays = { ...a, name: "stays" };
+  const stays = { ...a, name: "stays", preference_scope: "independent" };
   check(new EditorTabStorage(a, "", leaving).write(tabs) === null && new EditorTabStorage(stays, "", leaving).write({ tabs: [extra], active: extra.id }) === null, "Two workspaces should save");
   check(removeEditorTabs(a, leaving) === null && leaving.getItem(editorScope(a)) === null && tabs.tabs.every((t) => leaving.getItem("culprit.editor.sql:" + t.id) === null), "Removing a connection must clear its index and every SQL body");
   check(new EditorTabStorage(a, "", leaving).initial.tabs[0]!.sql === "", "A connection added again at the same endpoint must start with a fresh tab");
@@ -82,6 +84,83 @@ test("Editor tabs: scoped restore, exact SQL, incremental writes, rename, remova
   check(removeEditorTabs(b, new MemoryStorage()) === null && removeEditorTabs(a, null) === null, "Nothing to remove is not an error");
   const denied = { getItem(): string | null { throw new Error("denied"); }, setItem() {}, removeItem() {} };
   check(removeEditorTabs(a, denied), "A storage failure while removing must be reported");
+});
+
+function legacyKey(name: string) {
+  return `culprit.editor.workspace:${encodeURIComponent(JSON.stringify([name, "postgres", "db.example", 5432, "shop"]))}`;
+}
+
+function legacyStorage() {
+  const storage = new MemoryStorage();
+  storage.setItem(legacyKey("shop"), JSON.stringify({
+    version: 1, active: "prior", tabs: [{ id: "prior", title: "Scratch", saved: null }],
+  }));
+  storage.setItem("culprit.editor.sql:prior", "SELECT 'original'");
+  storage.writes = [];
+  return storage;
+}
+
+test("older SQL is only offered for the matching endpoint and requires an explicit restore", () => {
+  const storage = legacyStorage();
+  const current = new EditorTabStorage(a, "placeholder", storage);
+  expect(current.hasLegacyTabs).toBe(true);
+  expect(current.initial.tabs[0]!.sql).toBe("placeholder");
+  for (const other of [{ ...a, host: "different" }, { ...a, name: "elsewhere" }, { ...a, database: "another" }]) {
+    const unrelated = new EditorTabStorage(other, "new", storage);
+    expect(unrelated.hasLegacyTabs).toBe(false);
+    expect(typeof unrelated.recover(unrelated.initial)).toBe("string");
+  }
+  expect(storage.writes).toEqual([]);
+  const tabs = current.recover(current.initial);
+  expect(tabs).toEqual({
+    active: "prior", tabs: [{ id: "prior", title: "Scratch", saved: null, sql: "SELECT 'original'" }],
+  });
+  expect(storage.writes).toEqual([editorScope(a)]);
+  expect(storage.getItem(legacyKey("shop"))).toBeNull();
+  expect(current.hasLegacyTabs).toBe(false);
+  expect(new EditorTabStorage(a, "", storage).initial).toEqual(tabs);
+  expect(new EditorTabStorage({ ...a, preference_scope: "reused" }, "", storage).initial.tabs[0]!.sql).toBe("");
+});
+
+test("recovery keeps the current workspace and its source when quota or metadata removal fails", () => {
+  const storage = legacyStorage();
+  const current = new EditorTabStorage(a, "new", storage);
+  const draft = newEditorTab("SELECT 'today'");
+  const tabs = { active: draft.id, tabs: [draft] };
+  expect(current.write(tabs)).toBeNull();
+  const initial = storage.getItem(legacyKey("shop"));
+  for (const denied of ["publish", "remove"]) {
+    storage.fail = denied === "publish" ? editorScope(a) : null;
+    storage.denyRemoval = denied === "remove";
+    expect(typeof current.recover(tabs)).toBe("string");
+    expect(storage.getItem(legacyKey("shop"))).toBe(initial);
+    expect(new EditorTabStorage(a, "", storage).initial).toEqual(tabs);
+    expect(storage.getItem("culprit.editor.sql:prior")).toBe("SELECT 'original'");
+  }
+  storage.denyRemoval = false;
+  expect(current.recover(tabs)).toMatchObject({ active: "prior" });
+  expect(new EditorTabStorage(a, "", storage).initial.tabs.map((tab) => tab.sql)).toEqual(["SELECT 'today'", "SELECT 'original'"]);
+});
+
+test("renaming moves only a matching legacy offer and never overwrites an existing offer", () => {
+  const storage = legacyStorage();
+  const renamed = { ...a, name: "orders" };
+  const old = legacyKey("shop");
+  const next = legacyKey("orders");
+  const original = storage.getItem(old);
+  expect(renameLegacyEditorTabs(a, { ...renamed, preference_scope: "other" }, storage)).toBeNull();
+  expect(storage.getItem(next)).toBeNull();
+  storage.fail = next;
+  expect(renameLegacyEditorTabs(a, renamed, storage)).toBeTruthy();
+  expect(storage.getItem(old)).toBe(original);
+  storage.fail = null;
+  storage.setItem(next, "unrelated");
+  expect(renameLegacyEditorTabs(a, renamed, storage)).toBeTruthy();
+  expect(storage.getItem(next)).toEqual("unrelated");
+  storage.removeItem(next);
+  expect(renameLegacyEditorTabs(a, renamed, storage)).toBeNull();
+  expect(storage.getItem(old)).toBeNull();
+  expect(new EditorTabStorage(renamed, "", storage).hasLegacyTabs).toBe(true);
 });
 
 test("tab titles come from the first words, skipping comments", () => {

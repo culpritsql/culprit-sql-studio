@@ -27,6 +27,7 @@ import type { WaitSample } from "./api/activity";
 import type { WaitsReport } from "../gen/WaitsReport";
 import type { Api, UpdateProgress } from "./api";
 import { demoConnectionPreview } from "./demo-connection-previews";
+import { DemoSshTargets } from "./demo-ssh";
 import { demoSecurityInfo, validateDemoPastedSecurity, validateDemoSettings } from "./demo-security";
 import { samePopulation } from "./report-selection";
 import { sessionActionIsCurrent } from "./session-actions";
@@ -265,6 +266,7 @@ export async function demoApi(): Promise<Api> {
         }
       : null;
   const aliases = new Map<string, string>();
+  const sshTargets = new DemoSshTargets();
   const endedSessions = new Map<string, Set<string>>();
   const demoMarks = new Map<string, Mark[]>();
   const knownConnection = (name: string) => {
@@ -397,7 +399,7 @@ export async function demoApi(): Promise<Api> {
       const current = knownConnection(name);
       if (!current) throw noConnection(name);
       if (ssh && connectFacts(current.engine).file) throw { code: "invalid_input", message: t("ui.demo_api.file_without_ssh"), hint: null };
-      const updated = { ...current, ssh: ssh ?? undefined };
+      const updated = sshTargets.update(current, ssh);
       connections = connections.map((c) => c.name === name ? updated : c);
       return updated;
     },
