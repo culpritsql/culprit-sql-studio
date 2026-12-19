@@ -97,28 +97,31 @@ pub fn plan_markdown_in(
 ) -> String {
     let policy = view.policy();
     let title = super::share_title(title, policy, options.redact);
-    let plan = super::prepared_in(view, options);
+    let prepared = view.presentation(options.redact);
+    let view = prepared.input();
+    let plan = view.wire();
     let mut out = String::new();
     let count = plan.nodes().len();
     let _ = writeln!(out, "## {}\n", text(title.trim()));
     let line = t!(
         "engine.export.plan_line",
-        engine = super::plan_engine_label_for(&plan, policy),
+        engine = super::plan_engine_label_in(view),
         kind = kind_inline(plan.kind),
         n = count,
         count = count.to_string(),
-        cost = estimated_cost(&plan)
+        cost = estimated_cost(plan)
     );
     let _ = writeln!(out, "{line}\n");
     redaction_note(&mut out, options);
-    plan_body_for(&mut out, &plan, Some(options), policy);
+    plan_body_for(&mut out, view, Some(options));
     footer(&mut out, None, exported_at);
     out
 }
 
-fn plan_body_for(out: &mut String, plan: &Plan, notes: Option<&ExportOptions>, policy: culprit_model::PlanPolicy) {
-    let grammar = policy.grammar();
-    let shares = super::shares::PlanShares::new(super::plan_with_policy(plan, policy));
+fn plan_body_for(out: &mut String, view: crate::insights::PlanInput<'_>, notes: Option<&ExportOptions>) {
+    let grammar = view.grammar();
+    let plan = view.wire();
+    let shares = super::shares::PlanShares::new(view);
     let costs: Vec<String> = shares
         .top_costs(4)
         .iter()
@@ -285,12 +288,12 @@ pub(crate) fn diff_markdown_for(
     comparison: &super::DiffExport<'_>,
     options: &ExportOptions,
     exported_at: &str,
-    policies: [culprit_model::PlanPolicy; 2],
 ) -> String {
     let super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b } =
         *comparison;
-    let [policy_a, policy_b] = policies;
-    let (a, b) = (super::prepared_for(a, options, policy_a), super::prepared_for(b, options, policy_b));
+    let before = a.presentation(options.redact);
+    let after = b.presentation(options.redact);
+    let (a, b) = (before.input(), after.input());
     let mut out = String::new();
     let _ = writeln!(out, "## {}\n", t!("engine.export.plan_comparison", a = text(name_a), b = text(name_b)));
     redaction_note(&mut out, options);
@@ -310,17 +313,22 @@ pub(crate) fn diff_markdown_for(
         "{}",
         row(
             t!("engine.export.row.engine"),
-            super::plan_engine_label_for(&a, policy_a).into(),
-            super::plan_engine_label_for(&b, policy_b).into()
+            super::plan_engine_label_in(a).into(),
+            super::plan_engine_label_in(b).into()
         )
     );
-    let _ = writeln!(out, "{}", row(t!("engine.export.plan"), kind_inline(a.kind), kind_inline(b.kind)));
-    let _ = writeln!(out, "{}", row(t!("engine.export.row.estimated_cost"), estimated_cost(&a), estimated_cost(&b)));
+    let _ = writeln!(out, "{}", row(t!("engine.export.plan"), kind_inline(a.wire().kind), kind_inline(b.wire().kind)));
+    let _ = writeln!(
+        out,
+        "{}",
+        row(t!("engine.export.row.estimated_cost"), estimated_cost(a.wire()), estimated_cost(b.wire()))
+    );
     if let (Some(ta), Some(tb)) = (diff.time_a_ms, diff.time_b_ms) {
         let _ =
             writeln!(out, "{}", row(t!("engine.export.row.actual_time"), format::duration(ta), format::duration(tb)));
     }
-    let operators = row(t!("engine.export.row.operators"), a.nodes().len().to_string(), b.nodes().len().to_string());
+    let operators =
+        row(t!("engine.export.row.operators"), a.wire().nodes().len().to_string(), b.wire().nodes().len().to_string());
     let _ = writeln!(out, "{operators}\n");
     if !diff.changes.is_empty() {
         let _ = writeln!(out, "### {}\n", t!("engine.export.what_changed"));
@@ -338,14 +346,14 @@ pub(crate) fn diff_markdown_for(
         }
         let _ = writeln!(out);
     }
-    for (name, plan, policy) in [(name_a, &a, policy_a), (name_b, &b, policy_b)] {
-        let count = plan.nodes().len();
+    for (name, view) in [(name_a, a), (name_b, b)] {
+        let count = view.wire().nodes().len();
         let summary = t!("engine.export.md.plan_operators", name = text(name), n = count, count = count.to_string());
         let _ = writeln!(out, "<details><summary>{summary}</summary>\n");
-        plan_body_for(&mut out, plan, None, policy);
+        plan_body_for(&mut out, view, None);
         let _ = writeln!(out, "</details>\n");
     }
-    notes_section_for(&mut out, options, &b, policy_b.grammar());
+    notes_section_for(&mut out, options, b.wire(), b.grammar());
     footer(&mut out, None, exported_at);
     out
 }
@@ -447,18 +455,13 @@ mod tests {
             scenarios: vec![],
         };
         let comparison = super::super::DiffExport {
-            before: &a,
-            after: &b,
+            before: crate::insights::PlanInput::for_policy(&a, policy).unwrap(),
+            after: crate::insights::PlanInput::for_policy(&b, policy).unwrap(),
             difference: &diff,
             before_name: "Plan 68",
             after_name: "Plan 69",
         };
-        let md = diff_markdown_for(
-            &comparison,
-            &ExportOptions { redact: true, notes: vec![] },
-            "2026-12-07T00:00:00Z",
-            [policy, policy],
-        );
+        let md = diff_markdown_for(&comparison, &ExportOptions { redact: true, notes: vec![] }, "2026-12-07T00:00:00Z");
         let lines: Vec<&str> = md.lines().collect();
         assert!(
             lines.contains(&"**Plan 69 scans \\_hyper\\_1\\_14\\_chunk where Plan 68 seeks ix\\_customers\\_email.**"),

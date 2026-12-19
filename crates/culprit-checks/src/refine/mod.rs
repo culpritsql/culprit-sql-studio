@@ -265,14 +265,14 @@ pub trait RefinePlan {
 impl RefinePlan for PortablePlan {
     fn admitted_input(&self, plans: Option<CheckPlans<'_>>) -> Option<PlanInput<'_>> {
         let engine = plans?.roster().resolve(&self.engine).ok()?;
-        Some(PlanInput::for_policy(self, engine.plan_policy()))
+        PlanInput::for_policy(self, engine.plan_policy()).ok()
     }
 }
 
 impl<F: NativePlanFacts> RefinePlan for PlanWire<F> {
     fn admitted_input(&self, plans: Option<CheckPlans<'_>>) -> Option<PlanInput<'_>> {
         let view = plans?.plan_view(self).ok().flatten()?;
-        Some(PlanInput::for_policy(view.wire().portable(), view.policy()))
+        Some(view.into())
     }
 }
 

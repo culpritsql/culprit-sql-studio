@@ -9,14 +9,13 @@ use culprit_model::plan::{
 use culprit_model::{EngineId, EngineOwners, Result};
 
 use super::{
-    ConversionEvidence, PlanInput, StaleIndexStatistics, changes_schema, conversion_evidence_in, parallelism,
-    spills_are_minor, stale_index_statistics_in, table_gone, updates_statistics, with_owner,
+    ConversionEvidence, PlanInput, StaleIndexStatistics, conversion_evidence_in, parallelism, spills_are_minor,
+    stale_index_statistics_in, table_gone, with_owner,
 };
 use crate::PlanScope;
 
 pub struct PlanAssessment<'a> {
     plan: PlanInput<'a>,
-    purpose: PlanPurpose,
     rules: Vec<PlanRuleEvidence>,
     warnings: Vec<PlanWarningSite>,
     spills: Vec<PlanSpillEvidence>,
@@ -33,7 +32,7 @@ impl<'a> PlanAssessment<'a> {
     }
 
     pub fn purpose(&self) -> PlanPurpose {
-        self.purpose
+        self.plan.purpose()
     }
 
     pub fn rules(&self) -> &[PlanRuleEvidence] {
@@ -99,22 +98,14 @@ fn assess<'p, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
 ) -> Result<PlanAssessment<'p>> {
     scope.admit_value(wire)?;
     let owner = scope.registration(wire.engine_id())?;
-    let input = PlanInput::for_policy(wire.portable(), *owner.policy);
+    let input = PlanInput::for_policy(wire.portable(), *owner.policy)?;
     let rendered = with_owner(wire, owner, context, recorded)?;
     let plan = input.wire();
-    let purpose = if updates_statistics(plan) {
-        PlanPurpose::StatisticsMaintenance
-    } else if changes_schema(plan) {
-        PlanPurpose::SchemaChange
-    } else {
-        PlanPurpose::Statement
-    };
-
     let valid_nodes = plan.nodes().into_iter().map(|node| node.id).collect::<BTreeSet<_>>();
     let shares = crate::export::shares::PlanShares::new(input);
     let rules = rendered.items.iter().map(|insight| rule_evidence(input, &shares, &valid_nodes, insight)).collect();
     let (warnings, spills) = warning_evidence(plan);
-    Ok(PlanAssessment { plan: input, purpose, rules, warnings, spills, rendered })
+    Ok(PlanAssessment { plan: input, rules, warnings, spills, rendered })
 }
 
 fn warning_evidence(plan: &PortablePlan) -> (Vec<PlanWarningSite>, Vec<PlanSpillEvidence>) {

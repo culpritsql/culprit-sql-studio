@@ -59,10 +59,7 @@ fn typed_parameter_types_remove_every_supported_database_qualifier_without_losin
     for (data_type, expected) in TYPES {
         let original = with_parameter("@customer", data_type);
         let view = crate::test_support::plan(&roster, &original);
-        let portable = culprit_plans::redact::portable(culprit_plans::insights::PlanInput::for_policy(
-            view.wire().portable(),
-            view.policy(),
-        ));
+        let portable = culprit_plans::redact::portable(view.into());
         let shared = crate::redact::redact_plan_in(view);
         assert_eq!(portable.facts.parameter_context, shared.facts().parameter_context, "{data_type}");
         let context = shared.facts().parameter_context.as_ref().unwrap();

@@ -42,11 +42,7 @@ pub fn file_stem(title: &str) -> String {
 }
 
 pub fn prepared_in<'a>(view: PlanInput<'a>, options: &ExportOptions) -> Cow<'a, Plan> {
-    if options.redact { Cow::Owned(crate::redact::portable(view)) } else { Cow::Borrowed(view.wire()) }
-}
-
-fn prepared_for<'a>(plan: &'a Plan, options: &ExportOptions, policy: PlanPolicy) -> Cow<'a, Plan> {
-    prepared_in(plan_with_policy(plan, policy), options)
+    view.presentation(options.redact).into_wire()
 }
 
 pub fn sql_text_for_grammar(
@@ -60,10 +56,6 @@ pub fn sql_text_for_grammar(
 
 pub fn plan_engine_label_in(view: PlanInput<'_>) -> &'static str {
     view.policy().label_for_saved_flavor(view.wire().facts().flavor.as_deref())
-}
-
-fn plan_engine_label_for(plan: &Plan, policy: PlanPolicy) -> &'static str {
-    policy.label_for_saved_flavor(plan.facts().flavor.as_deref())
 }
 
 pub fn kind_label(kind: PlanKind) -> String {
@@ -86,10 +78,6 @@ pub fn kind_inline(kind: PlanKind) -> String {
 
 pub fn share_in(view: PlanInput<'_>, node: &PlanNode) -> Option<f64> {
     view.step_share(node)
-}
-
-fn plan_with_policy(plan: &Plan, policy: PlanPolicy) -> PlanInput<'_> {
-    PlanInput::for_policy(plan, policy)
 }
 
 const PREDICATE_CHARS: usize = 160;
@@ -135,16 +123,13 @@ fn tree_node_label_for_grammar(node: &PlanNode, grammar: &culprit_model::Grammar
 }
 
 pub fn format_plan_tree_in(view: PlanInput<'_>) -> String {
-    format_plan_tree_for(view.wire(), view.policy())
-}
-
-fn format_plan_tree_for(plan: &Plan, policy: PlanPolicy) -> String {
-    let grammar = policy.grammar();
+    let plan = view.wire();
+    let grammar = view.grammar();
     let own_times = culprit_model::plan::self_times(plan).map(|own| {
         let total: f64 = own.values().sum();
         (own, total)
     });
-    let shares = own_times.is_none().then(|| shares::PlanShares::new(plan_with_policy(plan, policy)));
+    let shares = own_times.is_none().then(|| shares::PlanShares::new(view));
     let node_share = |node: &PlanNode| -> Option<f64> {
         if let Some((own, total)) = &own_times {
             return (*total > 0.0).then(|| own.get(&node.id).copied().unwrap_or(0.0) / *total);
@@ -342,8 +327,8 @@ fn share_notes<'a>(options: &'a ExportOptions, grammar: &culprit_model::GrammarP
 
 /// Borrowed identity of one comparison. This is neither serialized state nor native execution authority.
 pub(crate) struct DiffExport<'a> {
-    pub before: &'a Plan,
-    pub after: &'a Plan,
+    pub before: PlanInput<'a>,
+    pub after: PlanInput<'a>,
     pub difference: &'a PlanDiff,
     pub before_name: &'a str,
     pub after_name: &'a str,
@@ -380,14 +365,9 @@ pub fn export_diff_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
         }
         diff
     };
-    let comparison = DiffExport {
-        before: before.wire(),
-        after: after.wire(),
-        difference: &difference,
-        before_name: &before_name,
-        after_name: &after_name,
-    };
-    render_diff_file(&comparison, format, options, exported_at, [before.policy(), after.policy()])
+    let comparison =
+        DiffExport { before, after, difference: &difference, before_name: &before_name, after_name: &after_name };
+    render_diff_file(&comparison, format, options, exported_at)
 }
 
 fn render_diff_file(
@@ -395,7 +375,6 @@ fn render_diff_file(
     format: ExportFormat,
     options: &ExportOptions,
     exported_at: &str,
-    policies: [PlanPolicy; 2],
 ) -> Result<ExportFile> {
     let stem = if options.redact {
         "compare".into()
@@ -405,12 +384,12 @@ fn render_diff_file(
     Ok(match format {
         ExportFormat::Html => ExportFile {
             name: format!("{stem}.html"),
-            contents: html::diff_html_for(comparison, options, exported_at, policies),
+            contents: html::diff_html_for(comparison, options, exported_at),
             format,
         },
         _ => ExportFile {
             name: format!("{stem}.md"),
-            contents: markdown::diff_markdown_for(comparison, options, exported_at, policies),
+            contents: markdown::diff_markdown_for(comparison, options, exported_at),
             format: ExportFormat::Markdown,
         },
     })

@@ -294,10 +294,9 @@ fn native_named_column_conversion_uses_only_the_originally_bound_tvp_counterpart
             plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
             Kind::TableValuedParameter
         );
-        let evidence = culprit_plans::insights::conversion_evidence_in(culprit_plans::insights::PlanInput::for_policy(
-            &plan,
-            culprit_mssql_portable::PLAN_POLICY,
-        ))
+        let evidence = culprit_plans::insights::conversion_evidence_in(
+            culprit_plans::insights::PlanInput::for_policy(&plan, culprit_mssql_portable::PLAN_POLICY).unwrap(),
+        )
         .unwrap();
         assert_eq!(evidence.node().unwrap().id, 2);
         let advice = culprit_plans::insights::MismatchAdvice::from_evidence(&evidence);
@@ -323,10 +322,9 @@ fn native_counterpart_missing_foreign_or_scalar_proof_cannot_select_structured_t
     let comparison = "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)=[r].[id]";
     for read in [None, Some(crate::plan_fixture::test_read_context("other"))] {
         let plan = parse(SQL, &native_counterpart_join(comparison, comparison), read.as_ref());
-        let evidence = culprit_plans::insights::conversion_evidence_in(culprit_plans::insights::PlanInput::for_policy(
-            &plan,
-            culprit_mssql_portable::PLAN_POLICY,
-        ))
+        let evidence = culprit_plans::insights::conversion_evidence_in(
+            culprit_plans::insights::PlanInput::for_policy(&plan, culprit_mssql_portable::PLAN_POLICY).unwrap(),
+        )
         .unwrap();
         assert!(!matches!(
             culprit_plans::insights::MismatchAdvice::from_evidence(&evidence),
@@ -336,10 +334,9 @@ fn native_counterpart_missing_foreign_or_scalar_proof_cannot_select_structured_t
     let read = crate::plan_fixture::test_read_context("app");
     let scalar = "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)=[@needle]";
     let plan = parse(SQL, &native_counterpart_join(scalar, scalar), Some(&read));
-    let evidence = culprit_plans::insights::conversion_evidence_in(culprit_plans::insights::PlanInput::for_policy(
-        &plan,
-        culprit_mssql_portable::PLAN_POLICY,
-    ))
+    let evidence = culprit_plans::insights::conversion_evidence_in(
+        culprit_plans::insights::PlanInput::for_policy(&plan, culprit_mssql_portable::PLAN_POLICY).unwrap(),
+    )
     .unwrap();
     assert_eq!(
         culprit_plans::insights::MismatchAdvice::from_evidence(&evidence).fix(Some("i.id"), Some("nvarchar(64)")),

@@ -1,8 +1,6 @@
 //! One interpretation for plan renderers: Rust's timings, estimates, cost shares and explanations.
 pub use culprit_model::plan::PlanViewContext;
-use culprit_model::plan::{
-    NodeKind, PlanInsightShare, PlanKind, PlanNode, PlanOperatorView, PlanView, PortablePlan as Plan,
-};
+use culprit_model::plan::{NodeKind, PlanInsightShare, PlanNode, PlanOperatorView, PlanView, PortablePlan as Plan};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::insights::PlanInput;
@@ -166,10 +164,7 @@ pub fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanV
 
 /// Build the estimated layout for an admitted in-flight plan. Assign it to the original plan's view.
 pub fn present_progress_plan_in(view: PlanInput<'_>) -> PlanView {
-    let mut estimated = view.wire().clone();
-    estimated.kind = PlanKind::Estimated;
-    estimated.view = None;
-    plan_view_resolved(PlanInput::for_policy(&estimated, view.policy()))
+    plan_view_resolved(view.estimated().input())
 }
 
 pub fn project_in<

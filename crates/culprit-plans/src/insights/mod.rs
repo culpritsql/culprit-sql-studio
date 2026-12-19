@@ -14,12 +14,13 @@ use culprit_model::EngineId;
 use culprit_model::Severity;
 use culprit_model::format;
 use culprit_model::plan::{
-    INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, PlanKind, PlanNode, PlanWarning, PortablePlan as Plan,
+    INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, PlanKind, PlanNode, PlanPurpose, PlanWarning,
+    PortablePlan as Plan,
 };
 use culprit_model::sql::{clean_identifier, split_top_level_and as top_level_and};
 use culprit_model::{
-    CoverageInput, DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanCoverageWording, PlanPolicy,
-    PortablePlanRule, catalog_key, t,
+    CoverageInput, DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanPolicy, PortablePlanRule, catalog_key,
+    t,
 };
 
 mod assessment;
@@ -39,11 +40,11 @@ mod relational_loops;
 pub use culprit_model::plan::{PlanRunContext, PlanRunTimes};
 mod statistics;
 
+use catalog::table_indexes;
 pub use catalog::{
     CHANGED_SINCE_CAPTURE, COST_THRESHOLD, DATABASE_MAXDOP, LIMIT_ROWS, SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES,
     catalog_table_matches,
 };
-use catalog::{table_indexes, updates_statistics};
 pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence_in};
 use index::*;
 use parallelism::*;
@@ -81,96 +82,8 @@ fn statistics_note() -> String {
     t!("insight.note.statistics_maintenance")
 }
 
-/// The portable plan and the policy supplied by its admitted owner.
-#[derive(Clone, Copy)]
-pub struct PlanInput<'a> {
-    plan: &'a Plan,
-    policy: PlanPolicy,
-}
-
-impl<'a> PlanInput<'a> {
-    pub fn for_policy(plan: &'a Plan, policy: PlanPolicy) -> Self {
-        debug_assert_eq!(&plan.engine, policy.id);
-        Self { plan, policy }
-    }
-
-    pub(crate) fn pair(a: &'a Plan, b: &'a Plan, [a_policy, b_policy]: [PlanPolicy; 2]) -> [Self; 2] {
-        [Self::for_policy(a, a_policy), Self::for_policy(b, b_policy)]
-    }
-
-    pub fn wire(self) -> &'a Plan {
-        self.plan
-    }
-
-    pub fn id(self) -> EngineId {
-        self.plan.engine.clone()
-    }
-
-    fn engine(self) -> EngineId {
-        self.id()
-    }
-
-    pub fn policy(self) -> PlanPolicy {
-        self.policy
-    }
-
-    pub(crate) fn label(self) -> &'static str {
-        self.policy().label()
-    }
-
-    pub(super) fn dialect(self) -> &'static dyn culprit_model::dialect::Dialect {
-        self.policy().dialect()
-    }
-
-    pub fn estimated_work_threshold(self) -> Option<f64> {
-        self.policy().plan_work_threshold(self.wire().cost_input())
-    }
-
-    pub fn grammar(self) -> &'static culprit_model::dialect::GrammarProfile {
-        self.policy().grammar()
-    }
-
-    pub fn does_real_work(self) -> bool {
-        culprit_model::plan::does_real_work_for(self.wire(), || self.estimated_work_threshold())
-    }
-
-    pub fn uncosted_steps(self) -> Vec<&'a PlanNode> {
-        self.wire().uncosted_steps_for(|| self.policy().has_uncosted_plan_sort_and_temp_steps())
-    }
-
-    pub fn states_shares(self) -> bool {
-        self.wire().weighed() && self.does_real_work() && self.uncosted_steps().is_empty()
-    }
-
-    pub fn step_share(self, node: &PlanNode) -> Option<f64> {
-        let plan = self.wire();
-        (self.states_shares() && node.self_cost > 0.0 && plan.guess(node).is_none()).then(|| plan.cost_share(node))
-    }
-
-    pub fn is_system_object(self, object: &str) -> bool {
-        self.policy().is_system_object(object)
-    }
-
-    fn nested_loop_inference(self) -> bool {
-        self.policy().nested_loop_conditions_support_cross_join_inference()
-    }
-
-    fn infer_unqualified_catalog_objects(self) -> bool {
-        self.policy().infer_unqualified_catalog_objects()
-    }
-
-    fn date_cast_index_use(self) -> DateCastIndexUse {
-        self.policy().date_cast_index_use()
-    }
-
-    fn coverage_wording(self) -> PlanCoverageWording {
-        self.policy().coverage_wording()
-    }
-
-    fn parallel_worker_rows(self) -> Option<ParallelWorkerRows> {
-        self.policy().parallel_worker_rows()
-    }
-}
+mod input;
+pub use input::PlanInput;
 
 /// Downgrade structural-only plan insights when no matched statement execution metrics exist:
 /// every item's severity drops to [`Severity::Low`], executable `fix_sql` is withheld, and `scan_context` is marked.
@@ -230,38 +143,18 @@ fn annotation_for(input: PlanInput<'_>) -> PlanInsights {
     PlanInsights { scan_context: Some(false), items: insights_in(input), note: coverage_note_in(input) }
 }
 
-/// Whether a plan builds or changes the schema rather than answering a query: a CREATE, ALTER or DROP (an index build
-/// reads and sorts the whole table because that is its work), or SQL Server's own statement for an index build, `insert
-/// [t] select * from [t]` into an Index Insert. No rule reads advice from it: an index for its sort, statistics on the
-/// column it indexes.
-pub fn changes_schema(plan: &Plan) -> bool {
-    let statement = plan.statement.as_deref().unwrap_or_default().trim_start().to_ascii_lowercase();
-    let first = statement.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or_default();
-    if matches!(first, "create" | "alter" | "drop" | "truncate" | "reindex" | "cluster" | "vacuum" | "analyze") {
-        return true;
-    }
-    // `insert [s].[t] select * from [s].[t]`, as SQL Server writes it (lower case, bracketed): the same table into
-    // itself, through a modify operator at the root.
-    let written = plan.statement.as_deref().unwrap_or_default().trim();
-    let words: Vec<&str> = written.split_whitespace().collect();
-    plan.root.kind == NodeKind::Modify
-        && written == written.to_ascii_lowercase()
-        && matches!(words.as_slice(), ["insert", into, "select", "*", "from", from] if into == from && into.starts_with('['))
-}
-
 /// Transitional saved entry retained for callers still moving to checked inputs.
 #[doc(hidden)]
 pub fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
     let plan = input.wire();
+    match input.purpose() {
+        PlanPurpose::StatisticsMaintenance => return Some(statistics_note()),
+        PlanPurpose::SchemaChange => return Some(t!("insight.note.changes_schema")),
+        PlanPurpose::Statement => {}
+    }
     if plan.kind != PlanKind::Actual && (plan.kind == PlanKind::Generic || plan.facts().generic_plan_reason.is_some()) {
         let key = input.coverage_wording().generic_override.unwrap_or(catalog_key!("insight.note.generic"));
         return Some(render_plan_key(key));
-    }
-    if updates_statistics(plan) {
-        return Some(statistics_note());
-    }
-    if changes_schema(plan) {
-        return Some(t!("insight.note.changes_schema"));
     }
     let coverage = CoverageInput {
         observed_actuals: has_actuals(plan),
@@ -282,8 +175,7 @@ fn has_actuals(plan: &Plan) -> bool {
 /// Transitional saved entry retained for callers still moving to checked inputs.
 #[doc(hidden)]
 pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
-    let plan = input.wire();
-    if changes_schema(plan) || updates_statistics(plan) {
+    if input.purpose() != PlanPurpose::Statement {
         return Vec::new();
     }
     let cx = Cx::from_input(input);
@@ -741,7 +633,7 @@ fn owns_native_evidence(
     input: PlanInput<'_>,
     evidence: &impl culprit_model::EngineOwners<culprit_model::EngineId>,
 ) -> bool {
-    culprit_model::OwnerVisitor::walk(evidence, &mut |id| *id == input.engine()).is_ok()
+    culprit_model::OwnerVisitor::walk(evidence, &mut |id| *id == input.id()).is_ok()
 }
 
 /// Rows an operator handles: what it reads, returns, or takes from its inputs.
@@ -923,10 +815,9 @@ pub(crate) fn with_owner<
     context: &culprit_model::plan::PlanViewContext<'_>,
     recorded: Option<&PlanInsights>,
 ) -> culprit_model::Result<PlanInsights> {
-    let input = PlanInput::for_policy(wire.portable(), *owner.policy);
+    let input = PlanInput::for_policy(wire.portable(), *owner.policy)?;
     let mut insights = annotation_for(input);
-    if !changes_schema(wire)
-        && !updates_statistics(wire)
+    if input.purpose() == PlanPurpose::Statement
         && let Some(hooks) = owner.hooks
     {
         let contribution =

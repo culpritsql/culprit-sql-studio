@@ -1774,7 +1774,7 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
                 "{id:?} Class-1 names.index keeps single component {bad:?}"
             );
             let quoted = grammar.quote_strict(bad).unwrap();
-            let input = culprit_plans::insights::PlanInput::for_policy(&redacted, policy);
+            let input = culprit_plans::insights::PlanInput::for_policy(&redacted, policy).unwrap();
             let tree = culprit_plans::export::format_plan_tree_in(input);
             assert!(tree.contains(&quoted), "{id:?} tree must quote Class-1 index {quoted:?}: {tree}");
             assert_plan_never_unquoted(
@@ -3789,7 +3789,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
 
             // 1. Plan tree text rendering (`format_plan_tree_in`): surfaces relation (+ schema when
             //    `ident_keep_parts >= 2`) and index; does not render alias, partition_parent, hints, or changed_columns.
-            let input = culprit_plans::insights::PlanInput::for_policy(&redacted, policy);
+            let input = culprit_plans::insights::PlanInput::for_policy(&redacted, policy).unwrap();
             let tree = culprit_plans::export::format_plan_tree_in(input);
             let tree_req: Vec<&str> =
                 if keep_schema { vec![schema_raw, rel_raw, idx_raw] } else { vec![rel_raw, idx_raw] };
@@ -3833,7 +3833,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 q_hint_rel.clone()
             };
             let md = culprit_plans::export::plan_markdown_in(
-                culprit_plans::insights::PlanInput::for_policy(&plan, policy),
+                culprit_plans::insights::PlanInput::for_policy(&plan, policy).unwrap(),
                 "Plan",
                 &opts,
                 "2026-12-07T00:00:00Z",
@@ -3873,7 +3873,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             //    HTML plan exports render leaf relation and index (not schema, alias, partition_parent, index_hints,
             //    or changed_columns).
             let html = culprit_plans::export::plan_html_in(
-                culprit_plans::insights::PlanInput::for_policy(&plan, policy),
+                culprit_plans::insights::PlanInput::for_policy(&plan, policy).unwrap(),
                 "Plan",
                 &opts,
                 "2026-12-07T00:00:00Z",
@@ -4075,14 +4075,15 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 columns: vec![hostile_col.into()],
                 hash_columns: Some(vec![hostile_col.into()]),
             }]);
-            for item in
-                culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::for_policy(&cat_plan, policy))
-            {
+            for item in culprit_plans::insights::insights_in(
+                culprit_plans::insights::PlanInput::for_policy(&cat_plan, policy).unwrap(),
+            ) {
                 insights_text.push_str(&item.fix);
                 insights_text.push('\n');
             }
             if id == culprit_portable_roster::engine_ids::MSSQL {
-                let mssql_input = culprit_plans::insights::PlanInput::for_policy(wire_a_redacted.portable(), policy);
+                let mssql_input =
+                    culprit_plans::insights::PlanInput::for_policy(wire_a_redacted.portable(), policy).unwrap();
                 let stale = culprit_plans::insights::stale_index_statistics_in(mssql_input)
                     .expect("MSSQL plan missing statistics on seeked column must produce stale_index_statistics");
                 insights_text.push_str(&stale.table);
@@ -4095,7 +4096,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 col_plan.root.facts.columns_without_statistics = vec![hostile_col.into()];
                 let col_wire = culprit_portable_roster::BuiltinPlan::from_parts(col_plan.clone(), None).unwrap();
                 let stale_col = culprit_plans::insights::stale_index_statistics_in(
-                    culprit_plans::insights::PlanInput::for_policy(&col_plan, policy),
+                    culprit_plans::insights::PlanInput::for_policy(&col_plan, policy).unwrap(),
                 )
                 .expect("MSSQL hostile column missing statistics must produce stale context");
                 let stale_col_detail = culprit_plans::insights::stale_index_statistics_detail(&stale_col, None);

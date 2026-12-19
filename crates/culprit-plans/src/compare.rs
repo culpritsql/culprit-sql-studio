@@ -33,7 +33,7 @@ pub(crate) fn compare_redacted_in(
     native: Option<NativeRuntimeInputPair<'_>>,
 ) -> PlanDiff {
     if let Some(pair) = native {
-        return compare_native_pair_for(pair, before_name, after_name, catalogs, [before.policy(), after.policy()]);
+        return compare_native_pair_for(pair, before_name, after_name, catalogs, [before, after]);
     }
     crate::plan_diff::redacted_diff(before, before_name, after, after_name, catalogs)
 }

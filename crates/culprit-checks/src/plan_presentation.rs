@@ -63,7 +63,7 @@ impl<'a, F: NativePlanFacts> PlanInput<'a, F> {
     }
 
     pub fn portable(self) -> culprit_plans::insights::PlanInput<'a> {
-        culprit_plans::insights::PlanInput::for_policy(self.wire().portable(), self.policy())
+        self.0.into()
     }
 
     pub fn uncosted_steps(self) -> Vec<&'a PlanNode> {

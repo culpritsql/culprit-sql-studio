@@ -224,8 +224,8 @@ pub fn workload_finding_no_share_reason_in(
     node_id: u32,
     redact: bool,
 ) -> Option<String> {
-    let redacted = redact.then(|| crate::redact::portable(source));
-    let view = redacted.as_ref().map_or(source, |plan| PlanInput::for_policy(plan, source.policy()));
+    let presentation = source.presentation(redact);
+    let view = presentation.input();
     let node = view.wire().nodes().into_iter().find(|node| node.id == node_id)?;
     PlanShares::new(view).reasons(Some(runs)).node_reasons(node).1
 }

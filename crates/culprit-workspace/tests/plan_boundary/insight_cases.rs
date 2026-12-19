@@ -1,6 +1,7 @@
 use crate::fixture_admission::granted_advice;
 use culprit_checks::plan_catalog::CatalogColumn;
 use culprit_model::i18n::ReportText;
+use culprit_model::plan::PlanPurpose;
 use culprit_plans::insights::CHANGED_SINCE_CAPTURE;
 mod compilation;
 mod conversions;
@@ -118,8 +119,8 @@ use culprit_model::{PlanRuleId, Properties};
 use culprit_mssql_portable::plan::{MssqlPlanRule, convert_operands, converts_column};
 use culprit_plans::insights::{
     COST_THRESHOLD, ConversionEffect, DATABASE_MAXDOP, InsightArea, MismatchAdvice, PlanInput, PlanInsight,
-    SERVER_MAXDOP, StaleIndexStatistics, TABLE_INDEXES, associated_insights, changes_schema, conversion_evidence_in,
-    coverage_note_in, mismatch_fix, stale_index_statistics_detail, stale_index_statistics_in, whole_read_matters_in,
+    SERVER_MAXDOP, StaleIndexStatistics, TABLE_INDEXES, associated_insights, conversion_evidence_in, coverage_note_in,
+    mismatch_fix, stale_index_statistics_detail, stale_index_statistics_in, whole_read_matters_in,
 };
 use culprit_portable_roster::PlanView;
 use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids as ids};
@@ -337,10 +338,7 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
     let native = plan(ids::MSSQL, seek.clone());
     let roster = culprit_portable_roster::builtin_subset(&[ids::MSSQL]).unwrap();
     let view = PlanView::resolve(&native, &roster).unwrap();
-    assert_eq!(
-        stale_index_statistics_in(PlanInput::for_policy(view.wire().portable(), view.policy())),
-        Some(context.clone())
-    );
+    assert_eq!(stale_index_statistics_in(view.into()), Some(context.clone()));
     assert_eq!(stale_index_statistics_in(crate::plan_boundary::portable_input(&native)), Some(context.clone()));
 
     let full = culprit_portable_roster::builtin_roster();
@@ -365,7 +363,7 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
     seek.facts_mut().columns_without_statistics.clear();
     let without_evidence = plan(ids::MSSQL, seek);
     let view = PlanView::resolve(&without_evidence, &roster).unwrap();
-    assert!(stale_index_statistics_in(PlanInput::for_policy(view.wire().portable(), view.policy())).is_none());
+    assert!(stale_index_statistics_in(view.into()).is_none());
     assert_foreign_rejected(&without_evidence);
     let mut vacant = without_evidence.portable().clone();
     vacant.engine = ids::POSTGRES;
@@ -1960,6 +1958,59 @@ fn a_suggested_index_is_named_as_the_findings_name_it() {
     }
 }
 
+#[test]
+fn statement_purpose_stays_with_the_owner_through_assessment_and_coverage() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let scope = culprit_core::analysis::plan_presentation::scope(&roster);
+    let context = culprit_model::plan::PlanViewContext { measurement: None, runs: None, insights: None };
+    for (owner, ddl) in [
+        (ids::MSSQL, "CREATE INDEX ix ON dbo.events (id)"),
+        (ids::POSTGRES, "CrEaTe TABLE copy AS SELECT * FROM events"),
+    ] {
+        let mut sort = node(1, "Sort", NodeKind::Sort);
+        sort.est_rows = 400_000.0;
+        sort.self_cost = 90.0;
+        let mut p = plan(owner, sort);
+        for prefix in ["", "  ", "/* build */ ", "-- migration\n", "; ; ", "/* outer /* nested */ */; -- run\n"] {
+            let sql = format!("{prefix}{ddl}");
+            crate::plan_boundary::fixture::edit(&mut p, |p| p.statement = Some(sql.clone()));
+            let assessment = culprit_plans::insights::assess_in(&p, &context, scope).unwrap();
+            assert_eq!(assessment.purpose(), PlanPurpose::SchemaChange, "{sql}");
+            assert!(assessment.rules().is_empty(), "{sql}");
+            assert_eq!(assessment.plan().statement.as_ref(), Some(&sql));
+            let rendered = assessment.into_insights();
+            assert!(rendered.items.is_empty(), "{sql}");
+            assert_eq!(rendered.note.as_deref(), Some(culprit_model::t!("insight.note.changes_schema").as_str()));
+        }
+        for sql in ["/* create */ SELECT '/* CREATE */' FROM events", "create_table()", "alter$state"] {
+            crate::plan_boundary::fixture::edit(&mut p, |p| p.statement = Some(sql.into()));
+            let assessment = culprit_plans::insights::assess_in(&p, &context, scope).unwrap();
+            assert_eq!(assessment.purpose(), PlanPurpose::Statement, "{sql}");
+            assert!(rules(&p).contains(&"big-sort".to_owned()), "{sql}");
+        }
+        crate::plan_boundary::fixture::edit(&mut p, |p| {
+            p.kind = PlanKind::Generic;
+            p.statement = Some(ddl.into());
+        });
+        assert_eq!(coverage_note_in(scope.open(&p).unwrap()), Some(culprit_model::t!("insight.note.changes_schema")));
+    }
+}
+
+#[test]
+fn only_the_owner_recognizes_internal_index_builds() {
+    for (engine, root, purpose) in [
+        (ids::POSTGRES, NodeKind::Modify, PlanPurpose::Statement),
+        (ids::MSSQL, NodeKind::Scan, PlanPurpose::Statement),
+        (ids::MSSQL, NodeKind::Modify, PlanPurpose::SchemaChange),
+    ] {
+        let mut p = plan(engine, node(1, "Index Insert", root));
+        crate::plan_boundary::fixture::edit(&mut p, |p| {
+            p.statement = Some("/* build */ insert [t] select * from [t]".into());
+        });
+        assert_eq!(crate::plan_boundary::portable_input(&p).purpose(), purpose);
+    }
+}
+
 // MS-10: SQL Server builds an index through `insert [t] select * from [t]` into an Index Insert, reading and sorting the
 // whole table: that is the build's work, so no rule reads an index for its sort or statistics on the column indexed.
 #[test]
@@ -1979,7 +2030,7 @@ fn a_plan_that_builds_an_index_gets_no_advice() {
     crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.statement = Some("insert [culprit_lab].[events] select * from [culprit_lab].[events]".into())
     });
-    assert!(changes_schema(&p));
+    assert_eq!(crate::plan_boundary::portable_input(&p).purpose(), PlanPurpose::SchemaChange);
     assert!(insight_items(&p).is_empty(), "{:?}", rules(&p));
     assert!(
         coverage_note_in(crate::plan_boundary::portable_input(&p)).unwrap().starts_with("This plan builds an index"),
@@ -1990,11 +2041,11 @@ fn a_plan_that_builds_an_index_gets_no_advice() {
     crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.statement = Some("INSERT [culprit_lab].[events] SELECT * FROM [culprit_lab].[events]".into())
     });
-    assert!(!changes_schema(&p));
+    assert_eq!(crate::plan_boundary::portable_input(&p).purpose(), PlanPurpose::Statement);
     crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.statement = Some("CREATE INDEX ix_events_tenant ON culprit_lab.events (tenant)".into())
     });
-    assert!(changes_schema(&p));
+    assert_eq!(crate::plan_boundary::portable_input(&p).purpose(), PlanPurpose::SchemaChange);
 }
 
 #[test]

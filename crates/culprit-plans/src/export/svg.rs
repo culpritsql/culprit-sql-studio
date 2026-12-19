@@ -152,19 +152,8 @@ pub fn diagram_in(
     label: &str,
     id: &str,
 ) -> String {
-    diagram_for(view.wire(), marks, focus, label, id, view.policy())
-}
-
-pub(super) fn diagram_for(
-    plan: &Plan,
-    marks: &HashMap<u32, Mark>,
-    focus: Option<u32>,
-    label: &str,
-    id: &str,
-    policy: culprit_model::PlanPolicy,
-) -> String {
-    let shares = super::shares::PlanShares::new(PlanInput::for_policy(plan, policy));
-    diagram_with_shares(plan, &shares, policy.grammar(), marks, focus, label, id)
+    let shares = super::shares::PlanShares::new(view);
+    diagram_with_shares(view.wire(), &shares, view.grammar(), marks, focus, label, id)
 }
 
 pub(super) fn diagram_with_shares(

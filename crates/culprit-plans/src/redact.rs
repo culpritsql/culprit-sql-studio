@@ -1558,7 +1558,7 @@ mod tests {
             assert_eq!(redacted.index_hints[0].include[0].as_str(), hint_inc_raw);
             assert_eq!(redacted.facts.changed_columns[0].schema.as_ref().map(SqlIdent::as_str), Some(chg_sch_raw));
 
-            let input = crate::insights::PlanInput::for_policy(&redacted, policy);
+            let input = crate::insights::PlanInput::for_policy(&redacted, policy).unwrap();
             let notes = vec![ExportNote {
                 title: "Step note".into(),
                 detail: Some("Step detail".into()),
@@ -1609,7 +1609,7 @@ mod tests {
             // 3. Markdown (with notes): surfaces schema, relation, index, and all 4 index_hint names.
             //    Lookup-only fields (`alias`, `changed_columns`) and `partition_parent` (insights-only) are not rendered here.
             let md = crate::export::plan_markdown_in(
-                crate::insights::PlanInput::for_policy(&plan, policy),
+                crate::insights::PlanInput::for_policy(&plan, policy).unwrap(),
                 "Plan",
                 &opts,
                 "2026-12-07T00:00:00Z",
@@ -1630,7 +1630,7 @@ mod tests {
             // 4. HTML (with notes): surfaces leaf relation and index (HTML plan export does not render schema,
             //    alias, partition_parent, index_hints, or changed_columns).
             let html = crate::export::plan_html_in(
-                crate::insights::PlanInput::for_policy(&plan, policy),
+                crate::insights::PlanInput::for_policy(&plan, policy).unwrap(),
                 "Plan",
                 &opts,
                 "2026-12-07T00:00:00Z",
@@ -1671,9 +1671,9 @@ mod tests {
             plan_b.root.subtree_cost = 2_000.0;
             plan_b.root.self_cost = 2_000.0;
             let diff = crate::plan_diff::diff_for_admitted_pair(
-                crate::insights::PlanInput::for_policy(&redacted, policy),
+                crate::insights::PlanInput::for_policy(&redacted, policy).unwrap(),
                 "Before",
-                crate::insights::PlanInput::for_policy(&plan_b, policy),
+                crate::insights::PlanInput::for_policy(&plan_b, policy).unwrap(),
                 "After",
                 Default::default(),
             );
@@ -1705,18 +1705,13 @@ mod tests {
             );
 
             let comparison = crate::export::DiffExport {
-                before: &plan,
-                after: &plan_b,
+                before: crate::insights::PlanInput::for_policy(&plan, policy).unwrap(),
+                after: crate::insights::PlanInput::for_policy(&plan_b, policy).unwrap(),
                 difference: &diff,
                 before_name: "Before",
                 after_name: "After",
             };
-            let diff_md = crate::export::markdown::diff_markdown_for(
-                &comparison,
-                &opts,
-                "2026-12-07T00:00:00Z",
-                [policy, policy],
-            );
+            let diff_md = crate::export::markdown::diff_markdown_for(&comparison, &opts, "2026-12-07T00:00:00Z");
             assert_never_unquoted(
                 &diff_md,
                 grammar,
@@ -1726,8 +1721,7 @@ mod tests {
                 &format!("{case_label} diff md"),
             );
             assert_markdown_escaping_intact(&diff_md, &format!("{case_label} diff md"));
-            let diff_html =
-                crate::export::html::diff_html_for(&comparison, &opts, "2026-12-07T00:00:00Z", [policy, policy]);
+            let diff_html = crate::export::html::diff_html_for(&comparison, &opts, "2026-12-07T00:00:00Z");
             assert_never_unquoted(
                 &diff_html,
                 grammar,
@@ -1761,7 +1755,8 @@ mod tests {
                 columns: vec!["status".into()],
                 hash_columns: None,
             }]);
-            for item in crate::insights::insights_in(crate::insights::PlanInput::for_policy(&with_catalog_idx, policy))
+            for item in
+                crate::insights::insights_in(crate::insights::PlanInput::for_policy(&with_catalog_idx, policy).unwrap())
             {
                 insights_text.push_str(&item.fix);
                 insights_text.push('\n');
@@ -1788,7 +1783,7 @@ mod tests {
             columns: vec![hostile_col.into()],
             hash_columns: None,
         }]);
-        let scan_idx_input = crate::insights::PlanInput::for_policy(&scan_idx_plan, policy);
+        let scan_idx_input = crate::insights::PlanInput::for_policy(&scan_idx_plan, policy).unwrap();
         let scan_insights = crate::insights::insights_in(scan_idx_input);
         let has_idx_fix = scan_insights.iter().map(|i| i.fix.as_str()).collect::<Vec<_>>().join("\n");
         assert_never_unquoted(

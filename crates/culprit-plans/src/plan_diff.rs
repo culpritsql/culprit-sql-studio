@@ -771,8 +771,7 @@ fn headlines(
     let [ga, gb] = [policies[0].grammar(), policies[1].grammar()];
     let mut out = Vec::new();
     if !diff.comparable {
-        let [label_a, label_b] =
-            crate::insights::PlanInput::pair(a, b, policies).map(crate::insights::PlanInput::label);
+        let [label_a, label_b] = policies.map(PlanPolicy::label);
         out.push(t!("core.plan_diff.headline.engines", a = label_a, b = label_b));
     }
     // Every other sentence opens with plan B's name.

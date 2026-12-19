@@ -166,7 +166,7 @@ impl<'a> PreparedScans<'a> {
         for (position, query) in scan.base().queries().iter().enumerate() {
             if let Some(plan) = &query.plan {
                 let policy = roster.require(&plan.engine)?.plan_policy();
-                let input = culprit_plans::insights::PlanInput::for_policy(plan, policy);
+                let input = culprit_plans::insights::PlanInput::for_policy(plan, policy)?;
                 let Some(reading) = PlanReading::application(position, query, input) else { continue };
                 if support.filtered_scan {
                     readings.push(reading);

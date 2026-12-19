@@ -339,7 +339,7 @@ fn finalize<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     )?;
     observe(PlanReadStep::Presentation, owner.policy);
     let context = PlanViewContext { measurement: None, runs: None, insights: Some(&insights) };
-    let mut view = view::plan_view_in(insights::PlanInput::for_policy(plan.portable(), *owner.policy), context);
+    let mut view = view::plan_view_in(insights::PlanInput::for_policy(plan.portable(), *owner.policy)?, context);
     if let Some(hooks) = owner.hooks {
         let context = PlanViewContext { measurement: None, runs: None, insights: Some(&insights) };
         (hooks.view)(

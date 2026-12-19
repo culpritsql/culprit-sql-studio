@@ -449,11 +449,7 @@ pub enum Verify {
 }
 
 fn admitted_plan<'a>(q: &'a QueryStat, proof: &QueryProof) -> Option<PlanInput<'a>> {
-    q.plan
-        .as_ref()
-        .zip(proof.plan_policy)
-        .filter(|(plan, policy)| &plan.engine == policy.id)
-        .map(|(plan, policy)| PlanInput::for_policy(plan, policy))
+    q.plan.as_ref().zip(proof.plan_policy).and_then(|(plan, policy)| PlanInput::for_policy(plan, policy).ok())
 }
 
 pub fn decide<'a>(

@@ -21,13 +21,17 @@ impl<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static> Clone for PlanScop
 
 impl<'r, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static> PlanScope<'r, F, E> {
     fn installed(&self, id: &EngineId) -> ResolveResult<&'r PlanRegistration<F, E>> {
-        self.registrations.iter().find(|registration| registration.id == id).ok_or_else(|| {
+        let registration = self.registrations.iter().find(|registration| registration.id == id).ok_or_else(|| {
             if self.admission.is_some() {
                 EngineRefusal::ParserNotInstalled { id: id.clone() }
             } else {
                 EngineRefusal::UnknownEngine { tag: id.as_str().into() }
             }
-        })
+        })?;
+        if registration.policy.id != id {
+            return Err(EngineRefusal::InvalidSource);
+        }
+        Ok(registration)
     }
 
     pub(crate) fn registration(&self, id: &EngineId) -> ResolveResult<&'r PlanRegistration<F, E>> {
@@ -77,7 +81,7 @@ impl<'r, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static> PlanScope<'r, 
     pub fn open<'p>(&self, plan: &'p PlanWire<F>) -> ResolveResult<PlanInput<'p>> {
         self.admit_value(plan)?;
         let policy = self.installed(plan.engine_id())?.policy;
-        Ok(PlanInput::for_policy(plan.portable(), *policy))
+        PlanInput::for_policy(plan.portable(), *policy)
     }
 
     pub fn open_pair<'p>(&self, a: &'p PlanWire<F>, b: &'p PlanWire<F>) -> ResolveResult<[PlanInput<'p>; 2]> {
@@ -88,7 +92,7 @@ impl<'r, F: NativePlanFacts, E: EngineOwners<EngineId> + 'static> PlanScope<'r, 
         b_claims.admit(|id| self.admit(id), || EngineRefusal::InvalidSource)?;
         let a_policy = self.installed(a.engine_id())?.policy;
         let b_policy = self.installed(b.engine_id())?.policy;
-        Ok([PlanInput::for_policy(a.portable(), *a_policy), PlanInput::for_policy(b.portable(), *b_policy)])
+        Ok([PlanInput::for_policy(a.portable(), *a_policy)?, PlanInput::for_policy(b.portable(), *b_policy)?])
     }
 }
 

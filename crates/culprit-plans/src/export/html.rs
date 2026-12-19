@@ -312,34 +312,30 @@ pub fn plan_html_in(
     let grammar = policy.grammar();
     let title = super::share_title(title, policy, options.redact);
     let title = title.as_ref();
-    let plan = super::prepared_in(view, options);
-    let shares = super::shares::PlanShares::new(super::plan_with_policy(&plan, policy));
+    let prepared = view.presentation(options.redact);
+    let view = prepared.input();
+    let plan = view.wire();
+    let shares = super::shares::PlanShares::new(view);
     let mut body = String::new();
     let _ = write!(body, "<h1>{}</h1>", escape(title));
     let _ = write!(
         body,
         r#"<p class="sub">{} · {}</p>"#,
-        escape(super::plan_engine_label_for(&plan, policy)),
+        escape(super::plan_engine_label_in(view)),
         escape(&kind_label(plan.kind))
     );
-    body.push_str(&plan_figures_for(&plan, &shares, grammar));
+    body.push_str(&plan_figures_for(plan, &shares, grammar));
     let _ = write!(body, "<h2>{}</h2>{}", escape(&t!("engine.export.where_cost_goes")), strip(&shares, grammar));
     let _ = write!(
         body,
         r#"<h2>{}</h2><div class="wrap">{}</div>"#,
         escape(&t!("engine.export.plan")),
-        super::svg::diagram_with_shares(&plan, &shares, grammar, &HashMap::new(), None, title, "p")
+        super::svg::diagram_with_shares(plan, &shares, grammar, &HashMap::new(), None, title, "p")
     );
-    let _ = write!(body, "<h2>{}</h2>{}", escape(&t!("engine.export.steps")), steps_for(&plan, &shares, grammar));
-    body.push_str(&notes_html_for(options, &plan, grammar));
-    body.push_str(&statement(&plan));
-    page(
-        title,
-        &[super::plan_engine_label_for(&plan, policy).to_string(), kind_label(plan.kind)],
-        &body,
-        options,
-        exported_at,
-    )
+    let _ = write!(body, "<h2>{}</h2>{}", escape(&t!("engine.export.steps")), steps_for(plan, &shares, grammar));
+    body.push_str(&notes_html_for(options, plan, grammar));
+    body.push_str(&statement(plan));
+    page(title, &[super::plan_engine_label_in(view).to_string(), kind_label(plan.kind)], &body, options, exported_at)
 }
 
 /// A change's class on the page.
@@ -435,16 +431,12 @@ fn diff_marks(diff: &PlanDiff) -> (HashMap<u32, Mark>, HashMap<u32, Mark>) {
 
 /// Two plans compared: the verdict and why, the numbers side by side, what changed, the conditions that differ, and
 /// both diagrams with identical regions tinted alike.
-pub(crate) fn diff_html_for(
-    comparison: &super::DiffExport<'_>,
-    options: &ExportOptions,
-    exported_at: &str,
-    policies: [culprit_model::PlanPolicy; 2],
-) -> String {
+pub(crate) fn diff_html_for(comparison: &super::DiffExport<'_>, options: &ExportOptions, exported_at: &str) -> String {
     let super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b } =
         *comparison;
-    let [policy_a, policy_b] = policies;
-    let (a, b) = (super::prepared_for(a, options, policy_a), super::prepared_for(b, options, policy_b));
+    let before = a.presentation(options.redact);
+    let after = b.presentation(options.redact);
+    let (a, b) = (before.input(), after.input());
     let title = t!("engine.export.plan_comparison", a = name_a, b = name_b);
     let mut body = String::new();
     let _ = write!(body, "<h1>{}</h1>", escape(&title));
@@ -465,7 +457,7 @@ pub(crate) fn diff_html_for(
         }
     }
     body.push_str(r#"<div class="figures">"#);
-    for (plan, name) in [(&a, name_a), (&b, name_b)] {
+    for (plan, name) in [(a.wire(), name_a), (b.wire(), name_b)] {
         let label = t!("engine.export.page.figure.cost_of", name = name);
         body.push_str(&figure(&estimated_cost(plan), &escape(&label)));
     }
@@ -476,7 +468,7 @@ pub(crate) fn diff_html_for(
         }
     }
     body.push_str(&figure(
-        &format!("{} → {}", a.nodes().len(), b.nodes().len()),
+        &format!("{} → {}", a.wire().nodes().len(), b.wire().nodes().len()),
         &escape(&t!("engine.export.page.figure.operators")),
     ));
     body.push_str("</div>");
@@ -515,12 +507,11 @@ pub(crate) fn diff_html_for(
         escape(&t!("engine.export.page.key.changed")),
         escape(&t!("engine.export.page.key.only"))
     );
-    for (badge, name, plan, marks, id, policy) in
-        [("A", name_a, &a, &marks_a, "a", policy_a), ("B", name_b, &b, &marks_b, "b", policy_b)]
-    {
+    for (badge, name, view, marks, id) in [("A", name_a, a, &marks_a, "a"), ("B", name_b, b, &marks_b, "b")] {
+        let plan = view.wire();
         let line = t!(
             "engine.export.page.side_line",
-            engine = escape(super::plan_engine_label_for(plan, policy)),
+            engine = escape(super::plan_engine_label_in(view)),
             kind = kind_inline(plan.kind),
             cost = estimated_cost(plan)
         );
@@ -528,12 +519,12 @@ pub(crate) fn diff_html_for(
             body,
             r#"<div class="side"><div class="side-head"><span class="badge">{badge}</span><b>{}</b><span>{line}</span></div><div class="wrap">{}</div></div>"#,
             escape(name),
-            super::svg::diagram_for(plan, marks, None, name, id, policy)
+            super::svg::diagram_in(view, marks, None, name, id)
         );
     }
-    body.push_str(&notes_html_for(options, &b, policy_b.grammar()));
-    if let Some(s) = b.statement.as_deref().or(a.statement.as_deref()) {
+    body.push_str(&notes_html_for(options, b.wire(), b.grammar()));
+    if let Some(s) = b.wire().statement.as_deref().or(a.wire().statement.as_deref()) {
         let _ = write!(body, "<h2>{}</h2><pre>{}</pre>", escape(&t!("engine.export.statement")), escape(s.trim()));
     }
-    page(&title, &[super::plan_engine_label_for(&b, policy_b).to_string()], &body, options, exported_at)
+    page(&title, &[super::plan_engine_label_in(b).to_string()], &body, options, exported_at)
 }

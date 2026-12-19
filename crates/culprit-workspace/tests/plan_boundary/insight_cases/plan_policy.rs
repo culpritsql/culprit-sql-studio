@@ -14,7 +14,21 @@ use culprit_plans::{PlanReadError, PlanReadStep, PlanSource, read_plan_in};
 fn with_inputs(plan: &Plan, check: impl Fn(PlanInput<'_>)) {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
     let view = PlanView::resolve(plan, &roster).unwrap();
-    check(PlanInput::for_policy(plan.portable(), view.policy()));
+    check(view.into());
+}
+
+#[test]
+fn mismatched_policy_is_refused_before_analysis_or_codec_selection() {
+    let postgres = plan(ids::POSTGRES, node(0, "Scan", NodeKind::Scan));
+    let registration = culprit_portable_roster::PLAN_REGISTRATIONS.iter().find(|r| r.id == &ids::POSTGRES).unwrap();
+    let wrong = &culprit_mssql_portable::PLAN_POLICY;
+    assert!(matches!(PlanInput::for_policy(postgres.portable(), *wrong), Err(EngineRefusal::InvalidSource)));
+
+    let mismatched = culprit_model::plan::PlanRegistration { policy: wrong, ..*registration };
+    let scope = culprit_plans::PlanScope { registrations: &[mismatched], admission: None };
+    assert!(matches!(scope.open(&postgres), Err(EngineRefusal::InvalidSource)));
+    assert!(matches!(scope.open_pair(&postgres, &postgres), Err(EngineRefusal::InvalidSource)));
+    assert_eq!(scope.require_codec(&ids::POSTGRES, "any"), Err(EngineRefusal::InvalidSource));
 }
 
 #[test]
@@ -88,7 +102,7 @@ fn plan_policy_unknown_date_cast_withholds_cast_dependent_advice() {
     };
     let inspect_with_unknown_cast = |plan: &Plan| {
         let policy = fixture_policy(plan, Some(DateCastIndexUse::Unknown), false);
-        culprit_plans::insights::insights_in(PlanInput::for_policy(plan.portable(), policy))
+        culprit_plans::insights::insights_in(PlanInput::for_policy(plan.portable(), policy).unwrap())
     };
     for filter in [
         "CAST(placed_at AS date) = '2024-01-01'",
@@ -166,7 +180,7 @@ fn plan_policy_declining_worker_rows_withholds_skew_advice() {
     let plan = actual(ids::MSSQL, step, 1000.0);
     assert!(insight_items(&plan).iter().any(|item| item.rule == PortablePlanRule::ParallelSkew.id()));
     let policy = fixture_policy(&plan, None, true);
-    let items = culprit_plans::insights::insights_in(PlanInput::for_policy(plan.portable(), policy));
+    let items = culprit_plans::insights::insights_in(PlanInput::for_policy(plan.portable(), policy).unwrap());
     assert!(!items.iter().any(|item| item.rule == PortablePlanRule::ParallelSkew.id()));
 }
 

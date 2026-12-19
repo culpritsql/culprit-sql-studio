@@ -13,7 +13,7 @@ use crate::{
 };
 use culprit_model::format;
 use culprit_model::plan::{NodeKind, PlanKind, PlanNode, PlanWarning, PortablePlan as Plan};
-use culprit_model::{PlanPolicy, t};
+use culprit_model::t;
 mod scalar_reuse;
 
 pub use culprit_model::plan::NativeRuntimeInputRelation;
@@ -48,7 +48,7 @@ pub fn compare_native_pair_in(
     if !std::ptr::eq(pair.a, a.wire()) || !std::ptr::eq(pair.b, b.wire()) {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
-    Ok(compare_native_pair_for(pair, name_a, name_b, catalogs.for_pair(a, b)?, [a.policy(), b.policy()]))
+    Ok(compare_native_pair_for(pair, name_a, name_b, catalogs.for_pair(a, b)?, [a, b]))
 }
 
 pub(crate) fn compare_native_pair_for(
@@ -56,9 +56,8 @@ pub(crate) fn compare_native_pair_for(
     name_a: &str,
     name_b: &str,
     catalogs: ScenarioCatalogs<'_>,
-    policies: [PlanPolicy; 2],
+    [source_a, source_b]: [PlanInput<'_>; 2],
 ) -> PlanDiff {
-    let [source_a, source_b] = PlanInput::pair(pair.a, pair.b, policies);
     let mut diff = crate::plan_diff::redacted_diff(source_a, name_a, source_b, name_b, catalogs);
     append_native_scenario(&mut diff, &pair, [source_a, source_b], name_a, name_b);
     diff
@@ -315,7 +314,7 @@ pub(crate) fn scenarios(
 
     if let (Some(sa), Some(sb)) = (a.statement.as_deref(), b.statement.as_deref())
         && a.engine == b.engine
-        && statement_shapes_differ(sa, sb, PlanInput::pair(a, b, policies))
+        && statement_shapes_differ(sa, sb, sources)
     {
         out.push(Scenario {
             kind: ScenarioKind::Statement,
