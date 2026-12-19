@@ -1,21 +1,126 @@
 //! One operation's file inventory. Every decoded input is admitted before it reaches history preparation.
-use culprit_checks::history::{HistoryReader, HistoryWindow, trends::Counters};
+use culprit_checks::{
+    history::{HistoryReader, HistoryWindow, trends::Counters},
+    views::history_diff::HISTORY_DAYS,
+};
 use culprit_core::{
     SnapshotDraft as Snapshot,
-    analysis::history::{DatedScan, EventHistory, OverviewScan, ScanHistory},
+    analysis::history::{DatedScan, EventHistory, OverviewScan, Preparation, PreparedHistory, ScanHistory},
 };
-use culprit_model::{Roster, error::Result};
-use std::{cell::OnceCell, path::Path};
+use culprit_model::{CollectorNote, ResolvedEngine, Roster, error::Result, format, i18n::Message, period::epoch};
+use std::{
+    cell::{Cell, OnceCell},
+    path::{Path, PathBuf},
+};
+
+mod inputs;
+#[cfg(test)]
+mod tests;
+pub(super) use inputs::summary;
+use inputs::{Baseline, ReadFailure, ReadResult};
+
+const HISTORY_NOTE: &str = "saved-history";
+
+/// One scan can supply several kinds of evidence. These counts describe the reads made by one operation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HistoryReadCounts {
+    pub usable: u32,
+    pub missing_sidecars: u32,
+    pub incompatible: u32,
+    pub unreadable: u32,
+}
+
+impl HistoryReadCounts {
+    /// Optional sidecars can legitimately be absent, for example on a non-cumulative scan.
+    pub fn diagnostic(self) -> Option<Message> {
+        (self.unreadable != 0 || self.incompatible != 0).then(|| {
+            culprit_model::message!(
+                "engine.history.incomplete",
+                usable = format::count(f64::from(self.usable)),
+                incompatible = format::count(f64::from(self.incompatible)),
+                unreadable = format::count(f64::from(self.unreadable))
+            )
+        })
+    }
+
+    fn record<T>(&mut self, input: ReadResult<T>) -> Option<T> {
+        let count = match &input {
+            Ok(_) => &mut self.usable,
+            Err(ReadFailure::MissingSidecar) => &mut self.missing_sidecars,
+            Err(ReadFailure::Incompatible) => &mut self.incompatible,
+            Err(ReadFailure::Unreadable) => &mut self.unreadable,
+        };
+        *count = count.saturating_add(1);
+        input.ok()
+    }
+}
 
 pub struct SavedHistory<'a> {
     dir: &'a Path,
     roster: &'a Roster,
+    ids: OnceCell<Vec<String>>,
     scans: OnceCell<Vec<DatedScan>>,
+    counts: Cell<HistoryReadCounts>,
 }
 
 impl<'a> SavedHistory<'a> {
     pub fn new(dir: &'a Path, roster: &'a Roster) -> Self {
-        Self { dir, roster, scans: OnceCell::new() }
+        Self { dir, roster, ids: OnceCell::new(), scans: OnceCell::new(), counts: Cell::default() }
+    }
+
+    pub fn counts(&self) -> HistoryReadCounts {
+        self.counts.get()
+    }
+
+    pub(crate) fn prepare(
+        &self,
+        mode: Preparation<'_>,
+        snapshot: &mut Snapshot,
+        engine: ResolvedEngine,
+    ) -> Result<PreparedHistory> {
+        let prepared = mode.apply(snapshot, engine, self)?;
+        snapshot.notes.retain(|note| note.collector != HISTORY_NOTE);
+        if let Some(message) = self.counts().diagnostic() {
+            snapshot.notes.push(CollectorNote::recorded(HISTORY_NOTE, message));
+        }
+        Ok(prepared)
+    }
+
+    fn record<T>(&self, result: ReadResult<T>) -> Option<T> {
+        let mut counts = self.counts();
+        let usable = counts.record(result);
+        self.counts.set(counts);
+        usable
+    }
+
+    fn ids(&self) -> &[String] {
+        self.ids.get_or_init(|| {
+            super::try_report_ids(self.dir).unwrap_or_else(|_| {
+                let _ = self.record::<()>(Err(ReadFailure::Unreadable));
+                Vec::new()
+            })
+        })
+    }
+
+    fn report(&self, id: &str) -> ReadResult<PathBuf> {
+        super::report_path(self.dir, id).map_err(|_| ReadFailure::Unreadable)
+    }
+
+    fn counters_for(&self, id: &str) -> Option<Counters> {
+        self.record(self.report(id).and_then(|path| inputs::counters(&path, self.roster)))
+    }
+
+    pub fn counters_history(&self, now: &str) -> Vec<Counters> {
+        let oldest = epoch(now).map(|time| time - HISTORY_DAYS * 86_400.0).unwrap_or(f64::MIN);
+        let mut history: Vec<_> = self
+            .ids()
+            .iter()
+            .filter(|id| super::id_epoch(id).is_none_or(|at| at >= oldest))
+            .filter_map(|id| self.counters_for(id))
+            .filter(|c| epoch(&c.taken_at).is_some_and(|at| at >= oldest))
+            .collect();
+        history.sort_by(|a, b| a.taken_at.cmp(&b.taken_at));
+        history
     }
 }
 
@@ -24,7 +129,7 @@ impl HistoryReader for SavedHistory<'_> {
         self.scans()
             .iter()
             .filter(|scan| window.includes_file(scan.at))
-            .filter_map(|scan| super::read_counters(self.dir, &scan.id, self.roster))
+            .filter_map(|scan| self.counters_for(&scan.id))
             .filter(|c| window.includes(&c.taken_at))
             .collect()
     }
@@ -33,36 +138,44 @@ impl HistoryReader for SavedHistory<'_> {
 impl ScanHistory for SavedHistory<'_> {
     fn scans(&self) -> &[DatedScan] {
         self.scans.get_or_init(|| {
-            super::report_ids(self.dir)
-                .into_iter()
-                .filter_map(|id| Some(DatedScan { at: super::id_epoch(&id)?, id }))
-                .collect()
+            self.ids().iter().filter_map(|id| Some(DatedScan { at: super::id_epoch(id)?, id: id.clone() })).collect()
         })
     }
 
     fn overview_scans(&self) -> Vec<OverviewScan> {
-        super::list(self.dir)
-            .unwrap_or_default()
-            .into_iter()
+        let mut scans: Vec<_> = self
+            .ids()
+            .iter()
+            .filter_map(|id| {
+                self.record(self.report(id).and_then(|path| {
+                    let summary = summary(&path.with_extension("summary.json"))?;
+                    (summary.id == *id).then_some(summary).ok_or(ReadFailure::Unreadable)
+                }))
+            })
             .filter(|s| s.workload_population.is_none())
             .map(|s| OverviewScan { id: s.id, taken_at: s.taken_at })
-            .collect()
+            .collect();
+        scans.sort_by(|a, b| b.taken_at.cmp(&a.taken_at));
+        scans
     }
 
     fn snapshot(&self, id: &str) -> Option<Snapshot> {
-        let path = super::report_path(self.dir, id).ok()?;
-        super::load_snapshot_for_history(&path, self.roster).ok()
+        self.record(self.report(id).and_then(|path| Baseline::Full.read(&path, self.roster)))
     }
 
     fn operational(&self, id: &str) -> Option<Snapshot> {
-        let path = super::report_path(self.dir, id).ok()?;
-        let snapshot = super::load_counter_baseline_snapshot(&path).ok()?;
-        super::admit_history(&snapshot, self.roster).ok()?;
-        Some(snapshot)
+        self.record(self.report(id).and_then(|path| Baseline::Operational.read(&path, self.roster)))
     }
 
     fn events(&self, current: &Snapshot, start: f64, end: f64) -> Result<EventHistory> {
         let (events, inputs) = crate::history::events_traced(self.dir, start, end, Some(current), self.roster)?;
         Ok(EventHistory { events, inputs })
+    }
+
+    fn index_events(&self, current: &Snapshot, start: f64, end: f64) -> Result<Option<EventHistory>> {
+        match self.events(current, start, end) {
+            Ok(events) => Ok(Some(events)),
+            Err(error) => Ok(self.record(Err(ReadFailure::from_report(&error)))),
+        }
     }
 }

@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use culprit_checks::views::history_diff::HISTORY_DAYS;
-use culprit_core::analysis::history::{Preparation, PreparedHistory};
+use culprit_core::analysis::history::{Preparation, PreparedHistory, ScanHistory};
 
 #[cfg(feature = "collector")]
 mod completed_capture;
@@ -388,15 +388,10 @@ impl CollectedScan {
         let checked = culprit_core::Snapshot::try_from(snapshot)?;
         let mut snapshot = checked.into_draft()?;
         let recorded_evidence = recorded.clone();
-        let previous = previous
-            .filter(|p| p.id != snapshot.id)
-            .and_then(|p| reports::load_snapshot_for_history(&reports::report_path(&dir, &p.id).ok()?, &roster).ok());
-        let PreparedHistory { changes, mut age_inputs } = Preparation::Scan { previous: previous.as_ref(), recorded }
-            .apply(
-            &mut snapshot,
-            engine,
-            &reports::SavedHistory::new(&dir, &roster),
-        )?;
+        let history = reports::SavedHistory::new(&dir, &roster);
+        let previous = previous.filter(|p| p.id != snapshot.id).and_then(|p| history.snapshot(&p.id));
+        let mode = Preparation::Scan { previous: previous.as_ref(), recorded };
+        let PreparedHistory { changes, mut age_inputs } = history.prepare(mode, &mut snapshot, engine)?;
         // History contributions are complete. One scoped issuance covers the entire analysis input.
         crate::redaction_ingress::stamp_input(&mut snapshot, &mut age_inputs, ingress);
         let input = analysis::Input::collected(snapshot, collected, collection, recorded_evidence, age_inputs);

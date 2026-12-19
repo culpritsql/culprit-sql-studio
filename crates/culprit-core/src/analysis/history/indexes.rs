@@ -20,7 +20,9 @@ pub fn date_new_indexes(
 ) -> Result<Vec<BaselineReference>> {
     let server = ResolvedServer::open(&snapshot.server, engine)?;
     let Some(now) = epoch(&snapshot.taken_at) else { return Ok(Vec::new()) };
-    let EventHistory { events, mut inputs } = history.events(snapshot, now - HISTORY_SECONDS, now)?;
+    let Some(EventHistory { events, mut inputs }) = history.index_events(snapshot, now - HISTORY_SECONDS, now)? else {
+        return Ok(Vec::new());
+    };
     let known: Vec<_> = events.iter().chain(current).map(index_event).collect();
     let first = history
         .scans()

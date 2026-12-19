@@ -167,9 +167,14 @@ impl Timeline<'_> {
         let mut out = self
             .reports
             .background(move |reports| {
-                let history = reports::counters_history(&history_dir, &at, reports.roster);
-                let data = periods::compare_scans(history, latest_counters.as_ref(), &compare_request, now)?;
-                Ok(changes::compare_in(&report_name, engine, data, &options))
+                let history = reports::SavedHistory::new(&history_dir, reports.roster);
+                let counters = history.counters_history(&at);
+                let data = periods::compare_scans(counters, latest_counters.as_ref(), &compare_request, now)?;
+                let mut comparison = changes::compare_in(&report_name, engine, data, &options);
+                if let Some(message) = history.counts().diagnostic() {
+                    comparison.notes.push(message.render());
+                }
+                Ok(comparison)
             })
             .await?;
         self.add_context(route, &mut out, request, Vec::new(), engine).await?;

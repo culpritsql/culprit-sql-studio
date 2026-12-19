@@ -12,9 +12,8 @@ use culprit_model::{
 };
 
 use crate::private_fs;
-use culprit_checks::{history::trends::Counters, views::history_diff::HISTORY_DAYS};
+use culprit_checks::history::trends::Counters;
 use culprit_core::analysis::history::{Preparation, recorded_counters};
-use culprit_model::period::epoch;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -22,7 +21,7 @@ use ts_rs::TS;
 mod compilation;
 mod history;
 mod storage;
-pub use history::SavedHistory;
+pub use history::{HistoryReadCounts, SavedHistory};
 
 mod display;
 #[cfg(feature = "test-support")]
@@ -318,28 +317,9 @@ pub(crate) fn try_report_ids(dir: &Path) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-/// Running totals of every saved scan in the last [`HISTORY_DAYS`] days, oldest first, from their counters files.
+/// Running totals of recent saved scans, oldest first. Use `SavedHistory` to inspect coverage.
 pub fn counters_history(dir: &Path, now: &str, roster: &Roster) -> Vec<Counters> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let oldest = epoch(now).map(|t| t - HISTORY_DAYS * 86_400.0).unwrap_or(f64::MIN);
-    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).collect();
-    paths.sort();
-    let mut out = Vec::new();
-    for path in paths.iter().filter(|p| is_report_file(p)) {
-        let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        // Snapshot ids are their UTC timestamps (`20261011T120000.000Z`); skip old ones without opening them.
-        if id_epoch(&id).is_some_and(|t| t < oldest) {
-            continue;
-        }
-        if let Some(c) = read_counters(dir, &id, roster) {
-            out.push(c);
-        }
-    }
-    out.retain(|c| epoch(&c.taken_at).is_some_and(|t| t >= oldest));
-    out.sort_by(|a, b| a.taken_at.cmp(&b.taken_at));
-    out
+    SavedHistory::new(dir, roster).counters_history(now)
 }
 
 /// Admit a snapshot before rebasing it against the scans in `dir`.
@@ -365,15 +345,8 @@ pub(crate) fn rebase_on_scans_in(
 ) -> Result<()> {
     #[cfg(test)]
     REPLAY_REBASES.with(|count| count.set(count.get() + 1));
-    Preparation::Replay.apply(snapshot, engine, &SavedHistory::new(dir, roster))?;
+    SavedHistory::new(dir, roster).prepare(Preparation::Replay, snapshot, engine)?;
     Ok(())
-}
-
-fn read_counters(dir: &Path, id: &str, roster: &Roster) -> Option<Counters> {
-    let bytes = read_file(&report_path(dir, id).ok()?.with_extension("counters.json")).ok()?;
-    let counters = serde_json::from_slice::<Counters>(&bytes).ok()?;
-    admit_history(&counters, roster).ok()?;
-    Some(counters)
 }
 
 pub(crate) fn id_epoch(id: &str) -> Option<f64> {
@@ -412,13 +385,7 @@ pub(crate) fn latest_plan_summary(directory: &Path) -> Result<Option<ReportSumma
 
 /// A summary this version wrote, of a report it reads; `None` for one another version left behind.
 fn read_summary(path: &Path) -> Option<ReportSummary> {
-    let bytes = read_file(path).ok()?;
-    let mut summary: ReportSummary = serde_json::from_slice(&bytes).ok()?;
-    if summary.format != culprit_core::SNAPSHOT_FORMAT || !valid_report_id(&summary.id) {
-        return None;
-    }
-    summary.render_messages();
-    Some(summary)
+    history::summary(path).ok()
 }
 
 /// The most recent report, or the most recent one taken with a given window (in minutes).
@@ -518,11 +485,10 @@ struct WrappedCounterBaselineSnapshot {
 
 /// Lightweight reader for `apply_operations`: deserializes only database identity, index contention/escalation
 /// counters, and operational counters, skipping workloads, execution plans, catalog tables, findings, and `_culprit_store`.
-fn load_counter_baseline_snapshot(path: &Path) -> Result<culprit_core::SnapshotDraft> {
-    let bytes = read_report_bytes(path)?;
+fn decode_counter_baseline_snapshot(path: &Path, bytes: &[u8]) -> Result<culprit_core::SnapshotDraft> {
     let snapshot = read_history_json(
         path,
-        &bytes,
+        bytes,
         |wrapped: WrappedCounterBaselineSnapshot| wrapped.snapshot,
         serde_json::from_slice,
     )?;
@@ -576,11 +542,20 @@ fn read_saved_snapshot(
     comparison: Option<(&crate::PlanComparisonSource, Option<&EngineId>)>,
 ) -> Result<culprit_core::SnapshotDraft> {
     let bytes = read_report_bytes(path)?;
+    decode_saved_snapshot(path, &bytes, roster, comparison)
+}
+
+fn decode_saved_snapshot(
+    path: &Path,
+    bytes: &[u8],
+    roster: Option<&Roster>,
+    comparison: Option<(&crate::PlanComparisonSource, Option<&EngineId>)>,
+) -> Result<culprit_core::SnapshotDraft> {
     if let Some(roster) = roster {
-        storage::preflight_history_plans(path, &bytes, roster, comparison)?;
-        return culprit_model::with_roster_advice_fragments(roster, None, || decode_snapshot_bytes(path, &bytes));
+        storage::preflight_history_plans(path, bytes, roster, comparison)?;
+        return culprit_model::with_roster_advice_fragments(roster, None, || decode_snapshot_bytes(path, bytes));
     }
-    decode_snapshot_bytes(path, &bytes)
+    decode_snapshot_bytes(path, bytes)
 }
 
 pub(crate) fn load_snapshot_for_history(path: &Path, roster: &Roster) -> Result<culprit_core::SnapshotDraft> {

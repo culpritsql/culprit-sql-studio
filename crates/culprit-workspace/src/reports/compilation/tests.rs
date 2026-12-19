@@ -119,6 +119,18 @@ fn history_uses_one_original_default_read_without_summing_runtime_population_cop
 }
 
 #[test]
+fn an_immediate_compilation_baseline_avoids_even_an_unreadable_directory() {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let history = SavedHistory::new(file.path(), &roster);
+    let previous = snapshot(0);
+    let mut current = snapshot(1);
+    culprit_core::analysis::history::apply_native_baselines(&history, &mut current, Some(&previous));
+    assert!(current.compilations_before.is_some());
+    assert_eq!(history.counts(), HistoryReadCounts::default());
+}
+
+#[test]
 fn a_compact_scan_time_baseline_and_its_provenance_survive_report_pruning() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let directory = tempfile::tempdir().unwrap();

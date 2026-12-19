@@ -46,6 +46,11 @@ pub trait ScanHistory: HistoryReader {
     /// Only the columns needed to compare operational readings, excluding heavy query and table data.
     fn operational(&self, id: &str) -> Option<Snapshot>;
     fn events(&self, current: &Snapshot, start: f64, end: f64) -> Result<EventHistory>;
+    /// An unavailable timeline cannot establish the absence of an index reset.
+    /// A best-effort reader may record the failure and withhold the entire age comparison.
+    fn index_events(&self, current: &Snapshot, start: f64, end: f64) -> Result<Option<EventHistory>> {
+        self.events(current, start, end).map(Some)
+    }
 }
 
 pub enum Preparation<'a> {
