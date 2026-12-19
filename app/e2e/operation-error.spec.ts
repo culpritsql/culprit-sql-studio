@@ -10,11 +10,11 @@ test("the editor shows the server sentence and the workspace screenshot hides it
   await waitForReport(page);
   await page.evaluate(async ({ apiPath, storePath, message, sentence }) => {
     const { api, desktopRejection } = await import(apiPath) as typeof import("../src/lib/api");
-    const { setState } = await import(storePath) as typeof import("../src/lib/store");
+    const { openEditor } = await import(storePath) as typeof import("./report-store");
     const client = await api();
     client.run = async () => { throw desktopRejection({ code: "query_failed", message, hint: null }, sentence); };
-    setState({ view: "editor", editorSql: "SELECT 1" });
-  }, { apiPath: "/src/lib/api.ts", storePath: "/src/lib/store.ts", message, sentence });
+    openEditor({ kind: "draft", sql: "SELECT 1" });
+  }, { apiPath: "/src/lib/api.ts", storePath: "/e2e/report-store.ts", message, sentence });
   await expect(page.locator(".cm-content")).toContainText("SELECT 1");
   await page.getByTitle("Run the selection, or the whole tab").click();
   const detail = page.getByText(sentence, { exact: true });
@@ -203,16 +203,16 @@ test("claiming an editor tab retires its previous sentence before confirmation a
   await waitForReport(page);
   await page.evaluate(async ({ apiPath, storePath, message, sentence }) => {
     const { api, desktopRejection } = await import(apiPath) as typeof import("../src/lib/api");
-    const { getState, setState } = await import(storePath) as typeof import("../src/lib/store");
+    const { getState, openEditor, setState } = await import(storePath) as typeof import("./report-store");
     (await api()).run = async (_name, _sql, _limit, askedFor) => {
       throw desktopRejection({ code: "query_failed", message, hint: null }, askedFor ? sentence : undefined);
     };
     setState({
       connections: getState().connections.map((connection) => connection.name === "pg-demo"
         ? { ...connection, environment: "production" } : connection),
-      view: "editor", editorSql: "SELECT 1",
     });
-  }, { ...paths, message, sentence });
+    openEditor({ kind: "draft", sql: "SELECT 1" });
+  }, { ...paths, storePath: "/e2e/report-store.ts", message, sentence });
   await expect(page.locator(".cm-content")).toContainText("SELECT 1");
   const run = page.getByTitle("Run the selection, or the whole tab");
   const detail = page.getByText(sentence, { exact: true });

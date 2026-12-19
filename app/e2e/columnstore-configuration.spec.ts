@@ -6,7 +6,7 @@ test("columnstore configuration folds, supports the keyboard and wraps bounded n
   await openConnection(page, "mssql-demo");
   await waitForReport(page);
   await page.evaluate(async (path) => {
-    const { getState, setState } = await import(path) as typeof import("../src/lib/store");
+    const { getState, openSchema, setState } = await import(path) as typeof import("./report-store");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The owned demo report must be ready");
     const report = structuredClone(current.report);
@@ -23,8 +23,9 @@ test("columnstore configuration folds, supports the keyboard and wraps bounded n
         columns: [{ index_column_id: 1, column_id: 1, name: "owned<script>column</script>" + "界".repeat(300), column_store_order_ordinal: 0, data_clustering_ordinal: null }],
       },
     };
-    setState({ report: { ...current, report }, view: "schema", advisor: false, schemaTable: `${index.schema}.${index.table}` });
-  }, "/src/lib/store.ts");
+    setState({ report: { ...current, report } });
+    openSchema({ kind: "table", key: `${index.schema}.${index.table}` });
+  }, "/e2e/report-store.ts");
   await page.getByRole("tab", { name: /^Indexes/ }).click();
   const panel = page.locator("details.index-columnstore");
   await expect(panel).toBeVisible();

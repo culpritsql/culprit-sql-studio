@@ -9,7 +9,7 @@ import { queryLookup, type QueryStat } from "../../lib/report-workload";
 import { moment } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import { queryLabel } from "../../lib/query-label";
-import { setState } from "../../lib/store";
+import { openQuery } from "../../lib/navigation";
 
 const REASONS: Record<TerminationReason, () => string> = {
   "temp-file-limit": () => t("ui.termination_history.reason.temp_file_limit"),
@@ -36,7 +36,7 @@ export function TerminationHistoryView({ history, queries }: { history: Terminat
             <td>{event.node ? <Id value={event.node} /> : t("ui.common.unknown")}</td>
             <td>{event.query_id
               ? query
-                ? <button type="button" className="link" title={event.query_id} onClick={() => setState({ view: "queries", query: event.query_id! })}>{queryLabel(query) ?? t("ui.termination_history.open_query")}</button>
+                ? <button type="button" className="link" title={event.query_id} onClick={() => openQuery(event.query_id!)}>{queryLabel(query) ?? t("ui.termination_history.open_query")}</button>
                 : <span title={t("ui.termination_history.query_outside")}><Id value={event.query_id} /></span>
               : t("ui.termination_history.unresolved")}</td>
           </tr>;

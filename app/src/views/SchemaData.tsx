@@ -13,7 +13,8 @@ import { t } from "../lib/i18n";
 import { LatestRequest } from "../lib/requests";
 import { admitEngine } from "../lib/engines";
 import { nextColumnSort } from "../lib/schema-model";
-import { getState, setState } from "../lib/store";
+import { getState } from "../lib/store";
+import { openEditor } from "../lib/navigation";
 import "./schema-data.css";
 
 const ROWS = 1000;
@@ -89,7 +90,7 @@ export function SchemaData({ report, table }: { report: Report; table: TableStat
       </div>
       <button className="btn primary" type="submit" disabled={busy}>{busy ? <span className="spinner" /> : <Play size={12} />}
         {busy ? t("ui.schema_data.reading") : !preview ? t("ui.schema_data.preview_rows", { count: ROWS }) : dirty ? t("ui.schema_data.apply_filter") : t("ui.common.refresh")}</button>
-      {sql && <button className="btn ghost" type="button" onClick={() => setState({ view: "editor", editorSql: sql })}><SquarePen size={12} /> {t("ui.common.open_in_editor")}</button>}
+      {sql && <button className="btn ghost" type="button" onClick={() => openEditor({ kind: "draft", sql })}><SquarePen size={12} /> {t("ui.common.open_in_editor")}</button>}
     </form>
     <div className="data-preview-meta">
       <span id={help}>{preview ? t("ui.schema_data.up_to", { count: ROWS }) : t("ui.schema_data.nothing_fetched")}</span>

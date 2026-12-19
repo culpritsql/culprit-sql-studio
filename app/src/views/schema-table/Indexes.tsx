@@ -8,7 +8,7 @@ import { bytes, count, oneLine } from "../../lib/format";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
 import { indexNotes, indexUsage } from "../../lib/index-usage";
-import { setState } from "../../lib/store";
+import { openFinding, openQuery } from "../../lib/navigation";
 import { enginePanels, NativeSchemaIndexRows } from "../engine-panels";
 
 /** Each index: keys, the captured queries that use it, reads and writes, size, and what its counters do and don't show. */
@@ -149,7 +149,7 @@ export function Indexes({ report, table, indexes }: { report: Report; table: Tab
                           {notes.map((n) => (
                             <div key={n.text} className={`ix-note ${n.tone}`} title={n.text}>
                               {n.finding ? (
-                                <button type="button" onClick={() => setState({ view: "overview", finding: n.finding! })} title={t("ui.indexes.open_finding")}>
+                                <button type="button" onClick={() => openFinding(n.finding!)} title={t("ui.indexes.open_finding")}>
                                   {n.text} <ArrowRight size={11} />
                                 </button>
                               ) : n.text}
@@ -172,7 +172,7 @@ export function Indexes({ report, table, indexes }: { report: Report; table: Tab
                             <button type="button"
                               key={u.query.id}
                               className="use-row"
-                              onClick={() => setState({ view: "queries", query: u.query.id })}
+                              onClick={() => openQuery(u.query.id)}
                               title={`${oneLine(u.query.text)}\n${t("ui.indexes.open_query")}`}
                             >
                               <span className="mono q">{oneLine(u.query.text)}</span>

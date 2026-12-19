@@ -4,7 +4,7 @@ import { openConnection, waitForReport } from "./demo";
 
 async function setCatalog(page: Page, enabled: boolean | null) {
   await page.evaluate(async ({ path, enabled, words }) => {
-    const { getState, setState, setNative } = await import(path) as typeof import("./report-store");
+    const { getState, openSchema, setState, setNative } = await import(path) as typeof import("./report-store");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The owned demo report must be ready");
     const report = structuredClone(current.report);
@@ -36,7 +36,8 @@ async function setCatalog(page: Page, enabled: boolean | null) {
         }],
       }],
     } });
-    setState({ report: { ...current, report }, view: "schema", advisor: false, schemaTable: `${table.schema}.${table.name}` });
+    setState({ report: { ...current, report } });
+    openSchema({ kind: "table", key: `${table.schema}.${table.name}` });
   }, { path: "/e2e/report-store.ts", enabled, words: english });
 }
 

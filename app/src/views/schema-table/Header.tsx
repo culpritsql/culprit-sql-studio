@@ -12,7 +12,7 @@ import { tableSignalWarning } from "../../lib/health";
 import { SOURCE_IDS } from "../../lib/health-sources";
 import { t } from "../../lib/i18n";
 import { tableFindings, tableLabel } from "../../lib/schema-model";
-import { setState } from "../../lib/store";
+import { openFinding } from "../../lib/navigation";
 
 /** The table's name, size, activity and what Culprit found about it, above the tabs. */
 export function Header({ report, table, findings }: { report: Report; table: TableStat; findings: ReturnType<typeof tableFindings> }) {
@@ -130,7 +130,7 @@ export function Header({ report, table, findings }: { report: Report; table: Tab
         <div className="td-findings">
           {shown.map((f, n) => (
             <div key={f.id} className="td-finding-row">
-              <button type="button" className="td-finding" onClick={() => setState({ view: "overview", finding: f.id })} title={t("ui.table_header.open_finding")}>
+              <button type="button" className="td-finding" onClick={() => openFinding(f.id)} title={t("ui.table_header.open_finding")}>
                 <span className={`sev ${f.severity}`} />
                 <span className="t">{f.title}</span>
                 <ChevronRight size={13} className="muted" />

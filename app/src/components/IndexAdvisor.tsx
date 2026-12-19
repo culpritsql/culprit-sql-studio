@@ -15,7 +15,7 @@ import { useHotkeys } from "../lib/hotkeys";
 import { AboutFold } from "./ui/AboutFold";
 import { language as selectedLanguage, t, useLanguage } from "../lib/i18n";
 import { catalogTableKey, tableKey } from "../lib/schema-model";
-import { setState } from "../lib/store";
+import { openFinding } from "../lib/navigation";
 import { Sql } from "@culpritsql/plan-viewer";
 import { copyAndTell } from "../lib/clipboard";
 
@@ -160,7 +160,6 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
     if (!sql) return;
     await copyAndTell(sql, t("ui.index_advisor.copied"));
   };
-  const openFinding = (fid: string | null) => fid && setState({ view: "overview", finding: fid });
   const queryLink = useMemo(() => queryLinks(report), [report]);
 
   const current = items[Math.min(focus, items.length - 1)];

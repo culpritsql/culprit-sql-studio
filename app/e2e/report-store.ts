@@ -8,6 +8,7 @@ import type { SharedDetail } from "../src/gen/SharedDetail";
 import { nativeSection, removeDetail, sharedSection } from "../src/test/health-report";
 
 export { changeRequest, getState, setState } from "../src/lib/store";
+export { openEditor, openSchema, openView } from "../src/lib/navigation";
 export { sectionBody } from "../src/lib/report-sections";
 export { removeDetail };
 

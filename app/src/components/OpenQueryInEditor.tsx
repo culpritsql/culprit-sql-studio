@@ -5,7 +5,7 @@ import type { Engine } from "../gen/Engine";
 import { api, isArchiveWeb } from "../lib/api";
 import { capturedEditorInput, editorDraft } from "../lib/editor-sql";
 import { t } from "../lib/i18n";
-import { setState } from "../lib/store";
+import { openEditor } from "../lib/navigation";
 import { useResource } from "../lib/use-resource";
 
 interface Props {
@@ -30,7 +30,7 @@ export function OpenQueryInEditor({ engine, query, small }: Props) {
     </button>;
   }
   if (!input || draft.status !== "ready" || !draft.value.can_open) return null;
-  const open = () => setState({ view: "editor", editorSql: editorDraft(draft.value, input.compiled) });
+  const open = () => openEditor({ kind: "draft", sql: editorDraft(draft.value, input.compiled) });
   return (
     <button type="button" className={className} onClick={open}>
       <SquarePen size={small ? 12 : 13} /> {t("ui.common.open_in_editor")}

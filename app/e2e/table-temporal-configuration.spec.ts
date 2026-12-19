@@ -17,7 +17,7 @@ function configuration(infinite: boolean): MssqlTableTemporalConfiguration {
 
 async function setConfiguration(page: Page, configuration: MssqlTableTemporalConfiguration | null) {
   await page.evaluate(async ({ path, configuration, words }) => {
-    const { getState, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
+    const { getState, openSchema, setState, removeDetail, setNative } = await import(path) as typeof import("./report-store");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The demo report must be ready");
     const report = structuredClone(current.report);
@@ -48,7 +48,8 @@ async function setConfiguration(page: Page, configuration: MssqlTableTemporalCon
         fields: fields.map(([key, text]) => ({ key, label: words[key], text, availability: "available" })),
       }],
     } });
-    setState({ report: { ...current, report }, view: "schema", advisor: false, schemaTable: `${table.schema}.${table.name}` });
+    setState({ report: { ...current, report } });
+    openSchema({ kind: "table", key: `${table.schema}.${table.name}` });
   }, { path: "/e2e/report-store.ts", configuration, words: english });
 }
 

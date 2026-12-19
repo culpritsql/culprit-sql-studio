@@ -17,7 +17,8 @@ import { keys } from "./lib/keys";
 import { environmentLabel } from "./lib/environments";
 import { useHotkeys } from "./lib/hotkeys";
 import { installPlanPaste } from "./lib/plans";
-import { currentReport, getState, lastConnection, loadArchives, loadConnections, notifyError, onScanFailureDisplay, openConnection, scan, setState, showConnections, useStore, workspaceOf, type View } from "./lib/store";
+import { currentReport, getState, lastConnection, loadArchives, loadConnections, notifyError, onScanFailureDisplay, openConnection, scan, showConnections, useStore, type View } from "./lib/store";
+import { openArchiveMode, openView, rescanCurrent, setPalette } from "./lib/navigation";
 import { Spinner } from "./components/ui/Spinner";
 import { Connections } from "./views/Connections";
 import { EditConnectionButton } from "./views/connections/ConnectionSettingsDialog";
@@ -89,7 +90,7 @@ export function App() {
   useEffect(() => {
     if (isArchiveWeb()) {
       // The read-only web archive opens on its estate: there is nothing to scan from here.
-      if (getState().view === "connections") setState({ view: "archives", archiveMode: "fleet" });
+      if (getState().view === "connections") openArchiveMode("fleet");
       return;
     }
     let cancelled = false;
@@ -112,24 +113,11 @@ export function App() {
   }, []);
 
   useHotkeys({
-    "mod+k": () => setState((s) => ({ palette: !s.palette })),
-    "mod+r": () => {
-      const workspace = workspaceOf(getState());
-      if (workspace.kind === "connection") scan(workspace.name);
-    },
-    ...Object.fromEntries(
-      CONNECTION_VIEWS.map((item) => [
-        item.key,
-        () => {
-          // An open archive has none of a connection's views; its own two are in the sidebar.
-          if (workspaceOf(getState()).kind === "connection") setState({ view: item.view });
-        },
-      ]),
-    ),
-    [PLANS_KEY]: () => setState({ view: "plans" }),
-    Escape: () => {
-      if (getState().palette) setState({ palette: false });
-    },
+    "mod+k": () => setPalette(!getState().palette),
+    "mod+r": rescanCurrent,
+    ...Object.fromEntries(CONNECTION_VIEWS.map((item) => [item.key, () => openView(item.view)])),
+    [PLANS_KEY]: () => openView("plans"),
+    Escape: () => setPalette(false),
   });
 
   const showRefusal = unsupportedEngine !== null && view !== "connections" && view !== "archives" && view !== "plans";

@@ -10,7 +10,8 @@ import { t } from "./i18n";
 import { planForFile } from "./plan-file";
 import { planSamples } from "./plan-samples";
 import { LatestRequest } from "./requests";
-import { setState, toast } from "./store";
+import { toast } from "./store";
+import { openView } from "./navigation";
 
 /** A plan opened in the Plans view: pasted, read from a file, or sent from a query. Kept for the session only. */
 export type LoadedPlan = {
@@ -74,7 +75,7 @@ export function addPlan(plan: Plan, name: string, origin: string, options: { sho
   if (!existing) update({ items: [...state.items, { id, name, origin, plan, source: options.source && { ...options.source }, comparisonSource: options.comparisonSource && { ...options.comparisonSource }, query: options.query && structuredClone(options.query) }] });
   if (options.show ?? true) {
     update({ selected: id, mode: "single", error: null });
-    setState({ view: "plans" });
+    openView("plans");
   }
   return id;
 }
@@ -125,14 +126,14 @@ export function compare(a: Side, b: Side): void {
   const idA = addPlan(a.plan, a.name, a.origin, { ...a, show: false });
   const idB = addPlan(b.plan, b.name, b.origin, { ...b, show: false });
   update({ mode: "compare", a: idA, b: idB, selected: idB, error: null });
-  setState({ view: "plans" });
+  openView("plans");
 }
 
 /** Parse pasted or file text into a plan and show it; errors stay in the Plans view. */
 export async function importText(text: string, name: string, origin: string): Promise<boolean> {
   sampleRequest.invalidate();
   update({ busy: true, error: null });
-  setState({ view: "plans" });
+  openView("plans");
   try {
     const plan = await (await hostApi()).parsePlan(text);
     addPlan(plan, name, origin);
@@ -165,7 +166,7 @@ function planFileName(name: string): string {
 export async function importFile(file: File): Promise<boolean> {
   if (file.size > 64 * 1024 * 1024) {
     update({ error: { code: "invalid_input", message: t("ui.plans.file_too_large", { file: file.name }), hint: null } });
-    setState({ view: "plans" });
+    openView("plans");
     return false;
   }
   const bytes = new Uint8Array(await file.arrayBuffer());

@@ -6,13 +6,14 @@ test("Health folds indexed views separately from table indexes and resets a with
   await openConnection(page, "mssql-demo");
   await waitForReport(page);
   await page.evaluate(async ({ storePath, fixturePath }) => {
-    const { getState, setState, setNative } = await import(storePath) as typeof import("./report-store");
+    const { getState, openView, setState, setNative } = await import(storePath) as typeof import("./report-store");
     const { indexedViewsReport } = await import(fixturePath) as typeof import("../src/test/indexed-views");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
     setNative(report, { kind: "indexed_views", body: [indexedViewsReport()] });
-    setState({ report: { ...current, report }, view: "dashboard", advisor: false });
+    setState({ report: { ...current, report } });
+    openView("dashboard");
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/indexed-views.ts" });
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: english["view.indexed_views.title"], exact: true });

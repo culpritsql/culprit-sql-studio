@@ -1,6 +1,7 @@
 import { api, errorMessage, isDesktop } from "./api";
 import { t } from "./i18n";
-import { setState, toast } from "./store";
+import { toast } from "./store";
+import { dismissOverlays } from "./navigation";
 
 /** The webview takes the picture itself, which the desktop app does on macOS only so far. */
 export function canScreenshot(): boolean {
@@ -19,7 +20,7 @@ export async function screenshotWorkspace(): Promise<void> {
   const pane = document.querySelector<HTMLElement>("main.main");
   if (!pane || taking) return;
   taking = true;
-  setState({ toast: null, palette: false });
+  dismissOverlays();
   document.documentElement.classList.add("capturing");
   try {
     await frame();

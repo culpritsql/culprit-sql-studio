@@ -1,7 +1,8 @@
 import type { Report } from "../gen/Report";
 import { t } from "./i18n";
 import { queryLookup } from "./report-workload";
-import { setState } from "./store";
+import { openQuery } from "./navigation";
+import { currentReport, getState } from "./store";
 
 export type QueryLink = (id: string) => { disabled: boolean; title?: string; onClick?: () => void };
 
@@ -14,8 +15,7 @@ export function queryLinks(report: Report, afterOpen?: () => void): QueryLink {
       disabled: false,
       title: t("ui.common.open_in_queries"),
       onClick: () => {
-        setState({ view: "queries", query: id });
-        afterOpen?.();
+        if (currentReport(getState()) === report && openQuery(id)) afterOpen?.();
       },
     };
   };

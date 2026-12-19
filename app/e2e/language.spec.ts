@@ -48,7 +48,7 @@ for (const code of catalogCodes.filter((c) => c !== "en")) {
 
 test("Index advice belongs to the selected language, including a cached report", async ({ page }) => {
   await openConnection(page, "pg-demo");
-  await page.evaluate(async ({ apiPath, languagePath, storePath, advice }) => {
+  await page.evaluate(async ({ apiPath, languagePath, navigationPath, advice }) => {
     const requests: string[] = [];
     (window as AdviceCacheProbeWindow).adviceRequests = requests;
     const client = await (await import(apiPath!)).api() as { indexAdvice: (name: string, id: string) => Promise<IndexAdvice> };
@@ -58,8 +58,8 @@ test("Index advice belongs to the selected language, including a cached report",
       requests.push(code);
       return { ...advice, connection: name, counters: `advice:${code}` };
     };
-    (await import(storePath!)).setState({ view: "schema", advisor: true });
-  }, { apiPath: "/src/lib/api.ts", languagePath: "/src/lib/i18n.ts", storePath: "/src/lib/store.ts", advice: pgAdvice });
+    (await import(navigationPath!) as typeof import("../src/lib/navigation")).openSchema({ kind: "advisor" });
+  }, { apiPath: "/src/lib/api.ts", languagePath: "/src/lib/i18n.ts", navigationPath: "/src/lib/navigation.ts", advice: pgAdvice });
   await expect(page.locator(".ia")).toContainText("advice:en");
   const requests = () => page.evaluate(() => (window as AdviceCacheProbeWindow).adviceRequests);
   const englishRequests = (await requests()).filter((code) => code === "en").length;
@@ -81,7 +81,7 @@ type ProbeWindow = typeof window & { languageProbe: LanguageProbe };
 
 async function controlledAdvice(page: Page): Promise<void> {
   await openConnection(page, "pg-demo");
-  await page.evaluate(async ({ apiPath, storePath, advice }) => {
+  await page.evaluate(async ({ apiPath, navigationPath, advice }) => {
     const client = await (await import(apiPath!)).api() as Api;
     const probe: LanguageProbe = { backend: "en", requests: [], pending: [] };
     (window as ProbeWindow).languageProbe = probe;
@@ -105,8 +105,8 @@ async function controlledAdvice(page: Page): Promise<void> {
       probe.requests.push(code);
       return { ...advice, connection: name, counters: `backend-advice:${code}` };
     };
-    (await import(storePath!)).setState({ view: "schema", advisor: true });
-  }, { apiPath: "/src/lib/api.ts", storePath: "/src/lib/store.ts", advice: pgAdvice });
+    (await import(navigationPath!) as typeof import("../src/lib/navigation")).openSchema({ kind: "advisor" });
+  }, { apiPath: "/src/lib/api.ts", navigationPath: "/src/lib/navigation.ts", advice: pgAdvice });
   await expect(page.locator(".ia")).toContainText("backend-advice:en");
 }
 

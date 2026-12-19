@@ -1,7 +1,7 @@
 import { queryLookup } from "../lib/report-workload";
 import { Activity, Archive, Bookmark, Camera, CircleArrowUp, CircleDot, Database, Gauge, GitCompareArrows, Languages, ListOrdered, Moon, Plus, RefreshCw, RotateCw, Skull, SquareTerminal, Sun, Table2, TextSearch } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { can, engineFacts } from "../lib/engines";
+import { engineFacts } from "../lib/engines";
 import { useFocusTrap } from "../lib/focus";
 import { rowCount } from "../lib/format";
 import { languages, setLanguage, t, useLanguage } from "../lib/i18n";
@@ -9,7 +9,8 @@ import { useTheme } from "../lib/theme";
 import { EngineBadge } from "./EngineBadge";
 import { useHotkeys } from "../lib/hotkeys";
 import { isArchiveWeb } from "../lib/api";
-import { currentReport, loadSaved, openArchive, scan, setState, showConnections, switchToConnection, useStore, useWorkspace, type View } from "../lib/store";
+import { currentReport, loadSaved, openArchive, showConnections, switchToConnection, useStore, type View } from "../lib/store";
+import { canOpenView, connectionTarget, openEditor, openFinding, openQuery, openSchema, openView, rescanCurrent, setPalette } from "../lib/navigation";
 import { queryLabel } from "../lib/query-label";
 import { archiveName, archiveStore } from "./archive-names";
 import { keys } from "../lib/keys";
@@ -36,12 +37,6 @@ function views(): { view: View; title: string; icon: ReactNode }[] {
     { view: "archives", title: t("ui.archives.title"), icon: <Archive size={13} /> },
     { view: "connections", title: t("ui.palette.view.connections"), icon: <Database size={13} /> },
   ];
-}
-
-/** Archives goes to the list of saved archives; every other view opens as it is. */
-function goToView(view: View): void {
-  if (view === "archives") openArchive(null);
-  else setState({ view, palette: false });
 }
 
 const SEVERITY_COLOR: Record<string, string> = { high: "var(--high-text)", medium: "var(--medium-text)", low: "var(--low-text)" };
@@ -79,9 +74,8 @@ function matchTier(text: string, query: string): number {
 export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void }) {
   const connections = useStore((s) => s.connections);
   const archives = useStore((s) => s.archives);
-  const workspace = useWorkspace();
-  // An archive workspace offers nothing of the connection kept behind it: no scan, views, saved queries or findings.
-  const active = workspace.kind === "connection" ? workspace.name : null;
+  const target = useStore(connectionTarget);
+  const active = target?.name;
   const connectionReport = useStore(currentReport);
   const report = active ? connectionReport : null;
   const saved = useStore((s) => s.saved);
@@ -96,34 +90,33 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
   const update = useUpdate();
   const autoCheck = useAutoCheck();
   const panel = useRef<HTMLDivElement>(null);
-  useFocusTrap(panel, true, () => setState({ palette: false }));
+  useFocusTrap(panel, true, () => setPalette(false));
 
   const items = useMemo<Item[]>(() => {
-    const close = () => setState({ palette: false });
+    const close = () => setPalette(false);
     const list: Item[] = [];
     const actions = t("ui.palette.section.actions");
     const goTo = t("ui.palette.section.go_to");
     // Unsearched, the palette lists where to go, then the findings, then what to do.
-    const engine = connections.find((c) => c.name === active)?.engine;
-    const sessions = !engine || can(engine, "sessions");
+    const engine = target?.engine;
     const nativeWorkspace = !isArchiveWeb();
-    views().filter((v) => (active || v.view === "plans" || (nativeWorkspace && v.view === "connections") || v.view === "archives") && (v.view !== "live" || sessions)).forEach((v) =>
-      list.push({ id: `view:${v.view}`, section: goTo, title: v.title, icon: icon(v.icon), run: () => goToView(v.view) }),
+    views().filter((item) => canOpenView(item.view, target)).forEach((v) =>
+      list.push({ id: `view:${v.view}`, section: goTo, title: v.title, icon: icon(v.icon), run: () => openView(v.view) }),
     );
     if (active && engine && engineFacts(engine).abilities.deadlocks) {
       list.push({ id: "view:deadlocks", section: goTo, title: t("ui.palette.deadlocks"), hint: t("ui.palette.deadlocks_hint"), icon: icon(<Skull size={13} />), run: () => (close(), openDeadlocks()) });
     }
     report?.findings.forEach((f, rank) =>
-      list.push({ id: `f:${f.id}`, section: t("ui.palette.section.findings"), title: f.title, hint: f.impact.label, rank, icon: icon(<CircleDot size={12} color={SEVERITY_COLOR[f.severity]} />), run: () => setState({ view: "overview", finding: f.id, palette: false }) }),
+      list.push({ id: `f:${f.id}`, section: t("ui.palette.section.findings"), title: f.title, hint: f.impact.label, rank, icon: icon(<CircleDot size={12} color={SEVERITY_COLOR[f.severity]} />), run: () => openFinding(f.id) }),
     );
     if (active) {
-      list.push({ id: "rescan", section: actions, title: t("ui.palette.scan_now"), hint: keys("⌘R"), icon: icon(<RefreshCw size={13} />), run: () => (close(), scan(active)) });
-      list.push({ id: "new-tab", section: actions, title: t("ui.palette.new_tab"), hint: keys("⌘T"), icon: icon(<Plus size={13} />), run: () => setState({ view: "editor", editorSql: " ", palette: false }) });
+      list.push({ id: "rescan", section: actions, title: t("ui.palette.scan_now"), hint: keys("⌘R"), icon: icon(<RefreshCw size={13} />), run: rescanCurrent });
+      list.push({ id: "new-tab", section: actions, title: t("ui.palette.new_tab"), hint: keys("⌘T"), icon: icon(<Plus size={13} />), run: () => openEditor({ kind: "new" }) });
     }
-    if (canScreenshot()) {
+    if (nativeWorkspace && canScreenshot()) {
       list.push({ id: "screenshot", section: actions, title: t("ui.palette.screenshot"), hint: t("ui.palette.screenshot_hint"), icon: icon(<Camera size={13} />), run: () => void screenshotWorkspace() });
     }
-    list.push({ id: "paste-plan", section: actions, title: t("ui.palette.open_plan"), icon: icon(<GitCompareArrows size={13} />), run: () => setState({ view: "plans", palette: false }) });
+    list.push({ id: "paste-plan", section: actions, title: t("ui.palette.open_plan"), icon: icon(<GitCompareArrows size={13} />), run: () => openView("plans") });
     const dark = theme === "dark" || (theme === "system" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
     list.push({
       id: "theme",
@@ -155,9 +148,9 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
     }
     if (active) saved?.forEach((q) => {
       const hint = q.connection ? t("ui.palette.saved_query_on", { connection: q.connection }) : t("ui.palette.saved_query");
-      list.push({ id: `s:${q.name}`, section: t("ui.palette.section.saved"), title: t("ui.palette.run_saved", { name: q.name }), hint, icon: icon(<Bookmark size={13} />), run: () => setState({ view: "editor", editorSaved: { name: q.name, run: true }, palette: false }) });
+      list.push({ id: `s:${q.name}`, section: t("ui.palette.section.saved"), title: t("ui.palette.run_saved", { name: q.name }), hint, icon: icon(<Bookmark size={13} />), run: () => openEditor({ kind: "saved", name: q.name, run: true }) });
     });
-    connections.forEach((c) =>
+    if (nativeWorkspace) connections.forEach((c) =>
       list.push({ id: `c:${c.name}`, section: t("ui.palette.section.connections"), title: c.name, hint: c.display, icon: <EngineBadge engine={c.engine} environment={c.environment} product={c.last_report?.product} decorative />, run: () => (close(), switchToConnection(c.name)) }),
     );
     archives?.forEach((archive) =>
@@ -170,7 +163,7 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
         title: tableLabel(table),
         hint: table.rows != null ? rowCount(table.rows) : t("ui.palette.table"),
         icon: icon(<Table2 size={13} />),
-        run: () => setState({ view: "schema", schemaTable: tableKey(table), palette: false }),
+        run: () => openSchema({ kind: "table", key: tableKey(table) }),
       }),
     );
     const queries = report?.snapshot.workload?.queries;
@@ -178,10 +171,10 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
     queries?.forEach((q) => {
       if (!byId(q.id)) return;
       // Named as people read a statement; its id and full text still match a search.
-      list.push({ id: `q:${q.id}`, section: t("ui.palette.section.queries"), title: queryLabel(q) ?? t("ui.palette.query", { id: q.id }), keywords: `${q.id} ${q.text}`, icon: icon(<TextSearch size={13} />), run: () => setState({ view: "queries", query: q.id, palette: false }) });
+      list.push({ id: `q:${q.id}`, section: t("ui.palette.section.queries"), title: queryLabel(q) ?? t("ui.palette.query", { id: q.id }), keywords: `${q.id} ${q.text}`, icon: icon(<TextSearch size={13} />), run: () => openQuery(q.id) });
     });
     return list;
-  }, [connections, archives, report, active, saved, theme, setTheme, update, autoCheck, language, openDeadlocks]);
+  }, [connections, archives, report, active, target, saved, theme, setTheme, update, autoCheck, language, openDeadlocks]);
 
   const results = useMemo(() => {
     const scored = items
@@ -201,10 +194,10 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
 
   const choose = (i: number) => results[i]?.run();
 
-  useHotkeys({ Escape: () => setState({ palette: false }) });
+  useHotkeys({ Escape: () => setPalette(false) });
 
   return (
-    <div className="palette-backdrop" onMouseDown={() => setState({ palette: false })}>
+    <div className="palette-backdrop" onMouseDown={() => setPalette(false)}>
       <div ref={panel} className="palette" role="dialog" aria-modal="true" aria-label={t("ui.palette.label")} onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus

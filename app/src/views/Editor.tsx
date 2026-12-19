@@ -21,7 +21,8 @@ import { type Acted, EditorExecution, type Output } from "../lib/editor-executio
 import type { PendingRun } from "../lib/run-batch";
 import { remember, rememberedChoice } from "../lib/prefs";
 import { t, useLanguage } from "../lib/i18n";
-import { currentReport, getState, loadSaved, setState, toast, useStore } from "../lib/store";
+import { currentReport, getState, loadSaved, toast, useStore } from "../lib/store";
+import { takeEditorRequest } from "../lib/navigation";
 import { sqlLanguage } from "./editor/codemirror";
 import { placeholder, useLiveLint, useSplit } from "./editor/hooks";
 import { LintPanel } from "./editor/LintPanel";
@@ -79,8 +80,7 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
   const [catalogBusy, setCatalogBusy] = useState(false);
   const report = useStore(currentReport);
   const saved = useStore((s) => s.saved);
-  const openSaved = useStore((s) => s.editorSaved);
-  const incoming = useStore((s) => s.editorSql);
+  const incoming = useStore((s) => s.editorRequest);
   const production = connection.environment === "production";
   // Loading and closing tabs always leave one tab.
   const activeTab = tabs.tabs.find((t) => t.id === tabs.active) ?? tabs.tabs[0]!;
@@ -299,23 +299,22 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
     if (saved === null) void loadSaved();
   }, [saved]);
 
-  // "Open in editor" from findings and queries: a new tab with that SQL, or the tab that already holds it.
+  // Wait for the dependencies of this specific request before claiming it, even across a remount.
   useEffect(() => {
-    if (!incoming || getState().editorSql !== incoming || !view.current) return;
-    setState({ editorSql: null });
-    const wanted = incoming.trim();
-    const open = wanted ? tabsRef.current.tabs.find((t) => textOf(t).trim() === wanted) : undefined;
-    if (open) activate(open.id);
-    else newTab(incoming);
-  }, [incoming, newTab, activate, view, textOf]);
-
-  // A saved query picked in the command palette.
-  useEffect(() => {
-    if (!openSaved || getState().editorSaved !== openSaved || saved === null) return;
-    const query = saved.find((q) => q.name === openSaved.name);
-    setState({ editorSaved: null });
-    if (query) openQuery(query, openSaved.run);
-  }, [openSaved, saved, openQuery]);
+    if (!incoming || !view.current || (incoming.kind === "saved" && !saved)) return;
+    if (!takeEditorRequest(incoming, connection)) return;
+    if (incoming.kind === "saved") {
+      const query = saved?.find((q) => q.name === incoming.name);
+      if (query) openQuery(query, incoming.run);
+    } else if (incoming.kind === "new") {
+      newTab();
+    } else {
+      const wanted = incoming.sql.trim();
+      const open = wanted ? tabsRef.current.tabs.find((tab) => textOf(tab).trim() === wanted) : undefined;
+      if (open) activate(open.id);
+      else newTab(incoming.sql);
+    }
+  }, [incoming, connection, saved, newTab, openQuery, activate, view, textOf]);
 
   const { split, body, drag, keys: splitKeys } = useSplit();
 

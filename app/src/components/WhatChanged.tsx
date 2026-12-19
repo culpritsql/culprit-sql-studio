@@ -16,7 +16,7 @@ import { t, useLanguage } from "../lib/i18n";
 import { samePopulation } from "../lib/report-selection";
 import { querySummary } from "../lib/query-summary";
 import { eventTime, useEventsVersion } from "../lib/events";
-import { changeRequest, setState } from "../lib/store";
+import { openChanges, openQuery } from "../lib/navigation";
 import type { ReactNode } from "react";
 import { AroundThen, PeriodStrip } from "./ChangeTimeline";
 import { EventIcon, eventTone } from "./EventIcon";
@@ -187,7 +187,7 @@ export default function WhatChanged({ report, request, onClose, jobComparison }:
   }, [cursor]);
 
   const setRequest = (next: Partial<ChangeRequest>) =>
-    setState({ changes: changeRequest({ ...next, min_executions: request.min_executions, threshold: request.threshold }) });
+    openChanges({ ...next, min_executions: request.min_executions, threshold: request.threshold });
 
   return (
     <div className="wc">
@@ -479,7 +479,7 @@ function Detail({ q, changes, report, stat }: { q: QueryChange; changes: Changes
         <span className="muted">{t("ui.what_changed.query_id", { id: q.query_id })}</span>
         <span className="spacer" />
         {stat && (
-          <button type="button" className="btn small" onClick={() => setState({ view: "queries", query: q.query_id })}>
+          <button type="button" className="btn small" onClick={() => openQuery(q.query_id)}>
             {t("ui.common.open_in_queries")}
           </button>
         )}

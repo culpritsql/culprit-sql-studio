@@ -17,26 +17,10 @@ import { t } from "../../lib/i18n";
 import { keys } from "../../lib/keys";
 import { queryLookup, type QueryStat } from "../../lib/report-workload";
 import { querySummary } from "../../lib/query-summary";
-import { currentReport, getState, scan, setState } from "../../lib/store";
+import { scan } from "../../lib/store";
+import { openFinding, openQuery, openSchema, openView } from "../../lib/navigation";
 import { openDeadlockGraphs } from "../Live";
-import { initialQueryPlanId, rememberQueryTab } from "../Queries";
-import { askForPlanRead } from "../../lib/query-plan-reads";
 import { queryHistoryEmptyState } from "../../lib/query-history";
-
-/** Open a query in Queries, on one of its tabs. */
-export function openQuery(id: string, tab?: "summary" | "plan" | "history"): void {
-  const report = currentReport(getState());
-  const query = queryLookup(report?.snapshot.workload?.queries)(id);
-  if (!report || !query) return;
-  if (tab) rememberQueryTab(tab);
-  setState({ view: "queries", query: id });
-  // Changing the active view retires any previous one-use plan request.
-  if (tab === "plan") askForPlanRead([report.snapshot.connection, report.snapshot.id, id, initialQueryPlanId(query), "plan"]);
-}
-
-export function openFinding(id: string): void {
-  setState({ view: "overview", finding: id, changes: null });
-}
 
 /** The tile whose sentence is the page's headline: it isn't said twice (`Dashboard` provides it). */
 export const HeadlineTile = createContext<TileKey | null>(null);
@@ -325,7 +309,7 @@ export function DeadlocksTile({ tile, report }: { tile: Tile; report: Report }) 
 }
 
 export function IndexesTile({ tile }: { tile: Tile }) {
-  const open = () => setState({ view: "schema", advisor: true });
+  const open = () => openSchema({ kind: "advisor" });
   const adds = metricValue(tile, "add");
   const cleanups = metricValue(tile, "cleanup");
   const candidate = tile.items.find((i) => i.kind === "index-add");
@@ -368,7 +352,7 @@ export function PlansTile({ tile, report }: { tile: Tile; report: Report }) {
   if (!report.snapshot.workload || tile.status === "unavailable") return <QueryHistoryFrame tile={tile} report={report} />;
   const top = tile.items[0]?.query_id;
   return (
-    <Frame tile={tile} action={t("ui.common.view.plans")} onOpen={() => (top ? openQuery(top, "plan") : setState({ view: "queries" }))}>
+    <Frame tile={tile} action={t("ui.common.view.plans")} onOpen={() => (top ? openQuery(top, "plan") : openView("queries"))}>
       {tile.items.length > 0 && (
         <ul className="dash-rows compact">
           {tile.items.slice(0, 2).map((i) => (
@@ -396,7 +380,7 @@ export function StatisticsTile({ tile, report }: { tile: Tile; report: Report })
       <Frame tile={tile} className="unlocking">
         <div className="dash-actions">
           <span className="muted">{t("ui.dashboard.statistics.log_only")}</span>
-          <button type="button" className="btn small" onClick={() => setState({ view: "connections" })}>
+          <button type="button" className="btn small" onClick={() => openView("connections")}>
             <FileText size={12} /> {t("ui.dashboard.statistics.add_log")}
           </button>
         </div>
@@ -428,7 +412,7 @@ export function StatisticsTile({ tile, report }: { tile: Tile; report: Report })
   const finding = tile.items.find((i) => i.finding_id);
   // The sentence says what the source covers (or the warning that replaces it); the detail line names locked checks.
   return (
-    <Frame tile={tile} action={finding ? t("ui.dashboard.action.open_finding") : t("ui.common.view.queries")} onOpen={() => (finding?.finding_id ? openFinding(finding.finding_id) : setState({ view: "queries" }))}>
+    <Frame tile={tile} action={finding ? t("ui.dashboard.action.open_finding") : t("ui.common.view.queries")} onOpen={() => (finding?.finding_id ? openFinding(finding.finding_id) : openView("queries"))}>
       {tile.fix_sql && tile.status !== "good" && <Fix sql={tile.fix_sql} />}
     </Frame>
   );

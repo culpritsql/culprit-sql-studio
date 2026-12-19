@@ -3,7 +3,8 @@ import type { MissingCapability } from "../gen/MissingCapability";
 import type { Capability } from "../gen/Capability";
 import type { Report } from "../gen/Report";
 
-import { scan, setState } from "../lib/store";
+import { scan } from "../lib/store";
+import { openView } from "../lib/navigation";
 import { keys } from "../lib/keys";
 import { t } from "../lib/i18n";
 import { copyAndTell } from "../lib/clipboard";
@@ -36,7 +37,7 @@ export function WorkloadUnlock({ report, readNote }: {
         </p>
         <div className="unlock-foot">
           <span className="muted">{t("ui.workload_unlock.query_log_reads_only")}</span>
-          <button type="button" className="btn small" onClick={() => setState({ view: "connections" })}>
+          <button type="button" className="btn small" onClick={() => openView("connections")}>
             <FileText size={12} /> {t("ui.workload_unlock.add_query_log")}
           </button>
         </div>

@@ -8,7 +8,9 @@ import { fromRust, partial } from "../test/fixtures";
 import { Queries } from "../views/Queries";
 import demo from "../../../fixtures/demo/pg-demo.report.json";
 import { GROUP_A, POPULATIONS } from "../test/populations";
-import { openQuery, StatisticsTile } from "../views/dashboard/Tiles";
+import type { ConnectionInfo } from "../gen/ConnectionInfo";
+import { openQuery } from "./navigation";
+import { StatisticsTile } from "../views/dashboard/Tiles";
 import { language, setLanguage, t } from "./i18n";
 import { getState, setState } from "./store";
 import { takePlanRead } from "./query-plan-reads";
@@ -100,7 +102,10 @@ test("dashboard navigation requests a plan only for a unique nonblank query in t
   try {
     for (const peers of [[planned, unplanned], [unplanned, planned]]) {
       const report = partial<Report>({ snapshot: { id: "r", connection: "shop", workload: { queries: [...peers, blank, unique] } } });
-      setState({ view: "dashboard", query: null, report: { status: "ready", report, scanning: false, scanError: null } });
+      setState({
+        active: "shop", connections: [partial<ConnectionInfo>({ name: "shop", engine: "postgres", preference_scope: "shop" })],
+        view: "dashboard", query: null, report: { status: "ready", report, scanning: false, scanError: null },
+      });
       for (const id of ["q", " ", "unknown"]) {
         openQuery(id, "plan");
         expect(getState().view).toBe("dashboard");

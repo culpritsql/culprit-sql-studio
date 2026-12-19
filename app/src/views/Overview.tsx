@@ -12,7 +12,8 @@ import { ago, byPeriod, bytes, count, duration, percent } from "../lib/format";
 import { workloadReadNote, workloadSource, windowPhrase, windowUnknown } from "../lib/rates";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t, useLanguage } from "../lib/i18n";
-import { changeRequest, setState, useDismissals, useStore } from "../lib/store";
+import { useDismissals, useStore } from "../lib/store";
+import { closeChanges, compareRange, compareSince, openChanges, openFinding } from "../lib/navigation";
 import { planFlags, trendNote, WorkloadTrend } from "../components/Trends";
 import { chartEvents } from "../components/ChangeTimeline";
 import { MarkButton } from "../components/MarkButton";
@@ -54,11 +55,6 @@ function categoryCounts(findings: Finding[]): { category: Category; count: numbe
 // The waits and "What changed" panels load on first use, so Overview's first paint stays as light as before.
 const WaitsPanel = lazy(() => import("./ReportWaits"));
 const WhatChanged = lazy(() => import("../components/WhatChanged"));
-
-/** Compare everything since `at` (a plan change, a deploy) with the same length of time before it. */
-export function compareSince(at: number): void {
-  setState({ view: "overview", changes: changeRequest({ since: new Date(at).toISOString() }) });
-}
 
 /** The recent period a request asks for, to show on the chart. */
 function requestedRange(request: ChangeRequest | null, end: number): Range | null {
@@ -109,7 +105,7 @@ export function Overview({ report }: { report: Report }) {
     if (visible.length === 0) return;
     const index = Math.max(0, visible.findIndex((f) => f.id === current?.id));
     const next = visible[Math.min(visible.length - 1, Math.max(0, index + delta))];
-    if (next) setState({ finding: next.id });
+    if (next) openFinding(next.id);
   };
 
   useHotkeys({
@@ -119,7 +115,7 @@ export function Overview({ report }: { report: Report }) {
     ArrowUp: () => move(-1),
     "/": () => searchRef.current?.focus(),
     // `c` copies the selected finding's fix; `v` reads "recent vs baseline".
-    ...(can(report.snapshot.server.engine, "periods") ? { v: () => setState({ changes: changeRequest() }) } : {}),
+    ...(can(report.snapshot.server.engine, "periods") ? { v: () => openChanges() } : {}),
   }, !waits && !changes);
 
   useEffect(() => {
@@ -194,7 +190,7 @@ export function Overview({ report }: { report: Report }) {
       )}
       {changes ? (
         <Suspense fallback={<div className="wc" />}>
-          <WhatChanged report={report} request={changes} onClose={() => setState({ changes: null })}
+          <WhatChanged report={report} request={changes} onClose={() => closeChanges()}
             jobComparison={<JobComparisonContext evidence={extractNativeJobs(report.snapshot)} report={sectionBody(report, "shared", "job_history")} />} />
         </Suspense>
       ) : current ? (
@@ -219,20 +215,13 @@ function Header({
 }) {
   const { snapshot, summary } = report;
   const w = snapshot.workload;
-  const compare = () => setState({ changes: changeRequest() });
+  const compare = () => openChanges();
   const end = w?.timeline ? Date.parse(w.timeline.end) : Date.now();
   const start = w?.timeline?.starts[0] ? Date.parse(w.timeline.starts[0]) : NaN;
   // Marks, schema and settings changes, restarts and cloud throttling on a lane under the chart.
   const { log, error, retry } = useEvents(w?.timeline ? snapshot.connection : null, start, end, snapshot.id);
   const events = useMemo(
-    () =>
-      chartEvents(log?.events ?? [], (r) =>
-        setState({
-          changes: r.to
-            ? changeRequest({ recent_start: new Date(r.from).toISOString(), recent_end: new Date(r.to).toISOString() })
-            : changeRequest({ since: new Date(r.from).toISOString() }),
-        }),
-      ),
+    () => chartEvents(log?.events ?? [], compareRange),
     [log],
   );
   const flags: Flag[] = w ? planFlags(w, compareSince) : [];
@@ -291,9 +280,7 @@ function Header({
           timeline={w.timeline}
           windowStart={w.window_start}
           flags={flags}
-          onSelect={(range) =>
-            setState({ changes: changeRequest({ recent_start: new Date(range.from).toISOString(), recent_end: new Date(range.to).toISOString() }) })
-          }
+          onSelect={compareRange}
           selection={requestedRange(changes, end)}
           onCompare={compare}
           events={events}
@@ -385,7 +372,7 @@ function FindingRow({ finding, selected, dismissed, firstScan }: { finding: Find
   return (
     <button type="button"
       className={`frow ${selected ? "selected" : ""} ${rowTone(finding, dismissed)}`}
-      onClick={() => setState({ finding: finding.id, changes: null })}
+      onClick={() => openFinding(finding.id)}
     >
       <span className={`sev ${isActionable(finding) ? finding.severity : "low"}`} />
       <span className="title">{finding.title}</span>

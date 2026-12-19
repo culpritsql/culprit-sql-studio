@@ -10,7 +10,7 @@ import { isSavedConnectionRouteCurrent } from "../../lib/saved-connection-route"
 import { engineFacts, UnsupportedEngineError } from "../../lib/engines";
 import { t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
-import { getState, setState, toast } from "../../lib/store";
+import { toast, recordSsh } from "../../lib/store";
 import { SshFields } from "./SshFields";
 
 type Status = { kind: "idle" } | { kind: "testing" | "saving" } | { kind: "ok"; label: string } | { kind: "error"; error: ApiError; nativeDetail?: string; unsupportedProbe?: boolean };
@@ -59,7 +59,7 @@ export function SshDialog({ connection, onClose }: { connection: ConnectionInfo;
       if (!current()) return;
       const saved = await client.setSsh(connection.name, candidate);
       if (!current()) return;
-      setState({ connections: getState().connections.map((c) => c.name === connection.name ? { ...c, ssh: saved.ssh } : c) });
+      recordSsh(connection, saved.ssh);
       toast(saved.ssh ? t("ui.ssh_setting.saved", { name: connection.name }) : t("ui.ssh_setting.disabled", { name: connection.name }));
       onClose();
     } catch (error) { if (current()) setStatus({ kind: "error", error: errorMessage(error) }); }

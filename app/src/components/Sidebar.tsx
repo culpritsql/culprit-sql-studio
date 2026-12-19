@@ -1,5 +1,6 @@
 import { CircleAlert, CircleArrowUp, GitCompareArrows, RotateCw, Search } from "lucide-react";
-import { setState, useStore } from "../lib/store";
+import { useStore } from "../lib/store";
+import { openView, setPalette } from "../lib/navigation";
 import { t } from "../lib/i18n";
 import { keys } from "../lib/keys";
 import { installUpdate, restartToUpdate, useUpdate } from "../lib/updates";
@@ -52,7 +53,7 @@ function ToolsNav() {
       <div className="sidebar-group-head">{t("ui.sidebar.tools")}</div>
       <nav className="nav" aria-label={t("ui.sidebar.tools")}>
         <button type="button" className={`nav-item ${current ? "active" : ""}`} aria-current={current ? "page" : undefined}
-          title={t("ui.sidebar.nav_key", { view: t("ui.common.view.plans"), key: PLANS_KEY })} onClick={() => setState({ view: "plans" })}>
+          title={t("ui.sidebar.nav_key", { view: t("ui.common.view.plans"), key: PLANS_KEY })} onClick={() => openView("plans")}>
           <GitCompareArrows size={15} />
           {t("ui.common.view.plans")}
         </button>
@@ -66,7 +67,7 @@ export function Sidebar() {
     <aside className="sidebar">
       <div className="sidebar-drag" data-tauri-drag-region />
       <WorkspaceSwitcher />
-      <button type="button" className="side-search" onClick={() => setState({ palette: true })} aria-label={keys(t("ui.sidebar.search_label"))}>
+      <button type="button" className="side-search" onClick={() => setPalette(true)} aria-label={keys(t("ui.sidebar.search_label"))}>
         <Search size={13} /> <span className="side-search-text">{t("ui.sidebar.search")}</span> <span className="kbd">{keys("⌘K")}</span>
       </button>
       <WorkspaceNav />

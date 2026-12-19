@@ -5,7 +5,7 @@ import type { Cloud as CloudKind } from "../gen/Cloud";
 import { serverName } from "../lib/engines";
 import { environmentLabel, groupByEnvironment } from "../lib/environments";
 import { t } from "../lib/i18n";
-import { setState, useStore, type ConnectionsPanel } from "../lib/store";
+import { useStore, type ConnectionsPanel, takeConnectionsPanel } from "../lib/store";
 import { AddArchive } from "./archives/AddArchive";
 import { SavedArchives } from "./connections/SavedArchives";
 import { ConnectionCard } from "./connections/ConnectionCard";
@@ -20,9 +20,7 @@ export function Connections() {
   // The sidebar's "+" and the switcher's "Add archive" arrive with the form to open.
   const requested = useStore((s) => s.connectionsPanel);
   useEffect(() => {
-    if (!requested) return;
-    setPanel(requested);
-    setState({ connectionsPanel: null });
+    if (requested && takeConnectionsPanel(requested)) setPanel(requested);
   }, [requested]);
   const firstRun = connections.length === 0;
   const [filter, setFilter] = useState("");

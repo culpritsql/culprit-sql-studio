@@ -21,7 +21,8 @@ import { svgPoint } from "../lib/svg";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
 import { waitResourceLabel } from "../lib/wait-resources";
-import { currentReport, setState, useStore } from "../lib/store";
+import { currentReport, useStore } from "../lib/store";
+import { openView } from "../lib/navigation";
 import { remember, rememberedChoice } from "../lib/prefs";
 import { tabListKeys } from "../lib/keys";
 import { slot, withElements } from "../lib/message-parts";
@@ -44,7 +45,7 @@ function rememberedTab(): Tab {
 /** Open Live on a tab, e.g. from the dashboard's Right now and Deadlocks tiles. */
 export function openLive(tab: Tab): void {
   remember(TAB_KEY, tab);
-  setState({ view: "live" });
+  openView("live");
 }
 
 export function openDeadlockGraphs(): void {

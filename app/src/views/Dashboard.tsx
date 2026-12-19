@@ -22,7 +22,8 @@ import { useHotkeys } from "../lib/hotkeys";
 import { t, useLanguage } from "../lib/i18n";
 import { useResource } from "../lib/use-resource";
 import { figures } from "../lib/rates";
-import { changeRequest, setState, useDismissals, useStore } from "../lib/store";
+import { useDismissals, useStore } from "../lib/store";
+import { compareRange, compareSince, openChanges, openFinding, openQuery, openView, showFindings } from "../lib/navigation";
 import { waitColor } from "../lib/waits";
 import { hasNativeTerminationHistory } from "./health-evidence";
 import { NowTile, useLiveNow } from "./dashboard/NowTile";
@@ -35,8 +36,6 @@ import {
   HealthTile,
   IndexesTile,
   metricValue,
-  openFinding,
-  openQuery,
   PlansTile,
   QueryHistoryFrame,
   queryLabel,
@@ -44,7 +43,6 @@ import {
   SignalsTile,
   StatisticsTile,
 } from "./dashboard/Tiles";
-import { compareSince } from "./Overview";
 
 const WaitsPanel = lazy(() => import("./ReportWaits"));
 
@@ -72,7 +70,7 @@ export default function Dashboard({ report, connection }: { report: Report; conn
     gridRef.current?.querySelector<HTMLElement>("[data-tile]")?.focus();
   };
   const periods = can(connection.engine, "periods");
-  useHotkeys({ ...(periods ? { v: () => setState({ view: "overview", changes: changeRequest() }) } : {}), j: enter, ArrowDown: enter }, !waits);
+  useHotkeys({ ...(periods ? { v: () => openChanges() } : {}), j: enter, ArrowDown: enter }, !waits);
 
   if (loaded.status === "error") {
     return (
@@ -87,7 +85,7 @@ export default function Dashboard({ report, connection }: { report: Report; conn
           </p>
         )}
         <button type="button" className="btn" onClick={loaded.reload}>{t("ui.common.try_again")}</button>
-        <button type="button" className="btn" onClick={() => setState({ view: "overview" })}>
+        <button type="button" className="btn" onClick={() => openView("overview")}>
           {t("ui.dashboard.open_findings")}
         </button>
       </div>
@@ -164,8 +162,8 @@ export default function Dashboard({ report, connection }: { report: Report; conn
           tile={tile("failures")}
           report={report}
           action={hasTerminations ? t("ui.dashboard.action.terminations") : t("ui.common.view.findings")}
-          onOpen={() => hasTerminations ? openWaits("health") : setState({ view: "overview" })}
-          onRow={(item) => hasTerminations ? openWaits("health") : item.query_id ? openQuery(item.query_id) : setState({ view: "overview" })}
+          onOpen={() => hasTerminations ? openWaits("health") : openView("overview")}
+          onRow={(item) => hasTerminations ? openWaits("health") : item.query_id ? openQuery(item.query_id) : openView("overview")}
         />
         <StatisticsTile tile={tile("statistics")} report={report} />
       </div>
@@ -219,21 +217,13 @@ function nextTile(all: HTMLElement[], from: HTMLElement | null, key: string): HT
 function DbTimeTile({ tile, report }: { tile: Tile; report: Report }) {
   const w = report.snapshot.workload;
   const byId = useMemo(() => queryLookup(w?.queries), [w]);
-  const compare = () => setState({ view: "overview", changes: changeRequest() });
+  const compare = () => openChanges();
   // The same change lane as Findings' chart: marks, schema and settings changes, restarts, cloud throttling.
   const end = w?.timeline ? Date.parse(w.timeline.end) : Date.now();
   const start = w?.timeline?.starts[0] ? Date.parse(w.timeline.starts[0]) : NaN;
   const { log, error, retry } = useEvents(w?.timeline ? report.snapshot.connection : null, start, end, report.snapshot.id);
   const events = useMemo(
-    () =>
-      chartEvents(log?.events ?? [], (r) =>
-        setState({
-          view: "overview",
-          changes: r.to
-            ? changeRequest({ recent_start: new Date(r.from).toISOString(), recent_end: new Date(r.to).toISOString() })
-            : changeRequest({ since: new Date(r.from).toISOString() }),
-        }),
-      ),
+    () => chartEvents(log?.events ?? [], compareRange),
     [log],
   );
   if (!w || tile.status === "unavailable") return <QueryHistoryFrame tile={tile} report={report} />;
@@ -267,12 +257,7 @@ function DbTimeTile({ tile, report }: { tile: Tile; report: Report }) {
             timeline={w.timeline}
             windowStart={w.window_start}
             flags={flags}
-            onSelect={(range) =>
-              setState({
-                view: "overview",
-                changes: changeRequest({ recent_start: new Date(range.from).toISOString(), recent_end: new Date(range.to).toISOString() }),
-              })
-            }
+            onSelect={compareRange}
             onCompare={compare}
             events={events}
             actions={<MarkButton connection={report.snapshot.connection} />}
@@ -337,7 +322,7 @@ function FindingsTile({ tile, report }: { tile: Tile; report: Report }) {
         }))
       : tile.items.map((i) => ({ id: i.id, label: i.label, value: i.value, status: i.status }));
   return (
-    <Frame tile={tile} action={t("ui.dashboard.action.all_findings")} onOpen={() => setState({ view: "overview", changes: null })} hero={total > 0 && (
+    <Frame tile={tile} action={t("ui.dashboard.action.all_findings")} onOpen={() => showFindings()} hero={total > 0 && (
         <div className="dash-sevbar" role="img" aria-label={counts.map((c) => t("ui.dashboard.findings.severity_count", { severity: c.s, n: c.n, count: String(c.n) })).join(", ")}>
           <div className="dash-sevbar-track">
             {counts.map((c) => (c.n > 0 ? <span key={c.s} className={c.s} style={{ flexGrow: c.n }} /> : null))}
@@ -387,7 +372,7 @@ function TopQueriesTile({ tile, report }: { tile: Tile; report: Report }) {
   if (!w || tile.status === "unavailable") return <QueryHistoryFrame tile={tile} report={report} />;
   const top = tile.items[0]?.query_id;
   return (
-    <Frame tile={tile} action={t("ui.dashboard.action.all_queries")} onOpen={() => (top ? openQuery(top) : setState({ view: "queries" }))}>
+    <Frame tile={tile} action={t("ui.dashboard.action.all_queries")} onOpen={() => (top ? openQuery(top) : openView("queries"))}>
       <ul className="dash-rows">
         {tile.items.map((item) => {
           const q = byId(item.query_id);

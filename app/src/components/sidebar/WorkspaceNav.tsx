@@ -2,7 +2,8 @@ import { Activity, CircleDot, Gauge, ListOrdered, Rows3, SquareTerminal, Table2 
 import type { ReactNode } from "react";
 import { can } from "../../lib/engines";
 import { t } from "../../lib/i18n";
-import { currentReport, setState, useStore, useWorkspace, type ArchiveMode, type View } from "../../lib/store";
+import { currentReport, useStore, useWorkspace, type ArchiveMode, type View } from "../../lib/store";
+import { openArchiveMode, openView } from "../../lib/navigation";
 
 type ConnectionView = { view: View; label: () => string; key: string; icon: ReactNode };
 
@@ -42,7 +43,7 @@ function ConnectionNav({ name }: { name: string }) {
       {shown.map((item) => (
         <button type="button" key={item.view} className={`nav-item ${view === item.view ? "active" : ""}`}
           aria-current={view === item.view ? "page" : undefined}
-          title={t("ui.sidebar.nav_key", { view: item.label(), key: item.key })} onClick={() => setState({ view: item.view })}>
+          title={t("ui.sidebar.nav_key", { view: item.label(), key: item.key })} onClick={() => openView(item.view)}>
           {item.icon}
           {item.label()}
           {item.view === "overview" && opportunities != null && <span className="count">{opportunities}</span>}
@@ -61,7 +62,7 @@ function ArchiveNav() {
         const current = view === "archives" && mode === item.mode;
         return (
           <button type="button" key={item.mode} className={`nav-item ${current ? "active" : ""}`}
-            aria-current={current ? "page" : undefined} onClick={() => setState({ view: "archives", archiveMode: item.mode })}>
+            aria-current={current ? "page" : undefined} onClick={() => openArchiveMode(item.mode)}>
             {item.icon}
             {item.label()}
           </button>

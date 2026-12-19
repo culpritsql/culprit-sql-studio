@@ -7,7 +7,7 @@ test("captured CDC enrollment is a folded header tag and resets when the selecte
   await waitForReport(page);
   for (const tracked of [true, false, null]) {
     await page.evaluate(async ({ path, tracked }) => {
-      const { getState, setState } = await import(path) as typeof import("../src/lib/store");
+      const { getState, openSchema, setState } = await import(path) as typeof import("./report-store");
       const current = getState().report;
       if (current.status !== "ready") throw new Error("The owned demo report must be ready");
       const report = structuredClone(current.report);
@@ -19,8 +19,9 @@ test("captured CDC enrollment is a folded header tag and resets when the selecte
         heap_configuration: null,
         tracked_by_cdc: tracked,
       };
-      setState({ report: { ...current, report }, view: "schema", advisor: false, schemaTable: `${table.schema}.${table.name}` });
-    }, { path: "/src/lib/store.ts", tracked });
+      setState({ report: { ...current, report } });
+      openSchema({ kind: "table", key: `${table.schema}.${table.name}` });
+    }, { path: "/e2e/report-store.ts", tracked });
     const panel = page.locator(".td-head details.tag-details").filter({ has: page.getByText(english["view.table_cdc.title"], { exact: true }) });
     // Only a tracked table carries the tag; untracked and unknown enrollment show nothing.
     if (tracked !== true) {

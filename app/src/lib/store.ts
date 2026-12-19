@@ -8,7 +8,7 @@ import type { SavedQuery } from "../gen/SavedQuery";
 import type { ScanRecoveryRoute } from "../gen/ScanRecoveryRoute";
 import type { WarehouseConnectionInfo } from "../gen/WarehouseConnectionInfo";
 import type { WarehouseConnectionRef } from "../gen/WarehouseConnectionRef";
-import { api, errorMessage, hostApi, type ApiError } from "./api";
+import { api, errorMessage, hostApi, isArchiveWeb, type ApiError } from "./api";
 import { type Dismissals, dismissalScope, dismissedFindings, loadDismissals, toggleDismissal } from "./dismissals";
 import { removeEditorTabs, renameEditorTabs } from "./editor-tabs";
 import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
@@ -30,6 +30,14 @@ export type ArchiveMode = "fleet" | "publications";
 /** A form the Connections home opens on arrival (the sidebar's and the switcher's "Add archive"). */
 export type ConnectionsPanel = "new" | "archive";
 
+export type EditorInput =
+  | { kind: "new" }
+  | { kind: "draft"; sql: string }
+  | { kind: "saved"; name: string; run: boolean };
+
+export type EditorRequest = EditorInput & { owner: string };
+export type SchemaRequest = { kind: "advisor" } | { kind: "table"; key: string };
+
 export type State = {
   connections: ConnectionInfo[];
   connectionListFailure: ApiError | null;
@@ -42,15 +50,11 @@ export type State = {
   changes: ChangeRequest | null;
   palette: boolean;
   toast: string | null;
-  editorSql: string | null;
-  /** A saved query to open in the editor (and run, from the palette). */
-  editorSaved: { name: string; run: boolean } | null;
+  /** A one-use request for this saved connection and route. */
+  editorRequest: EditorRequest | null;
   /** Saved queries, loaded on first use. */
   saved: SavedQuery[] | null;
-  /** Open Schema on the index advisor (from the dashboard). */
-  advisor: boolean;
-  /** Table key supplied by the command palette to open Schema. */
-  schemaTable: string | null;
+  schemaRequest: SchemaRequest | null;
   dismissals: Dismissals;
   windowMinutes: WindowMinutes;
   workloadPopulation: NativeIdentity | null;
@@ -132,25 +136,21 @@ function moveReportPreferences(old: string, next: string | null): void {
   } catch {}
 }
 
+const emptySelection = { finding: null, query: null, changes: null, schemaRequest: null };
+const emptyConnection = { ...emptySelection, editorRequest: null, workloadPopulation: null };
+
 let state: State = {
   connections: [],
   connectionListFailure: null,
   active: null,
   view: "connections",
   report: { status: "none" },
-  finding: null,
-  query: null,
-  changes: null,
+  ...emptyConnection,
   palette: false,
   toast: null,
-  editorSql: null,
-  editorSaved: null,
   saved: null,
-  advisor: false,
-  schemaTable: null,
   dismissals: loadDismissals(),
   windowMinutes: DEFAULT_WINDOW,
-  workloadPopulation: null,
   populationCatalog: null,
   archive: null,
   archiveMode: "publications",
@@ -181,23 +181,30 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
     if (engine !== undefined && !admitEngine(engine)) next = { ...next, report: { status: "unsupported-engine", engine } };
   }
   if (next.report?.status === "unsupported-engine") {
-    next = { ...next, active: null, finding: null, query: null, changes: null, editorSql: null, editorSaved: null, workloadPopulation: null };
+    next = { ...next, active: null, ...emptyConnection };
   }
-  const scopeChanged = (next.active !== undefined && next.active !== state.active)
+  const activeChanged = next.active !== undefined && next.active !== state.active;
+  const scopeChanged = activeChanged
     || (next.windowMinutes !== undefined && next.windowMinutes !== state.windowMinutes)
     || (next.workloadPopulation !== undefined && !samePopulation(next.workloadPopulation, state.workloadPopulation));
   const viewChanged = next.view !== undefined && next.view !== state.view;
-  if (scopeChanged || viewChanged) scanViewVersion++;
+  // Navigation retires unclaimed effects, not the underlying report refresh or selection history.
+  if (viewChanged) next = { palette: false, connectionsPanel: null, ...next };
+  if (viewChanged || activeChanged) next = { editorRequest: null, ...next };
+  if (viewChanged || scopeChanged) {
+    next = { schemaRequest: null, ...next };
+    scanViewVersion++;
+  }
   if (scopeChanged) reports.invalidate();
   else if (viewChanged) reports.retireDisplay();
   if (viewChanged
-    || (next.active !== undefined && next.active !== state.active)
+    || activeChanged
     || (next.query !== undefined && next.query !== state.query)
     || (next.report && (next.report.status !== "ready" || state.report.status !== "ready"
       || next.report.report.snapshot.id !== state.report.report.snapshot.id))) retirePlanRead();
   const catalog = next.report?.status === "ready"
     ? next.report.report.snapshot.runtime_populations ?? next.report.report.snapshot.workload?.population_catalog ?? null
-    : next.active !== undefined && next.active !== state.active ? null : state.populationCatalog;
+    : activeChanged ? null : state.populationCatalog;
   state = { ...state, ...next, report: next.report ? retainReportState(next.report) : state.report, populationCatalog: catalog };
   listeners.forEach((l) => l());
 }
@@ -295,6 +302,14 @@ export function recordConnectionSaves(saved: readonly ConnectionInfo[]): void {
   setState({ connections: [...connections.values()] });
 }
 
+/** Update only the committed SSH setting. Keep newer scan metadata for the same target. */
+export function recordSsh(connection: ConnectionInfo, ssh: ConnectionInfo["ssh"]): void {
+  setState(({ connections }) => ({
+    connections: connections.map((row) =>
+      row.name === connection.name && sameConnectionTarget(row, connection) ? { ...row, ssh } : row),
+  }));
+}
+
 /** A refresh can fail independently of an already committed save. */
 export function showCommittedSave(saved: readonly ConnectionInfo[], close?: () => void): void {
   recordConnectionSaves(saved);
@@ -361,8 +376,7 @@ export async function renameConnection(old: string, next: string): Promise<Conne
 
 function closedConnection(state: State): Partial<State> {
   const view = workspaceOf(state).kind === "connection" && state.view !== "plans" ? "connections" : state.view;
-  return { active: null, view, report: { status: "none" }, finding: null, query: null, changes: null,
-    editorSql: null, editorSaved: null, workloadPopulation: null, advisor: false, schemaTable: null };
+  return { active: null, view, report: { status: "none" }, ...emptyConnection };
 }
 
 /** Forget a saved connection, its keychain secret and this device's scratch tabs; leave the workspace if it was open.
@@ -392,6 +406,7 @@ export async function removeConnection(name: string): Promise<void> {
 
 /** Open a connection: show its last report for the remembered window instantly, then refresh it in place. */
 export async function openConnection(name: string, options: { rescan?: boolean } = {}): Promise<void> {
+  if (isArchiveWeb()) return;
   const connection = getState().connections.find((c) => c.name === name);
   if (!connection) return;
   if (!admitEngine(connection.engine)) {
@@ -401,7 +416,7 @@ export async function openConnection(name: string, options: { rescan?: boolean }
   const rescan = options.rescan ?? true;
   const workloadPopulation = rememberedPopulation(name);
   const windowMinutes = rememberedWindow(name, workloadPopulation);
-  setState({ active: name, archive: null, view: "dashboard", finding: null, query: null, changes: null, editorSql: null, editorSaved: null, report: { status: "loading" }, windowMinutes, workloadPopulation });
+  setState({ ...emptyConnection, active: name, archive: null, view: "dashboard", palette: false, report: { status: "loading" }, windowMinutes, workloadPopulation });
   rememberLast(name);
   await reports.open(selection(name), rescan ? "refresh" : "open");
 }
@@ -411,7 +426,7 @@ export async function setWindow(minutes: WindowMinutes): Promise<void> {
   const name = getState().active;
   if (!name || minutes === getState().windowMinutes) return;
   rememberReportView(name, getState().workloadPopulation, minutes);
-  setState({ windowMinutes: minutes, report: { status: "loading" }, finding: null, query: null, changes: null });
+  setState({ windowMinutes: minutes, report: { status: "loading" }, ...emptySelection });
   await reports.open(selection(name), "refresh", showsScanFailure(getState().view));
 }
 
@@ -422,7 +437,7 @@ export async function setPopulation(name: string, population: NativeIdentity | n
   if (population !== null && !current.populationCatalog?.populations.some((entry) => samePopulation(entry.identity, population))) return;
   const windowMinutes = rememberedWindow(name, population);
   rememberReportView(name, population, windowMinutes);
-  setState({ workloadPopulation: population, windowMinutes, report: { status: "loading" }, finding: null, query: null, changes: null });
+  setState({ workloadPopulation: population, windowMinutes, report: { status: "loading" }, ...emptySelection });
   await reports.open(selection(name), "open", showsScanFailure(getState().view));
 }
 
@@ -438,6 +453,7 @@ function showsScanFailure(view: View): boolean {
 
 /** Capture the scan's display owner when the user acts, including when a preflight must finish first. */
 export function prepareScan(name: string, retry?: ScanRecoveryRoute): () => Promise<void> {
+  if (isArchiveWeb()) return () => Promise.resolve();
   const origin = scanViewVersion;
   const visible = showsScanFailure(getState().view);
   return reports.prepareScan(selection(name), () => visible && origin === scanViewVersion, retry);
@@ -485,6 +501,7 @@ export function useWorkspace(): Workspace {
 
 /** Choose a connection from the sidebar or the switcher: the open one goes back to its dashboard without a scan. */
 export function switchToConnection(name: string): void {
+  if (isArchiveWeb()) return;
   if (name === getState().active) {
     setState({ view: "dashboard", archive: null, palette: false });
     return;
@@ -523,7 +540,20 @@ export function openArchive(archive: WarehouseConnectionRef | null): void {
 
 /** Open the Connections home with one of its forms (New connection, Add archive) already open. */
 export function showConnections(panel: ConnectionsPanel | null = null): void {
+  if (isArchiveWeb()) return;
   setState({ view: "connections", connectionsPanel: panel, palette: false });
+}
+
+export function reselectConnection(): void {
+  if (isArchiveWeb()) return;
+  setState({ ...closedConnection(getState()), view: "connections", connectionsPanel: null, palette: false });
+  void loadConnections().catch(() => {});
+}
+
+export function takeConnectionsPanel(panel: ConnectionsPanel): boolean {
+  if (state.view !== "connections" || state.connectionsPanel !== panel) return false;
+  setState({ connectionsPanel: null });
+  return true;
 }
 
 const LAST_KEY = "culprit.last";

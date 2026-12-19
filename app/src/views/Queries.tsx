@@ -31,9 +31,9 @@ import { askForPlanRead, queryPlanReads, retirePlanRead, takePlanRead } from "..
 import { LatestRequest } from "../lib/requests";
 import { queryLabel, queryLabelParts } from "../lib/query-label";
 import { workloadSource, figures, honest, workloadKind, windowPhrase, type Figures, type Honest } from "../lib/rates";
-import { setState, toast, useStore } from "../lib/store";
-import { compareSince } from "./Overview";
-import { remember, rememberedChoice } from "../lib/prefs";
+import { toast, useStore } from "../lib/store";
+import { compareSince, openFinding, openQuery } from "../lib/navigation";
+import { type DetailTab, initialQueryPlanId, rememberedTab, rememberQueryTab } from "../lib/query-tabs";
 import { tabListKeys } from "../lib/keys";
 import { slot, withElements } from "../lib/message-parts";
 import { QueryHistoryEmpty } from "../components/QueryHistoryEmpty";
@@ -236,7 +236,7 @@ export function Queries({ report }: { report: Report }) {
     for (let cursor = start; cursor >= 0 && cursor < rows.length; cursor += step) {
       const next = byId(rows[cursor]!.query.id);
       if (next) {
-        setState({ query: next.id });
+        openQuery(next.id);
         return;
       }
     }
@@ -295,7 +295,7 @@ export function Queries({ report }: { report: Report }) {
               {pageRows.map(({ query: q, position, figures: f }) => {
                 const addressable = byId(q.id) === q;
                 return (
-                  <tr key={position} aria-disabled={!addressable || undefined} className={`row ${q === current ? "selected" : ""}`} onClick={addressable ? () => setState({ query: q.id }) : undefined}>
+                  <tr key={position} aria-disabled={!addressable || undefined} className={`row ${q === current ? "selected" : ""}`} onClick={addressable ? () => openQuery(q.id) : undefined}>
                     <td>
                       <span className="sharecell" title={f.over ? t("ui.common.over", { over: f.over }) : undefined}>
                         <span className="bar">
@@ -336,23 +336,6 @@ export function Queries({ report }: { report: Report }) {
       <div className="pane">{current ? <QueryDetail key={`${report.snapshot.connection}:${report.snapshot.id}:${current.id}`} report={report} query={current} /> : <div className="empty">{t("ui.queries.no_match")}</div>}</div>
     </div>
   );
-}
-
-type DetailTab = "summary" | "plan";
-const TAB_KEY = "culprit.query.tab";
-
-function rememberedTab(): DetailTab {
-  return rememberedChoice<DetailTab>(TAB_KEY, "summary", ["summary", "plan"]);
-}
-
-/** Open Queries on this tab next time it shows a query (the dashboard opens a query on its plan). The plans a query
- * used are listed on its Plan tab, so "history" opens that. */
-export function rememberQueryTab(tab: DetailTab | "history"): void {
-  remember(TAB_KEY, tab === "history" ? "plan" : tab);
-}
-
-export function initialQueryPlanId(query: QueryStat): string | null {
-  return query.plan_history?.kind === "cache" ? null : query.plan_id ?? query.plans[0]?.id ?? null;
 }
 
 /** The statement, a few lines of it until asked for the rest. */
@@ -435,7 +418,7 @@ function RelatedFindings({ findings }: { findings: Finding[] }) {
     <section>
       <h3>{t("ui.queries.findings")}</h3>
       {findings.map((f) => (
-        <button type="button" key={f.id} className="frow" onClick={() => setState({ view: "overview", finding: f.id })}>
+        <button type="button" key={f.id} className="frow" onClick={() => openFinding(f.id)}>
           <span className={`sev ${f.severity}`} />
           <span className="title">{f.title}</span>
           <span />
@@ -480,7 +463,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
     if (next === "plan" && next !== tab) askForPlanRead([report.snapshot.connection, report.snapshot.id, query.id, planId, "plan"]);
     if (next !== "plan") retirePlanRead();
     setTab(next);
-    remember(TAB_KEY, next);
+    rememberQueryTab(next);
   };
   useHotkeys({ p: () => choose(tab === "plan" ? "summary" : "plan") });
 

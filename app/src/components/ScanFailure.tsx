@@ -9,7 +9,7 @@ import { contextPreview } from "../lib/context-preview";
 import { dateFormat } from "../lib/format";
 import { t } from "../lib/i18n";
 import { LatestRequest } from "../lib/requests";
-import { loadConnections, prepareScan, scan, setState } from "../lib/store";
+import { prepareScan, scan, reselectConnection } from "../lib/store";
 import { NativeErrorDetail } from "./NativeErrorDetail";
 import { StatePanel } from "./ui/StatePanel";
 import { copyAndTell } from "../lib/clipboard";
@@ -88,11 +88,7 @@ function FullError({ error, summary }: { error: ApiError; summary: string }) {
 }
 
 function ReselectConnection() {
-  function reselect() {
-    setState({ active: null, view: "connections", report: { status: "none" } });
-    void loadConnections().catch(() => {});
-  }
-  return <button type="button" className="btn" onClick={reselect}>{t("ui.scan_recovery.reselect")}</button>;
+  return <button type="button" className="btn" onClick={reselectConnection}>{t("ui.scan_recovery.reselect")}</button>;
 }
 
 function ScanRecovery({ name, target }: { name: string; target: ScanRecoveryRoute }) {

@@ -4,7 +4,7 @@ import type { Engine } from "../gen/Engine";
 import { api } from "../lib/api";
 import { admitEngine } from "../lib/engines";
 import { t } from "../lib/i18n";
-import { setState } from "../lib/store";
+import { openEditor } from "../lib/navigation";
 
 export function useCanOpenFixInEditor(sql: string | null | undefined, engine: Engine): boolean {
   const [checked, setChecked] = useState<{ sql: string; engine: Engine; canOpen: boolean }>();
@@ -28,7 +28,7 @@ export function OpenFixInEditor({ sql, engine, className, title }: {
   title?: string;
 }) {
   if (!useCanOpenFixInEditor(sql, engine)) return null;
-  return <button type="button" className={className} title={title} onClick={() => setState({ view: "editor", editorSql: sql })}>
+  return <button type="button" className={className} title={title} onClick={() => openEditor({ kind: "draft", sql })}>
     <SquarePen size={12} /> {t("ui.common.open_in_editor")}
   </button>;
 }

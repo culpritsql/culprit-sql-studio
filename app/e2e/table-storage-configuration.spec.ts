@@ -5,7 +5,7 @@ import { openConnection, waitForReport } from "./demo";
 
 async function setConfiguration(page: Page, configuration: MssqlTableStorageConfiguration | null) {
   await page.evaluate(async ({ path, configuration }) => {
-    const { getState, setState } = await import(path) as typeof import("../src/lib/store");
+    const { getState, openSchema, setState } = await import(path) as typeof import("./report-store");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The owned demo report must be ready");
     const report = structuredClone(current.report);
@@ -17,8 +17,9 @@ async function setConfiguration(page: Page, configuration: MssqlTableStorageConf
       heap_configuration: null,
       storage_configuration: configuration,
     };
-    setState({ report: { ...current, report }, view: "schema", advisor: false, schemaTable: `${table.schema}.${table.name}` });
-  }, { path: "/src/lib/store.ts", configuration });
+    setState({ report: { ...current, report } });
+    openSchema({ kind: "table", key: `${table.schema}.${table.name}` });
+  }, { path: "/e2e/report-store.ts", configuration });
 }
 
 test("table storage context folds, supports the keyboard and resets when captured values change", async ({ page }, info) => {

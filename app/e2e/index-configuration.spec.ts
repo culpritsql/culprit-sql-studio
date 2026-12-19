@@ -4,7 +4,7 @@ import { openConnection, waitForReport } from "./demo";
 
 async function setConfiguration(page: Page, mode: "health" | "schema") {
   await page.evaluate(async ({ storePath, fixturePath, mode }) => {
-    const { getState, setState, sectionBody, setNative } = await import(storePath) as typeof import("./report-store");
+    const { getState, openSchema, openView, setState, sectionBody, setNative } = await import(storePath) as typeof import("./report-store");
     const { selectedIndexConfiguration } = await import(fixturePath) as typeof import("../src/test/index-configuration");
     const current = getState().report;
     if (current.status !== "ready") throw new Error("A settled report is required");
@@ -30,7 +30,9 @@ async function setConfiguration(page: Page, mode: "health" | "schema") {
       ...(report.snapshot.sources ?? []).filter((source) => source.source !== "indexes"),
       { source: "indexes", state: "partial", reason: null },
     ];
-    setState({ report: { ...current, report }, view: mode === "schema" ? "schema" : "dashboard", advisor: false, schemaTable: `${index.schema}.${index.table}` });
+    setState({ report: { ...current, report } });
+    if (mode === "schema") openSchema({ kind: "table", key: `${index.schema}.${index.table}` });
+    else openView("dashboard");
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/index-configuration.ts", mode });
 }
 

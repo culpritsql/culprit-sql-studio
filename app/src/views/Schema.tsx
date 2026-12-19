@@ -6,7 +6,8 @@ import { bytes, count, rowCount } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
 import { fuzzy, isIndexAddition, isIndexCleanup, tableFindings, tableKey, tableLabel } from "../lib/schema-model";
-import { getState, setState, useStore } from "../lib/store";
+import { useStore } from "../lib/store";
+import { takeSchemaRequest } from "../lib/navigation";
 import { DriftPanel } from "../components/DriftPanel";
 import { SchemaTable } from "./SchemaTable";
 import { remember, rememberedAs } from "../lib/prefs";
@@ -59,19 +60,15 @@ export function Schema({ report }: { report: Report }) {
   const [sort, setSort] = useState<SortKey>(() => rememberedAs(SORT_KEY, (v) => (SORTS.some((s) => s === v) ? (v as SortKey) : null), "size"));
   const [selected, setSelected] = useState<string | null>(null);
   const [comparing, setComparing] = useState(false);
-  // The dashboard's Indexes tile opens straight on the advisor.
-  const [advising, setAdvising] = useState(() => getState().advisor);
+  const wanted = useStore((s) => s.schemaRequest);
+  const [advising, setAdvising] = useState(wanted?.kind === "advisor");
   useEffect(() => {
-    if (getState().advisor) setState({ advisor: false });
-  }, []);
-  // A table picked elsewhere (the command palette) opens here, whatever was selected before.
-  const wanted = useStore((s) => s.schemaTable);
-  useEffect(() => {
-    if (!wanted) return;
-    setSelected(wanted);
-    setQuery("");
-    setAdvising(false);
-    setState({ schemaTable: null });
+    if (!wanted || !takeSchemaRequest(wanted)) return;
+    setAdvising(wanted.kind === "advisor");
+    if (wanted.kind === "table") {
+      setSelected(wanted.key);
+      setQuery("");
+    }
   }, [wanted]);
   // One index each: the schema-wide foreign-key finding lists many and is counted in the advisor instead.
   const toAdd = report.findings.filter(isIndexAddition).length;

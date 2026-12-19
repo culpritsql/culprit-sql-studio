@@ -13,7 +13,8 @@ import { api, errorMessage, operationError, type ApiError } from "../lib/api";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
 import "../lib/clipboard";
-import { currentReport, setState, toast, useStore } from "../lib/store";
+import { currentReport, toast, useStore } from "../lib/store";
+import { openFinding } from "../lib/navigation";
 import { keys } from "../lib/keys";
 import { count, when } from "../lib/format";
 import { slot, withElements } from "../lib/message-parts";
@@ -266,7 +267,7 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
               renderRelatedFinding={(f) => {
                 const related = findingTitle(f.finding);
                 return related && f.finding ? (
-                  <button type="button" className="link-button dl-related" onClick={() => setState({ view: "overview", finding: f.finding })}>
+                  <button type="button" className="link-button dl-related" onClick={() => openFinding(f.finding)}>
                     {t("ui.deadlocks.same_fix", { finding: related })} <ArrowUpRight size={12} />
                   </button>
                 ) : null;

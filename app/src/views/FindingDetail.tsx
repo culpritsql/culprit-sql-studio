@@ -26,7 +26,8 @@ import { t, useLanguage } from "../lib/i18n";
 import { splitLead } from "../lib/finding-summary";
 import { aboutThePlan, doesRealWork, hottestStep, rowsRead } from "../lib/plan-format";
 import { figures } from "../lib/rates";
-import { setState, toast, useDismissals } from "../lib/store";
+import { toast, useDismissals } from "../lib/store";
+import { openEditor, openQuery } from "../lib/navigation";
 import { copyAndTell } from "../lib/clipboard";
 import { useCanOpenFixInEditor } from "../components/OpenFixInEditor";
 import { can } from "../lib/engines";
@@ -80,7 +81,7 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
   const openInEditor = () => {
     const sql = finding.fix?.sql;
     if (!sql || !canOpenFix) return;
-    setState({ view: "editor", editorSql: sql });
+    openEditor({ kind: "draft", sql });
   };
 
   useHotkeys({
@@ -322,8 +323,8 @@ function QueryCard({ report, query, node }: { report: Report; query: QueryStat; 
       className="qcard"
       role="button"
       tabIndex={0}
-      onClick={() => setState({ view: "queries", query: query.id })}
-      onKeyDown={(e) => e.key === "Enter" && setState({ view: "queries", query: query.id })}
+      onClick={() => openQuery(query.id)}
+      onKeyDown={(e) => e.key === "Enter" && openQuery(query.id)}
     >
       <SqlPreview text={query.text} />
       <div className="qmeta" title={stated?.over ? (stated.totals ? t("ui.finding_detail.over_totals", { over: stated.over, totals: stated.totals }) : t("ui.common.over", { over: stated.over })) : undefined}>

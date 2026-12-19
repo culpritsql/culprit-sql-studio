@@ -8,7 +8,8 @@ import type { WaitSample } from "../lib/api/activity";
 import type { WaitsReport } from "../gen/WaitsReport";
 import { api, errorMessage, type ApiError } from "../lib/api";
 import { count, dateFormat, duration, percent } from "../lib/format";
-import { changeRequest, setState, useStore } from "../lib/store";
+import { useStore } from "../lib/store";
+import { compareRange } from "../lib/navigation";
 import { NativeErrorDetail } from "./NativeErrorDetail";
 import { Dialog } from "./ui/Dialog";
 import { LatestRequest } from "../lib/requests";
@@ -154,7 +155,7 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
                 windowMinutes={windowMinutes ?? report.snapshot.scan_request?.window_minutes ?? 7 * 1440}
                 onCompare={(from, to) => {
                   onClose();
-                  setState({ changes: changeRequest({ recent_start: new Date(from).toISOString(), recent_end: new Date(to).toISOString() }) });
+                  compareRange({ from, to });
                 }}
               />}
             />
