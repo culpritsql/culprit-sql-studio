@@ -1,10 +1,11 @@
 //! Portable inputs keep an admitted plan, its policy and its purpose together through presentation.
 use std::borrow::Cow;
 
-use culprit_model::plan::{NativePlanFacts, NodeKind, PlanKind, PlanNode, PlanPurpose, PortablePlan as Plan};
+use culprit_model::plan::{
+    AdmittedPlan, NativePlanFacts, NodeKind, PlanKind, PlanNode, PlanPurpose, PortablePlan as Plan,
+};
 use culprit_model::{
     DateCastIndexUse, EngineId, EngineRefusal, ParallelWorkerRows, PlanCoverageWording, PlanPolicy, ResolveResult,
-    engine_access::PlanView,
 };
 
 /// The portable plan and the policy supplied by its admitted owner.
@@ -15,14 +16,14 @@ pub struct PlanInput<'a> {
     purpose: PlanPurpose,
 }
 
-impl<'a, F: NativePlanFacts> From<PlanView<'a, F>> for PlanInput<'a> {
-    fn from(view: PlanView<'a, F>) -> Self {
+impl<'a, F: NativePlanFacts> From<AdmittedPlan<'a, F>> for PlanInput<'a> {
+    fn from(view: AdmittedPlan<'a, F>) -> Self {
         Self::admitted(view.wire().portable(), view.policy())
     }
 }
 
 impl<'a> PlanInput<'a> {
-    /// Bind an already portable tree. For wire data, use `PlanScope::open` or an admitted `PlanView`.
+    /// Bind an already portable tree. For wire data, use `PlanScope::open` or an `AdmittedPlan`.
     pub fn for_policy(plan: &'a Plan, policy: PlanPolicy) -> ResolveResult<Self> {
         if &plan.engine != policy.id {
             return Err(EngineRefusal::InvalidSource);
