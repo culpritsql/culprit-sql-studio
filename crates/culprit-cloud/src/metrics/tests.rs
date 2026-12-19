@@ -118,6 +118,24 @@ fn only_a_final_bad_bucket_covering_the_requested_end_is_ongoing() {
 }
 
 #[test]
+fn a_final_hot_sample_covers_the_measured_end_of_a_fractional_request() {
+    let end = 1_791_720_900.0;
+    let start = end - 4.0 * 3600.0;
+    let request = fixed(start + 0.1, end + 0.9).bounded(end + 1.0);
+    let signals = rds_judge(
+        &Resource::default(),
+        series_of(&[("cpu", &[99.0, 99.0, 99.0])]),
+        request.start,
+        request.end,
+        period_for(request.end - request.start),
+    );
+    assert_eq!(signals.episodes[0].end, signals.end);
+    assert!(signals.episodes[0].ongoing);
+    let fetch = Fetch { signals, at: end, lang: "en".into() };
+    assert!(fixed(start, end).accepts(&fetch, end));
+}
+
+#[test]
 fn rds_uses_observed_capacity_and_keeps_unbounded_measurements() {
     let resource = Resource { class: Some("db.custom".into()), iops: Some(100.0), ..Default::default() };
     let raw = series_of(&[

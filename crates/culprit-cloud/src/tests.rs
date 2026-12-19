@@ -185,7 +185,7 @@ impl MetricsProvider for Metrics {
             tier: None,
             start: metrics::iso(start),
             end: metrics::iso(end),
-            period_seconds: 60,
+            period_seconds: metrics::period_for(end - start),
             series: vec![],
             episodes: vec![],
             summary: String::new(),
@@ -194,6 +194,33 @@ impl MetricsProvider for Metrics {
         })
     }
 }
+
+#[tokio::test]
+async fn cached_and_fresh_reads_sample_the_same_whole_second_window() {
+    let provider = Arc::new(Metrics { name: "fixture", resolves: AtomicUsize::new(0), reads: AtomicUsize::new(0) });
+    let services = CloudServices::default().with_metrics_provider(provider.clone());
+    let cache = Cache::default();
+    let connection = test_support::connection("fixture", engine_ids::SQLITE, "external-provider", None);
+    let end = chrono::Utc::now().timestamp() as f64 - 60.0;
+    let start = end - 3.0 * 3600.0;
+    let fresh = services.signals(&cache, &connection, start + 0.1, end + 0.9, false).await.unwrap();
+    assert_eq!(fresh.period_seconds, 60);
+    let hit = services.signals(&cache, &connection, start, end, false).await.unwrap();
+    assert_eq!(hit, fresh);
+    assert_eq!(provider.reads.load(Ordering::SeqCst), 1);
+
+    // Older versions cannot prove which clock judged an episode. Only their resource remains reusable.
+    let mut legacy: Value = serde_json::from_slice(&cache.read().unwrap()).unwrap();
+    assert!(legacy.as_object_mut().unwrap().remove("assessment_version").is_some());
+    cache.write(&serde_json::to_vec(&legacy).unwrap());
+    services.signals(&cache, &connection, start, end, false).await.unwrap();
+    assert_eq!(provider.reads.load(Ordering::SeqCst), 2);
+    assert_eq!(provider.resolves.load(Ordering::SeqCst), 1);
+
+    let longer = services.signals(&cache, &connection, start + 0.9, end + 1.1, false).await.unwrap();
+    assert_eq!(longer.period_seconds, 300);
+}
+
 #[tokio::test]
 async fn injected_roles_are_independent_and_cached_metadata_is_owned_by_the_metrics_provider() {
     let discoveries = Arc::new(AtomicUsize::new(0));

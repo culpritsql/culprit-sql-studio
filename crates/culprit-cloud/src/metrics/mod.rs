@@ -29,8 +29,10 @@ use culprit_model::cloud::aws as aws_cli;
 const FRESH_SECONDS: f64 = 300.0;
 /// What a resource is (class, storage, tier) changes rarely; look it up again after a day.
 const RESOLVE_SECONDS: f64 = 86_400.0;
-/// CloudWatch keeps 1-minute points for 15 days; never ask for more than 14.
-const MAX_DAYS: f64 = 30.0;
+const MIN_WINDOW_SECONDS: f64 = 10.0 * 60.0;
+const MAX_WINDOW_SECONDS: f64 = 30.0 * 86_400.0;
+/// Earlier cached assessments mixed fractional request bounds with whole-second measurements.
+const ASSESSMENT_VERSION: u8 = 1;
 const CLI_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Where a connection lives in the cloud, from its host name.
@@ -129,6 +131,8 @@ struct Cache {
     resource: Option<Value>,
     provider: String,
     resolved_at: Option<f64>,
+    #[serde(default)]
+    assessment_version: u8,
     /// Recent fetches at each resolution, assessed for their original period.
     #[serde(default)]
     fetches: Vec<Fetch>,
@@ -143,11 +147,16 @@ pub(crate) struct Fetch {
 }
 
 fn read_cache(cache: &dyn MetricsCache, host: &str, provider: &str) -> Cache {
-    cache
+    let mut cache = cache
         .read()
         .and_then(|bytes| serde_json::from_slice::<Cache>(&bytes).ok())
         .filter(|cache| cache.host == host && cache.provider == provider)
-        .unwrap_or_else(|| Cache { host: host.into(), provider: provider.into(), ..Default::default() })
+        .unwrap_or_else(|| Cache { host: host.into(), provider: provider.into(), ..Default::default() });
+    if cache.assessment_version != ASSESSMENT_VERSION {
+        cache.fetches.clear();
+        cache.assessment_version = ASSESSMENT_VERSION;
+    }
+    cache
 }
 fn write_cache(store: &dyn MetricsCache, cache: &Cache) {
     match serde_json::to_vec(cache) {
@@ -191,9 +200,11 @@ pub struct MetricsRequest {
 }
 
 impl MetricsRequest {
+    /// Both cloud adapters query whole seconds. Choose the sampling period, judge
+    /// ongoing episodes and match cached results against those same endpoints.
     fn bounded(mut self, now: f64) -> Self {
-        self.end = self.end.min(now);
-        self.start = self.start.max(self.end - MAX_DAYS * 86_400.0).min(self.end - 600.0);
+        self.end = self.end.min(now).floor();
+        self.start = self.start.floor().max(self.end - MAX_WINDOW_SECONDS).min(self.end - MIN_WINDOW_SECONDS);
         self
     }
 
@@ -207,11 +218,11 @@ impl MetricsRequest {
             return false;
         }
         let (Some(from), Some(to)) = (epoch(&signals.start), epoch(&signals.end)) else { return false };
-        // Cached timestamps use whole seconds. A rolling request must advance both endpoints equally.
-        let shift = self.end.floor() - to;
+        // A rolling request must advance both endpoints equally.
+        let shift = self.end - to;
         let aligned = shift == 0.0 || self.rolling && (0.0..f64::from(signals.period_seconds)).contains(&shift);
         aligned
-            && self.start.floor() - from == shift
+            && self.start - from == shift
             && signals
                 .episodes
                 .iter()
