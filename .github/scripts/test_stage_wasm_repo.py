@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dev.browser.stage_wasm_repo import has_meaningful_changes, has_pkg_changes, stage_repository
+from dev.browser.browser_release import has_meaningful_changes, has_pkg_changes
+from dev.browser.stage_wasm_repo import stage_repository
 
 
 class StageWasmRepoTests(unittest.TestCase):
@@ -107,6 +108,20 @@ class StageWasmRepoTests(unittest.TestCase):
         report_text = (self.out / "pkg/build-report.json").read_text()
         self.assertNotIn("/Users/", report_text)
         self.assertNotIn("bindgen_executable", report_text)
+
+    def test_seed_contains_typescript_contracts_and_workflows_without_compiled_files(self) -> None:
+        stage_repository(self.out, root=self.root, include_pkg=False)
+        for path in (
+            "src/index.ts",
+            "test/contract.ts",
+            "tsconfig.json",
+            "tsconfig.contract.json",
+            ".github/workflows/ci.yml",
+            ".github/workflows/publish.yml",
+        ):
+            self.assertTrue((self.out / path).is_file(), path)
+        self.assertTrue((self.out / "test/smoke.mjs").stat().st_mode & 0o111)
+        self.assertFalse((self.out / "pkg").exists())
 
     def test_change_detection_ignores_build_report_metadata_churn(self) -> None:
         stage_repository(self.out, root=self.root, include_pkg=True, include_workflows=False)

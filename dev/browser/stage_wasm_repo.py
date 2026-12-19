@@ -2,13 +2,15 @@
 """Stage the public @culpritsql/plans repository (culpritsql/culprit-plans) from the monorepo source of truth."""
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 from pathlib import Path
 import re
 import shutil
-from .browser_release import ROOT, BrowserInputs, has_meaningful_changes, has_pkg_changes, resolve_staged_release
+
+from .browser_release import ROOT
+from .inputs import BrowserInputs
+from .staging import prepare_repository, run_stage_command
 
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 DESCRIPTION = (
@@ -138,7 +140,13 @@ def copy_verified_pkg(package_dir: Path, destination_pkg: Path) -> None:
             shutil.copyfile(src, target)
 
 
-def stage_repository(destination: Path, *, root: Path = ROOT, include_pkg: bool = True, include_workflows: bool = True) -> dict[str, object]:
+def stage_repository(
+    destination: Path,
+    *,
+    root: Path = ROOT,
+    include_pkg: bool = True,
+    include_workflows: bool = True,
+) -> dict[str, object]:
     inputs = BrowserInputs(root)
     package_dir = inputs.path("wasm", "package")
     template_dir = inputs.path("wasm", "template")
@@ -146,35 +154,15 @@ def stage_repository(destination: Path, *, root: Path = ROOT, include_pkg: bool 
     public_manifest = build_public_manifest(source_manifest)
     version = str(public_manifest["version"])
 
-    if destination.exists():
-        shutil.rmtree(destination)
-    destination.mkdir(parents=True)
-
-    (destination / "package.json").write_text(json.dumps(public_manifest, indent=2) + "\n")
-    (destination / ".gitignore").write_text("node_modules/\n*.tgz\n")
-    shutil.copyfile(package_dir / "LICENSE", destination / "LICENSE")
-    shutil.copyfile(template_dir / "README.md", destination / "README.md")
-    shutil.copyfile(template_dir / ".gitattributes", destination / ".gitattributes")
-
-    assets_src = template_dir / "assets"
-    if assets_src.is_dir():
-        shutil.copytree(assets_src, destination / "assets")
-
-    for rel in ("src/index.ts", "test/contract.ts", "tsconfig.json", "tsconfig.contract.json"):
-        target = destination / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(package_dir / rel, target)
-
-    smoke_target = destination / "test/smoke.mjs"
-    shutil.copyfile(template_dir / "smoke.mjs", smoke_target)
-    smoke_target.chmod(0o755)
-
-    if include_workflows:
-        workflows_dir = destination / ".github/workflows"
-        workflows_dir.mkdir(parents=True, exist_ok=True)
-        for workflow_name in ("ci.yml", "publish.yml"):
-            shutil.copyfile(template_dir / "workflows" / workflow_name, workflows_dir / workflow_name)
-
+    sources = ("src/index.ts", "test/contract.ts", "tsconfig.json", "tsconfig.contract.json")
+    prepare_repository(
+        destination,
+        package_dir=package_dir,
+        template_dir=template_dir,
+        public_manifest=public_manifest,
+        sources=sources,
+        include_workflows=include_workflows,
+    )
     if include_pkg:
         copy_verified_pkg(package_dir, destination / "pkg")
 
@@ -182,32 +170,7 @@ def stage_repository(destination: Path, *, root: Path = ROOT, include_pkg: bool 
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", type=Path, help="Directory for staged repo (or left side of comparison)")
-    parser.add_argument("--seed-only", action="store_true", help="Omit pkg/ when creating the initial repository seed")
-    parser.add_argument("--omit-workflows", action="store_true", help="Omit .github/workflows when syncing via token")
-    parser.add_argument("--compare-sync", type=Path, help="Compare staged dir against target checkout (ignores build-report.json)")
-    parser.add_argument("--compare-pkg", type=Path, help="Compare staged pkg/ against previous release checkout")
-    parser.add_argument("--resolve-release", type=Path, help="Resolve monotonic version against target git repo tags and update staged package.json")
-    parser.add_argument("--receipt", type=json.loads, help="Pre-consumer candidate digest and published baseline")
-    args = parser.parse_args()
-    if args.resolve_release is not None:
-        if args.receipt is None:
-            parser.error("--resolve-release requires --receipt from the compatibility check")
-        print(json.dumps(resolve_staged_release(args.destination, args.resolve_release, args.receipt)))
-        return
-    if args.compare_sync is not None:
-        print("true" if has_meaningful_changes(args.destination, args.compare_sync) else "false")
-        return
-    if args.compare_pkg is not None:
-        print("true" if has_pkg_changes(args.destination, args.compare_pkg) else "false")
-        return
-    summary = stage_repository(
-        args.destination,
-        include_pkg=not args.seed_only,
-        include_workflows=not args.omit_workflows,
-    )
-    print(json.dumps(summary, indent=2))
+    run_stage_command(stage_repository, __doc__)
 
 
 if __name__ == "__main__":

@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dev.browser.stage_plan_viewer_repo import has_meaningful_changes, has_pkg_changes, stage_repository
+from dev.browser.browser_release import has_meaningful_changes, has_pkg_changes
+from dev.browser.stage_plan_viewer_repo import stage_repository
 
 
 class StagePlanViewerRepoTests(unittest.TestCase):
@@ -124,7 +125,16 @@ class StagePlanViewerRepoTests(unittest.TestCase):
 
     def test_seed_includes_the_owned_source_tree_without_compiled_files(self) -> None:
         stage_repository(self.out, root=self.root, include_pkg=False)
-        self.assertTrue((self.out / "src/engines/fixture/ExtendedEventsViewer.tsx").is_file())
+        for path in (
+            "src/engines/fixture/ExtendedEventsViewer.tsx",
+            "src/styles.css",
+            "test/contract.tsx",
+            "tsconfig.contract.json",
+            ".github/workflows/ci.yml",
+            ".github/workflows/publish.yml",
+        ):
+            self.assertTrue((self.out / path).is_file(), path)
+        self.assertTrue((self.out / "test/smoke.mjs").stat().st_mode & 0o111)
         self.assertFalse((self.out / "pkg").exists())
 
     def test_unowned_module_and_incomplete_module_pair_are_refused(self) -> None:
