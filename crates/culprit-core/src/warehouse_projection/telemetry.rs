@@ -1,5 +1,7 @@
 //! Pure projection of non-query window telemetry captures (resources, waits, activity, deadlocks, replication,
 //! storage, memory clerks, memory grants, spills, scheduled jobs, and schema catalogs).
+mod schema;
+use super::operational::WindowCapture;
 use crate::evidence::EvidenceCapture;
 use crate::retained_synthesis::collected_evidence::native_operations::{NativeMeaning, QualifiedWindowProjection};
 use crate::telemetry::TelemetryRecord;
@@ -9,11 +11,11 @@ use culprit_evidence::original_projection::{
     admit_captures_in, references::from_capture, state::CapturedRows, wait_intervals::WaitIntervals,
 };
 use culprit_model::Result;
-use culprit_protocol::{WarehouseProjection, WindowJobsPoint, WindowNativeClock, WindowReplicationPoint};
+use culprit_protocol::{WindowNativeClock, WindowReplicationPoint};
+use schema::SchemaHeads;
 
 use crate::{
-    ResourceSample, WindowMemoryClerkPoint, WindowResourceCapture, WindowSchemaCatalog, WindowStoragePoint,
-    WindowTelemetry,
+    ResourceSample, WindowResourceCapture, WindowTelemetry,
     telemetry::{SnapshotDataset, TelemetryCollection},
 };
 use culprit_model::WaitClass;
@@ -50,7 +52,7 @@ pub(super) fn project(
     let mut seen_deadlocks = BTreeSet::new();
 
     let mut waits = WaitIntervals::default();
-    let mut schema_heads: Vec<(SnapshotDataset, (String, String), &EvidenceCapture)> = Vec::new();
+    let mut schema_heads = SchemaHeads::default();
 
     for capture in captures {
         check_cancelled()?;
@@ -69,47 +71,10 @@ pub(super) fn project(
         if let Some(project) = operational.remove(capture.range_id()) {
             project(&mut telemetry);
         }
-        if capture.is_read_complete()
-            && let Some(snap) = source.observation.snapshot()
-            && matches!(
-                snap.dataset,
-                SnapshotDataset::Tables
-                    | SnapshotDataset::Indexes
-                    | SnapshotDataset::Columns
-                    | SnapshotDataset::ForeignKeys
-            )
-        {
-            let (f, u) = clock_sort_key(&native_clock);
-            let key = (f.to_owned(), u.to_owned());
-            if let Some(existing) = schema_heads.iter_mut().find(|(ds, _, _)| *ds == snap.dataset) {
-                if key >= existing.1 {
-                    *existing = (snap.dataset, key, *capture);
-                }
-            } else {
-                schema_heads.push((snap.dataset, key, *capture));
-            }
-        }
-
-        if capture.families().contains(&EvidenceFamily::ResourceSamples)
-            && source.observation.collection() == TelemetryCollection::ResourceHistory
-        {
-            let mut samples = Vec::new();
-            for record in capture.records() {
-                if let TelemetryRecord::ResourceSample(crate::telemetry::ResourceSampleRecord::Portable(measurement)) =
-                    &record.row().record
-                {
-                    samples.push(ResourceSample::from_measurement(measurement.clone()));
-                }
-            }
-            if !samples.is_empty() {
-                samples.sort_by(|a, b| a.at.cmp(&b.at));
-                telemetry.resources.push(WindowResourceCapture {
-                    original: from_capture(capture)?,
-                    native_clock: native_clock.clone(),
-                    read_complete: capture.is_read_complete(),
-                    samples,
-                });
-            }
+        let window = WindowCapture { capture, native_clock: &native_clock, roster };
+        schema_heads.consider(capture, &native_clock);
+        if let Some(resources) = window.resource_history()? {
+            telemetry.resources.push(resources);
         }
 
         if capture.families().contains(&EvidenceFamily::ActivityObservations) && source.observation.activity().is_some()
@@ -150,54 +115,7 @@ pub(super) fn project(
             });
         }
 
-        if capture.families().contains(&EvidenceFamily::OperationalSamples)
-            && let Some(snap) = source.observation.snapshot()
-        {
-            match snap.dataset {
-                SnapshotDataset::Operational => {
-                    if let Ok(analysis) = crate::retained_synthesis::collected_resources::storage_in(capture, roster) {
-                        telemetry.storage.push(WindowStoragePoint {
-                            original: from_capture(capture)?,
-                            native_clock: native_clock.clone(),
-                            read_complete: capture.is_read_complete(),
-                            report: *analysis.report,
-                        });
-                    }
-                    if let Ok(analysis) =
-                        crate::retained_synthesis::collected_resources::memory_clerks_in(capture, roster)
-                    {
-                        telemetry.memory_clerks.push(WindowMemoryClerkPoint {
-                            original: from_capture(capture)?,
-                            native_clock: native_clock.clone(),
-                            read_complete: capture.is_read_complete(),
-                            report: *analysis.report,
-                        });
-                    }
-                }
-                SnapshotDataset::Jobs => {
-                    let analysis = crate::retained_synthesis::collected_resources::jobs_in(capture, roster)?;
-                    telemetry.jobs.push(WindowJobsPoint {
-                        original: from_capture(capture)?,
-                        native_clock: native_clock.clone(),
-                        read_complete: capture.is_read_complete(),
-                        section: culprit_model::presentation::section::public_jobs(&analysis.section),
-                    });
-                }
-                dataset => {
-                    if let Some(read) = projection.operational_read(dataset) {
-                        super::operational::append(
-                            read,
-                            capture,
-                            captures,
-                            &native_clock,
-                            roster,
-                            projection,
-                            &mut telemetry,
-                        )?;
-                    }
-                }
-            }
-        }
+        window.append_observations(captures, projection, &mut telemetry)?;
 
         if capture.families().contains(&EvidenceFamily::WaitCounterSamples)
             && let Some(snapshot) = source.observation.snapshot()
@@ -218,38 +136,65 @@ pub(super) fn project(
     }
     telemetry.wait_intervals = waits.finish(check_cancelled)?;
 
-    if !schema_heads.is_empty() {
-        let mut catalog = WindowSchemaCatalog::default();
-        for (dataset, (_, until), cap) in schema_heads {
-            if !until.is_empty() && catalog.observed_at.as_deref().is_none_or(|prev| until.as_str() > prev) {
-                catalog.observed_at = Some(until);
-            }
-            for record in cap.records() {
-                projection.append_schema(&mut catalog, dataset, &record.row().record);
-            }
-        }
-        catalog.tables.sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
-        catalog.indexes.sort_by(|a, b| (&a.schema, &a.table, &a.name).cmp(&(&b.schema, &b.table, &b.name)));
-        catalog.columns.sort_by(|a, b| (&a.schema, &a.table, a.ordinal).cmp(&(&b.schema, &b.table, b.ordinal)));
-        catalog.foreign_keys.sort_by(|a, b| (&a.schema, &a.table, &a.name).cmp(&(&b.schema, &b.table, &b.name)));
-        if !catalog.is_empty() {
-            telemetry.schema = Some(catalog);
-        }
-    }
-
-    telemetry.resources.sort_by(|a, b| clock_sort_key(&a.native_clock).cmp(&clock_sort_key(&b.native_clock)));
-    telemetry.activity.sort_by(|a, b| clock_sort_key(&a.native_clock).cmp(&clock_sort_key(&b.native_clock)));
-    telemetry.replication.sort_by(|a, b| clock_sort_key(&a.native_clock).cmp(&clock_sort_key(&b.native_clock)));
-    telemetry.storage.sort_by(|a, b| clock_sort_key(&a.native_clock).cmp(&clock_sort_key(&b.native_clock)));
-    telemetry.memory_clerks.sort_by(|a, b| clock_sort_key(&a.native_clock).cmp(&clock_sort_key(&b.native_clock)));
-    telemetry.memory_grants.sort_by(|a, b| clock_sort_key(&a.native_clock).cmp(&clock_sort_key(&b.native_clock)));
-    telemetry.spills.sort_by(|a, b| clock_sort_key(&a.native_clock).cmp(&clock_sort_key(&b.native_clock)));
-    telemetry.jobs.sort_by(|a, b| clock_sort_key(&a.native_clock).cmp(&clock_sort_key(&b.native_clock)));
-    telemetry.deadlocks.sort_by(|a, b| b.at.cmp(&a.at));
-
+    telemetry.schema = schema_heads.catalog(projection);
+    order_telemetry(&mut telemetry);
     if telemetry.is_empty() { Ok(None) } else { Ok(Some(telemetry)) }
 }
 
+impl WindowCapture<'_> {
+    fn resource_history(&self) -> Result<Option<WindowResourceCapture>> {
+        if !self.capture.families().contains(&EvidenceFamily::ResourceSamples)
+            || self.capture.source().observation.collection() != TelemetryCollection::ResourceHistory
+        {
+            return Ok(None);
+        }
+        let measurements = self.capture.records().iter().filter_map(|record| match &record.row().record {
+            TelemetryRecord::ResourceSample(crate::telemetry::ResourceSampleRecord::Portable(measurement)) => {
+                Some(measurement)
+            }
+            _ => None,
+        });
+        let samples = ordered_samples(measurements)?;
+        if samples.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(WindowResourceCapture {
+            original: self.reference()?,
+            native_clock: self.native_clock.clone(),
+            read_complete: self.capture.is_read_complete(),
+            samples,
+        }))
+    }
+}
+
+fn ordered_samples<'a>(
+    measurements: impl Iterator<Item = &'a crate::telemetry::ResourceMeasurement>,
+) -> Result<Vec<ResourceSample>> {
+    let mut samples = Vec::new();
+    for measurement in measurements {
+        samples.push((culprit_model::parse_utc_instant(&measurement.at)?, measurement));
+    }
+    samples.sort_by_key(|(at, _)| *at);
+    Ok(samples.into_iter().map(|(_, measurement)| ResourceSample::from_measurement(measurement.clone())).collect())
+}
+
+fn order_telemetry(telemetry: &mut WindowTelemetry) {
+    order_by_clock(&mut telemetry.resources, |point| &point.native_clock);
+    order_by_clock(&mut telemetry.activity, |point| &point.native_clock);
+    order_by_clock(&mut telemetry.replication, |point| &point.native_clock);
+    order_by_clock(&mut telemetry.storage, |point| &point.native_clock);
+    order_by_clock(&mut telemetry.memory_clerks, |point| &point.native_clock);
+    order_by_clock(&mut telemetry.memory_grants, |point| &point.native_clock);
+    order_by_clock(&mut telemetry.spills, |point| &point.native_clock);
+    order_by_clock(&mut telemetry.jobs, |point| &point.native_clock);
+    culprit_model::deadlock::Deadlock::sort_newest_first(&mut telemetry.deadlocks);
+}
+
+fn order_by_clock<T>(points: &mut [T], clock: impl Fn(&T) -> &WindowNativeClock) {
+    points.sort_by(|a, b| clock_sort_key(clock(a)).cmp(&clock_sort_key(clock(b))));
+}
+
+// WindowNativeClock::from_bounds has already normalized both bounds to fixed-width UTC.
 fn clock_sort_key(clock: &WindowNativeClock) -> (&str, &str) {
     match clock {
         WindowNativeClock::Interval { from, until } | WindowNativeClock::Observation { from, until } => (from, until),

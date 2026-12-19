@@ -1,3 +1,42 @@
+use super::ordered_samples;
+use crate::telemetry::ResourceMeasurement;
+use culprit_model::{
+    MeasurementScope,
+    resources::{DataIoAccounting, ResourceLimitBasis, ResourceMetricSample, ResourceStatistic, ResourceUnit},
+};
+
+fn resource(at: &str, value: f64) -> ResourceMeasurement {
+    ResourceMeasurement {
+        data_io_accounting: DataIoAccounting::DataFiles,
+        at: at.into(),
+        replica_id: None,
+        replica_role: None,
+        metrics: vec![ResourceMetricSample {
+            key: "cpu".into(),
+            unit: ResourceUnit::Percent,
+            scope: MeasurementScope::Database,
+            statistic: ResourceStatistic::Mean,
+            period_ms: Some(15_000),
+            limit_basis: ResourceLimitBasis::DatabaseLimit,
+            value: Some(value),
+        }],
+    }
+}
+
+#[test]
+fn warehouse_samples_keep_original_clocks_and_order_by_instant() {
+    let second = "2026-03-04T10:00:00Z";
+    let next = "2026-03-04T10:00:00.000000001Z";
+    let earlier = "2026-03-04T11:59:59+02:00";
+    let same = "2026-03-04T10:00:00.000Z";
+    let readings = [resource(next, 40.0), resource(second, 20.0), resource(earlier, 10.0), resource(same, 30.0)];
+    let ordered = ordered_samples(readings.iter()).unwrap();
+    let observed: Vec<_> = ordered.iter().map(|sample| (sample.at.as_str(), sample.cpu_pct)).collect();
+    assert_eq!(observed, [(earlier, Some(10.0)), (second, Some(20.0)), (same, Some(30.0)), (next, Some(40.0))]);
+    assert!(ordered.iter().all(crate::ResourceSample::has_consistent_measurement));
+    assert!(ordered_samples([resource("unknown", 80.0)].iter()).is_err());
+}
+
 #[test]
 fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
     use crate::WindowTelemetry;
