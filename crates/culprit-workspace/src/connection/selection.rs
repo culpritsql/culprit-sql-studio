@@ -44,21 +44,19 @@ impl<'a> SelectedConnection<'a> {
         if !self.stored.auth.is_password() {
             return Err(Error::invalid(t!("engine.connection.not_password_auth", name = self.name)));
         }
-        let revision = self.connections.revision_for(self.name, &self.stored)?;
-        Ok(PasswordPrompt { selection: self, target, revision })
+        Ok(PasswordPrompt { selection: self, target })
     }
 
     pub fn apply_edits<'e>(self, edits: impl IntoIterator<Item = ConnectionEdit<'e>>) -> Result<ConnectionInfo> {
-        let Self { connections, name, mut stored } = self;
         let mut edits = edits.into_iter().peekable();
         if edits.peek().is_none() {
-            return connections.info(name, &stored);
+            return self.info();
         }
-        let revision = connections.revision_for(name, &stored)?;
+        let mut candidate = self.stored.clone();
         for edit in edits {
-            connections.stage_edit(&mut stored, edit)?;
+            self.connections.stage_edit(&mut candidate, edit)?;
         }
-        connections.publish_edit(name, &revision, stored)
+        self.connections.publish_edit(self.name, &self.stored, candidate)
     }
 
     pub fn rename(self, new: &str) -> Result<ConnectionInfo> {
@@ -94,19 +92,16 @@ impl<'a> SelectedConnection<'a> {
 pub struct PasswordPrompt<'a> {
     selection: SelectedConnection<'a>,
     target: EstablishedTarget,
-    revision: String,
 }
 
 impl PasswordPrompt<'_> {
     pub fn save(self, password: &Secret) -> Result<ConnectionInfo> {
-        let Self { selection: SelectedConnection { connections, name, mut stored }, target, revision } = self;
+        let Self { selection: SelectedConnection { connections, name, stored }, target } = self;
         if password.is_empty() {
             return Err(Error::invalid(t!("engine.connection.empty_password")));
         }
         let _password_edit = connections.store.lock_password_edits()?;
-        if connections.route_revision(name)? != revision {
-            return Err(culprit_protocol::SessionActionTarget::changed());
-        }
+        connections.store.get(name)?.require_unchanged(&stored)?;
         let account = connections.stage_password(
             &target,
             password,
@@ -114,9 +109,10 @@ impl PasswordPrompt<'_> {
             &Store::password_destination(&stored.spec())?,
             false,
         )?;
-        stored.password_account = Some(account.clone());
-        stored.password_env = None;
-        match connections.publish_edit(name, &revision, stored) {
+        let mut candidate = stored.clone();
+        candidate.password_account = Some(account.clone());
+        candidate.password_env = None;
+        match connections.publish_edit(name, &stored, candidate) {
             Ok(info) => {
                 if info.save_warning.is_none() {
                     connections.clean_unclaimed_passwords(None);

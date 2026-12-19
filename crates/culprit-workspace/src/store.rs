@@ -65,6 +65,15 @@ pub struct StoredConnection {
 }
 
 impl StoredConnection {
+    /// Metadata edits compare the complete saved row, including its generation. Collector
+    /// qualifications govern live reads and cannot prevent a local access revocation.
+    pub(crate) fn require_unchanged(&self, selected: &Self) -> Result<()> {
+        if self != selected {
+            return Err(culprit_protocol::SessionActionTarget::changed());
+        }
+        Ok(())
+    }
+
     /// Declarative connections can retain an ID when retargeted. Include the logical endpoint
     /// and login, leaving alias, credentials, permissions and display settings out of the key.
     pub(crate) fn preference_scope(&self) -> String {
@@ -798,8 +807,8 @@ impl Store {
             .connections
             .remove(old)
             .ok_or_else(|| Error::not_found(culprit_model::t!("engine.store.not_found", name = old)))?;
-        if expected.is_some_and(|row| row != &connection) {
-            return Err(culprit_protocol::SessionActionTarget::changed());
+        if let Some(selected) = expected {
+            connection.require_unchanged(selected)?;
         }
         let written_id = connection.id.clone();
         file.connections.insert(new.to_string(), connection);
@@ -818,8 +827,8 @@ impl Store {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         let mut file = self.load_locked()?;
         let removed = file.connections.remove(name).ok_or_else(|| connection_not_found(name))?;
-        if expected.is_some_and(|row| row != &removed) {
-            return Err(culprit_protocol::SessionActionTarget::changed());
+        if let Some(selected) = expected {
+            removed.require_unchanged(selected)?;
         }
         Ok(self.publish(&mut file, BTreeSet::new())?.with_value(removed))
     }

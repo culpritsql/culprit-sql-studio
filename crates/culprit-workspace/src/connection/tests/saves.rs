@@ -54,6 +54,20 @@ fn a_replacement_between_selection_and_commit_is_not_edited_renamed_or_removed()
 }
 
 #[test]
+fn reverting_the_saved_values_does_not_restore_an_earlier_edit_selection() {
+    let (_home, workspace) = workspace();
+    let connections = workspace.connections();
+    let original = connections.add(draft("first")).unwrap();
+    let stale = connections.displayed(&original.name, &original.preference_scope).unwrap();
+    connections.set_environment(&original.name, culprit_model::Environment::Production).unwrap();
+    connections.set_environment(&original.name, original.environment).unwrap();
+    let restored = workspace.store.get(&original.name).unwrap();
+
+    assert!(stale.apply_edits([crate::ConnectionEdit::AgentAccess(crate::AgentAccess::Off)]).is_err());
+    assert_eq!(workspace.store.get(&original.name).unwrap(), restored);
+}
+
+#[test]
 fn explicit_query_log_is_part_of_the_connection_commit() {
     let (home, ws) = workspace();
     let connections = ws.connections();

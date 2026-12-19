@@ -854,7 +854,7 @@ impl Connections<'_> {
         self.apply_edits(name, [ConnectionEdit::Ssh(ssh)])
     }
 
-    /// Stage validation and any query log reads outside the writer lock. Reject a concurrent route change.
+    /// Stage validation and any query log reads outside the writer lock. Reject a concurrent saved edit.
     pub fn apply_edits<'a>(
         &self,
         name: &str,
@@ -890,12 +890,15 @@ impl Connections<'_> {
         Ok(())
     }
 
-    fn publish_edit(&self, name: &str, revision: &str, stored: StoredConnection) -> Result<ConnectionInfo> {
+    fn publish_edit(
+        &self,
+        name: &str,
+        selected: &StoredConnection,
+        stored: StoredConnection,
+    ) -> Result<ConnectionInfo> {
         let mut info = self.info(name, &stored)?;
         let published = self.store.publish_update(name, |current| {
-            if self.revision_for(name, current)? != revision {
-                return Err(culprit_protocol::SessionActionTarget::changed());
-            }
+            current.require_unchanged(selected)?;
             *current = stored;
             Ok(())
         })?;
