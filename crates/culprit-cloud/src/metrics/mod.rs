@@ -181,15 +181,42 @@ pub(crate) fn period_for(span: f64) -> u32 {
     }
 }
 
-pub(crate) fn reusable(fetch: &Fetch, start: f64, end: f64, now: f64) -> bool {
-    let step = f64::from(fetch.signals.period_seconds);
-    let (from, to) = (epoch(&fetch.signals.start).unwrap_or(f64::MAX), epoch(&fetch.signals.end).unwrap_or(0.0));
-    let fresh = now - fetch.at < FRESH_SECONDS;
-    fetch.lang == culprit_model::i18n::current().code
-        && ((to - from) - (end - start)).abs() < 2.0
-        && from <= start + step
-        && (to >= end - step || fresh)
-        && fetch.signals.period_seconds <= period_for(end - start)
+/// Endpoints use epoch seconds. Only relative periods such as “last hour” may move within a sample.
+#[derive(Clone, Copy, Debug)]
+pub struct MetricsRequest {
+    pub start: f64,
+    pub end: f64,
+    pub rolling: bool,
+    pub refresh: bool,
+}
+
+impl MetricsRequest {
+    fn bounded(mut self, now: f64) -> Self {
+        self.end = self.end.min(now);
+        self.start = self.start.max(self.end - MAX_DAYS * 86_400.0).min(self.end - 600.0);
+        self
+    }
+
+    fn accepts(self, fetch: &Fetch, now: f64) -> bool {
+        let signals = &fetch.signals;
+        if self.refresh
+            || fetch.lang != culprit_model::i18n::current().code
+            || !(0.0..FRESH_SECONDS).contains(&(now - fetch.at))
+            || !(1..=period_for(self.end - self.start)).contains(&signals.period_seconds)
+        {
+            return false;
+        }
+        let (Some(from), Some(to)) = (epoch(&signals.start), epoch(&signals.end)) else { return false };
+        // Cached timestamps use whole seconds. A rolling request must advance both endpoints equally.
+        let shift = self.end.floor() - to;
+        let aligned = shift == 0.0 || self.rolling && (0.0..f64::from(signals.period_seconds)).contains(&shift);
+        aligned
+            && self.start.floor() - from == shift
+            && signals
+                .episodes
+                .iter()
+                .all(|episode| !episode.ongoing || episode.covers_period_end(to, signals.period_seconds))
+    }
 }
 
 /// The cloud's view of `info` between `start` and `end` (epoch seconds), from the cache when it is fresh.
@@ -197,25 +224,18 @@ pub(crate) async fn signals(
     provider: &dyn MetricsProvider,
     store: &dyn MetricsCache,
     info: &CloudConnection,
-    start: f64,
-    end: f64,
-    refresh: bool,
+    request: MetricsRequest,
 ) -> Result<CloudSignals> {
     let now = now();
-    let end = end.min(now);
-    let start = start.max(end - MAX_DAYS * 86_400.0).min(end - 600.0);
+    let request = request.bounded(now);
     let cache_key = format!("{}:{}/{}", info.cache_engine_label, info.host, info.database.as_deref().unwrap_or(""));
     let mut cache = read_cache(store, &cache_key, provider.name());
-    if !refresh {
-        // Reuse a fetch that covers the period at least as finely as a fresh one would.
-        if let Some(f) = cache.fetches.iter().find(|f| reusable(f, start, end, now)) {
-            // Keep its actual recorded range and assessment together; a different selected span needs a new fetch.
-            store.hit();
-            return Ok(f.signals.clone());
-        }
+    if let Some(fetch) = cache.fetches.iter().find(|fetch| request.accepts(fetch, now)) {
+        store.hit();
+        return Ok(fetch.signals.clone());
     }
     let resource = match (&cache.resource, cache.resolved_at) {
-        (Some(r), Some(at)) if !refresh && now - at < RESOLVE_SECONDS => r.clone(),
+        (Some(r), Some(at)) if !request.refresh && now - at < RESOLVE_SECONDS => r.clone(),
         _ => {
             let r = timed(provider.resolve(info)).await?;
             cache.resource = Some(r.clone());
@@ -223,7 +243,7 @@ pub(crate) async fn signals(
             r
         }
     };
-    let signals = timed(provider.read(&resource, start, end)).await?;
+    let signals = timed(provider.read(&resource, request.start, request.end)).await?;
     cache.fetches.retain(|f| f.signals.period_seconds != signals.period_seconds);
     cache.fetches.push(Fetch { signals: signals.clone(), at: now, lang: culprit_model::i18n::current().code.clone() });
     write_cache(store, &cache);
@@ -264,6 +284,9 @@ pub(crate) struct CloudAssessment<'a> {
 pub(crate) fn finish(assessment: CloudAssessment<'_>) -> CloudSignals {
     let CloudAssessment { provider, resource, tier, series, mut episodes, mut notes, start, end, period, source } =
         assessment;
+    for episode in &mut episodes {
+        episode.ongoing = episode.ongoing && episode.covers_period_end(end, period);
+    }
     episodes.sort_by(|a, b| a.start.cmp(&b.start));
     let span = span_words(start, end);
     let no_data = series.iter().all(|s| s.points.is_empty());

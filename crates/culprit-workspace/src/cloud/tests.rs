@@ -3,6 +3,90 @@ use culprit_cloud::{Cloud, DiscoveryProvider, DiscoveryRequest, DiscoveryResult}
 use culprit_model::error::{ErrorCode, Result};
 use std::sync::{Arc, Mutex};
 
+#[derive(Default)]
+struct Measurements(Mutex<Vec<(f64, f64)>>);
+
+#[async_trait::async_trait]
+impl culprit_cloud::MetricsProvider for Measurements {
+    fn name(&self) -> &str {
+        "measurements-fixture"
+    }
+    fn recognizes(&self, _: &CloudConnection) -> bool {
+        true
+    }
+    async fn resolve(&self, _: &CloudConnection) -> Result<serde_json::Value> {
+        Ok(serde_json::Value::Null)
+    }
+    async fn read(&self, _: &serde_json::Value, start: f64, end: f64) -> Result<CloudSignals> {
+        use culprit_model::{
+            changes::iso,
+            cloud::{CloudProvider, ThrottleEpisode, ThrottleKind},
+            resources::SignalStatus,
+        };
+        self.0.lock().unwrap().push((start, end));
+        let hot = iso(start) == "2020-01-01T14:00:00Z";
+        Ok(CloudSignals {
+            provider: CloudProvider::Azure,
+            service: "fixture".into(),
+            resource: "orders".into(),
+            tier: None,
+            start: iso(start),
+            end: iso(end),
+            period_seconds: 60,
+            series: vec![],
+            episodes: if hot {
+                vec![ThrottleEpisode {
+                    kind: ThrottleKind::CpuLimit,
+                    start: iso(start + 60.0),
+                    end: iso(start + 240.0),
+                    metric: "cpu".into(),
+                    worst: 98.0,
+                    title: "High CPU".into(),
+                    said: "high CPU".into(),
+                    detail: "Three hot samples".into(),
+                    ongoing: false,
+                    status: SignalStatus::Watch,
+                }]
+            } else {
+                vec![]
+            },
+            summary: String::new(),
+            notes: vec![],
+            fetched_at: iso(end),
+        })
+    }
+}
+
+#[tokio::test]
+async fn timeline_refresh_and_exact_range_selection_reach_the_metrics_reader() {
+    let home = tempfile::tempdir().unwrap();
+    let measurements = Arc::new(Measurements::default());
+    let ws = crate::Workspace::open_in(home.path(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_cloud_metrics_provider(measurements.clone());
+    ws.connections()
+        .add(crate::NewConnection {
+            name: "orders".into(),
+            input: "postgres://reader@fixture.example.test/orders".into(),
+            auth: Some(culprit_model::AuthKind::NONE),
+            ..Default::default()
+        })
+        .unwrap();
+    for (hour, refresh, event_count, reads) in
+        [(10, false, 0, 1), (10, false, 0, 1), (10, true, 0, 2), (14, false, 1, 3), (14, true, 1, 4), (10, false, 0, 5)]
+    {
+        let request = crate::EventsRequest {
+            start: Some(format!("2020-01-01T{hour}:00:00Z")),
+            end: Some(format!("2020-01-01T{}:00:00Z", hour + 1)),
+            refresh,
+            ..Default::default()
+        };
+        let result = ws.timeline().events("orders", &request).await.unwrap();
+        assert!(result.notes.is_empty());
+        assert_eq!(result.events.len(), event_count);
+        assert_eq!(measurements.0.lock().unwrap().len(), reads);
+    }
+}
+
 #[test]
 fn cloud_failure_notes_keep_only_complete_static_messages() {
     let source = message!("engine.cloud.timeout");

@@ -12,6 +12,7 @@ use culprit_model::{
     t,
 };
 pub use discovery::{Cloud, DiscoveredDatabase, DiscoveryResult};
+pub use metrics::MetricsRequest;
 pub use providers::{AwsCloud, AzureCloud};
 use serde_json::Value;
 use std::sync::Arc;
@@ -200,11 +201,20 @@ impl CloudServices {
         end: f64,
         refresh: bool,
     ) -> Result<culprit_model::cloud::CloudSignals> {
+        self.read_signals(cache, connection, MetricsRequest { start, end, refresh, rolling: false }).await
+    }
+
+    pub async fn read_signals(
+        &self,
+        cache: &dyn MetricsCache,
+        connection: &CloudConnection,
+        request: MetricsRequest,
+    ) -> Result<culprit_model::cloud::CloudSignals> {
         let provider = self.metrics.iter().find(|provider| provider.recognizes(connection)).ok_or_else(|| {
             Error::new(ErrorCode::Unsupported, t!("engine.cloud.not_cloud", name = &connection.name))
                 .with_hint(t!("engine.cloud.not_cloud_hint"))
         })?;
-        metrics::signals(provider.as_ref(), cache, connection, start, end, refresh).await
+        metrics::signals(provider.as_ref(), cache, connection, request).await
     }
 }
 

@@ -2,7 +2,7 @@
 #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
 use crate::credentials;
 use crate::{EffectReceipt, RequestOperation, private_fs};
-use culprit_cloud::{CloudConnection, CloudHostPolicy, CloudServices, MetricsCache};
+use culprit_cloud::{CloudConnection, CloudHostPolicy, CloudServices, MetricsCache, MetricsRequest};
 #[cfg(feature = "auth-azure")]
 use culprit_cloud::{CloudHttp, JsonReply};
 #[cfg(feature = "auth-azure")]
@@ -116,13 +116,11 @@ pub(crate) async fn signals(
     services: &CloudServices,
     scope: (&Path, &crate::connection::RouteStore, &crate::connection::SavedRoute),
     connection: &CloudConnection,
-    start: f64,
-    end: f64,
-    refresh: bool,
+    request: MetricsRequest,
 ) -> Result<CloudSignals> {
     let (directory, routes, route) = scope;
     let cache = Cache { directory, routes, route };
-    services.signals(&cache, connection, start, end, refresh).await
+    services.read_signals(&cache, connection, request).await
 }
 #[cfg(test)]
 mod tests;

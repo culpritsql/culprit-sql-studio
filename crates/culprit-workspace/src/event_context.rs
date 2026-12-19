@@ -9,6 +9,7 @@ use crate::{
     reports,
 };
 use culprit_checks::history::{periods, trends::Counters};
+use culprit_cloud::MetricsRequest;
 use culprit_core::analysis::history::counters;
 use culprit_model::{
     OwnerVisitor, ResolvedEngine,
@@ -29,6 +30,10 @@ struct ComparisonContext {
     windowed: Option<bool>,
     since: Option<f64>,
     taken_at: Option<String>,
+}
+
+fn requested_metrics(request: &EventsRequest, (start, end): (f64, f64)) -> MetricsRequest {
+    MetricsRequest { start, end, rolling: request.start.is_none() && request.end.is_none(), refresh: request.refresh }
 }
 
 impl Timeline<'_> {
@@ -148,7 +153,7 @@ impl Timeline<'_> {
             .await;
             let compared = observed.finish(compared).await?;
             if let Some((mut out, live)) = compared {
-                self.add_context(route, &mut out, request.cloud, live, engine).await?;
+                self.add_context(route, &mut out, request, live, engine).await?;
                 self.connections.require_current_route(route)?;
                 return Ok(out);
             }
@@ -167,7 +172,7 @@ impl Timeline<'_> {
                 Ok(changes::compare_in(&report_name, engine, data, &options))
             })
             .await?;
-        self.add_context(route, &mut out, request.cloud, Vec::new(), engine).await?;
+        self.add_context(route, &mut out, request, Vec::new(), engine).await?;
         self.connections.require_current_route(route)?;
         Ok(out)
     }
@@ -177,7 +182,7 @@ impl Timeline<'_> {
         &self,
         route: &SavedRoute,
         out: &mut culprit_core::Changes,
-        cloud: Option<bool>,
+        request: &changes::ChangeRequest,
         live: Vec<culprit_core::ChangeEvent>,
         engine: ResolvedEngine,
     ) -> Result<()> {
@@ -188,7 +193,8 @@ impl Timeline<'_> {
             return Ok(());
         };
         let mut notes = Vec::new();
-        let mut events = self.events_in(route, engine, (start, end), cloud, &mut notes).await?;
+        let metrics = MetricsRequest { start, end, rolling: request.is_default(), refresh: false };
+        let mut events = self.events_in(route, engine, metrics, request.cloud, &mut notes).await?;
         events.extend(live);
         out.notes.extend(notes);
         culprit_model::events::correlate_in(out, events, engine)
@@ -199,10 +205,11 @@ impl Timeline<'_> {
         &self,
         route: &SavedRoute,
         engine: ResolvedEngine,
-        (start, end): (f64, f64),
+        metrics: MetricsRequest,
         cloud: Option<bool>,
         notes: &mut Vec<String>,
     ) -> Result<Vec<culprit_core::ChangeEvent>> {
+        let MetricsRequest { start, end, .. } = metrics;
         self.connections.require_current_route(route)?;
         let directory = self.reports.paths.reports_dir(&route.stored.id);
         let saved_dir = directory.clone();
@@ -235,9 +242,7 @@ impl Timeline<'_> {
                 self.connections.cloud,
                 (&directory, &self.connections.durable_routes(), route),
                 &connection,
-                start,
-                end,
-                false,
+                metrics,
             )
             .await
             {
@@ -269,7 +274,8 @@ impl Timeline<'_> {
         self.connections.require_current_route(route)?;
         let engine = self.reports.roster.require(&route.stored.engine)?;
         let mut notes = Vec::new();
-        let events = self.events_in(route, engine, (start, end), request.cloud, &mut notes).await?;
+        let metrics = requested_metrics(request, (start, end));
+        let events = self.events_in(route, engine, metrics, request.cloud, &mut notes).await?;
         self.connections.require_current_route(route)?;
         Ok(EventLog {
             connection: route.name.clone(),
@@ -331,9 +337,7 @@ impl Timeline<'_> {
             self.connections.cloud,
             (&self.reports.paths.reports_dir(&route.stored.id), &self.connections.durable_routes(), route),
             &connection,
-            start,
-            end,
-            request.refresh,
+            requested_metrics(request, (start, end)),
         )
         .await;
         self.connections.require_current_route(route)?;
@@ -508,7 +512,8 @@ mod tests {
             }));
         let events = workspace.timeline();
         let route = workspace.connections().saved_route(&info.name).unwrap();
-        let error = events.add_context(&route, &mut output, Some(false), vec![foreign], engine).await.unwrap_err();
+        let request = changes::ChangeRequest { cloud: Some(false), ..Default::default() };
+        let error = events.add_context(&route, &mut output, &request, vec![foreign], engine).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(error.message, t!("collection.invalid_source"));
         assert!(output.events.is_empty());
@@ -520,7 +525,7 @@ mod tests {
                 started_at: times[1].into(),
             },
         ));
-        events.add_context(&route, &mut output, Some(false), vec![own.clone()], engine).await.unwrap();
+        events.add_context(&route, &mut output, &request, vec![own.clone()], engine).await.unwrap();
         assert_eq!(output.events, vec![own]);
     }
 }

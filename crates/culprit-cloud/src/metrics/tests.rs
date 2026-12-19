@@ -9,16 +9,37 @@ fn info(engine: EngineId, host: &str, database: Option<&str>) -> CloudConnection
     crate::test_support::connection("x", engine, host, database)
 }
 
+fn fixed(start: f64, end: f64) -> MetricsRequest {
+    MetricsRequest { start, end, refresh: false, rolling: false }
+}
+
 #[test]
 fn a_cached_day_cannot_supply_an_hours_assessment() {
     let start = 1_791_720_000.0;
     let end = start + 86400.0;
     let signals = rds_judge(&Resource::default(), Default::default(), start, end, 300);
     let fetch = Fetch { signals, at: end, lang: "en".into() };
-    assert!(reusable(&fetch, start, end, end));
-    assert!(!reusable(&fetch, end - 3600.0, end, end));
-    assert!(!reusable(&fetch, end - 6.0 * 3600.0, end, end));
-    assert!(!reusable(&fetch, start, end + 86400.0, end + 86400.0));
+    assert!(fixed(start, end).accepts(&fetch, end));
+    assert!(!fixed(end - 3600.0, end).accepts(&fetch, end));
+    assert!(!fixed(end - 6.0 * 3600.0, end).accepts(&fetch, end));
+    assert!(!fixed(start, end + 86400.0).accepts(&fetch, end + 86400.0));
+}
+
+#[test]
+fn fresh_fixed_periods_cannot_slide_and_relative_periods_move_less_than_one_sample() {
+    let start = 1_791_720_000.0;
+    let end = start + 3600.0;
+    let signals = rds_judge(&Resource::default(), Default::default(), start, end, 60);
+    let fetch = Fetch { signals, at: end, lang: "en".into() };
+    for shift in [-7200.0, -30.0, 30.0, 1800.0, 7200.0] {
+        assert!(!fixed(start + shift, end + shift).accepts(&fetch, end + 1.0));
+    }
+    let rolling = |shift| MetricsRequest { rolling: true, ..fixed(start + shift, end + shift) };
+    assert!(rolling(59.0).accepts(&fetch, end + 59.0));
+    assert!(!rolling(-1.0).accepts(&fetch, end));
+    assert!(!rolling(60.0).accepts(&fetch, end + 60.0));
+    assert!(!fixed(start, end).accepts(&fetch, end + FRESH_SECONDS));
+    assert!(!MetricsRequest { refresh: true, ..fixed(start, end) }.accepts(&fetch, end));
 }
 
 // A fetch's words are in the language it was said in: after the person picks another, it is fetched again.
@@ -28,7 +49,7 @@ fn a_fetch_said_in_another_language_is_not_reused() {
     let end = start + 86400.0;
     let signals = rds_judge(&Resource::default(), Default::default(), start, end, 300);
     let fetch = Fetch { signals, at: end, lang: "fr".into() };
-    assert!(!reusable(&fetch, start, end, end));
+    assert!(!fixed(start, end).accepts(&fetch, end));
 }
 
 #[test]
@@ -74,6 +95,26 @@ fn points(values: &[f64]) -> Vec<CloudPoint> {
         .enumerate()
         .map(|(i, v)| CloudPoint { at: iso(1_791_720_000.0 + i as f64 * 300.0), value: *v })
         .collect()
+}
+
+#[test]
+fn only_a_final_bad_bucket_covering_the_requested_end_is_ongoing() {
+    let start = 1_791_720_000.0;
+    let cpu = |seconds, samples: &[f64]| {
+        rds_judge(&Resource::default(), series_of(&[("cpu", samples)]), start, start + seconds, 300)
+    };
+    let hot = [99.0, 99.0, 99.0];
+    assert!(cpu(900.0, &hot).episodes[0].ongoing);
+    assert!(cpu(780.0, &hot).episodes[0].ongoing);
+    assert!(!cpu(1200.0, &[99.0, 99.0, 99.0, 25.0]).episodes[0].ongoing);
+    let mut stale = cpu(14_400.0, &hot);
+    assert_eq!(stale.episodes[0].end, iso(start + 900.0));
+    assert!(!stale.episodes[0].ongoing);
+    assert!(!stale.summary.contains("still going"));
+    // A previous cache version could have recorded just such an episode as ongoing.
+    stale.episodes[0].ongoing = true;
+    let fetch = Fetch { signals: stale, at: start, lang: "en".into() };
+    assert!(!fixed(start, start + 14_400.0).accepts(&fetch, start));
 }
 
 #[test]

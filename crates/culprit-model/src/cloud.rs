@@ -205,6 +205,11 @@ mod telemetry_cloud {
     }
 
     impl ThrottleEpisode {
+        /// A sample covers the bucket starting at its timestamp. A gap after that bucket is unobserved.
+        pub fn covers_period_end(&self, end: f64, period_seconds: u32) -> bool {
+            epoch(&self.end).is_some_and(|until| until - f64::from(period_seconds) < end && end <= until)
+        }
+
         pub fn kind_slug(&self) -> &'static str {
             match self.kind {
                 ThrottleKind::CpuCredits => "cpu-credits",
