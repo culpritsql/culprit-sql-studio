@@ -66,6 +66,24 @@ class ReleasePublicationTests(unittest.TestCase):
         self.assertEqual(listing.count('class="release-date"'), 1)
         self.assertNotIn("None", listing)
 
+    def test_changelog_notes_do_not_claim_publication_or_downloads(self):
+        records, _ = self.render_offline(12)
+        newer, released, _older = records
+        self.assertIsNone(newer["url"])
+        self.assertIn("Newer notes", newer["body"])
+        article = pages.build_release_detail_page(newer)
+        self.assertNotIn('id="artifacts"', article)
+        self.assertNotIn('href="#artifacts"', article)
+        self.assertIn('class="wrap narrow"', article)
+        self.assertNotIn("GitHub Release", releases.release_markdown(newer))
+        self.assertIn(released["url"], releases.release_markdown(released))
+        self.assertIn('id="artifacts"', pages.build_release_detail_page(released))
+        listing = pages.build_releases_index_page(pages.LOCALE_BY_CODE["en"], releases=records, studio_version="1.0.1")
+        self.assertNotIn("/releases/tag/v1.0.2", listing)
+        self.assertIn("/releases/v1.0.2/", listing)
+        self.assertIn(released["url"], listing)
+        self.assertEqual(releases.latest_by_product(records, "1.0.1")[0]["version"], released["tag"])
+
     def test_live_dates_win_and_invalid_dates_can_only_fall_back_to_the_same_tag(self):
         live = [
             {**self.recorded, "publishedAt": None},

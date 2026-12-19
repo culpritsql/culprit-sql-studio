@@ -1577,7 +1577,8 @@ def summarize_provider_desc(label: str, summary: str) -> str:
     return base
 
 
-def render_release_assets(assets: list[dict[str, Any]], github_url: str) -> str:
+def render_release_assets(release: dict[str, Any]) -> str:
+    assets = release.get("assets", [])
     chips: list[str] = []
     priority = [a for a in assets if not a["name"].endswith(".sig") and a["name"] != "latest.json"]
     for a in priority[:8]:
@@ -1585,8 +1586,9 @@ def render_release_assets(assets: list[dict[str, Any]], github_url: str) -> str:
             f'<a class="asset-chip" href="{e(a["url"])}" rel="noopener">'
             f'<span>{e(a["name"])}</span><span>({e(format_bytes(a["size"]))})</span></a>'
         )
-    chips.append(f'<a class="asset-chip" href="{e(github_url)}" rel="noopener">GitHub Release ↗</a>')
-    return '<div class="release-assets">' + "".join(chips) + "</div>"
+    if github_url := release.get("url"):
+        chips.append(f'<a class="asset-chip" href="{e(github_url)}" rel="noopener">GitHub Release ↗</a>')
+    return '<div class="release-assets">' + "".join(chips) + "</div>" if chips else ""
 
 
 def release_time(release: dict[str, Any], css_class: str) -> str:
@@ -1631,7 +1633,7 @@ def build_releases_index_page(locale: LocaleSpec, *, releases: list[dict[str, An
                 f'<div class="release-body prose">'
                 f'<h2><a href="{e(perm_href)}">{e(r["name"])}</a></h2>'
                 f"{rendered_body}"
-                f'{render_release_assets(r.get("assets", []), r["url"])}'
+                f'{render_release_assets(r)}'
                 f"</div></article>"
             )
         else:
@@ -1694,11 +1696,18 @@ def build_release_detail_page(release: dict[str, Any]) -> str:
     this_path = f"/releases/{slug}/"
     md_twin = f"/releases/{slug}.md"
     rendered_body, toc = render_markdown(release["body"], strip_h1=True)
-    toc_html = (
-        '<aside class="doc-toc" aria-label="Sections"><p class="doc-toc-title">Release Sections</p><ul>'
-        + "".join(f'<li><a href="#{e(hid)}">{e(htitle)}</a></li>' for hid, htitle in toc)
-        + '<li><a href="#artifacts">Downloads &amp; Checksums</a></li></ul></aside>'
-    )
+    assets = render_release_assets(release)
+    if assets:
+        toc = [*toc, ("artifacts", "Downloads & Checksums")]
+        assets = '<h2 id="artifacts">Downloads &amp; SHA-256 Checksums</h2>' + assets
+    toc_html = ""
+    layout = "wrap doc-layout" if toc else "wrap narrow"
+    if toc:
+        links = "".join(f'<li><a href="#{e(hid)}">{e(htitle)}</a></li>' for hid, htitle in toc)
+        toc_html = (
+            '<aside class="doc-toc" aria-label="Sections"><p class="doc-toc-title">Release Sections</p>'
+            f'<ul>{links}</ul></aside>'
+        )
 
     body = f"""    <section class="hero subpage-hero">
       <div class="arch-grid" aria-hidden="true"></div>
@@ -1718,12 +1727,11 @@ def build_release_detail_page(release: dict[str, Any]) -> str:
     </section>
 
     <section>
-      <div class="wrap doc-layout">
+      <div class="{layout}">
         {toc_html}
         <article class="prose">
           {rendered_body}
-          <h2 id="artifacts">Downloads &amp; SHA-256 Checksums</h2>
-          {render_release_assets(release.get("assets", []), release["url"])}
+          {assets}
           <p class="mt-24"><a href="/releases/">← All Culprit SQL releases</a></p>
         </article>
       </div>

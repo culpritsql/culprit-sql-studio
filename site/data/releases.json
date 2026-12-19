@@ -1,5 +1,211 @@
 [
   {
+    "assets": [
+      {
+        "name": "culprit-cli-linux-x86_64",
+        "size": 179435128,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/culprit-cli-linux-x86_64"
+      },
+      {
+        "name": "culprit-cli-linux-x86_64.tar.gz",
+        "size": 63074322,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/culprit-cli-linux-x86_64.tar.gz"
+      },
+      {
+        "name": "culprit-cli-macos",
+        "size": 139928752,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/culprit-cli-macos"
+      },
+      {
+        "name": "culprit-cli-macos.tar.gz",
+        "size": 53605376,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/culprit-cli-macos.tar.gz"
+      },
+      {
+        "name": "culprit-cli-windows-x64.exe",
+        "size": 156121600,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/culprit-cli-windows-x64.exe"
+      },
+      {
+        "name": "culprit-cli-windows-x64.zip",
+        "size": 54073727,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/culprit-cli-windows-x64.zip"
+      },
+      {
+        "name": "Culprit-SQL-Studio-Linux-amd64.deb",
+        "size": 51834330,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/Culprit-SQL-Studio-Linux-amd64.deb"
+      },
+      {
+        "name": "Culprit-SQL-Studio-Linux-amd64.deb.sig",
+        "size": 444,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/Culprit-SQL-Studio-Linux-amd64.deb.sig"
+      },
+      {
+        "name": "Culprit-SQL-Studio-Linux-x86_64.AppImage",
+        "size": 123808248,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/Culprit-SQL-Studio-Linux-x86_64.AppImage"
+      },
+      {
+        "name": "Culprit-SQL-Studio-Linux-x86_64.AppImage.sig",
+        "size": 452,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/Culprit-SQL-Studio-Linux-x86_64.AppImage.sig"
+      },
+      {
+        "name": "Culprit-SQL-Studio-macOS.app.tar.gz",
+        "size": 43332677,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/Culprit-SQL-Studio-macOS.app.tar.gz"
+      },
+      {
+        "name": "Culprit-SQL-Studio-macOS.app.tar.gz.sig",
+        "size": 448,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/Culprit-SQL-Studio-macOS.app.tar.gz.sig"
+      },
+      {
+        "name": "Culprit-SQL-Studio-macOS.dmg",
+        "size": 48644737,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/Culprit-SQL-Studio-macOS.dmg"
+      },
+      {
+        "name": "Culprit-SQL-Studio-Windows-x64-setup.exe",
+        "size": 29755870,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/Culprit-SQL-Studio-Windows-x64-setup.exe"
+      },
+      {
+        "name": "Culprit-SQL-Studio-Windows-x64-setup.exe.sig",
+        "size": 452,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/Culprit-SQL-Studio-Windows-x64-setup.exe.sig"
+      },
+      {
+        "name": "latest.json",
+        "size": 4007,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/latest.json"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "size": 1666,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/SHA256SUMS.txt"
+      },
+      {
+        "name": "THIRD-PARTY-LICENSES.txt",
+        "size": 442072,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.5/THIRD-PARTY-LICENSES.txt"
+      }
+    ],
+    "body": "### Added\n\n- **Trace a slow ClickHouse query to the work it did.** Studio and the collector link temporary writes from sorts, aggregation, joins, sets and packed parts to the recorded execution. Execution evidence also distinguishes CPU-slot, memory, worker-pool and read/write lock waits. Open the query to see the native counter, its unit and what to verify next.\n- **Investigate provider failures from captured evidence.** Follow a lost PostgreSQL replication slot, failed TimescaleDB job, stopped MySQL or MariaDB replication channel, unhealthy group member, YugabyteDB memory limit, suspended SQL Server availability replica or failed SQL Agent run. Captures retain the native subject and the evidence used to verify recovery where the source supports it.\n- **See replication pressure on the timeline.** Comparable captures reveal growth in retained WAL, replay distance, channel lag and replication queues. Each change links to both source observations and works with archived evidence.\n\n### Fixes\n\n- **Desktop packaging and security.** Studio uses matching Tauri 2.13 components and removes the old Linux GTK dependency with the GLib unsoundness advisory. Linux file dialogs use the system desktop portal.\n- **Wait history in Studio.** The dashboard explains which wait statistics the selected database records, including ClickHouse query work counters.\n\n\n\n**Full Changelog**: https://github.com/culpritsql/culprit-sql-studio/compare/v0.6.4...v0.6.5",
+    "name": "Culprit SQL Studio 0.6.5",
+    "prerelease": false,
+    "product": "studio",
+    "productLabel": "Culprit SQL Studio",
+    "publishedAt": "2026-11-29T06:30:55Z",
+    "repo": "culprit-sql-studio",
+    "tag": "v0.6.5",
+    "url": "https://github.com/culpritsql/culprit-sql-studio/releases/tag/v0.6.5"
+  },
+  {
+    "assets": [
+      {
+        "name": "culprit-cli-linux-x86_64",
+        "size": 175713272,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/culprit-cli-linux-x86_64"
+      },
+      {
+        "name": "culprit-cli-linux-x86_64.tar.gz",
+        "size": 61793235,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/culprit-cli-linux-x86_64.tar.gz"
+      },
+      {
+        "name": "culprit-cli-macos",
+        "size": 137146336,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/culprit-cli-macos"
+      },
+      {
+        "name": "culprit-cli-macos.tar.gz",
+        "size": 52590071,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/culprit-cli-macos.tar.gz"
+      },
+      {
+        "name": "culprit-cli-windows-x64.exe",
+        "size": 153067520,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/culprit-cli-windows-x64.exe"
+      },
+      {
+        "name": "culprit-cli-windows-x64.zip",
+        "size": 53066592,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/culprit-cli-windows-x64.zip"
+      },
+      {
+        "name": "Culprit-SQL-Studio-Linux-amd64.deb",
+        "size": 50849962,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/Culprit-SQL-Studio-Linux-amd64.deb"
+      },
+      {
+        "name": "Culprit-SQL-Studio-Linux-amd64.deb.sig",
+        "size": 444,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/Culprit-SQL-Studio-Linux-amd64.deb.sig"
+      },
+      {
+        "name": "Culprit-SQL-Studio-Linux-x86_64.AppImage",
+        "size": 123103736,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/Culprit-SQL-Studio-Linux-x86_64.AppImage"
+      },
+      {
+        "name": "Culprit-SQL-Studio-Linux-x86_64.AppImage.sig",
+        "size": 452,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/Culprit-SQL-Studio-Linux-x86_64.AppImage.sig"
+      },
+      {
+        "name": "Culprit-SQL-Studio-macOS.app.tar.gz",
+        "size": 42674829,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/Culprit-SQL-Studio-macOS.app.tar.gz"
+      },
+      {
+        "name": "Culprit-SQL-Studio-macOS.app.tar.gz.sig",
+        "size": 448,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/Culprit-SQL-Studio-macOS.app.tar.gz.sig"
+      },
+      {
+        "name": "Culprit-SQL-Studio-macOS.dmg",
+        "size": 47905235,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/Culprit-SQL-Studio-macOS.dmg"
+      },
+      {
+        "name": "Culprit-SQL-Studio-Windows-x64-setup.exe",
+        "size": 29252800,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/Culprit-SQL-Studio-Windows-x64-setup.exe"
+      },
+      {
+        "name": "Culprit-SQL-Studio-Windows-x64-setup.exe.sig",
+        "size": 452,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/Culprit-SQL-Studio-Windows-x64-setup.exe.sig"
+      },
+      {
+        "name": "latest.json",
+        "size": 4734,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/latest.json"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "size": 1666,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/SHA256SUMS.txt"
+      },
+      {
+        "name": "THIRD-PARTY-LICENSES.txt",
+        "size": 423364,
+        "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.4/THIRD-PARTY-LICENSES.txt"
+      }
+    ],
+    "body": "### Added\n\n- **ClickHouse diagnostics across SQL Studio, CLI, collector and Plan Viewer.** Connect to ClickHouse over read-only HTTP(S) (`clickhouse://`, verified TLS on port `8443` by default) to inspect `system.query_log` workloads, exceptions and time-bucketed comparisons, `system.processes` live requests, MergeTree schema and sorting keys, `EXPLAIN PLAN json=1` pipeline steps, and operational health across active parts, merges, failed mutations, Keeper and replication queues, `Distributed` send queues and asynchronous inserts. `culprit collect` captures bounded ClickHouse operational windows and targeted `query_id` + `system.part_log` follow-up investigations for ADX and ClickHouse archives, and `@culpritsql/plans` and Plan Viewer parse ClickHouse execution plan JSON offline.\n- **Five additional interface languages.** SQL Studio, the web viewer and human-readable CLI output now include Simplified Chinese (`zh-Hans`), Japanese (`ja`), Korean (`ko`), Russian (`ru`) and Portuguese (`pt-BR`) alongside English, German, Spanish and French.\n\n### Improvements\n\n- **Unified Archives welcome screen and scrollable chart change lists.** **Archives** opens with an incident-investigation welcome card listing saved archives, supported warehouses (Azure Data Explorer and ClickHouse) and original-evidence stores (Azure Blob Storage and Amazon S3). Hovering or focusing a change marker on a time chart shows every recorded change in a window-bounded, wheel- and keyboard-scrollable list before selecting it to compare before and after.\n\n### Fixes\n\n- **Clearer scan failure messages and ClickHouse connection options in SQL Studio.** Failed scans show the full error message alongside workspace recovery details, and ClickHouse connection forms and cards omit SSH jump-host fields that ClickHouse's HTTP(S) transport does not use.\n- **Keep Azure SQL firewall login denials from blocking later scans.** Login rejections from the SQL firewall (`40615` and `40914`) confirm that no database session started, so later scans and reads are not held behind unconfirmed connection work.\n\n\n\n**Full Changelog**: https://github.com/culpritsql/culprit-sql-studio/compare/v0.6.3...v0.6.4",
+    "name": "Culprit SQL Studio 0.6.4",
+    "prerelease": false,
+    "product": "studio",
+    "productLabel": "Culprit SQL Studio",
+    "publishedAt": "2026-11-28T12:39:28Z",
+    "repo": "culprit-sql-studio",
+    "tag": "v0.6.4",
+    "url": "https://github.com/culpritsql/culprit-sql-studio/releases/tag/v0.6.4"
+  },
+  {
     "repo": "culprit-sql-studio",
     "product": "studio",
     "productLabel": "Culprit SQL Studio",
@@ -204,30 +410,6 @@
         "url": "https://github.com/culpritsql/culprit-sql-studio/releases/download/v0.6.2/THIRD-PARTY-LICENSES.txt"
       }
     ]
-  },
-  {
-    "repo": "culprit-sql-studio",
-    "product": "studio",
-    "productLabel": "Culprit SQL Studio",
-    "tag": "v0.6.1",
-    "name": "Culprit SQL Studio 0.6.1",
-    "publishedAt": "2026-11-26T16:22:22Z",
-    "prerelease": false,
-    "url": "https://github.com/culpritsql/culprit-sql-studio/releases/tag/v0.6.1",
-    "body": "",
-    "assets": []
-  },
-  {
-    "repo": "culprit-sql-studio",
-    "product": "studio",
-    "productLabel": "Culprit SQL Studio",
-    "tag": "v0.6.0",
-    "name": "Culprit SQL Studio 0.6.0",
-    "publishedAt": "2026-11-25T11:48:44Z",
-    "prerelease": false,
-    "url": "https://github.com/culpritsql/culprit-sql-studio/releases/tag/v0.6.0",
-    "body": "",
-    "assets": []
   },
   {
     "repo": "culprit-sql-studio",
