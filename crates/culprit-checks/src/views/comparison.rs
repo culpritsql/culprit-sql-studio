@@ -7,6 +7,15 @@ use crate::indexes::catalog::SearchIndex;
 
 use crate::table_catalog::{TableKey, folded_key as key};
 
+/// An empty suffix preserves the trigger identity but supplies no evidence of a changed event.
+pub(super) fn trigger_events_changed(before: &str, after: &str) -> bool {
+    !before.is_empty() && !after.is_empty() && !before.eq_ignore_ascii_case(after)
+}
+
+pub(super) fn trigger_event_label(events: &str) -> &str {
+    if events.is_empty() { "—" } else { events }
+}
+
 /// Match settings in the caller's display order. Native measurement exclusions and
 /// setting names share the same case-insensitive identity in history and drift.
 pub(super) fn changed_settings<'a>(

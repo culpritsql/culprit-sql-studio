@@ -2,7 +2,7 @@
 use crate::{
     catalog::{STATEMENT_STATUS_CONSUMERS_SQL, UNTRACKED_STATEMENTS_SQL, decode_consumer_status_settings},
     reads::{session::QueryRead, variables},
-    settings::{DIGEST_LOST, UNTRACKED_MS, VariableSet},
+    settings::{DIGEST_LOST, UNTRACKED_MS, UNTRACKED_STATEMENTS, VariableSet},
     workload::decode_statement_consumers,
 };
 use culprit_model::catalog::Setting;
@@ -54,7 +54,7 @@ impl ServerDigestStatus {
         let mut settings = Vec::new();
         for (name, value) in [
             (DIGEST_LOST, self.lost.map(|lost| lost.to_string())),
-            ("performance_schema.untracked_statements", self.calls.map(|calls| calls.to_string())),
+            (UNTRACKED_STATEMENTS, self.calls.map(|calls| calls.to_string())),
             (UNTRACKED_MS, self.untracked_ms.map(|ms| ms.to_string())),
         ] {
             if let Some(value) = value {
@@ -106,6 +106,6 @@ mod tests {
         let settings = status.settings();
         assert!(Setting::named(&settings, UNTRACKED_MS).is_none());
         assert!(Setting::named(&settings, DIGEST_LOST).is_none());
-        assert_eq!(Setting::named(&settings, "performance_schema.untracked_statements").unwrap().value, "12");
+        assert_eq!(Setting::named(&settings, UNTRACKED_STATEMENTS).unwrap().value, "12");
     }
 }

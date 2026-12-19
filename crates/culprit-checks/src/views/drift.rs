@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use super::comparison::{Catalog, ForeignKeyDefinition, changed_settings};
+use super::comparison::{Catalog, ForeignKeyDefinition, changed_settings, trigger_event_label, trigger_events_changed};
 use crate::indexes::catalog::{KeyLayout, SearchIndex};
 use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
@@ -711,17 +711,20 @@ fn triggers(
     let tr_b = map_triggers(sb);
     for (k, (subject, ev_a)) in &tr_a {
         match tr_b.get(k) {
-            None => items.push(DriftItem {
-                kind: DriftKind::Table,
-                presence: DriftPresence::OnlyA,
-                subject: subject.clone(),
-                title: t!("view.drift.trigger_only_in", trigger = subject, events = ev_a, has = n.a, lacks = n.b),
-                a: Some(t!("view.drift.trigger_value", events = ev_a)),
-                b: None,
-                sql: None,
-                sql_for: None,
-            }),
-            Some((_, ev_b)) if !ev_a.eq_ignore_ascii_case(ev_b) => items.push(DriftItem {
+            None => {
+                let ev_a = trigger_event_label(ev_a);
+                items.push(DriftItem {
+                    kind: DriftKind::Table,
+                    presence: DriftPresence::OnlyA,
+                    subject: subject.clone(),
+                    title: t!("view.drift.trigger_only_in", trigger = subject, events = ev_a, has = n.a, lacks = n.b),
+                    a: Some(t!("view.drift.trigger_value", events = ev_a)),
+                    b: None,
+                    sql: None,
+                    sql_for: None,
+                })
+            }
+            Some((_, ev_b)) if trigger_events_changed(ev_a, ev_b) => items.push(DriftItem {
                 kind: DriftKind::Table,
                 presence: DriftPresence::Different,
                 subject: subject.clone(),
@@ -743,6 +746,7 @@ fn triggers(
     }
     for (k, (subject, ev_b)) in &tr_b {
         if !tr_a.contains_key(k) {
+            let ev_b = trigger_event_label(ev_b);
             items.push(DriftItem {
                 kind: DriftKind::Table,
                 presence: DriftPresence::OnlyB,

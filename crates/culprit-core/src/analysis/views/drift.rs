@@ -266,6 +266,80 @@ mod tests {
         assert!(d.summary.contains("same engine"));
     }
 
+    fn comparisons(a: &Report, b: &Report) -> (super::Drift, Vec<crate::ChangeEvent>) {
+        let owner = crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &a.snapshot.server.engine);
+        let engine = culprit_model::engine_access::EngineAccess::admitted(owner);
+        let drift = super::drift_in(a, b, engine, engine);
+        let changes = crate::analysis::history_diff::diff_in(Some(&a.snapshot), &b.snapshot, Vec::new(), engine);
+        (drift, changes)
+    }
+
+    #[test]
+    fn trigger_identity_survives_unknown_events_without_claiming_a_redefinition() {
+        use culprit_model::{catalog::options::trigger, events::EventAction};
+        let mut a: Report =
+            serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.report.json")).unwrap();
+        let mut b = a.clone();
+        b.snapshot.taken_at = "2026-10-17T21:01:15Z".into();
+        a.snapshot.tables[0].storage.get_or_insert_with(Default::default).options =
+            vec![trigger("lost", "U"), trigger("gained", ""), trigger("changed", "U"), trigger("dropped", "")];
+        b.snapshot.tables[0].storage.get_or_insert_with(Default::default).options =
+            vec![trigger("lost", ""), trigger("gained", "D"), trigger("changed", "D"), trigger("created", "")];
+
+        let (drift, changes) = comparisons(&a, &b);
+        for name in ["lost", "gained"] {
+            assert!(!drift.items.iter().any(|item| item.subject.ends_with(name)));
+            assert!(!changes.iter().any(|event| event.object.as_deref() == Some(name)));
+        }
+        for (name, presence, action) in [
+            ("changed", DriftPresence::Different, EventAction::Changed),
+            ("dropped", DriftPresence::OnlyA, EventAction::Dropped),
+            ("created", DriftPresence::OnlyB, EventAction::Created),
+        ] {
+            assert!(drift.items.iter().any(|item| item.subject.ends_with(name) && item.presence == presence));
+            assert!(changes.iter().any(|event| event.object.as_deref() == Some(name) && event.action == Some(action)));
+        }
+    }
+
+    #[test]
+    fn digest_loss_counters_never_appear_as_configuration_changes() {
+        use culprit_model::{catalog::Setting, events::EventKind};
+        use culprit_mysql_knowledge::settings::{DIGEST_LOST, UNTRACKED_MS, UNTRACKED_STATEMENTS};
+        let mut a: Report =
+            serde_json::from_str(include_str!("../../../../../fixtures/mysql-demo.report.json")).unwrap();
+        let mut b = a.clone();
+        b.snapshot.taken_at = "2026-10-12T12:09:00Z".into();
+        let row = |name: &str, value: &str| Setting {
+            name: name.into(),
+            value: value.into(),
+            default_value: None,
+            scope: "status".into(),
+        };
+        let consumer = "performance_schema.consumer.statements_digest";
+        for (snapshot, count, enabled) in [(&mut a.snapshot, "0", "YES"), (&mut b.snapshot, "100", "NO")] {
+            snapshot.settings = [DIGEST_LOST, UNTRACKED_STATEMENTS, UNTRACKED_MS]
+                .map(|name| row(name, count))
+                .into_iter()
+                .chain([row(consumer, enabled)])
+                .collect();
+        }
+
+        let (drift, changes) = comparisons(&a, &b);
+        let settings: Vec<_> = drift
+            .items
+            .iter()
+            .filter(|item| item.kind == DriftKind::Setting)
+            .map(|item| item.subject.as_str())
+            .collect();
+        let events: Vec<_> = changes
+            .iter()
+            .filter(|event| event.kind == EventKind::Setting)
+            .map(|event| event.object.as_deref())
+            .collect();
+        assert_eq!(settings, [consumer]);
+        assert_eq!(events, [Some(consumer)]);
+    }
+
     #[test]
     fn catalog_comparisons_keep_a_quoted_column_distinct_from_two_foreign_key_columns() {
         use culprit_model::events::EventAction;
@@ -281,11 +355,7 @@ mod tests {
         replacement.name = "fk_composite".into();
         replacement.columns = vec!["warehouse".into(), "order".into()];
         replacement.ref_columns = vec!["site".into(), "id".into()];
-        let owner = crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &a.snapshot.server.engine);
-        let engine = culprit_model::engine_access::EngineAccess::admitted(owner);
-
-        let drift = super::drift_in(&a, &b, engine, engine);
-        let changes = crate::analysis::history_diff::diff_in(Some(&a.snapshot), &b.snapshot, Vec::new(), engine);
+        let (drift, changes) = comparisons(&a, &b);
         for (name, presence, action) in [
             ("fk_quoted", DriftPresence::OnlyA, EventAction::Dropped),
             ("fk_composite", DriftPresence::OnlyB, EventAction::Created),

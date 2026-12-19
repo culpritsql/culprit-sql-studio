@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::comparison::{Catalog, ForeignKeyDefinition, Table, changed_settings};
+use super::comparison::{
+    Catalog, ForeignKeyDefinition, Table, changed_settings, trigger_event_label, trigger_events_changed,
+};
 use crate::indexes::catalog::SearchIndex;
 use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
@@ -628,7 +630,7 @@ fn constraints<Identity>(
 
 fn describe_trigger_events(events: &str) -> String {
     if events.is_empty() || !events.bytes().all(|b| matches!(b.to_ascii_uppercase(), b'I' | b'U' | b'D')) {
-        return events.to_string();
+        return trigger_event_label(events).to_string();
     }
     let parts: Vec<&'static str> = events
         .bytes()
@@ -674,7 +676,7 @@ fn triggers<Identity>(
     let (before, after) = (trigger_map(p, common), trigger_map(c, common));
     for (key, current) in &after {
         let previous = before.get(key);
-        if previous.is_some_and(|trigger| trigger.events.eq_ignore_ascii_case(current.events)) {
+        if previous.is_some_and(|trigger| !trigger_events_changed(trigger.events, current.events)) {
             continue;
         }
         let table = EventTable::new(current.table.schema, current.table.name);

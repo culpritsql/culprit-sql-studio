@@ -19,7 +19,8 @@ const EXTRA_CONFIGURATION_NAMES: &[&str] = &["read_only", "thread_cache_size", "
 const EXTRA_STATUS_NAMES: &[&str] = &["Innodb_row_lock_time_avg", "Performance_schema_digest_lost"];
 pub const DIGEST_LOST: &str = "performance_schema_digest_lost";
 pub const UNTRACKED_MS: &str = "performance_schema.untracked_ms";
-pub const NON_CONFIG_SETTINGS: &[&str] = &[DIGEST_LOST];
+pub const UNTRACKED_STATEMENTS: &str = "performance_schema.untracked_statements";
+pub const NON_CONFIG_SETTINGS: &[&str] = &[DIGEST_LOST, UNTRACKED_STATEMENTS, UNTRACKED_MS];
 
 pub const SOURCE: &str = "global-variables";
 pub const NAMESPACE: &str = "global";
