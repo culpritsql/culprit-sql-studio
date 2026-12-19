@@ -1,13 +1,54 @@
 import { Compartment, EditorState, Prec, type Extension } from "@codemirror/state";
+import { keymap } from "@codemirror/view";
 import { EditorView, basicSetup } from "codemirror";
 import { useCallback, useEffect, useEffectEvent, useRef } from "react";
+import type { ExplainMode } from "../../gen/ExplainMode";
 import type { EditorTab as Tab } from "../../lib/editor-tabs";
 import { lintField, sqlColors } from "./codemirror";
+
+type EditorCommands = {
+  run(): void;
+  explain(mode: ExplainMode): void;
+  save(): void;
+  newTab(): void;
+  closeTab(): void;
+  cycle(delta: number): void;
+};
+
+/** Every kept document uses the same keymap. Commands follow the last committed render. */
+export function editorKeyboard() {
+  let commands: EditorCommands | null = null;
+  const bind = (key: string, action: (commands: EditorCommands) => void) => ({
+    key, preventDefault: true,
+    run: () => {
+      if (!commands) return false;
+      action(commands);
+      return true;
+    },
+  });
+  const keys = keymap.of([
+    bind("Mod-Enter", (c) => c.run()),
+    bind("Mod-e", (c) => c.explain("estimated")),
+    bind("Mod-Shift-e", (c) => c.explain("analyze")),
+    bind("Mod-s", (c) => c.save()),
+    bind("Mod-t", (c) => c.newTab()),
+    bind("Mod-Shift-w", (c) => c.closeTab()),
+    bind("Mod-Shift-]", (c) => c.cycle(1)),
+    bind("Mod-Shift-[", (c) => c.cycle(-1)),
+  ]);
+  return {
+    keys,
+    connect(next: EditorCommands) {
+      commands = next;
+      return () => { commands = null; };
+    },
+  };
+}
 
 /**
  * The editor's CodeMirror view and each tab's editing state (its text, selection and undo history). One view, created
  * when the editor mounts and destroyed when it leaves (or rebuilt when `rebuild` changes), shows one tab's state at a
- * time; the others are kept for when their tab comes back, until it closes or the SQL language changes.
+ * time. Hidden states keep their documents through completion and language changes until their tab closes.
  */
 export function useTabViews({
   language,
