@@ -12,7 +12,7 @@ use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 use futures_util::FutureExt;
 use serde_json::json;
 use std::{collections::BTreeMap, panic::AssertUnwindSafe, path::Path, sync::Arc};
-use tokio::time::Instant;
+use tokio::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) const MAX_PROBES: usize = 64;
@@ -54,9 +54,12 @@ const OWNED_TABLE_SETUP_SQL: &str = r#"CREATE TABLE /* culprit */ dbo.culprit_ow
 INSERT /* culprit */ dbo.culprit_owned_compile_probe(id) VALUES(1);
 SELECT /* culprit */ COUNT_BIG(*) AS fixture_rows,MIN(id) AS fixture_value
 FROM dbo.culprit_owned_compile_probe OPTION(MAXDOP 1)"#;
-const FLUSH_CAPTURE_SQL: &str =
-    "WAITFOR /* culprit */ DELAY '00:00:00.100'; EXEC /* culprit */ sys.sp_query_store_flush_db";
-const EMPTY_LOOKUP_INVENTORY_SQL: &str = r#"SELECT /* culprit */ COUNT_BIG(*) AS query_rows,
+const FLUSH_CAPTURE_SQL: &str = "EXEC /* culprit */ sys.sp_query_store_flush_db";
+// Options, table, flush, exact lookup and the empty-lookup diagnostic.
+const FIXED_SETUP_QUERIES: usize = 5;
+const MAX_VISIBILITY_CHECKS: usize = 6;
+const VISIBILITY_INTERVAL: Duration = Duration::from_millis(200);
+const PROBE_INVENTORY_SQL: &str = r#"SELECT /* culprit */ COUNT_BIG(*) AS query_rows,
  COUNT_BIG(CASE WHEN CHARINDEX(@P1,t.query_sql_text)>0 THEN 1 END) AS marker_query_rows,
  COUNT_BIG(CASE WHEN CHARINDEX(@P2,t.query_sql_text)>0 THEN 1 END) AS alias_query_rows
 FROM sys.query_store_query q
@@ -74,7 +77,7 @@ pub(crate) async fn seed(
     let mut owner = ReadSession::new(
         fixture.pool.clone(),
         CollectionBudget {
-            max_queries: (count + 6) as u32,
+            max_queries: (count + FIXED_SETUP_QUERIES + MAX_VISIBILITY_CHECKS) as u32,
             statement_timeout_ms: 1500,
             total_timeout_ms: 20_000,
             ..Default::default()
@@ -98,9 +101,10 @@ pub(crate) async fn seed(
             "error_detail":result.as_ref().ok().and_then(|result|result.as_ref().err()).and_then(|error|error.detail),
             "panicked":result.is_err(),"shutdown":shutdown_state(shutdown),"probe_policy":policy,
             "setup_progress":progress,
+            "maximum_visibility_checks":MAX_VISIBILITY_CHECKS,"visibility_interval_ms":VISIBILITY_INTERVAL.as_millis(),
             "expected_probe_count":count,"retained_probe_count":result.as_ref().ok().and_then(|result|result.as_ref().ok()).map(|rows|rows.len()),
             "outside_source_measurement":true,"production_admission":"unqualified",
-            "setup":"one tagged owned-table CREATE/INSERT/verification batch, the requested distinct one-row probes, flush and exact native identity/provenance lookup; only explicit owned-application probes omit monitoring tags; supervisor owns table teardown",
+            "setup":"one tagged owned-table CREATE/INSERT/verification batch, the requested distinct one-row probes, bounded marker visibility checks, flush and exact native identity/provenance lookup; only explicit owned-application probes omit monitoring tags; supervisor owns table teardown",
         }),
     );
     let result = match result {
@@ -197,6 +201,7 @@ async fn seed_and_resolve<R: ProbeRead>(
         }
         progress.probes_completed += 1;
     }
+    await_visibility(owner, &marker, count, progress).await?;
     progress.stage = SetupStage::Flush;
     owner.query(FLUSH_CAPTURE_SQL, vec![], 1).await.map_err(ReadError::into_error)?;
     progress.flush_completed = true;
@@ -221,6 +226,30 @@ fn probe_sql(marker: &str, index: usize, policy: ProbePolicy) -> String {
             format!("SELECT {marker} (SELECT id FROM dbo.culprit_owned_compile_probe) AS culprit_owned_compile_{index}")
         }
     }
+}
+
+/// Query Store can publish the fixture metadata after execution completes. Only the marker count
+/// guides this wait. Even on exhaustion the original exact lookup decides what was captured.
+async fn await_visibility<R: NativeRead>(
+    owner: &mut R,
+    marker: &str,
+    count: usize,
+    progress: &mut SetupProgress,
+) -> Result<()> {
+    progress.stage = SetupStage::Visibility;
+    for check in 1..=MAX_VISIBILITY_CHECKS {
+        if check > 1 {
+            tokio::time::sleep(VISIBILITY_INTERVAL).await;
+        }
+        progress.visibility_checks = check;
+        let inventory = read_inventory(owner, marker).await?;
+        let visible = inventory.marker_query_rows >= count as i64;
+        progress.last_visibility = Some(inventory);
+        if visible {
+            break;
+        }
+    }
+    Ok(())
 }
 
 async fn resolve_population<R: crate::read::NativeRead>(
@@ -251,7 +280,7 @@ async fn resolve_population<R: crate::read::NativeRead>(
 async fn read_inventory<R: crate::read::NativeRead>(owner: &mut R, marker: &str) -> Result<QueryStoreInventoryCounts> {
     let rows = owner
         .query(
-            EMPTY_LOOKUP_INVENTORY_SQL,
+            PROBE_INVENTORY_SQL,
             vec![Parameter::Text(marker.into()), Parameter::Text("culprit_owned_compile_".into())],
             1,
         )
@@ -264,11 +293,7 @@ async fn read_inventory<R: crate::read::NativeRead>(owner: &mut R, marker: &str)
     if marker_query_rows > query_rows || alias_query_rows > query_rows {
         return Err(invalid_data());
     }
-    Ok(QueryStoreInventoryCounts {
-        query_rows: query_rows.to_string(),
-        marker_query_rows: marker_query_rows.to_string(),
-        alias_query_rows: alias_query_rows.to_string(),
-    })
+    Ok(QueryStoreInventoryCounts { query_rows, marker_query_rows, alias_query_rows })
 }
 
 fn decode_population(
@@ -356,6 +381,8 @@ struct SetupProgress {
     owned_table_value: Option<String>,
     probes_completed: usize,
     last_probe_rows: Option<usize>,
+    visibility_checks: usize,
+    last_visibility: Option<QueryStoreInventoryCounts>,
     flush_completed: bool,
     lookup_rows: Option<usize>,
     rows_examined: usize,
@@ -394,9 +421,17 @@ struct EmptyLookupInventory {
 /// or an inventory of distinct intended probes; only decode_population can admit the requested exact native identities.
 #[derive(serde::Serialize)]
 struct QueryStoreInventoryCounts {
-    query_rows: String,
-    marker_query_rows: String,
-    alias_query_rows: String,
+    #[serde(serialize_with = "receipt_count")]
+    query_rows: i64,
+    #[serde(serialize_with = "receipt_count")]
+    marker_query_rows: i64,
+    #[serde(serialize_with = "receipt_count")]
+    alias_query_rows: i64,
+}
+
+// The JSON receipt carries exact SQL bigint counts even for JavaScript consumers.
+fn receipt_count<S: serde::Serializer>(count: &i64, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    serializer.collect_str(count)
 }
 
 #[derive(Default, Debug, PartialEq, Eq, serde::Serialize)]
@@ -407,6 +442,7 @@ enum SetupStage {
     Options,
     OwnedTable,
     Probes,
+    Visibility,
     Flush,
     Lookup,
     VerifyPopulation,

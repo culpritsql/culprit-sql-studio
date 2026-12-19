@@ -15,8 +15,6 @@ const CONFIGURE: &str = concat!(
     "WAITFOR /* culprit */ DELAY '00:00:00.250'; ",
     "EXEC /* culprit */ sys.sp_query_store_flush_db"
 );
-#[cfg(feature = "native-test-support")]
-const FLUSH: &str = "EXEC /* culprit */ sys.sp_query_store_flush_db";
 fn window_sql() -> String {
     format!(
         concat!(
@@ -99,8 +97,10 @@ pub async fn seed_closed_interval(
             Ok(())
         })
         .await?;
-        until_cancelled(cancellation, async { reader.query(FLUSH, vec![], 1).await.map_err(ReadError::into_error) })
-            .await?;
+        until_cancelled(cancellation, async {
+            reader.query(FLUSH_CAPTURE_SQL, vec![], 1).await.map_err(ReadError::into_error)
+        })
+        .await?;
         Ok((original, window.interval))
     })
     .catch_unwind()

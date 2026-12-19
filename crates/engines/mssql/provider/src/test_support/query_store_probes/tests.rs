@@ -180,12 +180,13 @@ async fn empty_lookup_records_one_parameterized_exact_inventory_but_cannot_suppl
     let observed = progress.empty_lookup_inventory.as_ref().unwrap();
     assert!(observed.complete);
     let counts = observed.counts.as_ref().unwrap();
-    assert_eq!(counts.query_rows, "9007199254740993");
-    assert_eq!(counts.marker_query_rows, "0");
-    assert_eq!(counts.alias_query_rows, "64");
+    assert_eq!(
+        serde_json::to_value(counts).unwrap(),
+        json!({"query_rows":"9007199254740993","marker_query_rows":"0","alias_query_rows":"64"})
+    );
     assert_eq!(owner.calls.len(), 1);
     assert_eq!(owner.calls[0].limit, 1);
-    assert_eq!(owner.calls[0].sql, EMPTY_LOOKUP_INVENTORY_SQL);
+    assert_eq!(owner.calls[0].sql, PROBE_INVENTORY_SQL);
     assert!(owner.calls[0].sql.contains("LEFT JOIN"), "all query rows remain counted when text is absent");
     assert!(!owner.calls[0].sql.contains("private-marker-canary"));
     assert!(matches!(&owner.calls[0].parameters[0], Parameter::Text(marker) if marker == "private-marker-canary"));
@@ -239,6 +240,7 @@ fn probe_result(index: usize, value: Val) -> Rec {
 async fn owned_one_row_setup_and_64_distinct_projected_reads_share_one_bounded_reader_and_exact_oracle() {
     let mut replies = vec![Ok(vec![options()]), Ok(vec![table_result(1, Val::Int(1))])];
     replies.extend((0..MAX_PROBES).map(|index| Ok(vec![probe_result(index, Val::Int(1))])));
+    replies.push(Ok(vec![inventory(68, 64, 64)]));
     replies.push(Ok(vec![])); // Existing flush.
     replies.push(Ok(rows())); // Original marker lookup and native identity decoder.
     let mut owner = FakeRead::new(replies).with_query_limit(70);
@@ -246,7 +248,10 @@ async fn owned_one_row_setup_and_64_distinct_projected_reads_share_one_bounded_r
     let identities =
         seed_and_resolve(&mut owner, &mut progress, MAX_PROBES, ProbePolicy::Collector, None).await.unwrap();
     assert_eq!(identities.len(), 64);
-    assert_eq!(owner.calls.len(), 68);
+    assert_eq!(owner.calls.len(), 69);
+    assert_eq!(progress.visibility_checks, 1);
+    assert_eq!(owner.calls[66].sql, PROBE_INVENTORY_SQL);
+    assert_eq!(owner.calls[67].sql, FLUSH_CAPTURE_SQL);
     assert_eq!(owner.calls[1].sql, OWNED_TABLE_SETUP_SQL);
     assert_eq!(owner.calls[1].limit, 1);
     assert_eq!(progress.owned_table_rows.as_deref(), Some("1"));
@@ -307,6 +312,7 @@ async fn one_and_sixteen_probes_use_the_same_table_decoder_and_exact_requested_n
     for count in [1, 16] {
         let mut replies = vec![Ok(vec![options()]), Ok(vec![table_result(1, Val::Int(1))])];
         replies.extend((0..count).map(|index| Ok(vec![probe_result(index, Val::Int(1))])));
+        replies.push(Ok(vec![inventory(count as i64, count as i64, count as i64)]));
         replies.push(Ok(vec![]));
         replies.push(Ok((0..count).rev().map(row).collect()));
         let mut owner = FakeRead::new(replies);
@@ -314,7 +320,7 @@ async fn one_and_sixteen_probes_use_the_same_table_decoder_and_exact_requested_n
         let identities =
             seed_and_resolve(&mut owner, &mut progress, count, ProbePolicy::Collector, None).await.unwrap();
         assert_eq!(identities.len(), count);
-        assert_eq!(owner.calls.len(), count + 4);
+        assert_eq!(owner.calls.len(), count + 5);
         assert_eq!(owner.calls.last().unwrap().limit, count + 1);
         assert_eq!(progress.unique_projections, count);
         assert_eq!(progress.unique_identities, count);
@@ -352,12 +358,14 @@ fn application_row(index: usize) -> Rec {
     )
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn owned_application_uses_one_real_table_probe_and_requires_actual_native_application_provenance() {
     let mut owner = FakeRead::new(vec![
         Ok(vec![options()]),
         Ok(vec![table_result(1, Val::Int(1))]),
         Ok(vec![probe_result(0, Val::Int(1))]),
+        Ok(vec![inventory(3, 0, 1)]),
+        Ok(vec![inventory(4, 1, 1)]),
         Ok(vec![]),
         Ok(vec![application_row(0)]),
     ]);
@@ -365,7 +373,13 @@ async fn owned_application_uses_one_real_table_probe_and_requires_actual_native_
     let identities =
         seed_and_resolve(&mut owner, &mut progress, 1, ProbePolicy::OwnedApplication, Some(&pool())).await.unwrap();
     assert_eq!(identities.len(), 1);
-    assert_eq!(owner.calls.len(), 5);
+    assert_eq!(owner.calls.len(), 7);
+    assert_eq!(progress.visibility_checks, 2);
+    for call in &owner.calls[3..5] {
+        assert_eq!(call.sql, PROBE_INVENTORY_SQL);
+        assert_eq!(call.parameters[0], owner.calls[6].parameters[0]);
+    }
+    assert_eq!(owner.calls[5].sql, FLUSH_CAPTURE_SQL);
     assert!(owner.calls[2].sql.contains("(SELECT id FROM dbo.culprit_owned_compile_probe)"));
     assert!(!owner.calls[2].sql.contains(crate::statement_origin::OWN_QUERY_MARKER));
     assert_eq!(owner.calls[2].limit, 1);
@@ -379,6 +393,47 @@ async fn owned_application_uses_one_real_table_probe_and_requires_actual_native_
         assert_eq!(rejected.failure, Some(SetupFailure::ProbeProvenance));
         assert_eq!(rejected.unique_identities, 0);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_markers_exhaust_the_setup_wait_without_reexecuting_the_probe_or_substituting_counts() {
+    let mut replies =
+        vec![Ok(vec![options()]), Ok(vec![table_result(1, Val::Int(1))]), Ok(vec![probe_result(0, Val::Int(1))])];
+    replies.extend((0..MAX_VISIBILITY_CHECKS).map(|_| Ok(vec![inventory(2, 0, 1)])));
+    replies.push(Ok(vec![])); // Flush.
+    replies.push(Ok(vec![])); // The only exact identity lookup.
+    replies.push(Ok(vec![inventory(3, 1, 1)])); // A later diagnostic cannot rescue an empty result.
+    let mut owner = FakeRead::new(replies);
+    let mut progress = SetupProgress::default();
+    let started = Instant::now();
+    let outcome = seed_and_resolve(&mut owner, &mut progress, 1, ProbePolicy::Collector, None).await;
+    assert!(outcome.is_err());
+    assert_eq!(progress.visibility_checks, MAX_VISIBILITY_CHECKS);
+    assert_eq!(started.elapsed(), VISIBILITY_INTERVAL * (MAX_VISIBILITY_CHECKS - 1) as u32);
+    assert_eq!(progress.probes_completed, 1);
+    assert_eq!(progress.lookup_rows, Some(0));
+    assert_eq!(progress.failure, Some(SetupFailure::PopulationCardinality));
+    assert_eq!(owner.calls.len(), 1 + FIXED_SETUP_QUERIES + MAX_VISIBILITY_CHECKS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancellation_during_visibility_wait_stops_same_owner_before_the_next_read() {
+    let mut owner = FakeRead::new(vec![Ok(vec![inventory(2, 0, 0)])]);
+    let mut progress = SetupProgress::default();
+    let cancellation = CancellationToken::new();
+    let wait = until_cancelled(&cancellation, await_visibility(&mut owner, "marker", 1, &mut progress));
+    let cancel = async {
+        tokio::time::sleep(VISIBILITY_INTERVAL / 2).await;
+        cancellation.cancel();
+    };
+    let (result, ()) = tokio::join!(wait, cancel);
+    assert_eq!(
+        result.unwrap_err().detail,
+        Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::Cancelled))
+    );
+    assert_eq!(owner.calls.len(), 1);
+    assert_eq!(progress.visibility_checks, 1);
+    assert!(!progress.flush_completed);
 }
 
 #[tokio::test]
