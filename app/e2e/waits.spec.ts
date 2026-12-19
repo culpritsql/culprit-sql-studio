@@ -47,6 +47,24 @@ test("independent native wait totals remain visible without contribution percent
   }
 });
 
+test("a failed waits download can be dismissed or retried without leaving the dashboard", async ({ page }) => {
+  await openConnection(page, "mssql-demo");
+  await page.route("**/src/views/ReportWaits.tsx*", (route) => route.abort(), { times: 1 });
+  const trigger = page.locator('[data-tile="waits"]');
+  await trigger.press("Enter");
+  const unavailable = page.getByRole("alertdialog", { name: "Culprit couldn’t load this view." });
+  await expect(unavailable).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await trigger.press("Enter");
+  await unavailable.getByRole("button", { name: "Try again" }).click();
+  const sheet = page.locator(".waits-sheet");
+  await expect(sheet.getByRole("tab", { selected: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
 test("The waits sheet keeps navigation local and returns focus to the dashboard", async ({ page }) => {
   await openConnection(page, "mssql-demo");
   const trigger = page.locator('[data-tile="waits"]');

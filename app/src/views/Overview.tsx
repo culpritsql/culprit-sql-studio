@@ -3,7 +3,8 @@ import { extractNativeJobs } from "./job-evidence";
 import { extractNativeActivityHistory, resolveNativeNodeHealthSummary } from "./health-evidence";
 import { JobComparisonContext } from "./report-evidence";
 import { GitCompareArrows, Search } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { WaitsPanel, WhatChanged } from "./deferred-panels";
+import { type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Category } from "../gen/Category";
 import type { ChangeRequest } from "../gen/ChangeRequest";
 import type { Finding } from "../gen/Finding";
@@ -51,10 +52,6 @@ function categoryLabel(category: Category): string {
 function categoryCounts(findings: Finding[]): { category: Category; count: number }[] {
   return CATEGORIES.map((category) => ({ category, count: findings.filter((f) => f.category === category).length })).filter((c) => c.count > 0);
 }
-
-// The waits and "What changed" panels load on first use, so Overview's first paint stays as light as before.
-const WaitsPanel = lazy(() => import("./ReportWaits"));
-const WhatChanged = lazy(() => import("../components/WhatChanged"));
 
 /** The recent period a request asks for, to show on the chart. */
 function requestedRange(request: ChangeRequest | null, end: number): Range | null {

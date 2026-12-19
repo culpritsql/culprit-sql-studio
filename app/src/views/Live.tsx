@@ -1,6 +1,7 @@
 import { databaseDeadlockGraphCount } from "../lib/deadlock-scope";
 import { Lock, Pause, Play } from "lucide-react";
-import { lazy, Suspense, useCallback, useRef, useState } from "react";
+import { Deadlocks, QueryProgressPanel } from "./deferred-panels";
+import { Suspense, useCallback, useRef, useState } from "react";
 import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { BlockingChains } from "../components/BlockingChains";
 import { SessionCensus } from "../components/SessionCensus";
@@ -28,11 +29,6 @@ import { DEADLOCK_GRAPHS_TAB, type LiveTab } from "../lib/live-tabs";
 import { canOpenDeadlocks, openLive } from "../lib/navigation";
 import { tabListKeys } from "../lib/keys";
 import { slot, withElements } from "../lib/message-parts";
-
-const Deadlocks = lazy(() => import("./Deadlocks"));
-
-// Per-operator progress of a running statement; loaded when a session is opened.
-const QueryProgressPanel = lazy(() => import("../components/QueryProgress").then((m) => ({ default: m.QueryProgressPanel })));
 
 /** Live for engines with sessions; for one without a server (SQLite) a calm word on where lock waits show instead. */
 export default function Live({ connection }: { connection: string }) {

@@ -3,8 +3,9 @@ import { deferredView } from "./components/deferredView";
 import { EngineBoundary, EngineRefusal } from "./components/EngineBoundary";
 import { t, useLanguage } from "./lib/i18n";
 import { ScanFailure, scanFailureSummary, scanNeedsVerification } from "./components/ScanFailure";
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
+import ApprovalDialog from "./components/ApprovalDialog";
 import { CommandPalette } from "./components/CommandPalette";
 import { ScreenshotButton } from "./components/ScreenshotButton";
 import { SignInDialog } from "./components/SignInDialog";
@@ -40,8 +41,6 @@ const Schema = deferredView(() => import("./views/Schema"));
 const Editor = deferredView(() => import("./views/Editor"));
 // Where a connection opens; its skeleton (and stylesheet) are in the main bundle so the grid never jumps.
 const Dashboard = deferredView(() => import("./views/Dashboard"));
-// Statements coding agents want to run; loaded after first paint, polls only in the desktop app.
-const ApprovalDialog = lazy(() => import("./components/ApprovalDialog"));
 const Archives = deferredView(() => import("./views/Archives"));
 const Plans = deferredView(() => import("./views/Plans"));
 
@@ -136,9 +135,7 @@ export function App() {
       {palette && <CommandPalette />}
       {!isArchiveWeb() && <>
         <SignInDialog />
-        <Suspense fallback={null}>
-          <ApprovalDialog />
-        </Suspense>
+        <ApprovalDialog />
       </>}
       {toast && <div className="toast">{toast}</div>}
     </div>

@@ -1,6 +1,7 @@
 import { Prose } from "@culpritsql/plan-viewer";
 import { GitCompareArrows, Radio } from "lucide-react";
-import { lazy, Suspense, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { WaitsPanel } from "./deferred-panels";
+import { Suspense, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { chartEvents } from "../components/ChangeTimeline";
 import { DashboardSkeleton, DEADLOCKS_TILE } from "../components/DashboardSkeleton";
 import { MarkButton } from "../components/MarkButton";
@@ -43,8 +44,6 @@ import {
   SignalsTile,
   StatisticsTile,
 } from "./dashboard/Tiles";
-
-const WaitsPanel = lazy(() => import("./ReportWaits"));
 
 /**
  * One database at a glance: fourteen tiles, each a plain sentence, a small honest picture and a door to the view that

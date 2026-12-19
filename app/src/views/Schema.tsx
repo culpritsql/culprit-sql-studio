@@ -1,5 +1,6 @@
 import { GitCompareArrows, Lightbulb, PanelLeftClose, PanelLeftOpen, Search, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { IndexAdvisor } from "./deferred-panels";
+import { Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Report } from "../gen/Report";
 import type { TableStat } from "../gen/TableStat";
 import { bytes, count, rowCount } from "../lib/format";
@@ -11,8 +12,6 @@ import { takeSchemaRequest } from "../lib/navigation";
 import { DriftPanel } from "../components/DriftPanel";
 import { SchemaTable } from "./SchemaTable";
 import { remember, rememberedAs } from "../lib/prefs";
-
-const IndexAdvisor = lazy(() => import("../components/IndexAdvisor"));
 
 type SortKey = "size" | "rows" | "name" | "findings";
 

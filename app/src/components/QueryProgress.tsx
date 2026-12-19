@@ -79,7 +79,7 @@ function ProgressOverlay({ p, hot, box }: { p: NodeProgress | undefined; hot: bo
  * doing the work right now, and (SQL Server) every operator's progress drawn on the plan. PostgreSQL and MySQL show the
  * plan and the engine's own progress reports for the commands that have them, and say plainly what they can't show.
  */
-export function QueryProgressPanel({ connection, session, onClose }: { connection: string; session: string; onClose: () => void }) {
+export default function QueryProgressPanel({ connection, session, onClose }: { connection: string; session: string; onClose: () => void }) {
   return <EngineBoundary key={JSON.stringify([connection, session])} onDismiss={onClose} dismissLabel={t("ui.common.close")}>
     <SessionProgress connection={connection} session={session} onClose={onClose} />
   </EngineBoundary>;
