@@ -72,10 +72,10 @@ pub(crate) async fn run(args: LogsArgs, out: &Out, roster: std::sync::Arc<culpri
         std::io::stdout().lock().write_all(&bytes).map_err(|_| Error::internal(t!("cli.output_failed")))?;
     } else {
         for line in native::log_lines(&analysis) {
-            println!("{line}");
+            out.line(format_args!("{line}"));
         }
         if !analysis.is_read_complete() {
-            println!("{}", t!("native_logs.cli.incomplete"));
+            out.line(t!("native_logs.cli.incomplete"));
         }
     }
     Ok(if analysis.is_read_complete() { 0 } else { 2 })

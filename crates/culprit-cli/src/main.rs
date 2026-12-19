@@ -527,7 +527,9 @@ fn entrypoint(cli: Cli, roster: std::sync::Arc<culprit_model::Roster>) -> ExitCo
                 return ExitCode::FAILURE;
             }
         };
-        match runtime.block_on(language.run_async(run(cli.command, &out, roster))) {
+        let command = runtime.block_on(language.run_async(run(cli.command, &out, roster)));
+        let delivery = out.flush();
+        match command.and_then(|code| delivery.map(|()| code)) {
             Ok(code) => ExitCode::from(code),
             Err(e) => {
                 out.operation_error(&e);

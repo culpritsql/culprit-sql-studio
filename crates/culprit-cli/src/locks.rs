@@ -55,22 +55,22 @@ pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8>
     }
     let Some(blocking) = live.blocking.as_ref().filter(|b| !b.chains.is_empty()) else {
         if live.blocking_incomplete() {
-            println!("{}", t!("cli.blocking.incomplete"));
+            out.line(t!("cli.blocking.incomplete"));
             for note in &live.notes {
-                println!("{}", t!("cli.live.limitation", note = note));
+                out.line(t!("cli.live.limitation", note = note));
             }
             return Ok(0);
         }
         let active = prepared.active_session_count();
-        println!("{}", t!("cli.blocking.none", n = active, count = active.to_string()));
+        out.line(t!("cli.blocking.none", n = active, count = active.to_string()));
         return Ok(0);
     };
     let policy = SqlDisclosure::redacted(prepared.engine());
     for chain in &blocking.chains {
-        println!("{}", out.bold(&chain.headline));
+        out.line(out.bold(&chain.headline));
         print_node(&chain.tree, out, policy, 0);
-        println!("  {}", out.dim(&chain.advice));
-        println!();
+        out.line(format_args!("  {}", out.dim(&chain.advice)));
+        out.line("");
     }
     Ok(0)
 }
@@ -111,7 +111,7 @@ fn node_line(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) -
 }
 
 fn print_node(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) {
-    println!("{}", node_line(node, out, policy, depth));
+    out.line(format_args!("{}", node_line(node, out, policy, depth)));
     for child in &node.children {
         print_node(child, out, policy, depth + 1);
     }
@@ -156,15 +156,15 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
         ..policy.advice_presentation()
     };
     let fixes = report.deadlocks.iter().map(|graph| graph.present_fixes(local)).collect::<Result<Vec<_>>>()?;
-    println!("{}", report_count_line(&report));
+    out.line(format_args!("{}", report_count_line(&report)));
     if !report.has_database_scope() {
-        println!("{}", out.dim(&t!("evidence.deadlocks.database_scope")));
+        out.line(out.dim(&t!("evidence.deadlocks.database_scope")));
     }
     if let Some(note) = &report.note {
-        println!("{}", out.dim(note));
+        out.line(out.dim(note));
     }
     for (d, fixes) in report.deadlocks.iter().zip(fixes) {
-        println!();
+        out.line("");
         print_deadlock(d, out, policy, fixes);
     }
     Ok(0)
@@ -222,8 +222,8 @@ fn print_deadlock(
     fixes: Vec<(&culprit_model::deadlock::DeadlockFix, Option<String>)>,
 ) {
     let when = d.at.as_deref().map(|t| format!("{} ", t.replace('T', " ").trim_end_matches('Z'))).unwrap_or_default();
-    println!("{}{}", out.dim(&when), out.bold(&d.headline));
-    println!("  {}", d.explanation);
+    out.line(format_args!("{}{}", out.dim(&when), out.bold(&d.headline)));
+    out.line(format_args!("  {}", d.explanation));
     for p in &d.processes {
         let rolled_back = t!("cli.deadlocks.rolled_back");
         let tag = if p.victim { out.red(&rolled_back) } else { " ".repeat(rolled_back.chars().count()) };
@@ -237,15 +237,15 @@ fn print_deadlock(
         .collect::<Vec<_>>()
         .join(" · ");
         let sql = single_line(p.statement.as_deref(), policy, DEADLOCK_SQL_CHARS);
-        println!("  {tag}  {who}");
+        out.line(format_args!("  {tag}  {who}"));
         if !sql.is_empty() {
-            println!("               {}", out.dim(&sql));
+            out.line(format_args!("               {}", out.dim(&sql)));
         }
     }
     for (i, (fix, sql)) in fixes.into_iter().enumerate() {
-        println!("  {}. {}: {}", i + 1, out.bold(&fix.title), fix.detail);
+        out.line(format_args!("  {}. {}: {}", i + 1, out.bold(&fix.title), fix.detail));
         if let Some(sql) = sql {
-            println!("     {sql}");
+            out.line(format_args!("     {sql}"));
         }
     }
 }

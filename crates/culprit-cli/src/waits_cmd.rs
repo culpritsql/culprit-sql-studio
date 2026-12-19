@@ -57,7 +57,7 @@ async fn sample_now(ws: &Workspace, args: WaitsArgs, out: &Out) -> Result<u8> {
     let engine = ws.roster().require(&sample.engine)?;
     let publication = wire::LiveSample::new(&sample, engine)?;
     match out.format() {
-        Format::Json => println!("{:#}", publication.local_json(&connection)),
+        Format::Json => out.value(&publication.local_json(&connection)),
         format => out.document(|writer| write_body(writer, format, &sample_text(&connection, &publication))),
     }
     Ok(0)
@@ -119,34 +119,34 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
                 out.value(&value);
             }
             format => out.document(|writer| {
-                write_body(writer, format, &report_text(name, pressure, waits.as_ref(), overview));
+                write_body(writer, format, &report_text(name, pressure, waits.as_ref(), overview))?;
                 for section in sections.iter() {
                     if format == Format::Md {
-                        let _ = writeln!(writer, "\n{}", section.markdown());
+                        writeln!(writer, "\n{}", section.markdown())?;
                     } else {
-                        let _ = writeln!(writer, "\n{}", section.text());
+                        writeln!(writer, "\n{}", section.text())?;
                     }
                 }
                 for fragment in history.iter() {
                     let text = culprit_workspace::presentation::native::query_history_fragment(fragment);
                     if format == Format::Md {
-                        let _ =
-                            writeln!(writer, "\n{}", culprit_model::presentation::section::markdown_text_block(&text));
+                        writeln!(writer, "\n{}", culprit_model::presentation::section::markdown_text_block(&text))?;
                     } else {
-                        let _ = writeln!(writer, "\n{text}");
+                        writeln!(writer, "\n{text}")?;
                     }
                 }
+                Ok(())
             }),
         }
         Ok(())
     })
 }
 
-fn write_body(writer: &mut dyn std::io::Write, format: Format, body: &str) {
+fn write_body(writer: &mut dyn std::io::Write, format: Format, body: &str) -> std::io::Result<()> {
     if format == Format::Md {
-        let _ = write!(writer, "{}", culprit_model::presentation::section::markdown_text_block(body));
+        write!(writer, "{}", culprit_model::presentation::section::markdown_text_block(body))
     } else {
-        let _ = write!(writer, "{body}");
+        write!(writer, "{body}")
     }
 }
 

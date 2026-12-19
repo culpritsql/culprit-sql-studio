@@ -370,7 +370,7 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
 
     match out.format() {
         Format::Json => out.value(&serde_json::to_value(&triage).map_err(|e| Error::internal(e.to_string()))?),
-        Format::Md | Format::Text => println!("{}", triage.pr_markdown),
+        Format::Md | Format::Text => out.line(format_args!("{}", triage.pr_markdown)),
         Format::Sarif => return Err(Error::invalid(t!("cli.no_sarif"))),
     }
     if !triage.lint_gate.passed {

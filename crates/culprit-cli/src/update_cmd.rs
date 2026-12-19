@@ -355,20 +355,20 @@ pub async fn run(args: UpdateArgs, out: &Out) -> Result<u8> {
                     "url": release.url(),
                 }));
             } else if available {
-                println!(
+                out.line(format_args!(
                     "{} {}",
                     t!("cli.update.available", latest = latest.to_string(), current = current.to_string()),
                     t!("cli.update.run")
-                );
+                ));
             } else {
-                println!("{}", up_to_date(&current, latest));
+                out.line(format_args!("{}", up_to_date(&current, latest)));
             }
         }
         Outcome::UpToDate { current, latest } => {
             if json {
                 out.value(&json!({ "updated": false, "current": current.to_string(), "latest": latest.to_string() }));
             } else {
-                println!("{}", up_to_date(&current, &latest));
+                out.line(format_args!("{}", up_to_date(&current, &latest)));
             }
         }
         Outcome::Updated { from, to, path } => {
@@ -380,7 +380,7 @@ pub async fn run(args: UpdateArgs, out: &Out) -> Result<u8> {
                     "path": path.display().to_string(),
                 }));
             } else {
-                println!(
+                out.line(format_args!(
                     "{}",
                     t!(
                         "cli.update.updated",
@@ -388,7 +388,7 @@ pub async fn run(args: UpdateArgs, out: &Out) -> Result<u8> {
                         to = to.to_string(),
                         path = path.display().to_string()
                     )
-                );
+                ));
             }
         }
     }

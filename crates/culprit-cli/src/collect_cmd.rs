@@ -316,19 +316,16 @@ async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_model::R
     } else if complete {
         out.done(&culprit_model::t!("collection.cli.complete", directory = directory.display().to_string()));
     } else {
-        println!(
-            "{}",
-            culprit_model::t!(
-                "collection.cli.incomplete",
-                manifest = if args.outbox.is_some() {
-                    directory.join("captures").join(&result.capture.observation_id).join("manifest.json")
-                } else {
-                    directory.join("manifest.json")
-                }
-                .display()
-                .to_string()
-            )
-        );
+        out.line(culprit_model::t!(
+            "collection.cli.incomplete",
+            manifest = if args.outbox.is_some() {
+                directory.join("captures").join(&result.capture.observation_id).join("manifest.json")
+            } else {
+                directory.join("manifest.json")
+            }
+            .display()
+            .to_string()
+        ));
     }
     Ok(if complete { 0 } else { 2 })
 }

@@ -91,12 +91,15 @@ impl Out {
                     parts.push(t!("cli.plan.reads", n = reads, count = format::count(reads)));
                 }
                 parts.push(t!("cli.plan.share_of_time"));
-                println!("{}", self.paint(DIM, &parts.join(" · ")));
+                self.line(self.paint(DIM, &parts.join(" · ")));
                 if let (Some(granted), Some(used)) = (s.memory_granted_kb.filter(|g| *g > 0.0), s.memory_used_kb) {
-                    println!("{}", self.paint(DIM, &t!("cli.plan.memory", used = kb(used), granted = kb(granted))));
+                    self.line(format_args!(
+                        "{}",
+                        self.paint(DIM, &t!("cli.plan.memory", used = kb(used), granted = kb(granted)))
+                    ));
                 }
                 if s.spilled {
-                    println!("{}", self.paint(YELLOW, &format!("⚠ {}", t!("cli.plan.spilled"))));
+                    self.line(self.paint(YELLOW, &format!("⚠ {}", t!("cli.plan.spilled"))));
                 }
             }
             (Some(_), None) => {
@@ -104,10 +107,10 @@ impl Out {
                     Some(at) => t!("cli.plan.last_run_at", at = at.as_str().replace('T', " ")),
                     None => t!("cli.plan.last_run"),
                 };
-                println!("{}", self.paint(DIM, &line));
+                self.line(self.paint(DIM, &line));
             }
             _ if !plan.weighed() => {
-                println!("{}", self.paint(DIM, &t!("cli.plan.access_path", kind = plan_kind(plan.kind))))
+                self.line(self.paint(DIM, &t!("cli.plan.access_path", kind = plan_kind(plan.kind))))
             }
             _ => {
                 let facts = plan.facts();
@@ -122,24 +125,24 @@ impl Out {
                         indexes = facts.virtual_indexes.join(", ")
                     )
                 };
-                println!("{}", self.paint(DIM, &line));
+                self.line(self.paint(DIM, &line));
             }
         }
         if let Some(s) = &summary {
             if let Some(granted) = s.memory_granted_kb
                 && s.memory_used_kb.is_none()
             {
-                println!("{}", t!("cli.plan.memory_granted", granted = kb(granted)));
+                self.line(t!("cli.plan.memory_granted", granted = kb(granted)));
             }
             if !s.triggers.is_empty() {
-                println!("{}", t!("cli.plan.triggers"));
+                self.line(t!("cli.plan.triggers"));
                 for trigger in &s.triggers {
                     let time = format::duration(trigger.time_ms);
                     let line = match trigger.calls {
                         Some(c) => t!("cli.plan.trigger_calls", time = time, n = c, count = format::count(c)),
                         None => time,
                     };
-                    println!("  {}: {line}", trigger.name);
+                    self.line(format_args!("  {}: {line}", trigger.name));
                 }
             }
         }
@@ -147,7 +150,7 @@ impl Out {
         let flagged: Vec<u32> = found.items.iter().filter_map(|i| i.nodes.first().copied()).collect();
         self.plan_node(input, &plan.root, 0, own.as_ref().zip(total_time), &flagged);
         if let Some((node, StepShare::MeasuredTime { share, own_ms })) = hottest_step_in(input.portable()) {
-            println!(
+            self.line(format_args!(
                 "{}",
                 self.paint(
                     DIM,
@@ -159,15 +162,15 @@ impl Out {
                         share = format::percent(share)
                     )
                 )
-            );
+            ));
         }
         // Shares of the estimated cost: why a step shows none ("—").
         if total_time.is_none()
             && let Some(note) = culprit_plans::export::shares_note_in(input.portable(), None)
         {
-            println!("{}", self.paint(DIM, &format!("   —  {note}")));
+            self.line(self.paint(DIM, &format!("   —  {note}")));
         }
-        print!("{insights}");
+        self.text(format_args!("{insights}"));
         Ok(())
     }
 
@@ -274,7 +277,7 @@ impl Out {
         let warnings: Vec<String> = node.warnings.iter().map(|w| w.label()).collect();
         let timing =
             own_ms.filter(|ms| *ms >= 0.5).map(|ms| format!(" · {}", format::duration(ms))).unwrap_or_default();
-        println!(
+        self.line(format_args!(
             "{pct_text}  {}{}  {}{}",
             "  ".repeat(depth),
             label,
@@ -284,7 +287,7 @@ impl Out {
             } else {
                 self.paint(YELLOW, &format!("  ⚠ {}", warnings.join(", ")))
             }
-        );
+        ));
         for child in &node.children {
             self.plan_node(input, child, depth + 1, time, flagged);
         }
@@ -314,9 +317,9 @@ impl Out {
             } else {
                 t!("cli.progress.unavailable", session = &progress.session)
             };
-            println!("{}", self.paint(DIM, &message));
+            self.line(self.paint(DIM, &message));
             if let Some(note) = &progress.note {
-                println!("{}", self.paint(DIM, note));
+                self.line(self.paint(DIM, note));
             }
             return;
         }
@@ -336,21 +339,26 @@ impl Out {
         if let Some(wait) = &progress.wait {
             head.push(t!("cli.progress.waiting_on", wait = wait));
         }
-        println!("{}", self.paint(BOLD, &head.join(" · ")));
+        self.line(self.paint(BOLD, &head.join(" · ")));
         if let Some(phase) = &progress.phase {
             let pct = progress.phase_percent.map(|p| format!(" · {}", format::percent(p))).unwrap_or_default();
-            println!("{phase}{pct}");
+            self.line(format_args!("{phase}{pct}"));
         }
         if let Some(estimate) = &progress.estimate {
             let pct = estimate.fraction();
-            println!("{} {}  {}", bar(pct, 24), format::percent(pct), self.paint(DIM, &estimate.basis()));
+            self.line(format_args!(
+                "{} {}  {}",
+                bar(pct, 24),
+                format::percent(pct),
+                self.paint(DIM, &estimate.basis())
+            ));
         }
         if let Some(report) = &progress.current_work_report {
-            println!("{}", culprit_workspace::presentation::native::current_request_work(report));
+            self.line(format_args!("{}", culprit_workspace::presentation::native::current_request_work(report)));
         }
         let Some(plan) = &progress.plan else {
             if let Some(note) = &progress.note {
-                println!("{}", self.paint(DIM, note));
+                self.line(self.paint(DIM, note));
             }
             return;
         };
@@ -358,7 +366,7 @@ impl Out {
             progress.nodes.iter().map(|n| (n.node_id, n)).collect();
         if let Some(hot) = progress.hot_node.and_then(|id| plan.nodes().into_iter().find(|n| n.id == id)) {
             let label = format!("{}{}", hot.op, hot.object.as_deref().map(|o| format!(" {o}")).unwrap_or_default());
-            println!("{}", self.paint(YELLOW, &t!("cli.progress.busiest", step = label)));
+            self.line(self.paint(YELLOW, &t!("cli.progress.busiest", step = label)));
         }
         fn visit(
             out: &Out,
@@ -418,14 +426,14 @@ impl Out {
                     )
                 ),
             };
-            println!("{line}");
+            out.line(line);
             for child in &node.children {
                 visit(out, child, depth + 1, by_id);
             }
         }
         visit(self, &plan.root, 0, &by_id);
         if let Some(note) = &progress.note {
-            println!("{}", self.paint(DIM, note));
+            self.line(self.paint(DIM, note));
         }
     }
 
@@ -436,22 +444,26 @@ impl Out {
         let blocked: Vec<_> = live.sessions.iter().filter(|s| s.blocked_by.is_some()).collect();
         if blocked.is_empty() {
             if live.blocking_incomplete() {
-                println!("{}", t!("cli.live.no_blocker"));
+                self.line(t!("cli.live.no_blocker"));
             } else {
-                println!("{}", t!("cli.live.no_blocking"));
+                self.line(t!("cli.live.no_blocking"));
             }
         } else {
             let n = blocked.len();
-            println!("{} {}", self.paint(RED, "!"), t!("cli.live.blocked", n = n, count = n.to_string()));
+            self.line(format_args!(
+                "{} {}",
+                self.paint(RED, "!"),
+                t!("cli.live.blocked", n = n, count = n.to_string())
+            ));
         }
         for note in &live.notes {
-            println!("{}", t!("cli.live.limitation", note = note));
+            self.line(t!("cli.live.limitation", note = note));
         }
         if let Some(census) = &live.session_census {
-            println!("{}", census.summary);
+            self.line(format_args!("{}", census.summary));
         }
         for s in &live.sessions {
-            println!(
+            self.line(format_args!(
                 "{:>6}  {:<10} {:>9}  {}{}  {}",
                 s.id,
                 s.state,
@@ -468,7 +480,7 @@ impl Out {
                     .chars()
                     .take(80)
                     .collect::<String>()
-            );
+            ));
         }
     }
 
@@ -476,7 +488,7 @@ impl Out {
         if self.format == Format::Json {
             return self.json(&json!(rs));
         }
-        println!("{}", rs.columns.join("\t"));
+        self.line(format_args!("{}", rs.columns.join("\t")));
         for row in &rs.rows {
             let cells: Vec<String> = row
                 .iter()
@@ -486,7 +498,7 @@ impl Out {
                     other => other.to_string(),
                 })
                 .collect();
-            println!("{}", cells.join("\t"));
+            self.line(format_args!("{}", cells.join("\t")));
         }
         let tail = if rs.columns.is_empty() {
             rs.messages.join(" ")
@@ -498,7 +510,7 @@ impl Out {
                 t!("cli.result.rows", n = n, count = n.to_string())
             }
         };
-        println!("{}", self.paint(DIM, &format!("{tail} · {}", format::duration(rs.elapsed_ms))));
+        self.line(self.paint(DIM, &format!("{tail} · {}", format::duration(rs.elapsed_ms))));
     }
 
     pub fn catalog(&self, catalog: &culprit_workspace::catalog::Catalog) {
@@ -507,16 +519,16 @@ impl Out {
         }
         for t in &catalog.tables {
             let cols: Vec<String> = t.columns.iter().map(|c| format!("{} {}", c.name, c.data_type)).collect();
-            println!(
+            self.line(format_args!(
                 "{}.{}{}  {}",
                 t.schema,
                 self.paint(BOLD, &t.name),
                 if t.view { format!(" {}", t!("cli.catalog.view")) } else { String::new() },
                 self.paint(DIM, &cols.join(", "))
-            );
+            ));
         }
         if !catalog.databases.is_empty() {
-            println!("{}", self.paint(DIM, &t!("cli.catalog.databases", databases = catalog.databases.join(", "))));
+            self.line(self.paint(DIM, &t!("cli.catalog.databases", databases = catalog.databases.join(", "))));
         }
     }
 
@@ -525,14 +537,14 @@ impl Out {
             return self.json(&json!({ "queries": queries }));
         }
         if queries.is_empty() {
-            println!("{} {}", t!("cli.saved.none"), t!("cli.saved.save_one"));
+            self.line(format_args!("{} {}", t!("cli.saved.none"), t!("cli.saved.save_one")));
         }
         for q in queries {
             let first = q.sql.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
             let target = q.connection.as_deref().map(|c| format!("  ·  {c}")).unwrap_or_default();
-            println!("{}{}", self.paint(BOLD, &q.name), self.paint(DIM, &target));
+            self.line(format_args!("{}{}", self.paint(BOLD, &q.name), self.paint(DIM, &target)));
             let first: String = first.chars().take(100).collect();
-            println!("  {}", self.paint(DIM, &first));
+            self.line(format_args!("  {}", self.paint(DIM, &first)));
         }
     }
 
@@ -540,11 +552,11 @@ impl Out {
         if self.format == Format::Json {
             return self.json(&json!(query));
         }
-        println!("{}", self.paint(BOLD, &query.name));
+        self.line(self.paint(BOLD, &query.name));
         if let Some(description) = &query.description {
-            println!("{}", self.paint(DIM, description));
+            self.line(self.paint(DIM, description));
         }
-        println!("{}", query.sql.trim());
+        self.line(format_args!("{}", query.sql.trim()));
     }
 
     pub fn index_advice(&self, report: &ResolvedReport<'_>) -> culprit_model::error::Result<()> {
@@ -557,7 +569,7 @@ impl Out {
         let policy = SqlDisclosure::redacted(report.snapshot().engine());
         let indent =
             |text: &str, prefix: &str| text.lines().map(|l| format!("{prefix}{l}")).collect::<Vec<_>>().join("\n");
-        println!(
+        self.line(format_args!(
             "{}  {}",
             self.paint(BOLD, &t!("cli.indexes.title", connection = &a.connection)),
             self.paint(
@@ -568,12 +580,15 @@ impl Out {
                     t!("cli.indexes.counted", counters = &a.counters)
                 },
             )
-        );
+        ));
         if a.candidates.is_empty() && a.cleanups.is_empty() && a.tables.is_empty() {
-            println!("\n{}", t!("cli.indexes.nothing"));
+            self.line(format_args!("\n{}", t!("cli.indexes.nothing")));
         }
         if !a.candidates.is_empty() {
-            println!("\n{}", self.paint(BOLD, &t!("cli.indexes.add", count = a.candidates.len().to_string())));
+            self.line(format_args!(
+                "\n{}",
+                self.paint(BOLD, &t!("cli.indexes.add", count = a.candidates.len().to_string()))
+            ));
             for (n, c) in a.candidates.iter().enumerate() {
                 let weight = match (c.db_time_share, c.queries.len()) {
                     (Some(share), q) if q > 0 => {
@@ -588,26 +603,29 @@ impl Out {
                 } else {
                     t!("cli.indexes.index_include", table = table, keys = keys, columns = c.include.join(", "))
                 };
-                println!("  {:>2}  {}  {}", n + 1, self.paint(BOLD, &index), self.paint(DIM, &weight));
-                println!("{}", indent(&c.reason, "      "));
+                self.line(format_args!("  {:>2}  {}  {}", n + 1, self.paint(BOLD, &index), self.paint(DIM, &weight)));
+                self.line(format_args!("{}", indent(&c.reason, "      ")));
                 if let Some(w) = &c.widens {
-                    println!("{}", self.paint(DIM, &format!("      {}", t!("cli.indexes.widens", index = w))));
+                    self.line(self.paint(DIM, &format!("      {}", t!("cli.indexes.widens", index = w))));
                 }
                 if c.requests.len() > 1 {
                     let n = c.requests.len();
                     let merges = t!("cli.indexes.merges", n = n, count = n.to_string());
-                    println!("{}", self.paint(DIM, &format!("      {merges}")));
+                    self.line(self.paint(DIM, &format!("      {merges}")));
                 }
                 if let Some(sql) = &c.sql {
-                    println!("{}", self.paint(BLUE, &indent(&policy.present_suggested(sql)?, "      ")));
+                    self.line(self.paint(BLUE, &indent(&policy.present_suggested(sql)?, "      ")));
                 }
                 if let Some(cost) = &c.write_cost {
-                    println!("{}", self.paint(DIM, &format!("      {cost}")));
+                    self.line(self.paint(DIM, &format!("      {cost}")));
                 }
             }
         }
         if !a.cleanups.is_empty() {
-            println!("\n{}", self.paint(BOLD, &t!("cli.indexes.clean_up", count = a.cleanups.len().to_string())));
+            self.line(format_args!(
+                "\n{}",
+                self.paint(BOLD, &t!("cli.indexes.clean_up", count = a.cleanups.len().to_string()))
+            ));
             for c in &a.cleanups {
                 let kind = match c.kind {
                     CleanupKind::Duplicate => t!("cli.indexes.kind.duplicate"),
@@ -615,33 +633,36 @@ impl Out {
                     CleanupKind::Overlap => t!("cli.indexes.kind.overlaps"),
                     CleanupKind::Unused => t!("cli.indexes.kind.unused"),
                 };
-                println!(
+                self.line(format_args!(
                     "  {}  {}  {}",
                     self.paint(YELLOW, &format!("{kind:<9}")),
                     self.paint(BOLD, &format!("{}.{}.{}", c.schema, c.table, c.index)),
                     self.paint(DIM, &c.size_bytes.map(format::bytes).unwrap_or_default())
-                );
-                println!("{}", indent(&c.reason, "             "));
+                ));
+                self.line(format_args!("{}", indent(&c.reason, "             ")));
                 if let Some(sql) = &c.sql {
-                    println!("{}", self.paint(BLUE, &indent(&policy.present_suggested(sql)?, "             ")));
+                    self.line(self.paint(BLUE, &indent(&policy.present_suggested(sql)?, "             ")));
                 }
             }
         }
         if !a.tables.is_empty() {
-            println!("\n{}", self.paint(BOLD, &t!("cli.indexes.tables", count = a.tables.len().to_string())));
+            self.line(format_args!(
+                "\n{}",
+                self.paint(BOLD, &t!("cli.indexes.tables", count = a.tables.len().to_string()))
+            ));
             for t in &a.tables {
-                println!("  {}  {}", self.paint(BOLD, &format!("{}.{}", t.schema, t.table)), t.reason);
+                self.line(format_args!("  {}  {}", self.paint(BOLD, &format!("{}.{}", t.schema, t.table)), t.reason));
             }
         }
         if !a.rewrites.is_empty() {
             // Projected with the rest of the advice: each statement is a bounded one-line preview.
-            println!("\n{}", self.paint(DIM, &t!("view.advisor.note.rewrites")));
+            self.line(format_args!("\n{}", self.paint(DIM, &t!("view.advisor.note.rewrites"))));
             for query in &a.rewrites {
-                println!("  {}", query.text);
+                self.line(format_args!("  {}", query.text));
             }
         }
         for note in &a.notes {
-            println!("\n{}", self.paint(DIM, note));
+            self.line(format_args!("\n{}", self.paint(DIM, note)));
         }
         Ok(())
     }

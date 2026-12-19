@@ -1,6 +1,5 @@
 //! Commands for coding agents: the MCP server, per-connection agent access, the audit log and `agent init`.
 
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -174,10 +173,9 @@ pub fn audit(ws: &Workspace, args: AuditArgs, out: &Out) -> Result<u8> {
         return Ok(0);
     }
     if entries.is_empty() {
-        println!("{} {}", culprit_model::t!("cli.audit.none"), culprit_model::t!("cli.audit.how"));
+        out.line(format_args!("{} {}", culprit_model::t!("cli.audit.none"), culprit_model::t!("cli.audit.how")));
         return Ok(0);
     }
-    let mut stdout = std::io::stdout().lock();
     for e in entries {
         let outcome = match e.outcome {
             AuditOutcome::Ok => culprit_model::t!("cli.audit.ok"),
@@ -186,8 +184,7 @@ pub fn audit(ws: &Workspace, args: AuditArgs, out: &Out) -> Result<u8> {
         };
         let sql = e.sql.as_deref().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
         let detail = if sql.is_empty() { e.message.unwrap_or_default() } else { sql };
-        let _ = writeln!(
-            stdout,
+        out.line(format_args!(
             "{}  {:<14} {:<16} {:<18} {:<6} {:>7}  {}",
             e.ts.get(..19).unwrap_or(&e.ts).replace('T', " "),
             e.client.chars().take(14).collect::<String>(),
@@ -196,9 +193,9 @@ pub fn audit(ws: &Workspace, args: AuditArgs, out: &Out) -> Result<u8> {
             outcome,
             culprit_model::format::duration(e.duration_ms),
             detail.chars().take(100).collect::<String>()
-        );
+        ));
         for index in e.with_indexes.iter().flatten() {
-            let _ = writeln!(stdout, "    {}", index.split_whitespace().collect::<Vec<_>>().join(" "));
+            out.line(format_args!("    {}", index.split_whitespace().collect::<Vec<_>>().join(" ")));
         }
     }
     Ok(0)
@@ -219,10 +216,14 @@ pub async fn agent(ws: &Workspace, command: AgentCommand, out: &Out) -> Result<u
                 return Ok(0);
             }
             for f in &report.files {
-                println!("{:<9} {}", f.action, f.path);
+                out.line(format_args!("{:<9} {}", f.action, f.path));
             }
             if !args.no_mcp {
-                println!("\n{} {}", culprit_model::t!("cli.agent.claude_code"), culprit_model::t!("cli.agent.others"));
+                out.line(format_args!(
+                    "\n{} {}",
+                    culprit_model::t!("cli.agent.claude_code"),
+                    culprit_model::t!("cli.agent.others")
+                ));
             }
             Ok(0)
         }

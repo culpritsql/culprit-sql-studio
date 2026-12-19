@@ -34,6 +34,7 @@ pub(super) async fn run(ws: &Workspace, args: LiveArgs, out: &Out) -> Result<u8>
         loop {
             let progress = source.query_progress(session, first || !args.watch).await?;
             out.query_progress(&progress, !first, ws.roster(), || source.identity_masker())?;
+            out.flush()?;
             if !args.watch || progress.running == Some(false) {
                 return Ok(0);
             }

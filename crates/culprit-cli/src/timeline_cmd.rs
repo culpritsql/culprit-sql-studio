@@ -72,14 +72,14 @@ pub fn mark(ws: &Workspace, args: MarkArgs, out: &Out) -> Result<u8> {
         if out.format() == Format::Json {
             out.value(&json!(marks));
         } else if marks.is_empty() {
-            println!(
+            out.line(format_args!(
                 "{} {}",
                 t!("cli.mark.none", connection = &args.connection),
                 t!("cli.mark.add_one", command = format!("culprit mark {} deploy v1.4.2", args.connection))
-            );
+            ));
         } else {
             for m in &marks {
-                println!("{}  {}  {}", out.dim(&m.id), short_time(&m.at), m.text);
+                out.line(format_args!("{}  {}  {}", out.dim(&m.id), short_time(&m.at), m.text));
             }
         }
         return Ok(0);
@@ -89,7 +89,7 @@ pub fn mark(ws: &Workspace, args: MarkArgs, out: &Out) -> Result<u8> {
         if out.format() == Format::Json {
             out.value(&json!({ "removed": removed }));
         } else {
-            println!("{}", t!("cli.mark.removed", text = &removed.text, connection = &args.connection));
+            out.line(t!("cli.mark.removed", text = &removed.text, connection = &args.connection));
         }
         return Ok(0);
     }
@@ -101,13 +101,13 @@ pub fn mark(ws: &Workspace, args: MarkArgs, out: &Out) -> Result<u8> {
     if out.format() == Format::Json {
         out.value(&json!(mark));
     } else {
-        println!(
+        out.line(format_args!(
             "{} {}",
             t!("cli.mark.marked", connection = &args.connection, at = short_time(&mark.at), text = &mark.text),
             out.dim(&format!("({})", mark.id))
-        );
+        ));
         let command = format!("culprit changes {} --since {}", args.connection, mark.at);
-        println!("{}", out.dim(&t!("cli.mark.compare", command = command)));
+        out.line(out.dim(&t!("cli.mark.compare", command = command)));
     }
     Ok(0)
 }
@@ -124,19 +124,19 @@ pub async fn events(ws: &Workspace, args: PeriodArgs, out: &Out) -> Result<u8> {
 
 fn print_events(log: &EventLog, out: &Out) {
     let (from, to) = culprit_model::changes::range_times(&log.start, &log.end);
-    println!("{}", out.bold(&t!("cli.events.title", connection = &log.connection, from = from, to = to)));
+    out.line(out.bold(&t!("cli.events.title", connection = &log.connection, from = from, to = to)));
     if log.events.is_empty() {
-        println!("{}", t!("cli.events.nothing"));
+        out.line(t!("cli.events.nothing"));
     }
     for e in log.events.iter().filter(|e| !e.minor) {
         print_event(e, out);
     }
     let minor = log.events.iter().filter(|e| e.minor).count();
     if minor > 0 {
-        println!("{}", out.dim(&t!("cli.events.minor", n = minor, count = minor.to_string())));
+        out.line(out.dim(&t!("cli.events.minor", n = minor, count = minor.to_string())));
     }
     for note in &log.notes {
-        println!("{}", out.dim(note));
+        out.line(out.dim(note));
     }
 }
 
@@ -166,9 +166,9 @@ fn print_event(e: &ChangeEvent, out: &Out) {
         (EventSource::Scans, _) => format!(" · {}", t!("cli.events.between_scans")),
         _ => String::new(),
     };
-    println!("{tag} {}  {}", e.title, out.dim(&format!("{}{source}", e.when())));
+    out.line(format_args!("{tag} {}  {}", e.title, out.dim(&format!("{}{source}", e.when()))));
     if let Some(detail) = &e.detail {
-        println!("         {}", out.dim(detail.text()));
+        out.line(format_args!("         {}", out.dim(detail.text())));
     }
 }
 
@@ -198,15 +198,20 @@ pub async fn cloud(ws: &Workspace, args: PeriodArgs, out: &Out) -> Result<u8> {
 
 fn print_cloud(s: &CloudSignals, out: &Out) {
     let tier = s.tier.as_deref().map(|t| format!(" · {t}")).unwrap_or_default();
-    println!("{}", out.bold(&format!("{} · {}{tier}", s.service, s.resource)));
-    println!("{}\n", s.summary);
+    out.line(out.bold(&format!("{} · {}{tier}", s.service, s.resource)));
+    out.line(format_args!("{}\n", s.summary));
     for e in &s.episodes {
         let until = if e.ongoing { t!("cli.cloud.now") } else { short_time(&e.end) };
-        println!("{} {}  {}", out.red("●"), e.title, out.dim(&format!("{} → {until}", short_time(&e.start))));
-        println!("  {}", out.dim(&e.detail));
+        out.line(format_args!(
+            "{} {}  {}",
+            out.red("●"),
+            e.title,
+            out.dim(&format!("{} → {until}", short_time(&e.start)))
+        ));
+        out.line(format_args!("  {}", out.dim(&e.detail)));
     }
     if !s.episodes.is_empty() {
-        println!();
+        out.line("");
     }
     for series in &s.series {
         let Some(stats) = series.summary_stats() else {
@@ -223,16 +228,16 @@ fn print_cloud(s: &CloudSignals, out: &Out) {
         };
         let worst_word = if series.floor { t!("cli.cloud.min") } else { t!("cli.cloud.max") };
         let limit = series.limit_label.as_deref().map(|l| format!(" · {l}")).unwrap_or_default();
-        println!(
+        out.line(format_args!(
             "  {:<24} {} {:<10} {worst_word} {}{}",
             series.label,
             t!("cli.cloud.avg"),
             show(stats.mean),
             show(stats.worst),
             out.dim(&limit)
-        );
+        ));
     }
     for note in &s.notes {
-        println!("{}", out.dim(note));
+        out.line(out.dim(note));
     }
 }

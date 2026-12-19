@@ -102,13 +102,13 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
         Format::Md => {
             // Workspace already applied the requested disclosure using the selected report identities.
             let rendered = export::verification_markdown(&v, &ExportOptions { redact: false, ..Default::default() });
-            print!("{rendered}");
+            out.text(format_args!("{rendered}"));
         }
         Format::Text => {
             let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
             let paint =
                 |code: &str, text: &str| if color { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_string() };
-            println!("{}", paint("1", &v.summary));
+            out.line(format_args!("{}", paint("1", &v.summary)));
             for f in v.findings.iter().chain(v.new_findings.iter()) {
                 let (mark, code) = match f.status {
                     VerifyStatus::Fixed => (format!("✓ {:<7}", t!("cli.verify.fixed")), "32"),
@@ -122,13 +122,13 @@ pub async fn verify(ws: &Workspace, args: VerifyArgs, out: &Out) -> Result<u8> {
                     (_, Some(a)) => format!("  {a}"),
                     _ => String::new(),
                 };
-                println!("  {} {}{}", paint(code, &mark), f.title, paint("2", &impact));
+                out.line(format_args!("  {} {}{}", paint(code, &mark), f.title, paint("2", &impact)));
                 if let Some(note) = &f.note {
-                    println!("              {}", paint("2", note));
+                    out.line(format_args!("              {}", paint("2", note)));
                 }
             }
             let (before, after) = culprit_model::changes::range_times(&v.before_taken_at, &v.after_taken_at);
-            println!("{}", paint("2", &t!("cli.verify.scans", before = before, after = after)));
+            out.line(format_args!("{}", paint("2", &t!("cli.verify.scans", before = before, after = after))));
         }
     }
     Ok(verification_exit(&v, &args.ids))
@@ -231,10 +231,11 @@ pub fn write_file(file: &ExportFile, path: Option<&PathBuf>, private: bool, out:
             eprintln!("{}", t!("cli.wrote", path = path.display().to_string()));
         }
         None => out.document(|writer| {
-            let _ = writer.write_all(file.contents.as_bytes());
+            writer.write_all(file.contents.as_bytes())?;
             if !file.contents.ends_with('\n') {
-                let _ = writeln!(writer);
+                writeln!(writer)?;
             }
+            Ok(())
         }),
     }
     Ok(0)

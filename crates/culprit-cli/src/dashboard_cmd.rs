@@ -117,7 +117,7 @@ fn print_dashboard(mut dashboard: Dashboard, out: &Out, roster: &culprit_model::
         Format::Json | Format::Sarif => {
             out.value(&culprit_model::present_json_value(&dashboard, policy.advice_presentation())?)
         }
-        Format::Md => print_markdown(&dashboard, policy)?,
+        Format::Md => print_markdown(&dashboard, out, policy)?,
         Format::Text => print_text(&dashboard, out, policy)?,
     }
     Ok(())
@@ -179,74 +179,79 @@ fn coverage(d: &Dashboard) -> Option<&str> {
 const PAD: usize = 18;
 
 fn print_text(d: &Dashboard, out: &Out, policy: culprit_model::disclosure::SqlDisclosure) -> Result<()> {
-    println!("{}", out.bold(&format!("{} · {} · {}", d.connection, d.product, d.database)));
+    out.line(out.bold(&format!("{} · {} · {}", d.connection, d.product, d.database)));
     let scanned = age(&d.taken_at).map(|a| culprit_model::t!("cli.dashboard.scanned", age = a)).unwrap_or_default();
     let under = [coverage(d).unwrap_or_default().to_owned(), crate::output::environment_word(d.environment), scanned]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-    println!("{}", out.dim(&under));
-    println!();
+    out.line(out.dim(&under));
+    out.line("");
     if d.attention.is_empty() {
-        println!("{}", d.headline);
+        out.line(format_args!("{}", d.headline));
     } else {
-        println!("{} {}", out.bold(&culprit_model::t!("cli.dashboard.needs_a_look")), d.headline);
+        out.line(format_args!("{} {}", out.bold(&culprit_model::t!("cli.dashboard.needs_a_look")), d.headline));
     }
     let indent = " ".repeat(PAD + 2);
     for tile in &d.tiles {
-        println!();
-        println!("{} {}{}", mark(out, tile.status), out.bold(&format!("{:<PAD$}", tile.title)), tile.takeaway);
+        out.line("");
+        out.line(format_args!(
+            "{} {}{}",
+            mark(out, tile.status),
+            out.bold(&format!("{:<PAD$}", tile.title)),
+            tile.takeaway
+        ));
         // A public takeaway already contains the numbers. Keep the existing query handles
         // for drill-down without printing a row of placeholders for the withheld subjects.
         for id in tile.items.iter().take(3).filter_map(|item| item.query_id.as_deref()) {
-            println!("{indent}· {}", out.dim(&culprit_model::t!("cli.dashboard.id", id = id)));
+            out.line(format_args!("{indent}· {}", out.dim(&culprit_model::t!("cli.dashboard.id", id = id))));
         }
         if let Some(sql) = &tile.fix_sql {
             let sql = policy.present_suggested(sql)?;
             // Settings files and multi-line statements keep the tile's indent on every line.
             for line in sql.lines() {
-                println!("{indent}{}", out.blue(line));
+                out.line(format_args!("{indent}{}", out.blue(line)));
             }
         }
         if let Some(next) = &tile.next {
-            println!("{indent}{}", out.dim(&format!("→ {next}")));
+            out.line(format_args!("{indent}{}", out.dim(&format!("→ {next}"))));
         }
     }
     Ok(())
 }
 
-fn print_markdown(d: &Dashboard, policy: culprit_model::disclosure::SqlDisclosure) -> Result<()> {
-    println!("## {} · {}", d.connection, d.product);
-    println!();
+fn print_markdown(d: &Dashboard, out: &Out, policy: culprit_model::disclosure::SqlDisclosure) -> Result<()> {
+    out.line(format_args!("## {} · {}", d.connection, d.product));
+    out.line("");
     if let Some(coverage) = coverage(d) {
         let when = culprit_model::changes::dated_time(&d.taken_at);
-        println!("_{}_", culprit_model::t!("cli.dashboard.coverage", coverage = coverage, when = when));
-        println!();
+        out.line(format_args!("_{}_", culprit_model::t!("cli.dashboard.coverage", coverage = coverage, when = when)));
+        out.line("");
     }
     if d.attention.is_empty() {
-        println!("{}", d.headline);
+        out.line(format_args!("{}", d.headline));
     } else {
-        println!("**{}** {}", culprit_model::t!("cli.dashboard.needs_a_look"), d.headline);
+        out.line(format_args!("**{}** {}", culprit_model::t!("cli.dashboard.needs_a_look"), d.headline));
     }
-    println!();
+    out.line("");
     for tile in &d.tiles {
         if tile.metrics.is_empty() {
-            println!("- **{}** — {}", tile.title, tile.takeaway);
+            out.line(format_args!("- **{}** — {}", tile.title, tile.takeaway));
         } else {
-            println!("- **{}** ({}) — {}", tile.title, status_word(tile.status), tile.takeaway);
+            out.line(format_args!("- **{}** ({}) — {}", tile.title, status_word(tile.status), tile.takeaway));
         }
         if let Some(sql) = &tile.fix_sql {
             let sql = policy.present_suggested(sql)?;
             if sql.contains('\n') {
-                println!();
-                println!("  ```");
+                out.line("");
+                out.line(format_args!("  ```"));
                 for line in sql.lines() {
-                    println!("  {line}");
+                    out.line(format_args!("  {line}"));
                 }
-                println!("  ```");
+                out.line(format_args!("  ```"));
             } else {
-                println!("  `{sql}`");
+                out.line(format_args!("  `{sql}`"));
             }
         }
     }

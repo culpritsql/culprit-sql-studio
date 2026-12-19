@@ -147,26 +147,26 @@ impl Out {
                     }
                 }
             }
-            print!("{md}");
+            self.text(format_args!("{md}"));
             return Ok(());
         }
-        println!("{}", self.paint(BOLD, &report.summary.headline));
+        self.line(self.paint(BOLD, &report.summary.headline));
         for (i, (f, annotation)) in report.findings.iter().zip(annotations).enumerate() {
-            println!();
-            println!(
+            self.line("");
+            self.line(format_args!(
                 "{:>3}  {}  {}  {}",
                 i + 1,
                 self.severity_mark(f.severity),
                 self.paint(BOLD, &f.title),
                 self.paint(DIM, &format!("· {}", f.impact.label))
-            );
-            println!("       {}  {}:{}", self.paint(DIM, &f.id), annotation.uri, annotation.line);
-            println!("       {}", f.summary);
+            ));
+            self.line(format_args!("       {}  {}:{}", self.paint(DIM, &f.id), annotation.uri, annotation.line));
+            self.line(format_args!("       {}", f.summary));
             if let Some(fix) = &f.fix {
-                println!("       {} {}", self.paint(BOLD, &t!("cli.fix")), fix.summary);
+                self.line(format_args!("       {} {}", self.paint(BOLD, &t!("cli.fix")), fix.summary));
                 if let Some(sql) = &fix.sql {
                     for line in target.present_suggested(sql)?.lines() {
-                        println!("           {}", self.paint(BLUE, line));
+                        self.line(format_args!("           {}", self.paint(BLUE, line)));
                     }
                 }
             }

@@ -1,3 +1,4 @@
+mod delivery;
 mod diff;
 pub(crate) mod disclosure;
 pub(crate) mod lint;
@@ -136,8 +137,7 @@ fn report_json<'a>(report: &'a Report, report_path: Option<&'a Path>) -> impl se
 pub struct Out {
     pub(super) format: Format,
     color: bool,
-    #[cfg(test)]
-    capture: Option<std::fs::File>,
+    delivery: delivery::Delivery,
 }
 
 pub(super) struct Style(&'static str);
@@ -152,25 +152,29 @@ pub(super) const GREEN: Style = Style("32");
 impl Out {
     pub fn new(format: Format) -> Out {
         let color = format == Format::Text && std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
-        Self {
-            format,
-            color,
-            #[cfg(test)]
-            capture: None,
-        }
+        Self { format, color, delivery: delivery::Delivery::stdout() }
     }
 
     #[cfg(test)]
     pub(super) fn plain(format: Format, capture: Option<std::fs::File>) -> Self {
-        Self { format, color: false, capture }
+        let delivery = capture.map_or_else(delivery::Delivery::stdout, delivery::Delivery::capture);
+        Self { format, color: false, delivery }
     }
 
-    pub(super) fn document(&self, render: impl FnOnce(&mut dyn Write)) {
-        #[cfg(test)]
-        if let Some(mut file) = self.capture.as_ref() {
-            return render(&mut file);
-        }
-        render(&mut std::io::stdout().lock());
+    pub(super) fn document(&self, render: impl FnOnce(&mut dyn Write) -> std::io::Result<()>) {
+        self.delivery.write(render);
+    }
+
+    pub(super) fn line(&self, text: impl std::fmt::Display) {
+        self.document(|writer| writeln!(writer, "{text}"));
+    }
+
+    pub(super) fn text(&self, text: impl std::fmt::Display) {
+        self.document(|writer| write!(writer, "{text}"));
+    }
+
+    pub(super) fn flush(&self) -> culprit_model::Result<()> {
+        self.delivery.flush()
     }
 
     pub(super) fn paint(&self, style: Style, text: &str) -> String {
@@ -225,8 +229,8 @@ impl Out {
 
     pub(super) fn json(&self, value: &impl serde::Serialize) {
         self.document(|writer| {
-            let _ = serde_json::to_writer_pretty(&mut *writer, value);
-            let _ = writeln!(writer);
+            serde_json::to_writer_pretty(&mut *writer, value)?;
+            writeln!(writer)
         });
     }
 
@@ -249,7 +253,7 @@ impl Out {
     pub fn done_with_warnings(&self, message: &str, warnings: &[String]) {
         match self.format {
             Format::Json => self.json_with_warnings(json!({ "ok": true, "message": message }), warnings),
-            _ => println!("{message}"),
+            _ => self.line(format_args!("{message}")),
         }
     }
 
@@ -303,11 +307,11 @@ impl Out {
             return self.json(&json!(rows));
         }
         if list.is_empty() {
-            println!(
+            self.line(format_args!(
                 "{} {}\n  culprit conn add <name> --url '<connection string>' --env development",
                 t!("cli.connections.none"),
                 t!("cli.connections.add_one")
-            );
+            ));
             return;
         }
         for &(c, owner) in list {
@@ -321,13 +325,13 @@ impl Out {
                     t!("cli.connections.scanned", n = n, count = n.to_string(), when = when)
                 })
                 .unwrap_or_else(|| t!("cli.connections.never_scanned"));
-            println!(
+            self.line(format_args!(
                 "{}  {:<11}  {}  {}",
                 self.paint(BOLD, &format!("{:<20}", c.name)),
                 engine_name(c, owner),
                 self.paint(DIM, &format!("{:<12}", env)),
                 self.paint(DIM, &format!("{}  ·  {last}", c.display))
-            );
+            ));
         }
     }
 
@@ -345,21 +349,21 @@ impl Out {
         }
         let engine = server.as_ref().map(ResolvedServer::name).unwrap_or_else(|| engine_name(info, owner));
         let name = self.paint(BOLD, &info.name);
-        println!("{}", t!("cli.connections.saved", name = name, engine = engine, display = &info.display));
+        self.line(t!("cli.connections.saved", name = name, engine = engine, display = &info.display));
         if let Some(log) = &info.query_log {
-            println!("{}", t!("cli.connections.query_log", log = log, name = &info.name));
+            self.line(t!("cli.connections.query_log", log = log, name = &info.name));
         } else if let Some(key) = owner.spec().connection.display.external_history_hint {
             let hint = culprit_model::i18n::t(key, &[("name", info.name.as_str().into())]);
-            println!("{} {hint}", t!("cli.connections.no_query_log"));
+            self.line(format_args!("{} {hint}", t!("cli.connections.no_query_log")));
         }
-        println!("{}", t!("cli.next", command = format!("culprit scan {}", info.name)));
+        self.line(t!("cli.next", command = format!("culprit scan {}", info.name)));
     }
 
     pub fn connection_renamed(&self, old: &str, info: &ConnectionInfo) {
         if self.format == Format::Json {
             return self.json(&json!(info));
         }
-        println!("{}", t!("cli.connections.renamed", old = old, new = self.paint(BOLD, &info.name)));
+        self.line(t!("cli.connections.renamed", old = old, new = self.paint(BOLD, &info.name)));
     }
 
     pub fn discovered(
@@ -375,17 +379,21 @@ impl Out {
                 .json(&json!({ "databases": rows, "saved": saved, "has_more": has_more, "warnings": warnings }));
         }
         for warning in warnings {
-            println!("{warning}");
+            self.line(format_args!("{warning}"));
         }
         if has_more {
             let n = found.len();
-            println!("{} {}", t!("cli.discover.showing", n = n, count = n.to_string()), t!("cli.discover.refine"));
+            self.line(format_args!(
+                "{} {}",
+                t!("cli.discover.showing", n = n, count = n.to_string()),
+                t!("cli.discover.refine")
+            ));
         }
         if found.is_empty() {
             if has_more {
-                println!("{} {}", t!("cli.discover.incomplete_none"), t!("cli.discover.narrow"));
+                self.line(format_args!("{} {}", t!("cli.discover.incomplete_none"), t!("cli.discover.narrow")));
             } else {
-                println!("{} {}", t!("cli.discover.none"), t!("cli.discover.try_another"));
+                self.line(format_args!("{} {}", t!("cli.discover.none"), t!("cli.discover.try_another")));
             }
             return;
         }
@@ -397,7 +405,7 @@ impl Out {
                 (None, true) => self.paint(GREEN, &t!("cli.saved")),
                 (None, false) => String::new(),
             };
-            println!(
+            self.line(format_args!(
                 "{}  {}  {:<10}  {}/{} ({}, {})  {}",
                 self.paint(BOLD, &format!("{:<28}", d.alias)),
                 self.paint(DIM, &format!("{:<11}", env)),
@@ -407,11 +415,11 @@ impl Out {
                 d.location,
                 auth,
                 status
-            );
+            ));
         }
         if !has_more && warnings.is_empty() && saved.is_empty() && found.iter().any(|(d, _)| d.saved_as.is_none()) {
-            println!();
-            println!("{}", self.paint(DIM, &t!("cli.discover.save_hint")));
+            self.line("");
+            self.line(self.paint(DIM, &t!("cli.discover.save_hint")));
         }
     }
 
@@ -430,7 +438,7 @@ impl Out {
             }
             return self.json(&body);
         }
-        print!("{}", self.format_imported_text(found, saved, skipped, dry_run));
+        self.text(self.format_imported_text(found, saved, skipped, dry_run));
     }
 
     pub(crate) fn format_imported_text(
@@ -503,12 +511,12 @@ impl Out {
     }
 
     fn server_line(&self, server: &ServerInfo) {
-        println!(
+        self.line(format_args!(
             "{} {}{}",
             self.paint(GREEN, "✓"),
             t!("cli.server.line", product = &server.product, database = &server.database),
             server.cloud.as_deref().map(|c| format!(" · {c}")).unwrap_or_default()
-        );
+        ));
     }
 
     pub fn doctor(
@@ -527,30 +535,33 @@ impl Out {
             return Ok(());
         }
         self.server_line(server);
-        println!(
+        self.line(format_args!(
             "  {}{}",
             t!("cli.doctor.version", version = &server.version),
             server.edition.as_deref().map(|e| format!(" · {e}")).unwrap_or_default()
-        );
+        ));
         if let Some(started) = &server.started_at {
-            println!("  {}", t!("cli.doctor.counters_since", since = started));
+            self.line(format_args!("  {}", t!("cli.doctor.counters_since", since = started)));
         }
-        println!();
+        self.line("");
         for cap in &server.capabilities {
-            println!("  {} {}", self.paint(GREEN, "✓"), cap.label_for_in(engine));
+            self.line(format_args!("  {} {}", self.paint(GREEN, "✓"), cap.label_for_in(engine)));
         }
         for m in &server.missing {
-            println!("  {} {} — {}", self.paint(RED, "✗"), m.capability.label_for_in(engine), m.reason);
+            self.line(format_args!("  {} {} — {}", self.paint(RED, "✗"), m.capability.label_for_in(engine), m.reason));
             if let Some(fix) = m.present_fix(culprit_model::AdviceDisclosure::Granted, engine.spec())? {
-                println!("    {}", self.paint(DIM, &fix.replace('\n', "\n    ")));
+                self.line(format_args!("    {}", self.paint(DIM, &fix.replace('\n', "\n    "))));
             }
         }
         if !locked.is_empty() {
-            println!();
-            println!("{}", self.paint(BOLD, &t!("cli.doctor.locked")));
+            self.line("");
+            self.line(self.paint(BOLD, &t!("cli.doctor.locked")));
             for l in locked {
                 let needs: Vec<String> = l.missing.iter().map(|c| c.label_for_in(engine)).collect();
-                println!("  {}", t!("cli.doctor.needs", check = &l.check.title, needs = format::list(&needs)));
+                self.line(format_args!(
+                    "  {}",
+                    t!("cli.doctor.needs", check = &l.check.title, needs = format::list(&needs))
+                ));
             }
         }
         Ok(())
@@ -558,7 +569,7 @@ impl Out {
 
     pub(crate) fn current_acquisition(&self, report: &culprit_core::ProviderAcquisitionReport) {
         if self.format != Format::Json {
-            println!("{}", culprit_workspace::presentation::native::provider_acquisition_brief(report));
+            self.line(format_args!("{}", culprit_workspace::presentation::native::provider_acquisition_brief(report)));
         }
     }
     pub(crate) fn observed_probe(
@@ -584,7 +595,7 @@ impl Out {
         if self.format == Format::Json {
             self.json(&json!({"error":error,"provider_acquisition":summary}));
         } else {
-            println!("{}", culprit_workspace::presentation::native::provider_acquisition_brief(summary));
+            self.line(format_args!("{}", culprit_workspace::presentation::native::provider_acquisition_brief(summary)));
         }
     }
     pub fn scan(
@@ -606,7 +617,7 @@ impl Out {
                     None,
                 )?);
             }
-            Format::Md => print!("{}", markdown_report(report)),
+            Format::Md => self.text(markdown_report(report)),
             Format::Text => {
                 self.scan_text(report, full, &path);
             }
@@ -616,7 +627,7 @@ impl Out {
 
     fn scan_text(&self, report: &Report, full: bool, path: &Path) {
         let s = &report.snapshot;
-        println!(
+        self.line(format_args!(
             "{}",
             t!(
                 "cli.scan.line",
@@ -625,7 +636,7 @@ impl Out {
                 database = &s.server.database,
                 duration = format::duration(s.duration_ms)
             )
-        );
+        ));
         if let Some(w) = &s.workload {
             // Under 20 hours of history a per-day figure would be an extrapolation: say what was measured, and over what.
             let time = if w.measurement_hours().is_none_or(|hours| hours < 20.0) {
@@ -642,27 +653,27 @@ impl Out {
                 count = format::count(w.query_count),
                 source = w.source_name()
             );
-            println!("{}", self.paint(DIM, &format!("{queries} · {time}")));
+            self.line(self.paint(DIM, &format!("{queries} · {time}")));
         }
-        println!();
+        self.line("");
         self.findings_text(
             report,
             &culprit_workspace::presentation::findings::select(report, None, Severity::Low).collect::<Vec<_>>(),
         );
         for section in ReportSections::prepared(&report.sections).iter() {
-            println!("\n{}", section.text());
+            self.line(format_args!("\n{}", section.text()));
         }
         for text in culprit_workspace::presentation::native::scan_text(&report.sections, full) {
-            println!("\n{text}");
+            self.line(format_args!("\n{text}"));
         }
         if !s.notes.is_empty() {
-            println!();
+            self.line("");
             for n in &s.notes {
-                println!("{} {}", self.paint(YELLOW, "!"), n.message);
+                self.line(format_args!("{} {}", self.paint(YELLOW, "!"), n.message));
             }
         }
-        println!();
-        println!("{}", self.paint(DIM, &t!("cli.scan.saved", path = path.display().to_string())));
+        self.line("");
+        self.line(self.paint(DIM, &t!("cli.scan.saved", path = path.display().to_string())));
     }
 
     pub fn findings(
@@ -701,7 +712,7 @@ impl Out {
             return Ok(());
         }
         if self.format == Format::Md {
-            print!("{}", markdown_report_with(report, &list));
+            self.text(markdown_report_with(report, &list));
             return Ok(());
         }
         self.findings_text(report, &list);
@@ -709,26 +720,31 @@ impl Out {
     }
 
     fn findings_text(&self, report: &Report, list: &[&Finding]) {
-        println!("{}", self.paint(BOLD, &report.summary.headline));
-        println!();
+        self.line(self.paint(BOLD, &report.summary.headline));
+        self.line("");
         // Findings whose queries stopped running come last, under their own heading: likely fixed or changed by a deploy.
         let (active, stopped): (Vec<&Finding>, Vec<&Finding>) = list.iter().partition(|f| f.is_actionable());
         for (i, f) in active.iter().enumerate() {
-            println!(
+            self.line(format_args!(
                 "{:>3}  {}  {}  {}",
                 i + 1,
                 self.severity_mark(f.severity),
                 f.title,
                 self.paint(DIM, &format!("· {}", f.impact.label))
-            );
-            println!("       {}", self.paint(DIM, &f.id));
+            ));
+            self.line(format_args!("       {}", self.paint(DIM, &f.id)));
         }
         if !stopped.is_empty() {
-            println!();
-            println!("{}", self.paint(BOLD, &t!("cli.findings.history", count = stopped.len().to_string())));
+            self.line("");
+            self.line(self.paint(BOLD, &t!("cli.findings.history", count = stopped.len().to_string())));
             for (i, f) in stopped.iter().enumerate() {
-                println!("{:>3}  {}  {}", active.len() + i + 1, self.paint(DIM, "○"), self.paint(DIM, &f.title));
-                println!("       {}", self.paint(DIM, &f.id));
+                self.line(format_args!(
+                    "{:>3}  {}  {}",
+                    active.len() + i + 1,
+                    self.paint(DIM, "○"),
+                    self.paint(DIM, &f.title)
+                ));
+                self.line(format_args!("       {}", self.paint(DIM, &f.id)));
             }
         }
         let list: Vec<&Finding> = active.iter().chain(stopped.iter()).copied().collect();
@@ -739,23 +755,23 @@ impl Out {
                 t!("cli.findings.coverage", assessed = counts.assessed, limited = counts.limited),
                 t!("cli.findings.coverage_json")
             );
-            println!("\n{}", self.paint(DIM, &coverage));
+            self.line(format_args!("\n{}", self.paint(DIM, &coverage)));
         }
         if !report.locked.is_empty() {
-            println!();
+            self.line("");
             let names: Vec<String> = report.locked.iter().map(|l| l.check.title.clone()).collect();
             let n = names.len();
-            println!(
+            self.line(format_args!(
                 "{} {} {}",
                 self.paint(YELLOW, "!"),
                 t!("cli.findings.locked", n = n, count = n.to_string(), names = format::list(&names)),
                 t!("cli.findings.see_doctor", connection = &report.snapshot.connection)
-            );
+            ));
         }
         if let Some(first) = list.first() {
-            println!();
+            self.line("");
             let command = format!("culprit show {} '{}'", report.snapshot.connection, first.id);
-            println!("{}", self.paint(DIM, &t!("cli.next", command = command)));
+            self.line(self.paint(DIM, &t!("cli.next", command = command)));
         }
     }
 
@@ -791,7 +807,7 @@ impl Out {
             let finding = culprit_model::present_json_value(&finding, policy.advice_presentation())?;
             self.json(&json!({ "finding": finding, "queries": queries, "brief": brief }));
         } else {
-            print!("{brief}");
+            self.text(format_args!("{brief}"));
         }
         Ok(())
     }
@@ -809,7 +825,7 @@ impl Out {
                 self.json(&json!({ "queries": [], "note": why }));
                 return Ok(());
             }
-            println!("{why}");
+            self.line(format_args!("{why}"));
             return Ok(());
         };
         let queries = by.ranked(w, limit);
@@ -830,7 +846,7 @@ impl Out {
             None if short_window => t!("cli.top.header_short", source = w.source_name(), window = w.window_phrase()),
             None => t!("cli.top.header", source = w.source_name(), span = span),
         };
-        println!("{}", self.paint(DIM, &header));
+        self.line(self.paint(DIM, &header));
         for q in queries {
             let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
             let preview =
@@ -844,14 +860,14 @@ impl Out {
                 .or_else(|| (short_window && !burst && w.scans_of(q).is_none()).then_some(q.executions));
             let ran =
                 if runs.is_none() { self.paint(DIM, &format!("  ({})", w.how_often_of(q))) } else { String::new() };
-            println!(
+            self.line(format_args!(
                 "{:>5}  {:>8}  {:>9}  {}  {}{ran}",
                 format::percent(w.statement_share(q)),
                 runs.map_or_else(|| "—".to_string(), format::count),
                 format::duration(w.statement_mean_ms(q)),
                 self.paint(DIM, &format!("{:<8}", q.id)),
                 short
-            );
+            ));
         }
         Ok(())
     }
@@ -863,10 +879,10 @@ impl Out {
             return self.json(&Value::Object(by_engine));
         }
         for (engine, sources) in engines.iter().filter(|(_, s)| !s.is_empty()) {
-            println!("{}", self.paint(BOLD, engine.label()));
+            self.line(self.paint(BOLD, engine.label()));
             for s in *sources {
                 let delivers: Vec<String> = s.delivers.iter().map(|c| c.label_for_in(*engine)).collect();
-                println!(
+                self.line(format_args!(
                     "  {:<25} {}",
                     s.name,
                     self.paint(
@@ -877,7 +893,7 @@ impl Out {
                             format!("{} · {}", s.description(), delivers.join(", "))
                         }
                     )
-                );
+                ));
             }
         }
     }
@@ -898,8 +914,11 @@ impl Out {
                 .iter()
                 .map(|engine| engine.spec().connection.display.check_family.unwrap_or_else(|| engine.label()))
                 .collect();
-            println!("{}  {}", self.paint(BOLD, &format!("{:<16}", c.id.as_str())), c.title);
-            println!("{}", self.paint(DIM, &format!("{:<18}{} · {}", "", engines.join(", "), c.description)));
+            self.line(format_args!("{}  {}", self.paint(BOLD, &format!("{:<16}", c.id.as_str())), c.title));
+            self.line(format_args!(
+                "{}",
+                self.paint(DIM, &format!("{:<18}{} · {}", "", engines.join(", "), c.description))
+            ));
         }
         Ok(())
     }
