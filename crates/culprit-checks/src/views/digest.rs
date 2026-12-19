@@ -481,43 +481,14 @@ fn grouped<Facts>(active: &[&DigestFindingInput<'_, Facts>], top: usize) -> Vec<
 /// Database time in the last 24 hours and the 24 hours before, from the timeline. Buckets that straddle a cut count in
 /// proportion. `None` without a timeline or under a day of it; no day before when the history is shorter than two.
 pub fn day_over_day<P, C, V, W>(w: &Workload<P, C, V, W>) -> Option<DigestDay> {
-    let t = w.timeline.as_ref()?;
-    let end = format::epoch_seconds(UtcInstant::parse(&t.end).ok()?.as_str())?;
-    let mut starts: Vec<f64> = t.starts.iter().map(|s| format::epoch_seconds(s)).collect::<Option<_>>()?;
-    let first = *starts.first()?;
-    // The window can begin inside the first bucket; time before it was never counted.
-    if let Some(from) = w.window_start.as_deref().and_then(format::epoch_seconds)
-        && from > first
-        && starts.get(1).is_none_or(|next| from < *next)
-    {
-        starts[0] = from;
-    }
-    let covered = end - starts[0];
+    let series = super::database_time::DatabaseTime::from_workload(w)?;
+    let end = series.end();
+    let covered = end - series.start();
     if covered < DAY - SLACK {
         return None;
     }
-    // A day that holds a bucket with only a lower bound (a running total that fell without a reset) has no total to
-    // state or compare.
-    let within = |from: f64, to: f64| -> Option<f64> {
-        let mut total = 0.0;
-        for (i, &start) in starts.iter().enumerate() {
-            let stop = starts.get(i + 1).copied().unwrap_or(end);
-            let width = stop - start;
-            let overlap = (stop.min(to) - start.max(from)).max(0.0);
-            if width <= 0.0 || overlap <= 0.0 {
-                continue;
-            }
-            if t.is_unknown(i) {
-                return None;
-            }
-            total += t.time_ms.get(i).copied().flatten()? * overlap / width;
-        }
-        Some(total)
-    };
-    Some(DigestDay {
-        last_ms: within(end - DAY, end)?,
-        before_ms: (covered >= 2.0 * DAY - SLACK).then(|| within(end - 2.0 * DAY, end - DAY)).flatten(),
-    })
+    let day = |until| series.within(until - DAY, until)?.complete_total();
+    Some(DigestDay { last_ms: day(end)?, before_ms: (covered >= 2.0 * DAY - SLACK).then(|| day(end - DAY)).flatten() })
 }
 
 /// "Database time: 2.1 h in the last 24 hours, up 35% from the 24 hours before (1.6 h)."
@@ -578,7 +549,7 @@ fn finding_item<Facts>(input: &DigestFindingInput<'_, Facts>, was: Option<Severi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::{finding::Actionability, workload::Timeline};
+    use culprit_model::finding::Actionability;
 
     fn evidence(subject: &str) -> Finding<()> {
         use culprit_model::finding::{Category, Confidence, Impact, Subject};
@@ -738,43 +709,6 @@ mod tests {
         assert!(same.contains("about the same"), "{same}");
         let last_only = day_sentence(&DigestDay { last_ms: 2_400.0, before_ms: None });
         assert_eq!(last_only, "Database time: 2.4 s in the last 24 hours.");
-    }
-
-    #[test]
-    fn day_over_day_rejects_unknown_bucket() {
-        let mut w: Workload = Workload {
-            population: None,
-            population_catalog: None,
-            source: "stats".into(),
-            kind: None,
-            windowed: true,
-            log: None,
-            window_start: Some("2026-01-01T00:00:00Z".into()),
-            window_end: Some("2026-01-02T00:00:00Z".into()),
-            window_hours: Some(24.0),
-            total_time_ms: 0.0,
-            total_cpu_ms: None,
-            total_executions: 0.0,
-            query_count: 0.0,
-            queries: Vec::new(),
-            timeline: Some(Timeline {
-                starts: vec!["2026-01-01T00:00:00Z".into()],
-                end: "2026-01-02T00:00:00Z".into(),
-                time_ms: vec![Some(0.0)],
-                executions: vec![Some(0.0)],
-                ..Default::default()
-            }),
-            untracked_time_ms: None,
-            hourly_time_ms: None,
-            min_logged_ms: None,
-            history_inputs: Vec::new(),
-            counter_set: None,
-            eviction_rounds: None,
-            source_label: None,
-        };
-        assert_eq!(day_over_day(&w).unwrap().last_ms, 0.0);
-        w.timeline.as_mut().unwrap().time_ms[0] = None;
-        assert!(day_over_day(&w).is_none());
     }
 
     #[test]

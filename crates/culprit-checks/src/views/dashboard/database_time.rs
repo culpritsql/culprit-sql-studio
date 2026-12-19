@@ -1,5 +1,7 @@
 //! Portable database-time dashboard tile.
 
+use crate::views::database_time::DatabaseTime;
+use culprit_check_kit::evidence::counter_rate_per_day;
 use culprit_check_kit::statement_handle::{query_handle, query_handle_of};
 use culprit_model::{
     catalog_key, format, t,
@@ -23,65 +25,36 @@ pub struct Trend {
 impl Trend {
     /// The recent stretch carries a real amount of work: about a minute of database time a day.
     pub fn material(&self) -> bool {
-        self.recent_ms / self.recent_hours * 24.0 >= 60_000.0
+        const MATERIAL_MS_PER_DAY: f64 = 60_000.0;
+        counter_rate_per_day(Some(self.recent_ms), Some(self.recent_hours))
+            .is_some_and(|rate| rate >= MATERIAL_MS_PER_DAY)
     }
 }
 
 /// Compare the last day (windows of three days or more) or the last quarter of the timeline with what came before,
 /// as database time per hour. Buckets that straddle the cut count in proportion. `None` with too little to compare.
 pub fn trend<P, C, V, W>(w: &Workload<P, C, V, W>) -> Option<Trend> {
-    let t = w.timeline.as_ref()?;
-    if t.starts.len() < 3 {
+    const SECONDS_PER_HOUR: f64 = 3600.0;
+    const DAY: f64 = 24.0 * SECONDS_PER_HOUR;
+    const MIN_COMBINED_MS: f64 = 1_000.0;
+
+    let series = DatabaseTime::from_workload(w)?;
+    if series.bucket_count() < 3 {
         return None;
     }
-    let end = format::epoch_seconds(&t.end)?;
-    let mut starts: Vec<f64> = t.starts.iter().map(|s| format::epoch_seconds(s)).collect::<Option<_>>()?;
-    // The window can begin inside the first bucket; time before it was never counted.
-    if let Some(from) = w.window_start.as_deref().and_then(format::epoch_seconds)
-        && from > starts[0]
-        && from < starts[1]
-    {
-        starts[0] = from;
-    }
-    let span_hours = (end - starts[0]) / 3600.0;
-    if span_hours < 2.0 {
+    let span = series.end() - series.start();
+    let cut = series.end() - if span >= 3.0 * DAY { DAY } else { span / 4.0 };
+    let baseline = series.within(series.start(), cut)?;
+    let recent = series.within(cut, series.end())?;
+    if recent.milliseconds + baseline.milliseconds < MIN_COMBINED_MS || baseline.milliseconds <= 0.0 {
         return None;
     }
-    let mut recent_hours = if span_hours >= 72.0 { 24.0 } else { span_hours / 4.0 };
-    let cut = end - recent_hours * 3600.0;
-    let mut baseline_hours = span_hours - recent_hours;
-    let (mut recent, mut baseline) = (0.0, 0.0);
-    for (i, start) in starts.iter().enumerate() {
-        let stop = starts.get(i + 1).copied().unwrap_or(end);
-        let width = stop - start;
-        let time = t.time_ms.get(i).copied().flatten().unwrap_or_default();
-        if width <= 0.0 {
-            continue;
-        }
-        let after = ((stop - start.max(cut)).max(0.0) / width).min(1.0);
-        // A bucket holding only a lower bound (a running total that fell without a reset) is left out of both sides,
-        // time and hours alike: the comparison is of rates over the time that was fully counted.
-        if t.is_unknown(i) {
-            recent_hours -= width * after / 3600.0;
-            baseline_hours -= width * (1.0 - after) / 3600.0;
-            continue;
-        }
-        recent += time * after;
-        baseline += time * (1.0 - after);
-    }
-    if recent_hours <= 0.0 {
-        return None;
-    }
-    // Under a second of database time either side, a ratio is noise.
-    if recent + baseline < 1_000.0 || baseline <= 0.0 || baseline_hours <= 0.0 {
-        return None;
-    }
-    Some(Trend {
-        recent_hours,
-        baseline_hours,
-        ratio: (recent / recent_hours) / (baseline / baseline_hours),
-        recent_ms: recent,
-    })
+    let recent_hours = recent.seconds / SECONDS_PER_HOUR;
+    let baseline_hours = baseline.seconds / SECONDS_PER_HOUR;
+    let recent_rate = counter_rate_per_day(Some(recent.milliseconds), Some(recent_hours))?;
+    let baseline_rate = counter_rate_per_day(Some(baseline.milliseconds), Some(baseline_hours))?;
+    let ratio = recent_rate / baseline_rate;
+    ratio.is_finite().then_some(Trend { recent_hours, baseline_hours, ratio, recent_ms: recent.milliseconds })
 }
 
 /// The trend's two spans in words that add up to the window.

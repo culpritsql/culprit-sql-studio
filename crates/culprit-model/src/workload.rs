@@ -528,7 +528,7 @@ impl<P, C, V, W> Workload<P, C, V, W> {
             let (from, to) = timeline.bounds(i);
             let (Some(from), Some(to)) = (at(from), at(to)) else { continue };
             let Some(((time, runs), (all_time, all_runs))) =
-                timeline.statement_bucket(trend, i).zip(timeline.totals(i)).filter(|_| to > from)
+                timeline.statement_bucket(trend, i).zip(timeline.complete_totals(i)).filter(|_| to > from)
             else {
                 continue;
             };
@@ -564,7 +564,7 @@ impl<P, C, V, W> Workload<P, C, V, W> {
             return None;
         }
         // In a complete bucket an entry cannot outrun the database. Unknown buckets have no usable denominator.
-        let incomplete = t.is_unknown(i) || t.totals(i).is_none();
+        let incomplete = t.complete_totals(i).is_none();
         if !incomplete && t.statement_bucket(trend, i).is_none() {
             return None;
         }
@@ -1148,6 +1148,12 @@ impl Timeline {
             .then_some((time_ms, executions))
     }
 
+    /// Complete database measurements for a comparison. A lower bound can describe activity
+    /// but cannot supply either a rate or a workload denominator.
+    pub fn complete_totals(&self, i: usize) -> Option<(f64, f64)> {
+        if self.is_unknown(i) { None } else { self.totals(i) }
+    }
+
     /// What a statement ran in bucket `i`, as `(time ms, runs)`, where the bucket accounts for it: `None` where the
     /// statement wasn't tracked, in a bucket the source can't account for in full ([`Timeline::unknown`]), and where
     /// the statement ran more than the whole database did (a counter misread in a saved scan, not a run). Every reading
@@ -1156,9 +1162,8 @@ impl Timeline {
     pub fn statement_bucket(&self, trend: &QueryTrend, i: usize) -> Option<(f64, f64)> {
         let time = (*trend.time_ms.get(i)?)?;
         let runs = (*trend.executions.get(i)?)?;
-        let (all_time, all_runs) = self.totals(i)?;
-        (!self.is_unknown(i) && time >= 0.0 && runs >= 0.0 && time <= all_time + 0.5 && runs <= all_runs + 0.5)
-            .then_some((time, runs))
+        let (all_time, all_runs) = self.complete_totals(i)?;
+        (time >= 0.0 && runs >= 0.0 && time <= all_time + 0.5 && runs <= all_runs + 0.5).then_some((time, runs))
     }
 }
 

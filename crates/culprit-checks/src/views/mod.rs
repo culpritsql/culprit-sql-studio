@@ -8,6 +8,7 @@ pub mod comparison;
 pub mod connection_outcomes;
 pub mod current_request_work;
 pub mod dashboard;
+mod database_time;
 pub mod digest;
 pub mod drift;
 pub mod focused_blocking;
