@@ -461,13 +461,7 @@ fn render_items(items: &[StmtItem<'_>], grammar: &GrammarProfile, position: Posi
                 }
                 continue;
             }
-            StmtItem::Raw("::") => TokKind::DoubleColon,
-            StmtItem::Raw("(") => TokKind::LParen,
-            StmtItem::Raw(")") => TokKind::RParen,
-            StmtItem::Raw(",") => TokKind::Comma,
-            StmtItem::Raw("*") => TokKind::Star,
-            StmtItem::Raw(";") => TokKind::Semicolon,
-            StmtItem::Raw(_) => TokKind::Other,
+            StmtItem::Raw(text) => TokKind::punctuation(text),
         };
         tokens.push(Tok { start, end, kind });
     }
