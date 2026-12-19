@@ -10,27 +10,7 @@ use crate::{
 impl Cause<'_> {
     pub(in crate::plan::deadlock) fn headline(self, graph: &Deadlock, tables: &MessageValue) -> Message {
         let victim = graph.victim().map(|process| graph.participant_message(&process.id, false));
-        let key = match (self, victim.is_some()) {
-            (Self::Parallelism, _) => return Message::catalog(catalog_key!("core.deadlock.headline.parallelism"), &[]),
-            (Self::KeyLookup { secondary: Some(_), .. }, false) => catalog_key!("core.deadlock.headline.key_lookup"),
-            (Self::KeyLookup { secondary: None, .. }, false) => {
-                catalog_key!("core.deadlock.headline.key_lookup_unnamed")
-            }
-            (Self::KeyLookup { secondary: Some(_), .. }, true) => {
-                catalog_key!("core.deadlock.headline.key_lookup_victim")
-            }
-            (Self::KeyLookup { secondary: None, .. }, true) => {
-                catalog_key!("core.deadlock.headline.key_lookup_unnamed_victim")
-            }
-            (Self::LockConversion, false) => catalog_key!("core.deadlock.headline.lock_conversion"),
-            (Self::LockConversion, true) => catalog_key!("core.deadlock.headline.lock_conversion_victim"),
-            (Self::OppositeOrder, false) => catalog_key!("core.deadlock.headline.opposite_order"),
-            (Self::OppositeOrder, true) => catalog_key!("core.deadlock.headline.opposite_order_victim"),
-            (Self::LockEscalation, false) => catalog_key!("core.deadlock.headline.lock_escalation"),
-            (Self::LockEscalation, true) => catalog_key!("core.deadlock.headline.lock_escalation_victim"),
-            (Self::Cycle, false) => catalog_key!("core.deadlock.headline.cycle"),
-            (Self::Cycle, true) => catalog_key!("core.deadlock.headline.cycle_victim"),
-        };
+        let has_victim = victim.is_some();
         let mut args = Vec::new();
         if let Self::KeyLookup { table, secondary } = self {
             args.push(("table", MessageValue::Text(table.to_owned())));
@@ -48,7 +28,41 @@ impl Cause<'_> {
         if let Some(victim) = victim {
             args.push(("victim", MessageValue::Message(Box::new(victim))));
         }
-        Message::catalog(key, &args)
+        match (self, has_victim) {
+            (Self::Parallelism, _) => Message::catalog(catalog_key!("core.deadlock.headline.parallelism"), &[]),
+            (Self::KeyLookup { secondary: Some(_), .. }, false) => {
+                Message::catalog(catalog_key!("core.deadlock.headline.key_lookup"), &args)
+            }
+            (Self::KeyLookup { secondary: None, .. }, false) => {
+                Message::catalog(catalog_key!("core.deadlock.headline.key_lookup_unnamed"), &args)
+            }
+            (Self::KeyLookup { secondary: Some(_), .. }, true) => {
+                Message::catalog(catalog_key!("core.deadlock.headline.key_lookup_victim"), &args)
+            }
+            (Self::KeyLookup { secondary: None, .. }, true) => {
+                Message::catalog(catalog_key!("core.deadlock.headline.key_lookup_unnamed_victim"), &args)
+            }
+            (Self::LockConversion, false) => {
+                Message::catalog(catalog_key!("core.deadlock.headline.lock_conversion"), &args)
+            }
+            (Self::LockConversion, true) => {
+                Message::catalog(catalog_key!("core.deadlock.headline.lock_conversion_victim"), &args)
+            }
+            (Self::OppositeOrder, false) => {
+                Message::catalog(catalog_key!("core.deadlock.headline.opposite_order"), &args)
+            }
+            (Self::OppositeOrder, true) => {
+                Message::catalog(catalog_key!("core.deadlock.headline.opposite_order_victim"), &args)
+            }
+            (Self::LockEscalation, false) => {
+                Message::catalog(catalog_key!("core.deadlock.headline.lock_escalation"), &args)
+            }
+            (Self::LockEscalation, true) => {
+                Message::catalog(catalog_key!("core.deadlock.headline.lock_escalation_victim"), &args)
+            }
+            (Self::Cycle, false) => Message::catalog(catalog_key!("core.deadlock.headline.cycle"), &args),
+            (Self::Cycle, true) => Message::catalog(catalog_key!("core.deadlock.headline.cycle_victim"), &args),
+        }
     }
 
     pub(in crate::plan::deadlock) fn explanation(self, graph: &Deadlock) -> Message {
