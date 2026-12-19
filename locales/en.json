@@ -11219,6 +11219,7 @@
   "view.dashboard.db_time.metric.cpu_share": "On CPU",
   "view.dashboard.db_time.metric.per_day": "Database time per day",
   "view.dashboard.db_time.metric.total": "Database time",
+  "view.dashboard.db_time.partial": "{comparison} The timeline has gaps, so this comparison uses only the measured intervals.",
   "view.dashboard.db_time.per_day": "About {per_day} of database time a day over {window}.",
   "view.dashboard.db_time.plan_change": "{query} switched plans in this window ({share} of database time).",
   "view.dashboard.db_time.plan_changes": "{count} queries switched plans in this window; the busiest is {query} ({share} of database time).",

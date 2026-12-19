@@ -15,11 +15,19 @@ use culprit_model::reports::dashboard::{
 
 /// Rate of database time in a recent stretch against the stretch before it.
 pub struct Trend {
+    /// Hours observed on each side. Missing buckets never dilute either rate.
     pub recent_hours: f64,
     pub baseline_hours: f64,
     pub ratio: f64,
     /// Database time in the recent stretch.
     pub recent_ms: f64,
+    /// When measurements have gaps, labels still refer to the full elapsed periods.
+    partial_window: Option<ComparisonWindow>,
+}
+
+struct ComparisonWindow {
+    recent_hours: f64,
+    baseline_hours: f64,
 }
 
 impl Trend {
@@ -54,12 +62,25 @@ pub fn trend<P, C, V, W>(w: &Workload<P, C, V, W>) -> Option<Trend> {
     let recent_rate = counter_rate_per_day(Some(recent.milliseconds), Some(recent_hours))?;
     let baseline_rate = counter_rate_per_day(Some(baseline.milliseconds), Some(baseline_hours))?;
     let ratio = recent_rate / baseline_rate;
-    ratio.is_finite().then_some(Trend { recent_hours, baseline_hours, ratio, recent_ms: recent.milliseconds })
+    let partial_window = (recent.missing || baseline.missing).then_some(ComparisonWindow {
+        recent_hours: (series.end() - cut) / SECONDS_PER_HOUR,
+        baseline_hours: (cut - series.start()) / SECONDS_PER_HOUR,
+    });
+    ratio.is_finite().then_some(Trend {
+        recent_hours,
+        baseline_hours,
+        ratio,
+        recent_ms: recent.milliseconds,
+        partial_window,
+    })
 }
 
 /// The trend's two spans in words that add up to the window.
 pub fn trend_spans(t: &Trend) -> (String, String) {
-    let (r, b) = (t.recent_hours, t.baseline_hours);
+    let (r, b) = match &t.partial_window {
+        Some(period) => (period.recent_hours, period.baseline_hours),
+        None => (t.recent_hours, t.baseline_hours),
+    };
     if r >= 1.5 && b >= 1.5 && r + b < 47.0 {
         let recent = r.round();
         let baseline = ((r + b).round() - recent).max(1.0);
@@ -167,12 +188,13 @@ pub fn db_time<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, 
     let changes = plan_changes(w, queries);
     let total = format::duration(w.total_time_ms);
     let factor = |t: &Trend| t!("common.factor", n = format::digits(format!("{:.1}", t.ratio)));
-    let (status, takeaway) = match (trend(w), daily) {
+    let comparison = trend(w);
+    let (status, takeaway) = match (comparison.as_ref(), daily) {
         (Some(trend), _) if trend.ratio >= 1.5 && trend.material() => {
-            let (recent, baseline) = trend_spans(&trend);
+            let (recent, baseline) = trend_spans(trend);
             (
                 if trend.ratio >= 3.0 { TileStatus::Bad } else { TileStatus::Watch },
-                t!("view.dashboard.db_time.up", factor = factor(&trend), recent = recent, baseline = baseline),
+                t!("view.dashboard.db_time.up", factor = factor(trend), recent = recent, baseline = baseline),
             )
         }
         // Up, but from almost nothing: said as it is, not as steady and not as a warning.
@@ -180,14 +202,14 @@ pub fn db_time<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, 
             TileStatus::Info,
             t!(
                 "view.dashboard.db_time.up_small",
-                factor = factor(&trend),
-                recent = trend_spans(&trend).0,
+                factor = factor(trend),
+                recent = trend_spans(trend).0,
                 total = &total,
                 window = &window
             ),
         ),
         (Some(trend), _) if trend.ratio <= 1.0 / 1.5 => {
-            let (recent, baseline) = trend_spans(&trend);
+            let (recent, baseline) = trend_spans(trend);
             (
                 TileStatus::Good,
                 t!(
@@ -207,6 +229,11 @@ pub fn db_time<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, 
             t!("view.dashboard.db_time.per_day", per_day = format::duration(day.time_ms), window = &window),
         ),
         (None, None) => (TileStatus::Info, t!("view.dashboard.db_time.total", total = &total, window = &window)),
+    };
+    let takeaway = if comparison.is_some_and(|t| t.partial_window.is_some()) {
+        t!("view.dashboard.db_time.partial", comparison = takeaway)
+    } else {
+        takeaway
     };
     let mut tile = Tile::new(TileKey::DbTime, status, takeaway);
     tile.metrics = metrics;
@@ -240,4 +267,39 @@ pub fn db_time<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, 
         })
         .collect();
     tile
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::views::database_time::tests::workload;
+
+    #[test]
+    fn trend_spans_add_up_to_the_window() {
+        let t = Trend {
+            recent_hours: 10.25 / 4.0,
+            baseline_hours: 10.25 * 3.0 / 4.0,
+            ratio: 2.0,
+            recent_ms: 0.0,
+            partial_window: None,
+        };
+        assert_eq!(trend_spans(&t), ("the last 3 hours".to_string(), "7 hours".to_string()));
+        let day = Trend { recent_hours: 24.0, baseline_hours: 48.0, ratio: 2.0, recent_ms: 0.0, partial_window: None };
+        assert_eq!(trend_spans(&day), ("the last day".to_string(), "2 days".to_string()));
+    }
+
+    #[test]
+    fn a_gap_at_the_end_does_not_move_the_observed_increase_into_the_missing_hour() {
+        let mut times = [Some(60_000.0); 8];
+        times[6] = Some(180_000.0);
+        times[7] = None;
+        let w = workload(60, &times);
+        let comparison = trend(&w).unwrap();
+        assert_eq!(comparison.ratio, 3.0);
+        assert_eq!(comparison.recent_hours, 1.0);
+        let tile = db_time(&DashboardQueries { workload: Some(&w), rows: Vec::new() });
+        assert_eq!(tile.status, TileStatus::Bad);
+        assert!(tile.takeaway.contains("the last 2 hours"), "{}", tile.takeaway);
+        assert!(tile.takeaway.contains("only the measured intervals"), "{}", tile.takeaway);
+    }
 }

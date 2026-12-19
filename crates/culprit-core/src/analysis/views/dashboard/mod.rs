@@ -21,7 +21,7 @@ mod tests;
 mod waits;
 
 #[cfg(test)]
-use culprit_checks::views::dashboard::database_time::{Trend, trend, trend_spans};
+use culprit_checks::views::dashboard::database_time::trend;
 use culprit_checks::views::dashboard::evidence::{DashboardFindings, DashboardReadings};
 #[cfg(test)]
 use culprit_checks::views::dashboard::waits::in_sentence;

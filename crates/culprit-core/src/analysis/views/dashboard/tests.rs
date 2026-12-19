@@ -1,15 +1,4 @@
-#[test]
-fn trend_spans_add_up_to_the_window() {
-    let t = Trend { recent_hours: 10.25 / 4.0, baseline_hours: 10.25 * 3.0 / 4.0, ratio: 2.0, recent_ms: 0.0 };
-    assert_eq!(trend_spans(&t), ("the last 3 hours".to_string(), "7 hours".to_string()));
-    let day = Trend { recent_hours: 24.0, baseline_hours: 48.0, ratio: 2.0, recent_ms: 0.0 };
-    assert_eq!(trend_spans(&day), ("the last day".to_string(), "2 days".to_string()));
-}
-
-use super::{
-    Capability, DashboardSignalSlot, Report, Severity, Trend, dashboard_in, finding_evidence, in_sentence, t, trend,
-    trend_spans,
-};
+use super::{Capability, DashboardSignalSlot, Report, Severity, dashboard_in, finding_evidence, in_sentence, t, trend};
 use culprit_checks::views::dashboard::family_in;
 use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
 

@@ -13,7 +13,7 @@ pub(super) struct DatabaseTime<'a> {
 pub(super) struct Observation {
     pub milliseconds: f64,
     pub seconds: f64,
-    missing: bool,
+    pub missing: bool,
 }
 
 impl Observation {
@@ -53,7 +53,10 @@ impl<'a> DatabaseTime<'a> {
     }
 
     pub fn within(&self, from: f64, to: f64) -> Option<Observation> {
-        let mut observed = Observation::default();
+        if from >= to || !from.is_finite() || !to.is_finite() {
+            return None;
+        }
+        let mut observed = Observation { missing: from < self.start() || to > self.end(), ..Observation::default() };
         for (i, span) in self.boundaries.windows(2).enumerate() {
             let overlap = span[1].min(to) - span[0].max(from);
             if overlap <= 0.0 {
@@ -71,4 +74,4 @@ impl<'a> DatabaseTime<'a> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

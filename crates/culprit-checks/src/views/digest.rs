@@ -28,8 +28,6 @@ use culprit_model::{
 pub const STATEMENT_CHARS: usize = 160;
 
 const DAY: f64 = 24.0 * 3600.0;
-/// The history starts on a bucket boundary, so a "2-day" window can begin a little after two days ago.
-const SLACK: f64 = 1800.0;
 
 /// Compare and group using the original evidence. Only the projected words can enter the digest.
 pub struct DigestFindingInput<'a, Facts> {
@@ -483,12 +481,8 @@ fn grouped<Facts>(active: &[&DigestFindingInput<'_, Facts>], top: usize) -> Vec<
 pub fn day_over_day<P, C, V, W>(w: &Workload<P, C, V, W>) -> Option<DigestDay> {
     let series = super::database_time::DatabaseTime::from_workload(w)?;
     let end = series.end();
-    let covered = end - series.start();
-    if covered < DAY - SLACK {
-        return None;
-    }
     let day = |until| series.within(until - DAY, until)?.complete_total();
-    Some(DigestDay { last_ms: day(end)?, before_ms: (covered >= 2.0 * DAY - SLACK).then(|| day(end - DAY)).flatten() })
+    Some(DigestDay { last_ms: day(end)?, before_ms: day(end - DAY) })
 }
 
 /// "Database time: 2.1 h in the last 24 hours, up 35% from the 24 hours before (1.6 h)."

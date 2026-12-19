@@ -4,7 +4,7 @@ use culprit_model::{
     workload::{Timeline, Workload},
 };
 
-fn workload(minutes: usize, times: &[Option<f64>]) -> Workload {
+pub(in crate::views) fn workload(minutes: usize, times: &[Option<f64>]) -> Workload {
     let at = |i| format::iso_from_epoch((i * minutes * 60) as f64);
     let count = times.len();
     let executions: Vec<_> = times.iter().map(|time| time.map(|ms| if ms > 0.0 { 1.0 } else { 0.0 })).collect();
@@ -93,6 +93,18 @@ fn digest_total_requires_complete_buckets_in_that_day_only() {
     assert_eq!(day_over_day(&w).unwrap().before_ms, None);
     w.timeline.as_mut().unwrap().executions[1] = None;
     assert!(day_over_day(&w).is_none());
+}
+
+#[test]
+fn the_digest_never_extrapolates_a_missing_half_hour_at_the_start_of_a_day() {
+    let half_hours = |count| day_over_day(&workload(30, &vec![Some(1_000.0); count]));
+    assert!(half_hours(47).is_none());
+    for count in [48, 95] {
+        let day = half_hours(count).unwrap();
+        assert_eq!(day.last_ms, 48_000.0);
+        assert!(day.before_ms.is_none());
+    }
+    assert_eq!(half_hours(96).unwrap().before_ms, Some(48_000.0));
 }
 
 #[test]
