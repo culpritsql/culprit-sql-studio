@@ -242,12 +242,22 @@ impl Published<()> {
     fn with_value<T>(self, value: T) -> Published<T> {
         Published { value, directory_sync: self.directory_sync }
     }
+}
 
-    fn require_sync(self, path: &Path) -> Result<()> {
+impl<T> Published<T> {
+    fn require_sync(self, path: &Path) -> Result<T> {
         self.directory_sync
             .map_err(|error| io_error(path, error).with_hint(culprit_model::t!("engine.store.sync_unconfirmed")))?;
-        Ok(())
+        Ok(self.value)
     }
+}
+
+fn declaration_sync(result: std::io::Result<()>) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FAIL_NEXT_DECLARATION_SYNC.replace(false) {
+        return Err(std::io::ErrorKind::Other.into());
+    }
+    result
 }
 
 #[doc(hidden)]
@@ -368,14 +378,7 @@ impl Store {
         };
         let entry = result.map_err(|error| io_error(&self.file, error))?;
         file.observed = Some(digest);
-        let directory_sync = entry.sync_parent();
-        #[cfg(test)]
-        let directory_sync = if FAIL_NEXT_DECLARATION_SYNC.replace(false) {
-            Err(std::io::ErrorKind::Other.into())
-        } else {
-            directory_sync
-        };
-        Ok(Published { value: (), directory_sync })
+        Ok(Published { value: (), directory_sync: declaration_sync(entry.sync_parent()) })
     }
 
     fn validate_bindings(&self, file: &ConnectionsFile) -> Result<()> {
@@ -642,14 +645,14 @@ impl Store {
     }
 
     pub(crate) fn try_update<T>(&self, name: &str, edit: impl FnOnce(&mut StoredConnection) -> Result<T>) -> Result<T> {
-        self.try_update_with_row(name, edit).map(|(result, _)| result)
+        self.publish_update(name, edit)?.require_sync(&self.file).map(|(result, _)| result)
     }
 
-    pub(crate) fn try_update_with_row<T>(
+    pub(crate) fn publish_update<T>(
         &self,
         name: &str,
         edit: impl FnOnce(&mut StoredConnection) -> Result<T>,
-    ) -> Result<(T, StoredConnection)> {
+    ) -> Result<Published<(T, StoredConnection)>> {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         let mut file = self.load_locked()?;
         let stored = file
@@ -658,9 +661,9 @@ impl Store {
             .ok_or_else(|| Error::not_found(culprit_model::t!("engine.store.not_found", name = name)))?;
         let result = edit(stored)?;
         let written_id = stored.id.clone();
-        self.save(&mut file, BTreeSet::from([written_id.as_str()]))?;
+        let publication = self.publish(&mut file, BTreeSet::from([written_id.as_str()]))?;
         let row = file.connections.remove(name).ok_or_else(|| connection_not_found(name))?;
-        Ok((result, row))
+        Ok(publication.with_value((result, row)))
     }
 
     /// Serialize keychain staging and cleanup independently of the connection metadata's writer lock.
@@ -749,6 +752,12 @@ impl Store {
             file.new_connection_reservation = None;
             self.save(&mut file, BTreeSet::new())?;
         }
+        // A previous declaration or retirement may be visible after a failed directory sync.
+        // Confirm both entries under the writer lock before invalidating the old credential,
+        // including a retry that finds an already retired account.
+        let parent = self.file.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+        declaration_sync(culprit_admission::durable_fs::sync_directory(parent).map(|_| ()))
+            .map_err(|error| io_error(&self.file, error))?;
         passwords.retire(self, account)
     }
 
@@ -791,11 +800,14 @@ impl Store {
     }
 
     pub fn remove(&self, name: &str) -> Result<StoredConnection> {
+        self.publish_remove(name)?.require_sync(&self.file)
+    }
+
+    pub(crate) fn publish_remove(&self, name: &str) -> Result<Published<StoredConnection>> {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         let mut file = self.load_locked()?;
         let removed = file.connections.remove(name).ok_or_else(|| connection_not_found(name))?;
-        self.save(&mut file, BTreeSet::new())?;
-        Ok(removed)
+        Ok(self.publish(&mut file, BTreeSet::new())?.with_value(removed))
     }
 }
 

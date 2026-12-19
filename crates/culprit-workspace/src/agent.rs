@@ -1014,8 +1014,7 @@ impl Workspace {
     }
 
     pub fn set_agent_access(&self, name: &str, access: AgentAccess) -> Result<crate::ConnectionInfo> {
-        self.store.update(name, |stored| stored.agent = (access != AgentAccess::default()).then_some(access))?;
-        self.connections().get(name)
+        self.connections().apply_edits(name, [crate::ConnectionEdit::AgentAccess(access)])
     }
 
     /// Queue `sql` for a person to approve in the desktop app and wait for the answer. Never runs anything itself.

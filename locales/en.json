@@ -4322,7 +4322,7 @@
   "engine.connection.password_env_hint": "Connection '{name}' reads its password from {variable}",
   "engine.connection.password_env_unset": "Environment variable {variable} is not set",
   "engine.connection.preview_too_large": "This connection list is too large to preview.",
-  "engine.connection.removed_reports_hint": "A removed connection left reports under this name; move or delete that folder, then try again",
+  "engine.connection.removed_reports_hint": "The connection was removed. Its saved reports could not be moved.",
   "engine.connection.replace_hint": "Pick another alias, or pass --replace to replace the existing connection and retire its saved reports",
   "engine.connection.unknown_engine": "Can't tell which database engine this is",
   "engine.connection.unknown_region": "Can't tell which AWS region this RDS endpoint is in",

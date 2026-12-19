@@ -3,6 +3,7 @@
     "source_hashes": {
       "engine.agent.capture_requires_query": "9b117284f697045196f8b12c684aacd935ed225e7a35d3ed7969a51288a5865d",
       "engine.connection.password_cleanup_warning": "f3c3f50623d0c1186e05359c66b4291d87ca57302b1af49938860c0af2604169",
+      "engine.connection.removed_reports_hint": "5c0721fb7f551a0eb788bee4a2e6c100824e2ce4f68591c674d8b246ca0d61de",
       "engine.connstr.bad_port": "64caac7ee0623f04531333bdeb6132078263e0dfbd80a7183d623f906395abfd",
       "engine.import.skipped.conflicting_auth_selector": "0df3f5977f9f1684b0abdb9fe99f30e2e2295251be9a22eb35b3ce36e51ff2fe",
       "engine.import.skipped.conflicting_url_engine": "8e00651af07538e389fe43fc8f57d5be70825131c43b97108f3e919cc0b5e88b",
@@ -21,6 +22,7 @@
   },
   "engine.agent.capture_requires_query": "此捕获分析需要查询级访问权限。",
   "engine.connection.password_cleanup_warning": "操作系统的钥匙串中可能仍保存着服务 {service} 下账户 {account} 的密码。",
+  "engine.connection.removed_reports_hint": "已移除连接。无法移动该连接已保存的报告。",
   "engine.connstr.bad_port": "数据库端口必须是 0 到 65535 之间的数字。",
   "engine.import.skipped.conflicting_auth_selector": "已跳过“{name}”：源连接字符串中存在冲突的身份验证设置。",
   "engine.import.skipped.conflicting_url_engine": "已跳过 '{name}'：连接 URL 中的引擎 '{url_engine}' 与此配置不匹配。",

@@ -8,7 +8,7 @@ import { NativeErrorDetail } from "./NativeErrorDetail";
 import { BusyLabel } from "./ui/BusyLabel";
 import { StatePanel } from "./ui/StatePanel";
 import "./password-needed.css";
-import { prepareScan, showCommittedSave } from "../lib/store";
+import { prepareScan, showCommittedEdit } from "../lib/store";
 
 /** The password inside a pasted connection URL (postgres://user:secret@host/db), or the text itself. */
 function passwordFrom(input: string): string {
@@ -53,15 +53,14 @@ export function PasswordNeeded({ connection, message, nativeDetail }: { connecti
 
   const save = async () => {
     const password = passwordFrom(value);
-    if (!password) return;
+    if (busy || !password) return;
     const scan = prepareScan(connection.name);
     setBusy(true);
     setError(null);
     try {
       const saved = await (await api()).setPassword(connection.name, password);
       setValue("");
-      showCommittedSave([saved]);
-      await scan();
+      if (showCommittedEdit(connection, saved)) await scan();
     } catch (e) {
       setError(errorMessage(e).message);
     } finally {

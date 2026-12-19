@@ -2,14 +2,13 @@ import { useState } from "react";
 import type { ConnectionInfo } from "../../../gen/ConnectionInfo";
 import { api, errorMessage, isDesktop } from "../../../lib/api";
 import { t } from "../../../lib/i18n";
-import { loadConnections } from "../../../lib/store";
+import { showCommittedEdit } from "../../../lib/store";
 import { CardEditor } from "./CardEditor";
 
 /** Pick the framework's query log in the system's file dialog; true when one was chosen. */
-export async function chooseQueryLog(name: string): Promise<boolean> {
-  const chosen = await (await api()).chooseQueryLog(name);
-  if (chosen) await loadConnections();
-  return chosen !== null;
+export async function chooseQueryLog(connection: ConnectionInfo): Promise<boolean> {
+  const chosen = await (await api()).chooseQueryLog(connection.name);
+  return !!chosen && showCommittedEdit(connection, chosen);
 }
 
 /**
@@ -22,16 +21,15 @@ export function QueryLogEditor({ connection: c, onDone }: { connection: Connecti
   const label = t("ui.connection_card.query_log.add_label", { name: c.name });
   const save = async (value: string | null) => {
     try {
-      await (await api()).setQueryLog(c.name, value);
-      onDone();
-      await loadConnections();
+      const saved = await (await api()).setQueryLog(c.name, value);
+      showCommittedEdit(c, saved, onDone);
     } catch (e) {
       setError(errorMessage(e).message);
     }
   };
   const choose = async () => {
     try {
-      if (await chooseQueryLog(c.name)) onDone();
+      if (await chooseQueryLog(c)) onDone();
     } catch (e) {
       setError(errorMessage(e).message);
     }

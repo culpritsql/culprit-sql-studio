@@ -105,6 +105,61 @@ fn an_unconfirmed_directory_sync_preserves_both_the_visible_result_and_previous_
 }
 
 #[test]
+fn invalid_edits_do_not_publish_any_changes_or_rotate_the_route() {
+    use crate::{AgentAccess, ConnectionEdit};
+    use culprit_model::Environment;
+
+    let (home, ws) = workspace();
+    let connections = ws.connections();
+    connections.add(draft("first")).unwrap();
+    let original = ws.store.get("shop").unwrap();
+    let missing = home.path().join("missing.log");
+    let edits = [
+        ConnectionEdit::Environment(Environment::Production),
+        ConnectionEdit::AgentAccess(AgentAccess::Off),
+        ConnectionEdit::QueryLog(Some(&missing)),
+    ];
+    assert!(connections.apply_edits("shop", edits).is_err());
+    assert_eq!(ws.store.get("shop").unwrap(), original);
+}
+
+#[test]
+fn committed_edits_return_the_visible_row_when_directory_sync_fails() {
+    use crate::{AgentAccess, ConnectionSettings, SshConfig, store::FAIL_NEXT_DECLARATION_SYNC};
+    use culprit_model::Environment;
+
+    let (_home, ws) = workspace();
+    let connections = ws.connections();
+    connections.add(draft("first")).unwrap();
+    let check = |saved: crate::ConnectionInfo| {
+        assert_eq!(saved.save_warning, Some(ConnectionSaveWarning::DurabilityUnconfirmed));
+        let current = connections.get("shop").unwrap();
+        assert_eq!(saved.preference_scope, current.preference_scope);
+        assert_eq!(saved.environment, current.environment);
+        assert_eq!(saved.agent_access, current.agent_access);
+        assert_eq!(saved.ssh, current.ssh);
+        assert_eq!(saved.query_log, current.query_log);
+    };
+    FAIL_NEXT_DECLARATION_SYNC.set(true);
+    check(connections.set_environment("shop", Environment::Production).unwrap());
+    FAIL_NEXT_DECLARATION_SYNC.set(true);
+    let settings = ConnectionSettings { environment: Environment::Local, security: None };
+    check(connections.set_settings("shop", &settings).unwrap());
+    FAIL_NEXT_DECLARATION_SYNC.set(true);
+    check(ws.set_agent_access("shop", AgentAccess::Off).unwrap());
+    FAIL_NEXT_DECLARATION_SYNC.set(true);
+    let ssh = SshConfig { destination: "jump.example.test".into(), port: Some(2222), identity_file: None };
+    check(connections.set_ssh("shop", Some(ssh)).unwrap());
+    FAIL_NEXT_DECLARATION_SYNC.set(true);
+    check(connections.set_query_log("shop", None).unwrap());
+    let row = ws.store.get("shop").unwrap();
+    assert!(row.no_query_log);
+    assert!(row.ssh.is_some());
+    assert_eq!(row.environment, Environment::Local);
+    assert_eq!(row.agent, Some(AgentAccess::Off));
+}
+
+#[test]
 fn a_concurrent_edit_prevents_renaming_a_different_row() {
     let (_home, ws) = workspace();
     let connections = ws.connections();

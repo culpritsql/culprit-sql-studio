@@ -2,10 +2,11 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import type { Report } from "../gen/Report";
 import { partial } from "../test/fixtures";
+import { api } from "./api";
 import { DemoSshTargets } from "./demo-ssh";
 import { dismissalScope } from "./dismissals";
 import { editorScope } from "./editor-tabs";
-import { getState, currentReport, recordConnectionRename, recordSsh, setState } from "./store";
+import { getState, currentReport, loadConnections, recordConnectionRename, recordSsh, setState, showCommittedEdit } from "./store";
 
 const shop = partial<ConnectionInfo>({
   name: "shop", host: "db", engine: "postgres", preference_scope: "first",
@@ -59,13 +60,36 @@ test("committing an SSH destination or port change retires the open report and i
 
 test("a credential-only SSH save preserves more recent scan metadata and the active target", () => {
   const next = new DemoSshTargets().update(shop, { ...shop.ssh!, identity_file: "new-key" });
-  const latest = partial<ConnectionInfo>({ ...shop, last_report: { id: "fresh" } });
+  const latest = partial<ConnectionInfo>({ ...shop, agent_access: "off", last_report: { id: "fresh" } });
   setState({ connections: [latest] });
-  recordSsh(shop, next);
-  expect(getState().connections).toEqual([{ ...latest, ssh: next.ssh }]);
+  recordSsh(shop, { ...next, save_warning: "durability_unconfirmed" });
+  expect(getState().connections).toEqual([{ ...latest, ssh: next.ssh, save_warning: "durability_unconfirmed" }]);
   expect(currentReport(getState())).toBe(report);
   expect(editorScope(next)).toBe(editorScope(shop));
   expect(dismissalScope(report, next)).toBe(dismissalScope(report, shop));
+});
+
+test("a committed edit closes once and keeps its warning across failed and successful list refreshes", async () => {
+  const client = await api();
+  const original = client.connections;
+  const saved = { ...shop, environment: "production" as const, save_warning: "durability_unconfirmed" as const };
+  let closed = 0;
+  try {
+    setState({ view: "connections" });
+    client.connections = async () => { throw new Error("refresh failed"); };
+    expect(showCommittedEdit(shop, saved, () => { closed++; })).toBe(true);
+    expect(getState().connections).toEqual([saved]);
+    await loadConnections(() => {});
+    expect(getState().connectionListFailure).not.toBeNull();
+    expect(getState().connections).toEqual([saved]);
+    client.connections = async () => [{ ...saved, save_warning: undefined }];
+    await loadConnections();
+    expect(getState().connections).toEqual([saved]);
+    expect(getState().connectionListFailure).toBeNull();
+    expect(closed).toBe(1);
+  } finally {
+    client.connections = original;
+  }
 });
 
 test("a successful rename retains a report only for its saved target", () => {
@@ -87,10 +111,11 @@ test("an externally reused alias cannot carry the previous report or device pref
   expect(editorScope(replacement)).not.toBe(editorScope(shop));
 });
 
-test("late SSH and rename completions cannot rewrite a newer saved target", () => {
+test("late SSH, metadata and rename completions cannot rewrite a newer saved target", () => {
   const current = { ...shop, preference_scope: "newer" };
   setState({ connections: [current] });
   recordSsh(shop, { ...shop, preference_scope: "stale" });
+  expect(showCommittedEdit(shop, { ...shop, has_secret: true, save_warning: "durability_unconfirmed" })).toBe(false);
   recordConnectionRename(shop, { ...shop, name: "renamed" });
   expect(getState().connections).toEqual([current]);
 });

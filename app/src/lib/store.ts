@@ -14,7 +14,7 @@ import { removeEditorTabs, renameLegacyEditorTabs } from "./editor-tabs";
 import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
 import { LatestRequest } from "./requests";
 import { retirePlanRead } from "./query-plan-reads";
-import { language } from "./i18n";
+import { language, t } from "./i18n";
 import { admitEngine, unsupportedEngineMessage } from "./engines";
 import { populationKey, samePopulation, type ReportSelection } from "./report-selection";
 import { sameSsh } from "./ssh";
@@ -302,18 +302,37 @@ export function recordConnectionSaves(saved: readonly ConnectionInfo[]): void {
   setState({ connections: [...connections.values()] });
 }
 
+/** Only the initiating target can receive a late save. */
+function editingTarget(connection: ConnectionInfo, saved: ConnectionInfo): ConnectionInfo | undefined {
+  const current = getState().connections.find((row) => row.name === connection.name);
+  return current && saved.name === connection.name && sameConnectionTarget(current, connection) ? current : undefined;
+}
+
 /** An identity file changes credentials. A different jump host can change the database. */
 export function recordSsh(connection: ConnectionInfo, saved: ConnectionInfo): void {
-  const current = getState().connections.find((row) => row.name === connection.name);
-  if (!current || saved.name !== connection.name || !sameConnectionTarget(current, connection)) return;
-  const updated = sameSavedTarget(current, saved) ? { ...current, ssh: saved.ssh } : saved;
+  const current = editingTarget(connection, saved);
+  if (!current) return;
+  const updated = sameSavedTarget(current, saved) ? { ...current, ssh: saved.ssh, save_warning: saved.save_warning } : saved;
   recordConnectionSaves([updated]);
+}
+
+/** Preserve newer scan metadata. A follow-up scan must still belong to the same target. */
+export function showCommittedEdit(connection: ConnectionInfo, saved: ConnectionInfo, close?: () => void): boolean {
+  const current = editingTarget(connection, saved);
+  if (!current) return false;
+  const sameTarget = sameSavedTarget(current, saved);
+  const updated = sameTarget ? { ...saved, last_report: current.last_report } : saved;
+  showCommittedSave([updated], close);
+  return sameTarget;
 }
 
 /** A refresh can fail independently of an already committed save. */
 export function showCommittedSave(saved: readonly ConnectionInfo[], close?: () => void): void {
   recordConnectionSaves(saved);
   close?.();
+  if (getState().view !== "connections" && saved.some((row) => row.save_warning === "durability_unconfirmed")) {
+    toast(t("engine.store.sync_unconfirmed"));
+  }
   void loadConnections((error) => notifyError(errorMessage(error)));
 }
 

@@ -355,21 +355,25 @@ impl Out {
         }
     }
 
-    fn warn_after_save(&self, info: &ConnectionInfo) {
+    fn warn_after_save(&self, info: &ConnectionInfo) -> Option<String> {
         use culprit_workspace::ConnectionSaveWarning;
-        if let Some(warning) = info.save_warning {
-            self.warning(&match warning {
-                ConnectionSaveWarning::DurabilityUnconfirmed => {
-                    format!("{}  {}", info.name, t!("engine.store.sync_unconfirmed"))
-                }
-                ConnectionSaveWarning::LegacyReportsNotMoved => {
-                    t!("cli.connections.legacy_reports_not_moved", name = &info.name)
-                }
-                ConnectionSaveWarning::ReplacedReportsNotMoved => {
-                    t!("cli.connections.replaced_reports_not_moved", name = &info.name)
-                }
-            });
-        }
+        let warning = match info.save_warning? {
+            ConnectionSaveWarning::DurabilityUnconfirmed => {
+                format!("{}  {}", info.name, t!("engine.store.sync_unconfirmed"))
+            }
+            ConnectionSaveWarning::LegacyReportsNotMoved => {
+                t!("cli.connections.legacy_reports_not_moved", name = &info.name)
+            }
+            ConnectionSaveWarning::ReplacedReportsNotMoved => {
+                t!("cli.connections.replaced_reports_not_moved", name = &info.name)
+            }
+        };
+        self.warning(&warning);
+        Some(warning)
+    }
+
+    pub fn connection_updated(&self, info: &ConnectionInfo, message: &str) {
+        self.done_with_warnings(message, self.warn_after_save(info).as_slice());
     }
 
     /// `server`: what the connection test found, so a MariaDB server is named as itself.

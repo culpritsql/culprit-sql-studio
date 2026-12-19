@@ -232,12 +232,11 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
         }
         ConnCommand::Set(args) => agents::set(ws, args, out),
         ConnCommand::Rm { name } => {
-            let removal = ws.connections().remove(&name)?;
-            cleanup_result(removal.report_retirement, removal.warning.as_deref())?;
-            if let Some(warning) = &removal.warning {
+            let warnings = ws.connections().remove(&name)?.into_warnings();
+            for warning in &warnings {
                 out.warning(warning);
             }
-            out.done_with_warnings(&culprit_model::t!("cli.removed", name = &name), removal.warning.as_slice());
+            out.done_with_warnings(&culprit_model::t!("cli.removed", name = &name), &warnings);
             Ok(0)
         }
         ConnCommand::Add(args) => {
@@ -330,7 +329,7 @@ where
         password::PasswordInput::Interrupted(status) => return Ok(status),
     };
     let info = ws.connections().set_password(name, &password)?;
-    out.done(&culprit_model::t!("cli.password_stored", name = &info.name));
+    out.connection_updated(&info, &culprit_model::t!("cli.password_stored", name = &info.name));
     Ok(0)
 }
 
@@ -371,17 +370,6 @@ fn save_discoveries(
             .iter()
             .filter(|row| row.saved_as.is_none() && (include_production || !row.environment.is_production())),
     )
-}
-
-fn cleanup_result<T>(
-    result: culprit_model::error::Result<T>,
-    warning: Option<&str>,
-) -> culprit_model::error::Result<T> {
-    result.map_err(|error| {
-        let Some(warning) = warning else { return error };
-        let hint = error.hint.as_deref().map_or_else(|| warning.to_owned(), |hint| format!("{hint} {warning}"));
-        error.with_hint(hint)
-    })
 }
 
 #[cfg(test)]
@@ -475,19 +463,6 @@ mod tests {
         assert_eq!(saved.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["first", "second"]);
         assert_eq!(ws.connections().get("first").unwrap().host, "first.example");
         assert_eq!(ws.connections().get("second").unwrap().host, "second.example");
-    }
-
-    #[test]
-    fn cleanup_warning_survives_a_failed_follow_up() {
-        let warning = "cleanup warning";
-        let error = super::cleanup_result::<()>(
-            Err(culprit_model::error::Error::internal("retirement failed").with_hint("original hint")),
-            Some(warning),
-        )
-        .unwrap_err();
-        let json = serde_json::json!({ "error": error });
-        assert_eq!(json["error"]["hint"], format!("original hint {warning}"));
-        assert_eq!(json["error"]["message"], "retirement failed");
     }
 
     #[test]

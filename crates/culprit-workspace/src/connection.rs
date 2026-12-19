@@ -33,10 +33,30 @@ pub(crate) use route::{RouteStore, SavedRoute};
 
 /// Cleanup results after the connection metadata has been removed.
 #[derive(Debug)]
-#[must_use = "inspect the password cleanup warning and report retirement result"]
+#[must_use = "inspect the removal warnings and report retirement result"]
 pub struct ConnectionRemoval {
     pub warning: Option<String>,
     pub report_retirement: Result<()>,
+}
+
+impl ConnectionRemoval {
+    /// Cleanup problems must not invite the caller to remove an already retired alias again.
+    pub fn into_warnings(self) -> Vec<String> {
+        let mut warnings = Vec::from_iter(self.warning);
+        if self.report_retirement.is_err() {
+            warnings.push(t!("engine.connection.removed_reports_hint"));
+        }
+        warnings
+    }
+}
+
+/// Changes to one saved connection. A batch publishes one new route after every edit validates.
+pub enum ConnectionEdit<'a> {
+    Environment(Environment),
+    Settings(&'a ConnectionSettings),
+    Ssh(Option<culprit_protocol::connection::SshConfig>),
+    QueryLog(Option<&'a std::path::Path>),
+    AgentAccess(crate::AgentAccess),
 }
 
 #[cfg(any(feature = "collector", test))]
@@ -474,12 +494,7 @@ impl Connections<'_> {
     /// It must hold statements in a format Culprit reads, so a wrong file (or one the framework writes without SQL) is
     /// said now rather than at the next scan. `None` stops reading one, and stops looking for one too.
     pub fn set_query_log(&self, name: &str, path: Option<&std::path::Path>) -> Result<ConnectionInfo> {
-        let query_log = path.map(query_log::selected).transpose()?;
-        self.store.update(name, |stored| {
-            stored.query_log = query_log;
-            stored.no_query_log = path.is_none();
-        })?;
-        self.get(name)
+        self.apply_edits(name, [ConnectionEdit::QueryLog(path)])
     }
 
     /// The log a file database's application writes beside it, found and saved on the connection when it has none and
@@ -517,7 +532,7 @@ impl Connections<'_> {
         let found = query_log::beside_database(stored.database.as_deref())?;
         let (saved, stored) = self
             .store
-            .try_update_with_row(name, |stored| {
+            .publish_update(name, |stored| {
                 crate::RequestOperation::check_cancellation()?;
                 if self.revision_for(name, stored)? != revision {
                     return Err(store::connection_not_found(name));
@@ -528,7 +543,8 @@ impl Connections<'_> {
                 }
                 Ok(false)
             })
-            .ok()?;
+            .ok()?
+            .value;
         saved.then(|| {
             crate::RequestOperation::query_log_linked();
             (found, stored)
@@ -546,16 +562,7 @@ impl Connections<'_> {
     }
 
     pub fn set_settings(&self, name: &str, settings: &ConnectionSettings) -> Result<ConnectionInfo> {
-        self.store.try_update(name, |stored| {
-            let target = self.establish_target(&stored.engine, &stored.auth)?;
-            let mut spec = stored.spec();
-            prepare_security_for_target(&mut spec, settings.security.as_ref(), &target)?;
-            stored.options = spec.options;
-            stored.environment = settings.environment;
-            Ok(())
-        })?;
-        self.evict_cached_provider(name);
-        self.get(name)
+        self.apply_edits(name, [ConnectionEdit::Settings(settings)])
     }
 
     async fn settings_spec(&self, route: &SavedRoute, settings: &ConnectionSettings) -> Result<ProbePreparation> {
@@ -668,7 +675,7 @@ impl Connections<'_> {
 
     /// Store the password for a password-authenticated connection in the OS keychain.
     pub fn set_password(&self, name: &str, password: &Secret) -> Result<ConnectionInfo> {
-        let (stored, target) = self.password_target(name)?;
+        let (mut stored, target) = self.password_target(name)?;
         if password.is_empty() {
             return Err(Error::invalid(t!("engine.connection.empty_password")));
         }
@@ -679,26 +686,20 @@ impl Connections<'_> {
         }
         let account =
             self.stage_password(&target, password, &stored.id, &Store::password_destination(&stored.spec())?, false)?;
-        let updated = self.store.try_update(name, |current| {
-            if current.id != stored.id || self.revision_for(name, current)? != revision {
-                return Err(culprit_protocol::SessionActionTarget::changed());
-            }
-            current.password_account = Some(account.clone());
-            current.password_env = None;
-            Ok(current.clone())
-        });
-        let updated = match updated {
-            Ok(updated) => {
-                self.clean_unclaimed_passwords(None);
-                updated
+        stored.password_account = Some(account.clone());
+        stored.password_env = None;
+        match self.publish_edit(name, &revision, stored) {
+            Ok(info) => {
+                if info.save_warning.is_none() {
+                    self.clean_unclaimed_passwords(None);
+                }
+                Ok(info)
             }
             Err(error) => {
                 let warning = self.clean_unclaimed_passwords(Some(&account));
-                return Err(with_password_cleanup_warning(error, warning.as_deref()));
+                Err(with_password_cleanup_warning(error, warning.as_deref()))
             }
-        };
-        self.evict_cached_provider(name);
-        self.info(name, &updated)
+        }
     }
 
     /// Establish a target in strict order: roster admission -> driver installed -> profile supports auth kind.
@@ -766,13 +767,20 @@ impl Connections<'_> {
         Ok((stored, target))
     }
 
-    /// Forget the connection and retire its saved reports. Return a warning if its password may still be in the keychain.
+    /// Forget the connection. Keep its credentials and reports intact if the removal may be lost on restart.
     ///
     /// Intentionally cleans up the keychain even when the connection's engine is no longer admitted by the roster
     /// or has no driver installed, so removing an orphaned connection never leaves stale secrets behind.
     pub fn remove(&self, name: &str) -> Result<ConnectionRemoval> {
-        let stored = self.store.remove(name)?;
+        let removal = self.store.publish_remove(name)?;
         self.evict_cached_provider(name);
+        if removal.directory_sync.is_err() {
+            return Ok(ConnectionRemoval {
+                warning: Some(t!("engine.store.sync_unconfirmed")),
+                report_retirement: Ok(()),
+            });
+        }
+        let stored = removal.value;
         let warning = stored.password_account.as_deref().and_then(|account| self.try_clean_passwords(Some(account)));
         let report_retirement = self.retire_reports_for_id(name, &stored.id);
         Ok(ConnectionRemoval { warning, report_retirement })
@@ -880,28 +888,76 @@ impl Connections<'_> {
             }
             to = removed.join(format!("{label}-{stamp}-{n}"));
         }
-        std::fs::rename(dir, &to)
-            .map_err(|e| crate::private_fs::io_error(dir, e).with_hint(t!("engine.connection.removed_reports_hint")))
+        std::fs::rename(dir, &to).map_err(|e| crate::private_fs::io_error(dir, e))
     }
 
     /// Mark a connection production, staging, development or local. Production refuses session kills and asks before
     /// anything that changes data.
     pub fn set_environment(&self, name: &str, environment: Environment) -> Result<ConnectionInfo> {
-        self.store.update(name, |stored| stored.environment = environment)?;
-        self.evict_cached_provider(name);
-        self.get(name)
+        self.apply_edits(name, [ConnectionEdit::Environment(environment)])
     }
 
     pub fn set_ssh(&self, name: &str, ssh: Option<culprit_protocol::connection::SshConfig>) -> Result<ConnectionInfo> {
-        self.store.try_update(name, |stored| {
-            let target = self.establish_target(&stored.engine, &stored.auth)?;
-            let mut spec = stored.spec();
-            validate_ssh_for_target(&mut spec, ssh, &target)?;
-            stored.ssh = spec.ssh;
+        self.apply_edits(name, [ConnectionEdit::Ssh(ssh)])
+    }
+
+    /// Stage validation and any query log reads outside the writer lock. Reject a concurrent route change.
+    pub fn apply_edits<'a>(
+        &self,
+        name: &str,
+        edits: impl IntoIterator<Item = ConnectionEdit<'a>>,
+    ) -> Result<ConnectionInfo> {
+        let mut stored = self.store.get(name)?;
+        let mut edits = edits.into_iter().peekable();
+        if edits.peek().is_none() {
+            return self.info(name, &stored);
+        }
+        let revision = self.revision_for(name, &stored)?;
+        for edit in edits {
+            self.stage_edit(&mut stored, edit)?;
+        }
+        self.publish_edit(name, &revision, stored)
+    }
+
+    fn stage_edit(&self, stored: &mut StoredConnection, edit: ConnectionEdit<'_>) -> Result<()> {
+        match edit {
+            ConnectionEdit::Environment(environment) => stored.environment = environment,
+            ConnectionEdit::AgentAccess(access) => {
+                stored.agent = (access != crate::AgentAccess::default()).then_some(access);
+            }
+            ConnectionEdit::QueryLog(path) => {
+                stored.query_log = path.map(query_log::selected).transpose()?;
+                stored.no_query_log = path.is_none();
+            }
+            ConnectionEdit::Settings(settings) => {
+                let target = self.establish_target(&stored.engine, &stored.auth)?;
+                let mut spec = stored.spec();
+                prepare_security_for_target(&mut spec, settings.security.as_ref(), &target)?;
+                stored.options = spec.options;
+                stored.environment = settings.environment;
+            }
+            ConnectionEdit::Ssh(ssh) => {
+                let target = self.establish_target(&stored.engine, &stored.auth)?;
+                let mut spec = stored.spec();
+                validate_ssh_for_target(&mut spec, ssh, &target)?;
+                stored.ssh = spec.ssh;
+            }
+        }
+        Ok(())
+    }
+
+    fn publish_edit(&self, name: &str, revision: &str, stored: StoredConnection) -> Result<ConnectionInfo> {
+        let mut info = self.info(name, &stored)?;
+        let published = self.store.publish_update(name, |current| {
+            if self.revision_for(name, current)? != revision {
+                return Err(culprit_protocol::SessionActionTarget::changed());
+            }
+            *current = stored;
             Ok(())
         })?;
         self.evict_cached_provider(name);
-        self.get(name)
+        info.save_warning = published.directory_sync.is_err().then_some(ConnectionSaveWarning::DurabilityUnconfirmed);
+        Ok(info)
     }
 
     /// Rename (re-alias) a connection. Keychain secrets and report folders are keyed by the connection's immutable

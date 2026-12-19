@@ -121,12 +121,14 @@ pub(crate) async fn remove_connection(
     lang: AppLang<'_>,
     name: String,
 ) -> Result<()> {
-    let removal =
-        blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().remove(&name)).await?;
-    if let Some(warning) = removal.warning {
-        app.dialog().message(warning).kind(MessageDialogKind::Warning).show(|_| {});
+    let warnings = blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        Ok(ws.connections().remove(&name)?.into_warnings())
+    })
+    .await?;
+    if !warnings.is_empty() {
+        app.dialog().message(warnings.join("\n")).kind(MessageDialogKind::Warning).show(|_| {});
     }
-    removal.report_retirement
+    Ok(())
 }
 #[tauri::command]
 pub(crate) async fn set_connection_settings(

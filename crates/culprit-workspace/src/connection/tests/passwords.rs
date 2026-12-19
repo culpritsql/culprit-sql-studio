@@ -239,12 +239,13 @@ fn committed_removal_keeps_its_cleanup_warning_when_report_retirement_fails() {
     assert_eq!(ws.connections().get("shop").unwrap_err().code, ErrorCode::NotFound);
     assert!(reports.exists());
     let removal = result.expect("metadata already committed");
-    let retirement = removal.report_retirement.unwrap_err();
+    let retirement = removal.report_retirement.as_ref().unwrap_err();
     assert_eq!(retirement.code, ErrorCode::Internal);
     assert!(retirement.hint.is_none());
-    let warning = removal.warning.expect("cleanup warning must arrive as a value");
+    let warning = removal.warning.clone().expect("cleanup warning must arrive as a value");
     assert!(warning.contains(&account));
     assert!(!warning.contains("example-password"));
+    assert_eq!(removal.into_warnings(), [warning, t!("engine.connection.removed_reports_hint")]);
 }
 
 fn password_fixture() -> (tempfile::TempDir, crate::Workspace, std::sync::Arc<Refusing>) {
@@ -282,6 +283,61 @@ fn replacing_a_connection_defers_old_credential_cleanup_when_durability_is_unkno
     assert!(cleanup.is_some());
     assert_eq!(secrets.deletions.load(Ordering::SeqCst), 0);
     assert!(secrets.get(&account).unwrap().is_some());
+}
+
+#[test]
+fn unconfirmed_removal_keeps_reports_and_credentials_available_after_restart() {
+    let (_home, workspace, secrets) = password_fixture();
+    let row = workspace.store.get("orders").unwrap();
+    let account = row.password_account.unwrap();
+    let reports = workspace.paths.reports_dir(&row.id);
+    std::fs::create_dir_all(&reports).unwrap();
+    std::fs::write(reports.join("saved"), "previous").unwrap();
+    crate::store::FAIL_NEXT_DECLARATION_SYNC.set(true);
+    let removal = workspace.connections().remove("orders").unwrap();
+    removal.report_retirement.unwrap();
+    assert_eq!(removal.warning, Some(t!("engine.store.sync_unconfirmed")));
+    assert!(workspace.store.get_optional("orders").unwrap().is_none());
+    assert_eq!(std::fs::read_to_string(reports.join("saved")).unwrap(), "previous");
+    assert!(secrets.get(&account).unwrap().is_some());
+    assert_eq!(secrets.deletions.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn password_retirement_waits_for_durable_publication_across_reconnects() {
+    use crate::store::FAIL_NEXT_DECLARATION_SYNC;
+
+    let (_home, workspace, secrets) = password_fixture();
+    let old = workspace.store.get("orders").unwrap();
+    let previous = old.password_account.as_deref().unwrap();
+    let connections = workspace.connections();
+    FAIL_NEXT_DECLARATION_SYNC.set(true);
+    let saved = connections.set_password("orders", &"fixture-new-password".into()).unwrap();
+    assert_eq!(saved.save_warning, Some(ConnectionSaveWarning::DurabilityUnconfirmed));
+    let current = workspace.store.get("orders").unwrap();
+    assert_ne!(current.password_account, old.password_account);
+    assert_eq!(secrets.deletions.load(Ordering::SeqCst), 0);
+    for _ in 0..2 {
+        FAIL_NEXT_DECLARATION_SYNC.set(true);
+        let spec = connections.saved_spec("orders", &current, None).await.unwrap();
+        assert!(spec.password.is_some_and(|password| password.expose_secret() == "fixture-new-password"));
+        assert_eq!(secrets.deletions.load(Ordering::SeqCst), 0);
+        workspace.store.require_password_destination(&old, previous).unwrap();
+        assert!(secrets.get(previous).unwrap().is_some());
+    }
+
+    // A previous cleanup could have made retirement visible before its directory sync failed.
+    assert!(workspace.store.authorize_password_cleanup(previous).unwrap());
+    FAIL_NEXT_DECLARATION_SYNC.set(true);
+    connections.saved_spec("orders", &current, None).await.unwrap();
+    assert_eq!(secrets.deletions.load(Ordering::SeqCst), 0);
+    assert!(secrets.get(previous).unwrap().is_some());
+
+    let spec = connections.saved_spec("orders", &current, None).await.unwrap();
+    assert!(spec.password.is_some_and(|password| password.expose_secret() == "fixture-new-password"));
+    assert_eq!(secrets.deletions.load(Ordering::SeqCst), 1);
+    assert!(secrets.get(previous).unwrap().is_none());
+    assert!(workspace.store.unclaimed_password_accounts().unwrap().is_empty());
 }
 
 #[test]

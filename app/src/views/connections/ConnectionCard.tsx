@@ -51,7 +51,7 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
   const queryLog = async () => {
     if (!isDesktop() || c.query_log) return setEditing("query-log");
     try {
-      await chooseQueryLog(c.name);
+      await chooseQueryLog(c);
       setError(null);
     } catch (e) {
       setError(errorMessage(e).message);
@@ -89,7 +89,7 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
       </button>
       <div className="conn-card-footer">
         {editing === "rename" && <RenameEditor name={c.name} onDone={done} />}
-        {editing === "password" && <PasswordEditor name={c.name} onDone={done} />}
+        {editing === "password" && <PasswordEditor connection={c} onDone={done} />}
         {editing === "query-log" && <QueryLogEditor connection={c} onDone={done} />}
         {editing === "remove" && <RemoveConfirm name={c.name} onDone={done} />}
         {!["rename", "password", "query-log", "remove"].includes(editing) && <>

@@ -5,6 +5,69 @@ pub(crate) fn cli(home: &Home) -> culprit_process::fixture::Fixture {
 }
 
 #[test]
+fn connection_set_publishes_all_edits_together_and_returns_one_json_document() {
+    use culprit_model::Environment;
+    use culprit_workspace::{AgentAccess, NewConnection, Workspace};
+
+    let home = home("connection-set");
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let connections = ws.connections();
+    connections
+        .add(NewConnection {
+            name: "shop".into(),
+            input: "postgres://reader@shop.example.test/shop".into(),
+            environment: Environment::Development,
+            ..Default::default()
+        })
+        .unwrap();
+    let missing = home.path().join("missing.log");
+    let set = ["conn", "set", "shop", "--env", "production", "--agent", "off", "--json"];
+    let failed = cli(&home).args(set).args(["--query-log", missing.to_str().unwrap()]).output().unwrap();
+    assert!(!failed.status.success());
+    assert!(failed.stdout.is_empty());
+    let unchanged = connections.get("shop").unwrap();
+    assert_eq!(unchanged.environment, Environment::Development);
+    assert_eq!(unchanged.agent_access, AgentAccess::Stats);
+
+    let output = cli(&home).args(set).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let body: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["message"].as_str().unwrap().lines().count(), 2);
+    assert!(body.get("warnings").is_none());
+    let saved = connections.get("shop").unwrap();
+    assert_eq!(saved.environment, Environment::Production);
+    assert_eq!(saved.agent_access, AgentAccess::Off);
+}
+
+#[test]
+fn committed_removal_reports_failed_retirement_in_a_successful_json_response() {
+    use culprit_workspace::{NewConnection, Workspace};
+
+    let home = home("connection-remove");
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let connections = ws.connections();
+    connections
+        .add(NewConnection {
+            name: "shop".into(),
+            input: "postgres://reader@shop.example.test/shop".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let reports = ws.paths().reports_dir(&connections.id("shop").unwrap());
+    std::fs::create_dir_all(&reports).unwrap();
+    std::fs::write(ws.paths().removed_reports_dir(), "obstruct retirement").unwrap();
+
+    let output = cli(&home).args(["conn", "rm", "shop", "--json"]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let body: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["warnings"].as_array().unwrap().len(), 1);
+    assert!(reports.exists());
+    assert!(connections.list().unwrap().is_empty());
+}
+
+#[test]
 fn fixtures_with_the_same_tag_own_distinct_directories() {
     let first = home("identical-test-tag");
     let sentinel = first.path().join("sentinel");

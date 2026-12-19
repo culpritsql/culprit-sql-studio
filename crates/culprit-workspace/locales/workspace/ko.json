@@ -3,6 +3,7 @@
     "source_hashes": {
       "engine.agent.capture_requires_query": "9b117284f697045196f8b12c684aacd935ed225e7a35d3ed7969a51288a5865d",
       "engine.connection.password_cleanup_warning": "f3c3f50623d0c1186e05359c66b4291d87ca57302b1af49938860c0af2604169",
+      "engine.connection.removed_reports_hint": "5c0721fb7f551a0eb788bee4a2e6c100824e2ce4f68591c674d8b246ca0d61de",
       "engine.connstr.bad_port": "64caac7ee0623f04531333bdeb6132078263e0dfbd80a7183d623f906395abfd",
       "engine.import.skipped.conflicting_auth_selector": "0df3f5977f9f1684b0abdb9fe99f30e2e2295251be9a22eb35b3ce36e51ff2fe",
       "engine.import.skipped.conflicting_url_engine": "8e00651af07538e389fe43fc8f57d5be70825131c43b97108f3e919cc0b5e88b",
@@ -21,6 +22,7 @@
   },
   "engine.agent.capture_requires_query": "이 캡처 분석에는 쿼리 수준 액세스가 필요합니다.",
   "engine.connection.password_cleanup_warning": "운영체제 키체인에 서비스 {service}, 계정 {account}의 비밀번호가 남아 있을 수 있습니다.",
+  "engine.connection.removed_reports_hint": "연결을 삭제했습니다. 저장된 보고서를 이동할 수 없습니다.",
   "engine.connstr.bad_port": "데이터베이스 포트는 0에서 65535 사이의 숫자여야 합니다.",
   "engine.import.skipped.conflicting_auth_selector": "'{name}' 건너뜀: 연결 문자열에 충돌하는 인증 설정이 있습니다.",
   "engine.import.skipped.conflicting_url_engine": "'{name}' 건너뜀: 연결 URL 엔진 '{url_engine}'이(가) 이 프로필과 일치하지 않습니다.",

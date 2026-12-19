@@ -129,7 +129,7 @@ pub use provider_observation::{
 };
 
 pub use agent::{AgentAccess, ApprovalOutcome, ApprovalRequest, AuditEntry, AuditOutcome};
-pub use connection::ConnectionRemoval;
+pub use connection::{ConnectionEdit, ConnectionRemoval};
 pub use culprit_core::analysis::{query_runtime_fragments, query_wait_fragments, source_overhead};
 pub use culprit_protocol::connection::SshConfig;
 

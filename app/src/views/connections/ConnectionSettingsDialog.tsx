@@ -12,7 +12,7 @@ import { admitEngine, connectionSecurityFacts, connectFacts, engineFacts, server
 import { isSavedConnectionRouteCurrent, savedConnectionRouteKey } from "../../lib/saved-connection-route";
 import { t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
-import { loadConnections, toast } from "../../lib/store";
+import { showCommittedEdit, toast } from "../../lib/store";
 import { ConnectionSecurityFields } from "./ConnectionSecurityFields";
 import { EnvironmentPicker } from "./EnvironmentPicker";
 
@@ -98,9 +98,11 @@ function SettingsDialog({ connection, onClose }: { connection: ConnectionInfo; o
     try {
       const client = await api();
       if (!owns()) return;
-      await client.setConnectionSettings(connection.name, settingsPayload());
-      if (owns()) { toast(t("ui.connection_settings.saved", { name: connection.name })); onClose(); }
-      await loadConnections();
+      const saved = await client.setConnectionSettings(connection.name, settingsPayload());
+      showCommittedEdit(connection, saved, owns() ? () => {
+        if (!saved.save_warning) toast(t("ui.connection_settings.saved", { name: connection.name }));
+        onClose();
+      } : undefined);
     } catch (error) { if (owns()) setStatus({ kind: "error", error: errorMessage(error) }); }
   };
   return (

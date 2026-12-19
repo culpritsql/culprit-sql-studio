@@ -8,7 +8,7 @@ use culprit_model::{
     Environment,
     error::{Error, Result},
 };
-use culprit_workspace::{AgentAccess, AuditOutcome, Workspace};
+use culprit_workspace::{AgentAccess, AuditOutcome, ConnectionEdit, Workspace};
 use serde_json::json;
 
 use crate::output::{Format, Out};
@@ -136,33 +136,40 @@ pub(crate) fn mcp_server(ws: Workspace, args: McpArgs) -> Result<culprit_mcp::Cu
 }
 
 pub fn set(ws: &Workspace, args: SetArgs, out: &Out) -> Result<u8> {
-    if args.no_ssh || args.ssh.ssh.is_some() {
-        let info = ws.connections().set_ssh(&args.name, if args.no_ssh { None } else { args.ssh.config() })?;
-        out.done(&match info.ssh {
+    let change_ssh = args.no_ssh || args.ssh.ssh.is_some();
+    let change_log = args.query_log.is_some() || args.no_query_log;
+    let edits = [
+        change_ssh.then(|| ConnectionEdit::Ssh(args.ssh.config())),
+        args.env.map(ConnectionEdit::Environment),
+        change_log.then_some(ConnectionEdit::QueryLog(args.query_log.as_deref())),
+        args.agent.map(ConnectionEdit::AgentAccess),
+    ];
+    let info = ws.connections().apply_edits(&args.name, edits.into_iter().flatten())?;
+    let mut messages = Vec::new();
+    if change_ssh {
+        messages.push(match &info.ssh {
             Some(ssh) => culprit_model::t!("cli.set.ssh", name = &info.name, destination = &ssh.destination),
             None => culprit_model::t!("cli.set.no_ssh", name = &info.name),
         });
     }
-    if let Some(env) = args.env {
-        let info = ws.connections().set_environment(&args.name, env)?;
+    if args.env.is_some() {
         let environment = crate::output::environment_word(info.environment);
-        out.done(&culprit_model::t!("cli.set.environment", name = &info.name, environment = environment));
+        messages.push(culprit_model::t!("cli.set.environment", name = &info.name, environment = environment));
     }
-    if args.query_log.is_some() || args.no_query_log {
-        let info = ws.connections().set_query_log(&args.name, args.query_log.as_deref())?;
-        out.done(&match &info.query_log {
+    if change_log {
+        messages.push(match &info.query_log {
             Some(path) => culprit_model::t!("cli.set.query_log", name = &info.name, log = path),
             None => culprit_model::t!("cli.set.no_query_log", name = &info.name),
         });
     }
-    let Some(agent) = args.agent else { return Ok(0) };
-    let info = ws.set_agent_access(&args.name, agent)?;
-    let message = match info.agent_access {
-        AgentAccess::Off => culprit_model::t!("cli.set.agent_off", name = &info.name),
-        AgentAccess::Stats => culprit_model::t!("cli.set.agent_stats", name = &info.name),
-        AgentAccess::Query => culprit_model::t!("cli.set.agent_query", name = &info.name),
-    };
-    out.done(&message);
+    if args.agent.is_some() {
+        messages.push(match info.agent_access {
+            AgentAccess::Off => culprit_model::t!("cli.set.agent_off", name = &info.name),
+            AgentAccess::Stats => culprit_model::t!("cli.set.agent_stats", name = &info.name),
+            AgentAccess::Query => culprit_model::t!("cli.set.agent_query", name = &info.name),
+        });
+    }
+    out.connection_updated(&info, &messages.join("\n"));
     Ok(0)
 }
 
