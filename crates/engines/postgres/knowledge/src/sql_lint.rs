@@ -6,9 +6,9 @@ use culprit_check_kit::index_findings::subject;
 use culprit_check_kit::severity_score as base_score;
 use culprit_check_kit::sql_lint::{
     AlterTableRuleContext, GB, HIGH_TABLE_ROWS, IndexTarget, LintStatementContext, LintSubject, LintTable,
-    ScriptTokens, SqlLintContribution, SqlLintOutcome, compact_sql, established_index, established_table, find_table,
-    is_large_table, lint_finding, push_table_metrics, split_top_level_commas, table_bytes, table_matches, table_rows,
-    table_size_label, unquote_ident_for_grammar,
+    RewriteCursor, ScriptTokens, SqlLintContribution, SqlLintOutcome, compact_sql, established_index,
+    established_table, find_table, is_large_table, lint_finding, push_table_metrics, split_top_level_commas,
+    table_bytes, table_matches, table_rows, table_size_label, unquote_ident_for_grammar,
 };
 use culprit_model::finding::{Actionability, Category, Confidence, FindingCause, SubjectKind};
 use culprit_model::{Fix, Profile, Severity, t};
@@ -23,6 +23,10 @@ pub static CONTRIBUTION: SqlLintContribution = SqlLintContribution {
 
 fn supports_concurrent_index(profile: &Profile, table: &LintTable<'_>) -> bool {
     profile.table_dialect(table.kind).online_index_ddl() == culprit_model::OnlineIndexDdlKind::Concurrently
+}
+
+fn blocking_ddl_severity(rows: f64, bytes: f64) -> Severity {
+    if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium }
 }
 
 fn check_concurrent_in_tx(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome) {
@@ -150,7 +154,7 @@ fn check_create_index(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutco
     };
     f.actionability = Actionability::NeedsAttention;
     f.confidence = Confidence::High;
-    f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
+    f.severity = blocking_ddl_severity(rows, bytes);
     f.impact.score = base_score(f.severity);
     let size = table_size_label(rows, bytes);
     f.impact.set_label(size.clone());
@@ -191,7 +195,7 @@ fn check_drop_index(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome
     };
     f.actionability = Actionability::NeedsAttention;
     f.confidence = Confidence::High;
-    f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
+    f.severity = blocking_ddl_severity(rows, bytes);
     f.impact.score = base_score(f.severity);
     let size = table_size_label(rows, bytes);
     f.impact.set_label(size.clone());
@@ -232,296 +236,211 @@ fn check_drop_index(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome
     outcome.findings.push(f);
 }
 
-fn check_maintenance(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome) {
-    let grammar = ctx.profile.grammar();
-    match ctx.upper.first().map(String::as_str) {
-        Some("VACUUM") => {
-            let mut pos = 1;
-            let mut is_full = false;
-            if ctx.upper.get(pos).map(String::as_str) == Some("(") {
-                let mut depth = 0usize;
-                for (i, tok) in ctx.upper.iter().enumerate().skip(pos) {
-                    match tok.as_str() {
-                        "(" => depth += 1,
-                        ")" => {
-                            depth = depth.saturating_sub(1);
-                            if depth == 0 {
-                                pos = i + 1;
-                                break;
-                            }
-                        }
-                        "FULL" if depth == 1 => {
-                            is_full = true;
-                        }
-                        _ => {}
+enum MaintenanceTarget<'a> {
+    VacuumFull(&'a LintTable<'a>),
+    Cluster(&'a LintTable<'a>),
+    ReindexTable(&'a LintTable<'a>),
+    ReindexIndex(IndexTarget<'a>),
+}
+
+impl<'a> MaintenanceTarget<'a> {
+    fn resolve(ctx: &LintStatementContext<'a>) -> Option<Self> {
+        let grammar = ctx.profile.grammar();
+        let table_at = |pos: usize| find_table(ctx.catalog, ctx.tokens.get(pos)?, grammar);
+        match ctx.upper.first()?.as_str() {
+            "VACUUM" => table_at(vacuum_full_target(ctx.upper)?).map(Self::VacuumFull),
+            "CLUSTER" => {
+                let verbose = ctx.upper.get(1).is_some_and(|t| t == "VERBOSE");
+                table_at(if verbose { 2 } else { 1 }).map(Self::Cluster)
+            }
+            "REINDEX" if !ctx.upper.iter().any(|t| t == "CONCURRENTLY") => {
+                let pos = after_maintenance_options(ctx.upper)?;
+                match ctx.upper.get(pos)?.as_str() {
+                    "TABLE" => table_at(pos + 1).map(Self::ReindexTable),
+                    "INDEX" => {
+                        ctx.catalog.index_target(grammar, ctx.tokens.get(pos + 1)?, None).map(Self::ReindexIndex)
                     }
-                }
-            } else {
-                while let Some(tok) = ctx.upper.get(pos).map(String::as_str) {
-                    if tok == "FULL" {
-                        is_full = true;
-                        pos += 1;
-                    } else if matches!(tok, "FREEZE" | "VERBOSE" | "ANALYZE" | "ANALYSE") {
-                        pos += 1;
-                    } else {
-                        break;
-                    }
+                    _ => None,
                 }
             }
-            if !is_full {
-                return;
-            }
-            let Some(raw_table) = ctx.tokens.get(pos) else { return };
-            let Some(table) = find_table(ctx.catalog, raw_table, grammar).filter(|t| is_large_table(t)) else {
-                return;
-            };
-            let rows = table_rows(table);
-            let bytes = table_bytes(table);
-            let qual = table.qualified();
-            let Some(mut f) = lint_finding(
-                ctx.check_id,
-                "vacuum-full",
-                LintSubject::Single(&qual),
-                Category::Maintenance,
-                subject(SubjectKind::Table, &qual),
-                &mut outcome.limitations,
-            ) else {
-                return;
-            };
-            let edit = ctx.confirmed.and_then(|confirmed| {
-                let mut cursor = confirmed.cursor(ctx.profile);
-                let verb = cursor.identifier()?;
-                if !verb.text.eq_ignore_ascii_case("VACUUM") {
-                    return None;
-                }
-                let leading_comments = cursor.comments();
-                let parens = cursor.punctuation('(');
-                cursor.keyword("FULL").then_some(())?;
-                if !parens || cursor.punctuation(',') {
-                    let analyze = cursor.keyword("ANALYZE") || cursor.keyword("ANALYSE");
-                    if parens && !analyze {
-                        return None;
-                    }
-                }
-                if parens && !cursor.punctuation(')') {
-                    return None;
-                }
-                let name = cursor.name()?;
-                let end = cursor.pos();
-                let accepted = confirmed.accept_restructure(verb.start, end, leading_comments, &mut cursor)?;
-                established_table(grammar, ctx.catalog, name, table)
-                    .then(|| accepted.replace(&format!("VACUUM (ANALYZE) {}", name.text)))
-            });
-            f.actionability = Actionability::NeedsAttention;
-            f.confidence = Confidence::High;
-            f.severity = Severity::High;
-            f.impact.score = base_score(f.severity);
-            let size = table_size_label(rows, bytes);
-            f.impact.set_label(size.clone());
-            f.title = t!("view.sql_lint.vacuum_full.title", table = table.name, size = &size);
-            f.summary =
-                t!("view.sql_lint.vacuum_full.summary", sql = compact_sql(ctx.stmt), table = &qual, size = size);
-            f.fix = Some(Fix {
-                summary: t!("view.sql_lint.vacuum_full.fix"),
-                sql: edit.map(culprit_model::SuggestedSql::user_statement),
-                cost: None,
-            });
-            push_table_metrics(&mut f, rows, bytes);
-            f.verify = vec![t!("view.sql_lint.vacuum_full.verify")];
-            outcome.findings.push(f);
+            _ => None,
         }
-        Some("CLUSTER") => {
-            let mut pos = 1;
-            if ctx.upper.get(pos).map(String::as_str) == Some("VERBOSE") {
-                pos += 1;
-            }
-            let Some(raw_table) = ctx.tokens.get(pos) else { return };
-            let Some(table) = find_table(ctx.catalog, raw_table, grammar).filter(|t| is_large_table(t)) else {
-                return;
-            };
-            let rows = table_rows(table);
-            let bytes = table_bytes(table);
-            let qual = table.qualified();
-            let Some(mut f) = lint_finding(
-                ctx.check_id,
-                "cluster",
-                LintSubject::Single(&qual),
-                Category::Maintenance,
-                subject(SubjectKind::Table, &qual),
-                &mut outcome.limitations,
-            ) else {
-                return;
-            };
-            f.actionability = Actionability::NeedsAttention;
-            f.confidence = Confidence::High;
-            f.severity = Severity::High;
-            f.impact.score = base_score(f.severity);
-            let size = table_size_label(rows, bytes);
-            f.impact.set_label(size.clone());
-            f.title = t!("view.sql_lint.cluster.title", table = table.name, size = &size);
-            f.summary = t!("view.sql_lint.cluster.summary", sql = compact_sql(ctx.stmt), table = &qual, size = size);
-            f.fix = Some(Fix { summary: t!("view.sql_lint.cluster.fix"), sql: None, cost: None });
-            push_table_metrics(&mut f, rows, bytes);
-            f.verify = vec![t!("view.sql_lint.cluster.verify")];
-            outcome.findings.push(f);
-        }
-        Some("REINDEX") => {
-            if ctx.upper.iter().any(|t| t == "CONCURRENTLY") {
-                return;
-            }
-            let mut pos = 1;
-            if ctx.upper.get(pos).map(String::as_str) == Some("(") {
-                let mut depth = 0usize;
-                for (i, tok) in ctx.upper.iter().enumerate().skip(pos) {
-                    match tok.as_str() {
-                        "(" => depth += 1,
-                        ")" => {
-                            depth = depth.saturating_sub(1);
-                            if depth == 0 {
-                                pos = i + 1;
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            let kind = ctx.upper.get(pos).map(String::as_str).unwrap_or("");
-            let Some(raw_target) = ctx.tokens.get(pos + 1) else { return };
-            match kind {
-                "TABLE" => {
-                    let Some(table) = find_table(ctx.catalog, raw_target, grammar).filter(|t| is_large_table(t)) else {
-                        return;
-                    };
-                    if !supports_concurrent_index(ctx.profile, table) {
-                        return;
-                    }
-                    let rows = table_rows(table);
-                    let bytes = table_bytes(table);
-                    let qual = table.qualified();
-                    let Some(mut f) = lint_finding(
-                        ctx.check_id,
-                        "blocking-reindex",
-                        LintSubject::Single(&qual),
-                        Category::Indexes,
-                        subject(SubjectKind::Table, &qual),
-                        &mut outcome.limitations,
-                    ) else {
-                        return;
-                    };
-                    let edit = if ctx.in_transaction {
-                        None
-                    } else {
-                        ctx.confirmed.and_then(|confirmed| {
-                            let mut cursor = confirmed.cursor(ctx.profile);
-                            let verb = cursor.identifier()?;
-                            if !verb.text.eq_ignore_ascii_case("REINDEX") {
-                                return None;
-                            }
-                            let leading_comments = cursor.comments();
-                            cursor.keyword("TABLE").then_some(())?;
-                            let name = cursor.name()?;
-                            let end = cursor.pos();
-                            let accepted =
-                                confirmed.accept_restructure(verb.start, end, leading_comments, &mut cursor)?;
-                            established_table(grammar, ctx.catalog, name, table)
-                                .then(|| accepted.replace(&format!("REINDEX TABLE CONCURRENTLY {}", name.text)))
-                        })
-                    };
-                    f.actionability = Actionability::NeedsAttention;
-                    f.confidence = Confidence::High;
-                    f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
-                    f.impact.score = base_score(f.severity);
-                    let size = table_size_label(rows, bytes);
-                    f.impact.set_label(size.clone());
-                    f.title = t!("view.sql_lint.reindex_table.title", table = table.name, size = &size);
-                    f.summary = t!(
-                        "view.sql_lint.reindex_table.summary",
-                        sql = compact_sql(ctx.stmt),
-                        table = &qual,
-                        size = size
-                    );
-                    f.fix = Some(Fix {
-                        summary: t!("view.sql_lint.reindex_table.fix"),
-                        sql: edit.map(culprit_model::SuggestedSql::user_statement),
-                        cost: Some(t!("view.sql_lint.reindex.cost")),
-                    });
-                    push_table_metrics(&mut f, rows, bytes);
-                    f.verify = vec![t!("view.sql_lint.reindex_table.verify")];
-                    outcome.findings.push(f);
-                }
-                "INDEX" => {
-                    let Some(IndexTarget { index: ix, table }) = ctx
-                        .catalog
-                        .index_target(grammar, raw_target, None)
-                        .filter(|target| is_large_table(target.table))
-                    else {
-                        return;
-                    };
-                    if !supports_concurrent_index(ctx.profile, table) {
-                        return;
-                    }
-                    let rows = table_rows(table);
-                    let bytes = table_bytes(table);
-                    let qual = table.qualified();
-                    let Some(mut f) = lint_finding(
-                        ctx.check_id,
-                        "blocking-reindex",
-                        LintSubject::Single(ix.name),
-                        Category::Indexes,
-                        subject(SubjectKind::Index, format!("{qual}.{}", ix.name)),
-                        &mut outcome.limitations,
-                    ) else {
-                        return;
-                    };
-                    let edit = if ctx.in_transaction {
-                        None
-                    } else {
-                        ctx.confirmed.and_then(|confirmed| {
-                            let mut cursor = confirmed.cursor(ctx.profile);
-                            let verb = cursor.identifier()?;
-                            if !verb.text.eq_ignore_ascii_case("REINDEX") {
-                                return None;
-                            }
-                            let leading_comments = cursor.comments();
-                            cursor.keyword("INDEX").then_some(())?;
-                            let name = cursor.name()?;
-                            let end = cursor.pos();
-                            let accepted =
-                                confirmed.accept_restructure(verb.start, end, leading_comments, &mut cursor)?;
-                            established_index(grammar, ctx.catalog, name, ix, table, false)
-                                .then(|| accepted.replace(&format!("REINDEX INDEX CONCURRENTLY {}", name.text)))
-                        })
-                    };
-                    f.actionability = Actionability::NeedsAttention;
-                    f.confidence = Confidence::High;
-                    f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
-                    f.impact.score = base_score(f.severity);
-                    let size = table_size_label(rows, bytes);
-                    f.impact.set_label(size.clone());
-                    f.title =
-                        t!("view.sql_lint.reindex_index.title", index = ix.name, table = table.name, size = &size);
-                    f.summary = t!(
-                        "view.sql_lint.reindex_index.summary",
-                        sql = compact_sql(ctx.stmt),
-                        index = ix.name,
-                        table = &qual,
-                        size = size
-                    );
-                    f.fix = Some(Fix {
-                        summary: t!("view.sql_lint.reindex_index.fix"),
-                        sql: edit.map(culprit_model::SuggestedSql::user_statement),
-                        cost: Some(t!("view.sql_lint.reindex.cost")),
-                    });
-                    push_table_metrics(&mut f, rows, bytes);
-                    f.verify = vec![t!("view.sql_lint.reindex_index.verify")];
-                    outcome.findings.push(f);
-                }
-                _ => {}
-            }
-        }
-        _ => {}
     }
+
+    fn table(&self) -> &'a LintTable<'a> {
+        match self {
+            Self::VacuumFull(table) | Self::Cluster(table) | Self::ReindexTable(table) => table,
+            Self::ReindexIndex(target) => target.table,
+        }
+    }
+
+    fn is_reindex(&self) -> bool {
+        matches!(self, Self::ReindexTable(_) | Self::ReindexIndex(_))
+    }
+
+    /// The diagnostic may recognize more syntax than we can safely replace.
+    /// Require the entire original statement and the exact catalog owner for an edit.
+    fn edit(&self, ctx: &LintStatementContext<'_>) -> Option<String> {
+        let confirmed = ctx.confirmed?;
+        let mut cursor = confirmed.cursor(ctx.profile);
+        let verb = cursor.identifier()?;
+        let leading_comments = cursor.comments();
+        let replacement = match self {
+            Self::VacuumFull(_) if verb.text.eq_ignore_ascii_case("VACUUM") => {
+                vacuum_edit_options(&mut cursor)?;
+                "VACUUM (ANALYZE)"
+            }
+            Self::ReindexTable(_) | Self::ReindexIndex(_)
+                if !ctx.in_transaction && verb.text.eq_ignore_ascii_case("REINDEX") =>
+            {
+                if matches!(self, Self::ReindexTable(_)) {
+                    cursor.keyword("TABLE").then_some(())?;
+                    "REINDEX TABLE CONCURRENTLY"
+                } else {
+                    cursor.keyword("INDEX").then_some(())?;
+                    "REINDEX INDEX CONCURRENTLY"
+                }
+            }
+            _ => return None,
+        };
+        let name = cursor.name()?;
+        let accepted = confirmed.accept_restructure(verb.start, cursor.pos(), leading_comments, &mut cursor)?;
+        let grammar = ctx.profile.grammar();
+        let established = match self {
+            Self::ReindexIndex(target) => {
+                established_index(grammar, ctx.catalog, name, target.index, target.table, false)
+            }
+            _ => established_table(grammar, ctx.catalog, name, self.table()),
+        };
+        established.then(|| accepted.replace(&format!("{replacement} {}", name.text)))
+    }
+}
+
+/// A malformed list has no reliable target. Both commands permit a bare verb.
+fn after_maintenance_options(upper: &[String]) -> Option<usize> {
+    if upper.get(1)?.as_str() != "(" {
+        return Some(1);
+    }
+    let mut depth = 1;
+    for (pos, token) in upper.iter().enumerate().skip(2) {
+        match token.as_str() {
+            "(" => depth += 1,
+            ")" if depth == 1 => return Some(pos + 1),
+            ")" => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn vacuum_full_target(upper: &[String]) -> Option<usize> {
+    let mut pos = after_maintenance_options(upper)?;
+    if pos > 1 {
+        let options = &upper[2..pos - 1];
+        let mut full = options.split(|token| token == ",").filter(|item| item.first().is_some_and(|key| key == "FULL"));
+        // PostgreSQL defaults a bare FULL option to true. A disabled or ambiguous flag
+        // does not establish a table rewrite.
+        let enabled = match full.next()? {
+            [_] => true,
+            [_, value] => matches!(value.as_str(), "TRUE" | "ON" | "1"),
+            _ => false,
+        };
+        return (enabled && full.next().is_none()).then_some(pos);
+    }
+    let mut full = false;
+    while let Some(token) = upper.get(pos) {
+        match token.as_str() {
+            "FULL" => full = true,
+            "FREEZE" | "VERBOSE" | "ANALYZE" | "ANALYSE" => {}
+            _ => break,
+        }
+        pos += 1;
+    }
+    full.then_some(pos)
+}
+
+fn vacuum_edit_options(cursor: &mut RewriteCursor<'_>) -> Option<()> {
+    let parens = cursor.punctuation('(');
+    cursor.keyword("FULL").then_some(())?;
+    if !parens || cursor.punctuation(',') {
+        let analyze = cursor.keyword("ANALYZE") || cursor.keyword("ANALYSE");
+        if parens && !analyze {
+            return None;
+        }
+    }
+    if parens {
+        cursor.punctuation(')').then_some(())?;
+    }
+    Some(())
+}
+
+fn check_maintenance(ctx: &LintStatementContext<'_>, outcome: &mut SqlLintOutcome) {
+    let Some(target) = MaintenanceTarget::resolve(ctx) else { return };
+    let table = target.table();
+    if !is_large_table(table) || (target.is_reindex() && !supports_concurrent_index(ctx.profile, table)) {
+        return;
+    }
+    let qual = table.qualified();
+    let (rule, category) = match &target {
+        MaintenanceTarget::VacuumFull(_) => ("vacuum-full", Category::Maintenance),
+        MaintenanceTarget::Cluster(_) => ("cluster", Category::Maintenance),
+        MaintenanceTarget::ReindexTable(_) | MaintenanceTarget::ReindexIndex(_) => {
+            ("blocking-reindex", Category::Indexes)
+        }
+    };
+    let (key, subject) = match &target {
+        MaintenanceTarget::ReindexIndex(t) => {
+            (t.index.name, subject(SubjectKind::Index, format!("{qual}.{}", t.index.name)))
+        }
+        _ => (qual.as_str(), subject(SubjectKind::Table, &qual)),
+    };
+    let Some(mut f) =
+        lint_finding(ctx.check_id, rule, LintSubject::Single(key), category, subject, &mut outcome.limitations)
+    else {
+        return;
+    };
+
+    let rows = table_rows(table);
+    let bytes = table_bytes(table);
+    let size = table_size_label(rows, bytes);
+    f.actionability = Actionability::NeedsAttention;
+    f.confidence = Confidence::High;
+    f.severity = if target.is_reindex() { blocking_ddl_severity(rows, bytes) } else { Severity::High };
+    f.impact.score = base_score(f.severity);
+    f.impact.set_label(size.clone());
+    push_table_metrics(&mut f, rows, bytes);
+
+    let sql = compact_sql(ctx.stmt);
+    let (fix, verify) = match &target {
+        MaintenanceTarget::VacuumFull(_) => {
+            f.title = t!("view.sql_lint.vacuum_full.title", table = table.name, size = &size);
+            f.summary = t!("view.sql_lint.vacuum_full.summary", sql = sql, table = &qual, size = size);
+            (t!("view.sql_lint.vacuum_full.fix"), t!("view.sql_lint.vacuum_full.verify"))
+        }
+        MaintenanceTarget::Cluster(_) => {
+            f.title = t!("view.sql_lint.cluster.title", table = table.name, size = &size);
+            f.summary = t!("view.sql_lint.cluster.summary", sql = sql, table = &qual, size = size);
+            (t!("view.sql_lint.cluster.fix"), t!("view.sql_lint.cluster.verify"))
+        }
+        MaintenanceTarget::ReindexTable(_) => {
+            f.title = t!("view.sql_lint.reindex_table.title", table = table.name, size = &size);
+            f.summary = t!("view.sql_lint.reindex_table.summary", sql = sql, table = &qual, size = size);
+            (t!("view.sql_lint.reindex_table.fix"), t!("view.sql_lint.reindex_table.verify"))
+        }
+        MaintenanceTarget::ReindexIndex(t) => {
+            f.title = t!("view.sql_lint.reindex_index.title", index = t.index.name, table = table.name, size = &size);
+            f.summary =
+                t!("view.sql_lint.reindex_index.summary", sql = sql, index = t.index.name, table = &qual, size = size);
+            (t!("view.sql_lint.reindex_index.fix"), t!("view.sql_lint.reindex_index.verify"))
+        }
+    };
+    f.fix = Some(Fix {
+        summary: fix,
+        sql: target.edit(ctx).map(culprit_model::SuggestedSql::user_statement),
+        cost: target.is_reindex().then(|| t!("view.sql_lint.reindex.cost")),
+    });
+    f.verify = vec![verify];
+    outcome.findings.push(f);
 }
 
 fn check_constraint_additions(
@@ -568,7 +487,7 @@ fn check_constraint_additions(
         };
         f.actionability = Actionability::NeedsAttention;
         f.confidence = Confidence::High;
-        f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
+        f.severity = blocking_ddl_severity(rows, bytes);
         f.impact.score = base_score(f.severity);
         let size = table_size_label(rows, bytes);
         f.impact.set_label(size.clone());
@@ -608,7 +527,7 @@ fn check_constraint_additions(
         };
         f.actionability = Actionability::NeedsAttention;
         f.confidence = Confidence::High;
-        f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
+        f.severity = blocking_ddl_severity(rows, bytes);
         f.impact.score = base_score(f.severity);
         let size = table_size_label(rows, bytes);
         f.impact.set_label(size.clone());
@@ -745,4 +664,126 @@ fn collect_validated_constraint_tables(
         }
     }
     tables
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_check_kit::sql_lint::{LintIndex, LintScript, SqlLintCatalog, SqlLintWorkload, tokenize};
+    use culprit_model::finding::{Finding, QueryRef};
+    use culprit_model::{CheckId, ServerInfo, SuggestedSql};
+    use culprit_postgres_portable::PROFILE;
+
+    struct NoWorkload;
+
+    impl SqlLintWorkload for NoWorkload {
+        fn active_queries_touching(&self, _: &str, _: &str, _: Option<&str>) -> Vec<QueryRef> {
+            Vec::new()
+        }
+    }
+
+    fn maintenance(stmt: &str, in_transaction: bool, rows: f64) -> Option<Finding> {
+        let server = ServerInfo {
+            engine: crate::ID,
+            product: "PostgreSQL".into(),
+            version: "16".into(),
+            edition: None,
+            cloud: None,
+            platform: None,
+            database: "shop".into(),
+            database_size_bytes: None,
+            started_at: None,
+            read_only_session: true,
+            capabilities: Vec::new(),
+            missing: Vec::new(),
+        };
+        let table = LintTable {
+            schema: "public",
+            name: "orders",
+            rows: Some(rows),
+            planner_rows: None,
+            total_bytes: None,
+            data_bytes: None,
+            kind: None,
+        };
+        let index = LintIndex {
+            schema: table.schema,
+            table: table.name,
+            name: "orders_pkey",
+            columns: &[],
+            is_disabled: false,
+        };
+        let catalog = SqlLintCatalog { server: &server, tables: vec![table], indexes: vec![index], columns: &[] };
+        let script = LintScript::parse(stmt, PROFILE.grammar()).unwrap();
+        let tokens = tokenize(stmt, PROFILE.grammar()).unwrap();
+        let upper = tokens.iter().map(|t| t.to_ascii_uppercase()).collect::<Vec<_>>();
+        let ctx = LintStatementContext {
+            check_id: &CheckId::parse("sql-lint").unwrap(),
+            catalog: &catalog,
+            profile: &PROFILE,
+            contribution: &CONTRIBUTION,
+            workload: &NoWorkload,
+            statements: &[],
+            script_tokens: &[],
+            script_state: &std::cell::OnceCell::new(),
+            in_transaction,
+            stmt,
+            tokens: &tokens,
+            upper: &upper,
+            confirmed: script.confirmations().unwrap().next().unwrap(),
+            statement_first: 0,
+        };
+        let mut outcome = SqlLintOutcome::default();
+        check_maintenance(&ctx, &mut outcome);
+        assert!(outcome.limitations.is_empty());
+        assert!(outcome.findings.len() <= 1);
+        outcome.findings.pop()
+    }
+
+    #[test]
+    fn only_enabled_full_options_establish_a_vacuum_rewrite() {
+        for option in ["FULL false", "FULL OFF", "FULL 0", "VERBOSE, FULL FALSE", "FULL, FULL OFF", "FULL maybe"] {
+            let stmt = format!("VACUUM ({option}) orders");
+            assert!(maintenance(&stmt, false, HIGH_TABLE_ROWS).is_none(), "{stmt}");
+        }
+        for option in ["FULL TRUE", "FULL on", "FULL 1", "ANALYZE false, FULL"] {
+            let stmt = format!("VACUUM ({option}) orders");
+            let finding = maintenance(&stmt, false, HIGH_TABLE_ROWS).unwrap();
+            assert!(finding.fix.unwrap().sql.is_none(), "{stmt}");
+        }
+    }
+
+    #[test]
+    fn maintenance_can_warn_without_discarding_options_in_a_rewrite() {
+        for stmt in ["VACUUM FREEZE FULL orders", "VACUUM (FULL, VERBOSE) orders", "CLUSTER VERBOSE orders"] {
+            let finding = maintenance(stmt, false, 150_000.0).unwrap();
+            assert_eq!(finding.severity, Severity::High);
+            assert!(finding.fix.unwrap().sql.is_none(), "{stmt}");
+        }
+        let vacuum = maintenance("VACUUM (FULL, ANALYSE) orders", false, 150_000.0).unwrap();
+        assert_eq!(vacuum.fix.unwrap().sql, Some(SuggestedSql::user_statement("VACUUM (ANALYZE) orders;")));
+        assert!(maintenance("VACUUM (ANALYZE) orders", false, HIGH_TABLE_ROWS).is_none());
+        assert!(maintenance("VACUUM FULL orders", false, 10.0).is_none());
+    }
+
+    #[test]
+    fn reindex_uses_the_index_owner_for_impact_and_requires_a_safe_concurrent_edit() {
+        let stmt = "REINDEX INDEX orders_pkey";
+        let medium = maintenance(stmt, false, 150_000.0).unwrap();
+        assert_eq!(medium.id.to_string(), "sql-lint:blocking-reindex:orders_pkey");
+        assert_eq!(medium.subject.name, "public.orders.orders_pkey");
+        assert_eq!(medium.severity, Severity::Medium);
+        assert_eq!(
+            medium.fix.unwrap().sql,
+            Some(SuggestedSql::user_statement("REINDEX INDEX CONCURRENTLY orders_pkey;"))
+        );
+        let high = maintenance(stmt, true, HIGH_TABLE_ROWS).unwrap();
+        assert_eq!(high.severity, Severity::High);
+        assert!(high.fix.unwrap().sql.is_none());
+        let verbose = maintenance("REINDEX (VERBOSE) TABLE orders", false, HIGH_TABLE_ROWS).unwrap();
+        assert_eq!(verbose.id.to_string(), "sql-lint:blocking-reindex:public.orders");
+        assert!(verbose.fix.unwrap().sql.is_none());
+        assert!(maintenance("REINDEX TABLE CONCURRENTLY orders", false, HIGH_TABLE_ROWS).is_none());
+        assert!(maintenance(stmt, false, 10.0).is_none());
+    }
 }
