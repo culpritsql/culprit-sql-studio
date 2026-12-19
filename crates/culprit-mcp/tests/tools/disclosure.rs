@@ -1302,7 +1302,7 @@ impl SweepWarehouse {
         use culprit_protocol::{
             IncidentDatabaseSelector, IncidentReadGap, PublishedResourceCoverage, PublishedResourceGap,
             PublishedResourcePosition, PublishedResourceTime, WarehouseFleetFreshness, WarehouseFleetReport,
-            WarehouseFleetRequest, WarehouseFleetRow, WarehouseFleetSummary,
+            WarehouseFleetRequest, WarehouseFleetRowFacts, WarehouseFleetSummary,
             reports::incident_history_report::IncidentHistoryReport,
         };
         let zero_work = || CollectedEvidenceMetrics {
@@ -1431,29 +1431,32 @@ impl SweepWarehouse {
                 regression_resources: 1,
                 stale_or_partial_resources: 0,
             },
-            rows: vec![WarehouseFleetRow {
-                resource_id: digest(b"sweep-fleet-r1"),
-                selector: selector.clone(),
-                engine: culprit_portable_roster::engine_ids::MSSQL,
-                database_name: "ExactDB".into(),
-                connection_alias: Some("orders-prod".into()),
-                environment: Some("production".into()),
-                shared_group: None,
-                freshness: WarehouseFleetFreshness::Observed,
-                latest_collected_from: "2026-11-25T12:00:00Z".into(),
-                latest_collected_until: "2026-11-25T12:01:00Z".into(),
-                latest_observed_from: Some("2026-11-25T11:55:00Z".into()),
-                latest_observed_until: Some("2026-11-25T12:00:00Z".into()),
-                active_incidents: 1,
-                uncertain_incidents: 0,
-                high_findings: 2,
-                actionable_findings: 3,
-                recent_regressions: 1,
-                recent_changes: 2,
-                input_read_complete: true,
-                limitations: vec![],
-                telemetry: None,
-            }],
+            rows: vec![
+                WarehouseFleetRowFacts {
+                    resource_id: digest(b"sweep-fleet-r1"),
+                    selector: selector.clone(),
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
+                    database_name: "ExactDB".into(),
+                    connection_alias: Some("orders-prod".into()),
+                    environment: Some("production".into()),
+                    shared_group: None,
+                    freshness: WarehouseFleetFreshness::Observed,
+                    latest_collected_from: "2026-11-25T12:00:00Z".into(),
+                    latest_collected_until: "2026-11-25T12:01:00Z".into(),
+                    latest_observed_from: Some("2026-11-25T11:55:00Z".into()),
+                    latest_observed_until: Some("2026-11-25T12:00:00Z".into()),
+                    active_incidents: 1,
+                    uncertain_incidents: 0,
+                    high_findings: 2,
+                    actionable_findings: 3,
+                    recent_regressions: 1,
+                    recent_changes: 2,
+                    input_read_complete: true,
+                    limitations: vec![],
+                    telemetry: None,
+                }
+                .into_row(),
+            ],
             next: None,
             discovery_complete: true,
             gaps: vec![],
@@ -2729,6 +2732,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
                 assert_eq!(body["rows"].as_array().unwrap().len(), 1);
                 assert_eq!(body["rows"][0]["recent_changes"], 2);
                 assert_eq!(body["rows"][0]["recent_regressions"], 1);
+                assert_eq!(body["rows"][0]["needs_attention"], true);
             }
             "incident" => assert!(!body["incidents"].as_array().unwrap().is_empty()),
             "warehouse_plan_insights" => {

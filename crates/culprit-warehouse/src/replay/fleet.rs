@@ -30,8 +30,8 @@ use culprit_model::{
 use culprit_protocol::{
     DiagnosticLifecycle, EvidenceGapReason, IncidentDatabaseSelector, MAX_DERIVED_OUTPUT_BYTES,
     PublishedResourceSelector, SourcePartition, WarehouseFleetFilter, WarehouseFleetFreshness, WarehouseFleetGap,
-    WarehouseFleetReport, WarehouseFleetRequest, WarehouseFleetRow, WarehouseFleetSharedGroup, WarehouseFleetSort,
-    WarehouseFleetSummary, derived_diagnosis::DerivedDiagnosisDescription,
+    WarehouseFleetReport, WarehouseFleetRequest, WarehouseFleetRow, WarehouseFleetRowFacts, WarehouseFleetSharedGroup,
+    WarehouseFleetSort, WarehouseFleetSummary, derived_diagnosis::DerivedDiagnosisDescription,
     reports::incident_history_report::IncidentHistoryEntry,
 };
 use std::collections::BTreeMap;
@@ -331,7 +331,7 @@ fn project_derived<D: ArchiveDomain>(
         limitations.push(t!("fleet.reader.partial"));
     }
 
-    Ok(WarehouseFleetRow {
+    Ok(WarehouseFleetRowFacts {
         resource_id: hint.position.resource_id.clone(),
         selector,
         engine: database.engine.clone(),
@@ -353,7 +353,8 @@ fn project_derived<D: ArchiveDomain>(
         input_read_complete: description.input_read_complete && capture.is_read_complete(),
         limitations,
         telemetry: None,
-    })
+    }
+    .into_row())
 }
 
 fn project_raw<D: ArchiveDomain>(
@@ -375,7 +376,7 @@ fn project_raw<D: ArchiveDomain>(
         (Some(_), Some(_)) => WarehouseFleetFreshness::NoDerivedDiagnosis,
         _ => WarehouseFleetFreshness::UnknownClock,
     };
-    Ok(WarehouseFleetRow {
+    Ok(WarehouseFleetRowFacts {
         resource_id: hint.position.resource_id.clone(),
         selector,
         engine: database.engine.clone(),
@@ -397,7 +398,8 @@ fn project_raw<D: ArchiveDomain>(
         input_read_complete: metadata.is_read_complete(),
         limitations: vec![t!("fleet.reader.no_derived")],
         telemetry: None,
-    })
+    }
+    .into_row())
 }
 
 fn partition_shared_group(partition: &SourcePartition) -> Result<Option<WarehouseFleetSharedGroup>> {

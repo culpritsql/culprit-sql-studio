@@ -160,9 +160,10 @@ pub struct WarehouseCollectorTarget {
     pub source_queries: Option<u32>,
 }
 
+/// Inputs assembled by replay before applying fleet attention policy.
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
-pub struct WarehouseFleetRow {
+pub struct WarehouseFleetRowFacts {
     pub resource_id: String,
     pub selector: PublishedResourceSelector,
     pub engine: EngineId,
@@ -188,13 +189,38 @@ pub struct WarehouseFleetRow {
     pub telemetry: Option<WarehouseFleetRowTelemetry>,
 }
 
-impl WarehouseFleetRow {
-    pub fn needs_attention(&self) -> bool {
-        self.active_incidents > 0
+impl WarehouseFleetRowFacts {
+    pub fn into_row(self) -> WarehouseFleetRow {
+        let needs_attention = self.active_incidents > 0
             || self.uncertain_incidents > 0
             || self.high_findings > 0
             || self.recent_regressions > 0
-            || !matches!(self.freshness, WarehouseFleetFreshness::Observed)
+            || !matches!(self.freshness, WarehouseFleetFreshness::Observed);
+        WarehouseFleetRow { facts: self, needs_attention }
+    }
+}
+
+/// Keep the facts immutable so sorting, summaries and every client see the same decision.
+#[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub struct WarehouseFleetRow {
+    #[serde(flatten)]
+    #[ts(flatten)]
+    facts: WarehouseFleetRowFacts,
+    needs_attention: bool,
+}
+
+impl WarehouseFleetRow {
+    pub fn needs_attention(&self) -> bool {
+        self.needs_attention
+    }
+}
+
+impl std::ops::Deref for WarehouseFleetRow {
+    type Target = WarehouseFleetRowFacts;
+
+    fn deref(&self) -> &Self::Target {
+        &self.facts
     }
 }
 
@@ -302,7 +328,7 @@ mod tests {
             Some("inc-1".to_string()),
         ))
         .unwrap();
-        let mut row = WarehouseFleetRow {
+        let facts = WarehouseFleetRowFacts {
             resource_id: "a".repeat(64),
             selector: PublishedResourceSelector { namespace_id: "b".repeat(64), database },
             engine,
@@ -325,11 +351,22 @@ mod tests {
             limitations: vec![],
             telemetry: None,
         };
-        assert!(!row.needs_attention());
-        row.high_findings = 1;
-        assert!(row.needs_attention());
-        row.high_findings = 0;
-        row.freshness = WarehouseFleetFreshness::Stale;
-        assert!(row.needs_attention());
+        let ordinary = facts.clone().into_row();
+        assert!(!ordinary.needs_attention());
+        let encoded = serde_json::to_value(&ordinary).unwrap();
+        assert_eq!(encoded["needs_attention"], false);
+        assert_eq!(encoded["recent_changes"], 1);
+        assert!(encoded.get("facts").is_none());
+        for observed in [
+            WarehouseFleetRowFacts { active_incidents: 1, ..facts.clone() },
+            WarehouseFleetRowFacts { uncertain_incidents: 1, ..facts.clone() },
+            WarehouseFleetRowFacts { high_findings: 1, ..facts.clone() },
+            WarehouseFleetRowFacts { recent_regressions: 1, ..facts.clone() },
+            WarehouseFleetRowFacts { freshness: WarehouseFleetFreshness::Stale, ..facts },
+        ] {
+            let row = observed.into_row();
+            assert!(row.needs_attention());
+            assert_eq!(serde_json::to_value(&row).unwrap()["needs_attention"], row.needs_attention());
+        }
     }
 }

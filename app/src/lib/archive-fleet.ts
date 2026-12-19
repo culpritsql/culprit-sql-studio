@@ -32,20 +32,10 @@ export function matchesFleetRequest(report: WarehouseFleetReport, request: Wareh
   );
 }
 
-export function rowNeedsAttention(row: WarehouseFleetRow): boolean {
-  return (
-    row.active_incidents > 0 ||
-    row.uncertain_incidents > 0 ||
-    row.high_findings > 0 ||
-    row.recent_regressions > 0 ||
-    row.freshness !== "observed"
-  );
-}
-
 function matchesChip(row: WarehouseFleetRow, chip: FleetChip): boolean {
   switch (chip) {
     case "all": return true;
-    case "attention": return rowNeedsAttention(row);
+    case "attention": return row.needs_attention;
     case "incidents": return row.active_incidents > 0 || row.uncertain_incidents > 0;
     case "changes": return row.recent_changes > 0;
     case "regressions": return row.recent_regressions > 0;

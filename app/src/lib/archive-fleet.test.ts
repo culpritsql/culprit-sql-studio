@@ -32,6 +32,7 @@ function sampleRow(overrides: Partial<WarehouseFleetRow> = {}): WarehouseFleetRo
     actionable_findings: 1,
     recent_regressions: 0,
     recent_changes: 0,
+    needs_attention: false,
     input_read_complete: true,
     limitations: [],
     ...overrides,
@@ -41,13 +42,18 @@ function sampleRow(overrides: Partial<WarehouseFleetRow> = {}): WarehouseFleetRo
 describe("archive fleet triage", () => {
   test("ordinary changes stay visible without becoming regressions or attention items", () => {
     const ordinary = sampleRow({ recent_changes: 1 });
-    const worse = sampleRow({ database_name: "billing", recent_changes: 2, recent_regressions: 1 });
+    const worse = sampleRow({ database_name: "billing", recent_changes: 2, recent_regressions: 1, needs_attention: true });
     const rows = [ordinary, worse, sampleRow({ database_name: "stable" })];
     expect(filterFleetRows(rows, "changes", "")).toEqual([ordinary, worse]);
     expect(filterFleetRows(rows, "regressions", "")).toEqual([worse]);
     expect(filterFleetRows(rows, "attention", "")).toEqual([worse]);
   });
 
+  test("the attention chip follows the report decision independently of the visible counters", () => {
+    const flagged = sampleRow({ needs_attention: true });
+    const rows = [sampleRow(), flagged];
+    expect(filterFleetRows(rows, "attention", "")).toEqual([flagged]);
+  });
 
   test("validates request/report consistency fence", () => {
     const request: WarehouseFleetRequest = {
@@ -92,12 +98,13 @@ describe("archive fleet triage", () => {
 
   test("filters by chips and search and groups by shared pool/instance", () => {
     const rows = [
-      sampleRow({ resource_id: "1".repeat(64), database_name: "orders", active_incidents: 2 }),
+      sampleRow({ resource_id: "1".repeat(64), database_name: "orders", active_incidents: 2, needs_attention: true }),
       sampleRow({
         resource_id: "2".repeat(64),
         database_name: "billing",
         connection_alias: "billing-prod",
         high_findings: 3,
+        needs_attention: true,
         shared_group: { member_id: "pool-1", member_kind: "pool", label: "Elastic Pool · commerce-pool" },
       }),
       sampleRow({
@@ -105,6 +112,7 @@ describe("archive fleet triage", () => {
         database_name: "catalog",
         connection_alias: "catalog-prod",
         freshness: "stale",
+        needs_attention: true,
         shared_group: { member_id: "pool-1", member_kind: "pool", label: "Elastic Pool · commerce-pool" },
       }),
       sampleRow({ resource_id: "4".repeat(64), database_name: "healthy", connection_alias: "healthy-prod" }),
