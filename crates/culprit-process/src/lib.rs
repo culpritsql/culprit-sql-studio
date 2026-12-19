@@ -6,11 +6,6 @@
 //! placed into error messages.
 use culprit_auth::CommandRunner;
 use culprit_model::{Error, ErrorCode, Result, t};
-#[cfg(windows)]
-use process_wrap::tokio::JobObject;
-#[cfg(unix)]
-use process_wrap::tokio::ProcessGroup;
-use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{CommandArgs, CommandEnvs, ExitStatus, Output, Stdio};
@@ -99,7 +94,10 @@ pub const TIMEOUT: Duration = Duration::from_secs(15);
 const REAP_TIMEOUT: Duration = Duration::from_secs(5);
 
 mod base_env;
+mod child;
+pub mod program;
 pub use base_env::BASE_ENV;
+pub use child::{ChildShutdown, OwnedChild};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;
@@ -248,65 +246,6 @@ pub fn forward_validated_proxy_env_from(command: &mut Command, env: impl Fn(&str
     Ok(())
 }
 
-/// Child process wrapped in a kill-on-drop process group (Unix) or job object (Windows).
-pub struct OwnedChild {
-    pub child: Box<dyn ChildWrapper>,
-    pub finished: bool,
-}
-
-impl OwnedChild {
-    pub fn spawn(command: Command) -> std::io::Result<Self> {
-        Self::spawn_with_group(command, |wrapped| {
-            #[cfg(unix)]
-            wrapped.wrap(ProcessGroup::leader());
-            #[cfg(windows)]
-            wrapped.wrap(JobObject);
-        })
-    }
-
-    #[allow(clippy::disallowed_types, reason = "culprit-process is the sole child-process spawn wrapper")]
-    fn spawn_with_group(command: Command, configure_group: impl FnOnce(&mut CommandWrap)) -> std::io::Result<Self> {
-        let command = command.0;
-        #[cfg(windows)]
-        let command = {
-            let mut command = command;
-            command.creation_flags(0x08000000); // CREATE_NO_WINDOW for desktop launches.
-            command
-        };
-        let mut command = CommandWrap::from(command);
-        command.wrap(KillOnDrop);
-        configure_group(&mut command);
-        Ok(Self { child: command.spawn()?, finished: false })
-    }
-
-    /// Kill the owned process group (or job object) and reap the child within a bounded timeout.
-    pub async fn terminate_and_reap(&mut self) -> std::io::Result<Option<ExitStatus>> {
-        if self.finished {
-            return Ok(None);
-        }
-        let _ = self.child.start_kill();
-        match tokio::time::timeout(REAP_TIMEOUT, self.child.wait()).await {
-            Ok(Ok(status)) => {
-                self.finished = true;
-                Ok(Some(status))
-            }
-            Ok(Err(error)) => {
-                self.finished = true;
-                Err(error)
-            }
-            Err(_) => Ok(None),
-        }
-    }
-}
-
-impl Drop for OwnedChild {
-    fn drop(&mut self) {
-        if !self.finished {
-            let _ = self.child.start_kill();
-        }
-    }
-}
-
 async fn read_bounded(reader: impl tokio::io::AsyncRead + Unpin, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     reader
@@ -352,18 +291,15 @@ pub async fn run_status_within(
     let reason = tokio::select! {
         biased;
         () = &mut cancelled => StatusError::Cancelled,
-        result = tokio::time::timeout(timeout, child.child.wait()) => match result {
-            Ok(Ok(status)) => {
-                child.finished = true;
-                return Ok(status);
-            }
+        result = tokio::time::timeout(timeout, child.wait()) => match result {
+            Ok(Ok(status)) => return Ok(status),
             Ok(Err(_)) => StatusError::Stopped,
             Err(_) => StatusError::TimedOut,
         },
     };
-    match child.terminate_and_reap().await {
-        Ok(Some(_)) => Err(reason),
-        Ok(None) | Err(_) => Err(StatusError::Stopped),
+    match child.shutdown().await {
+        ChildShutdown::Confirmed => Err(reason),
+        ChildShutdown::TimedOut | ChildShutdown::Failed => Err(StatusError::Stopped),
     }
 }
 
@@ -389,39 +325,24 @@ pub async fn run_output_within(mut command: Command, timeout: Duration) -> Resul
             t!("engine.cloud_cli.start_failed"),
         )
     })?;
-    let Some(stdout) = child.child.stdout().take() else {
-        let _ = child.terminate_and_reap().await;
-        return Err(Error::new(ErrorCode::ConnectionFailed, t!("engine.cloud_cli.unreadable")));
+    let error = match tokio::time::timeout(timeout, capture_output(&mut child)).await {
+        Ok(Ok(output)) => return Ok(output),
+        Ok(Err(error)) => error,
+        Err(_) => Error::new(ErrorCode::Timeout, t!("engine.cloud_cli.timeout"))
+            .with_hint(t!("engine.cloud_cli.timeout_hint")),
     };
-    let Some(stderr) = child.child.stderr().take() else {
-        let _ = child.terminate_and_reap().await;
-        return Err(Error::new(ErrorCode::ConnectionFailed, t!("engine.cloud_cli.unreadable")));
-    };
-    let outcome = tokio::time::timeout(timeout, async {
-        tokio::try_join!(read_bounded(stdout, MAX_OUTPUT), read_bounded(stderr, MAX_STDERR), async {
-            child
-                .child
-                .wait()
-                .await
-                .map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("engine.cloud_cli.stopped")))
-        })
-    })
-    .await;
-    match outcome {
-        Ok(Ok((stdout, stderr, status))) => {
-            child.finished = true;
-            Ok(Output { stdout, stderr, status })
-        }
-        Ok(Err(error)) => {
-            let _ = child.terminate_and_reap().await;
-            Err(error)
-        }
-        Err(_) => {
-            let _ = child.terminate_and_reap().await;
-            Err(Error::new(ErrorCode::Timeout, t!("engine.cloud_cli.timeout"))
-                .with_hint(t!("engine.cloud_cli.timeout_hint")))
-        }
-    }
+    child.shutdown().await.finish(Err(error))
+}
+
+async fn capture_output(child: &mut OwnedChild) -> Result<Output> {
+    let unreadable = || Error::new(ErrorCode::ConnectionFailed, t!("engine.cloud_cli.unreadable"));
+    let stdout = child.take_stdout().ok_or_else(unreadable)?;
+    let stderr = child.take_stderr().ok_or_else(unreadable)?;
+    // Keep group teardown armed until both streams close, even if a descendant inherits a pipe.
+    let (stdout, stderr) = tokio::try_join!(read_bounded(stdout, MAX_OUTPUT), read_bounded(stderr, MAX_STDERR))?;
+    let status =
+        child.wait().await.map_err(|_| Error::new(ErrorCode::ConnectionFailed, t!("engine.cloud_cli.stopped")))?;
+    Ok(Output { stdout, stderr, status })
 }
 
 /// Direct-execution `CommandRunner` that spawns an executable with an explicit argument vector.
@@ -846,7 +767,7 @@ mod tests {
         let status = owned.terminate_and_reap().await.unwrap();
         assert!(status.is_some(), "terminate_and_reap must reap the killed process");
         assert!(!status.unwrap().success());
-        assert!(owned.finished);
+        assert_eq!(owned.try_wait().unwrap(), status);
         let _ = std::fs::remove_file(&ready2);
         let _ = std::fs::remove_file(&path2);
     }

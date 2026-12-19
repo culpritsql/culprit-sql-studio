@@ -111,11 +111,8 @@ impl Fixture {
 
 impl OwnedChild {
     async fn wait_for_fixture(&mut self, timeout: Duration) -> io::Result<(ExitStatus, bool)> {
-        match tokio::time::timeout(timeout, self.child.wait()).await {
-            Ok(Ok(status)) => {
-                self.finished = true;
-                Ok((status, false))
-            }
+        match tokio::time::timeout(timeout, self.wait()).await {
+            Ok(Ok(status)) => Ok((status, false)),
             Ok(Err(error)) => {
                 self.terminate_and_reap().await?;
                 Err(error)

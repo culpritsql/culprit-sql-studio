@@ -343,17 +343,14 @@ async fn forward(stream: &mut TcpStream, ssh: &SshConfig, target: &Target, facto
         )
         .with_hint(t!("engine.ssh.start_failed_hint"))
     })?;
-    let Some(stdin) = child.child.stdin().take() else {
-        let _ = child.terminate_and_reap().await;
-        return Err(Error::internal(t!("engine.ssh.stdin_unavailable")));
+    let Some(stdin) = child.take_stdin() else {
+        return child.shutdown().await.finish(Err(Error::internal(t!("engine.ssh.stdin_unavailable"))));
     };
-    let Some(stdout) = child.child.stdout().take() else {
-        let _ = child.terminate_and_reap().await;
-        return Err(Error::internal(t!("engine.ssh.stdout_unavailable")));
+    let Some(stdout) = child.take_stdout() else {
+        return child.shutdown().await.finish(Err(Error::internal(t!("engine.ssh.stdout_unavailable"))));
     };
-    let Some(stderr) = child.child.stderr().take() else {
-        let _ = child.terminate_and_reap().await;
-        return Err(Error::internal(t!("engine.ssh.stderr_unavailable")));
+    let Some(stderr) = child.take_stderr() else {
+        return child.shutdown().await.finish(Err(Error::internal(t!("engine.ssh.stderr_unavailable"))));
     };
     let (read, write) = stream.split();
     let (mut sent, mut received) = (0, 0);
@@ -392,7 +389,7 @@ async fn forward(stream: &mut TcpStream, ssh: &SshConfig, target: &Target, facto
         }
     };
     // Kill the whole owned group/job and reap the leader; pipes may also be held by ProxyCommand descendants.
-    let _ = child.terminate_and_reap().await;
+    let shutdown = child.shutdown().await;
     let stderr = match stderr {
         Some(bytes) => bytes,
         None => tokio::time::timeout(STOP_TIMEOUT, &mut diagnostics)
@@ -401,11 +398,11 @@ async fn forward(stream: &mut TcpStream, ssh: &SshConfig, target: &Target, facto
             .and_then(|bytes| bytes),
     };
     // Once any database byte arrives, handshake/protocol diagnostics belong to the driver, even if ssh logs EOF.
-    if received == 0 {
-        let stderr = stderr?;
-        if !stderr.is_empty() || remote_closed {
-            return Err(command::failure(&stderr));
-        }
-    }
-    Ok(())
+    let result = match stderr {
+        _ if received != 0 => Ok(()),
+        Err(error) => Err(error),
+        Ok(bytes) if !bytes.is_empty() || remote_closed => Err(command::failure(&bytes)),
+        Ok(_) => Ok(()),
+    };
+    shutdown.finish(result)
 }

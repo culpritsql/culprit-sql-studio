@@ -57,7 +57,7 @@ impl Interaction {
                 }
                 self.output.read_to_end(&mut stdout).await?;
                 self.check_output()?;
-                child.child.wait().await?
+                child.wait().await?
             }
         };
         Ok(Output { status, stdout, stderr: Vec::new() })
@@ -75,9 +75,9 @@ impl Fixture {
         self.0.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = OwnedChild::spawn(self.0)?;
         let result = tokio::time::timeout(timeout, async {
-            let input = child.child.stdin().take().ok_or(io::ErrorKind::BrokenPipe)?;
-            let output = child.child.stdout().take().ok_or(io::ErrorKind::BrokenPipe)?;
-            let stderr = child.child.stderr().take().ok_or(io::ErrorKind::BrokenPipe)?;
+            let input = child.take_stdin().ok_or(io::ErrorKind::BrokenPipe)?;
+            let output = child.take_stdout().ok_or(io::ErrorKind::BrokenPipe)?;
+            let stderr = child.take_stderr().ok_or(io::ErrorKind::BrokenPipe)?;
             let mut channel = Interaction {
                 input: Some(input),
                 output: BufReader::new(output.take(MAX_OUTPUT as u64 + 1)),
@@ -96,10 +96,7 @@ impl Fixture {
         })
         .await;
         match result {
-            Ok(Ok(reply)) => {
-                child.finished = true;
-                Ok(reply)
-            }
+            Ok(Ok(reply)) => Ok(reply),
             failed => {
                 child.terminate_and_reap().await?;
                 failed.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))

@@ -35,7 +35,7 @@ impl CapturedChild {
     }
 
     pub fn exited(&mut self) -> io::Result<bool> {
-        Ok(self.child.finished || self.child.child.try_wait()?.is_some())
+        Ok(self.child.try_wait()?.is_some())
     }
 
     pub async fn wait(&mut self, timeout: Duration) -> io::Result<(Output, bool)> {

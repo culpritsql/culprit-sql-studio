@@ -18,17 +18,11 @@ struct OwnedMarsActor(culprit_process::OwnedChild);
 #[async_trait::async_trait(?Send)]
 impl MarsActorChild for OwnedMarsActor {
     fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
-        let status = self.0.child.try_wait()?;
-        if status.is_some() {
-            self.0.finished = true;
-        }
-        Ok(status)
+        self.0.try_wait()
     }
 
     async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        let status = self.0.child.wait().await?;
-        self.0.finished = true;
-        Ok(status)
+        self.0.wait().await
     }
 }
 
