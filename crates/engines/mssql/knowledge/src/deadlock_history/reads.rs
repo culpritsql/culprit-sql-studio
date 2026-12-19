@@ -3,7 +3,7 @@
 //! reads saved .xdl files; XML with a DTD is refused, so entities never resolve.
 
 pub mod capture;
-use culprit_model::plan::deadlock::DeadlockReport;
+use culprit_model::plan::deadlock::{Deadlock, DeadlockReport};
 use culprit_model::{MeasurementScope, Result, t};
 use culprit_protocol::activity::LockWait;
 use std::convert::Infallible;
@@ -115,7 +115,7 @@ pub async fn recent<R: SqlServerSession>(io: &mut R, since_hours: f64) -> Result
                 report.note = Some(with_parser_note(database_session_unreadable(&error.error), error.parser));
             }
         }
-        report.deadlocks.sort_by(|a, b| b.at.cmp(&a.at));
+        Deadlock::sort_newest_first(&mut report.deadlocks);
         report.recent_only = true;
         return Ok(report);
     }
@@ -124,7 +124,7 @@ pub async fn recent<R: SqlServerSession>(io: &mut R, since_hours: f64) -> Result
         Ok(events) => {
             report.scope = Some(MeasurementScope::Server);
             report.deadlocks.extend(events.into_iter().flat_map(|event| event.graphs));
-            report.deadlocks.sort_by(|a, b| b.at.cmp(&a.at));
+            Deadlock::sort_newest_first(&mut report.deadlocks);
             report.deadlocks.truncate(READ_LIMIT);
             report.note = Some(t!("provider.mssql.deadlocks.configured_file_recent"));
             report.recent_only = true;

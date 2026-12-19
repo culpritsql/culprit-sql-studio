@@ -41,6 +41,19 @@ mod tests {
     use crate::MeasurementScope;
 
     #[test]
+    fn graph_order_preserves_original_times_and_delivery_order_for_ties() {
+        let graph = |at: &str| Deadlock::new("source", Some(at.into()), vec![], vec![]);
+        let second = "2026-03-25T10:00:00Z";
+        let equivalent = "2026-03-25T12:00:00+02:00";
+        let later = "2026-03-25T10:00:00.000000001Z";
+        let mut graphs =
+            [graph(second), Deadlock::new("unknown", None, vec![], vec![]), graph(later), graph(equivalent)];
+        Deadlock::sort_newest_first(&mut graphs);
+        let times: Vec<_> = graphs.iter().map(|graph| graph.at.as_deref()).collect();
+        assert_eq!(times, [Some(later), Some(second), Some(equivalent), None]);
+    }
+
+    #[test]
     fn deadlock_report_scope_is_required_nullable_and_preserves_unresolved_history() {
         let graph = Deadlock::new("copied database source label", None, vec![], vec![]);
         let report = DeadlockReport { deadlocks: vec![graph], ..Default::default() };

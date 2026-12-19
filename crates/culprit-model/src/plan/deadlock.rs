@@ -469,6 +469,16 @@ impl DeadlockReport {
 }
 
 impl Deadlock {
+    /// Compare instants without rewriting the spelling used for native identity and disclosure.
+    pub fn occurred_at(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        crate::parse_utc_instant(self.at.as_deref()?).ok()
+    }
+
+    /// Keep delivery order for simultaneous events. Undated graphs follow every dated observation.
+    pub fn sort_newest_first(graphs: &mut [Self]) {
+        graphs.sort_by_cached_key(|graph| std::cmp::Reverse(graph.occurred_at()));
+    }
+
     pub fn group(&self) -> DeadlockGroup {
         DeadlockGroup { pattern: self.pattern, objects: self.objects.clone() }
     }

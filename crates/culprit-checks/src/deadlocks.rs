@@ -76,6 +76,22 @@ fn deadlock_severity(n: usize, hours: f64) -> Severity {
     }
 }
 
+/// Only dated graphs support a windowed count. Use the same clock to choose the example.
+fn occurrence_summary<'a>(graphs: &[&'a Deadlock]) -> (usize, &'a Deadlock) {
+    let mut latest = graphs[0];
+    let mut newest = None;
+    let mut count = 0;
+    for &graph in graphs {
+        let Some(at) = graph.occurred_at() else { continue };
+        count += 1;
+        if Some(at) > newest {
+            newest = Some(at);
+            latest = graph;
+        }
+    }
+    (count, latest)
+}
+
 fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, latest_only: bool) -> Vec<DeadlockCase<'s>> {
     let Some(report) = report.filter(|report| report.has_database_scope()) else {
         return Vec::new();
@@ -89,10 +105,7 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, latest_only: bo
         groups.entry(d.group()).or_default().push(d);
     }
     for (group, list) in groups {
-        // Only a dated deadlock counts toward "in the last day": InnoDB keeps its latest one however old it is, and
-        // one whose time couldn't be read may be from long ago.
-        let n = list.iter().filter(|d| d.at.is_some()).count();
-        let latest = list.iter().max_by(|a, b| a.at.cmp(&b.at)).copied().unwrap_or(list[0]);
+        let (n, latest) = occurrence_summary(&list);
         let statements: std::collections::BTreeSet<String> = list
             .iter()
             .flat_map(|d| d.processes.iter().filter_map(|p| p.statement.as_deref()))
@@ -436,6 +449,27 @@ fn serde_key(pattern: DeadlockPattern) -> &'static str {
 mod tests {
     use super::{Deadlock, DeadlockReport, cases, decision};
     use culprit_model::MeasurementScope;
+
+    #[test]
+    fn latest_graph_and_dated_count_follow_known_instants_at_native_precision() {
+        let graph = |at: &str| Deadlock::new("source", Some(at.into()), vec![], vec![]);
+        let newest = "2026-03-25T10:00:00.000000001Z";
+        let report = DeadlockReport {
+            scope: Some(MeasurementScope::Database),
+            deadlocks: vec![
+                graph(newest),
+                graph("2026-03-25T10:00:00Z"),
+                graph("2026-03-25T11:59:59+02:00"),
+                graph("unknown"),
+                Deadlock::new("source", None, vec![], vec![]),
+            ],
+            ..Default::default()
+        };
+        let observed = cases(Some(&report), "2026-03-25T12:00:00Z", false);
+        let [super::DeadlockCase::Pattern(group)] = observed.as_slice() else { panic!("expected one pattern") };
+        assert_eq!(group.latest.at.as_deref(), Some(newest));
+        assert_eq!((group.dated, group.undated), (3, 2));
+    }
 
     #[test]
     fn deadlock_group_keys_distinguish_delimiters_and_the_unnamed_group() {

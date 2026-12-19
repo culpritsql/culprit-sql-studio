@@ -77,8 +77,7 @@ impl<'a> History<'a> {
         for ((_, position, _), graph) in delivered.into_iter().zip(&deadlocks) {
             evidence.record_graph(graph.group(), position);
         }
-        // Export timestamps use fixed-width UTC. A stable sort preserves native order for ties.
-        deadlocks.sort_by(|a, b| b.at.cmp(&a.at));
+        Deadlock::sort_newest_first(&mut deadlocks);
         Ok(Some(DeadlockReport {
             scope: Some(self.scope),
             deadlocks,
