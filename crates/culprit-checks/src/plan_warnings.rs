@@ -130,7 +130,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.plan_warnings.info.description"),
         },
     );
-    decl.applicability = Applicability::Where(|owner| owner.spec().check_support().query_plans_or_regression);
+    decl.applicability = Applicability::Where(|owner| owner.spec().check_support().plan_warnings);
     decl.capabilities = &[Capability::QueryPlans];
     decl.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
     decl

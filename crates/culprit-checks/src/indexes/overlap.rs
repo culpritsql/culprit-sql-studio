@@ -11,7 +11,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.overlapping_index.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage_or_filtered);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage);
     declaration.index_advice = Some(culprit_model::finding::IndexAdviceRole::Cleanup);
     declaration.capabilities = &[Capability::IndexUsage];
     declaration

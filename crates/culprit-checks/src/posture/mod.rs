@@ -15,7 +15,7 @@ fn server_posture(engine: Engine) -> bool {
 }
 
 fn network_posture(engine: Engine) -> bool {
-    engine.spec().check_support().network_and_backup_posture
+    engine.spec().check_support().network_posture
 }
 
 fn verdict(severity: Severity, actionability: Actionability) -> Verdict {

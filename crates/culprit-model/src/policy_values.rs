@@ -235,23 +235,33 @@ pub struct UuidStorage {
     pub cost_context: &'static str,
 }
 
-/// Built-in multi-engine check families supported by an engine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Analyses the engine can interpret. Each declaration separately lists
+/// the capabilities and observations required on a given scan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CheckSupport {
     pub deadlocks: bool,
     pub over_indexed: bool,
-    pub index_usage_or_filtered: bool,
+    pub index_usage: bool,
+    pub filtered_scan: bool,
     pub scan_heavy: bool,
-    pub btree_duplicate_or_fk: bool,
+    pub duplicate_index: bool,
+    pub unindexed_foreign_key: bool,
+    pub plan_insights: bool,
+    pub repeated_request: bool,
     pub stale_stats: bool,
     pub config: bool,
     pub server_posture: bool,
-    pub network_and_backup_posture: bool,
+    pub network_posture: bool,
+    pub backup_posture: bool,
     pub operational_signals: bool,
     pub chatty_query: bool,
-    pub query_plans_or_regression: bool,
+    pub plan_warnings: bool,
+    pub regression: bool,
+    pub big_result: bool,
     pub failing_query: bool,
-    pub large_rows_or_log_or_planning: bool,
+    pub large_rows: bool,
+    pub log_volume: bool,
+    pub planning_time: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

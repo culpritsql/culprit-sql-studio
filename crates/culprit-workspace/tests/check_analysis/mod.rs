@@ -7,6 +7,7 @@ mod actual_words;
 mod brief;
 mod bursts;
 mod chatty;
+mod check_support;
 mod config_words;
 mod counter_age;
 mod dashboard;
@@ -158,13 +159,20 @@ fn run_with_additional_support(
     snapshot: &culprit_core::SnapshotDraft,
     support: fn(&mut culprit_model::CheckSupport) -> &mut bool,
 ) -> Vec<culprit_core::Finding> {
-    use culprit_model::{CapabilityProfile, EvidenceValues, Profile, RefusalKeys, Roster};
     let owner = crate::fixture_admission::fixture_engine(&snapshot.server.engine);
     let profile = owner.spec();
     let mut check_support = profile.check_support();
     assert!(!*support(&mut check_support), "the built-in profile already declares {id}");
     assert!(run(id, snapshot).is_empty(), "the built-in profile must decline {id}");
     *support(&mut check_support) = true;
+    run_with_roster(id, snapshot, &roster_with_support(profile, check_support))
+}
+
+fn roster_with_support(
+    profile: &'static culprit_model::Profile,
+    check_support: culprit_model::CheckSupport,
+) -> culprit_model::Roster {
+    use culprit_model::{CapabilityProfile, EvidenceValues, Profile, RefusalKeys, Roster};
     let base = profile.capabilities;
     let capabilities = Box::leak(Box::new(CapabilityProfile {
         check_support,
@@ -173,8 +181,7 @@ fn run_with_additional_support(
         ..*base
     }));
     let collector: &'static Profile = Box::leak(Box::new(Profile { capabilities, ..*profile }));
-    let roster = Roster::new([collector], &[profile.id]).unwrap();
-    run_with_roster(id, snapshot, &roster)
+    Roster::new([collector], &[profile.id]).unwrap()
 }
 
 fn run_with_roster(

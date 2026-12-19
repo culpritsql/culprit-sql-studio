@@ -43,8 +43,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.log_volume.info.description"),
         },
     );
-    declaration.applicability =
-        Applicability::Where(|owner| owner.spec().check_support().large_rows_or_log_or_planning);
+    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().log_volume);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
     declaration.refine_role = Some(FindingRole::LogVolume);
     declaration

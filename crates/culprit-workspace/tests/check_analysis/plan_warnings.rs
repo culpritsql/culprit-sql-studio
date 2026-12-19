@@ -193,7 +193,7 @@ fn plan_warnings_say_what_the_plan_warned_in_english() {
     );
     let said = |s: Snapshot| {
         let findings = if s.server.engine == culprit_portable_roster::engine_ids::SQLITE {
-            super::run_with_additional_support("plan-warnings", &s, |support| &mut support.query_plans_or_regression)
+            super::run_with_additional_support("plan-warnings", &s, |support| &mut support.plan_warnings)
         } else {
             super::run("plan-warnings", &s)
         };

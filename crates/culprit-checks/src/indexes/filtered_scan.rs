@@ -243,7 +243,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.filtered_scan.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage_or_filtered);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().filtered_scan);
     declaration.capabilities = &[Capability::QueryPlans];
     declaration.refine_role = Some(FindingRole::FilteredScan);
     declaration.index_advice = Some(IndexAdviceRole::Add);

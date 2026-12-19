@@ -8,14 +8,10 @@ use culprit_check_kit::{
     evidence::requirements::{Observation, Requirement},
 };
 use culprit_model::finding::{Category, Confidence, QueryRef, Subject, SubjectKind};
-use culprit_model::{Capability, CheckId, Engine, FindingFacts, Fix, MetricKey, Result, Severity, Unit, t};
+use culprit_model::{Capability, CheckId, FindingFacts, Fix, MetricKey, Result, Severity, Unit, t};
 
 const MIN_REPEATED_REQUESTS: u32 = 3;
 const MIN_CALLS_IN_ONE_REQUEST: u32 = 10;
-
-fn supported(engine: Engine) -> bool {
-    engine.spec().check_support().btree_duplicate_or_fk
-}
 
 fn queries<'s>(scan: &Scan<'s>) -> impl Iterator<Item = &'s culprit_model::workload::QueryStat> {
     scan.base().fields().workload.iter().flat_map(|workload| &workload.queries)
@@ -31,7 +27,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.repeated_request.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(supported);
+    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().repeated_request);
     declaration.capabilities = &[Capability::QueryLog];
     declaration
 });

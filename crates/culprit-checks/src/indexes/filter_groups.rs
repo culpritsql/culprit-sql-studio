@@ -157,7 +157,7 @@ impl<'a> PreparedScans<'a> {
         }
         let support = profile.check_support();
         let workload = catalog.base().fields().workload.as_ref();
-        if workload.is_none() || !(support.index_usage_or_filtered || support.scan_heavy) {
+        if workload.is_none() || !(support.filtered_scan || support.scan_heavy) {
             return Ok(Self { catalog, groups: Vec::new(), full_scan_queries: Vec::new() });
         }
         let mut readings = Vec::new();
@@ -168,7 +168,9 @@ impl<'a> PreparedScans<'a> {
                 let policy = roster.require(&plan.engine)?.plan_policy();
                 let input = culprit_plans::insights::PlanInput::for_policy(plan, policy);
                 let Some(reading) = PlanReading::application(position, query, input) else { continue };
-                readings.push(reading);
+                if support.filtered_scan {
+                    readings.push(reading);
+                }
             } else if !support.scan_heavy || scan.application_query_profile(position, plans).is_none() {
                 continue;
             }

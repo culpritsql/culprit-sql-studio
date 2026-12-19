@@ -124,7 +124,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
             description: culprit_model::t!("check.plan_insights.info.description"),
         },
     );
-    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().btree_duplicate_or_fk);
+    declaration.applicability = Applicability::Where(|owner| owner.spec().check_support().plan_insights);
     declaration.capabilities = &[Capability::QueryPlans];
     declaration.refine_role = Some(FindingRole::PlanInsights);
     declaration.explains_elapsed_time = Some(ElapsedTimeExplanation::AtOwnSeverity);
