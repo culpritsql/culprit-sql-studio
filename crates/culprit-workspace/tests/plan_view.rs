@@ -115,6 +115,9 @@ impl ProviderReads for PlanReader {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::invalid("not needed"))
     }

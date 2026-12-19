@@ -33,8 +33,34 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
+/// The native task survives the probe future until the test releases and joins it.
+#[derive(Default)]
+struct ProbeWorker {
+    release: Arc<tokio::sync::Notify>,
+    task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl ProbeWorker {
+    fn start(&self) {
+        let release = self.release.clone();
+        let task = tokio::spawn(async move { release.notified().await });
+        *self.task.lock().unwrap() = Some(task);
+    }
+
+    fn running(&self) -> bool {
+        self.task.lock().unwrap().as_ref().is_some_and(|task| !task.is_finished())
+    }
+
+    async fn settle(&self) {
+        let task = self.task.lock().unwrap().take().expect("probe started a native task");
+        self.release.notify_one();
+        task.await.unwrap();
+    }
+}
+
 #[derive(Default)]
 struct State {
+    pending_probe: Option<ProbeWorker>,
     factories: AtomicUsize,
     probe_hosts: std::sync::Mutex<Vec<String>>,
     probe_database: Option<String>,
@@ -70,7 +96,10 @@ impl ProviderReads for FixtureProvider {
         if let Some(callback) = callback {
             callback();
         }
-        if self.state.unconfirmed_probe || matches!(self.state.mode.load(Ordering::Acquire), 2 | 6) {
+        if self.state.unconfirmed_probe
+            || self.state.pending_probe.as_ref().is_some_and(ProbeWorker::running)
+            || matches!(self.state.mode.load(Ordering::Acquire), 2 | 6)
+        {
             SourceShutdown::Unconfirmed
         } else {
             SourceShutdown::Quiescent
@@ -87,7 +116,8 @@ impl ProviderReads for FixtureProvider {
         if self.state.mode.load(Ordering::Acquire) == 4 {
             panic!("controlled fixture provider panic");
         }
-        if self.state.mode.load(Ordering::Acquire) == 3 {
+        if let Some(worker) = &self.state.pending_probe {
+            worker.start();
             self.state.entered.notify_one();
             std::future::pending::<()>().await;
         }
@@ -96,7 +126,7 @@ impl ProviderReads for FixtureProvider {
             self.state.entered.notify_one();
             self.state.release_probe.notified().await;
         }
-        let failed = (1..=4).contains(&mode);
+        let failed = matches!(mode, 1 | 2);
         metrics.finish(
             template.as_deref(),
             std::time::Duration::from_millis(1),
@@ -1051,20 +1081,26 @@ async fn original_error_detail_survives_a_distinct_actual_unconfirmed_finalizati
 #[tokio::test]
 async fn canceled_probe_keeps_its_exact_owner_and_cannot_admit_a_replacement_factory() {
     let home = tempfile::tempdir().unwrap();
-    let state = Arc::new(State::default());
-    state.mode.store(3, Ordering::Release);
+    let state = Arc::new(State { pending_probe: Some(ProbeWorker::default()), ..Default::default() });
+    let worker = state.pending_probe.as_ref().unwrap();
     let ws = saved(home.path(), &state);
     let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let connections = ws.connections();
     let mut work = Box::pin(connections.probe(crate::ProbeRequest::Saved("pilot"), owner.operation().unwrap()));
     tokio::select! {_ = state.entered.notified()=>(),_=&mut work=>panic!("pending original probe")};
     drop(work);
+    assert!(worker.running());
     let attempt = owner.finish_call::<ServerInfo>(Err(CollectionStop::Cancelled.error()));
     assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::Unconfirmed);
     let replacement = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
     let result = ws.connections().probe(crate::ProbeRequest::Saved("pilot"), replacement.operation().unwrap()).await;
     assert!(replacement.finish_call(result).into_result().is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+    assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
+    worker.settle().await;
+    assert!(!worker.running());
+    // A later worker exit cannot rewrite the recorded disposition or clear the admission journal.
+    assert_eq!(attempt.acquisition().unwrap().native_disposition, ProviderReadDisposition::Unconfirmed);
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 #[tokio::test]

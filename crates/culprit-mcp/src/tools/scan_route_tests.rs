@@ -56,6 +56,9 @@ impl ProviderReads for PausedScan {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::SQLITE)).unwrap()
     }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
         self.probe.reads.fetch_add(1, Ordering::SeqCst);
         self.probe.entered.notify_one();

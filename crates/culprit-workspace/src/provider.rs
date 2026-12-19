@@ -99,11 +99,10 @@ pub trait ProviderReads: Send + Sync {
     fn engine(&self) -> Engine;
 
     /// Native work across this provider's sessions must be settled before another observation starts.
-    /// Implementations that retain workers override this state; an uncertain cancellation must never be hidden in
-    /// a successful snapshot or collector note. A closed socket alone does not prove native shutdown.
-    fn source_shutdown(&self) -> SourceShutdown {
-        SourceShutdown::Quiescent
-    }
+    /// Stateless adapters return `SourceShutdown::Quiescent`. Adapters retaining workers return
+    /// `SourceShutdown::Unconfirmed` until every native operation has settled, including after cancellation.
+    /// A closed socket alone does not prove native shutdown.
+    fn source_shutdown(&self) -> SourceShutdown;
 
     /// The collector that actually supplied this snapshot. Runtime wrappers need not claim a builtin's version.
     fn collector_version(&self) -> ComponentVersion {

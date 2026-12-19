@@ -38,6 +38,9 @@ impl ProviderReads for Replay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(demo(1_000).server)
     }

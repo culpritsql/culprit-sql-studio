@@ -213,6 +213,9 @@ impl ProviderReads for Replay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(recorded().server)
     }
@@ -282,6 +285,9 @@ impl ProviderReads for Explains {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
     async fn probe(&self) -> Result<ServerInfo> {
         Replay.probe().await
     }
@@ -348,6 +354,9 @@ const SPILLED_SORT: &str = r#"[{"Plan": {
 impl ProviderReads for NativeText {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
+    }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Replay.probe().await
@@ -437,6 +446,9 @@ struct SharedResourceReplay {
 impl ProviderReads for SharedResourceReplay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
+    }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
     }
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("the scan does not require a separate probe")
@@ -1001,6 +1013,9 @@ impl ProviderReads for RecordedRequestProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
     async fn probe(&self) -> Result<ServerInfo> {
         Replay.probe().await
     }
@@ -1162,6 +1177,9 @@ struct DbPostureReplay;
 impl ProviderReads for DbPostureReplay {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
+    }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Replay.probe().await

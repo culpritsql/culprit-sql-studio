@@ -28,6 +28,9 @@ impl ProviderReads for ReplayProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&self.0.server.engine).unwrap()
     }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
     async fn probe(&self) -> Result<ServerInfo> {
         Ok(self.0.server.clone())
     }

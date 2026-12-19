@@ -51,6 +51,9 @@ impl ProviderReads for Probe {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
     async fn probe(&self) -> Result<ServerInfo> {
         if let Some(started) = &self.started {
             started.notify_one();

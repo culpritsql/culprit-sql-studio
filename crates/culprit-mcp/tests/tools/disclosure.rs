@@ -2014,6 +2014,9 @@ impl ProviderReads for CanarySweepProvider {
     fn engine(&self) -> culprit_model::ResolvedEngine {
         self.inner.engine()
     }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
     async fn probe(&self) -> Result<ServerInfo> {
         self.inner.probe().await
     }
@@ -3036,6 +3039,9 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }
+        fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+            culprit_protocol::SourceShutdown::Quiescent
+        }
         async fn probe(&self) -> Result<ServerInfo> {
             self.inner.probe().await
         }
@@ -3112,6 +3118,9 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
         }
+        fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+            culprit_protocol::SourceShutdown::Quiescent
+        }
         async fn probe(&self) -> Result<ServerInfo> {
             self.inner.probe().await
         }
@@ -3182,6 +3191,9 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
     impl ProviderReads for CountingProgressProvider {
         fn engine(&self) -> culprit_model::ResolvedEngine {
             self.inner.engine()
+        }
+        fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+            culprit_protocol::SourceShutdown::Quiescent
         }
         async fn probe(&self) -> Result<ServerInfo> {
             self.inner.probe().await

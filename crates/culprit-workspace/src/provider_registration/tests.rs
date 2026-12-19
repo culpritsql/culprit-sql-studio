@@ -149,6 +149,9 @@ async fn a_registration_cannot_open_another_owner_in_its_slot() {
         fn engine(&self) -> culprit_model::Engine {
             self.0
         }
+        fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+            culprit_protocol::SourceShutdown::Quiescent
+        }
         async fn probe(&self) -> Result<culprit_model::ServerInfo> {
             panic!("foreign provider was opened")
         }
