@@ -1971,7 +1971,9 @@ fn statement_purpose_stays_with_the_owner_through_assessment_and_coverage() {
         sort.est_rows = 400_000.0;
         sort.self_cost = 90.0;
         let mut p = plan(owner, sort);
-        for prefix in ["", "  ", "/* build */ ", "-- migration\n", "; ; ", "/* outer /* nested */ */; -- run\n"] {
+        for prefix in
+            ["", "  ", "/* build */ ", "-- migration\n", "-- migration\r", "; ; ", "/* outer /* nested */ */; -- run\n"]
+        {
             let sql = format!("{prefix}{ddl}");
             crate::plan_boundary::fixture::edit(&mut p, |p| p.statement = Some(sql.clone()));
             let assessment = culprit_plans::insights::assess_in(&p, &context, scope).unwrap();
@@ -1993,6 +1995,21 @@ fn statement_purpose_stays_with_the_owner_through_assessment_and_coverage() {
             p.statement = Some(ddl.into());
         });
         assert_eq!(coverage_note_in(scope.open(&p).unwrap()), Some(culprit_model::t!("insight.note.changes_schema")));
+    }
+}
+
+#[test]
+fn the_plan_owner_decides_which_prefixes_are_comments() {
+    for (engine, sql, expected) in [
+        (ids::MYSQL, "# migration\n; CREATE TABLE copy AS SELECT 1", PlanPurpose::SchemaChange),
+        (ids::POSTGRES, "# migration\nCREATE TABLE copy AS SELECT 1", PlanPurpose::Statement),
+        (ids::MYSQL, "--not-a-comment\nCREATE TABLE copy AS SELECT 1", PlanPurpose::Statement),
+        (ids::MSSQL, "-- stage\r(@p nvarchar(10)) ; /* build */ CREATE INDEX ix ON t(id)", PlanPurpose::SchemaChange),
+        (ids::MYSQL, "/* outer /* nested */ */ CREATE TABLE t(x int)", PlanPurpose::Statement),
+    ] {
+        let mut p = plan(engine, node(1, "Sort", NodeKind::Sort));
+        crate::plan_boundary::fixture::edit(&mut p, |p| p.statement = Some(sql.into()));
+        assert_eq!(crate::plan_boundary::portable_input(&p).purpose(), expected, "{sql}");
     }
 }
 

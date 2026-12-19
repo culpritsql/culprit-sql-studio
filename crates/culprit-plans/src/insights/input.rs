@@ -138,7 +138,8 @@ fn plan_purpose(plan: &Plan, policy: PlanPolicy) -> PlanPurpose {
     if super::catalog::updates_statistics(plan) {
         return PlanPurpose::StatisticsMaintenance;
     }
-    let statement = culprit_model::sql::statement_body(plan.statement.as_deref().unwrap_or_default());
+    let statement =
+        culprit_model::sql::statement_body_for_grammar(plan.statement.as_deref().unwrap_or_default(), policy.grammar());
     let first = statement.split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '$')).next().unwrap_or_default();
     const SCHEMA_VERBS: &[&str] = &["create", "alter", "drop", "truncate", "reindex", "cluster", "vacuum", "analyze"];
     if SCHEMA_VERBS.iter().any(|verb| first.eq_ignore_ascii_case(verb))

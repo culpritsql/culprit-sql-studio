@@ -1,41 +1,38 @@
 //! Identify the main statement in captured application SQL.
 
+use crate::dialect::GrammarProfile;
+
 /// Strip client parameter declarations, leading comments and statement separators.
 pub fn statement_body(text: &str) -> &str {
-    let mut text = text.trim_start();
+    strip_prefixes(text, true, |sql| sql.starts_with("--").then(|| sql.find('\n').unwrap_or(sql.len())))
+}
+
+/// Classify captured SQL with its owner's comment markers, terminators and block nesting rules.
+pub fn statement_body_for_grammar<'a>(text: &'a str, grammar: &GrammarProfile) -> &'a str {
+    strip_prefixes(text, grammar.nested_block_comments, |sql| {
+        grammar.line_comment(sql, grammar.span_dash_comment).map(|(_, end)| end)
+    })
+}
+
+fn strip_prefixes(mut text: &str, nested_comments: bool, line_comment_end: impl Fn(&str) -> Option<usize>) -> &str {
     loop {
-        let unwrapped = without_parameter_list(text).trim_start();
-        if unwrapped.len() != text.len() {
-            text = unwrapped;
-            continue;
-        }
-        if let Some(rest) = text.strip_prefix("--") {
-            text = rest.split_once('\n').map_or("", |(_, rest)| rest).trim_start();
-        } else if let Some(rest) = text.strip_prefix("/*") {
-            let bytes = rest.as_bytes();
-            let (mut at, mut depth) = (0, 1);
-            while at + 1 < bytes.len() && depth > 0 {
-                if &bytes[at..at + 2] == b"/*" {
-                    depth += 1;
-                    at += 2;
-                } else if &bytes[at..at + 2] == b"*/" {
-                    depth -= 1;
-                    at += 2;
-                } else {
-                    at += 1;
-                }
-            }
-            if depth != 0 {
+        text = text.trim_start();
+        let body = without_parameter_list(text);
+        if body.len() != text.len() {
+            text = body;
+        } else if let Some(end) = line_comment_end(text) {
+            text = &text[end..];
+        } else if text.starts_with("/*") {
+            let Ok(end) = super::block_comment_end(text.as_bytes(), 0, nested_comments) else {
                 return text;
-            }
-            text = rest[at..].trim_start();
+            };
+            text = &text[end..];
         } else if let Some(rest) = text.strip_prefix(';') {
-            text = rest.trim_start();
+            text = rest;
         } else {
-            break;
+            return text;
         }
     }
-    text
 }
 
 /// The statement a `WITH` list leads to: `WITH b AS (SELECT …) DELETE FROM jobs …` is a delete, not a read. The text
