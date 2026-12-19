@@ -255,6 +255,23 @@ fn scale_advice_requires_measured_churn_and_preserves_independent_analyze_policy
 }
 
 #[test]
+fn disabled_autovacuum_reports_only_measured_row_counts_including_zero() {
+    let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    options(table(&mut snapshot, "products"), &["autovacuum_enabled=false"]);
+    for (live, dead) in [(None, Some(0.0)), (Some(0.0), None), (None, None)] {
+        let products = table(&mut snapshot, "products");
+        (products.rows, products.dead_rows) = (live, dead);
+        let finding = super::dead_rows(&snapshot)
+            .into_iter()
+            .find(|finding| finding.id == "dead-rows:autovacuum-disabled:public.products")
+            .unwrap();
+        let metric = |key: &str| finding.metrics.iter().find(|metric| metric.key == key).map(|metric| metric.value);
+        assert_eq!(metric("check.dead_rows.metric.live"), live);
+        assert_eq!(metric("check.dead_rows.metric.dead"), dead);
+    }
+}
+
+#[test]
 fn dead_rows_words() {
     let orders = |last_vacuum: Option<&str>, storage: &[&str]| {
         let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
@@ -584,6 +601,7 @@ title: Autovacuum is disabled on customers (toast.autovacuum_enabled = false)
 summary: public.customers has `toast.autovacuum_enabled=off` set in its table storage parameters (`reloptions`). While `toast.autovacuum_enabled` is disabled, PostgreSQL never automatically vacuums dead tuples or updates planner statistics on its TOAST table, allowing bloat to accumulate until transaction ID wraparound forces an emergency anti-wraparound vacuum.
 impact: toast.autovacuum_enabled = false
 metric: Live rows
+metric: Dead rows
 fix: Re-enable autovacuum on public.customers by resetting `toast.autovacuum_enabled`.
 sql: ALTER TABLE public.customers RESET (toast.autovacuum_enabled);
 cost: Re-enabling autovacuum schedules a background vacuum pass if dead rows exceed the table's threshold.
