@@ -44,6 +44,7 @@ jobs:
           python3 -B dev/warehouse-read-boundary.py --self-test
           python3 -B -m unittest discover -s dev -p test_generated_bindings.py
           python3 -B -m unittest discover -s dev -p test_dependency_page.py
+          python3 -B -m unittest discover -s dev -p test_coverage.py
           python3 -B dev/dependency_page.py --check
           python3 -B -m unittest discover -s dev -p test_browser_builders.py
           python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'

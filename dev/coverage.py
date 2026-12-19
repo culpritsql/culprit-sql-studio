@@ -9,14 +9,16 @@ target/coverage/ui/lcov.info and target/coverage/summary.md, and prints the summ
     python3 dev/coverage.py            # backend and UI
     python3 dev/coverage.py --ui-only  # just the UI (no Cargo)
 """
-import collections
 import glob
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 
+from boundary_cargo import Workspace
+from coverage_summary import render, rust_by_package, ui_by_area
 from test_workspace import launcher
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -66,93 +68,22 @@ def rust():
     with open(os.path.join(OUT, "rust.lcov"), "w") as f:
         run([llvm_cov, "export", "-format=lcov", *args, objects[0]], stdout=f)
     exported = json.loads(subprocess.check_output([llvm_cov, "export", "-summary-only", *args, objects[0]], cwd=ROOT))
-    by = collections.defaultdict(lambda: [0, 0, 0, 0])
-    for file in exported["data"][0]["files"]:
-        name = os.path.relpath(file["filename"], ROOT)
-        parts = name.split("/")
-        crate = next((i for i, part in enumerate(parts) if part.startswith("culprit-")), None)
-        area = "/".join(parts[:crate + 1]) if name.startswith("crates/") and crate is not None else parts[0]
-        s = file["summary"]
-        by[area][0] += s["lines"]["covered"]
-        by[area][1] += s["lines"]["count"]
-        by[area][2] += s["functions"]["covered"]
-        by[area][3] += s["functions"]["count"]
-    return by
-
-
-def code_lines(path):
-    """Lines of code in a file no test loaded: what it would count if one did, near enough."""
-    n, block = 0, False
-    for line in open(path, encoding="utf-8"):
-        s = line.strip()
-        if block:
-            block = "*/" not in s
-            continue
-        if not s or s.startswith("//"):
-            continue
-        if s.startswith("/*"):
-            block = "*/" not in s
-            continue
-        n += 1
-    return n
+    return rust_by_package(exported["data"][0]["files"], Workspace(Path(ROOT)))
 
 
 def ui():
-    out = os.path.join(OUT, "ui")
-    os.makedirs(out, exist_ok=True)
+    out = Path(OUT) / "ui"
+    app = Path(ROOT) / "app"
+    out.mkdir(parents=True, exist_ok=True)
     run(["bun", "test", "src", "--coverage", "--coverage-reporter=lcov", f"--coverage-dir={out}"],
-        cwd=os.path.join(ROOT, "app"), stdout=subprocess.DEVNULL)
-    seen = {}
-    for record in open(os.path.join(out, "lcov.info")).read().split("end_of_record"):
-        source = re.search(r"^SF:(.+)$", record, re.M)
-        if source:
-            hit = lambda key: int(re.search(rf"^{key}:(\d+)$", record, re.M).group(1))
-            seen[os.path.normpath(source.group(1))] = (hit("LH"), hit("LF"), hit("FNH"), hit("FNF"))
-    by = collections.defaultdict(lambda: [0, 0, 0, 0, 0, 0])
-    app = os.path.join(ROOT, "app")
-    for path in glob.glob(os.path.join(app, "src", "**", "*.ts*"), recursive=True):
-        rel = os.path.relpath(path, app)
-        if "/gen/" in rel or ".test." in rel or rel.startswith("src/test/"):
-            continue
-        area = "app/" + ("/".join(rel.split("/")[:2]) if rel.count("/") > 1 else "src")
-        lh, lf, fh, ff = seen.get(rel, (0, code_lines(path), 0, 0))
-        b = by[area]
-        b[0] += lh
-        b[1] += lf
-        b[2] += fh
-        b[3] += ff
-        b[4] += 1
-        b[5] += rel not in seen
-    return by
-
-
-def pct(a, b):
-    return f"{100 * a / b:.1f}%" if b else "—"
+        cwd=app, stdout=subprocess.DEVNULL)
+    return ui_by_area(app, (out / "lcov.info").read_text(encoding="utf-8"))
 
 
 def main():
-    ui_only = "--ui-only" in sys.argv
-    lines = ["| Area | Lines | Functions | Files |", "|---|---|---|---|"]
-    totals = {}
-    if not ui_only:
-        backend = rust()
-        for area, (lc, lt, fc, ft) in sorted(backend.items()):
-            lines.append(f"| {area} | {pct(lc, lt)} of {lt} | {pct(fc, ft)} of {ft} | |")
-        totals["Backend"] = [sum(v[i] for v in backend.values()) for i in range(4)]
-    front = ui()
-    for area, (lc, lt, fc, ft, n, unloaded) in sorted(front.items()):
-        functions = f"{pct(fc, ft)} in loaded files" if ft else "—"
-        lines.append(f"| {area} | {pct(lc, lt)} of {lt} | {functions} | {n} ({unloaded} no test loads) |")
-    totals["UI"] = [sum(v[i] for v in front.values()) for i in range(4)]
-    for name, (lc, lt, fc, ft) in totals.items():
-        functions = (f"{pct(fc, ft)} in loaded files" if name == "UI" else pct(fc, ft)) if ft else "—"
-        lines.append(f"| **{name}** | **{pct(lc, lt)}** of {lt} | {functions} | |")
-    summary = "\n".join(
-        ["## Coverage", "", *lines, "",
-         "UI files no test loads count as uncovered, by their lines of code; bun's own total leaves them out.", ""])
-    os.makedirs(OUT, exist_ok=True)
-    with open(os.path.join(OUT, "summary.md"), "w") as f:
-        f.write(summary)
+    backend = None if "--ui-only" in sys.argv else rust()
+    summary = render(backend, ui())
+    (Path(OUT) / "summary.md").write_text(summary, encoding="utf-8")
     print(summary)
 
 
