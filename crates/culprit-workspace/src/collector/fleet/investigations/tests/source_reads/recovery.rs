@@ -23,6 +23,91 @@ use tokio_util::sync::CancellationToken;
 
 mod qualification_pins;
 
+/// Stop after the result manifest is durable and native work is quiet, before the Ready transaction.
+async fn sealed_source_read(runtime: &mut Runtime) -> (String, String, String) {
+    gateway_answer(runtime).await;
+    assert!(runtime.enroll().await);
+    let intent = runtime
+        .fixture
+        .journal
+        .focused_intents()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|intent| matches!(intent.focus, DiagnosticFocus::SourceRead { .. }))
+        .unwrap();
+    let request = CollectionRequest {
+        subject: intent.subject(),
+        selection: intent.selection().unwrap(),
+        budget: intent.qualification.budget().clone(),
+    };
+    let CollectionSelection::SourceRead { focus, execution } = &request.selection else { panic!() };
+    let basis = focus.basis.capture.observation_id.clone();
+    let prerequisite = focus.prerequisite.observation().unwrap().capture.observation_id.clone();
+    let result = frame(focus, execution.logical().unwrap());
+    let mut lease = runtime
+        .fixture
+        .outbox
+        .reserve_saved(
+            "saved-source",
+            &request,
+            crate::collector::analytical::test_support::fixture_capture_route("saved-source"),
+        )
+        .await
+        .unwrap();
+    let mut writer = crate::collector::record_verification::create(
+        lease.directory(),
+        request,
+        lease.identity().clone(),
+        Some(DiagnosticInvestigationLineage::from_intent(&intent).unwrap()),
+    )
+    .unwrap();
+    lease.source_started().await.unwrap();
+    writer.describe(result.source).unwrap();
+    writer.write_stream(0, &result.records).unwrap();
+    writer.confirm_source(SourceCompletion::Verified).unwrap();
+    lease.source_closed(culprit_protocol::SourceShutdown::Quiescent).await.unwrap();
+    let manifest = writer.finish(0).unwrap();
+    assert_eq!(manifest.status, CollectionStatus::Complete);
+    (manifest.capture.observation_id, basis, prerequisite)
+}
+
+#[tokio::test]
+async fn recovery_rechecks_both_originals_before_making_a_sealed_result_ready() {
+    for damage in ["none", "missing basis", "foreign prerequisite"] {
+        let mut runtime = Runtime::from_fixture(fixture().await).await;
+        let (result, basis, prerequisite) = sealed_source_read(&mut runtime).await;
+        let root = runtime.fixture._directory.path().join("outbox");
+        drop(runtime.fixture.outbox);
+        let manifest = |id: &str| root.join("captures").join(id).join("manifest.json");
+        match damage {
+            "missing basis" => std::fs::remove_file(manifest(&basis)).unwrap(),
+            "foreign prerequisite" => {
+                std::fs::copy(manifest(&basis), manifest(&prerequisite)).unwrap();
+            }
+            _ => {}
+        }
+        let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
+        let recovered = outbox.recover().await;
+        let status = outbox.status(100, None).await.unwrap();
+        let entry = status.entries.iter().find(|row| row.capture.observation_id == result).unwrap();
+        if damage == "none" {
+            assert_eq!(recovered.unwrap().committed, 1);
+            assert_eq!(entry.state, OutboxCaptureState::Ready);
+            let input = outbox.diagnostic_input(&result, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
+            assert_eq!(
+                outbox.diagnostic_input_state(&input.parent, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
+                DiagnosticInputState::Pending
+            );
+        } else {
+            assert!(recovered.is_err(), "{damage}");
+            assert_eq!(entry.state, OutboxCaptureState::Capturing, "{damage}");
+            assert!(outbox.diagnostic_input(&result, DIAGNOSTIC_CONTROLLER_VERSION).await.is_err());
+            assert!(!outbox.investigation_parent_keys().await.unwrap().is_empty());
+        }
+    }
+}
+
 pub(in crate::collector::fleet::investigations::tests) async fn restart(
     runtime: Runtime,
     expected_source_debts: u32,

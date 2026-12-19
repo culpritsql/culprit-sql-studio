@@ -699,6 +699,8 @@ impl Files {
         capture: &repository::Capture,
         validated: &artifacts::ValidatedCapture,
     ) -> Result<repository::PreparedCommit<'a>> {
+        // A complete manifest may have survived a crash. Recheck its parents before either path opens the transaction.
+        self.extensions.verify_before_commit(&mut self.store, validated)?;
         let extensions = self.extensions.as_ref();
         self.store.journal.prepare_capture_commit(capture, validated, |tx, current| {
             extensions.on_capture_committed(tx, capture, validated)?;
@@ -764,10 +766,7 @@ impl Files {
             );
         }
         match artifacts::validate(self.capture_admission.as_ref(), &directory, &capture, None) {
-            Ok(validated) => {
-                self.extensions.verify_before_commit(&mut self.store, &validated)?;
-                self.commit_capture(&capture, &validated)
-            }
+            Ok(validated) => self.commit_capture(&capture, &validated),
             Err(ValidationError::Admission(error)) => Err(error),
             Err(ValidationError::Artifact(error)) => {
                 self.quarantine_capture(
