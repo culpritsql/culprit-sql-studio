@@ -16,14 +16,14 @@ pub fn explain(read: &ActivityCensusRead) -> Result<SessionCensusReport> {
 }
 
 pub fn explain_frame(frame: &ActivityFrameEvidence<'_>) -> Result<SessionCensusReport> {
-    let owner = crate::engines::native_spec_for_id(&frame.context().target.engine());
+    let owner = crate::engines::native_spec_for_id(&frame.context().target.engine()).session_census();
     let limitation = owner.session_census_limitation(frame);
     let clients = owner.explain_session_client_groups(frame)?;
     session_census::explain(frame, clients, |row| row.idle, limitation, |row, reference| entry(owner, row, reference))
 }
 
 fn entry(
-    owner: &dyn crate::NativeEngineSpec,
+    owner: &dyn crate::NativeCensus,
     row: &ActivityObservation,
     reference: Option<&DiagnosticEvidenceRef>,
 ) -> SessionCensusEntry {

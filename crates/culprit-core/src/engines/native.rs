@@ -324,53 +324,9 @@ pub trait NativeEngineSpec: Send + Sync {
     ) {
     }
 
-    /// Optional owner-specific session census limitation derived from captured native session rows.
-    fn session_census_limitation(
-        &self,
-        _frame: &crate::telemetry::ActivityFrameEvidence<'_>,
-    ) -> Option<culprit_model::i18n::Message> {
-        None
-    }
-
-    /// `(session_database_id, session_database_name, request_database_id)` recorded on a census participant.
-    fn census_participant_databases<'a>(
-        &self,
-        _row: &'a crate::telemetry::ActivityObservation,
-    ) -> (Option<&'a str>, Option<&'a str>, Option<&'a str>) {
-        (None, None, None)
-    }
-
-    /// Append owner-specific native fields to a session census entry.
-    fn append_session_census_fields(
-        &self,
-        _row: &crate::telemetry::ActivityObservation,
-        _fields: &mut Vec<culprit_protocol::reports::session_census_report::SessionCensusField>,
-    ) {
-    }
-
-    /// Project a census row's client grouping facts for this engine.
-    fn project_session_client<'a>(
-        &self,
-        _row: &'a crate::telemetry::ActivityObservation,
-    ) -> Option<culprit_checks::views::session_census::client_groups::SessionFacts<'a>> {
-        None
-    }
-
-    /// Explain client groups and (when supported by this engine) recent client activity for a session census frame.
-    fn explain_session_client_groups(
-        &self,
-        frame: &crate::telemetry::ActivityFrameEvidence<'_>,
-    ) -> culprit_model::Result<culprit_checks::views::session_census::ClientReports> {
-        culprit_checks::views::session_census::client_groups::explain(
-            frame,
-            |row| {
-                Some(culprit_checks::views::session_census::client_groups::ClientObservation {
-                    facts: self.project_session_client(row)?,
-                    recent: None::<std::convert::Infallible>,
-                })
-            },
-            None,
-        )
+    /// Census fields are portable unless this owner supplies native session evidence.
+    fn session_census(&self) -> &dyn NativeCensus {
+        &census::PortableCensus
     }
 
     /// Owner-specific coverage limitations for a replication snapshot.
@@ -938,8 +894,10 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 }
 
+mod census;
 mod registry;
 mod settings;
+pub use census::NativeCensus;
 pub use settings::NativeSettings;
 
 pub(super) fn analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {

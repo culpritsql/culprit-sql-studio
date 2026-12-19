@@ -11,6 +11,7 @@ pub(crate) mod mssql;
 pub(crate) mod mysql;
 mod native;
 pub(crate) mod postgres;
+mod postgres_family;
 pub(crate) mod sqlite;
 #[cfg(test)]
 mod tests;
@@ -21,7 +22,7 @@ pub(crate) mod yugabyte;
 pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 // Host fixture composition uses the owner’s production statement identity.
-pub use native::{NativeEngineSpec, NativeSettings, native_spec};
+pub use native::{NativeCensus, NativeEngineSpec, NativeSettings, native_spec};
 pub(crate) use native::{native_spec_for_id, recorded_capability_label};
 
 /// Native projection for a plain snapshot that does not carry a settings-format header.

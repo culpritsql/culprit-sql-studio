@@ -63,8 +63,16 @@ supply owner registrations, credentials and adapters at composition.
 | Synthesis | Interprets authenticated retained inputs and returns checked report parts through the same analysis contracts as live scans. |
 | Warehouse | Configures registered read adapters and supplies bounded, authenticated readback to a host-provided projection. |
 
-Core sits above the services. It assembles the native owner registry, concrete reports and
-native presentation. Each provider uses its own knowledge. Workspace and the front doors compose
+Core's [native registry](../crates/culprit-core/src/engines/native/registry.rs) pairs each implementation
+with its analysis policy. The policy supplies the engine ID. Duplicate IDs fail registration and
+conflicting ownership claims fail admission. Callers use the roster installed for their request.
+Owners implement [NativeSettings](../crates/culprit-core/src/engines/native/settings.rs) for typed
+settings and [NativeCensus](../crates/culprit-core/src/engines/native/census.rs) for native session
+fields and client grouping. The portable census adds no native fields. PostgreSQL and YugabyteDB
+share the projection of their PostgreSQL session context.
+
+Core assembles concrete reports and native presentation. Each provider uses its own knowledge.
+Workspace and the front doors compose
 the services with the installed providers, readers and writers. Read-only adapters expose typed
 options and factories through Evidence's
 [`ReadRegistration`](../crates/culprit-evidence/src/adapter_registration.rs). The write composition
