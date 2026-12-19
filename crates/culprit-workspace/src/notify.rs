@@ -26,6 +26,17 @@ const NOTIFY_CONFIG_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 static NOTIFY_HTTP_PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
+async fn http_permit<'a>(
+    permits: &'a tokio::sync::Semaphore,
+    cancellation: &CancellationToken,
+) -> Result<tokio::sync::SemaphorePermit<'a>> {
+    tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => Err(CollectionStop::Cancelled.error()),
+        permit = permits.acquire() => permit.map_err(|_| Error::internal(t!("engine.http.readers_unavailable"))),
+    }
+}
+
 fn http_agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
@@ -73,8 +84,7 @@ impl NotificationTransport for EngineNotificationTransport {
         let body_bytes = request.body;
         let max_bytes = request.max_response_bytes;
 
-        let permit =
-            NOTIFY_HTTP_PERMITS.acquire().await.map_err(|_| Error::internal(t!("engine.http.readers_unavailable")))?;
+        let permit = http_permit(&NOTIFY_HTTP_PERMITS, cancellation).await?;
         let cancel_clone = cancellation.clone();
         let language = culprit_model::i18n::LanguageContext::current();
         tokio::task::spawn_blocking(move || {

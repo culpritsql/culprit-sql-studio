@@ -121,7 +121,14 @@ impl ObservedHttpResponse {
 
     /// The original transport contract requires a complete body for every status.
     pub fn into_complete(self) -> Result<OutboundHttpResponse> {
-        let body = self.body.map_err(|_| Error::internal(t!("notify.delivery.response_too_large")))?;
+        let class = FailureClass::Http(self.http_failure());
+        let body = self.body.map_err(|error| {
+            let message = match error {
+                ResponseBodyError::TooLarge => t!("notify.delivery.response_too_large"),
+                ResponseBodyError::Interrupted => t!("notify.delivery.response_interrupted"),
+            };
+            Error::internal(message).with_class(class)
+        })?;
         Ok(OutboundHttpResponse { status: self.status, body })
     }
 }

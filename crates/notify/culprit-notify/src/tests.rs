@@ -43,6 +43,7 @@ async fn recorded_calls_are_independent_owned_snapshots() {
 }
 
 mod clocks;
+mod dispatch;
 mod incident_history;
 mod lifecycle_validation;
 mod limits;
@@ -53,7 +54,7 @@ fn fixture_evaluator() -> AlertEvaluator {
 }
 
 #[tokio::test]
-async fn transports_requiring_a_complete_body_keep_their_original_error() {
+async fn transports_requiring_a_complete_body_preserve_the_read_failure() {
     let transport = RecordedTransport::with_observed_replies([
         Ok(ObservedHttpResponse { status: 201, body: Ok(vec![0; 11]), failure: None, throttling: Default::default() }),
         Ok(ObservedHttpResponse {
@@ -63,7 +64,7 @@ async fn transports_requiring_a_complete_body_keep_their_original_error() {
             throttling: Default::default(),
         }),
     ]);
-    for _ in 0..2 {
+    for message in [t!("notify.delivery.response_too_large"), t!("notify.delivery.response_interrupted")] {
         let request = OutboundHttpRequest {
             method: HttpMethod::Post,
             url: "https://example.test/events".into(),
@@ -73,7 +74,7 @@ async fn transports_requiring_a_complete_body_keep_their_original_error() {
         };
         let error = transport.send_http(request, &CancellationToken::new()).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::Internal);
-        assert_eq!(error.message, t!("notify.delivery.response_too_large"));
+        assert_eq!(error.message, message);
     }
 }
 

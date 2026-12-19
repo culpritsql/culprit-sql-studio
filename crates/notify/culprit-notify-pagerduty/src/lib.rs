@@ -240,12 +240,15 @@ mod tests {
         use culprit_model::error::{FailureClass, HttpFailure};
 
         for status in [200, 204] {
-            for failure in [ResponseBodyError::Interrupted, ResponseBodyError::TooLarge] {
+            for (failure, expected) in [
+                (ResponseBodyError::Interrupted, t!("notify.delivery.response_interrupted")),
+                (ResponseBodyError::TooLarge, t!("notify.delivery.response_too_large")),
+            ] {
                 let response =
                     ObservedHttpResponse { status, body: Err(failure), failure: None, throttling: Default::default() };
                 let error = deliver_reply(response).await.unwrap_err();
                 assert_eq!(error.code, culprit_model::ErrorCode::Internal);
-                assert_eq!(error.message, t!("notify.delivery.response_too_large"));
+                assert_eq!(error.message, expected);
                 assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(HttpFailure::Other)));
             }
             let response =
@@ -286,7 +289,10 @@ mod tests {
             );
             assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
         }
-        for body_error in [ResponseBodyError::Interrupted, ResponseBodyError::TooLarge] {
+        for (body_error, expected) in [
+            (ResponseBodyError::Interrupted, t!("notify.delivery.response_interrupted")),
+            (ResponseBodyError::TooLarge, t!("notify.delivery.response_too_large")),
+        ] {
             let error = deliver_reply(ObservedHttpResponse {
                 status: 429,
                 body: Err(body_error),
@@ -296,7 +302,7 @@ mod tests {
             .await
             .unwrap_err();
             assert_eq!(error.code, ErrorCode::Internal);
-            assert_eq!(error.message, t!("notify.delivery.response_too_large"));
+            assert_eq!(error.message, expected);
             assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(throttled)));
         }
     }

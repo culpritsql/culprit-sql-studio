@@ -288,7 +288,10 @@ mod tests {
             );
             assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(failure)));
         }
-        for body_error in [ResponseBodyError::Interrupted, ResponseBodyError::TooLarge] {
+        for (body_error, expected) in [
+            (ResponseBodyError::Interrupted, t!("notify.delivery.response_interrupted")),
+            (ResponseBodyError::TooLarge, t!("notify.delivery.response_too_large")),
+        ] {
             let error = deliver_reply(ObservedHttpResponse {
                 status: 429,
                 body: Err(body_error),
@@ -298,7 +301,7 @@ mod tests {
             .await
             .unwrap_err();
             assert_eq!(error.code, ErrorCode::Internal);
-            assert_eq!(error.message, t!("notify.delivery.response_too_large"));
+            assert_eq!(error.message, expected);
             assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(throttled)));
         }
     }

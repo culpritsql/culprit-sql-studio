@@ -10,6 +10,25 @@ use serde_json::json;
 mod capacity;
 mod http_responses;
 
+#[tokio::test]
+async fn cancellation_retires_an_http_waiter_before_a_slot_is_available() {
+    let permits = tokio::sync::Semaphore::new(1);
+    let occupied = permits.acquire().await.unwrap();
+    let cancellation = CancellationToken::new();
+    let waiting = http_permit(&permits, &cancellation);
+    tokio::pin!(waiting);
+    tokio::select! {
+        biased;
+        _ = &mut waiting => panic!("a saturated permit pool admitted a second request"),
+        _ = tokio::task::yield_now() => {}
+    }
+    cancellation.cancel();
+    let result = tokio::time::timeout(Duration::from_secs(1), waiting).await.unwrap();
+    assert_eq!(result.unwrap_err().detail, CollectionStop::Cancelled.error().detail);
+    drop(occupied);
+    assert_eq!(permits.available_permits(), 1);
+}
+
 fn fixture_evaluator() -> AlertEvaluator {
     AlertEvaluator::new_in(Default::default(), Arc::new(culprit_portable_roster::builtin_roster())).unwrap()
 }

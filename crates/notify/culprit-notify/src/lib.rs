@@ -323,6 +323,36 @@ pub struct DispatchBatchResult {
     pub failures: Vec<(String, Error)>,
 }
 
+/// Keep every message in the journal until its sink acknowledges it. Apply acknowledgements in one pass on
+/// normal completion or future drop, together with the opening history required to deliver a later recovery.
+struct PendingDispatch<'a> {
+    state: &'a mut DeduplicationState,
+    acknowledged: Vec<bool>,
+}
+
+impl<'a> PendingDispatch<'a> {
+    fn new(state: &'a mut DeduplicationState) -> Self {
+        Self { acknowledged: vec![false; state.pending_deliveries.len()], state }
+    }
+}
+
+impl Drop for PendingDispatch<'_> {
+    fn drop(&mut self) {
+        let mut openings = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut acknowledged = self.acknowledged.iter();
+        self.state.pending_deliveries.retain(|item| {
+            if acknowledged.next() != Some(&true) {
+                return true;
+            }
+            if item.is_current_opening() {
+                openings.entry(item.event.category).or_default().insert(item.event.dedup_key.clone());
+            }
+            false
+        });
+        self.state.record_delivered(&openings);
+    }
+}
+
 /// Operator notices from the journal and from deliveries that have already succeeded.
 #[derive(Default)]
 pub struct DeliveryWarnings(Vec<String>);
@@ -452,27 +482,22 @@ impl Notifier {
     ) -> DispatchBatchResult {
         let route_by_name: BTreeMap<&str, &NotificationRoute> =
             routes.iter().map(|route| (route.name.as_str(), route)).collect();
-        let queued = std::mem::take(&mut state.pending_deliveries);
-        let mut remaining = Vec::new();
+        state.pending_deliveries.retain(|item| route_by_name.contains_key(item.route.as_str()));
+        let mut pending = PendingDispatch::new(state);
         let mut deliveries = Vec::new();
         let mut failures = Vec::new();
         let mut failed_routes = BTreeSet::new();
-        let mut delivered_openings = BTreeMap::<_, BTreeSet<_>>::new();
 
-        for item in queued {
-            let Some(route) = route_by_name.get(item.route.as_str()).copied() else {
-                continue;
-            };
+        for (acknowledged, item) in pending.acknowledged.iter_mut().zip(&pending.state.pending_deliveries) {
+            let route = route_by_name[item.route.as_str()];
             if cancellation.is_cancelled() {
                 if failures.is_empty() {
                     failures.push((route.name.clone(), culprit_model::error_detail::CollectionStop::Cancelled.error()));
                 }
-                remaining.push(item);
-                continue;
+                break;
             }
             if failed_routes.contains(route.name.as_str()) {
                 // Keep later transitions for an already-failing route behind the earlier failed transition.
-                remaining.push(item);
                 continue;
             }
             let result = match self.sink(&route.sink) {
@@ -481,9 +506,7 @@ impl Notifier {
             };
             match result {
                 Ok(receipt) => {
-                    if item.is_current_opening() {
-                        delivered_openings.entry(item.event.category).or_default().insert(item.event.dedup_key.clone());
-                    }
+                    *acknowledged = true;
                     deliveries.push(RouteDeliveryOutcome {
                         route: route.name.clone(),
                         sink: receipt.sink_kind,
@@ -497,12 +520,9 @@ impl Notifier {
                 Err(err) => {
                     failed_routes.insert(route.name.clone());
                     failures.push((route.name.clone(), err));
-                    remaining.push(item);
                 }
             }
         }
-        state.record_delivered(&delivered_openings);
-        state.pending_deliveries = remaining;
         DispatchBatchResult { deliveries, failures }
     }
 
