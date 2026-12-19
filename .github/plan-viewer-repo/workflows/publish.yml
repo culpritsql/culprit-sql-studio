@@ -102,7 +102,7 @@ jobs:
           Install from npm:
 
           \`\`\`sh
-          npm install @culpritsql/plan-viewer@${VERSION} @culpritsql/plans@${VERSION}
+          npm install @culpritsql/plan-viewer@${VERSION} @culpritsql/plans
           \`\`\`
 
           - npm registry: https://www.npmjs.com/package/@culpritsql/plan-viewer/v/${VERSION}
