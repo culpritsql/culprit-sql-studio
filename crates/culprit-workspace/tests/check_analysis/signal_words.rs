@@ -3141,7 +3141,7 @@ impact: 2.0 GB of WAL
 metric: Log written
 metric: Share of log
 fix: Touch each page once per checkpoint: batch the changes (one statement for many rows, sorted by key) rather than many scattered single-row writes. Every index on the table adds its own WAL, and events has one nobody reads: drop it (see Indexes). If full-page images dominate, a longer checkpoint interval (checkpoint_timeout, max_wal_size) logs fewer of them, and wal_compression shrinks them if it is off.
-verify: Between two scans, the WAL it writes per row should drop: pg_stat_statements keeps running totals, so compare its WAL and the rows it changed in a scan taken once the change is live and one a day or more later (2.0 GB for 0 rows in this scan)."#,
+verify: pg_stat_statements keeps running totals. This scan recorded 2.0 GB of WAL for this statement. Compare the increase between scans over similar periods and workloads before and after the change."#,
     );
 }
 

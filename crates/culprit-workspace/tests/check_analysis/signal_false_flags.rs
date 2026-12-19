@@ -1573,6 +1573,9 @@ fn log_volume_reports_only_the_observed_denominators_in_metrics_and_verification
             let mut snapshot = wal(10.0 * GB, 1000.0, 24.0);
             snapshot.workload.as_mut().unwrap().windowed = windowed;
             let query = heaviest(&mut snapshot);
+            // The demo events table has its own large-rows finding. Give this writer an
+            // independent target so refinement cannot fold the WAL evidence into that finding.
+            query.text = "INSERT INTO writer_probe (payload) VALUES ($1)".into();
             query.rows = rows;
             query.costs.as_mut().unwrap().base.log_share = share;
             let id = query.id.clone();
@@ -1580,7 +1583,10 @@ fn log_volume_reports_only_the_observed_denominators_in_metrics_and_verification
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
-            let finding = of(&report, "log-volume").into_iter().find(|f| f.queries.iter().any(|q| q.id == id)).unwrap();
+            let finding =
+                of(&report, "log-volume").into_iter().find(|f| f.queries.iter().any(|q| q.id == id)).unwrap_or_else(
+                    || panic!("missing WAL evidence for rows={rows:?} share={share:?} windowed={windowed}"),
+                );
             let has_rows = rows.is_some_and(|count| count > 0.0);
             assert_eq!(
                 finding.metrics.iter().any(|metric| metric.is("check.log_volume.metric.share")),
