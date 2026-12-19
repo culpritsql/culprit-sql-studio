@@ -335,6 +335,20 @@ impl Out {
         }
     }
 
+    fn warn_after_save(&self, info: &ConnectionInfo) {
+        use culprit_workspace::ConnectionSaveWarning;
+        if let Some(warning) = info.save_warning {
+            self.warning(&match warning {
+                ConnectionSaveWarning::LegacyReportsNotMoved => {
+                    t!("cli.connections.legacy_reports_not_moved", name = &info.name)
+                }
+                ConnectionSaveWarning::ReplacedReportsNotMoved => {
+                    t!("cli.connections.replaced_reports_not_moved", name = &info.name)
+                }
+            });
+        }
+    }
+
     /// `server`: what the connection test found, so a MariaDB server is named as itself.
     pub fn connection_added(
         &self,
@@ -350,6 +364,7 @@ impl Out {
         let engine = server.as_ref().map(ResolvedServer::name).unwrap_or_else(|| engine_name(info, owner));
         let name = self.paint(BOLD, &info.name);
         self.line(t!("cli.connections.saved", name = name, engine = engine, display = &info.display));
+        self.warn_after_save(info);
         if let Some(log) = &info.query_log {
             self.line(t!("cli.connections.query_log", log = log, name = &info.name));
         } else if let Some(key) = owner.spec().connection.display.external_history_hint {
@@ -364,6 +379,7 @@ impl Out {
             return self.json(&json!(info));
         }
         self.line(t!("cli.connections.renamed", old = old, new = self.paint(BOLD, &info.name)));
+        self.warn_after_save(info);
     }
 
     pub fn discovered(
@@ -377,6 +393,9 @@ impl Out {
             let rows: Vec<_> = found.iter().map(|(database, _)| database).collect();
             return self
                 .json(&json!({ "databases": rows, "saved": saved, "has_more": has_more, "warnings": warnings }));
+        }
+        for info in saved {
+            self.warn_after_save(info);
         }
         for warning in warnings {
             self.line(format_args!("{warning}"));
@@ -439,6 +458,9 @@ impl Out {
             return self.json(&body);
         }
         self.text(self.format_imported_text(found, saved, skipped, dry_run));
+        for info in saved {
+            self.warn_after_save(info);
+        }
     }
 
     pub(crate) fn format_imported_text(

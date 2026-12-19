@@ -291,11 +291,11 @@ async fn run_add_command(
         }
         Some(attempt)
     };
-    let (mut info, cleanup_warning) =
-        if args.replace { ws.connections().replace(new)? } else { (ws.connections().add(new)?, None) };
-    if let Some(log) = args.query_log.as_deref() {
-        info = cleanup_result(ws.connections().set_query_log(&info.name, Some(log)), cleanup_warning.as_deref())?;
-    }
+    let (info, cleanup_warning) = if args.replace {
+        ws.connections().replace_with_query_log(new, args.query_log.as_deref())?
+    } else {
+        (ws.connections().add_with_query_log(new, args.query_log.as_deref())?, None)
+    };
     if let Some(warning) = &cleanup_warning {
         out.warning(warning);
     }

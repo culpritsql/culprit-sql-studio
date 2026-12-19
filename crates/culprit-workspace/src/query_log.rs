@@ -33,6 +33,26 @@ const DISCOVER_FILES: usize = 20;
 /// The environments frameworks name their databases and logs after (Rails: `db/production.sqlite3`, `log/production.log`).
 const ENVIRONMENTS: &[&str] = &["development", "production", "staging", "test"];
 
+/// Validate explicitly selected logs before the surrounding metadata transaction.
+pub(crate) fn selected(path: &Path) -> Result<String> {
+    let absolute = std::fs::canonicalize(path).map_err(|error| {
+        Error::new(
+            ErrorCode::NotFound,
+            t!("engine.connection.unreadable_log", path = path.display().to_string(), error = error.to_string()),
+        )
+        .with_hint(t!("engine.connection.unreadable_log_hint"))
+    })?;
+    if !absolute.is_file() {
+        return Err(Error::invalid(t!("engine.connection.not_a_file", path = absolute.display().to_string())));
+    }
+    recognize(&absolute)?;
+    Ok(absolute.to_string_lossy().into_owned())
+}
+
+pub(crate) fn beside_database(database: Option<&str>) -> Option<std::path::PathBuf> {
+    discover(&culprit_protocol::connection::expand_home(database?))
+}
+
 /// The format of the log at `path` ("Rails"), told from its first lines; an error that says why when it holds no
 /// statement in a format Culprit reads (most often: the framework logs SQL only at debug level).
 pub fn recognize(path: &Path) -> Result<&'static str> {

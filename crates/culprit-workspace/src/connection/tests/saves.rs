@@ -1,0 +1,69 @@
+use crate::{ConnectionSaveWarning, NewConnection, Workspace};
+use std::fs;
+
+fn draft(host: &str) -> NewConnection {
+    NewConnection { name: "shop".into(), input: format!("postgres://reader@{host}/shop").into(), ..Default::default() }
+}
+
+fn workspace() -> (tempfile::TempDir, Workspace) {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    (home, workspace)
+}
+
+#[test]
+fn explicit_query_log_is_part_of_the_connection_commit() {
+    let (home, ws) = workspace();
+    let connections = ws.connections();
+    let path = home.path().join("queries.log");
+    assert!(connections.add_with_query_log(draft("first"), Some(&path)).is_err());
+    assert!(connections.list().unwrap().is_empty());
+
+    connections.add(draft("first")).unwrap();
+    let original = ws.store.get("shop").unwrap();
+    fs::write(&path, "unrecognized").unwrap();
+    assert!(connections.replace_with_query_log(draft("second"), Some(&path)).is_err());
+    assert_eq!(ws.store.get("shop").unwrap(), original);
+
+    fs::write(&path, "{\"sql\":\"SELECT 1\",\"ms\":1}\n").unwrap();
+    let (saved, warning) = connections.replace_with_query_log(draft("second"), Some(&path)).unwrap();
+    assert!(warning.is_none());
+    assert_eq!(saved.host, "second");
+    assert_eq!(saved.query_log, Some(path.canonicalize().unwrap().to_string_lossy().into_owned()));
+    assert_eq!(ws.store.get("shop").unwrap().query_log, saved.query_log);
+}
+
+#[test]
+fn committed_add_replace_and_rename_report_cleanup_failures_as_warnings() {
+    let (_home, ws) = workspace();
+    let connections = ws.connections();
+    fs::create_dir_all(ws.paths.reports_dir("shop")).unwrap();
+    fs::write(ws.paths.removed_reports_dir(), "obstruct retirement").unwrap();
+    let saved = connections.add(draft("first")).unwrap();
+    assert_eq!(saved.save_warning, Some(ConnectionSaveWarning::LegacyReportsNotMoved));
+
+    let old_id = connections.id("shop").unwrap();
+    fs::create_dir_all(ws.paths.reports_dir(&old_id)).unwrap();
+    let (saved, _) = connections.replace(draft("second")).unwrap();
+    assert_eq!(saved.save_warning, Some(ConnectionSaveWarning::ReplacedReportsNotMoved));
+    assert_ne!(connections.id("shop").unwrap(), old_id);
+    assert_eq!(connections.get("shop").unwrap().host, "second");
+
+    fs::create_dir_all(ws.paths.reports_dir("next")).unwrap();
+    let renamed = connections.rename("shop", "next").unwrap();
+    assert_eq!(renamed.save_warning, Some(ConnectionSaveWarning::LegacyReportsNotMoved));
+    assert!(connections.get("shop").is_err());
+    assert_eq!(connections.get("next").unwrap().host, "second");
+}
+
+#[test]
+fn a_concurrent_edit_prevents_renaming_a_different_row() {
+    let (_home, ws) = workspace();
+    let connections = ws.connections();
+    connections.add(draft("first")).unwrap();
+    let initial = ws.store.get("shop").unwrap();
+    connections.replace(draft("second")).unwrap();
+    assert!(ws.store.rename_if_current("shop", "next", Some(&initial)).is_err());
+    assert_eq!(connections.get("shop").unwrap().host, "second");
+    assert!(connections.get("next").is_err());
+}

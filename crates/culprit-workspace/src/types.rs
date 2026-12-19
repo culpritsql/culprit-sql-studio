@@ -48,6 +48,7 @@ pub struct ConnectionInfo {
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionSaveWarning {
     LegacyReportsNotMoved,
+    ReplacedReportsNotMoved,
 }
 
 /// A period on a connection's timeline. Everything is optional: by default the last 7 days.

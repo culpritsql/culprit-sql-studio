@@ -718,6 +718,10 @@ impl Store {
     }
 
     pub fn rename(&self, old: &str, new: &str) -> Result<()> {
+        self.rename_if_current(old, new, None)
+    }
+
+    pub(crate) fn rename_if_current(&self, old: &str, new: &str, expected: Option<&StoredConnection>) -> Result<()> {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         validate_name(new)?;
         let mut file = self.load_locked()?;
@@ -728,6 +732,9 @@ impl Store {
             .connections
             .remove(old)
             .ok_or_else(|| Error::not_found(culprit_model::t!("engine.store.not_found", name = old)))?;
+        if expected.is_some_and(|row| row != &connection) {
+            return Err(culprit_protocol::SessionActionTarget::changed());
+        }
         let written_id = connection.id.clone();
         file.connections.insert(new.to_string(), connection);
         self.save(&mut file, BTreeSet::from([written_id.as_str()]))

@@ -14,8 +14,9 @@ use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::connection::{ConnectionSecurity, ConnectionSecurityInfo, ResolvedConnection};
 
 use crate::{
-    ConnectionInfo, ConnectionSettings, DiscoveredDatabase, DiscoveryResult, ImportCandidate, ImportSource,
-    NewConnection, ParsedConnection, ProviderRegistration, connstr, discover, import, query_log, registry, reports,
+    ConnectionInfo, ConnectionSaveWarning, ConnectionSettings, DiscoveredDatabase, DiscoveryResult, ImportCandidate,
+    ImportSource, NewConnection, ParsedConnection, ProviderRegistration, connstr, discover, import, query_log,
+    registry, reports,
     secrets::SecretStore,
     store::{self, Paths, Store, StoredConnection},
 };
@@ -472,30 +473,7 @@ impl Connections<'_> {
     /// It must hold statements in a format Culprit reads, so a wrong file (or one the framework writes without SQL) is
     /// said now rather than at the next scan. `None` stops reading one, and stops looking for one too.
     pub fn set_query_log(&self, name: &str, path: Option<&std::path::Path>) -> Result<ConnectionInfo> {
-        let query_log = match path {
-            None => None,
-            Some(path) => {
-                let absolute = std::fs::canonicalize(path).map_err(|e| {
-                    Error::new(
-                        ErrorCode::NotFound,
-                        t!(
-                            "engine.connection.unreadable_log",
-                            path = path.display().to_string(),
-                            error = e.to_string()
-                        ),
-                    )
-                    .with_hint(t!("engine.connection.unreadable_log_hint"))
-                })?;
-                if !absolute.is_file() {
-                    return Err(Error::invalid(t!(
-                        "engine.connection.not_a_file",
-                        path = absolute.display().to_string()
-                    )));
-                }
-                query_log::recognize(&absolute)?;
-                Some(absolute.to_string_lossy().into_owned())
-            }
-        };
+        let query_log = path.map(query_log::selected).transpose()?;
         self.store.update(name, |stored| {
             stored.query_log = query_log;
             stored.no_query_log = path.is_none();
@@ -535,7 +513,7 @@ impl Connections<'_> {
             return None;
         }
         let revision = self.revision_for(name, stored).ok()?;
-        let found = query_log::discover(&culprit_protocol::connection::expand_home(stored.database.as_deref()?))?;
+        let found = query_log::beside_database(stored.database.as_deref())?;
         let (saved, stored) = self
             .store
             .try_update_with_row(name, |stored| {
@@ -592,21 +570,46 @@ impl Connections<'_> {
     }
 
     pub fn add(&self, new: NewConnection) -> Result<ConnectionInfo> {
-        self.save_connection(new, false).map(|(info, _)| info)
+        self.add_with_query_log(new, None)
+    }
+
+    pub fn add_with_query_log(&self, new: NewConnection, path: Option<&std::path::Path>) -> Result<ConnectionInfo> {
+        self.save_connection(new, false, path).map(|(info, _)| info)
     }
 
     pub fn replace(&self, new: NewConnection) -> Result<(ConnectionInfo, Option<String>)> {
-        self.save_connection(new, true)
+        self.replace_with_query_log(new, None)
     }
 
-    fn save_connection(&self, new: NewConnection, replace: bool) -> Result<(ConnectionInfo, Option<String>)> {
+    pub fn replace_with_query_log(
+        &self,
+        new: NewConnection,
+        path: Option<&std::path::Path>,
+    ) -> Result<(ConnectionInfo, Option<String>)> {
+        self.save_connection(new, true, path)
+    }
+
+    fn save_connection(
+        &self,
+        new: NewConnection,
+        replace: bool,
+        path: Option<&std::path::Path>,
+    ) -> Result<(ConnectionInfo, Option<String>)> {
         store::validate_name(&new.name)?;
         if !replace && self.store.get_optional(&new.name)?.is_some() {
             return Err(Error::invalid(t!("engine.connection.name_taken", name = &new.name))
                 .with_hint(t!("engine.connection.replace_hint")));
         }
         let (spec, target) = self.establish_draft(&new)?;
-        let engine = target.engine().id();
+        let engine = target.engine();
+        let security = ResolvedConnection::open(&spec, engine)?.connection_security()?;
+        let query_log = match path {
+            Some(path) => Some(query_log::selected(path)?),
+            None if !engine.spec().abilities().sessions => {
+                query_log::beside_database(spec.database.as_deref()).map(|path| path.to_string_lossy().into_owned())
+            }
+            None => None,
+        };
         let password_env = new.password_env.clone().filter(|v| !v.is_empty());
         let password = spec.password.as_ref().filter(|p| !p.is_empty() && password_env.is_none());
         let id = store::new_connection_id()?;
@@ -619,7 +622,7 @@ impl Connections<'_> {
         let stored = StoredConnection {
             id: id.clone(),
             generation: String::new(),
-            engine,
+            engine: engine.id(),
             environment: new.environment,
             host: spec.host,
             port: spec.port,
@@ -631,9 +634,10 @@ impl Connections<'_> {
             options: spec.options,
             ssh: spec.ssh,
             agent: None,
-            query_log: None,
+            query_log,
             no_query_log: false,
         };
+        let mut info = self.info_with_security(&new.name, &stored, security, Some(engine));
         let replaced = match self.store.insert_or_replace(&new.name, stored, replace) {
             Ok(previous) => previous,
             Err(err) => {
@@ -649,20 +653,11 @@ impl Connections<'_> {
             replaced_account.and_then(|account| self.try_clean_passwords(Some(account)))
         };
         drop(password_edit);
-        if let Some(old) = replaced {
-            self.retire_reports_for_id(&new.name, &old.id)
-                .map_err(|error| with_password_cleanup_warning(error, warning.as_deref()))?;
-        }
-        self.retire_legacy_alias_reports(&new.name)
-            .map_err(|error| with_password_cleanup_warning(error, warning.as_deref()))?;
         self.evict_cached_provider(&new.name);
-        if let Ok(stored) = self.store.get(&new.name) {
-            let is_file = self.roster.resolve(&stored.engine).is_ok_and(|engine| !engine.spec().abilities().sessions);
-            if is_file {
-                self.discover_query_log_for_file(&new.name, &stored);
-            }
+        if path.is_none() && info.query_log.is_some() {
+            crate::RequestOperation::query_log_linked();
         }
-        let info = self.get(&new.name).map_err(|error| with_password_cleanup_warning(error, warning.as_deref()))?;
+        info.save_warning = self.retire_previous_reports(&new.name, replaced.as_ref());
         Ok((info, warning))
     }
 
@@ -833,8 +828,21 @@ impl Connections<'_> {
         self.retire_unowned_reports(id, alias)
     }
 
-    fn retire_legacy_alias_reports(&self, name: &str) -> Result<()> {
-        self.retire_unowned_reports(name, name)
+    /// Cleanup is best effort once the connection is committed. Attempt both moves even if the first fails.
+    fn retire_previous_reports(
+        &self,
+        name: &str,
+        replaced: Option<&StoredConnection>,
+    ) -> Option<ConnectionSaveWarning> {
+        let replaced_failed = replaced.is_some_and(|old| self.retire_reports_for_id(name, &old.id).is_err());
+        let legacy_failed = self.retire_unowned_reports(name, name).is_err();
+        if replaced_failed {
+            Some(ConnectionSaveWarning::ReplacedReportsNotMoved)
+        } else if legacy_failed {
+            Some(ConnectionSaveWarning::LegacyReportsNotMoved)
+        } else {
+            None
+        }
     }
 
     fn retire_unowned_reports(&self, id: &str, label: &str) -> Result<()> {
@@ -891,11 +899,13 @@ impl Connections<'_> {
     /// internal ID, so renaming is an atomic metadata update in `connections.toml` with no secret or directory moves.
     pub fn rename(&self, old: &str, new: &str) -> Result<ConnectionInfo> {
         store::validate_name(new)?;
-        self.store.rename(old, new)?;
+        let current = self.store.get(old)?;
+        let mut info = self.info(new, &current)?;
+        self.store.rename_if_current(old, new, Some(&current))?;
         self.evict_cached_provider(old);
         self.evict_cached_provider(new);
-        self.retire_legacy_alias_reports(new)?;
-        self.get(new)
+        info.save_warning = self.retire_previous_reports(new, None);
+        Ok(info)
     }
 
     /// Connections other tools on this machine keep (all tools when `source` is `None`), marked with the saved connection that
@@ -952,30 +962,24 @@ impl Connections<'_> {
                 let target = self.establish_target(&row.engine, &row.auth)?;
                 let engine = target.engine();
                 let spec = row.spec();
-                ResolvedConnection::open(&spec, engine)?.validate_security()?;
-                Ok((security_for_route(Some(engine)), Some(engine)))
+                let resolved = ResolvedConnection::open(&spec, engine)?;
+                resolved.validate_security()?;
+                Ok((resolved.connection_security()?, Some(engine)))
             })
             .collect::<Result<Vec<_>>>()?;
         #[cfg(test)]
         batch_save_test::before_commit();
         let committed = self.store.insert_batch(rows)?;
         retire();
-        let projected = committed
+        Ok(committed
             .into_iter()
             .zip(security)
             .map(|((name, stored), (security, engine))| {
-                let projected = security
-                    .as_ref()
-                    .map(|security| culprit_protocol::describe_connection_security(security, &stored.spec()))
-                    .transpose()?;
-                let mut info = self.info_with_security(&name, &stored, projected, engine);
-                if self.retire_legacy_alias_reports(&name).is_err() {
-                    info.save_warning = Some(crate::types::ConnectionSaveWarning::LegacyReportsNotMoved);
-                }
-                Ok(info)
+                let mut info = self.info_with_security(&name, &stored, security, engine);
+                info.save_warning = self.retire_previous_reports(&name, None);
+                info
             })
-            .collect::<Result<Vec<_>>>()?;
-        Ok(projected)
+            .collect())
     }
 
     /// Replace the `rds` placeholder in certificate-authority options with the bundled RDS authorities on disk.
@@ -1859,6 +1863,7 @@ mod tests {
     use culprit_portable_roster::engine_ids;
 
     mod passwords;
+    mod saves;
 
     use super::*;
     use crate::{Workspace, fixture_admission::fixture_roster};
