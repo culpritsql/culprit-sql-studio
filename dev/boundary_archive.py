@@ -92,51 +92,66 @@ def verify_archive_presentation(root, rust):
                 raise RuntimeError(location(path.relative_to(root), syntax, token.start(), message))
 
 
+ARCHIVE_HTTP = Path("crates/culprit-archive-web/src/lib.rs")
+POST_ROUTE = re.compile(r'\(\s*"POST"\s*,\s*"(/api/archive/[a-z-]+)"\s*\)\s*=>\s*\{')
+ARCHIVE_ROUTES = {"fleet", "resources", "incident", "window", "artifacts"}
+
+
+def archive_post_routes(code):
+    """Use the original string literals for paths and masked syntax for match arms and calls."""
+    syntax = mask_tokens(code, literals=True)
+    for route in POST_ROUTE.finditer(code):
+        if syntax[route.end() - 1] != "{":
+            continue
+        end = after_balanced(syntax, route.end(), BRACES, "{")
+        yield route[1], syntax[route.end():end - 1]
+
+
+def calls_with(arm, callee, *arguments):
+    """Check the actual call for required arguments, even if another call uses the same value."""
+    for call in re.finditer(rf"\b{re.escape(callee)}\s*\(", arm):
+        end = after_balanced(arm, call.end(), PARENTHESES, "(")
+        args = arm[call.end():end - 1]
+        if all(re.search(pattern, args) for pattern in arguments):
+            return True
+    return False
+
+
+def verify_archive_route(endpoint, arm):
+    location = f"{ARCHIVE_HTTP} {endpoint}"
+    # A chained call can wrap before the method, independently of its arguments.
+    arm = re.sub(r"\s*(::|\.)\s*", r"\1", arm)
+    route = endpoint.rsplit("/", 1)[1]
+    if not re.search(r"\.validate\s*\(\s*\)", arm):
+        raise RuntimeError(f"{location} must call .validate() on its request")
+    roster = r"&\s*self\.roster\b"
+    if not re.search(r"\bself\.roster\b", arm):
+        raise RuntimeError(f"{location} must enforce self.roster admission")
+    if route in {"fleet", "resources"} and not calls_with(arm, "self.roster.require"):
+        raise RuntimeError(f"{location} must enforce self.roster admission for each requested engine")
+    if route in {"fleet", "window"} and not calls_with(arm, "self.roster.admit_value"):
+        raise RuntimeError(f"{location} must enforce self.roster admission on the report")
+
+    if route in {"incident", "window"}:
+        if not calls_with(arm, "disclosure::incident_report", roster):
+            raise RuntimeError(f"{location} must redact via disclosure::incident_report with the roster")
+        if not calls_with(arm, "present_json_for_owners", roster, r"\bAdviceDisclosure::Redacted\b"):
+            raise RuntimeError(f"{location} must serialize via present_json_for_owners with AdviceDisclosure::Redacted")
+    if route == "artifacts":
+        if not calls_with(arm, "disclosure::artifact_plans", roster) or not calls_with(arm, "self.respond_with_plans"):
+            raise RuntimeError(f"{location} must redact via disclosure::artifact_plans and respond_with_plans")
+
+
 def verify_archive_http(root, rust):
     """Validate all archive POST routes, including owner admission and projection."""
-    archive_lib = root / "crates/culprit-archive-web/src/lib.rs"
-    if archive_lib.is_file():
-        code = without_doc_attributes(rust.read(archive_lib).code)
-        if "fn dispatch_api" in code:
-            syntax = mask_tokens(code, literals=True)
-            arms = {}
-            for route in re.finditer(r'\(\s*"POST"\s*,\s*"(/api/archive/[a-z-]+)"\s*\)\s*=>\s*\{', code):
-                # verify the match pattern itself isn't commented out (opening brace exists at same offset in syntax)
-                if syntax[route.end() - 1] != "{":
-                    continue
-                end = after_balanced(syntax, route.end(), BRACES, "{")
-                arms[route[1]] = syntax[route.end():end - 1]
-            expected_routes = {
-                "/api/archive/fleet",
-                "/api/archive/resources",
-                "/api/archive/incident",
-                "/api/archive/window",
-                "/api/archive/artifacts",
-            }
-            missing = sorted(expected_routes - arms.keys())
-            if missing:
-                raise RuntimeError(f"crates/culprit-archive-web/src/lib.rs missing archive POST route guard(s): {missing}")
-            for endpoint, arm in sorted(arms.items()):
-                if not re.search(r"\.validate\s*\(\s*\)", arm):
-                    raise RuntimeError(f"crates/culprit-archive-web/src/lib.rs {endpoint} must call .validate() on its request")
-                if not re.search(r"\bself\.roster\b", arm):
-                    raise RuntimeError(f"crates/culprit-archive-web/src/lib.rs {endpoint} must enforce self.roster admission")
-            for endpoint in ("/api/archive/incident", "/api/archive/window"):
-                arm = arms[endpoint]
-                if not re.search(r"\bdisclosure::incident_report\s*\(", arm):
-                    raise RuntimeError(f"crates/culprit-archive-web/src/lib.rs {endpoint} must redact via disclosure::incident_report")
-                if not (
-                    re.search(r"\bpresent_json_for_owners\s*\(", arm)
-                    and re.search(r"\bAdviceDisclosure::Redacted\b", arm)
-                ):
-                    raise RuntimeError(
-                        f"crates/culprit-archive-web/src/lib.rs {endpoint} must serialize via present_json_for_owners with AdviceDisclosure::Redacted"
-                    )
-            artifacts_arm = arms["/api/archive/artifacts"]
-            if not (
-                re.search(r"\bdisclosure::artifact_plans\s*\(", artifacts_arm)
-                and re.search(r"\bself\.respond_with_plans\s*\(", artifacts_arm)
-            ):
-                raise RuntimeError(
-                    "crates/culprit-archive-web/src/lib.rs /api/archive/artifacts must redact via disclosure::artifact_plans and respond_with_plans"
-                )
+    archive_lib = root / ARCHIVE_HTTP
+    if not archive_lib.is_file():
+        return
+    code = without_doc_attributes(rust.read(archive_lib).code)
+    seen = set()
+    for endpoint, arm in archive_post_routes(code):
+        verify_archive_route(endpoint, arm)
+        seen.add(endpoint)
+    missing = sorted({f"/api/archive/{route}" for route in ARCHIVE_ROUTES} - seen)
+    if missing:
+        raise RuntimeError(f"{ARCHIVE_HTTP} missing archive POST route guard(s): {missing}")

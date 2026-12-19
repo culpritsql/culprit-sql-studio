@@ -7482,50 +7482,48 @@ class OwnershipRatchetTests(unittest.TestCase):
                     BOUNDARIES.verify_ownership_ratchets(root)
 
     def test_archive_web_post_routes_require_validation_roster_and_redacted_disclosure(self):
-        actual = (BOUNDARIES.ROOT / "crates/culprit-archive-web/src/lib.rs").read_text()
-        mutations = (
-            ("envelope.resource.validate()", "Ok::<(), Error>(())", "/api/archive/incident must call .validate"),
-            (
-                "disclosure::incident_report(\n                                        &mut report,\n                                        &envelope.resource.database,\n                                        &self.roster,\n                                        &[],\n                                    )?;",
-                "// disclosure::incident_report(&mut report, &envelope.resource.database, &self.roster, &[])?;",
-                "/api/archive/incident must redact via disclosure::incident_report",
-            ),
-            (
-                "culprit_model::AdviceDisclosure::Redacted",
-                "/* culprit_model::AdviceDisclosure::Redacted */ culprit_model::AdviceDisclosure::Full",
-                "present_json_for_owners with AdviceDisclosure::Redacted",
-            ),
-            (
-                "self.roster.admit_value(&report)?;",
-                "// self.roster.admit_value(&report)?;",
-                "",  # window still references &self.roster in incident_report & present_json_for_owners, test resources instead:
-            ),
-            (
-                "self.roster.require(&resource.engine)?;",
-                "// self.roster.require(&resource.engine)?;",
-                "/api/archive/resources must enforce self.roster admission",
-            ),
-            (
-                "disclosure::artifact_plans(",
-                "// disclosure::artifact_plans(",
-                "/api/archive/artifacts must redact via disclosure::artifact_plans",
-            ),
-        )
+        path = Path("crates/culprit-archive-web/src/lib.rs")
+        actual = (BOUNDARIES.ROOT / path).read_text()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            target = root / "crates/culprit-archive-web/src/lib.rs"
+            target = root / path
             target.parent.mkdir(parents=True)
             target.write_text(actual)
             BOUNDARIES.verify_ownership_ratchets(root)
-            for needle, replacement, expected in mutations:
-                if not expected:
-                    continue
-                with self.subTest(expected=expected):
-                    mutated = actual.replace(needle, replacement, 1)
-                    self.assertNotEqual(mutated, actual, f"needle not found: {needle}")
-                    target.write_text(mutated)
-                    with self.assertRaisesRegex(RuntimeError, expected):
+
+            def refused(route, token, reason):
+                # Retain the arguments and surrounding calls. Each change removes just one obligation.
+                endpoint = f"/api/archive/{route}"
+                with self.subTest(route=route, missing=token):
+                    start = actual.index(f'"{endpoint}"')
+                    arm, following, rest = actual[start:].partition('"POST"')
+                    self.assertIn(token, arm)
+                    replaced = arm.replace(token, f"/* {token} */ unchecked", 1)
+                    target.write_text(actual[:start] + replaced + following + rest)
+                    with self.assertRaisesRegex(RuntimeError, f"{endpoint} {reason}"):
                         BOUNDARIES.verify_ownership_ratchets(root)
+
+            for route in ("fleet", "resources", "incident", "window", "artifacts"):
+                refused(route, "validate", "must call")
+            for route in ("fleet", "window"):
+                refused(route, "admit_value", "must enforce self.roster admission")
+            for route in ("fleet", "resources"):
+                refused(route, "require", "must enforce self.roster admission")
+            for route in ("incident", "window"):
+                refused(route, "incident_report", "must redact via disclosure::incident_report")
+                refused(route, "present_json_for_owners", "must serialize via present_json_for_owners")
+                refused(route, "Redacted", "must serialize via present_json_for_owners")
+            refused("incident", "&self.roster", "must redact via disclosure::incident_report")
+            for token in ("artifact_plans", "respond_with_plans"):
+                refused("artifacts", token, "must redact via disclosure::artifact_plans")
+
+            renamed = actual.replace("fn dispatch_api", "fn serve_api")
+            wrapped = renamed.replace("self.roster.require(", "self.roster\n    .require(")
+            target.write_text(wrapped)
+            BOUNDARIES.verify_ownership_ratchets(root)
+            target.write_text(wrapped.replace('"/api/archive/window"', '"/api/archive/other"', 1))
+            with self.assertRaisesRegex(RuntimeError, "missing archive POST route guard.*archive/window"):
+                BOUNDARIES.verify_ownership_ratchets(root)
 
 
 if __name__ == "__main__":
