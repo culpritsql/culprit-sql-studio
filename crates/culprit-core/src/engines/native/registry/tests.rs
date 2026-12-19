@@ -18,7 +18,7 @@ fn every_shipped_profile_has_one_classification() {
     assert_eq!(classified, roster.engines().map(|engine| engine.id()).collect());
 }
 
-const SEVENTH: EngineId = EngineId::from_static("test-seventh");
+static SEVENTH: EngineId = EngineId::from_static("test-seventh");
 static POLICY: EngineAnalysisPolicy =
     EngineAnalysisPolicy { non_config_settings: &["test_setting"], ..EngineAnalysisPolicy::default_for(&SEVENTH) };
 
