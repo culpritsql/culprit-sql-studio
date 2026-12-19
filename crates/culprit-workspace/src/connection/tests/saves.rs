@@ -78,6 +78,33 @@ fn committed_add_replace_and_rename_report_cleanup_failures_as_warnings() {
 }
 
 #[test]
+fn an_unconfirmed_directory_sync_preserves_both_the_visible_result_and_previous_reports() {
+    use crate::store::FAIL_NEXT_DECLARATION_SYNC;
+    let (_home, ws) = workspace();
+    let connections = ws.connections();
+    FAIL_NEXT_DECLARATION_SYNC.set(true);
+    let first = connections.add(draft("first")).unwrap();
+    assert_eq!(first.save_warning, Some(ConnectionSaveWarning::DurabilityUnconfirmed));
+    assert_eq!(connections.get("shop").unwrap().host, "first");
+    let reports = ws.paths.reports_dir(&connections.id("shop").unwrap());
+    fs::create_dir_all(&reports).unwrap();
+    fs::write(reports.join("old"), "previous").unwrap();
+
+    FAIL_NEXT_DECLARATION_SYNC.set(true);
+    let (saved, _) = connections.replace(draft("second")).unwrap();
+    assert_eq!(saved.save_warning, Some(ConnectionSaveWarning::DurabilityUnconfirmed));
+    assert_eq!(connections.get("shop").unwrap().host, "second");
+    assert_eq!(fs::read_to_string(reports.join("old")).unwrap(), "previous");
+
+    FAIL_NEXT_DECLARATION_SYNC.set(true);
+    let renamed = connections.rename("shop", "next").unwrap();
+    assert_eq!(renamed.save_warning, Some(ConnectionSaveWarning::DurabilityUnconfirmed));
+    assert_eq!(connections.get("next").unwrap().host, "second");
+    assert!(connections.get("shop").is_err());
+    assert!(connections.rename("next", "shop").unwrap().save_warning.is_none());
+}
+
+#[test]
 fn a_concurrent_edit_prevents_renaming_a_different_row() {
     let (_home, ws) = workspace();
     let connections = ws.connections();

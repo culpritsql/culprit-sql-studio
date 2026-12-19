@@ -1,5 +1,6 @@
 //! Connection metadata and reports (which contain query text) are readable by the current user only.
 
+use culprit_admission::durable_fs::ReplacedFile;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -101,8 +102,9 @@ mod tests {
                 .unwrap_or_else(|error| panic!("write_atomic used a predictable temp name: {error}"));
             super::write_new(&created, b"created")
                 .unwrap_or_else(|error| panic!("write_new used a predictable temp name: {error}"));
-            super::write_checked(&checked, b"checked", || Ok(()))
-                .unwrap_or_else(|error| panic!("write_checked used a predictable temp name: {error}"));
+            super::replace_checked(&checked, b"checked", || Ok(()))
+                .and_then(|entry| entry.sync_parent())
+                .unwrap_or_else(|error| panic!("replace_checked used a predictable temp name: {error}"));
             assert_eq!(std::fs::read(&atomic).unwrap(), b"atomic");
             assert_eq!(std::fs::read(&created).unwrap(), b"created");
             assert_eq!(std::fs::read(&checked).unwrap(), b"checked");
@@ -141,24 +143,35 @@ mod tests {
 
 /// Write through the shared durable temp file and sync the parent. Concurrent writers cannot truncate a published inode.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace(path, bytes)?.sync_parent()
+}
+
+fn replace<'a>(path: &'a Path, bytes: &[u8]) -> io::Result<ReplacedFile<'a>> {
     match culprit_admission::durable_fs::replace_file(path, bytes) {
-        Ok(replaced) => replaced.sync_parent(),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             Err(io::Error::new(io::ErrorKind::AlreadyExists, culprit_model::t!("engine.private_fs.no_unique_temp")))
         }
-        Err(error) => Err(error),
+        result => result,
     }
 }
 
-pub(crate) fn write_checked(path: &Path, bytes: &[u8], validate: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+pub(crate) fn replace_checked<'a>(
+    path: &'a Path,
+    bytes: &[u8],
+    validate: impl FnOnce() -> io::Result<()>,
+) -> io::Result<ReplacedFile<'a>> {
     validate()?;
-    write_atomic(path, bytes)
+    replace(path, bytes)
 }
 
 pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    publish_new(path, bytes)?.sync_parent()
+}
+
+pub(crate) fn publish_new<'a>(path: &'a Path, bytes: &[u8]) -> io::Result<ReplacedFile<'a>> {
     // A permissions error from hard links falls back inside `create_new_file` to an exclusive create, which still
     // refuses to replace an existing entry.
-    culprit_admission::durable_fs::create_new_file(path, bytes, hard_links_allowed())?.sync_parent()
+    culprit_admission::durable_fs::create_new_file(path, bytes, hard_links_allowed())
 }
 
 fn hard_links_allowed() -> bool {

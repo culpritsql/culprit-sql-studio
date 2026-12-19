@@ -50,6 +50,7 @@ pub struct ConnectionInfo {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionSaveWarning {
+    DurabilityUnconfirmed,
     LegacyReportsNotMoved,
     ReplacedReportsNotMoved,
 }

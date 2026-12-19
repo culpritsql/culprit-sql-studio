@@ -265,6 +265,26 @@ fn password_fixture() -> (tempfile::TempDir, crate::Workspace, std::sync::Arc<Re
 }
 
 #[test]
+fn replacing_a_connection_defers_old_credential_cleanup_when_durability_is_unknown() {
+    let (_home, workspace, secrets) = password_fixture();
+    let account = workspace.store.get("orders").unwrap().password_account.unwrap();
+    crate::store::FAIL_NEXT_DECLARATION_SYNC.set(true);
+    let (saved, cleanup) = workspace
+        .connections()
+        .replace(NewConnection {
+            name: "orders".into(),
+            input: "postgres://reader@new.example.test/orders".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(saved.save_warning, Some(crate::ConnectionSaveWarning::DurabilityUnconfirmed));
+    assert_eq!(workspace.connections().get("orders").unwrap().host, "new.example.test");
+    assert!(cleanup.is_some());
+    assert_eq!(secrets.deletions.load(Ordering::SeqCst), 0);
+    assert!(secrets.get(&account).unwrap().is_some());
+}
+
+#[test]
 fn password_edit_does_not_change_the_replacement_row_or_leave_an_old_secret() {
     let (_home, workspace, secrets) = password_fixture();
     let original = workspace.store.get("orders").unwrap();

@@ -639,16 +639,20 @@ impl Connections<'_> {
             no_query_log: false,
         };
         let mut info = self.info_with_security(&new.name, &stored, security, Some(engine));
-        let replaced = match self.store.insert_or_replace(&new.name, stored, replace) {
-            Ok(previous) => previous,
+        let published = match self.store.insert_or_replace(&new.name, stored, replace) {
+            Ok(published) => published,
             Err(err) => {
                 let warning =
                     password_account.as_deref().and_then(|account| self.clean_unclaimed_passwords(Some(account)));
                 return Err(with_password_cleanup_warning(err, warning.as_deref()));
             }
         };
-        let replaced_account = replaced.as_ref().and_then(|row| row.password_account.as_deref());
-        let warning = if password_edit.is_some() {
+        let replaced = published.value.as_ref();
+        let replaced_account = replaced.and_then(|row| row.password_account.as_deref());
+        let warning = if published.directory_sync.is_err() {
+            // Either declaration might survive a power failure. Both credentials must remain usable.
+            replaced_account.map(Self::password_cleanup_warning)
+        } else if password_edit.is_some() {
             self.clean_unclaimed_passwords(replaced_account)
         } else {
             replaced_account.and_then(|account| self.try_clean_passwords(Some(account)))
@@ -658,7 +662,7 @@ impl Connections<'_> {
         if path.is_none() && info.query_log.is_some() {
             crate::RequestOperation::query_log_linked();
         }
-        info.save_warning = self.retire_previous_reports(&new.name, replaced.as_ref());
+        info.save_warning = self.finish_save(&new.name, replaced, &published.directory_sync);
         Ok((info, warning))
     }
 
@@ -830,11 +834,15 @@ impl Connections<'_> {
     }
 
     /// Cleanup is best effort once the connection is committed. Attempt both moves even if the first fails.
-    fn retire_previous_reports(
+    fn finish_save(
         &self,
         name: &str,
         replaced: Option<&StoredConnection>,
+        directory_sync: &std::io::Result<()>,
     ) -> Option<ConnectionSaveWarning> {
+        if directory_sync.is_err() {
+            return Some(ConnectionSaveWarning::DurabilityUnconfirmed);
+        }
         let replaced_failed = replaced.is_some_and(|old| self.retire_reports_for_id(name, &old.id).is_err());
         let legacy_failed = self.retire_unowned_reports(name, name).is_err();
         if replaced_failed {
@@ -902,10 +910,10 @@ impl Connections<'_> {
         store::validate_name(new)?;
         let current = self.store.get(old)?;
         let mut info = self.info(new, &current)?;
-        self.store.rename_if_current(old, new, Some(&current))?;
+        let published = self.store.rename_if_current(old, new, Some(&current))?;
         self.evict_cached_provider(old);
         self.evict_cached_provider(new);
-        info.save_warning = self.retire_previous_reports(new, None);
+        info.save_warning = self.finish_save(new, None, &published.directory_sync);
         Ok(info)
     }
 
@@ -970,14 +978,15 @@ impl Connections<'_> {
             .collect::<Result<Vec<_>>>()?;
         #[cfg(test)]
         batch_save_test::before_commit();
-        let committed = self.store.insert_batch(rows)?;
+        let published = self.store.insert_batch(rows)?;
         retire();
-        Ok(committed
+        Ok(published
+            .value
             .into_iter()
             .zip(security)
             .map(|((name, stored), (security, engine))| {
                 let mut info = self.info_with_security(&name, &stored, security, engine);
-                info.save_warning = self.retire_previous_reports(&name, None);
+                info.save_warning = self.finish_save(&name, None, &published.directory_sync);
                 info
             })
             .collect())

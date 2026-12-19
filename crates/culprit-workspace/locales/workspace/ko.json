@@ -15,6 +15,7 @@
       "engine.registry.duplicate_provider": "5ff92422527cc3478acf528c160f453f6d41773a058b88e3d4e19b2e7cf1b259",
       "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8",
       "engine.ssh.target_refused": "d8632867be928447a8f3c0a9cf2d29379d684fe81f74b21cf45079944c277ece",
+      "engine.store.sync_unconfirmed": "e8e89b374bda44c09f758424f3dbbf796f8e944672e84e63082c854c33aebca7",
       "engine.workspace.wait_sample_duration": "ae9d842a5b0893747252839af6e94f7fc3231fde0c2d42a4c782abaf98f847dd"
     }
   },
@@ -32,5 +33,6 @@
   "engine.registry.duplicate_provider": "이 엔진에는 이미 공급자가 등록되어 있습니다.",
   "engine.reports.snapshot_format": "이 스냅숏은 형식 {found}을 사용하며 이 버전의 Culprit은 형식 {expected}을 읽습니다",
   "engine.ssh.target_refused": "승인되지 않은 대상으로의 SSH 터널 전달을 거부했습니다",
+  "engine.store.sync_unconfirmed": "연결 파일이 변경되었지만 다시 시작하면 변경 내용이 사라질 수 있습니다. 다시 시도하기 전에 연결 목록을 새로 고치세요.",
   "engine.workspace.wait_sample_duration": "대기 샘플링 시간을 {min}초에서 {max}초 사이로 지정하세요."
 }

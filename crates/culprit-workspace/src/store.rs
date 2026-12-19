@@ -4,7 +4,7 @@ use crate::private_fs::io_error;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use culprit_model::{
     AuthKind, EngineId, Environment,
@@ -218,6 +218,7 @@ pub fn new_connection_id() -> Result<String> {
 #[cfg(test)]
 thread_local! {
     pub(crate) static DENY_ID_RANDOMNESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static FAIL_NEXT_DECLARATION_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static BEFORE_DECLARATION_PUBLISH: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::Cell::new(None) };
 }
@@ -228,6 +229,25 @@ pub fn validate_name(name: &str) -> Result<()> {
 
 pub struct Store {
     file: PathBuf,
+}
+
+/// Publication is irreversible from the caller's perspective. A later directory sync
+/// failure leaves the new declaration visible, with durability still unconfirmed.
+pub(crate) struct Published<T> {
+    pub value: T,
+    pub directory_sync: std::io::Result<()>,
+}
+
+impl Published<()> {
+    fn with_value<T>(self, value: T) -> Published<T> {
+        Published { value, directory_sync: self.directory_sync }
+    }
+
+    fn require_sync(self, path: &Path) -> Result<()> {
+        self.directory_sync
+            .map_err(|error| io_error(path, error).with_hint(culprit_model::t!("engine.store.sync_unconfirmed")))?;
+        Ok(())
+    }
 }
 
 #[doc(hidden)]
@@ -315,6 +335,10 @@ impl Store {
     }
 
     fn save(&self, file: &mut ConnectionsFile, written: BTreeSet<&str>) -> Result<()> {
+        self.publish(file, written)?.require_sync(&self.file)
+    }
+
+    fn publish(&self, file: &mut ConnectionsFile, written: BTreeSet<&str>) -> Result<Published<()>> {
         self.validate_bindings(file)?;
         if let Some(dir) = self.file.parent() {
             private_fs::create_dir(dir).map_err(|e| io_error(dir, e))?;
@@ -333,8 +357,8 @@ impl Store {
             }
         });
         let result = match &file.observed {
-            None => private_fs::write_new(&self.file, text.as_bytes()),
-            Some(expected) => private_fs::write_checked(&self.file, text.as_bytes(), || {
+            None => private_fs::publish_new(&self.file, text.as_bytes()),
+            Some(expected) => private_fs::replace_checked(&self.file, text.as_bytes(), || {
                 let current = private_fs::read_regular_bounded(&self.file, MAX_CONNECTIONS_BYTES)?;
                 if culprit_model::plan::digest(&current) != *expected {
                     return Err(std::io::ErrorKind::AlreadyExists.into());
@@ -342,9 +366,16 @@ impl Store {
                 Ok(())
             }),
         };
-        result.map_err(|error| io_error(&self.file, error))?;
+        let entry = result.map_err(|error| io_error(&self.file, error))?;
         file.observed = Some(digest);
-        Ok(())
+        let directory_sync = entry.sync_parent();
+        #[cfg(test)]
+        let directory_sync = if FAIL_NEXT_DECLARATION_SYNC.replace(false) {
+            Err(std::io::ErrorKind::Other.into())
+        } else {
+            directory_sync
+        };
+        Ok(Published { value: (), directory_sync })
     }
 
     fn validate_bindings(&self, file: &ConnectionsFile) -> Result<()> {
@@ -547,7 +578,7 @@ impl Store {
         name: &str,
         mut connection: StoredConnection,
         replace: bool,
-    ) -> Result<Option<StoredConnection>> {
+    ) -> Result<Published<Option<StoredConnection>>> {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         validate_name(name)?;
         if connection.id.is_empty() {
@@ -568,16 +599,15 @@ impl Store {
         }
         let written_id = connection.id.clone();
         let previous = file.connections.insert(name.to_string(), connection);
-        self.save(&mut file, BTreeSet::from([written_id.as_str()]))?;
-        Ok(previous)
+        Ok(self.publish(&mut file, BTreeSet::from([written_id.as_str()]))?.with_value(previous))
     }
 
     pub(crate) fn insert_batch(
         &self,
         mut rows: Vec<(String, StoredConnection)>,
-    ) -> Result<Vec<(String, StoredConnection)>> {
+    ) -> Result<Published<Vec<(String, StoredConnection)>>> {
         if rows.is_empty() {
-            return Ok(rows);
+            return Ok(Published { value: rows, directory_sync: Ok(()) });
         }
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         let mut file = self.load_locked()?;
@@ -596,8 +626,7 @@ impl Store {
         }
         let written = rows.iter().map(|(_, row)| row.id.as_str()).collect();
         crate::RequestOperation::begin_commit()?;
-        self.save(&mut file, written)?;
-        Ok(rows)
+        Ok(self.publish(&mut file, written)?.with_value(rows))
     }
 
     pub fn update(&self, name: &str, edit: impl FnOnce(&mut StoredConnection)) -> Result<()> {
@@ -734,10 +763,15 @@ impl Store {
     }
 
     pub fn rename(&self, old: &str, new: &str) -> Result<()> {
-        self.rename_if_current(old, new, None)
+        self.rename_if_current(old, new, None)?.require_sync(&self.file)
     }
 
-    pub(crate) fn rename_if_current(&self, old: &str, new: &str, expected: Option<&StoredConnection>) -> Result<()> {
+    pub(crate) fn rename_if_current(
+        &self,
+        old: &str,
+        new: &str,
+        expected: Option<&StoredConnection>,
+    ) -> Result<Published<()>> {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         validate_name(new)?;
         let mut file = self.load_locked()?;
@@ -753,7 +787,7 @@ impl Store {
         }
         let written_id = connection.id.clone();
         file.connections.insert(new.to_string(), connection);
-        self.save(&mut file, BTreeSet::from([written_id.as_str()]))
+        self.publish(&mut file, BTreeSet::from([written_id.as_str()]))
     }
 
     pub fn remove(&self, name: &str) -> Result<StoredConnection> {

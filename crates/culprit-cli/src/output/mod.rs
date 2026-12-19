@@ -339,6 +339,9 @@ impl Out {
         use culprit_workspace::ConnectionSaveWarning;
         if let Some(warning) = info.save_warning {
             self.warning(&match warning {
+                ConnectionSaveWarning::DurabilityUnconfirmed => {
+                    format!("{}  {}", info.name, t!("engine.store.sync_unconfirmed"))
+                }
                 ConnectionSaveWarning::LegacyReportsNotMoved => {
                     t!("cli.connections.legacy_reports_not_moved", name = &info.name)
                 }

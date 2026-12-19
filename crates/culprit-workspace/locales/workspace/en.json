@@ -287,6 +287,7 @@
   "engine.store.no_home_dir": "Cannot find the home directory",
   "engine.store.not_found": "No connection named '{name}'",
   "engine.store.not_found_hint": "List saved connections with `culprit conn list`, add one with `culprit conn add`",
+  "engine.store.sync_unconfirmed": "The connection file changed, but the change might be lost after a restart. Reload the connection list before trying again.",
   "engine.trends.hotspot": "{operator} on {object}",
   "engine.types.bad_timestamp": "`{field}` isn't a timestamp: {value}",
   "engine.types.empty_period": "The period is empty: its start must come before its end",

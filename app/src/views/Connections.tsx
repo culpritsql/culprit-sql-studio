@@ -2,6 +2,7 @@ import { Archive, Bot, Cloud, Database, Import, LockKeyhole, Plus, Search, Shiel
 import { useEffect, useState, type ReactNode } from "react";
 import { Logo } from "../components/Logo";
 import type { Cloud as CloudKind } from "../gen/Cloud";
+import type { ConnectionSaveWarning } from "../gen/ConnectionSaveWarning";
 import { serverName } from "../lib/engines";
 import { environmentLabel, groupByEnvironment } from "../lib/environments";
 import { t } from "../lib/i18n";
@@ -12,6 +13,14 @@ import { ConnectionCard } from "./connections/ConnectionCard";
 import { DiscoverPanel, ImportPanel } from "./connections/DiscoverPanel";
 import { NewConnectionForm } from "./connections/NewConnectionForm";
 import { slot, withElements } from "../lib/message-parts";
+
+function saveWarning(warning: ConnectionSaveWarning): string {
+  switch (warning) {
+    case "durability_unconfirmed": return t("engine.store.sync_unconfirmed");
+    case "replaced_reports_not_moved": return t("ui.connection_card.replaced_reports_not_moved");
+    case "legacy_reports_not_moved": return t("ui.connection_card.legacy_reports_not_moved");
+  }
+}
 
 export function Connections() {
   const connections = useStore((s) => s.connections);
@@ -71,10 +80,9 @@ export function Connections() {
             {active === "archive" && <AddArchive onCancel={() => setPanel("none")} />}
           </div>
         )}
-        {connections.filter((connection) => connection.save_warning).map(({ name, save_warning }) => (
+        {connections.map(({ name, save_warning }) => save_warning && (
           <div className="notice connection-save-warning" role="status" key={name}>
-            <strong>{name}</strong> {save_warning === "replaced_reports_not_moved"
-              ? t("ui.connection_card.replaced_reports_not_moved") : t("ui.connection_card.legacy_reports_not_moved")}
+            <strong>{name}</strong> {saveWarning(save_warning)}
           </div>
         ))}
         {connections.length > 6 && (
