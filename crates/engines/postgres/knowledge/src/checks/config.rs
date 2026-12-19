@@ -21,7 +21,7 @@ use culprit_model::{
 };
 
 use crate::settings::cohort::PostgresConfigurationAdvice;
-use culprit_model::{AdviceIdentifierQuote, AdviceSizeUnit, AdviceSql, SettingValue, SuggestedSql};
+use culprit_model::{AdviceSizeUnit, SettingValue, SuggestedSql};
 use culprit_postgres_portable::advice_fragments as frag;
 
 fn value<'a>(base: &'a SnapshotBase, names: &[&str]) -> Option<&'a str> {
@@ -133,20 +133,6 @@ impl<'s> VacuumScaleAdvice<'s> {
     fn words(&self) -> Words {
         let VacuumTarget { table, rows, trigger } = self.largest;
         let targets = std::iter::once(table).chain(self.additional.iter().copied());
-        let sql = AdviceSql::join(
-            targets.map(|target| {
-                let mut sql = AdviceSql::builder();
-                sql.fragment(frag::AUTOVACUUM_TABLE)
-                    .qualified_object(
-                        &[&target.schema, &target.name],
-                        &frag::ADVICE_SYNTAX,
-                        AdviceIdentifierQuote::Engine,
-                    )
-                    .fragment(frag::AUTOVACUUM_SCALE);
-                sql.build()
-            }),
-            frag::family::NEWLINE,
-        );
         let mut words = setting_words(
             t!("check.config.autovacuum_scale.title", share = format::percent(trigger / rows), table = &table.name),
             t!(
@@ -156,7 +142,11 @@ impl<'s> VacuumScaleAdvice<'s> {
                 rows = format::count(rows),
                 changed = format::count(trigger)
             ),
-            Fix { summary: t!("check.config.autovacuum_scale.fix"), sql: sql.map(SuggestedSql::advice), cost: None },
+            Fix {
+                summary: t!("check.config.autovacuum_scale.fix"),
+                sql: crate::maintenance_advice::lower_vacuum_scale(targets),
+                cost: None,
+            },
         );
         words.verify = vec![if self.more_tables {
             t!("check.config.autovacuum_scale.verify.more_tables")

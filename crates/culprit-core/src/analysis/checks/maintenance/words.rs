@@ -222,6 +222,39 @@ fn registered_dead_rows_replay_keeps_the_qualified_holder() {
 }
 
 #[test]
+fn scale_advice_requires_measured_churn_and_preserves_independent_analyze_policy() {
+    let mut snapshot = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    let orders = table(&mut snapshot, "orders");
+    orders.rows = Some(6_000_000.0);
+    orders.dead_rows = None;
+    orders.updates = None;
+    orders.deletes = None;
+    options(orders, &["autovacuum_analyze_scale_factor=0.001"]);
+    let scale = |snapshot: &Snapshot| {
+        super::dead_rows(snapshot).into_iter().find(|f| f.id == "dead-rows:scale-factor:public.orders")
+    };
+    assert!(scale(&snapshot).is_none());
+    table(&mut snapshot, "orders").updates = Some(250_000.0);
+    let finding = scale(&snapshot).unwrap();
+    assert!(!finding.metrics.iter().any(|metric| metric.key == "check.dead_rows.metric.dead"));
+    assert_eq!(
+        crate::test_support::granted_fix(&snapshot, finding.fix.as_ref().unwrap()).as_deref(),
+        Some("ALTER TABLE public.orders SET (autovacuum_vacuum_scale_factor = 0.01);")
+    );
+
+    table(&mut snapshot, "orders").dead_rows = Some(0.0);
+    let finding = scale(&snapshot).unwrap();
+    let dead = finding.metrics.iter().find(|metric| metric.key == "check.dead_rows.metric.dead").unwrap();
+    assert_eq!(dead.value, 0.0);
+    set(&mut snapshot, "autovacuum_vacuum_max_threshold", "60000");
+    assert!(scale(&snapshot).is_none());
+    set(&mut snapshot, "autovacuum_vacuum_max_threshold", "-1");
+    assert!(scale(&snapshot).is_some());
+    set(&mut snapshot, "autovacuum", "off");
+    assert!(scale(&snapshot).is_none());
+}
+
+#[test]
 fn dead_rows_words() {
     let orders = |last_vacuum: Option<&str>, storage: &[&str]| {
         let mut s = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
@@ -522,26 +555,27 @@ verify: Re-scan after VACUUM (ANALYZE): the dead-row count should fall below the
         "scale-factor",
         r#"dead-rows:scale-factor:public.customers · Low · High · OptionalImprovement · score 8.00
 title: customers (5.5M rows) waits for 1.1M dead rows before autovacuum starts
-summary: public.customers has 5.5M live rows (and 0 dead rows today) with `autovacuum_vacuum_scale_factor` at 20%. At that scale factor, autovacuum does not start until about 1.1M dead rows accumulate, causing infrequent, long-running vacuum passes and larger table/index bloat between runs.
+summary: public.customers has 5.5M live rows. With `autovacuum_vacuum_scale_factor` at 20%, updates and deletes can leave about 1.1M dead rows before autovacuum starts.
 impact: trigger 1.1M rows
 metric: Live rows
+metric: Dead rows
 metric: Autovacuum trigger
-fix: Set a lower per-table autovacuum and autoanalyze scale factor on public.customers so vacuum and statistics updates run in smaller, more frequent passes.
-sql: ALTER TABLE public.customers SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.005);
+fix: Lower the vacuum scale factor for public.customers so autovacuum can run sooner.
+sql: ALTER TABLE public.customers SET (autovacuum_vacuum_scale_factor = 0.01);
 cost: Setting per-table storage parameters is a fast metadata change and does not rewrite the table.
-verify: Re-scan after applying the storage options: public.customers's autovacuum trigger drops to about 1% of its live rows.
+verify: Scan again and check that the autovacuum threshold for public.customers has fallen.
 --
 dead-rows:scale-factor:public.events · Low · High · OptionalImprovement · score 8.00
 title: events (6.0M rows) waits for 1.2M dead rows before autovacuum starts
-summary: public.events has 6.0M live rows (and 200K dead rows today) with `autovacuum_vacuum_scale_factor` at 20%. At that scale factor, autovacuum does not start until about 1.2M dead rows accumulate, causing infrequent, long-running vacuum passes and larger table/index bloat between runs.
+summary: public.events has 6.0M live rows. With `autovacuum_vacuum_scale_factor` at 20%, updates and deletes can leave about 1.2M dead rows before autovacuum starts.
 impact: trigger 1.2M rows
 metric: Live rows
 metric: Dead rows
 metric: Autovacuum trigger
-fix: Set a lower per-table autovacuum and autoanalyze scale factor on public.events so vacuum and statistics updates run in smaller, more frequent passes.
-sql: ALTER TABLE public.events SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.005);
+fix: Lower the vacuum scale factor for public.events so autovacuum can run sooner.
+sql: ALTER TABLE public.events SET (autovacuum_vacuum_scale_factor = 0.01);
 cost: Setting per-table storage parameters is a fast metadata change and does not rewrite the table.
-verify: Re-scan after applying the storage options: public.events's autovacuum trigger drops to about 1% of its live rows."#,
+verify: Scan again and check that the autovacuum threshold for public.events has fallen."#,
     ),
     (
         "disabled",

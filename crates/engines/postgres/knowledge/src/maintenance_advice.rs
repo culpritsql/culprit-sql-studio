@@ -20,6 +20,12 @@ pub(crate) fn alter_table(table: &TableStat, action: AdviceFragment) -> Suggeste
     SuggestedSql::advice(alter(table, action))
 }
 
+/// A vacuum threshold diagnoses no problem with the independent autoanalyze setting.
+pub(crate) fn lower_vacuum_scale<'a>(tables: impl IntoIterator<Item = &'a TableStat>) -> Option<SuggestedSql> {
+    let changes = tables.into_iter().map(|table| alter(table, sql::AUTOVACUUM_SCALE));
+    AdviceSql::join(changes, sql::family::NEWLINE).map(SuggestedSql::advice)
+}
+
 pub(crate) fn freeze(table: Option<&TableStat>) -> SuggestedSql {
     match table {
         Some(table) => SuggestedSql::advice(table_statement(table, sql::VACUUM_FREEZE, sql::family::SEMICOLON)),

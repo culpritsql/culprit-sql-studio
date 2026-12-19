@@ -20,6 +20,11 @@ use culprit_model::{Capability, CheckId, Fix, MetricKey, Result, Severity, Snaps
 use culprit_postgres_portable::advice_fragments as sql;
 
 const DEAD_MARGIN: f64 = 2.0;
+const LARGE_TABLE_ROWS: f64 = 5_000_000.0;
+const BUSY_DEAD_ROWS: f64 = 100_000.0;
+const BUSY_CHANGES: f64 = 250_000.0;
+const HIGH_SCALE: f64 = 0.1;
+const HIGH_TRIGGER: f64 = 500_000.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("dead-rows").expect("declared check ID");
@@ -133,7 +138,7 @@ enum LastVacuum<'s> {
 pub struct ScaleFactor<'s> {
     table: &'s TableStat,
     live: f64,
-    dead: f64,
+    dead: Option<f64>,
     trigger: f64,
     factor: f64,
 }
@@ -228,9 +233,8 @@ fn backlog<'s>(
     })
 }
 
-/// Multi-million-row tables (`>= 5M` live rows) with active row churn (`>= 100k` dead rows or `>= 250k` updates/deletes)
-/// that still use a large `autovacuum_vacuum_scale_factor` (`>= 0.1`), so autovacuum waits for a million or more dead
-/// rows before starting. Tables already `behind` have a finding of their own.
+/// A large table with measured churn can benefit from a lower vacuum threshold.
+/// Skip tables already covered by a backlog or the server configuration check.
 fn large_table_autovacuum_scale<'s>(snapshot: &'s SnapshotBase, behind: &[String]) -> Vec<ScaleFactor<'s>> {
     let server_scale = snapshot.setting(autovacuum::SCALE_FACTOR).and_then(|s| s.value.trim().parse::<f64>().ok());
     snapshot
@@ -241,10 +245,11 @@ fn large_table_autovacuum_scale<'s>(snapshot: &'s SnapshotBase, behind: &[String
             if t.partition_of.is_some() {
                 return None;
             }
-            let live = t.rows.filter(|r| *r >= 5_000_000.0)?;
-            let dead = t.dead_rows.unwrap_or(0.0);
-            let churn = t.updates.unwrap_or(0.0) + t.deletes.unwrap_or(0.0);
-            if dead < 100_000.0 && churn < 250_000.0 {
+            let live = t.rows.filter(|rows| rows.is_finite() && *rows >= LARGE_TABLE_ROWS)?;
+            let dead = t.dead_rows.filter(|rows| rows.is_finite() && *rows >= 0.0);
+            let busy = dead.is_some_and(|rows| rows >= BUSY_DEAD_ROWS)
+                || autovacuum::measured_churn(t).is_some_and(|changes| changes >= BUSY_CHANGES);
+            if !busy {
                 return None;
             }
             let table_name = t.qualified();
@@ -257,7 +262,7 @@ fn large_table_autovacuum_scale<'s>(snapshot: &'s SnapshotBase, behind: &[String
             let maintenance = Autovacuum::new(autovacuum::options(t), &snapshot.fields().settings);
             let trigger = maintenance.reducible_trigger(live)?;
             let factor = maintenance.vacuum_scale();
-            if factor < 0.1 || trigger < 500_000.0 {
+            if factor < HIGH_SCALE || trigger < HIGH_TRIGGER {
                 return None;
             }
             Some(ScaleFactor { table: t, live, dead, trigger, factor })
@@ -318,7 +323,7 @@ fn evidence(case: DeadRows<'_>) -> Decision<DeadRows<'_>> {
         DeadRows::ScaleFactor(row) => {
             let name = row.table.qualified();
             let mut metrics = vec![live(row.live)];
-            metrics.extend((row.dead > 0.0).then(|| dead(row.dead)));
+            metrics.extend(row.dead.map(dead));
             metrics.push(trigger(row.trigger));
             (name.clone(), format!("scale-factor:{name}"), metrics, None, ScoreBasis::Severity)
         }
@@ -434,18 +439,17 @@ fn scale_words(s: &ScaleFactor<'_>) -> Words {
         "check.dead_rows.scale_factor.summary",
         table = &table_name,
         live = format::count(s.live),
-        dead = format::count(s.dead),
         factor = format::percent(s.factor),
         trigger = format::count(s.trigger)
     );
     words.metric_labels.push(t!("check.dead_rows.metric.live"));
-    if s.dead > 0.0 {
+    if s.dead.is_some() {
         words.metric_labels.push(t!("check.dead_rows.metric.dead"));
     }
     words.metric_labels.push(t!("check.dead_rows.metric.trigger"));
     words.fix = Some(Fix {
         summary: t!("check.dead_rows.scale_factor.fix", table = &table_name),
-        sql: Some(alter_table(t, sql::BALANCE_SCALE_FACTORS)),
+        sql: crate::maintenance_advice::lower_vacuum_scale([t]),
         cost: Some(t!("check.dead_rows.scale_factor.fix_cost")),
     });
     words.verify = vec![t!("check.dead_rows.scale_factor.verify", table = &table_name)];

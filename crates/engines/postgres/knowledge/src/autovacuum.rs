@@ -18,18 +18,24 @@ pub(crate) fn options(table: &TableStat) -> TableOptions<'_> {
     table.storage.as_ref().map(|storage| storage.parsed_options()).unwrap_or_default()
 }
 
+/// A single measured counter establishes a lower bound. Missing counters alone establish no churn.
+pub(crate) fn measured_churn(table: &TableStat) -> Option<f64> {
+    [table.updates, table.deletes]
+        .into_iter()
+        .flatten()
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .reduce(|total, value| total + value)
+}
+
 /// The configuration finding covers busy tables inheriting a costly server scale.
 /// A matching table must not also receive its own scale-factor finding.
 pub(crate) fn server_scale_applies(table: &TableStat, factor: Option<f64>) -> bool {
     let Some(rows) = table.rows.filter(|rows| rows.is_finite() && *rows >= LARGE_TABLE_ROWS) else {
         return false;
     };
-    // A single measured counter can establish a lower bound. Missing counters alone establish no churn.
-    let measured: f64 =
-        [table.updates, table.deletes].into_iter().flatten().filter(|value| value.is_finite() && *value >= 0.0).sum();
     let options = options(table);
     factor.is_some_and(|value| value.is_finite() && value >= EXPENSIVE_SCALE)
-        && measured >= rows * MIN_CHURN_SHARE
+        && measured_churn(table).is_some_and(|count| count >= rows * MIN_CHURN_SHARE)
         && options.number(SCALE_FACTOR).is_none()
         && !table_disabled(options)
 }
