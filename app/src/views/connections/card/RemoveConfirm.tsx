@@ -1,3 +1,4 @@
+import type { ConnectionInfo } from "../../../gen/ConnectionInfo";
 import { useState } from "react";
 import { errorMessage } from "../../../lib/api";
 import { t } from "../../../lib/i18n";
@@ -6,13 +7,14 @@ import { BusyLabel } from "../../../components/ui/BusyLabel";
 import { CardEditor } from "./CardEditor";
 
 /** Forget the connection after confirming: its metadata and keychain password go; saved reports stay. */
-export function RemoveConfirm({ name, onDone }: { name: string; onDone: () => void }) {
+export function RemoveConfirm({ connection, onDone }: { connection: ConnectionInfo; onDone: () => void }) {
+  const { name } = connection;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const remove = async () => {
     setBusy(true);
     try {
-      await removeConnection(name);
+      await removeConnection(connection);
     } catch (e) {
       setError(errorMessage(e).message);
       setBusy(false);

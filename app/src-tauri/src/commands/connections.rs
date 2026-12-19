@@ -7,11 +7,27 @@ use culprit_model::Secret;
 use culprit_model::error::Result;
 use culprit_workspace::SshConfig;
 use culprit_workspace::{
-    ConnectionInfo, ConnectionSettings, ImportCandidate, ImportSelection, ImportSource, NewConnection,
+    ConnectionEdit, ConnectionInfo, ConnectionSettings, ImportCandidate, ImportSelection, ImportSource, NewConnection,
     ParsedConnection, ProbeRequest, SkippedImport,
 };
 use tauri::State;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+
+/// A saved command must use the endpoint shown to the person making the request.
+#[derive(serde::Deserialize)]
+pub(crate) struct SavedConnectionTarget {
+    pub(crate) name: String,
+    pub(crate) preference_scope: String,
+}
+
+impl SavedConnectionTarget {
+    pub(crate) fn select<'a>(
+        &'a self,
+        connections: &'a culprit_workspace::Connections<'_>,
+    ) -> Result<culprit_workspace::SelectedConnection<'a>> {
+        connections.displayed(&self.name, &self.preference_scope)
+    }
+}
 
 pub(crate) struct ConnectionTests(requests::WindowRequests);
 impl ConnectionTests {
@@ -21,11 +37,14 @@ impl ConnectionTests {
         window: &str,
         request_id: &str,
         request: ProbeRequest<'_>,
+        preference_scope: Option<&str>,
         asked_for: Option<bool>,
     ) -> DesktopResult<DesktopAttempt> {
         let reject = DesktopError::for_call(asked_for);
-        let attempt =
-            workspace.observed_probe(request, |task| self.0.run(window, request_id, task)).await.map_err(reject)?;
+        let attempt = workspace
+            .observed_probe_for_target(request, preference_scope, |task| self.0.run(window, request_id, task))
+            .await
+            .map_err(reject)?;
         DesktopAttempt::probe(attempt, asked_for, workspace.roster()).map_err(reject)
     }
 }
@@ -68,7 +87,9 @@ pub(crate) async fn test_connection(
     request_id: String,
     asked_for: Option<bool>,
 ) -> DesktopResult<DesktopAttempt> {
-    lang.current().run_async(tests.run(&ws, window.label(), &request_id, ProbeRequest::Draft(&input), asked_for)).await
+    lang.current()
+        .run_async(tests.run(&ws, window.label(), &request_id, ProbeRequest::Draft(&input), None, asked_for))
+        .await
 }
 #[tauri::command]
 pub(crate) fn begin_connection_test(
@@ -91,24 +112,34 @@ pub(crate) async fn test_ssh(
     context: LocalizedWorkspace<'_>,
     window: tauri::WebviewWindow,
     tests: State<'_, ConnectionTests>,
-    name: String,
+    target: SavedConnectionTarget,
     ssh: Option<SshConfig>,
     request_id: String,
     asked_for: Option<bool>,
 ) -> DesktopResult<DesktopAttempt> {
     let LocalizedWorkspace { ws, language } = context;
     language
-        .run_async(tests.run(&ws, window.label(), &request_id, ProbeRequest::Ssh { name: &name, ssh }, asked_for))
+        .run_async(tests.run(
+            &ws,
+            window.label(),
+            &request_id,
+            ProbeRequest::Ssh { name: &target.name, ssh },
+            Some(&target.preference_scope),
+            asked_for,
+        ))
         .await
 }
 #[tauri::command]
 pub(crate) async fn set_ssh(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     ssh: Option<SshConfig>,
 ) -> Result<ConnectionInfo> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().set_ssh(&name, ssh)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        target.select(&ws.connections())?.apply_edits([ConnectionEdit::Ssh(ssh)])
+    })
+    .await
 }
 #[tauri::command]
 pub(crate) async fn add_connection(ws: Ws<'_>, lang: AppLang<'_>, input: NewConnection) -> Result<ConnectionInfo> {
@@ -119,10 +150,10 @@ pub(crate) async fn remove_connection(
     app: tauri::AppHandle,
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
 ) -> Result<()> {
     let warnings = blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        Ok(ws.connections().remove(&name)?.into_warnings())
+        Ok(target.select(&ws.connections())?.remove()?.into_warnings())
     })
     .await?;
     if !warnings.is_empty() {
@@ -134,18 +165,20 @@ pub(crate) async fn remove_connection(
 pub(crate) async fn set_connection_settings(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     settings: ConnectionSettings,
 ) -> Result<ConnectionInfo> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().set_settings(&name, &settings))
-        .await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        target.select(&ws.connections())?.apply_edits([ConnectionEdit::Settings(&settings)])
+    })
+    .await
 }
 #[tauri::command]
 pub(crate) async fn test_connection_settings(
     context: LocalizedWorkspace<'_>,
     window: tauri::WebviewWindow,
     tests: State<'_, ConnectionTests>,
-    name: String,
+    target: SavedConnectionTarget,
     settings: ConnectionSettings,
     request_id: String,
     asked_for: Option<bool>,
@@ -156,7 +189,8 @@ pub(crate) async fn test_connection_settings(
             &ws,
             window.label(),
             &request_id,
-            ProbeRequest::Settings { name: &name, settings: &settings },
+            ProbeRequest::Settings { name: &target.name, settings: &settings },
+            Some(&target.preference_scope),
             asked_for,
         ))
         .await
@@ -165,25 +199,34 @@ pub(crate) async fn test_connection_settings(
 pub(crate) async fn rename_connection(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    old: String,
+    target: SavedConnectionTarget,
     new: String,
 ) -> Result<ConnectionInfo> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().rename(&old, &new)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| target.select(&ws.connections())?.rename(&new))
+        .await
 }
 #[tauri::command]
-pub(crate) async fn validate_password_target(ws: Ws<'_>, lang: AppLang<'_>, name: String) -> Result<()> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().validate_password_target(&name))
-        .await
+pub(crate) async fn validate_password_target(
+    ws: Ws<'_>,
+    lang: AppLang<'_>,
+    target: SavedConnectionTarget,
+) -> Result<()> {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        target.select(&ws.connections())?.password_prompt().map(|_| ())
+    })
+    .await
 }
 #[tauri::command]
 pub(crate) async fn set_password(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     password: Secret,
 ) -> Result<ConnectionInfo> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.connections().set_password(&name, &password))
-        .await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        target.select(&ws.connections())?.password_prompt()?.save(&password)
+    })
+    .await
 }
 #[tauri::command]
 pub(crate) async fn import_candidates(
@@ -210,11 +253,13 @@ pub(crate) async fn import_connections(
 pub(crate) async fn set_query_log(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     path: Option<String>,
 ) -> Result<ConnectionInfo> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.connections().set_query_log(&name, path.as_deref().map(std::path::Path::new))
+        target
+            .select(&ws.connections())?
+            .apply_edits([ConnectionEdit::QueryLog(path.as_deref().map(std::path::Path::new))])
     })
     .await
 }
@@ -336,21 +381,27 @@ mod tests {
             })
             .unwrap();
 
+        let displayed = |name: &str| {
+            let workspace = if name == "nodriver-pw" { &seeder } else { full.as_ref() };
+            let info = workspace.connections().get(name).unwrap();
+            SavedConnectionTarget { name: info.name, preference_scope: info.preference_scope }
+        };
+        let missing = SavedConnectionTarget { name: "missing".into(), preference_scope: String::new() };
         let full_app = tauri::test::mock_app();
         assert!(full_app.manage(crate::commands::localization::AppLanguage::default()));
         assert!(full_app.manage(full.clone()));
-        assert!(validate_password_target(full_app.state(), full_app.state(), "pg-pw".into()).await.is_ok());
+        assert!(validate_password_target(full_app.state(), full_app.state(), displayed("pg-pw")).await.is_ok());
         assert_eq!(
-            validate_password_target(full_app.state(), full_app.state(), "missing".into()).await.unwrap_err().code,
+            validate_password_target(full_app.state(), full_app.state(), missing).await.unwrap_err().code,
             ErrorCode::NotFound
         );
         assert_eq!(
-            validate_password_target(full_app.state(), full_app.state(), "pg-entra".into()).await.unwrap_err().code,
+            validate_password_target(full_app.state(), full_app.state(), displayed("pg-entra")).await.unwrap_err().code,
             ErrorCode::InvalidInput
         );
         // Server-side set_password enforcement remains intact too.
         assert_eq!(
-            set_password(full_app.state(), full_app.state(), "pg-entra".into(), Secret::from("pw"))
+            set_password(full_app.state(), full_app.state(), displayed("pg-entra"), Secret::from("pw"))
                 .await
                 .unwrap_err()
                 .code,
@@ -364,7 +415,7 @@ mod tests {
             Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
         ))));
         assert_eq!(
-            validate_password_target(excluded_app.state(), excluded_app.state(), "pg-pw".into())
+            validate_password_target(excluded_app.state(), excluded_app.state(), displayed("pg-pw"))
                 .await
                 .unwrap_err()
                 .code,
@@ -375,14 +426,14 @@ mod tests {
         assert!(nodriver_app.manage(crate::commands::localization::AppLanguage::default()));
         assert!(nodriver_app.manage(Arc::new(Workspace::open_in(&home, nodriver_roster))));
         assert_eq!(
-            validate_password_target(nodriver_app.state(), nodriver_app.state(), "nodriver-pw".into())
+            validate_password_target(nodriver_app.state(), nodriver_app.state(), displayed("nodriver-pw"))
                 .await
                 .unwrap_err()
                 .code,
             ErrorCode::Unsupported
         );
         assert_eq!(
-            set_password(nodriver_app.state(), nodriver_app.state(), "nodriver-pw".into(), Secret::from("pw"))
+            set_password(nodriver_app.state(), nodriver_app.state(), displayed("nodriver-pw"), Secret::from("pw"))
                 .await
                 .unwrap_err()
                 .code,

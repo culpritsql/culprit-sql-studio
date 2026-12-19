@@ -1,4 +1,5 @@
 //! Desktop reports capability; native work remains with the existing Workspace owner.
+use super::connections::SavedConnectionTarget;
 use super::localization::AppLang;
 use super::operation_error::{DesktopAttempt, DesktopError, DesktopResult};
 use super::presentation;
@@ -27,13 +28,7 @@ pub(crate) fn requested_window(window_minutes: Option<u32>) -> Result<Option<u32
     culprit_workspace::window::validate_optional_minutes(window_minutes)
 }
 
-#[derive(serde::Deserialize)]
-pub(crate) struct ReportConnection {
-    name: String,
-    preference_scope: String,
-}
-
-impl ReportConnection {
+impl SavedConnectionTarget {
     fn read(
         &self,
         ws: &culprit_workspace::Workspace,
@@ -49,7 +44,7 @@ impl ReportConnection {
 pub(crate) async fn latest_report(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    target: ReportConnection,
+    target: SavedConnectionTarget,
     window_minutes: Option<u32>,
     population: Option<culprit_model::identity::NativeIdentity>,
 ) -> Result<Option<PresentedJson>> {
@@ -67,7 +62,7 @@ pub(crate) async fn latest_report(
 pub(crate) async fn report_at(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    target: ReportConnection,
+    target: SavedConnectionTarget,
     report_id: String,
 ) -> Result<PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
@@ -82,7 +77,7 @@ pub(crate) async fn report_at(
 pub(crate) async fn scan(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    target: ReportConnection,
+    target: SavedConnectionTarget,
     window_minutes: Option<u32>,
     population: Option<culprit_model::identity::NativeIdentity>,
     asked_for: Option<bool>,
@@ -93,7 +88,7 @@ pub(crate) async fn scan(
 
 pub(super) async fn scan_report(
     ws: &culprit_workspace::Workspace,
-    target: &ReportConnection,
+    target: &SavedConnectionTarget,
     window_minutes: Option<u32>,
     population: Option<culprit_model::identity::NativeIdentity>,
     asked_for: Option<bool>,
@@ -185,7 +180,7 @@ pub(crate) async fn export_finding(
 pub(crate) async fn verify_findings(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    target: ReportConnection,
+    target: SavedConnectionTarget,
     report_id: String,
     ids: Vec<String>,
     asked_for: Option<bool>,

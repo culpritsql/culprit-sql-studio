@@ -3,7 +3,8 @@ import type { Report } from "../gen/Report";
 import type { ProviderAcquisitionReport } from "./acquisition";
 import type { NativeIdentity } from "../gen/NativeIdentity";
 import type { Api } from "./api";
-import { desktopReports, type ReportConnection } from "./api/reports";
+import { desktopReports } from "./api/reports";
+import type { SavedConnectionTarget } from "./saved-target";
 import { displayedConnection, ReportRequests, type ReportState, stillDisplayed } from "./report-requests";
 import { LatestRequest, lazyResource } from "./requests";
 import { partial } from "../test/fixtures";
@@ -30,7 +31,7 @@ const report = (id: string, windowMinutes = 60, population: NativeIdentity | nul
 type Client = Pick<Api, "latestReport" | "scan"> & Partial<Pick<Api, "reportAt">>;
 function harness(client: () => Promise<Client>, collected: () => Promise<unknown> = async () => {}) {
   let code = "en";
-  let state: { connections: ReportConnection[]; active: string | null; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null } = {
+  let state: { connections: SavedConnectionTarget[]; active: string | null; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null } = {
     connections: [{ name: "a", preference_scope: "first" }], active: "a", windowMinutes: 60, workloadPopulation: null, report: { status: "loading" }, finding: null,
   };
   const requests = new ReportRequests({ client: async () => {
@@ -69,7 +70,8 @@ test("desktop replay and collection submit the endpoint selected by the user", a
   const selection = { name: "a", windowMinutes: 60, population: null };
   await h.requests.open(selection, "refresh");
   const target = displayedConnection(h.read(), selection.name)!;
-  await client.verifyFindings(target, "saved", ["issue"], true);
+  const saved = { ...target, host: "private.example" };
+  await client.verifyFindings(saved, "saved", ["issue"], true);
   await h.requests.showVerified(selection, "saved", "saved");
   const expected = { name: "a", preference_scope: "first" };
   expect(calls).toEqual([["latest_report", expected], ["scan", expected], ["verify_findings", expected], ["report_at", expected]]);
@@ -81,8 +83,8 @@ test("a same-alias replacement retires cached, exact and live results before pub
   const selection = { name: "a", windowMinutes: 60, population: null };
   for (const route of ["cached", "verified", "scan"] as const) {
     const reply = deferred<Report>();
-    const calls: ReportConnection[] = [];
-    const read = (target: ReportConnection) => { calls.push(target); return reply.promise; };
+    const calls: SavedConnectionTarget[] = [];
+    const read = (target: SavedConnectionTarget) => { calls.push(target); return reply.promise; };
     let refreshes = 0;
     const h = harness(async () => ({ latestReport: read, reportAt: read, scan: read }), async () => { refreshes++; });
     h.seed(report("before"));
@@ -280,7 +282,7 @@ test("API initialization retries after failure; retired cache continuations laun
   // Navigation triggered by a state subscriber must retire the cache-to-scan continuation too.
   {
     let scans = 0;
-    let state: { connections: ReportConnection[]; active: string; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null } = {
+    let state: { connections: SavedConnectionTarget[]; active: string; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null } = {
       connections: [{ name: "a", preference_scope: "first" }], active: "a", windowMinutes: 60, workloadPopulation: null, report: { status: "loading" }, finding: null,
     };
     const requests = new ReportRequests({ read: () => state,

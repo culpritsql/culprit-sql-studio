@@ -82,7 +82,7 @@ function SettingsDialog({ connection, onClose }: { connection: ConnectionInfo; o
     try {
       const client = await api();
       if (!owns()) return;
-      const server = await client.testConnectionSettings(connection.name, settingsPayload(), controller.signal, undefined, true);
+      const server = await client.testConnectionSettings(connection, settingsPayload(), controller.signal, undefined, true);
       if (!owns()) return;
       engineFacts(server.engine);
       setStatus({ kind: "ok", server: `${server.product} · ${server.database}` });
@@ -98,7 +98,7 @@ function SettingsDialog({ connection, onClose }: { connection: ConnectionInfo; o
     try {
       const client = await api();
       if (!owns()) return;
-      const saved = await client.setConnectionSettings(connection.name, settingsPayload());
+      const saved = await client.setConnectionSettings(connection, settingsPayload());
       showCommittedEdit(connection, saved, owns() ? () => {
         if (!saved.save_warning) toast(t("ui.connection_settings.saved", { name: connection.name }));
         onClose();

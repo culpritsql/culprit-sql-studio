@@ -1,8 +1,6 @@
 use super::*;
 use crate::commands::{
-    activity::read_live,
-    editor::run_read_or_statement,
-    reports::{ReportConnection, scan_report},
+    activity::read_live, connections::SavedConnectionTarget, editor::run_read_or_statement, reports::scan_report,
 };
 use culprit_core::ProviderAcquisitionReport;
 use culprit_model::error::{DatabaseCode, DatabaseFailure};
@@ -15,7 +13,7 @@ use std::{path::Path, sync::Arc};
 const MARKER: &str = "desktop_sample_orders";
 const SERVER_SENTENCE: &str = "relation \"desktop_sample_orders\" does not exist";
 
-fn displayed_shop(ws: &Workspace) -> ReportConnection {
+fn displayed_shop(ws: &Workspace) -> SavedConnectionTarget {
     serde_json::from_value(serde_json::json!({
         "name": "shop", "preference_scope": ws.connections().get("shop").unwrap().preference_scope,
     }))

@@ -39,7 +39,7 @@ export function SshDialog({ connection, onClose }: { connection: ConnectionInfo;
     try {
       const client = await api();
       if (!current()) return;
-      const server = await client.testSsh(connection.name, sshConfig(draft), controller.signal, undefined, true);
+      const server = await client.testSsh(connection, sshConfig(draft), controller.signal, undefined, true);
       if (!current()) return;
       engineFacts(server.engine);
       setStatus({ kind: "ok", label: `${server.product} · ${server.database}` });
@@ -57,7 +57,7 @@ export function SshDialog({ connection, onClose }: { connection: ConnectionInfo;
       setStatus({ kind: "saving" });
       const client = await api();
       if (!current()) return;
-      const saved = await client.setSsh(connection.name, candidate);
+      const saved = await client.setSsh(connection, candidate);
       const close = current();
       recordSsh(connection, saved);
       if (!close) return;

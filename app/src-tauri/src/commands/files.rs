@@ -105,14 +105,14 @@ pub(crate) async fn choose_query_log(
     app: AppHandle,
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: super::connections::SavedConnectionTarget,
 ) -> Result<Option<ConnectionInfo>> {
     use tauri_plugin_dialog::DialogExt;
     let language = lang.current();
     language
         .run_async(async {
             // Start where the log is, or beside the database file.
-            let start = culprit_workspace::Connections::query_log_folder(&ws.connections().get(&name)?);
+            let start = culprit_workspace::Connections::query_log_folder(&target.select(&ws.connections())?.info()?);
             let (sender, receiver) = tokio::sync::oneshot::channel();
             let mut dialog = app
                 .dialog()
@@ -130,7 +130,10 @@ pub(crate) async fn choose_query_log(
                 .into_path()
                 .map_err(|e| Error::invalid(culprit_model::t!("desktop.files.unreadable", error = e.to_string())))?;
             blocking_workspace(ws.inner().clone(), language.clone(), move |ws| {
-                ws.connections().set_query_log(&name, Some(&path)).map(Some)
+                target
+                    .select(&ws.connections())?
+                    .apply_edits([culprit_workspace::ConnectionEdit::QueryLog(Some(&path))])
+                    .map(Some)
             })
             .await
         })

@@ -6,6 +6,7 @@ import type { AuthKind } from "../../gen/AuthKind";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import { api, errorMessage, isDesktop } from "../../lib/api";
 import { requestPasswordPrompt } from "../../lib/password-prompt";
+import { isSavedConnectionRouteCurrent } from "../../lib/saved-connection-route";
 import { admitEngine, serverName, unsupportedEngineMessage } from "../../lib/engines";
 import { ago, hostAndPort, moment, when } from "../../lib/format";
 import { t } from "../../lib/i18n";
@@ -44,7 +45,8 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
       : (c.last_report.takeaway ?? t("ui.connection_card.no_takeaway"))
     : null;
   const askPassword = async () => {
-    const result = await requestPasswordPrompt(c.name, await api());
+    const result = await requestPasswordPrompt(c, await api());
+    if (!isSavedConnectionRouteCurrent(c)) return;
     setError(result.ok ? null : result.error);
     if (result.ok) setEditing("password");
   };
@@ -88,10 +90,10 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
         {headline && <span className="conn-summary" title={headline}>{headline}</span>}
       </button>
       <div className="conn-card-footer">
-        {editing === "rename" && <RenameEditor name={c.name} onDone={done} />}
+        {editing === "rename" && <RenameEditor connection={c} onDone={done} />}
         {editing === "password" && <PasswordEditor connection={c} onDone={done} />}
         {editing === "query-log" && <QueryLogEditor connection={c} onDone={done} />}
-        {editing === "remove" && <RemoveConfirm name={c.name} onDone={done} />}
+        {editing === "remove" && <RemoveConfirm connection={c} onDone={done} />}
         {!["rename", "password", "query-log", "remove"].includes(editing) && <>
           <LastScan connection={c} />
           <span className="conn-tools">
@@ -150,7 +152,7 @@ function UnsupportedCard({ connection: c, editing, onEdit }: { connection: Conne
       </button>
       <div className="conn-card-footer">
         {editing === "remove"
-          ? <RemoveConfirm name={c.name} onDone={() => onEdit("none")} />
+          ? <RemoveConfirm connection={c} onDone={() => onEdit("none")} />
           : <span className="conn-tools"><CardMenu name={c.name} actions={<RemoveItem onSelect={() => onEdit("remove")} />} /></span>}
       </div>
     </article>

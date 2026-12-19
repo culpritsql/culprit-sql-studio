@@ -7,7 +7,7 @@ import { CardEditor } from "./CardEditor";
 
 /** Pick the framework's query log in the system's file dialog; true when one was chosen. */
 export async function chooseQueryLog(connection: ConnectionInfo): Promise<boolean> {
-  const chosen = await (await api()).chooseQueryLog(connection.name);
+  const chosen = await (await api()).chooseQueryLog(connection);
   return !!chosen && showCommittedEdit(connection, chosen);
 }
 
@@ -21,7 +21,7 @@ export function QueryLogEditor({ connection: c, onDone }: { connection: Connecti
   const label = t("ui.connection_card.query_log.add_label", { name: c.name });
   const save = async (value: string | null) => {
     try {
-      const saved = await (await api()).setQueryLog(c.name, value);
+      const saved = await (await api()).setQueryLog(c, value);
       showCommittedEdit(c, saved, onDone);
     } catch (e) {
       setError(errorMessage(e).message);

@@ -3,10 +3,16 @@ import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import type { Report } from "../gen/Report";
 import { partial } from "../test/fixtures";
 import { api } from "./api";
+import { desktopApprovals } from "./api/approvals";
+import { desktopConnections } from "./api/connections";
+import { desktopFiles } from "./api/files";
+import type { Invoke } from "./owned-requests";
+import { connectionDraftKey, savedConnectionTarget } from "./saved-target";
+import { DEFAULT_WINDOW, forgetReportPreferences, lastConnection, rememberedPopulation, rememberedWindow, rememberLast, rememberReportView } from "./report-preferences";
 import { DemoSshTargets } from "./demo-ssh";
 import { dismissalScope } from "./dismissals";
 import { editorScope } from "./editor-tabs";
-import { getState, currentReport, loadConnections, recordConnectionRename, recordSsh, setState, showCommittedEdit } from "./store";
+import { getState, currentReport, loadConnections, recordConnectionRename, recordSsh, removeConnection, renameConnection, setState, showCommittedEdit } from "./store";
 
 const shop = partial<ConnectionInfo>({
   name: "shop", host: "db", engine: "postgres", preference_scope: "first",
@@ -118,4 +124,109 @@ test("late SSH, metadata and rename completions cannot rewrite a newer saved tar
   expect(showCommittedEdit(shop, { ...shop, has_secret: true, save_warning: "durability_unconfirmed" })).toBe(false);
   recordConnectionRename(shop, { ...shop, name: "renamed" });
   expect(getState().connections).toEqual([current]);
+});
+
+test("saved edits and probes send only the selected alias and scope as their target", async () => {
+  const calls: [string, Record<string, unknown> | undefined][] = [];
+  const invoke: Invoke = async (command, args) => {
+    if (command === "begin_connection_test" || command === "cancel_connection_test") return undefined as never;
+    const { requestId, ...payload } = args ?? {};
+    if (command.startsWith("test_")) expect(requestId).toBeString();
+    calls.push([command, payload]);
+    return { outcome: { kind: "connected", server: {} } } as never;
+  };
+  const settings = { environment: "development" as const };
+  const client = desktopConnections(invoke);
+  await client.testConnectionSettings(shop, settings, undefined, undefined, true);
+  await client.setConnectionSettings(shop, settings);
+  await client.testSsh(shop, shop.ssh!, undefined, undefined, true);
+  await client.setSsh(shop, null);
+  await client.setQueryLog(shop, null);
+  await desktopFiles(invoke).chooseQueryLog(shop);
+  await desktopApprovals(invoke).setAgentAccess(shop, "off");
+  await client.renameConnection(shop, "orders");
+  await client.removeConnection(shop);
+  const target = { name: "shop", preference_scope: "first" };
+  expect(calls).toEqual([
+    ["test_connection_settings", { target, settings, askedFor: true }],
+    ["set_connection_settings", { target, settings }],
+    ["test_ssh", { target, ssh: shop.ssh, askedFor: true }],
+    ["set_ssh", { target, ssh: null }],
+    ["set_query_log", { target, path: null }],
+    ["choose_query_log", { target }],
+    ["set_agent_access", { target, access: "off" }],
+    ["rename_connection", { target, new: "orders" }],
+    ["remove_connection", { target }],
+  ]);
+});
+
+test("a delayed removal or rename cannot retire the new owner of a reused alias", async () => {
+  const client = await api();
+  const original = { removeConnection: client.removeConnection, renameConnection: client.renameConnection, connections: client.connections };
+  const replacement = { ...shop, preference_scope: "replacement" };
+  expect(connectionDraftKey(replacement)).not.toBe(connectionDraftKey(shop));
+  expect(connectionDraftKey({ ...shop, name: "renamed" })).not.toBe(connectionDraftKey(shop));
+  try {
+    for (const action of ["remove", "rename"]) {
+      setState({ active: shop.name, connections: [shop] });
+      const started = Promise.withResolvers<void>();
+      const reply = Promise.withResolvers<void>();
+      const delay = async (target: Parameters<typeof client.removeConnection>[0]) => {
+        started.resolve();
+        expect(savedConnectionTarget(target)).toEqual({ name: shop.name, preference_scope: shop.preference_scope });
+        await reply.promise;
+      };
+      client.connections = async () => { throw new Error("old refresh"); };
+      client.removeConnection = delay;
+      client.renameConnection = async (target, name) => { await delay(target); return { ...shop, name }; };
+      const commit = action === "remove" ? removeConnection(shop) : renameConnection(shop, "orders");
+      await started.promise;
+      setState({ connections: [replacement] });
+      setState({ active: replacement.name, view: "dashboard", report: { status: "loading" } });
+      rememberLast(replacement);
+      reply.resolve();
+      await commit;
+      expect(getState()).toMatchObject({ active: shop.name, connections: [replacement], report: { status: "loading" } });
+      expect(lastConnection([replacement])).toBe(replacement);
+    }
+  } finally {
+    Object.assign(client, original);
+  }
+});
+
+test("the startup selection, execution group and windows follow a saved endpoint across renames only", () => {
+  const group = { id: "18", qualifiers: { role: "secondary" } };
+  const renamed = { ...shop, name: "orders" };
+  const replacement = { ...shop, preference_scope: "replacement" };
+  const retargeted = new DemoSshTargets().update(shop, { ...shop.ssh!, destination: "other-jump" });
+  rememberLast(shop);
+  rememberReportView(shop, null, 360);
+  rememberReportView(shop, group, 60);
+  expect(lastConnection([replacement, renamed])).toBe(renamed);
+  expect(rememberedPopulation(renamed)).toEqual(group);
+  expect(rememberedWindow(renamed, null)).toBe(360);
+  expect(rememberedWindow(renamed, group)).toBe(60);
+  for (const other of [replacement, retargeted]) {
+    expect(lastConnection([other])).toBeUndefined();
+    expect(rememberedPopulation(other)).toBeNull();
+    expect(rememberedWindow(other, group)).toBe(DEFAULT_WINDOW);
+    expect(rememberedWindow(other, null)).toBe(DEFAULT_WINDOW);
+  }
+  rememberLast(replacement);
+  rememberReportView(replacement, group, 1440);
+  forgetReportPreferences(renamed);
+  expect(lastConnection([replacement])).toBe(replacement);
+  expect(rememberedPopulation(renamed)).toBeNull();
+  expect(rememberedWindow(renamed, group)).toBe(DEFAULT_WINDOW);
+  expect(rememberedWindow(renamed, null)).toBe(DEFAULT_WINDOW);
+  expect(rememberedWindow(replacement, group)).toBe(1440);
+});
+
+test("legacy alias-only preferences cannot start a scan or select a group on a replacement", () => {
+  localStorage.setItem("culprit.last", shop.name);
+  localStorage.setItem("culprit.population.shop", JSON.stringify({ id: "18", qualifiers: {} }));
+  localStorage.setItem('culprit.window.["shop","default"]', "360");
+  expect(lastConnection([shop])).toBeUndefined();
+  expect(rememberedPopulation(shop)).toBeNull();
+  expect(rememberedWindow(shop, null)).toBe(DEFAULT_WINDOW);
 });

@@ -12,12 +12,14 @@ import { CONNECTION_VIEWS, PLANS_KEY } from "./components/sidebar/WorkspaceNav";
 import { WindowPicker } from "./components/WindowPicker";
 import { PopulationPicker } from "./components/PopulationPicker";
 import { editorScope } from "./lib/editor-tabs";
+import { connectionDraftKey } from "./lib/saved-target";
+import { lastConnection } from "./lib/report-preferences";
 import { ago, when, windowSpan } from "./lib/format";
 import { keys } from "./lib/keys";
 import { environmentLabel } from "./lib/environments";
 import { useHotkeys } from "./lib/hotkeys";
 import { installPlanPaste } from "./lib/plans";
-import { currentReport, getState, lastConnection, loadArchives, loadConnections, notifyError, onScanFailureDisplay, openConnection, scan, showConnections, useStore, type View } from "./lib/store";
+import { currentReport, getState, loadArchives, loadConnections, notifyError, onScanFailureDisplay, openConnection, scan, showConnections, useStore, type View } from "./lib/store";
 import { openView, rescanCurrent, setPalette } from "./lib/navigation";
 import { Spinner } from "./components/ui/Spinner";
 import { Connections } from "./views/Connections";
@@ -85,10 +87,9 @@ export function App() {
     if (isArchiveWeb()) return;
     void loadArchives();
     let cancelled = false;
-    loadConnections().then((connections) => {
+    loadConnections().then(() => {
       if (cancelled || getState().active !== null || getState().view !== "connections") return;
-      const last = lastConnection();
-      const connection = connections.find((c) => c.name === last);
+      const connection = lastConnection(getState().connections);
       if (connection) {
         // The dashboard is where it opens: fetch its code alongside the cached report, not after it.
         if (admitEngine(connection.engine)) void import("./views/Dashboard").catch(() => {});
@@ -268,7 +269,7 @@ function Workspace({ view, name, scanFailure }: { view: View; name: string; scan
   if (state.status === "loading" || state.status === "none") return view === "dashboard" ? <DashboardSkeleton /> : <Loading />;
   if (state.status === "error") {
     if (!scanNeedsVerification(state.error) && connection?.auth === "password" && (state.error.code === "auth_failed" || !connection.has_secret)) {
-      return <PasswordNeeded connection={connection} message={state.error.message} nativeDetail={nativeDetail} />;
+      return <PasswordNeeded key={connectionDraftKey(connection)} connection={connection} message={state.error.message} nativeDetail={nativeDetail} />;
     }
     return <ScanFailure key={name} layout="page" name={name} error={state.error} nativeDetail={nativeDetail} recoveryRoute={state.scanRecovery}
       actions={connection && <EditConnectionButton connection={connection} />} />;

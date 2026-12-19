@@ -25,7 +25,7 @@ export function AgentAccessMenu({ connection: c }: { connection: ConnectionInfo 
     if (saving || value === c.agent_access) return;
     setSaving(true);
     try {
-      const saved = await (await api()).setAgentAccess(c.name, value);
+      const saved = await (await api()).setAgentAccess(c, value);
       showCommittedEdit(c, saved);
       setError(null);
     } catch (err) {

@@ -16,7 +16,10 @@ import { LatestRequest } from "./requests";
 import { retirePlanRead } from "./query-plan-reads";
 import { language, t } from "./i18n";
 import { admitEngine, unsupportedEngineMessage } from "./engines";
-import { populationKey, samePopulation, type ReportSelection } from "./report-selection";
+import { samePopulation, type ReportSelection } from "./report-selection";
+import {
+  DEFAULT_WINDOW, forgetReportPreferences, rememberedPopulation, rememberedWindow, rememberLast, rememberReportView, type WindowMinutes,
+} from "./report-preferences";
 import { sameSsh } from "./ssh";
 import { sameSavedTarget } from "./saved-target";
 export type { ReportState } from "./report-requests";
@@ -86,57 +89,6 @@ export function changeRequest(fields: Partial<ChangeRequest> = {}): ChangeReques
   };
 }
 
-/** The workload windows the picker offers, in minutes: an hour, 6 hours, 24 hours, 7 days and 30 days. */
-export const WINDOW_OPTIONS = [60, 360, 1440, 10080, 43200] as const;
-export type WindowMinutes = (typeof WINDOW_OPTIONS)[number];
-const DEFAULT_WINDOW: WindowMinutes = 10080;
-
-const WINDOW_PREFIX = "culprit.window.";
-function windowKey(name: string, population: NativeIdentity | null): string {
-  return `${WINDOW_PREFIX}${JSON.stringify([name, populationKey(population)])}`;
-}
-
-function rememberedWindow(name: string, population: NativeIdentity | null): WindowMinutes {
-  try {
-    const v = Number(localStorage.getItem(windowKey(name, population)));
-    return (WINDOW_OPTIONS as readonly number[]).includes(v) ? (v as WindowMinutes) : DEFAULT_WINDOW;
-  } catch {
-    return DEFAULT_WINDOW;
-  }
-}
-
-function populationPreferenceKey(name: string): string {
-  return `culprit.population.${name}`;
-}
-
-function rememberedPopulation(name: string): NativeIdentity | null {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(populationPreferenceKey(name)) ?? "null");
-    if (typeof value !== "object" || value === null || !("id" in value) || typeof value.id !== "string"
-      || !("qualifiers" in value) || typeof value.qualifiers !== "object" || value.qualifiers === null
-      || Array.isArray(value.qualifiers) || !Object.values(value.qualifiers).every((entry) => typeof entry === "string")) return null;
-    return { id: value.id, qualifiers: value.qualifiers as Record<string, string> };
-  } catch { return null; }
-}
-
-/** Move or remove every exact population's preference without touching report caches or native identities. */
-function moveReportPreferences(old: string, next: string | null): void {
-  try {
-    const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).filter((key): key is string => key !== null);
-    for (const key of keys.filter((key) => key.startsWith(WINDOW_PREFIX))) {
-      let scope: unknown;
-      try { scope = JSON.parse(key.slice(WINDOW_PREFIX.length)); } catch { continue; }
-      if (!Array.isArray(scope) || scope.length !== 2 || scope[0] !== old || typeof scope[1] !== "string") continue;
-      const value = localStorage.getItem(key);
-      if (next !== null && value !== null) localStorage.setItem(`${WINDOW_PREFIX}${JSON.stringify([next, scope[1]])}`, value);
-      localStorage.removeItem(key);
-    }
-    const population = localStorage.getItem(populationPreferenceKey(old));
-    if (next !== null && population !== null) localStorage.setItem(populationPreferenceKey(next), population);
-    localStorage.removeItem(populationPreferenceKey(old));
-  } catch {}
-}
-
 const emptySelection = { finding: null, query: null, changes: null, schemaRequest: null };
 const emptyConnection = { ...emptySelection, editorRequest: null, workloadPopulation: null };
 
@@ -172,7 +124,7 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
   if (next.connections && state.active && next.active === undefined) {
     const previous = state.connections.find((row) => row.name === state.active);
     const current = next.connections.find((row) => row.name === state.active);
-    if (previous && previous.preference_scope !== current?.preference_scope) {
+    if (previous && (!current || !sameSavedTarget(previous, current))) {
       // An external removal or replacement retires the report, pending work and editor for this alias.
       next = { ...next, ...closedConnection(state) };
     }
@@ -234,12 +186,20 @@ const reports = new ReportRequests({ presentFailure: (failure) => {
 }, client: api, read: getState, publish: (update) => {
   const { selection: adopted, ...next } = update;
   if (!adopted) { setState(next); return; }
-  rememberReportView(adopted.name, adopted.population, adopted.windowMinutes);
-  setState({ ...next, workloadPopulation: adopted.population, windowMinutes: adopted.windowMinutes as WindowMinutes, query: null, changes: null });
+  const owner = activeConnection();
+  const { windowMinutes } = getState();
+  if (!owner || owner.name !== adopted.name || windowMinutes !== adopted.windowMinutes) return;
+  rememberReportView(owner, adopted.population, windowMinutes);
+  setState({ ...next, workloadPopulation: adopted.population, query: null, changes: null });
 }, collected: loadConnections, language });
 
 export function invalidateReportRequests(): void {
   reports.invalidate();
+}
+
+function activeConnection(): ConnectionInfo | undefined {
+  const { active, connections } = getState();
+  return connections.find((row) => row.name === active);
 }
 
 function selection(name: string): ReportSelection {
@@ -250,15 +210,6 @@ function selection(name: string): ReportSelection {
 function displayedPopulation(current: State): NativeIdentity | null {
   return current.report.status === "ready"
     ? current.report.report.snapshot.workload?.population ?? current.workloadPopulation : current.workloadPopulation;
-}
-
-function rememberReportView(name: string, population: NativeIdentity | null, windowMinutes: number): void {
-  const current = getState();
-  try {
-    if (current.active === name) localStorage.setItem(windowKey(name, current.workloadPopulation), String(current.windowMinutes));
-    localStorage.setItem(populationPreferenceKey(name), JSON.stringify(population));
-    localStorage.setItem(windowKey(name, population), String(windowMinutes));
-  } catch {}
 }
 
 /** Adopt the exact report returned by verification only while its original displayed report still owns the view. */
@@ -319,11 +270,9 @@ export function recordSsh(connection: ConnectionInfo, saved: ConnectionInfo): vo
 /** Preserve newer scan metadata. A follow-up scan must still belong to the same target. */
 export function showCommittedEdit(connection: ConnectionInfo, saved: ConnectionInfo, close?: () => void): boolean {
   const current = editingTarget(connection, saved);
-  if (!current) return false;
-  const sameTarget = sameSavedTarget(current, saved);
-  const updated = sameTarget ? { ...saved, last_report: current.last_report } : saved;
-  showCommittedSave([updated], close);
-  return sameTarget;
+  if (!current || !sameSavedTarget(current, saved)) return false;
+  showCommittedSave([{ ...saved, last_report: current.last_report }], close);
+  return true;
 }
 
 /** A refresh can fail independently of an already committed save. */
@@ -361,14 +310,20 @@ export async function loadConnections(onRefreshFailure?: (error: unknown) => voi
   return connections;
 }
 
-export async function renameConnection(old: string, next: string): Promise<ConnectionInfo> {
-  const expected = getState().connections.find((c) => c.name === old);
-  if (expected && !admitEngine(expected.engine)) throw { code: "unsupported", message: unsupportedEngineMessage(expected.engine), hint: null };
-  const saved = await (await api()).renameConnection(old, next);
-  if (expected) recordConnectionRename(expected, saved);
-  // A failed metadata refresh must not turn a successful rename into a retry against the retired alias.
+function stillSaved(owner: ConnectionInfo): boolean {
+  const current = getState().connections.find((row) => row.name === owner.name);
+  return !!current && sameSavedTarget(owner, current);
+}
+
+export async function renameConnection(expected: ConnectionInfo, next: string): Promise<void> {
+  if (!admitEngine(expected.engine)) throw { code: "unsupported", message: unsupportedEngineMessage(expected.engine), hint: null };
+  const client = await api();
+  if (!stillSaved(expected)) return;
+  const saved = await client.renameConnection(expected, next);
+  if (!stillSaved(expected)) return;
+  recordConnectionRename(expected, saved);
+  // A failed refresh must not turn a committed rename into a retry against the old alias.
   void loadConnections().catch(() => {});
-  return saved;
 }
 
 /** Carry a report only when the saved row is the target that initiated the rename. */
@@ -377,6 +332,8 @@ export function recordConnectionRename(expected: ConnectionInfo, saved: Connecti
   const old = expected.name;
   const previous = current.connections.find((row) => row.name === old);
   if (!previous || !sameSavedTarget(previous, expected)) return;
+  const destination = current.connections.find((row) => row.name === saved.name);
+  if (destination && !sameSavedTarget(destination, expected)) return;
   connectionRequests.invalidate();
   const connections = current.connections
     .filter((row) => row.name !== saved.name || row.name === old)
@@ -389,11 +346,6 @@ export function recordConnectionRename(expected: ConnectionInfo, saved: Connecti
   const active = current.active === old;
   const tabError = renameLegacyEditorTabs(previous, saved);
   if (tabError) toast(tabError);
-  try {
-    if (active) localStorage.setItem(windowKey(old, current.workloadPopulation), String(current.windowMinutes));
-  } catch {}
-  if (old !== saved.name) moveReportPreferences(old, saved.name);
-  if (active || lastConnection() === old) rememberLast(saved.name);
   const resume = active && (current.report.status === "loading" || (current.report.status === "ready" && current.report.scanning));
   setState({ connections, ...(active ? {
     active: saved.name,
@@ -409,26 +361,28 @@ function closedConnection(state: State): Partial<State> {
   return { active: null, view, report: { status: "none" }, ...emptyConnection };
 }
 
-/** Forget a saved connection, its keychain secret and this device's scratch tabs; leave the workspace if it was open.
- * Saved reports stay on disk. */
-export async function removeConnection(name: string): Promise<void> {
-  const removed = getState().connections.find((c) => c.name === name);
+/** Retire only the confirmed endpoint. A concurrent rename keeps its tabs and preferences. */
+export async function removeConnection(removed: ConnectionInfo): Promise<void> {
+  const client = await api();
+  if (!stillSaved(removed)) return;
+  const { name } = removed;
   try {
-    await (await api()).removeConnection(name);
+    await client.removeConnection(removed);
   } catch (error) {
-    // Show what is saved now: a connection the CLI or another window already removed is gone, not an error.
+    if (!stillSaved(removed)) return;
+    // A CLI removal can win this race. Reconcile before cleaning any local drafts.
     const saved = await loadConnections().catch(() => null);
-    if (!saved || saved.some((c) => c.name === name)) throw error;
+    if (!saved || saved.some((row) => row.name === name || sameSavedTarget(row, removed))) throw error;
   }
-  connectionRequests.invalidate();
-  const tabError = removed ? removeEditorTabs(removed) : null;
+  const current = getState().connections;
+  if (current.some((row) => row.name !== name && sameSavedTarget(row, removed))) return;
+  const tabError = removeEditorTabs(removed);
   if (tabError) toast(tabError);
-  try {
-    if (lastConnection() === name) localStorage.removeItem(LAST_KEY);
-  } catch {}
-  moveReportPreferences(name, null);
+  forgetReportPreferences(removed);
+  if (!stillSaved(removed)) return;
+  connectionRequests.invalidate();
   setState((s) => ({
-    connections: s.connections.filter((c) => c.name !== name),
+    connections: s.connections.filter((row) => row.name !== name),
     ...(s.active === name ? closedConnection(s) : {}),
   }));
   void loadConnections().catch(() => {});
@@ -444,18 +398,19 @@ export async function openConnection(name: string, options: { rescan?: boolean }
     return;
   }
   const rescan = options.rescan ?? true;
-  const workloadPopulation = rememberedPopulation(name);
-  const windowMinutes = rememberedWindow(name, workloadPopulation);
+  const workloadPopulation = rememberedPopulation(connection);
+  const windowMinutes = rememberedWindow(connection, workloadPopulation);
   setState({ ...emptyConnection, active: name, archive: null, view: "dashboard", palette: false, report: { status: "loading" }, windowMinutes, workloadPopulation });
-  rememberLast(name);
+  rememberLast(connection);
   await reports.open(selection(name), rescan ? "refresh" : "open");
 }
 
 /** Switch the workload window (Query Store): cached report for that window if there is one, then a fresh scan. */
 export async function setWindow(minutes: WindowMinutes): Promise<void> {
-  const name = getState().active;
-  if (!name || minutes === getState().windowMinutes) return;
-  rememberReportView(name, getState().workloadPopulation, minutes);
+  const connection = activeConnection();
+  if (!connection || minutes === getState().windowMinutes) return;
+  const { name } = connection;
+  rememberReportView(connection, getState().workloadPopulation, minutes);
   setState({ windowMinutes: minutes, report: { status: "loading" }, ...emptySelection });
   await reports.open(selection(name), "refresh", showsScanFailure(getState().view));
 }
@@ -463,10 +418,11 @@ export async function setWindow(minutes: WindowMinutes): Promise<void> {
 /** Choose one exact source population; automatic acquisition has already filled its independent saved cache. */
 export async function setPopulation(name: string, population: NativeIdentity | null): Promise<void> {
   const current = getState();
-  if (name !== current.active || samePopulation(current.workloadPopulation, population)) return;
+  const connection = activeConnection();
+  if (connection?.name !== name || samePopulation(current.workloadPopulation, population)) return;
   if (population !== null && !current.populationCatalog?.populations.some((entry) => samePopulation(entry.identity, population))) return;
-  const windowMinutes = rememberedWindow(name, population);
-  rememberReportView(name, population, windowMinutes);
+  const windowMinutes = rememberedWindow(connection, population);
+  rememberReportView(connection, population, windowMinutes);
   setState({ workloadPopulation: population, windowMinutes, report: { status: "loading" }, ...emptySelection });
   await reports.open(selection(name), "open", showsScanFailure(getState().view));
 }
@@ -584,22 +540,6 @@ export function takeConnectionsPanel(panel: ConnectionsPanel): boolean {
   if (state.view !== "connections" || state.connectionsPanel !== panel) return false;
   setState({ connectionsPanel: null });
   return true;
-}
-
-const LAST_KEY = "culprit.last";
-
-function rememberLast(name: string): void {
-  try {
-    localStorage.setItem(LAST_KEY, name);
-  } catch {}
-}
-
-export function lastConnection(): string | null {
-  try {
-    return localStorage.getItem(LAST_KEY);
-  } catch {
-    return null;
-  }
 }
 
 export function currentReport(s: State): Report | null {

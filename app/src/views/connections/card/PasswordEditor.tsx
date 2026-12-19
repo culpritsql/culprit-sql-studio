@@ -15,7 +15,7 @@ export function PasswordEditor({ connection, onDone }: { connection: ConnectionI
     if (saving || !password) return;
     setSaving(true);
     try {
-      const saved = await (await api()).setPassword(name, password);
+      const saved = await (await api()).setPassword(connection, password);
       setPassword("");
       showCommittedEdit(connection, saved, onDone);
     } catch (e) {

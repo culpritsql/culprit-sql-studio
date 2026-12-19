@@ -1,4 +1,4 @@
-import type { ConnectionInfo } from "../../gen/ConnectionInfo";
+import { savedConnectionTarget, type SavedConnectionTarget } from "../saved-target";
 import type { ScanRecoveryRoute } from "../../gen/ScanRecoveryRoute";
 import type { ScanRecoveryStatus } from "../../gen/ScanRecoveryStatus";
 import type { SavedAdmissionTarget } from "../../gen/SavedAdmissionTarget";
@@ -15,14 +15,12 @@ import type { Verification } from "../../gen/Verification";
 import type { Invoke } from "../owned-requests";
 import { decodeDesktopAttempt, requireScan } from "../provider-acquisition";
 
-export type ReportConnection = Pick<ConnectionInfo, "name" | "preference_scope">;
-
 export interface ReportsApi {
   scanRecoveryStatus(route: ScanRecoveryRoute): Promise<ScanRecoveryStatus>;
   acknowledgeScanQuiescence(original: SavedAdmissionTarget, observationId: string, sourceQuiescent: true): Promise<void>;
-  latestReport(target: ReportConnection, windowMinutes: number | null, population: NativeIdentity | null): Promise<Report | null>;
-  reportAt(target: ReportConnection, reportId: string): Promise<Report>;
-  scan(target: ReportConnection, windowMinutes: number | null, population: NativeIdentity | null, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean, recovery?: ScanRecovery): Promise<Report>;
+  latestReport(target: SavedConnectionTarget, windowMinutes: number | null, population: NativeIdentity | null): Promise<Report | null>;
+  reportAt(target: SavedConnectionTarget, reportId: string): Promise<Report>;
+  scan(target: SavedConnectionTarget, windowMinutes: number | null, population: NativeIdentity | null, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean, recovery?: ScanRecovery): Promise<Report>;
   brief(name: string, reportId: string, findingId: string): Promise<string>;
   /** What differs between the latest scans of two connections of the same engine. */
   drift(a: string, b: string): Promise<Drift>;
@@ -31,7 +29,7 @@ export interface ReportsApi {
   /** The dashboard for the latest report with this window (no live read; the app polls sessions itself). */
   dashboard(name: string, windowMinutes: number | null, reportId?: string): Promise<[Dashboard, string | null]>;
   /** Re-scan and compare with the displayed exact report, finding by finding. */
-  verifyFindings(target: ReportConnection, reportId: string, ids: string[], askedFor?: boolean): Promise<Verification>;
+  verifyFindings(target: SavedConnectionTarget, reportId: string, ids: string[], askedFor?: boolean): Promise<Verification>;
   exportFinding(name: string, reportId: string, findingId: string, format: ExportFormat, options: ExportOptions): Promise<ExportFile>;
 }
 
@@ -41,11 +39,11 @@ export function desktopReports(invoke: Invoke): ReportsApi {
   return {
     scanRecoveryStatus: (route) => invoke("scan_recovery_status", { route }),
     acknowledgeScanQuiescence: (original, observationId, sourceQuiescent) => invoke("acknowledge_scan_quiescence", { original, observationId, sourceQuiescent }),
-    latestReport: (target, windowMinutes, population) => invoke("latest_report", { target, windowMinutes, population }),
-    reportAt: (target, reportId) => invoke("report_at", { target, reportId }),
-    scan: async (target, windowMinutes, population, acquisition, askedFor, recovery) => {
+    latestReport: (connection, windowMinutes, population) => invoke("latest_report", { target: savedConnectionTarget(connection), windowMinutes, population }),
+    reportAt: (connection, reportId) => invoke("report_at", { target: savedConnectionTarget(connection), reportId }),
+    scan: async (connection, windowMinutes, population, acquisition, askedFor, recovery) => {
       const { recovery_route: route, ...wire } = await invoke<ObservedScanAttempt & { recovery_route?: ScanRecoveryRoute }>(
-        "scan", { target, windowMinutes, population, askedFor, retry: recovery?.retry },
+        "scan", { target: savedConnectionTarget(connection), windowMinutes, population, askedFor, retry: recovery?.retry },
       );
       if (route) recovery?.captured(route);
       return requireScan(decodeDesktopAttempt<ObservedScanAttempt>(wire), acquisition);
@@ -54,7 +52,7 @@ export function desktopReports(invoke: Invoke): ReportsApi {
     drift: (a, b) => invoke("drift", { a, b }),
     indexAdvice: (name, reportId) => invoke("index_advice", { name, reportId }),
     dashboard: (name, windowMinutes, reportId) => invoke("dashboard", { name, windowMinutes, reportId }),
-    verifyFindings: (target, reportId, ids, askedFor) => invoke("verify_findings", { target, reportId, ids, askedFor }),
+    verifyFindings: (connection, reportId, ids, askedFor) => invoke("verify_findings", { target: savedConnectionTarget(connection), reportId, ids, askedFor }),
     exportFinding: (name, reportId, findingId, format, options) => invoke("export_finding", { name, reportId, findingId, format, options }),
   };
 }

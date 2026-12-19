@@ -1,4 +1,4 @@
-import type { ReportConnection } from "./api/reports";
+import type { SavedConnectionTarget } from "./saved-target";
 import { previewArchiveKinds } from "./archive-connection";
 import type { ApprovalRequest } from "../gen/ApprovalRequest";
 import type { ChangeEvent, Changes } from "./report-events";
@@ -270,8 +270,9 @@ export async function demoApi(): Promise<Api> {
   const sshTargets = new DemoSshTargets();
   const endedSessions = new Map<string, Set<string>>();
   const demoMarks = new Map<string, Mark[]>();
+  const byAlias = (name: string) => connections.find((c) => c.name === name);
   const knownConnection = (name: string) => {
-    const connection = connections.find((c) => c.name === name);
+    const connection = byAlias(name);
     if (connection && !admitEngine(connection.engine)) {
       throw { code: "unsupported", message: unsupportedEngineMessage(connection.engine), hint: null };
     }
@@ -279,13 +280,25 @@ export async function demoApi(): Promise<Api> {
   };
   const reportName = (name: string) => aliases.get(name) ?? name;
   const byConnection = (name: string) => all.find((r) => r?.snapshot.connection === reportName(name)) ?? null;
-  const reportForTarget = ({ name, preference_scope }: ReportConnection) => {
-    if (!preference_scope || knownConnection(name)?.preference_scope !== preference_scope) {
+  const savedConnection = ({ name, preference_scope }: SavedConnectionTarget, lookup = knownConnection) => {
+    const current = lookup(name);
+    if (!current) throw noConnection(name);
+    if (!preference_scope || current.preference_scope !== preference_scope) {
       throw { code: "query_failed", message: t("ui.scan_recovery.route_changed"), hint: null, detail: { "collection-stopped": "source-changed" } };
     }
-    return byConnection(name);
+    return current;
   };
-  const selectedReport = (target: ReportConnection, windowMinutes: number | null, population: NativeIdentity | null): Report | null => {
+  const editConnection = (target: SavedConnectionTarget, edit: (current: ConnectionInfo) => ConnectionInfo) => {
+    const current = savedConnection(target);
+    const updated = edit(current);
+    connections = connections.map((row) => row === current ? updated : row);
+    return updated;
+  };
+  const requirePasswordAuth = (current: ConnectionInfo) => {
+    if (current.auth !== "password") throw { code: "invalid_input", message: t("ui.demo_api.unsupported"), hint: null };
+  };
+  const reportForTarget = (target: SavedConnectionTarget) => byConnection(savedConnection(target).name);
+  const selectedReport = (target: SavedConnectionTarget, windowMinutes: number | null, population: NativeIdentity | null): Report | null => {
     const report = reportForTarget(target);
     if (!report || !samePopulation(report.snapshot.native_workload_selector ?? null, population)) return null;
     const request = report.snapshot.scan_request;
@@ -356,59 +369,41 @@ export async function demoApi(): Promise<Api> {
     },
     testConnection: unavailableNewConnection,
     addConnection: unavailableNewConnection,
-    setConnectionSettings: async (name, settings) => {
-      const current = knownConnection(name);
-      if (!current) throw noConnection(name);
+    setConnectionSettings: async (target, settings) => editConnection(target, (current) => {
       const validated = validateDemoSettings(current.engine, current.security, settings);
       const security = current.security && validated
         ? { ...current.security, settings: validated, effective_mode: validated.mode ?? current.security.default_mode }
         : current.security;
-      const updated = { ...current, environment: settings.environment, security };
-      connections = connections.map((connection) => connection.name === name ? updated : connection);
-      return updated;
-    },
+      return { ...current, environment: settings.environment, security };
+    }),
     testConnectionSettings: () => desktopOnly(t("ui.connection_settings.test")),
-    removeConnection: async (name) => {
-      if (!connections.some((c) => c.name === name)) return Promise.reject(noConnection(name));
-      connections = connections.filter((c) => c.name !== name);
+    removeConnection: async (target) => {
+      // Removing an orphaned connection does not require the engine to be installed.
+      const current = savedConnection(target, byAlias);
+      connections = connections.filter((row) => row !== current);
     },
-    renameConnection: async (old, next) => {
-      if (!/^[A-Za-z0-9._-]{1,64}$/.test(next)) return Promise.reject({ code: "invalid_input", message: t("ui.demo_api.invalid_name", { name: next }), hint: null });
-      if (connections.some((c) => c.name === next)) return Promise.reject({ code: "invalid_input", message: t("ui.demo_api.connection_exists", { name: next }), hint: null });
-      const current = knownConnection(old);
-      if (!current) return Promise.reject(noConnection(old));
-      aliases.set(next, reportName(old));
-      const renamed = { ...current, name: next };
-      connections = connections.map((c) => (c.name === old ? renamed : c));
-      return renamed;
-    },
+    renameConnection: async (target, next) => editConnection(target, (current) => {
+      if (!/^[A-Za-z0-9._-]{1,64}$/.test(next)) throw { code: "invalid_input", message: t("ui.demo_api.invalid_name", { name: next }), hint: null };
+      if (connections.some((c) => c.name === next)) throw { code: "invalid_input", message: t("ui.demo_api.connection_exists", { name: next }), hint: null };
+      aliases.set(next, reportName(current.name));
+      return { ...current, name: next };
+    }),
     discoverAzure: async (terms, signal) => publishDiscoveries(await sampleFor("azure", terms), signal),
     discoverAws: async (terms, regions, signal) => publishDiscoveries(
       (await sampleFor("aws", terms)).filter((d) => regions.length === 0 || regions.includes(d.region ?? "")), signal,
     ),
     // The demo's reports were worded when they were saved: the app's own words follow the language.
     setLanguage: async () => {},
-    validatePasswordTarget: async (name) => {
-      const current = knownConnection(name);
-      if (!current) return Promise.reject(noConnection(name));
-      if (current.auth !== "password") return Promise.reject({ code: "invalid_input", message: t("ui.demo_api.unsupported"), hint: null });
-    },
-    setPassword: async (name, password) => {
-      const current = knownConnection(name);
-      if (!current) return Promise.reject(noConnection(name));
-      if (!password) return Promise.reject({ code: "invalid_input", message: t("ui.demo_api.password_empty"), hint: null });
-      const updated = { ...current, has_secret: true };
-      connections = connections.map((c) => (c.name === name ? updated : c));
-      return updated;
-    },
-    setSsh: async (name, ssh) => {
-      const current = knownConnection(name);
-      if (!current) throw noConnection(name);
+    validatePasswordTarget: async (target) => requirePasswordAuth(savedConnection(target)),
+    setPassword: async (target, password) => editConnection(target, (current) => {
+      requirePasswordAuth(current);
+      if (!password) throw { code: "invalid_input", message: t("ui.demo_api.password_empty"), hint: null };
+      return { ...current, has_secret: true };
+    }),
+    setSsh: async (target, ssh) => editConnection(target, (current) => {
       if (ssh && connectFacts(current.engine).file) throw { code: "invalid_input", message: t("ui.demo_api.file_without_ssh"), hint: null };
-      const updated = sshTargets.update(current, ssh);
-      connections = connections.map((c) => c.name === name ? updated : c);
-      return updated;
-    },
+      return sshTargets.update(current, ssh);
+    }),
     testSsh: () => desktopOnly(t("ui.demo_api.test_ssh")),
     importCandidates: async (source) => {
       await new Promise((r) => setTimeout(r, 250));
@@ -719,20 +714,8 @@ export async function demoApi(): Promise<Api> {
     saveQuery: async (query) => demoSaved.put(query),
     deleteSavedQuery: async (name) => demoSaved.remove(name),
     savedQueryRan: async (name) => demoSaved.touch(name),
-    setAgentAccess: async (name, access) => {
-      const current = knownConnection(name);
-      if (!current) return Promise.reject(noConnection(name));
-      const updated = { ...current, agent_access: access };
-      connections = connections.map((c) => (c.name === name ? updated : c));
-      return updated;
-    },
-    setQueryLog: async (name, path) => {
-      const current = knownConnection(name);
-      if (!current) return Promise.reject(noConnection(name));
-      const updated = { ...current, query_log: path };
-      connections = connections.map((c) => (c.name === name ? updated : c));
-      return updated;
-    },
+    setAgentAccess: async (target, access) => editConnection(target, (current) => ({ ...current, agent_access: access })),
+    setQueryLog: async (target, path) => editConnection(target, (current) => ({ ...current, query_log: path })),
     openNativeEvents: () => desktopOnly(t("native_events.import.open")),
     openIncidentHistory: async (signal) => {
       if (!import.meta.env.DEV) return unsupported();

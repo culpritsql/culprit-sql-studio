@@ -46,7 +46,7 @@ test("A restored demo connection for an unknown engine is refused and can still 
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/src/views/Dashboard.tsx") dashboardLoads.push(request.url());
   });
-  await page.addInitScript(() => localStorage.setItem("culprit.last", "pg-demo"));
+  await page.addInitScript(() => localStorage.setItem("culprit.last.v2", JSON.stringify(["target", "eighth", "demo-pg-demo"])));
   const report = { ...pgDemo, snapshot: { ...pgDemo.snapshot, server: { ...pgDemo.snapshot.server, engine: "eighth" } } };
   await page.route(/\/fixtures\/demo\/pg-demo\.report\.json(?:\?|$)/, (route) =>
     route.fulfill({ contentType: "application/javascript", body: `export default ${JSON.stringify(report)};` }));

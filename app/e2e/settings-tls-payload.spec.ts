@@ -6,6 +6,7 @@ import type { ConnectionSettings } from "../src/gen/ConnectionSettings";
 import type { ConnectionSecurity } from "../src/gen/ConnectionSecurity";
 import type { NewConnection } from "../src/gen/NewConnection";
 import type { ParsedConnection } from "../src/gen/ParsedConnection";
+import type { SavedConnectionTarget } from "../src/lib/saved-target";
 import { formatMessage } from "../src/lib/message-format";
 
 const apiPath = "/src/lib/api.ts";
@@ -74,7 +75,7 @@ async function install(page: Page, fixture: Fixture = "normal", refusal?: Refusa
         case "set_connection_settings": {
           const settings = args!.settings as ConnectionSettings;
           recorded.edits.push(structuredClone(settings));
-          return await update(args!.name as string, settings) as T;
+          return await update(args!.target as SavedConnectionTarget, settings) as T;
         }
         default:
           throw new Error(`Unexpected connection command ${command}`);
@@ -86,7 +87,7 @@ async function install(page: Page, fixture: Fixture = "normal", refusal?: Refusa
     client.setConnectionSettings = adapter.setConnectionSettings;
     if (fixture === "normal" || fixture === "settings-refusal") {
       const row = (await connections()).find((row) => row.name === "pg-demo")!;
-      await update(row.name, { environment: row.environment, security: verified });
+      await update(row, { environment: row.environment, security: verified });
       await loadConnections();
     } else if (fixture === "legacy") {
       const loaded = await connections();

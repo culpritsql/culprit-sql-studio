@@ -1,4 +1,4 @@
-import type { ReportConnection } from "./api/reports";
+import type { SavedConnectionTarget } from "./saved-target";
 import type { ProviderAcquisitionReport } from "./acquisition";
 import type { Report } from "../gen/Report";
 import type { ScanRecoveryRoute } from "../gen/ScanRecoveryRoute";
@@ -29,10 +29,10 @@ export function retainReportState(state: ReportState): ReportState {
   }
 }
 
-type Context = { connections: readonly ReportConnection[]; active: string | null; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null };
+type Context = { connections: readonly SavedConnectionTarget[]; active: string | null; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null };
 type Update = { report: ReportState; finding?: string | null; selection?: ReportSelection };
 type Client = Pick<Api, "latestReport" | "reportAt" | "scan">;
-type Request = ReportSelection & { connection: ReportConnection; canPresent: () => boolean; current: () => boolean; acquisition?: ProviderAcquisitionReport; recovery?: ScanRecoveryRoute };
+type Request = ReportSelection & { connection: SavedConnectionTarget; canPresent: () => boolean; current: () => boolean; acquisition?: ProviderAcquisitionReport; recovery?: ScanRecoveryRoute };
 export type ScanErrorDisplay = { report: ReportState; nativeDetail: string };
 type ReadIntent = "open" | "refresh" | "reread";
 
@@ -42,12 +42,12 @@ function displayedScope(state: ConnectionContext, name: string): string | undefi
   return state.active === name ? state.connections.find((row) => row.name === name)?.preference_scope : undefined;
 }
 
-export function displayedConnection(state: ConnectionContext, name: string): ReportConnection | null {
+export function displayedConnection(state: ConnectionContext, name: string): SavedConnectionTarget | null {
   const scope = displayedScope(state, name);
   return scope ? { name, preference_scope: scope } : null;
 }
 
-export function stillDisplayed(state: ConnectionContext, target: ReportConnection): boolean {
+export function stillDisplayed(state: ConnectionContext, target: SavedConnectionTarget): boolean {
   return displayedScope(state, target.name) === target.preference_scope;
 }
 

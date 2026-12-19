@@ -11,10 +11,13 @@ use tauri::State;
 pub(crate) async fn set_agent_access(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: super::connections::SavedConnectionTarget,
     access: AgentAccess,
 ) -> Result<ConnectionInfo> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.set_agent_access(&name, access)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        target.select(&ws.connections())?.apply_edits([culprit_workspace::ConnectionEdit::AgentAccess(access)])
+    })
+    .await
 }
 /// Approval requests already announced to the person, so the dock/taskbar only asks for attention once per request.
 #[derive(Default)]

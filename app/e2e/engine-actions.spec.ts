@@ -38,8 +38,8 @@ async function installConnectionProbe(page: Page, held: boolean) {
       return { ...server, engine };
     };
     client.testConnection = async (_candidate, signal) => check(signal);
-    client.testConnectionSettings = async (_alias, _settings, signal) => check(signal);
-    client.testSsh = async (_alias, _settings, signal) => check(signal);
+    client.testConnectionSettings = async (_target, _settings, signal) => check(signal);
+    client.testSsh = async (_target, _settings, signal) => check(signal);
     client.addConnection = async () => { probe.saves++; return saved!; };
     client.setConnectionSettings = async () => { probe.saves++; return saved!; };
     client.setSsh = async () => { probe.saves++; return saved!; };
@@ -117,6 +117,52 @@ for (const [action, title, save] of [
     expect(await probeCounts(page)).toEqual({ tests: 1, saves: 0, aborted: false });
   });
 }
+
+test("a replacement under the same alias closes password and removal prompts", async ({ page }) => {
+  await page.goto("/");
+  const card = page.locator(".conn-card").filter({ hasText: "pg-demo" });
+  await expect(card).toHaveCount(1);
+  const refresh = (replace: boolean) => page.evaluate(async ({ path, replace }) => {
+    const { getState, setState } = await import(path) as typeof import("../src/lib/store");
+    setState({ connections: getState().connections.map((row) => row.name === "pg-demo" ? {
+      ...row, has_secret: false, preference_scope: replace ? crypto.randomUUID() : row.preference_scope,
+    } : row) });
+  }, { path: storePath, replace });
+  await refresh(false);
+  await cardAction(page, "pg-demo", "Set password");
+  const input = card.locator('input[type="password"]');
+  await input.fill("draft");
+  await refresh(true);
+  await expect(input).toHaveCount(0);
+  await cardAction(page, "pg-demo", "Remove");
+  const confirm = card.getByRole("button", { name: "Remove", exact: true });
+  await expect(confirm).toBeVisible();
+  await refresh(true);
+  await expect(confirm).toHaveCount(0);
+  await expect(card).toHaveCount(1);
+});
+
+test("the demo rejects stale mutation targets after an SSH retarget", async ({ page }) => {
+  await page.goto("/");
+  const result = await page.evaluate(async (path) => {
+    const client = await (await import(path) as typeof import("../src/lib/api")).api();
+    const before = (await client.connections()).find((row) => row.name === "pg-demo")!;
+    const after = await client.setSsh(before, { destination: "other-jump", port: null, identity_file: null });
+    const attempts = await Promise.allSettled([
+      client.validatePasswordTarget(before), client.setPassword(before, "draft"),
+      client.setConnectionSettings(before, { environment: "production" }),
+      client.setAgentAccess(before, "off"), client.setQueryLog(before, null),
+      client.setSsh(before, null), client.renameConnection(before, "orders"), client.removeConnection(before),
+    ]);
+    const current = (await client.connections()).find((row) => row.name === before.name);
+    return {
+      changed: before.preference_scope !== after.preference_scope,
+      rejected: attempts.every((attempt) => attempt.status === "rejected" && attempt.reason.detail?.["collection-stopped"] === "source-changed"),
+      unchanged: current === after,
+    };
+  }, apiPath);
+  expect(result).toEqual({ changed: true, rejected: true, unchanged: true });
+});
 
 for (const change of ["policy", "route"] as const) {
   test(`replacing a saved ${change} under the same alias retires its draft and pending Test`, async ({ page }) => {

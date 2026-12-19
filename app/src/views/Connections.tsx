@@ -6,6 +6,7 @@ import type { ConnectionSaveWarning } from "../gen/ConnectionSaveWarning";
 import { serverName } from "../lib/engines";
 import { environmentLabel, groupByEnvironment } from "../lib/environments";
 import { t } from "../lib/i18n";
+import { connectionDraftKey } from "../lib/saved-target";
 import { useStore, type ConnectionsPanel, takeConnectionsPanel } from "../lib/store";
 import { AddArchive } from "./archives/AddArchive";
 import { SavedArchives } from "./connections/SavedArchives";
@@ -98,7 +99,7 @@ export function Connections() {
               {environmentLabel(group.environment)}
             </div>
             <div className="conn-grid">
-              {group.items.map((c) => <ConnectionCard key={c.name} connection={c} />)}
+              {group.items.map((c) => <ConnectionCard key={connectionDraftKey(c)} connection={c} />)}
             </div>
           </section>
         ))}

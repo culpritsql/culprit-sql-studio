@@ -41,7 +41,8 @@ test("an unknown saved connection can be listed and removed without starting a r
   };
   try {
     client.connections = async () => saved;
-    client.removeConnection = async (name) => {
+    client.removeConnection = async ({ name, preference_scope }) => {
+      expect(preference_scope).toBe(unknown.preference_scope);
       removals.push(name);
       saved = saved.filter((connection) => connection.name !== name);
     };
@@ -58,7 +59,7 @@ test("an unknown saved connection can be listed and removed without starting a r
     expect(reportCalls).toBe(0);
     expect(getState().active).toBeNull();
     expect(getState().report).toEqual({ status: "unsupported-engine", engine: unknownEngine });
-    await removeConnection(unknown.name);
+    await removeConnection(unknown);
     await loadConnections();
     expect(removals).toEqual([unknown.name]);
     expect(getState().connections).toEqual([]);

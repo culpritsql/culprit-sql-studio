@@ -1,3 +1,4 @@
+import type { ConnectionInfo } from "../../../gen/ConnectionInfo";
 import { useRef, useState } from "react";
 import { errorMessage } from "../../../lib/api";
 import { t } from "../../../lib/i18n";
@@ -5,7 +6,8 @@ import { renameConnection } from "../../../lib/store";
 import { CardEditor } from "./CardEditor";
 
 /** The connection's name, edited in place: Enter or leaving the field saves, Escape keeps the old one. */
-export function RenameEditor({ name, onDone }: { name: string; onDone: () => void }) {
+export function RenameEditor({ connection, onDone }: { connection: ConnectionInfo; onDone: () => void }) {
+  const { name } = connection;
   const [alias, setAlias] = useState(name);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -16,7 +18,7 @@ export function RenameEditor({ name, onDone }: { name: string; onDone: () => voi
     if (alias === name) return onDone();
     setSaving(true);
     try {
-      await renameConnection(name, alias);
+      await renameConnection(connection, alias);
       onDone();
     } catch (e) {
       submitted.current = false;

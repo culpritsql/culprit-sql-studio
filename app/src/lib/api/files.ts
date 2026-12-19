@@ -1,3 +1,4 @@
+import { savedConnectionTarget, type SavedConnectionTarget } from "../saved-target";
 import type { Engine } from "../../gen/Engine";
 import type { NativeLogAnalysis } from "../../gen/NativeLogAnalysis";
 import type { IncidentHistoryReport } from "../../gen/IncidentHistoryReport";
@@ -13,7 +14,7 @@ export interface FilesApi {
   /** Copies a PNG of `area`, exactly as the window shows it, to the clipboard. Desktop app on macOS only. */
   screenshot(area: ScreenArea): Promise<void>;
   /** Pick that log in the system's file dialog (desktop only); null when the person cancelled. */
-  chooseQueryLog(name: string): Promise<ConnectionInfo | null>;
+  chooseQueryLog(target: SavedConnectionTarget): Promise<ConnectionInfo | null>;
   /** Explicit local OperationalSamples JSONL, structurally checked and never source-authenticated. */
   openIncidentHistory(signal?: AbortSignal): Promise<IncidentHistoryReport | null>;
   /** A selected exported XEvent XML artifact; no source connection or host-file path argument. */
@@ -30,7 +31,7 @@ export function desktopFiles(invoke: Invoke): FilesApi {
   return {
     saveFile: (name, contents) => invoke("save_file", { name, contents }),
     screenshot: (area) => invoke("screenshot", { area }),
-    chooseQueryLog: (name) => invoke("choose_query_log", { name }),
+    chooseQueryLog: (connection) => invoke("choose_query_log", { target: savedConnectionTarget(connection) }),
     openIncidentHistory: (signal) => history("open_incident_history", {}, signal),
     openNativeEvents: (signal) => events("open_native_events", {}, signal),
     chooseDatabaseFile: (engine) => invoke("choose_database_file", { engine }),

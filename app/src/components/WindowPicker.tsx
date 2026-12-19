@@ -2,7 +2,8 @@ import { CalendarClock, Check, ChevronDown } from "lucide-react";
 import { windowSpan } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
-import { setWindow, useStore, WINDOW_OPTIONS, type WindowMinutes } from "../lib/store";
+import { setWindow, useStore } from "../lib/store";
+import { WINDOW_OPTIONS, type WindowMinutes } from "../lib/report-preferences";
 import { usePickerMenu } from "../lib/use-picker-menu";
 
 const LABEL: Record<WindowMinutes, () => string> = {

@@ -28,6 +28,7 @@ function passwordFrom(input: string): string {
  * A pasted connection string works too; only its password is taken.
  */
 export function PasswordNeeded({ connection, message, nativeDetail }: { connection: ConnectionInfo; message: string; nativeDetail?: string }) {
+  const { name, preference_scope } = connection;
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,7 +39,7 @@ export function PasswordNeeded({ connection, message, nativeDetail }: { connecti
     setCanPrompt(false);
     setError(null);
     void (async () => {
-      const result = await requestPasswordPrompt(connection.name, await api());
+      const result = await requestPasswordPrompt({ name, preference_scope }, await api());
       if (!active) return;
       if (result.ok) {
         setCanPrompt(true);
@@ -49,7 +50,7 @@ export function PasswordNeeded({ connection, message, nativeDetail }: { connecti
     return () => {
       active = false;
     };
-  }, [connection.name]);
+  }, [name, preference_scope]);
 
   const save = async () => {
     const password = passwordFrom(value);
@@ -58,7 +59,7 @@ export function PasswordNeeded({ connection, message, nativeDetail }: { connecti
     setBusy(true);
     setError(null);
     try {
-      const saved = await (await api()).setPassword(connection.name, password);
+      const saved = await (await api()).setPassword(connection, password);
       setValue("");
       if (showCommittedEdit(connection, saved)) await scan();
     } catch (e) {
