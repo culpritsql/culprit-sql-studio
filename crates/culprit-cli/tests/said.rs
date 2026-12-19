@@ -56,7 +56,7 @@ fn run(home: &Home, args: &[&str], stdin: Option<&str>) -> String {
 }
 
 fn execute(home: &Home, args: &[&str], stdin: Option<&str>) -> Output {
-    let command = cli(home).args(args).env("NO_COLOR", "1").env_remove("CULPRIT_LANG");
+    let command = cli(home).current_dir(repo()).args(args).env("NO_COLOR", "1").env_remove("CULPRIT_LANG");
     match stdin {
         Some(text) => command.output_with_input(text.as_bytes()),
         None => command.output(),
@@ -290,7 +290,9 @@ fn reports_read_from_files_say_what_they_said() {
         commands.push(text(&["findings", "x", "--report", &file]));
         commands.push(text(&["top", "x", "--report", &file]));
         commands.push(text(&["indexes", &file]));
-        commands.push(text(&["dashboard", &file]));
+        // Follow-up commands quote their arguments. A relative path keeps checkout-specific
+        // spaces and platform separators out of those commands without hiding their quoting.
+        commands.push(text(&["dashboard", &format!("fixtures/{report}")]));
         commands.push(text(&["waits", "--file", &file]));
     }
     let (mssql, pg) = (fixture("mssql-demo.report.json"), fixture("pg-demo.report.json"));
@@ -304,7 +306,7 @@ fn reports_read_from_files_say_what_they_said() {
         mssql.clone(),
     ]);
     commands.push(vec!["--format".into(), "md".into(), "analyze".into(), pg.clone()]);
-    commands.push(vec!["--format".into(), "md".into(), "dashboard".into(), pg.clone()]);
+    commands.push(vec!["--format".into(), "md".into(), "dashboard".into(), "fixtures/pg-demo.report.json".into()]);
     commands.push(text(&["drift", &mssql, &fixture("mssql-demo-staging.report.json")]));
     commands.push(text(&["drift", &pg, &fixture("mysql-demo.report.json")]));
     let lint = "CREATE INDEX ix_orders_status ON orders (status); ALTER TABLE orders ADD COLUMN note text NOT NULL DEFAULT '';";

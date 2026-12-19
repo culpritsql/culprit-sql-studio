@@ -490,8 +490,6 @@ fn drift_indexes_dashboard_and_lint_use_the_same_alias_first_source_selection() 
     let dir = home("other-json-alias-collisions");
     let ws = saved_json_alias(dir.path());
     ws.set_agent_access(JSON_ALIAS, culprit_workspace::AgentAccess::Off).unwrap();
-    let control = "file-control.json";
-    fs::write(dir.path().join(control), FILE_REPORT).unwrap();
     let lint = "CREATE INDEX ix_orders_status ON orders (status);";
     let args = |name| {
         [
@@ -501,23 +499,24 @@ fn drift_indexes_dashboard_and_lint_use_the_same_alias_first_source_selection() 
             vec!["lint-sql", name, "--sql", lint],
         ]
     };
-    let run_plan = |name| {
-        args(name).map(|args| {
-            let reply = report_command(&dir, &args);
-            successful_json(&reply);
-            reply.stdout
-        })
-    };
+    let run_plan = |name| args(name).map(|args| successful_json(&report_command(&dir, &args)));
     let saved = run_plan(JSON_ALIAS);
-    let local = run_plan(control);
+    fs::write(dir.path().join(JSON_ALIAS), FILE_REPORT).unwrap();
+    assert_eq!(run_plan(JSON_ALIAS), saved);
+
+    // File dashboards carry the selected path in their follow-up commands. Compare each
+    // spelling with its own control so those commands still have to target the right file.
+    let relative = "./shop.json";
+    let absolute = dir.path().join(JSON_ALIAS);
+    let absolute = absolute.to_str().unwrap();
+    let local = run_plan(relative);
+    let by_absolute_path = run_plan(absolute);
+    assert!(local[2]["tiles"].as_array().unwrap().iter().any(|tile| tile["next"] == "culprit findings ./shop.json"));
     for (saved, local) in saved.iter().zip(&local) {
         assert_ne!(saved, local, "each command must distinguish the saved report from the file");
     }
-    fs::write(dir.path().join(JSON_ALIAS), FILE_REPORT).unwrap();
-    assert_eq!(run_plan(JSON_ALIAS), saved);
     let explicit = report_command(&dir, &["lint-sql", JSON_ALIAS, "--sql", lint, "--report", JSON_ALIAS]);
-    assert!(explicit.status.success());
-    assert_eq!(explicit.stdout, local[3]);
+    assert_eq!(successful_json(&explicit), local[3]);
 
     let path = ws.paths().connections_file();
     let store = fs::read_to_string(&path).unwrap();
@@ -528,13 +527,10 @@ fn drift_indexes_dashboard_and_lint_use_the_same_alias_first_source_selection() 
     for args in args(JSON_ALIAS) {
         assert!(failed_stderr(report_command(&dir, &args)).contains("connections.toml"));
     }
-    let absolute = dir.path().join(JSON_ALIAS);
-    for path in ["./shop.json", absolute.to_str().unwrap()] {
-        assert_eq!(run_plan(path), local, "an explicit report path bypasses the broken store");
-    }
+    assert_eq!(run_plan(relative), local, "an explicit relative path bypasses the broken store");
+    assert_eq!(run_plan(absolute), by_absolute_path, "an absolute path bypasses the broken store");
     let explicit = report_command(&dir, &["lint-sql", JSON_ALIAS, "--sql", lint, "--report", JSON_ALIAS]);
-    assert!(explicit.status.success());
-    assert_eq!(explicit.stdout, local[3]);
+    assert_eq!(successful_json(&explicit), local[3]);
 }
 
 #[test]

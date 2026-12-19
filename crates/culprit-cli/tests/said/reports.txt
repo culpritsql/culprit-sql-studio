@@ -110,67 +110,62 @@ Clean up (2)
              DROP INDEX [ix_products_sku] ON [shop].[products];
 
 Check the original report for limits on the available index evidence.
-$ culprit --format text dashboard <repo>/fixtures/mssql-demo.report.json
+$ culprit --format text dashboard fixtures/mssql-demo.report.json
 mssql-demo · SQL Server 2022 · [redacted]
 5 hours · local · scanned <age>
 
 Needs a look: Findings · High 3 · Medium 9 · Low 10 · Information and history 5
 
 ● Database time     Database time 6 min · Runs 71K · On CPU 27% · Covers 5 hours
-                    → culprit changes mssql-demo
 
 ● Findings          High 3 · Medium 9 · Low 10 · Information and history 5
-                    → culprit findings mssql-demo
+                    → culprit findings fixtures/mssql-demo.report.json
 
 ○ Top queries       Top query 34% · Top five 93% · Queries 16
                     · id 138
                     · id 263
                     · id 143
-                    → culprit top mssql-demo
+                    → culprit top fixtures/mssql-demo.report.json
 
 ● Where time goes   Recorded category time 2 min
                     · id 249
                     · id 249
                     · id 9
-                    → culprit waits mssql-demo
+                    → culprit waits --file fixtures/mssql-demo.report.json
 
 ○ Right now         For context
-                    → culprit live mssql-demo
 
 ● Health            Bad 0 · Watch 0 · Healthy 1
-                    → culprit waits mssql-demo
+                    → culprit waits --file fixtures/mssql-demo.report.json
 
 ○ Deadlocks         Not available here
-                    → culprit deadlocks mssql-demo
 
 ○ Indexes           To add 3 · To clean up 2 · Space back 27.1 MB · Tables to look at 0
                     · id 9
                     · id 8
-                    → culprit indexes mssql-demo
+                    → culprit indexes fixtures/mssql-demo.report.json
 
 ● Plans             Current plans 12 · With problems 5
                     · id 249
                     · id 7
                     · id 263
-                    → culprit explain mssql-demo --query-id 249
 
 ○ Storage           For context
-                    → culprit waits mssql-demo
+                    → culprit waits --file fixtures/mssql-demo.report.json
 
 ○ Connections       Not available here
-                    → culprit waits mssql-demo
+                    → culprit waits --file fixtures/mssql-demo.report.json
 
 ● Replication       Fine
-                    → culprit waits mssql-demo
+                    → culprit waits --file fixtures/mssql-demo.report.json
 
 ● Failing queries   Statements 3 · Unfinished runs 57
                     · id 246
                     · id 263
                     · id 161
-                    → culprit findings mssql-demo
+                    → culprit findings fixtures/mssql-demo.report.json
 
 ○ Query statistics  Queries 16 · All queries with plans 13 · Covers 5 hours · Locked checks 1
-                    → culprit doctor mssql-demo
 $ culprit --format text waits --file <repo>/fixtures/mssql-demo.report.json
 Where mssql-demo's database time goes · Query Store, last 5 hours
 
@@ -316,60 +311,55 @@ Clean up (2)
              DROP INDEX CONCURRENTLY public.products_sku_idx;
 
 Check the original report for limits on the available index evidence.
-$ culprit --format text dashboard <repo>/fixtures/pg-demo.report.json
+$ culprit --format text dashboard fixtures/pg-demo.report.json
 pg-demo · PostgreSQL 18.6 · [redacted]
 5 hours · local · scanned <age>
 
 Needs a look: Findings · High 0 · Medium 3 · Low 10 · Information and history 4
 
 ● Database time     Database time 3 min · Runs 12K · Covers 5 hours
-                    → culprit changes pg-demo
 
 ● Findings          High 0 · Medium 3 · Low 10 · Information and history 4
-                    → culprit findings pg-demo
+                    → culprit findings fixtures/pg-demo.report.json
 
 ○ Top queries       Top query 44% · Top five 75% · Queries 19
                     · id 9065391607317686058
                     · id 5308963031944094559
                     · id -3722457391793582113
-                    → culprit top pg-demo
+                    → culprit top fixtures/pg-demo.report.json
 
 ○ Where time goes   Recorded category time 12.6 s
                     · id -463560455567765064
-                    → culprit waits pg-demo
+                    → culprit waits --file fixtures/pg-demo.report.json
 
 ○ Right now         For context
-                    → culprit live pg-demo
 
 ○ Health            Bad 0 · Watch 0 · Healthy 0
-                    → culprit waits pg-demo
+                    → culprit waits --file fixtures/pg-demo.report.json
 
 ○ Deadlocks         Counted 1
-                    → culprit deadlocks pg-demo
 
 ● Indexes           To add 3 · To clean up 2 · Space back 13.6 MB · Tables to look at 0
                     · id 5308963031944094559
                     · id -3722457391793582113
-                    → culprit indexes pg-demo
+                    → culprit indexes fixtures/pg-demo.report.json
 
 ● Plans             Current plans 8 · With problems 2
                     · id 5308963031944094559
-                    → culprit explain pg-demo --query-id 5308963031944094559
 
 ○ Storage           Avg read 3 µs
-                    → culprit waits pg-demo
+                    → culprit waits --file fixtures/pg-demo.report.json
 
 ○ Connections       For context
-                    → culprit waits pg-demo
+                    → culprit waits --file fixtures/pg-demo.report.json
 
 ○ Replication       For context
-                    → culprit waits pg-demo
+                    → culprit waits --file fixtures/pg-demo.report.json
 
 ○ Failing queries   Not available here
-                    → culprit findings pg-demo
+                    → culprit findings fixtures/pg-demo.report.json
 
 ● Query statistics  Queries 19 · All queries with plans 12 · Covers 5 hours · Locked checks 1
-                    → culprit doctor pg-demo
 $ culprit --format text waits --file <repo>/fixtures/pg-demo.report.json
 Where pg-demo's database time goes · Statement timing from pg_stat_statements, the 5 hours since statistics were reset
 
@@ -470,58 +460,54 @@ Tables (1)
   [redacted].orders  Repeated full scans read this table. Compare the rows read with the rows the queries keep.
 
 Check the original report for limits on the available index evidence.
-$ culprit --format text dashboard <repo>/fixtures/mysql-demo.report.json
+$ culprit --format text dashboard fixtures/mysql-demo.report.json
 mysql-demo · MySQL 8.4.11 · [redacted]
 2 minutes · local · scanned <age>
 
 Needs a look: Findings · High 1 · Medium 2 · Low 10 · Information and history 1
 
 ○ Database time     Database time 5 min · Runs 40K · Covers 2 minutes
-                    → culprit changes mysql-demo
 
 ● Findings          High 1 · Medium 2 · Low 10 · Information and history 1
-                    → culprit findings mysql-demo
+                    → culprit findings fixtures/mysql-demo.report.json
 
 ○ Top queries       Top query 40% · Top five 98% · Queries 10
                     · id 4167fe7f2c20deb7
                     · id fc709554a9248878
                     · id 04cd7be9c366fadc
-                    → culprit top mysql-demo
+                    → culprit top fixtures/mysql-demo.report.json
 
 ○ Where time goes   Recorded time since start 1 min
                     · id 4167fe7f2c20deb7
-                    → culprit waits mysql-demo
+                    → culprit waits --file fixtures/mysql-demo.report.json
 
 ○ Right now         For context
-                    → culprit live mysql-demo
 
 ○ Health            Bad 0 · Watch 0 · Healthy 0
-                    → culprit waits mysql-demo
+                    → culprit waits --file fixtures/mysql-demo.report.json
 
 ○ Deadlocks         Not available here
-                    → culprit deadlocks mysql-demo
 
 ○ Indexes           To add 0 · To clean up 2 · Space back 10.9 MB · Tables to look at 1
-                    → culprit indexes mysql-demo
+                    → culprit indexes fixtures/mysql-demo.report.json
 
 ○ Plans             Current plans 8 · With problems 0
 
 ○ Storage           Avg log write 5 µs
-                    → culprit waits mysql-demo
+                    → culprit waits --file fixtures/mysql-demo.report.json
 
 ○ Connections       For context
-                    → culprit waits mysql-demo
+                    → culprit waits --file fixtures/mysql-demo.report.json
 
 ● Replication       Fine
-                    → culprit waits mysql-demo
+                    → culprit waits --file fixtures/mysql-demo.report.json
 
 ● Failing queries   Statements 2 · Unfinished runs 13
                     · id 4515abd524a46f37
                     · id fc709554a9248878
-                    → culprit findings mysql-demo
+                    → culprit findings fixtures/mysql-demo.report.json
 
 ● Query statistics  Queries 10 · All queries with plans 8 · Covers 2 minutes · Locked checks 1
-                    → culprit doctor mysql-demo
 $ culprit --format text waits --file <repo>/fixtures/mysql-demo.report.json
 Where mysql-demo's database time goes · performance_schema totals since MySQL started 80 minutes ago
 
@@ -612,7 +598,7 @@ Clean up (1)
              DROP INDEX IF EXISTS "main"."ix_orders_status_again";
 
 Check the original report for limits on the available index evidence.
-$ culprit --format text dashboard <repo>/fixtures/sqlite-demo.report.json
+$ culprit --format text dashboard fixtures/sqlite-demo.report.json
 sqlite-demo · SQLite · [redacted]
 90 minutes · development · scanned <age>
 
@@ -621,13 +607,13 @@ Needs a look: Findings · High 1 · Medium 0 · Low 4
 ○ Database time     Database time 44.4 s · Runs 3.5K · Covers 90 minutes
 
 ● Findings          High 1 · Medium 0 · Low 4
-                    → culprit findings sqlite-demo
+                    → culprit findings fixtures/sqlite-demo.report.json
 
 ○ Top queries       Top query 50% · Top five 100% · Queries 7
                     · id c1b0de997fac4faa
                     · id 3c81e035bd6f73fa
                     · id 500217f7b40055be
-                    → culprit top sqlite-demo
+                    → culprit top fixtures/sqlite-demo.report.json
 
 ○ Where time goes   Not available here
 
@@ -639,7 +625,7 @@ Needs a look: Findings · High 1 · Medium 0 · Low 4
 
 ● Indexes           To add 2 · To clean up 1 · Space back 3.5 MB · Tables to look at 0
                     · id 500217f7b40055be
-                    → culprit indexes sqlite-demo
+                    → culprit indexes fixtures/sqlite-demo.report.json
 
 ○ Plans             Current plans 5 · With problems 0
 
@@ -650,7 +636,7 @@ Needs a look: Findings · High 1 · Medium 0 · Low 4
 ● Replication       Fine
 
 ○ Failing queries   Not available here
-                    → culprit findings sqlite-demo
+                    → culprit findings fixtures/sqlite-demo.report.json
 
 ● Query statistics  Queries 7 · All queries with plans 5 · Covers 90 minutes · Locked checks 0
 $ culprit --format text waits --file <repo>/fixtures/sqlite-demo.report.json
@@ -690,54 +676,51 @@ Index advisor · yugabyte-demo  index usage counters unavailable
 Nothing to add or clean up.
 
 Check the original report for limits on the available index evidence.
-$ culprit --format text dashboard <repo>/fixtures/yugabyte-demo.report.json
+$ culprit --format text dashboard fixtures/yugabyte-demo.report.json
 yugabyte-demo · YugabyteDB 2026.1.2.0-b0 (YSQL PostgreSQL 15.12) · [redacted]
 1 minute · local · scanned <age>
 
 Needs a look: Query statistics · Queries 5 · All queries with plans 5 · Covers 1 minute · Locked checks 3
 
 ○ Database time     Database time 537 ms · Runs 130 · Covers 1 minute
-                    → culprit changes yugabyte-demo
 
 ○ Findings          High 0 · Medium 0 · Low 4 · Information and history 1
-                    → culprit findings yugabyte-demo
+                    → culprit findings fixtures/yugabyte-demo.report.json
 
 ○ Top queries       Top query 47% · Top five 100% · Queries 5
                     · id 8345917977273313509
                     · id 466454478821061062
                     · id 4357247400045295631
-                    → culprit top yugabyte-demo
+                    → culprit top fixtures/yugabyte-demo.report.json
 
 ○ Where time goes   Retained observations 720 · Sample weight 720
-                    → culprit waits yugabyte-demo
+                    → culprit waits --file fixtures/yugabyte-demo.report.json
 
 ○ Right now         For context
-                    → culprit live yugabyte-demo
 
 ○ Health            Nodes with measurements 1 · Nodes expected 1
-                    → culprit waits yugabyte-demo
+                    → culprit waits --file fixtures/yugabyte-demo.report.json
 
 ○ Deadlocks         Not available here
 
 ● Indexes           To add 0 · To clean up 0 · Space back 0 B · Tables to look at 0
-                    → culprit indexes yugabyte-demo
+                    → culprit indexes fixtures/yugabyte-demo.report.json
 
 ○ Plans             Current plans 5 · With problems 0
 
 ○ Storage           Not available here
-                    → culprit waits yugabyte-demo
+                    → culprit waits --file fixtures/yugabyte-demo.report.json
 
 ○ Connections       Not available here
-                    → culprit waits yugabyte-demo
+                    → culprit waits --file fixtures/yugabyte-demo.report.json
 
 ○ Replication       Not available here
-                    → culprit waits yugabyte-demo
+                    → culprit waits --file fixtures/yugabyte-demo.report.json
 
 ○ Failing queries   Retained records 25
-                    → culprit findings yugabyte-demo
+                    → culprit findings fixtures/yugabyte-demo.report.json
 
 ● Query statistics  Queries 5 · All queries with plans 5 · Covers 1 minute · Locked checks 3
-                    → culprit doctor yugabyte-demo
 $ culprit --format text waits --file <repo>/fixtures/yugabyte-demo.report.json
 yugabyte-demo's retained active-task samples · [redacted]; retained observations 2026-10-23T21:02:32.797443Z to 2026-10-24T06:47:07.261143Z
 
@@ -901,7 +884,7 @@ PostgreSQL 18.6 · database `[redacted]` · Sun Oct 11 11:54 UTC
 | 15 | Information | … | … | `replica-lag:[redacted]` |
 | 16 | History | … | … | `heavy-query:4911431806993420100` |
 | 17 | History | … | … | `heavy-query:-8886085649470066503` |
-$ culprit --format md dashboard <repo>/fixtures/pg-demo.report.json
+$ culprit --format md dashboard fixtures/pg-demo.report.json
 ## pg-demo · PostgreSQL 18.6
 
 _5 hours; scanned Sun Oct 11 11:54 UTC_
