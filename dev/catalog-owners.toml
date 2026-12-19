@@ -1118,6 +1118,7 @@ keys = [
   "provider.sqlite.result.blob",
   "provider.sqlite.settings.partial",
   "provider.sqlite.statistics.not_analyzed",
+  "provider.sqlite.triggers.unknown_events",
 ]
 
 [owners."engine.yugabyte.knowledge"]

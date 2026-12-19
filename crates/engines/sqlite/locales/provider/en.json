@@ -32,6 +32,7 @@
   "provider.sqlite.source.sizes": "table and index sizes",
   "provider.sqlite.source.wal_file": "WAL sidecar file size (metadata only)",
   "provider.sqlite.statistics.not_analyzed": "The file has no sqlite_stat1 table; ANALYZE has not recorded planner statistics.",
+  "provider.sqlite.triggers.unknown_events": "Some trigger definitions did not identify a triggering event. Their names are retained without assigning them to writes.",
   "provider.sqlite.wal.journal_mode_unknown": "The journal mode was unavailable, so WAL file health could not be assessed.",
   "provider.sqlite.wal.not_wal": "The database is not using WAL journal mode.",
   "provider.sqlite.wal.unreadable": "WAL file size could not be read; no file contents were inspected."

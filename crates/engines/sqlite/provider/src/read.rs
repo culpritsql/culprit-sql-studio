@@ -99,10 +99,8 @@ impl FileReader {
         + Send
         + 'static,
     ) -> Result<T> {
-        self.partial_coverage();
-        let mut accounting = FileAccounting::with_grammar(u32::MAX, self.grammar);
-        let observation = self.observer.as_ref().map(|observer| accounting.observe(observer.reader_started()));
-        self.owned(budget, accounting, observation, operation).await
+        let accounting = FileAccounting::with_grammar(u32::MAX, self.grammar);
+        self.owned(budget, accounting, self.observer.as_deref(), operation).await
     }
     pub(crate) async fn with_accounting<T: Send + 'static>(
         &self,
@@ -112,14 +110,13 @@ impl FileReader {
     ) -> Result<T> {
         // This caller-supplied recorder may outlive/reuse several file operations. Never register copies as
         // independent normal readers or pretend its earlier counts belong to this invocation.
-        self.partial_coverage();
         self.owned(budget, accounting, None, move |conn, path, _, accounting| operation(conn, path, accounting)).await
     }
     async fn owned<T: Send + 'static>(
         &self,
         budget: Duration,
-        accounting: FileAccounting,
-        observation: Option<StatementSettlement>,
+        mut accounting: FileAccounting,
+        observer: Option<&dyn FileReadObserver>,
         operation: impl FnOnce(&mut Connection, &std::path::Path, limits::OperationHandle, FileAccounting) -> Result<T>
         + Send
         + 'static,
@@ -138,6 +135,8 @@ impl FileReader {
             .map_err(|_| crate::execution_unavailable())?;
         let caller = self.fence.start_work()?;
         let worker = self.fence.start_work()?;
+        self.partial_coverage();
+        let observation = observer.map(|observer| accounting.observe(observer.reader_started()));
         let interruption = Interruption::default();
         let cancellation = CancelOnDrop(interruption.clone());
         let path = self.path.clone();
@@ -264,16 +263,39 @@ mod tests {
         drop(Connection::open(&path).unwrap());
         path
     }
+    #[derive(Default)]
+    struct Observed {
+        starts: std::sync::atomic::AtomicUsize,
+        receipts: Arc<Mutex<Vec<SourceShutdown>>>,
+    }
+
+    impl FileReadObserver for Observed {
+        fn partial_coverage(&self) {}
+
+        fn reader_started(&self) -> FileReadObservation {
+            self.starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let receipts = self.receipts.clone();
+            FileReadObservation {
+                checkpoint: Arc::new(|_, _| {}),
+                settle: Box::new(move |shutdown| receipts.lock().unwrap().push(shutdown)),
+            }
+        }
+    }
+
     #[tokio::test]
     async fn queued_deadline_starts_no_sql_and_does_not_fence_the_owner() {
+        use std::sync::atomic::Ordering;
         let path = fixture();
-        let reader = FileReader::new(path.clone());
+        let observed = Arc::new(Observed::default());
+        let reader = FileReader::with_observer(path.clone(), crate::DRIVER.owner().grammar(), Some(observed.clone()));
         let permit = reader.worker.acquire().await.unwrap();
         let result = reader
             .execute(Duration::from_millis(10), |_, _| -> Result<()> { panic!("queued expired work cannot start") })
             .await;
         assert!(result.is_err());
         assert_eq!(reader.shutdown(), SourceShutdown::Quiescent);
+        assert_eq!(observed.starts.load(Ordering::SeqCst), 0);
+        assert!(observed.receipts.lock().unwrap().is_empty());
         drop(permit);
         reader
             .execute(Duration::from_secs(1), |conn, _| {
@@ -282,6 +304,8 @@ mod tests {
             })
             .await
             .unwrap();
+        assert_eq!(observed.starts.load(Ordering::SeqCst), 1);
+        assert_eq!(*observed.receipts.lock().unwrap(), [SourceShutdown::Quiescent]);
         std::fs::remove_file(path).unwrap();
     }
     #[tokio::test]

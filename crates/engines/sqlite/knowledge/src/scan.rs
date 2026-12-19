@@ -1,10 +1,14 @@
 //! Assemble a portable scan and the native sample from one held read-only file session.
+mod pragmas;
+mod triggers;
+
 use culprit_model::catalog::options;
+use pragmas::FilePragmas;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use culprit_model::{
     Capability, Counter, Coverage, DatabaseIdentity, DatabaseLocation, Error, Result, ServerInfo, UtcInstant,
-    catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
+    catalog::{ColumnInfo, ForeignKey, IndexStat, TableStat},
     i18n::Message,
     snapshot::{Environment, SnapshotBase, SnapshotBaseFields},
     snapshot_options::SnapshotOptions,
@@ -13,9 +17,9 @@ use culprit_model::{
 use crate::{
     ID,
     catalog::{self, ColumnRow, ForeignKeyRow, IndexOrigin, IndexRow, ObjectKind, SchemaRow, optional, value},
-    file::{self, CLOCK_SQL, DBSTAT, DBSTAT_PROBE, FilePragma, JournalMode, PragmaValue, full_file_budget_ms},
+    file::{self, CLOCK_SQL, DBSTAT, FilePragma},
     invalid,
-    reads::{CATALOG_SOURCE, SETTINGS_SOURCE, SIZES_SOURCE, STAT_SOURCE, STATISTICS_SOURCE, WAL_SOURCE},
+    reads::{CATALOG_SOURCE, SIZES_SOURCE, STAT_SOURCE, STATISTICS_SOURCE},
     session::{NativeRow, Session},
 };
 
@@ -68,29 +72,7 @@ pub(crate) fn pragma(session: &mut impl Session, key: FilePragma) -> Result<Stri
     scalar(session, &key.sql())
 }
 
-fn database_bytes(session: &mut impl Session) -> Option<Counter> {
-    let mut count = |key: FilePragma| {
-        let PragmaValue::Count(count) = key.parse(&pragma(session, key).ok()?).ok()? else { return None };
-        Some(count.get())
-    };
-    count(FilePragma::PageCount)?.checked_mul(count(FilePragma::PageSize)?).map(Counter::new)
-}
-
-fn whole_file_budget(session: &mut impl Session) -> std::result::Result<u32, Message> {
-    if session.query(DBSTAT_PROBE, &[]).is_err() {
-        return full_file_budget_ms(false, None, JournalMode::Delete);
-    }
-    let Some(bytes) = database_bytes(session) else {
-        return full_file_budget_ms(true, None, JournalMode::Delete);
-    };
-    let mode = pragma(session, FilePragma::JournalMode)
-        .ok()
-        .and_then(|mode| JournalMode::parse(&mode).ok())
-        .unwrap_or(JournalMode::Delete);
-    full_file_budget_ms(true, Some(bytes), mode)
-}
-
-fn server_info(session: &mut impl Session, database: String) -> ServerInfo {
+fn server_info(session: &mut impl Session, database: String, measurements: &FilePragmas) -> ServerInfo {
     ServerInfo {
         engine: ID,
         product: "SQLite".into(),
@@ -99,7 +81,7 @@ fn server_info(session: &mut impl Session, database: String) -> ServerInfo {
         cloud: None,
         platform: None,
         database,
-        database_size_bytes: database_bytes(session).map(|bytes| bytes.get() as f64),
+        database_size_bytes: measurements.database_bytes().map(|bytes| bytes.get() as f64),
         started_at: None,
         read_only_session: true,
         capabilities: Vec::new(),
@@ -110,9 +92,11 @@ fn server_info(session: &mut impl Session, database: String) -> ServerInfo {
 pub fn probe(session: &mut impl Session, database: String) -> ServerInfo {
     let mut coverage = Coverage::default();
     let stat1 = coverage.read(&STATISTICS_SOURCE, catalog::exists(session, STAT_SOURCE));
-    record_capabilities(&mut coverage, stat1.unwrap_or(false), whole_file_budget(session).map(|_| ()));
+    let measurements =
+        FilePragmas::read(session, [FilePragma::JournalMode, FilePragma::PageSize, FilePragma::PageCount]);
+    record_capabilities(&mut coverage, stat1.unwrap_or(false), measurements.whole_file_budget(session).map(|_| ()));
     let (have, missing, _) = coverage.finish();
-    ServerInfo { capabilities: have, missing, ..server_info(session, database) }
+    ServerInfo { capabilities: have, missing, ..server_info(session, database, &measurements) }
 }
 
 pub fn acquire(
@@ -127,7 +111,8 @@ pub fn acquire(
     let objects = catalog::objects(session)?;
     let table_count = objects.iter().filter(|row| row.kind == ObjectKind::Table).count();
     coverage.completed(&CATALOG_SOURCE, table_count);
-    let (sizes, measured_rows, whole) = match whole_file_budget(session).and_then(|budget| {
+    let measurements = FilePragmas::read(session, FilePragma::ALL);
+    let (sizes, measured_rows, whole) = match measurements.whole_file_budget(session).and_then(|budget| {
         let rows = session.read_whole_file(DBSTAT, budget)?;
         object_sizes(&objects, &rows).map_err(|error| {
             culprit_model::message!("provider.sqlite.sizes.reading_stopped", error = error.message_source())
@@ -243,42 +228,12 @@ pub fn acquire(
         }
     }
     let keys = resolve_foreign_keys(&tables, &raw_columns_by_table, raw_foreign_keys_by_table);
-    if let Err(error) = attach_triggers(session, &mut tables) {
+    if let Err(error) = attach_triggers(session, &mut tables, &mut coverage) {
         coverage.source_failed(&CATALOG_SOURCE, &error);
     }
 
-    let settings: Vec<_> = FilePragma::ALL
-        .into_iter()
-        .filter_map(|key| {
-            pragma(session, key).ok().map(|value| Setting {
-                name: key.name().into(),
-                value,
-                default_value: None,
-                scope: "file".into(),
-            })
-        })
-        .collect();
-    if settings.len() == FilePragma::ALL.len() {
-        coverage.completed(&SETTINGS_SOURCE, settings.len());
-    } else {
-        coverage.partial(&SETTINGS_SOURCE, pragmas_partial());
-    }
-    let server = server_info(session, database.clone());
-    let wal =
-        match pragma(session, FilePragma::JournalMode).ok().as_deref().and_then(|mode| JournalMode::parse(mode).ok()) {
-            Some(JournalMode::Wal) => Some(file::SqliteFileHealth {
-                wal_bytes: coverage.read(&WAL_SOURCE, session.wal_bytes()).map(|bytes| bytes.get() as f64),
-                before: None,
-            }),
-            _ if settings.iter().any(|setting| setting.name == FilePragma::JournalMode.name()) => {
-                coverage.not_applicable(&WAL_SOURCE, culprit_model::message!("provider.sqlite.wal.not_wal"));
-                None
-            }
-            _ => {
-                coverage.source_failed(&WAL_SOURCE, &Error::internal(journal_mode_unknown()));
-                None
-            }
-        };
+    let server = server_info(session, database.clone(), &measurements);
+    let (settings, wal) = measurements.project(session, &mut coverage);
     let identity = match identity {
         Some(mut selected) => {
             selected.database = database;
@@ -361,52 +316,23 @@ fn object_sizes(objects: &[SchemaRow], rows: &[NativeRow]) -> Result<ObjectMeasu
     ))
 }
 
-fn attach_triggers(session: &mut impl Session, tables: &mut [TableStat]) -> Result<()> {
+fn attach_triggers(session: &mut impl Session, tables: &mut [TableStat], coverage: &mut Coverage) -> Result<()> {
+    let mut incomplete = false;
     let rows = session.query(catalog::TRIGGERS, &[])?;
     for row in rows {
         let (name, tbl, sql) = (value(&row, 0)?, value(&row, 1)?, optional(&row, 2)?);
-        let event_words: Vec<String> = sql
-            .map(|s| {
-                let u = s.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_uppercase();
-                let before_on = u.rfind(" ON ").map_or(u.as_str(), |i| &u[..i]);
-                let after_timing: String = [" INSTEAD OF ", " BEFORE ", " AFTER "]
-                    .into_iter()
-                    .find_map(|kw| before_on.find(kw).map(|i| before_on[i + kw.len()..].to_string()))
-                    .unwrap_or_else(|| {
-                        let words: Vec<&str> = before_on.split_whitespace().collect();
-                        if let Some(trig_idx) = words.iter().position(|w| *w == "TRIGGER") {
-                            let mut start = trig_idx + 1;
-                            if words.get(start..start + 3) == Some(&["IF", "NOT", "EXISTS"]) {
-                                start += 3;
-                            }
-                            start = (start + 1).min(words.len());
-                            return words[start..].join(" ");
-                        }
-                        before_on.to_string()
-                    });
-                let without_of = after_timing.split(" OF ").next().unwrap_or(&after_timing);
-                without_of.split_whitespace().map(str::to_string).collect()
-            })
-            .unwrap_or_default();
-        let mut events = String::new();
-        if event_words.iter().any(|w| w == "INSERT") {
-            events.push('I');
+        let mut matching = tables.iter_mut().filter(|t| t.schema == "main" && t.name.eq_ignore_ascii_case(tbl));
+        if let (Some(t), None) = (matching.next(), matching.next()) {
+            let event = sql.and_then(triggers::event);
+            t.storage
+                .get_or_insert_with(culprit_model::catalog::TableStorage::default)
+                .options
+                .push(options::trigger(name, event.unwrap_or_default()));
+            incomplete |= event.is_none();
         }
-        if event_words.iter().any(|w| w == "DELETE") {
-            events.push('D');
-        }
-        if event_words.iter().any(|w| w == "UPDATE") {
-            events.push('U');
-        }
-        if !events.is_empty() {
-            let mut matching = tables.iter_mut().filter(|t| t.schema == "main" && t.name.eq_ignore_ascii_case(tbl));
-            if let (Some(t), None) = (matching.next(), matching.next()) {
-                t.storage
-                    .get_or_insert_with(culprit_model::catalog::TableStorage::default)
-                    .options
-                    .push(options::trigger(name, &events));
-            }
-        }
+    }
+    if incomplete {
+        coverage.partial(&CATALOG_SOURCE, culprit_model::message!("provider.sqlite.triggers.unknown_events"));
     }
     Ok(())
 }

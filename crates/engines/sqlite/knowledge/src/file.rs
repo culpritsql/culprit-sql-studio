@@ -56,13 +56,18 @@ impl FilePragma {
     }
 
     pub fn setting(self, value: String) -> Result<culprit_model::catalog::Setting> {
-        self.parse(&value)?;
-        Ok(culprit_model::catalog::Setting {
+        self.measure(value).map(|(setting, _)| setting)
+    }
+
+    pub(crate) fn measure(self, value: String) -> Result<(culprit_model::catalog::Setting, PragmaValue)> {
+        let measured = self.parse(&value)?;
+        let setting = culprit_model::catalog::Setting {
             name: self.name().into(),
             value,
             default_value: None,
             scope: "file".into(),
-        })
+        };
+        Ok((setting, measured))
     }
 
     pub fn sql(self) -> String {

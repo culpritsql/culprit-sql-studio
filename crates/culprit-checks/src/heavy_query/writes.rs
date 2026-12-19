@@ -60,13 +60,34 @@ fn target_table_triggers(table: &TableStat, verb: &str) -> Option<(String, Trigg
         _ => return None,
     };
     let storage = table.storage.as_ref()?;
-    let mut names: Vec<String> = storage
-        .parsed_options()
+    let names = trigger_names(storage.parsed_options(), wanted);
+    (!names.is_empty()).then_some((table.name.clone(), event, names))
+}
+
+/// An empty event suffix preserves a known trigger with unknown events. It cannot prove a particular write fires it.
+fn trigger_names(options: culprit_model::catalog::TableOptions<'_>, wanted: &[char]) -> Vec<String> {
+    let mut names: Vec<String> = options
         .triggers()
-        .filter(|(_, events)| events.is_empty() || wanted.iter().any(|w| events.contains(*w)))
+        .filter(|(_, events)| wanted.iter().any(|w| events.contains(*w)))
         .map(|(name, _)| name.to_string())
         .collect();
     names.sort();
     names.dedup();
-    (!names.is_empty()).then_some((table.name.clone(), event, names))
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::trigger_names;
+    use culprit_model::catalog::{TableOptions, options::trigger};
+
+    #[test]
+    fn a_trigger_with_unknown_events_proves_no_write_association() {
+        let options = [trigger("unknown", ""), trigger("orders", "U"), trigger("mixed", "IDU")];
+        let table = TableOptions::new(&options);
+        assert_eq!(trigger_names(table, &['U']), ["mixed", "orders"]);
+        assert_eq!(trigger_names(table, &['I']), ["mixed"]);
+        assert!(trigger_names(TableOptions::new(&options[..1]), &['I', 'U', 'D']).is_empty());
+        assert!(trigger_names(TableOptions::default(), &['I']).is_empty());
+    }
 }

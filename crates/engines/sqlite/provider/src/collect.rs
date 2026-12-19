@@ -332,7 +332,7 @@ mod tests {
              END;
              CREATE TRIGGER trg_delete_flag AFTER UPDATE OF is_deleted ON orders
              BEGIN
-               INSERT INTO audit_log(msg) VALUES ('deleted');
+               INSERT INTO audit_log(id, msg) VALUES (NEW.id, 'deleted') ON CONFLICT(id) DO NOTHING;
              END;",
         )
         .unwrap();
