@@ -14,10 +14,18 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
+from boundary_archive import verify_archive_http, verify_archive_presentation
+from boundary_cargo import MODEL_PACKAGE, dependency_entries, resolved_dependency_entries
+from boundary_native import verify_native_spec_boundary
+from boundary_portable import (
+    PROFILE_MODULE, PROFILE_PORTABLE_INPUTS, PROFILE_RECORDS, PROFILE_SURFACE_TYPES, profile_model_names,
+    profile_site, verify_owner_profile, verify_owner_statics, verify_profile_consumers, verify_profile_literals,
+)
 from boundary_driver_reads import verify_driver_reads
 from boundary_pgwire import verify_pgwire_drivers
 from boundary_rust import (
     ATTR, BRACES, BRACKETS, DECL, FOLLOWING_ATTRIBUTE, MOD, PARENTHESES, PATH, PATH_ATTR, RUST_TOKENS, TEST_ATTR, USE,
+    INHERENT_IMPL, RUST_FUNCTION, TYPE_ALIAS, alias_type, function_params_end, location, return_type, type_boundary,
     RustNames, RustSources, after_balanced, blank_ranges, cfg_without_tests, comma_separated, containing_block,
     import_paths, item_end, manifest_site, mask_tokens, module_item_surface, module_surface, modules_in_file,
     path_parts, production_source, rust_ascii_string, rust_string_literals, without_doc_attributes,
@@ -60,7 +68,6 @@ ROSTER_PACKAGE = "culprit-portable-roster"
 FAMILY_PACKAGE = "culprit-postgres-family-portable"
 FAMILY_PATH = Path("crates/engines/postgres-family/portable")
 FAMILY_CLIENTS = {"postgres", "yugabyte"}
-MODEL_PACKAGE = "culprit-model"
 
 
 def roster_manifest(root):
@@ -2580,11 +2587,6 @@ def declared_check_id(body, constant_value):
     return literal or constant_value(constant)
 
 
-def location(path, body, offset, description):
-    line = body.count("\n", 0, offset) + 1
-    return f"{path.as_posix()}:{line} {description}"
-
-
 def analysis_sources(crates):
     for source in (crates / "culprit-core/src/analysis", crates / "culprit-checks/src"):
         if source.is_dir():
@@ -2613,12 +2615,6 @@ def check_registrations(path, syntax, *, source=None, offset=0):
             raise RuntimeError(location(path, source or syntax, position, f"duplicate registered check {owner}"))
         registered[owner] = position, declaration[2] is not None
     return registered
-
-
-LIFETIME_PARAMETERS = r"<\s*'\w+(?:\s*,\s*'\w+)*\s*,?\s*>"
-INHERENT_IMPL = re.compile(
-    rf"\bimpl(?:\s*{LIFETIME_PARAMETERS}\s*|\s+)({PATH.pattern})(?:\s*{LIFETIME_PARAMETERS})?\s*\{{"
-)
 
 
 # Only an ID immediately consumed by the declaration itself is a construction site.
@@ -3197,31 +3193,9 @@ MODEL_ITEM = re.compile(r"\b(enum|struct)\s+([A-Z]\w*)\s*(?:<[^;{]*?>\s*)?(?:whe
 MEMBER_START = re.compile(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:r#)?(\w+)")
 # Serialized field names may use snake_case, kebab-case or camelCase.
 ENGINE_FIELD = re.compile(rf"(?i:{ENGINE_PATTERN})(?=[_-]|[A-Z])")
-RETURN_ARROW = re.compile(r"\s*->\s*")
-RUST_FUNCTION = re.compile(r"\bfn\s+(?:r#)?(\w+)\s*(?=[<(])")
-TYPE_ALIAS = re.compile(r"\btype\s+(?:r#)?(\w+)\b")
-TYPE_DELIMITERS = re.compile(r"->|(?<!#)\bwhere\b|[()\[\]{}<>=;]")
-TYPE_GROUPS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
 SPEC_RESULT_TRAITS = {("engines", "native"): "NativeEngineSpec"}
 PRIMITIVE_TYPES = set("bool char str f32 f64 i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize".split())
 PORTABLE_STD_TYPES = {"Option": "option", "String": "string", "Vec": "vec", "Result": "result", "Box": "boxed"}
-# Direct record, callback and accessor types on the Profile. Concrete aliases are followed below.
-PROFILE_SURFACE_TYPES = {
-    "Ability", "AdviceFragment", "AdviceFragmentSet", "AdviceRelation", "AdviceSql", "AdviceSyntax", "CatalogKey", "CheckSupport", "CleanupEvidence", "Connect", "ConnectionChurnSpec",
-    "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "CounterStartOverride", "CoverageInput", "DateCastIndexUse",
-    "Dialect", "EngineAbilities", "EngineId", "DatabaseProduct", "SqlSyntax",
-    "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexWriteAccounting", "LockHistory",
-    "LeadingWildcardAdvice", "MeasurementScope", "Message", "NonSargableAdviceInput", "OnlineIndexDdlKind",
-    "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail", "PlanSpillAdvice",
-    "StatisticsAdviceFn", "StatisticsAdviceInput", "ValidateSessionGeneration", "AllowsRedirectTarget", "BlockingLockKind",
-    "QueryLogDecoder",
-    "PlanCatalogNumbers", "PlanCoverageWording", "PlanFlavorLabel", "PlanQueryWork", "QueryFamilyGrouping", "Refusal",
-    "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionActivity", "SessionIdFormat", "SettingChange", "SettingValue",
-    "SignalRule", "SignalScope", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage", "WaitScope",
-    "WaitSampling",
-}
-
-
 def serde_member_names(body, syntax):
     """Read the wire names of a declared member from literal-visible serde metadata, including cfg_attr."""
     for serde in re.finditer(r"\bserde\s*\(", syntax):
@@ -3267,55 +3241,6 @@ def generic_type_parameters(module):
             if name := re.match(r"\s*(?:const\s+)?(\w+)", param):
                 params.add(name[1])
         yield (*module.name, decl[1]), params
-
-
-def type_boundary(syntax, start, stops):
-    """Find an outer type delimiter in already masked Rust syntax."""
-    angles = 0
-    skip = start
-    for token in TYPE_DELIMITERS.finditer(syntax, start):
-        if token.start() < skip:
-            continue
-        spelling = token[0]
-        if not angles and spelling in stops:
-            if spelling == "{" and re.search(r"\w\s*!\s*$", syntax[start:token.start()]):
-                break  # The brace belongs to a type macro, not a function body.
-            return token
-        if spelling in TYPE_GROUPS:
-            skip = after_balanced(syntax, token.end(), TYPE_GROUPS[spelling], spelling)
-        elif spelling == "<":
-            angles += 1
-        elif spelling == ">" and angles:
-            angles -= 1
-        elif spelling in {")", "]", "}", ">", ";"}:
-            break
-    raise RuntimeError(f"cannot scan Rust type reliably at source offset {start}")
-
-
-def return_type(syntax, params_end):
-    arrow = RETURN_ARROW.match(syntax, params_end)
-    if not arrow:
-        return "", params_end
-    start = arrow.end()
-    boundary = type_boundary(syntax, start, {"where", "{", ";"})
-    return syntax[start:boundary.start()], boundary.start()
-
-
-def alias_type(syntax, alias_end):
-    assignment = type_boundary(syntax, alias_end, {"=", ";"})
-    if assignment[0] == ";":
-        return ""
-    end = type_boundary(syntax, assignment.end(), {"where", ";"})
-    return syntax[assignment.end():end.start()]
-
-
-def function_params_end(syntax, start):
-    if syntax[start:start + 1] == "<":
-        start = type_boundary(syntax, start + 1, {">"}).end()
-    params = re.compile(r"\s*\(").match(syntax, start)
-    if not params:
-        raise RuntimeError(f"cannot scan Rust function parameters reliably at source offset {start}")
-    return after_balanced(syntax, params.end(), PARENTHESES, "(")
 
 
 def trait_methods(module, trait):
@@ -3516,544 +3441,6 @@ def core_model_ceilings(root, rust):
     yield "engine-named spec result variant", "Profile", SPEC_VARIANT_CEILING, variants
 
 
-def verify_native_spec_selector(root, rust, native_module):
-    native_path = native_module.path
-    declarations = []
-    desktop = root / "app/src-tauri"
-    if (desktop / "Cargo.toml").is_file():
-        rust.load_crate(desktop)
-    paths = {path for path, _ in rust.under(root / "crates")} | {
-        path for path in rust.modules if path.is_relative_to(desktop)
-    }
-    for path in sorted(paths):
-        body = rust.read(path).code
-        if "native_spec" in body:
-            syntax = mask_tokens(body, literals=True)
-            declarations.extend(location(path.relative_to(root), syntax, decl.start(), "native_spec")
-                                for decl in re.finditer(r"\bfn\s+(?:r#)?native_spec\s*\(", syntax))
-
-    selector = re.search(
-        r"\bpub\s+fn\s+native_spec\s*\(\s*engine\s*:\s*Engine\s*\)\s*->"
-        r"\s*&\s*'static\s+dyn\s+NativeEngineSpec\s*\{",
-        native_module.surface,
-    )
-    if not selector or len(declarations) != 1 or not declarations[0].startswith(f"{native_path.relative_to(root)}:"):
-        raise RuntimeError(f"expected a single native_spec selector in Core's engines/native.rs, found {declarations}")
-    end = after_balanced(native_module.syntax, selector.end(), BRACES, "{")
-    # Typed wire validators may use the same dispatch without first constructing a portable handle.
-    # Require the admitted entry to be an exact forwarder and the ID entry to be its adjacent,
-    # crate-private implementation. The rest of the module is still checked for a second selector.
-    helper = re.match(
-        r"\s*pub\(crate\)\s+fn\s+native_spec_for_id\(\s*id\s*:\s*&\s*culprit_model::EngineId\s*\)\s*->"
-        r"\s*&\s*'static\s+dyn\s+NativeEngineSpec\s*\{",
-        native_module.surface[end:],
-    )
-    if helper:
-        forwarding = native_module.syntax[selector.end():end - 1]
-        if not re.fullmatch(r"\s*let id = engine\.id\(\);\s*native_spec_for_id\(&id\)\s*", forwarding):
-            raise RuntimeError("native_spec must forward the admitted ID to native_spec_for_id")
-        end = after_balanced(native_module.syntax, end + helper.end(), BRACES, "{")
-    return native_path, selector.start(), end
-
-
-NATIVE_TRAIT = ("engines", "native", "NativeEngineSpec")
-NATIVE_SELECTOR = ("engines", "native", "native_spec")
-
-
-def names_native_spec(names, module, parts, items):
-    return any(parts[-1] == item[-1] for item in items) or names.resolve(module.name, parts) in items
-
-
-def verify_unique_native_spec_result(root, rust, modules, names, selector):
-    path, start, end = selector
-    for module in modules:
-        def native_object(types):
-            if re.search(r"\w\s*!\s*[{(\[]", types):
-                raise RuntimeError(f"{module.path.relative_to(root)}: cannot scan a Rust type macro reliably")
-            return re.search(r"\bdyn\b", types) and any(
-                names_native_spec(names, module, path_parts(token[0]), (NATIVE_TRAIT,)) for token in PATH.finditer(types)
-            )
-
-        # Refuse aliases to a native trait object so the single-selector rule needs no alias traversal.
-        for alias in TYPE_ALIAS.finditer(module.syntax):
-            if native_object(alias_type(module.syntax, alias.end())):
-                offset = module.offset + alias.start()
-                raise RuntimeError(location(module.path.relative_to(root), rust.read(module.path).code, offset,
-                                            "only native_spec may return a native spec trait object (type alias)"))
-        for function in RUST_FUNCTION.finditer(module.syntax):
-            offset = module.offset + function.start()
-            if module.path == path and start <= offset < end:
-                continue
-            params_end = function_params_end(module.syntax, function.end())
-            result, _ = return_type(module.syntax, params_end)
-            if native_object(result):
-                raise RuntimeError(location(module.path.relative_to(root), rust.read(module.path).code, offset,
-                                            f"only native_spec may return a native spec trait object ({function[1]})"))
-
-
-PROFILE_MODULE = ("profile",)
-PROFILE_RECORDS = {
-    (*PROFILE_MODULE, name) for name in (
-        "Profile", "ConnectionProfile", "PlanProfile", "XmlPlanRedaction", "CatalogProfile", "CapabilityProfile", "ReportingProfile",
-        "MonitoringProfile",
-        "ConnectValues", "FileConnection", "EvidenceValues", "TlsValues", "TlsModeValues", "StatementMetricValues", "RefusalKeys",
-        "ConnectionAuthentication", "ConnectionDisplay", "TableDdlProfile", "NativeReadingPresentation",
-        "CloudDiscovery", "AzureDiscovery", "FlexibleServerDiscovery",
-        "ConstraintGuidance", "ConstraintContext",
-    )
-} | {
-    ("dialect", "grammar", name) for name in (
-        "GrammarProfile", "ReadSafetyProfile", "CompilationDirective", "SqlMode", "MaintenanceGrammar",
-        "CreateIndexGrammar", "ImplicitStatementBoundary",
-    )
-} | {("products", "ProductDescriptor"), ("presentation", "TextSpec"), ("plan_policy", "PlanPolicy")}
-PROFILE_PORTABLE_INPUTS = {"ServerPolicyInput", "PlanCostInput", "ConnectionSignalInput", "WaitPolicyPeriod", "TypeParameters"}
-PROFILE_SURFACE_TYPES |= PROFILE_PORTABLE_INPUTS | {identity[-1] for identity in PROFILE_RECORDS if identity[-1] != "Profile"} | {
-    "Capability", "Platform", "PlanningStep", "ReadUnit", "StatisticsFreshness", "WriteLog", "WriteRows",
-    "IdentifierQuote", "PredicateCase", "DashCommentRule", "HashLineComment", "LineCommentEnd", "SettingTextLiteral", "PreviewLimit", "Backslash",
-    "DollarQuote", "UnicodeQuotes", "DoubleQuote", "SqlToken", "MaintenanceKind", "HistogramStrategy", "IndexVisibility", "LineCommentKind",
-    "ImplicitBoundaryException", "RedactCutClause", "CounterReturn",
-    "RegularIdentifier", "IdentifierChars", "EmptyIdentifier", "EngineRefusal", "RdsTag", "FlexibleEntraSource",
-}
-
-PROFILE_STATIC_TYPES = {
-    "PROFILE": "Profile", "CONNECTION": "ConnectionProfile", "PLAN": "PlanProfile", "GRAMMAR": "GrammarProfile",
-    "CATALOG": "CatalogProfile", "CAPABILITIES": "CapabilityProfile", "REPORTING": "ReportingProfile",
-    "READ_SAFETY": "ReadSafetyProfile", "PRODUCTS": "ProductDescriptor",
-}
-PROFILE_FACET_REFS = {
-    "id": "&ID", "products": "PRODUCTS", "connection": "&CONNECTION", "plan": "&PLAN", "grammar": "&GRAMMAR",
-    "catalog": "&CATALOG", "capabilities": "&CAPABILITIES", "reporting": "&REPORTING",
-}
-RECORD_CONSTRUCTION = re.compile(rf"({PATH.pattern})\s*\{{")
-
-IMPL_PATH = rf"(?:::\s*)?{PATH.pattern}"
-TRAIT_IMPL = re.compile(rf"\bimpl\s*(?:<[^{{;]*?>\s*)?({IMPL_PATH})\s+for\s+({IMPL_PATH})\b")
-SIMPLE_TYPE_ALIAS = re.compile(rf"{TYPE_ALIAS.pattern}\s*=\s*({IMPL_PATH})\s*;")
-PROFILE_CATALOG_MACROS = {"key", "catalog_key"}
-
-
-def profile_site(root, rust, module, offset, message):
-    return location(module.path.relative_to(root), rust.read(module.path).code, module.offset + offset, message)
-
-
-def alias_targets(modules):
-    aliases = {}
-    for module in modules:
-        for declaration in TYPE_ALIAS.finditer(module.surface):
-            target = alias_type(module.syntax, declaration.end()).strip()
-            if PATH.fullmatch(target):
-                aliases[(*module.name, declaration[1])] = path_parts(target)
-    return aliases
-
-
-def literal_identity(names, aliases, module, path, local=None):
-    identity = names.resolve(module, path_parts(path.removeprefix("::").lstrip()), local)
-    seen = set()
-    while identity in aliases and identity not in seen:
-        seen.add(identity)
-        identity = names.resolve(identity[:-1], aliases[identity])
-    return identity
-
-
-def attributes_before(syntax, offset):
-    while prefix := re.search(r"#\s*\[([^\[\]]*)\]\s*$", syntax[:offset]):
-        yield prefix[1]
-        offset = prefix.start()
-
-
-def structure_update(body):
-    # Only `..` at the start of a field. Skip expressions inside groups, even if they contain commas.
-    skip = 0
-    if body.lstrip().startswith(".."):
-        return True
-    for token in re.finditer(r"[{\[(,]", body):
-        if token.start() < skip:
-            continue
-        if token[0] == ",":
-            if body[token.end():].lstrip().startswith(".."):
-                return True
-        else:
-            skip = after_balanced(body, token.end(), TYPE_GROUPS[token[0]], token[0])
-    return False
-
-
-def profile_local_scopes(module, names):
-    scopes = {}
-    for use in USE.finditer(module.syntax):
-        if USE.match(module.surface, use.start()):
-            continue
-        end = module.syntax.index(";", use.end())
-        imports, _ = scopes.setdefault(containing_block(module.syntax, use.start()), ({}, {}))
-        for parts, binding in import_paths(module.syntax[use.end():end]):
-            if identity := names.resolve(module.name, parts):
-                imports[binding] = identity
-    for alias in SIMPLE_TYPE_ALIAS.finditer(module.syntax):
-        if TYPE_ALIAS.match(module.surface, alias.start()):
-            continue
-        _, types = scopes.setdefault(containing_block(module.syntax, alias.start()), ({}, {}))
-        types[alias[1]] = path_parts(alias[2].removeprefix("::").lstrip())
-    return sorted(scopes.items())
-
-
-def profile_local_names(module, names, scopes, offset):
-    local = {}
-    for (start, end), (imports, types) in scopes:
-        if start <= offset < end:
-            local.update(imports)
-            # Simple aliases are block items and may refer to another alias declared later.
-            local.update(dict.fromkeys(types))
-            for _ in types:
-                for name, parts in types.items():
-                    local[name] = names.resolve(module.name, parts, local)
-    return local
-
-
-def verify_profile_literals(root, rust, modules, names, *, resolve_external=None):
-    # Inspect reachable production literals without arbitrary macro expansion. Rust checks field completeness.
-    # Only the listed record identities are constrained.
-    aliases = alias_targets(modules)
-    for module in modules:
-        def reject(offset, message):
-            raise RuntimeError(profile_site(root, rust, module, offset, message))
-
-        for declaration in DECL.finditer(module.surface):
-            identity = (*module.name, declaration[3])
-            if declaration[2] != "struct" or identity not in PROFILE_RECORDS:
-                continue
-            for attribute in attributes_before(module.syntax, declaration.start()):
-                for derive in re.finditer(r"\bderive\s*\(([^()]*)\)", attribute):
-                    for _, spelling in comma_separated(derive[1]):
-                        path = path_parts(spelling.strip())
-                        resolved = names.resolve(module.name, path)
-                        if path[-1] == "Default" or resolved and resolved[-2:] == ("default", "Default"):
-                            reject(declaration.start(), f"{identity[-1]} may not derive Default")
-
-        scopes = profile_local_scopes(module, names)
-        self_types = []
-        for implementation in TRAIT_IMPL.finditer(module.syntax):
-            local = profile_local_names(module, names, scopes, implementation.start())
-            identity = literal_identity(names, aliases, module.name, implementation[2], local)
-            if identity not in PROFILE_RECORDS:
-                continue
-            trait = path_parts(implementation[1].removeprefix("::").lstrip())
-            resolved = names.resolve(module.name, trait, local)
-            if trait[-1] == "Default" or resolved and resolved[-2:] == ("default", "Default"):
-                reject(implementation.start(), f"{identity[-1]} may not implement Default")
-            if body := re.compile(r"\s*\{").match(module.syntax, implementation.end()):
-                end = after_balanced(module.syntax, body.end(), BRACES, "{")
-                self_types.append((body.end(), end, identity))
-
-        for implementation in INHERENT_IMPL.finditer(module.surface):
-            if (identity := literal_identity(names, aliases, module.name, implementation[1])) in PROFILE_RECORDS:
-                end = after_balanced(module.syntax, implementation.end(), BRACES, "{")
-                self_types.append((implementation.end(), end, identity))
-
-        for literal in RECORD_CONSTRUCTION.finditer(module.syntax):
-            path = literal[1]
-            local = profile_local_names(module, names, scopes, literal.start())
-            identity = literal_identity(names, aliases, module.name, path, local)
-            if path == "Self":
-                identity = next((identity for start, end, identity in self_types if start <= literal.start() < end), None)
-            if resolve_external:
-                identity = resolve_external(identity)
-            if identity in PROFILE_RECORDS:
-                end = after_balanced(module.syntax, literal.end(), BRACES, "{")
-                if structure_update(module.syntax[literal.end():end - 1]):
-                    reject(literal.start(), f"struct update on {identity[-1]} is forbidden")
-
-
-def possible_profile_updates(modules, spellings):
-    # Avoid indexing entire unrelated dependency crates just to reject an update. This is a
-    # conservative spelling prefilter; the real check below resolves declaration identities.
-    bindings = []
-    for module in modules:
-        for use in USE.finditer(module.syntax):
-            end = module.syntax.index(";", use.end())
-            bindings.extend((parts[-1], local) for parts, local in import_paths(module.syntax[use.end():end]))
-        bindings.extend((path_parts(alias[2])[-1], alias[1]) for alias in SIMPLE_TYPE_ALIAS.finditer(module.syntax))
-    names = set(spellings)
-    while True:
-        expanded = names | {local for original, local in bindings if original in names}
-        if expanded == names:
-            break
-        names = expanded
-    for module in modules:
-        for literal in RECORD_CONSTRUCTION.finditer(module.syntax):
-            if path_parts(literal[1])[-1] in names:
-                end = after_balanced(module.syntax, literal.end(), BRACES, "{")
-                if structure_update(module.syntax[literal.end():end - 1]):
-                    return True
-    return False
-
-
-def profile_model_names(root, rust):
-    crate = root / "crates/culprit-model"
-    modules = [module for path, _ in rust.under(crate / "src") for module in rust.modules[path]]
-    return modules, RustNames(modules, crate / "Cargo.toml")
-
-
-def profile_external_glob(names):
-    def resolve(path):
-        target = names.resolve((), ("crate", *path[1:]))
-        return {name: ("<external>", path[0], *identity)
-                for name, identity in names.exports.get(target, {}).items()}
-    return resolve
-
-
-def profile_external_record(names, aliases, identity):
-    if identity and identity[:1] == ("<external>",):
-        target = identity[2:]
-        if target[:1] == ("<external>",):
-            return target  # A glob from Core can expose a re-export of a Model type.
-        return literal_identity(names, aliases, (), "::".join(("crate", *target)))
-    return identity
-
-
-def verify_profile_consumers(root, rust, model_modules, model_names):
-    # Core re-exports Model and consumers can also name its types directly.
-    aliases = alias_targets(model_modules)
-    model = root / "crates/culprit-model"
-    core = root / "crates/culprit-core"
-    core_modules = [module for path, _ in rust.under(core / "src") for module in rust.modules[path]]
-    model_glob = profile_external_glob(model_names)
-    core_names = RustNames(core_modules, core / "Cargo.toml",
-                           external_glob=lambda path: model_glob(path) if path[0] == "culprit_model" else {})
-    exports = {MODEL_PACKAGE: model_names, "culprit-core": core_names}
-    core_aliases = alias_targets(core_modules)
-
-    def model_record(identity):
-        return profile_external_record(model_names, aliases, identity)
-
-    spellings = {record[-1] for record in PROFILE_RECORDS}
-    for owner in exports.values():
-        for group in owner.exports.values():
-            spellings.update(name for name, identity in group.items() if model_record(identity) in PROFILE_RECORDS)
-
-    for (crate, _), modules in rust.target_modules.items():
-        manifest = crate / "Cargo.toml"
-        if crate == model or not manifest.is_file() or not possible_profile_updates(modules, spellings):
-            continue
-        direct = {alias.replace("-", "_"): package for _, _, alias, package, _, _ in resolved_dependency_entries(root, manifest)
-                  if package in exports}
-        if not direct:
-            continue
-
-        def external_glob(path):
-            if owner := exports.get(direct.get(path[0])):
-                return profile_external_glob(owner)(path)
-            return {}
-
-        def external_record(identity):
-            if not identity or identity[:1] != ("<external>",):
-                return identity
-            if direct.get(identity[1]) == "culprit-core":
-                identity = profile_external_record(core_names, core_aliases, identity)
-                if not identity or identity[:2] != ("<external>", "culprit_model"):
-                    return None
-            elif direct.get(identity[1]) != MODEL_PACKAGE:
-                return None
-            return model_record(identity)
-
-        names = RustNames(modules, manifest, external_glob=external_glob, extra_externals=direct)
-        verify_profile_literals(root, rust, modules, names, resolve_external=external_record)
-
-
-def literal_static(modules, resolve, name, record, *, product_row=False):
-    kind = "(?:const|static)" if product_row else "static"
-    head = re.compile(rf"\b{kind}\s+{name}\s*:\s*")
-    declarations = [(module, match) for module in modules for match in head.finditer(module_item_surface(module.surface))]
-    if len(declarations) != 1:
-        raise RuntimeError(f"{modules[0].path}: expected one explicit typed {name} declaration")
-    module, declaration = declarations[0]
-    start = declaration.end()
-    assignment = type_boundary(module.syntax, start, {"="})
-    declared_type = module.syntax[start:assignment.start()].strip()
-    if name == "PRODUCTS":
-        slice_type = re.fullmatch(r"&\s*(?:'static\s*)?\[\s*(.*?)\s*\]", declared_type)
-        declared_type = slice_type[1] if slice_type else ""
-    identity = resolve(module, declared_type) if declared_type else None
-    if not identity or identity[-1] != record or identity not in PROFILE_RECORDS:
-        raise RuntimeError(f"{module.path.name}: {name} must be typed as {record} in {module.name}")
-    start = assignment.end()
-    expression = module.syntax[start:]
-    if name == "PRODUCTS":
-        literal = re.match(r"\s*&\s*\[", expression)
-        opener = "["
-    else:
-        literal = re.match(rf"\s*{RECORD_CONSTRUCTION.pattern}", expression)
-        if literal and resolve(module, literal[1]) != identity:
-            literal = None
-        opener = "{"
-    if not literal:
-        raise RuntimeError(f"{module.path.name}: {name} must start with an explicit {record} literal in {module.name}")
-    end = after_balanced(module.syntax, start + literal.end(), TYPE_GROUPS[opener], opener)
-    if not module.syntax[end:].lstrip().startswith(";"):
-        raise RuntimeError(f"{module.path.name}: {name} must be a standalone literal in {module.name}")
-    return module, module.body[start + literal.end():end - 1]
-
-
-def record_initializers(body):
-    fields = {}
-    code = mask_tokens(body, literals=True)
-    for start, field in comma_separated(code):
-        colon = field.find(":")
-        if colon >= 0:
-            fields[field[:colon].strip()] = body[start + colon + 1:start + len(field)].strip()
-    return fields
-
-
-def matches_static_reference(actual, expected):
-    compact = re.sub(r"\s+", "", actual)
-    return compact == expected or (expected == "&ID" and compact == "&crate::ID")
-
-
-def verify_owner_statics(modules, resolve):
-    fields = {}
-    for name, record in PROFILE_STATIC_TYPES.items():
-        module, fields[name] = literal_static(modules, resolve, name, record)
-        if any(macro not in PROFILE_CATALOG_MACROS
-               for macro in re.findall(r"\b(\w+)\s*!\s*[({\[]", mask_tokens(fields[name], literals=True))):
-            raise RuntimeError(f"{module.path}: {name} may not generate its records through macros")
-        if name == "PRODUCTS":
-            products_module = module
-    products = []
-    for start, row_code in comma_separated(mask_tokens(fields["PRODUCTS"], literals=True)):
-        row = fields["PRODUCTS"][start:start + len(row_code)].strip()
-        if not row:
-            continue
-        if re.fullmatch(r"\w+", row):
-            module, declaration = literal_static(modules, resolve, row, "ProductDescriptor", product_row=True)
-            if any(macro not in PROFILE_CATALOG_MACROS
-                   for macro in re.findall(r"\b(\w+)\s*!\s*[({\[]", mask_tokens(declaration, literals=True))):
-                raise RuntimeError(f"{module.path}: {row} may not generate a product through macros")
-        elif (literal := RECORD_CONSTRUCTION.match(row)) and (identity := resolve(products_module, literal[1])) \
-                and identity in PROFILE_RECORDS and identity[-1] == "ProductDescriptor":
-            declaration = row[literal.end():row.rindex("}")]
-        else:
-            raise RuntimeError(f"{products_module.path}: PRODUCTS rows must be explicit literals or local typed rows")
-        products.append(record_initializers(declaration))
-    profile, connection = (record_initializers(fields[name]) for name in ("PROFILE", "CONNECTION"))
-    for name, actual, expected in (("PROFILE", profile, PROFILE_FACET_REFS),
-                                   ("CONNECTION", connection, {"read_safety": "&READ_SAFETY"})):
-        for field, value in expected.items():
-            if not matches_static_reference(actual.get(field, ""), value):
-                raise RuntimeError(f"{module.path}: {name}.{field} must reference {value}")
-    return profile, products
-
-
-def owner_wire_tag(expression):
-    literal = re.fullmatch(r'"([a-z][a-z0-9-]*)"', expression)
-    return literal[1] if literal else None
-
-
-def verify_owner_profile(root, rust, owner, model_modules, model_names):
-    crate = root / owner.path
-    rust.load_crate(crate)
-    modules = rust.target_modules.get((crate, crate / "src/lib.rs"), ())
-    if not any(module.name == ("profile",) for module in modules):
-        raise RuntimeError(f"{owner.path}: expected an owner profile module")
-    model_aliases = alias_targets(model_modules)
-    model_glob = profile_external_glob(model_names)
-
-    def model_record(identity):
-        if identity and identity[:2] == ("<external>", "culprit_model"):
-            return profile_external_record(model_names, model_aliases, identity)
-        return None
-
-    names = RustNames(modules, crate / "Cargo.toml",
-                      external_glob=lambda path: model_glob(path) if path[0] == "culprit_model" else {})
-    aliases = alias_targets(modules)
-
-    def resolve(module, spelling):
-        return model_record(literal_identity(names, aliases, module.name, spelling))
-
-    profile, products = verify_owner_statics(modules, resolve)
-    ids = []
-    declaration = re.compile(r"\bpub\s+const\s+ID\s*:\s*(?:\w+\s*::\s*)*EngineId\s*=")
-    initializer = re.compile(r'(?:\w+\s*::\s*)*EngineId\s*::\s*from_static\s*\(\s*("[a-z][a-z0-9-]*")\s*\)')
-    for module in modules:
-        for match in declaration.finditer(module_item_surface(module.surface)):
-            end = module.syntax.index(";", match.end())
-            value = initializer.fullmatch(module.body[match.end():end].strip())
-            ids.append((module, owner_wire_tag(value[1]) if value else None))
-    if [tag for _, tag in ids] != [owner.tag]:
-        raise RuntimeError(f"{owner.path}: ID must declare engines.toml tag {owner.tag!r} with EngineId::from_static")
-    id_module, _ = ids[0]
-
-    def require_owner_id(module, name, reference):
-        target = names.resolve(module.name, path_parts(reference.removeprefix("&").strip()))
-        if target != (*id_module.name, "ID"):
-            raise RuntimeError(f"{module.path}: {name}.id must reference the registered ID")
-
-    profile_module = next(module for module in modules if module.name == ("profile",))
-    require_owner_id(profile_module, "PROFILE", profile["id"])
-    syntax = owner_wire_tag(profile.get("wire_sql_syntax", ""))
-    if syntax != owner.sql_syntax:
-        raise RuntimeError(f"{owner.path}: PROFILE.wire_sql_syntax {syntax!r} does not match {owner.sql_syntax!r}")
-    product_tags = tuple(owner_wire_tag(row.get("id", "")) for row in products)
-    if product_tags != owner.products:
-        raise RuntimeError(f"{owner.path}: ordered PRODUCTS tags {product_tags} do not match {owner.products}")
-    policy_module, narrow = literal_static(modules, resolve, "PLAN_POLICY", "PlanPolicy")
-    fields = record_initializers(narrow)
-    for name, expected in {"id": "&ID", "plan": "&PLAN", "grammar": "&GRAMMAR", "products": "PRODUCTS"}.items():
-        if not matches_static_reference(fields.get(name, ""), expected):
-            raise RuntimeError(f"{owner.path}: PLAN_POLICY.{name} must reference {expected}")
-    wide = re.search(r"\b(?:PROFILE|CONNECTION|REPORTING|CAPABILITIES|CATALOG)\b", mask_tokens(narrow, literals=True))
-    if wide:
-        raise RuntimeError(f"{owner.path}: PLAN_POLICY must be independent of {wide[0]}")
-    verify_profile_literals(root, rust, modules, names, resolve_external=model_record)
-
-
-def verify_native_spec_boundary(root, rust=None):
-    rust = rust or RustSources(root)
-    source = root / "crates/culprit-core/src"
-    native = source / "engines/native.rs"
-    if not native.is_file():
-        if rust.strict:
-            raise RuntimeError("expected Core's engines/native.rs")
-        return
-    modules = [module for path, _ in rust.under(source.parent) for module in rust.modules[path]]
-    names = RustNames(modules, source.parent / "Cargo.toml")
-    native_module = next((module for module in modules if module.name == ("engines", "native")
-                          and module.path == native), None)
-    if not native_module:
-        raise RuntimeError("expected Core's engines/native.rs in the module walk")
-    selector = verify_native_spec_selector(root, rust, native_module)
-    verify_unique_native_spec_result(root, rust, modules, names, selector)
-    return selector
-
-
-def dependency_entries(manifest):
-    tables = [("", manifest)]
-    tables.extend((f"target.{target}.", table) for target, table in manifest.get("target", {}).items())
-    for prefix, table in tables:
-        for section in ("dependencies", "build-dependencies", "dev-dependencies"):
-            for alias, spec in table.get(section, {}).items():
-                yield f"{prefix}{section}.{alias}", section, alias, spec
-
-
-def resolved_dependency_entries(root, manifest):
-    data = tomllib.loads(manifest.read_text())
-    workspace = root / "Cargo.toml"
-    inherited = tomllib.loads(workspace.read_text()).get("workspace", {}).get("dependencies", {}) if workspace.is_file() else {}
-    for location, kind, alias, declaration in dependency_entries(data):
-        spec = declaration if isinstance(declaration, dict) else {}
-        if spec.get("workspace"):
-            package_name = spec.get("package")
-            key = package_name if package_name in inherited else (alias if alias in inherited else (package_name or alias))
-            if key not in inherited:
-                raise RuntimeError(f"{manifest}: {location} has no workspace dependency")
-            shared = inherited[key]
-            if isinstance(shared, dict):
-                spec = {**shared, **spec}
-            base = root
-        else:
-            base = manifest.parent
-        dependency_path = (base / spec["path"]).resolve() if "path" in spec else None
-        yield location, kind, alias, spec.get("package", alias), spec, dependency_path
-
-
 FRONT_DOOR_MANIFESTS = (
     "crates/culprit-cli/Cargo.toml", "crates/culprit-mcp/Cargo.toml",
     "app/src-tauri/Cargo.toml", "crates/culprit-archive-web/Cargo.toml",
@@ -4111,7 +3498,6 @@ def verify_generic_package_names(root, rust, package, role):
             line = code.count("\n", 0, match.start()) + 1
             raise RuntimeError(f"{path.resolve().relative_to(root.resolve())}:{line}: {role} names native engine or product "
                                f"{match[0]!r}; use the admitted profile or owner contribution")
-
 
 
 LOWER_TRANSPORT = {DRIVER_STREAM, "culprit-protocol", "culprit-read", "culprit-admission", "culprit-pgwire"}
@@ -5731,7 +5117,6 @@ def verify_sqlite_read_ownership(root, rust):
                                                 "SQLite retained catalog interpretation belongs to Knowledge"))
 
 
-
 def verify_mssql_scan_ownership(root, rust):
     provider = root / "crates/engines/mssql/provider"
     if not (provider / "src/lib.rs").is_file():
@@ -6155,7 +5540,6 @@ def verify_error_locators(root, *, rust=None):
         for _ in explicit_error_locators(rel, body, syntax):
             pass
     verify_unique_production_error_locators(root, rust if rust is not None else RustSources(root))
-
 
 
 NATIVE_ERROR_SINK = re.compile(
@@ -6584,7 +5968,22 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         verify_portable_profile_boundary(root, rust)
     verify_ceilings(root, rust=rust)
 
-    # 2. Forbid raw provider source-ID literals in core diagnostics, dashboard views, and UI views/components.
+    verify_source_id_literals(root, rust)
+    verify_archive_delivery(root, rust)
+    verify_engine_neutral_checks(root, rust)
+    verify_native_variant_owners(root, rust)
+    verify_native_dispatch_sites(root, rust, native_selector)
+    verify_typed_capture_envelopes(root, rust)
+    verify_portable_ui_ownership(root)
+    verify_workspace_default_features(root)
+    verify_ownership_ratchets(root, rust)
+    verify_rust_source_includes(root)
+    verify_test_workspaces(root, boundary_source_files(root))
+    print("semantic boundaries: FindingFacts, source-IDs, fail-closed archive-web, and profile ratchets verified")
+
+
+def verify_source_id_literals(root, rust):
+    # Forbid raw provider source-ID literals in core diagnostics, dashboard views, and UI views/components.
     dashboard_sources = (source / "views/dashboard" for source in analysis_sources(root / "crates"))
     for directory in (root / "crates/culprit-core/src/telemetry/diagnostics", *dashboard_sources):
         for path in legacy_rust_files(directory):
@@ -6605,7 +6004,9 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                     site = location(path.relative_to(root), source.text, match.start(), match[0])
                     raise RuntimeError(f"raw provider source literal forbidden at {site}")
 
-    # 3. Fail-closed archive-web API & strict script CSP (no demoApi fallback, no inline <script> injection).
+
+def verify_archive_delivery(root, rust):
+    # Fail-closed archive-web API & strict script CSP (no demoApi fallback, no inline <script> injection).
     archive_ts = root / "app/src/lib/api/archive-web.ts"
     if archive_ts.is_file():
         verify_archive_demo_boundary(archive_ts, root)
@@ -6615,7 +6016,13 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
             rel = path.relative_to(root).as_posix()
             raise RuntimeError(f"inline script or unsafe-inline script CSP forbidden in {rel}")
 
-    # 4. Zero Engine:: / <Engine>Fact leaks outside <engine>/ directories in culprit-checks, execution, catalog selection, and UI.
+
+def engine_fact_patterns():
+    return engine_fact_pattern(), {owner: engine_fact_pattern(owner) for owner in ENGINE_DIRS}
+
+
+def verify_engine_neutral_checks(root, rust):
+    # Zero Engine:: / <Engine>Fact leaks outside <engine>/ directories in culprit-checks, execution, catalog selection, and UI.
     for zero_engine_file in (
         "crates/culprit-workspace/src/execution.rs",
         "crates/culprit-core/src/retained_synthesis/collected_evidence/catalogs/selection.rs",
@@ -6627,8 +6034,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                 if "Engine::" in line:
                     raise RuntimeError(f"Engine:: branch forbidden in {zero_engine_file}:{lineno}; use the engine profile")
 
-    engine_fact_re = engine_fact_pattern()
-    other_engine_fact_res = {owner: engine_fact_pattern(owner) for owner in ENGINE_DIRS}
+    engine_fact_re, other_engine_fact_res = engine_fact_patterns()
     for checks_src, path in ((source, path) for source in analysis_sources(root / "crates")
                              for path in legacy_rust_files(source)):
         body = rust_line_source(rust, path)
@@ -6649,6 +6055,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
             if engine_fact_re.search(code):
                 raise RuntimeError(f"{rel}:{lineno} references engine-specific facts outside <engine>/; move to <engine>/")
 
+
+def verify_native_variant_owners(root, rust):
     # Hosts may enumerate engine catalogs. Native variants and their aliases belong to their engine.
     engine_name = rf"({alternatives(ENGINE_NAMES)})"
     catalog_name = (r"(Question|Prerequisite|Answer|Dataset|DiagnosticFocus|FocusedRecipeKind|"
@@ -6680,6 +6088,9 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                             line_number = view.count("\n", 0, match.start()) + 1
                             raise RuntimeError(f"{path.relative_to(root)}:{line_number} inspects {engine} {kind} outside {engine}/")
 
+
+def verify_native_dispatch_sites(root, rust, native_selector):
+    engine_fact_re, other_engine_fact_res = engine_fact_patterns()
     core_src = root / "crates/culprit-core/src"
     fact_variant_re = re.compile(rf"\b(?:{alternatives(ENGINE_NAMES)})Fact::")
     for path in legacy_rust_files(core_src):
@@ -6731,6 +6142,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
             if match:
                 raise RuntimeError(f"{match.group(0)} is retired ({rel}:{lineno}); use Observation and <Engine>Fact")
 
+
+def verify_typed_capture_envelopes(root, rust):
     verify_engine_fact_catalogs(root, rust)
 
     for enum_rel, enum_name, allowed_variants in (
@@ -6803,6 +6216,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                 rel = path.relative_to(root).as_posix()
                 raise RuntimeError(f"serde(untagged) forbidden in {rel}; keep EngineFact catalogs explicitly tagged")
 
+
+def verify_portable_ui_ownership(root):
     # Literals can spell the forbidden engine switch or user-facing name. Put examples in a line comment.
     ui_engine_switch = re.compile(r"\bengine\b\s*(?:===|!==)\s*(['\"])(?!(?:string|undefined|object|number|boolean|function|symbol|bigint)\1)")
     # Only each panel's tagged-union projection may select its own native payload.
@@ -6854,7 +6269,10 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                     raise RuntimeError(f"{rel}:{lineno} matches engine-specific facts outside views/<engine>/; use engine-registry")
                 if rel_dir == "app/src" and app_shared_engine_type.search(code):
                     raise RuntimeError(f"{rel}:{lineno} references engine-prefixed type outside views/<engine>/; move to views/<engine>/")
-    # 5. Cargo < 1.86 compatibility (used by cargo-deny-action): member manifests cannot set
+
+
+def verify_workspace_default_features(root):
+    # Cargo < 1.86 compatibility (used by cargo-deny-action): member manifests cannot set
     # `workspace = true, default-features = false` unless `[workspace.dependencies]` also sets `default-features = false`.
     root_toml = root / "Cargo.toml"
     if root_toml.is_file():
@@ -6873,10 +6291,6 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
                                 f"{rel} [{section}.{dep}] sets workspace=true with default-features=false while "
                                 f"[workspace.dependencies.{dep}] enables default features; use an explicit path dependency"
                             )
-    verify_ownership_ratchets(root, rust)
-    verify_rust_source_includes(root)
-    verify_test_workspaces(root, boundary_source_files(root))
-    print("semantic boundaries: FindingFacts, source-IDs, fail-closed archive-web, and profile ratchets verified")
 
 
 def _iter_ratchet_targets(root, specs):
@@ -6899,7 +6313,7 @@ def verify_ownership_ratchets(root=ROOT, rust=None):
                 if match := pattern.search(line):
                     raise RuntimeError(message_fmt.format(rel=rel, lineno=lineno, token=match[0]))
 
-    # 1. Core analysis/refine.rs and analysis/support/** stay 100% engine-neutral in production code.
+    # Core analysis/refine.rs and analysis/support/** stay 100% engine-neutral in production code.
     check_forbidden(
         ("crates/culprit-core/src/analysis/refine.rs", "crates/culprit-core/src/analysis/support"),
         re.compile(
@@ -6910,7 +6324,7 @@ def verify_ownership_ratchets(root=ROOT, rust=None):
         "{rel}:{lineno} references engine-specific token {token} in engine-neutral Core refine/support",
     )
 
-    # 2. Workspace connstr and import resolve engines strictly through Roster profiles.
+    # Workspace connstr and import resolve engines strictly through Roster profiles.
     check_forbidden(
         (
             "crates/culprit-workspace/src/connstr.rs",
@@ -6922,7 +6336,7 @@ def verify_ownership_ratchets(root=ROOT, rust=None):
         "{rel}:{lineno} bypasses Roster profiles via {token} in Workspace connstr/import",
     )
 
-    # 3. Workspace native_logs and file_feeds never import provider crates or match EngineFact directly.
+    # Workspace native_logs and file_feeds never import provider crates or match EngineFact directly.
     check_forbidden(
         (
             "crates/culprit-workspace/src/native_logs",
@@ -6933,7 +6347,7 @@ def verify_ownership_ratchets(root=ROOT, rust=None):
         "{rel}:{lineno} couples Workspace native_logs/file_feeds to {token}",
     )
 
-    # 4. Collector diagnostics writer and investigation planner stay free of hardcoded MSSQL page-wait coupling.
+    # Collector diagnostics writer and investigation planner stay free of hardcoded MSSQL page-wait coupling.
     check_forbidden(
         (
             "crates/culprit-workspace/src/collector/diagnostics/store/writer.rs",
@@ -6944,67 +6358,8 @@ def verify_ownership_ratchets(root=ROOT, rust=None):
         "{rel}:{lineno} hardcodes MSSQL page-wait coupling {token} in collector diagnostics/fleet",
     )
 
-    # 5. Workspace archive presentation routes every collected_resources call through Roster admission.
-    archive_pres = root / "crates/culprit-workspace/src/presentation/archive.rs"
-    if archive_pres.is_file():
-        syntax = mask_tokens(without_doc_attributes(rust.read(archive_pres).code), literals=True)
-        for call in re.finditer(r"\bresources::(\w+)\s*\(", syntax):
-            end = after_balanced(syntax, call.end(), PARENTHESES, "(")
-            args = syntax[call.end():end - 1]
-            if not re.search(r"\broster\b", args):
-                lineno = syntax.count("\n", 0, call.start()) + 1
-                raise RuntimeError(
-                    f"crates/culprit-workspace/src/presentation/archive.rs:{lineno} calls "
-                    f"resources::{call[1]} without Roster admission"
-                )
-
-    # 6. Archive-web /api/archive/* POST endpoints validate inputs, admit via Roster, and redact public payloads.
-    archive_lib = root / "crates/culprit-archive-web/src/lib.rs"
-    if archive_lib.is_file():
-        code = without_doc_attributes(rust.read(archive_lib).code)
-        if "fn dispatch_api" in code:
-            syntax = mask_tokens(code, literals=True)
-            arms = {}
-            for route in re.finditer(r'\(\s*"POST"\s*,\s*"(/api/archive/[a-z-]+)"\s*\)\s*=>\s*\{', code):
-                # verify the match pattern itself isn't commented out (opening brace exists at same offset in syntax)
-                if syntax[route.end() - 1] != "{":
-                    continue
-                end = after_balanced(syntax, route.end(), BRACES, "{")
-                arms[route[1]] = syntax[route.end():end - 1]
-            expected_routes = {
-                "/api/archive/fleet",
-                "/api/archive/resources",
-                "/api/archive/incident",
-                "/api/archive/window",
-                "/api/archive/artifacts",
-            }
-            missing = sorted(expected_routes - arms.keys())
-            if missing:
-                raise RuntimeError(f"crates/culprit-archive-web/src/lib.rs missing archive POST route guard(s): {missing}")
-            for endpoint, arm in sorted(arms.items()):
-                if not re.search(r"\.validate\s*\(\s*\)", arm):
-                    raise RuntimeError(f"crates/culprit-archive-web/src/lib.rs {endpoint} must call .validate() on its request")
-                if not re.search(r"\bself\.roster\b", arm):
-                    raise RuntimeError(f"crates/culprit-archive-web/src/lib.rs {endpoint} must enforce self.roster admission")
-            for endpoint in ("/api/archive/incident", "/api/archive/window"):
-                arm = arms[endpoint]
-                if not re.search(r"\bdisclosure::incident_report\s*\(", arm):
-                    raise RuntimeError(f"crates/culprit-archive-web/src/lib.rs {endpoint} must redact via disclosure::incident_report")
-                if not (
-                    re.search(r"\bpresent_json_for_owners\s*\(", arm)
-                    and re.search(r"\bAdviceDisclosure::Redacted\b", arm)
-                ):
-                    raise RuntimeError(
-                        f"crates/culprit-archive-web/src/lib.rs {endpoint} must serialize via present_json_for_owners with AdviceDisclosure::Redacted"
-                    )
-            artifacts_arm = arms["/api/archive/artifacts"]
-            if not (
-                re.search(r"\bdisclosure::artifact_plans\s*\(", artifacts_arm)
-                and re.search(r"\bself\.respond_with_plans\s*\(", artifacts_arm)
-            ):
-                raise RuntimeError(
-                    "crates/culprit-archive-web/src/lib.rs /api/archive/artifacts must redact via disclosure::artifact_plans and respond_with_plans"
-                )
+    verify_archive_presentation(root, rust)
+    verify_archive_http(root, rust)
 
 
 def verify_source_only(*, overlay=None):

@@ -612,3 +612,68 @@ def containing_block(syntax, offset):
         return 0, len(syntax)
     start = stack[-1]
     return start, after_balanced(syntax, start, BRACES, "{")
+
+
+def location(path, body, offset, description):
+    line = body.count("\n", 0, offset) + 1
+    return f"{path.as_posix()}:{line} {description}"
+
+LIFETIME_PARAMETERS = r"<\s*'\w+(?:\s*,\s*'\w+)*\s*,?\s*>"
+INHERENT_IMPL = re.compile(
+    rf"\bimpl(?:\s*{LIFETIME_PARAMETERS}\s*|\s+)({PATH.pattern})(?:\s*{LIFETIME_PARAMETERS})?\s*\{{"
+)
+
+RETURN_ARROW = re.compile(r"\s*->\s*")
+RUST_FUNCTION = re.compile(r"\bfn\s+(?:r#)?(\w+)\s*(?=[<(])")
+TYPE_ALIAS = re.compile(r"\btype\s+(?:r#)?(\w+)\b")
+TYPE_DELIMITERS = re.compile(r"->|(?<!#)\bwhere\b|[()\[\]{}<>=;]")
+TYPE_GROUPS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
+
+
+def type_boundary(syntax, start, stops):
+    """Find an outer type delimiter in already masked Rust syntax."""
+    angles = 0
+    skip = start
+    for token in TYPE_DELIMITERS.finditer(syntax, start):
+        if token.start() < skip:
+            continue
+        spelling = token[0]
+        if not angles and spelling in stops:
+            if spelling == "{" and re.search(r"\w\s*!\s*$", syntax[start:token.start()]):
+                break  # The brace belongs to a type macro, not a function body.
+            return token
+        if spelling in TYPE_GROUPS:
+            skip = after_balanced(syntax, token.end(), TYPE_GROUPS[spelling], spelling)
+        elif spelling == "<":
+            angles += 1
+        elif spelling == ">" and angles:
+            angles -= 1
+        elif spelling in {")", "]", "}", ">", ";"}:
+            break
+    raise RuntimeError(f"cannot scan Rust type reliably at source offset {start}")
+
+
+def return_type(syntax, params_end):
+    arrow = RETURN_ARROW.match(syntax, params_end)
+    if not arrow:
+        return "", params_end
+    start = arrow.end()
+    boundary = type_boundary(syntax, start, {"where", "{", ";"})
+    return syntax[start:boundary.start()], boundary.start()
+
+
+def alias_type(syntax, alias_end):
+    assignment = type_boundary(syntax, alias_end, {"=", ";"})
+    if assignment[0] == ";":
+        return ""
+    end = type_boundary(syntax, assignment.end(), {"where", ";"})
+    return syntax[assignment.end():end.start()]
+
+
+def function_params_end(syntax, start):
+    if syntax[start:start + 1] == "<":
+        start = type_boundary(syntax, start + 1, {">"}).end()
+    params = re.compile(r"\s*\(").match(syntax, start)
+    if not params:
+        raise RuntimeError(f"cannot scan Rust function parameters reliably at source offset {start}")
+    return after_balanced(syntax, params.end(), PARENTHESES, "(")

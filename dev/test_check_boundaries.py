@@ -4970,6 +4970,20 @@ class NativeSpecBoundaryTests(unittest.TestCase):
         self.replace_in(self.native, "let id = engine.id();", "let id = db();")
         self.reject("native_spec must forward the admitted ID")
 
+    def test_native_selector_forwards_only_the_supplied_owner_regardless_of_local_names(self):
+        self.replace_in(self.native, "native_spec(engine:", "native_spec(admitted:")
+        self.replace_in(
+            self.native, "match engine {",
+            "let key = admitted.id(); native_spec_for_id(&key) } "
+            "pub(crate) fn native_spec_for_id(tag: &culprit_model::EngineId) -> &'static dyn NativeEngineSpec { "
+            "match tag {",
+        )
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+        self.replace_in(self.native, "let key = admitted.id(); native_spec_for_id(&key)", "native_spec_for_id(&admitted.id())")
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+        self.replace_in(self.native, "admitted.id()", "Engine::First.id()")
+        self.reject("native_spec must forward the admitted ID")
+
     def test_native_selector_rejects_second_selector_under_another_name(self):
         self.portable.write_text(self.portable.read_text() + """
             use native::NativeEngineSpec as Native;
@@ -7378,6 +7392,35 @@ class NativeFailureTextTests(unittest.TestCase):
 
 
 class OwnershipRatchetTests(unittest.TestCase):
+    def test_archive_interpreters_require_a_scoped_callee_across_aliases_and_nested_modules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            resources = root / "crates/culprit-core/src/retained_synthesis/collected_resources.rs"
+            resources.parent.mkdir(parents=True)
+            resources.write_text("""
+                pub fn tuning_in(c: &Capture, scope: &culprit_model::Roster) {}
+                pub fn tuning(c: &Capture) {}
+            """)
+            archive = root / "crates/culprit-workspace/src/presentation/archive.rs"
+            area = archive.parent / "archive" / "operations"
+            area.mkdir(parents=True)
+            archive.write_text("use crate::collected_resources as interpreters; mod operations;")
+            module = area / "tuning.rs"
+            module.write_text("""
+                use super::super::interpreters::tuning_in as explain;
+                fn render(c: &Capture, admitted: &Roster) { explain(c, admitted); }
+            """)
+            BOUNDARIES.verify_ownership_ratchets(root)
+            for bad in (
+                "use crate::collected_resources as facts; fn render(roster: &Capture) { facts::tuning(roster); }",
+                "use crate::collected_resources::{tuning as show}; fn render(c: &Capture) { show(c); }",
+                "use super::super::interpreters; fn render(c: &Capture) { let show = interpreters::tuning; show(c); }",
+            ):
+                with self.subTest(bad=bad):
+                    module.write_text(bad)
+                    with self.assertRaisesRegex(RuntimeError, r"archive/operations/tuning.rs:1 calls resources::tuning without Roster"):
+                        BOUNDARIES.verify_ownership_ratchets(root)
+
     def test_core_refine_and_workspace_ratchets_reject_engine_provider_and_unscoped_archive_regressions(self):
         cases = (
             (

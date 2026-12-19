@@ -1055,8 +1055,7 @@ pub fn recorded_capability_label(capability: culprit_model::Capability) -> Strin
 }
 
 pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
-    let id = engine.id();
-    native_spec_for_id(&id)
+    native_spec_for_id(&engine.id())
 }
 
 /// Dispatch source-native facts for a typed wire owner without reading its portable policy.
