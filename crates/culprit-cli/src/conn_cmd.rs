@@ -635,7 +635,7 @@ mod tests {
         let ws = super::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let draft = |host: &str| super::NewConnection {
             name: "orders".into(),
-            input: format!("postgres://reader@{host}.invalid/orders"),
+            input: format!("postgres://reader@{host}.invalid/orders").into(),
             ..Default::default()
         };
         ws.connections().add(draft("first")).unwrap();

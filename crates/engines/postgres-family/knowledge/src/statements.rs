@@ -85,7 +85,8 @@ mod tests {
         let function =
             crate::QuotedRelation::qualified(&culprit_yugabyte_portable::PROFILE, "catalog", "pg_stat_statements")
                 .unwrap();
-        let point: fn(&crate::QuotedRelation, u32, Option<u32>, bool, &[String], usize) -> String = point_sql;
+        type PointQuery = fn(&crate::QuotedRelation, u32, Option<u32>, bool, &[String], usize) -> String;
+        let point: PointQuery = point_sql;
         let mut counters = entry_columns(true, true);
         counters.push("s.calls::text AS calls".into());
         let counters = point(&function, 23, None, false, &counters, 21);
