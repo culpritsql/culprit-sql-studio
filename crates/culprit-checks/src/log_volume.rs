@@ -33,6 +33,11 @@ use culprit_model::{
 
 const MB: f64 = 1024.0 * 1024.0;
 const GB: f64 = 1024.0 * MB;
+const HEAVY_BYTES_PER_ROW: f64 = 4_096.0;
+const WIDE_BYTES_PER_ROW: f64 = 8_192.0;
+const HEAVY_LOG_SHARE: f64 = 0.3;
+const DOMINANT_LOG_SHARE: f64 = 0.5;
+
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         CheckId::parse("log-volume").expect("declared check ID"),
@@ -114,14 +119,123 @@ pub struct LogWrites<'s> {
     score: f64,
     stopped: bool,
     bytes: f64,
-    share: f64,
-    per_row: Option<f64>,
+    contribution: Contribution,
     /// An estimated share for uncompressed images or the recorded count.
     images: Images,
     /// The table it changes, when it keeps an index nobody reads.
     unread_on: Option<&'s TableStat>,
     fix: LogFix<'s>,
     severity: Severity,
+}
+
+/// A log share and a row count have independent denominators. At least one must be observed.
+#[derive(Clone, Copy)]
+enum Contribution {
+    ShareOnly(f64),
+    Rows { count: f64, bytes_each: f64, share: Option<f64> },
+}
+
+impl Contribution {
+    fn observed(bytes: f64, rows: Option<f64>, share: Option<f64>) -> Option<Self> {
+        let share = share.filter(|value| (0.0..=1.0).contains(value));
+        if let Some(count) = rows.filter(|value| value.is_finite() && *value > 0.0)
+            && (bytes / count).is_finite()
+        {
+            return Some(Self::Rows { count, bytes_each: bytes / count, share });
+        }
+        share.map(Self::ShareOnly)
+    }
+
+    fn share(self) -> Option<f64> {
+        match self {
+            Self::ShareOnly(value) => Some(value),
+            Self::Rows { share, .. } => share,
+        }
+    }
+
+    fn per_row(self) -> Option<f64> {
+        match self {
+            Self::Rows { bytes_each, .. } => Some(bytes_each),
+            Self::ShareOnly(_) => None,
+        }
+    }
+
+    fn title(self, handle: &str, tense: &str, log: &str) -> String {
+        let share_title = |share| {
+            t!(
+                "check.log_volume.title.share",
+                handle = handle,
+                tense = tense,
+                share = format::percent(share),
+                log = log
+            )
+        };
+        match self {
+            Contribution::ShareOnly(share) => share_title(share),
+            Contribution::Rows { bytes_each, share: Some(share), .. } if bytes_each < HEAVY_BYTES_PER_ROW => {
+                share_title(share)
+            }
+            Contribution::Rows { bytes_each, .. } => {
+                t!(
+                    "check.log_volume.title.per_row",
+                    handle = handle,
+                    tense = tense,
+                    bytes = format::bytes(bytes_each),
+                    log = log
+                )
+            }
+        }
+    }
+
+    fn describe(self, log: &str, bytes: f64, ran: String) -> String {
+        let written = format::bytes(bytes);
+        match self {
+            Contribution::Rows { bytes_each, share: Some(share), .. } => t!(
+                "check.log_volume.summary.wrote_per_row",
+                bytes = written,
+                log = log,
+                ran = ran,
+                share = format::percent(share),
+                per_row = format::bytes(bytes_each)
+            ),
+            Contribution::Rows { bytes_each, share: None, .. } => t!(
+                "check.log_volume.summary.wrote_per_row_only",
+                bytes = written,
+                log = log,
+                ran = ran,
+                per_row = format::bytes(bytes_each)
+            ),
+            Contribution::ShareOnly(share) => {
+                t!(
+                    "check.log_volume.summary.wrote",
+                    bytes = written,
+                    log = log,
+                    ran = ran,
+                    share = format::percent(share)
+                )
+            }
+        }
+    }
+
+    fn verify(self, workload: &Workload, log: &str, bytes: f64) -> String {
+        match self {
+            Self::ShareOnly(_) if workload.is_windowed() => t!("check.log_volume.verify.rescan_bytes", log = log),
+            Self::ShareOnly(_) => t!(
+                "check.log_volume.verify.between_scans_bytes",
+                log = log,
+                source = workload.source_name(),
+                now = format::bytes(bytes)
+            ),
+            Self::Rows { share: None, .. } if workload.is_windowed() => {
+                t!("check.log_volume.verify.rescan_rows", log = log)
+            }
+            Self::Rows { .. } if workload.is_windowed() => t!("check.log_volume.verify.rescan", log = log),
+            Self::Rows { count, .. } => {
+                let now = t!("check.log_volume.verify.now", bytes = format::bytes(bytes), rows = format::count(count));
+                t!("check.log_volume.verify.between_scans", log = log, source = workload.source_name(), now = now)
+            }
+        }
+    }
 }
 
 /// The full-page images recorded in a statement's write-ahead log.
@@ -179,19 +293,16 @@ fn cases<'s>(
     let mut cases: Vec<_> = queries
         .filter_map(|q| {
             let costs = q.costs.as_ref()?;
-            let bytes = costs.log_bytes?;
-            let share = costs.log_share.unwrap_or(0.0);
-            let rows = q.rows.unwrap_or(0.0);
-            // Bytes per row whenever it changed rows: a few hundred rows of large values say as much as a million.
-            let per_row = (rows > 0.0).then(|| bytes / rows);
-            // A share of the log, or many kilobytes a row, is a threshold only with a volume a day behind it: 30% of a
-            // quiet hour is nothing, and neither is 3 GB over three years.
-            let heavy_share = share >= 0.3 && workload_at_least(workload, server, profile, q, bytes, GB);
-            let heavy_rows = per_row.is_some_and(|b| b >= 4_096.0)
+            let bytes = costs.log_bytes.filter(|value| value.is_finite() && *value > 0.0)?;
+            let contribution = Contribution::observed(bytes, q.rows, costs.log_share)?;
+            // A large share or a wide row matters only with a measured volume behind it.
+            let heavy_share = contribution.share().is_some_and(|share| share >= HEAVY_LOG_SHARE)
+                && workload_at_least(workload, server, profile, q, bytes, GB);
+            let heavy_rows = contribution.per_row().is_some_and(|b| b >= HEAVY_BYTES_PER_ROW)
                 && workload_at_least(workload, server, profile, q, bytes, 100.0 * MB);
-            (heavy_share || heavy_rows).then_some((q, costs, bytes, share, per_row))
+            (heavy_share || heavy_rows).then_some((q, costs, bytes, contribution))
         })
-        .map(|(q, costs, bytes, share, per_row)| {
+        .map(|(q, costs, bytes, contribution)| {
             // Empty page space and compression can shrink each image. Give an
             // estimate only for uncompressed pages with a known size.
             let images = match (costs.log_full_pages, page_bytes) {
@@ -201,9 +312,10 @@ fn cases<'s>(
                 },
                 _ => Images::None,
             };
-            let busy = share >= 0.5 && workload_at_least(workload, server, profile, q, bytes, GB);
+            let busy = contribution.share().is_some_and(|share| share >= DOMINANT_LOG_SHARE)
+                && workload_at_least(workload, server, profile, q, bytes, GB);
             // Wide rows of log are Medium with a volume behind them: 100 MB a day, not 100 MB over a month.
-            let wide = per_row.is_some_and(|b| b >= 8_192.0)
+            let wide = contribution.per_row().is_some_and(|b| b >= WIDE_BYTES_PER_ROW)
                 && workload_at_least(workload, server, profile, q, bytes, 100.0 * MB);
             let severity = if busy || wide { Severity::Medium } else { Severity::Low };
             // Ranked by the log it writes a day, not by the statement's share of database time: a quarter of a quiet
@@ -245,8 +357,7 @@ fn cases<'s>(
                 score,
                 stopped: stopped(q),
                 bytes,
-                share,
-                per_row,
+                contribution,
                 images,
                 unread_on: target.filter(|_| unread),
                 fix,
@@ -273,15 +384,15 @@ fn decision(case: LogWrites<'_>) -> Decision<LogWrites<'_>> {
     let q = case.q;
     let mut evidence = statement_evidence(case.workload, q, case.severity);
     evidence.impact.score = ScoreBasis::Explicit(case.score);
-    evidence.metrics = vec![
-        number(key!("check.log_volume.metric.written"), case.bytes, Unit::Bytes),
-        number(key!("check.log_volume.metric.share"), case.share, Unit::Ratio),
-    ];
-    if let Some(bytes) = case.per_row {
+    evidence.metrics = vec![number(key!("check.log_volume.metric.written"), case.bytes, Unit::Bytes)];
+    if let Some(share) = case.contribution.share() {
+        evidence.metrics.push(number(key!("check.log_volume.metric.share"), share, Unit::Ratio));
+    }
+    if let Some(bytes) = case.contribution.per_row() {
         evidence.metrics.push(number(key!("check.log_volume.metric.per_row"), bytes, Unit::Bytes));
     }
     let mut facts = FindingFacts {
-        log_write: Some(FindingLogWrite { bytes: case.bytes, per_row: case.per_row }),
+        log_write: Some(FindingLogWrite { bytes: case.bytes, per_row: case.contribution.per_row() }),
         ..Default::default()
     };
     facts.advice.running_totals_explained = !case.workload.is_windowed();
@@ -301,7 +412,7 @@ fn words(
     w: &LogWrites<'_>,
     setting_change: impl Fn(&str, &culprit_model::SettingValue<'_>) -> SettingChange,
 ) -> Words {
-    let LogWrites { engine, q, workload, bytes, share, per_row, .. } = *w;
+    let LogWrites { engine, q, workload, bytes, contribution, .. } = *w;
     let writes_wal = engine.spec().statement_metrics().log == WriteLog::Wal;
     // The log by its engine's name, as the messages' `select` reads it: WAL, or the transaction log.
     let log = if writes_wal { "wal" } else { "transaction_log" };
@@ -309,31 +420,8 @@ fn words(
     let handle = capitalize(&handle.words());
     // A statement that stopped running is told in the past.
     let tense = if w.stopped { "past" } else { "present" };
-    words.title = match per_row {
-        Some(b) if b >= 4_096.0 => {
-            t!("check.log_volume.title.per_row", handle = &handle, tense = tense, bytes = format::bytes(b), log = log)
-        }
-        // The share is of what statements wrote: autovacuum's and checkpoints' WAL isn't in it.
-        _ => t!(
-            "check.log_volume.title.share",
-            handle = &handle,
-            tense = tense,
-            share = format::percent(share),
-            log = log
-        ),
-    };
-    let (written, ran, of_all) = (format::bytes(bytes), workload_ran_phrase(Some(workload), q), format::percent(share));
-    let mut summary = vec![match per_row {
-        Some(b) => t!(
-            "check.log_volume.summary.wrote_per_row",
-            bytes = written,
-            log = log,
-            ran = ran,
-            share = of_all,
-            per_row = format::bytes(b)
-        ),
-        None => t!("check.log_volume.summary.wrote", bytes = written, log = log, ran = ran, share = of_all),
-    }];
+    words.title = contribution.title(&handle, tense, log);
+    let mut summary = vec![contribution.describe(log, bytes, workload_ran_phrase(Some(workload), q))];
     match w.images {
         Images::Share(s) => summary.push(t!("check.log_volume.summary.images_share", share = format::percent(s))),
         Images::Count { count, compressed: false } => {
@@ -346,10 +434,24 @@ fn words(
     }
     words.summary = summary.join(" ");
     words.impact_label = t!("check.log_volume.impact", bytes = format::bytes(bytes), log = log);
-    words.metric_labels = vec![t!("check.log_volume.metric.written"), t!("check.log_volume.metric.share")];
-    if per_row.is_some() {
+    words.metric_labels = vec![t!("check.log_volume.metric.written")];
+    if contribution.share().is_some() {
+        words.metric_labels.push(t!("check.log_volume.metric.share"));
+    }
+    if contribution.per_row().is_some() {
         words.metric_labels.push(t!("check.log_volume.metric.per_row"));
     }
+    words.fix = Some(advice(w, log, setting_change));
+    words.verify = vec![contribution.verify(workload, log, bytes)];
+    words
+}
+
+fn advice(
+    w: &LogWrites<'_>,
+    log: &str,
+    setting_change: impl Fn(&str, &culprit_model::SettingValue<'_>) -> SettingChange,
+) -> Fix {
+    let engine = w.engine;
     let drop_unread = w.unread_on.map(|t| t!("check.log_volume.fix.drop_unread", log = log, table = &t.name));
     let mut fix = Vec::new();
     let mut sql = None;
@@ -387,14 +489,5 @@ fn words(
             fix.extend(drop_unread);
         }
     }
-    words.fix = Some(Fix { summary: fix.join(" "), sql, cost: None });
-    // On running totals the log it wrote holds every run from before the change: two scans show it, per row
-    // (batching writes more of it per run, not per row).
-    let now =
-        t!("check.log_volume.verify.now", bytes = format::bytes(bytes), rows = format::count(q.rows.unwrap_or(0.0)));
-    words.verify = vec![match (!workload.is_windowed()).then(|| workload.source_name()) {
-        Some(source) => t!("check.log_volume.verify.between_scans", log = log, source = source, now = now),
-        None => t!("check.log_volume.verify.rescan", log = log),
-    }];
-    words
+    Fix { summary: fix.join(" "), sql, cost: None }
 }

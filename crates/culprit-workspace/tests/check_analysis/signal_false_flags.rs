@@ -1564,6 +1564,44 @@ fn wal(bytes: f64, rows: f64, hours: f64) -> Snapshot {
     s
 }
 
+#[test]
+fn log_volume_reports_only_the_observed_denominators_in_metrics_and_verification() {
+    for windowed in [false, true] {
+        for (rows, share) in
+            [(None, Some(0.99)), (Some(0.0), Some(0.99)), (Some(1000.0), Some(0.99)), (Some(1000.0), None)]
+        {
+            let mut snapshot = wal(10.0 * GB, 1000.0, 24.0);
+            snapshot.workload.as_mut().unwrap().windowed = windowed;
+            let query = heaviest(&mut snapshot);
+            query.rows = rows;
+            query.costs.as_mut().unwrap().base.log_share = share;
+            let id = query.id.clone();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+            let finding = of(&report, "log-volume").into_iter().find(|f| f.queries.iter().any(|q| q.id == id)).unwrap();
+            let has_rows = rows.is_some_and(|count| count > 0.0);
+            assert_eq!(
+                finding.metrics.iter().any(|metric| metric.is("check.log_volume.metric.share")),
+                share.is_some()
+            );
+            assert_eq!(finding.metrics.iter().any(|metric| metric.is("check.log_volume.metric.per_row")), has_rows);
+            let advice = finding.verify.join(" ");
+            assert_eq!(advice.contains("per row"), has_rows, "{advice}");
+            assert_eq!(advice.contains("running totals"), !windowed, "{advice}");
+            if !has_rows {
+                assert!(!advice.contains("0 rows"), "{advice}");
+                assert!(advice.contains("WAL"), "{advice}");
+            }
+            if share.is_none() {
+                assert!(!finding.summary.contains("0%"), "{}", finding.summary);
+                assert!(!advice.contains("its share"), "{advice}");
+            }
+        }
+    }
+}
+
 // The aptabase reading: 2.9 GB of WAL in the 1,277 days since pg_stat_statements was reset is 2.3 MB a day, yet it
 // fired on the total and ranked second on the statement's share of database time.
 #[test]
