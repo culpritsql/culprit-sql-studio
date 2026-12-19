@@ -208,12 +208,12 @@ fn sanitize_index_columns(list: &[PlanIndexColumns], policy: PlanRedaction) -> V
         .collect()
 }
 
+/// Redact an admitted portable plan using its owner's grammar and type policy.
 pub fn portable(input: crate::insights::PlanInput<'_>) -> Plan {
     redact_portable_plan(input.wire(), input.policy())
 }
 
-/// Redact a portable plan tree and its facts using the owner's declared policy and optional native type redactor.
-pub fn redact_portable_plan(plan: &Plan, policy: PlanPolicy) -> Plan {
+fn redact_portable_plan(plan: &Plan, policy: PlanPolicy) -> Plan {
     redact_plan_for(plan, PlanRedaction::from_policy(policy))
 }
 

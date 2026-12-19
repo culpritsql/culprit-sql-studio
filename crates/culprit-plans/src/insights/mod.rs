@@ -147,14 +147,15 @@ fn annotation_for(input: PlanInput<'_>) -> PlanInsights {
 #[doc(hidden)]
 pub fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
     let plan = input.wire();
+    // A generic plan first needs a representative execution, independent of statement purpose.
+    if plan.kind != PlanKind::Actual && (plan.kind == PlanKind::Generic || plan.facts().generic_plan_reason.is_some()) {
+        let key = input.coverage_wording().generic_override.unwrap_or(catalog_key!("insight.note.generic"));
+        return Some(render_plan_key(key));
+    }
     match input.purpose() {
         PlanPurpose::StatisticsMaintenance => return Some(statistics_note()),
         PlanPurpose::SchemaChange => return Some(t!("insight.note.changes_schema")),
         PlanPurpose::Statement => {}
-    }
-    if plan.kind != PlanKind::Actual && (plan.kind == PlanKind::Generic || plan.facts().generic_plan_reason.is_some()) {
-        let key = input.coverage_wording().generic_override.unwrap_or(catalog_key!("insight.note.generic"));
-        return Some(render_plan_key(key));
     }
     let coverage = CoverageInput {
         observed_actuals: has_actuals(plan),

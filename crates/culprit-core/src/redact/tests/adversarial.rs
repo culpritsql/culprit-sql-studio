@@ -6,6 +6,14 @@ use culprit_model::sql::{
 };
 use culprit_plans::redact::redact_native_in;
 
+fn redact_fixture(
+    plan: &culprit_model::plan::PortablePlan,
+    policy: culprit_model::PlanPolicy,
+) -> culprit_model::plan::PortablePlan {
+    let input = culprit_plans::insights::PlanInput::for_policy(plan, policy).unwrap();
+    culprit_plans::redact::portable(input)
+}
+
 fn assert_redacted_and_idempotent(
     engine: &culprit_model::EngineId,
     grammar: &culprit_model::dialect::grammar::GrammarProfile,
@@ -1089,11 +1097,11 @@ fn portable_plan_redaction_strips_all_cross_engine_canaries_across_all_six_engin
             insights: None,
             view: None,
         };
-        let redacted = culprit_plans::redact::redact_portable_plan(&portable, policy);
+        let redacted = redact_fixture(&portable, policy);
         let wire = serde_json::to_string(&redacted).unwrap();
         assert!(!wire.contains("CANARY_XENG_"), "{id:?} cross-engine portable redact leaked: {wire}");
         assert!(!wire.contains("987654321"), "{id:?} cross-engine portable redact leaked numeric: {wire}");
-        let again = culprit_plans::redact::redact_portable_plan(&redacted, policy);
+        let again = redact_fixture(&redacted, policy);
         assert_eq!(serde_json::to_string(&again).unwrap(), wire, "{id:?} portable redact not idempotent");
     }
 }
@@ -1556,7 +1564,7 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
             insights: None,
             view: None,
         };
-        let redacted = culprit_plans::redact::redact_portable_plan(&portable, policy);
+        let redacted = redact_fixture(&portable, policy);
         assert_plan_fact_qualifier_limits(portable.clone(), policy);
         let funcs = &redacted.root.facts.user_functions;
         let wire = serde_json::to_string(funcs).unwrap();
@@ -1590,7 +1598,6 @@ fn round40_criticals_explain_operators_multiline_comments_and_user_functions_nev
 
 fn assert_plan_fact_qualifier_limits(mut plan: culprit_model::plan::PortablePlan, policy: culprit_model::PlanPolicy) {
     use culprit_model::plan::{PlanIndexColumns, TriggerTiming};
-    use culprit_plans::redact::redact_portable_plan;
 
     let qualified = "shop.ix_orders";
     let index = PlanIndexColumns { name: qualified.into(), columns: vec!["order_id".into()], hash_columns: None };
@@ -1605,7 +1612,7 @@ fn assert_plan_fact_qualifier_limits(mut plan: culprit_model::plan::PortablePlan
     plan.root.facts.possible_index_columns = Some(vec![index.clone()]);
     plan.root.facts.table_indexes = Some(vec![index]);
 
-    let once = redact_portable_plan(&plan, policy);
+    let once = redact_fixture(&plan, policy);
     let prefix = if policy.plan_ident_keep_parts() == 1 { "" } else { "shop." };
     let expected = format!("{prefix}ix_orders");
     assert_eq!(once.facts.virtual_indexes, [expected.as_str()]);
@@ -1618,7 +1625,7 @@ fn assert_plan_fact_qualifier_limits(mut plan: culprit_model::plan::PortablePlan
     let trigger = &once.facts.trigger_timings[0];
     assert_eq!(trigger.name, format!("{prefix}audit_orders"));
     assert_eq!(trigger.relation.as_ref().unwrap(), &format!("{prefix}orders"));
-    let twice = redact_portable_plan(&once, policy);
+    let twice = redact_fixture(&once, policy);
     assert_eq!(once.facts, twice.facts);
     assert_eq!(once.root.facts, twice.root.facts);
 }
@@ -1679,7 +1686,7 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
         // 1. Digit-prefixed identifiers with `_` (e.g. TimescaleDB chunk indexes) survive in name slots on every engine.
         for valid in ["14_sensor_readings_pkey", "2026_01_events", "1_2_orders_idx", "0_orders"] {
             assert!(make_plan(id.clone(), valid, op).root.names.index.is_some(), "{id:?} setup must type {valid:?}");
-            let redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), valid, op), policy);
+            let redacted = redact_fixture(&make_plan(id.clone(), valid, op), policy);
             assert_eq!(redacted.root.index.as_deref(), Some(valid), "{id:?} must keep {valid:?}");
             assert_eq!(
                 redacted.root.names.index.as_ref().map(SqlIdent::as_str),
@@ -1689,10 +1696,7 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
         }
 
         // Qualified digit-prefixed identifiers (`public.14_sensor_readings_pkey`) survive in `PlanNode.index`.
-        let qualified = culprit_plans::redact::redact_portable_plan(
-            &make_plan(id.clone(), "public.14_sensor_readings_pkey", op),
-            policy,
-        );
+        let qualified = redact_fixture(&make_plan(id.clone(), "public.14_sensor_readings_pkey", op), policy);
         assert_eq!(
             qualified.root.index.as_deref(),
             Some(if policy.plan_ident_keep_parts() == 1 {
@@ -1722,7 +1726,7 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
                 make_plan(id.clone(), slot_token, op).root.names.index.is_some(),
                 "{id:?} setup must type {slot_token:?}"
             );
-            let redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), slot_token, op), policy);
+            let redacted = redact_fixture(&make_plan(id.clone(), slot_token, op), policy);
             assert_eq!(redacted.root.index.as_deref(), Some(slot_token), "{id:?} name slot {slot_token:?}");
             assert_eq!(
                 redacted.root.names.index.as_ref().map(SqlIdent::as_str),
@@ -1760,13 +1764,13 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
         assert!(!culprit_model::plan::is_valid_decoded_plan_ident(""));
         let overbound = "a".repeat(129);
         assert!(make_plan(id.clone(), &overbound, op).root.names.index.is_some(), "{id:?} setup must type over-bound");
-        let over_redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), &overbound, op), policy);
+        let over_redacted = redact_fixture(&make_plan(id.clone(), &overbound, op), policy);
         assert_eq!(over_redacted.root.index, None, "{id:?} must drop over-bound Class-2 index");
         assert_eq!(over_redacted.root.names.index, None, "{id:?} must drop over-bound Class-1 names.index");
 
         for bad in bad_tokens {
             assert!(make_plan(id.clone(), bad, op).root.names.index.is_some(), "{id:?} setup must type {bad:?}");
-            let redacted = culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), bad, op), policy);
+            let redacted = redact_fixture(&make_plan(id.clone(), bad, op), policy);
             assert_eq!(redacted.root.index, None, "{id:?} must drop non-identifier {bad:?}");
             assert_eq!(
                 redacted.root.names.index.as_ref().map(SqlIdent::as_str),
@@ -1809,8 +1813,7 @@ fn digit_prefixed_plan_identifiers_preserve_valid_names_and_mask_numbers() {
                         "{id:?} setup must type Cf-bearing {injected:?}"
                     );
                 }
-                let bad_redacted =
-                    culprit_plans::redact::redact_portable_plan(&make_plan(id.clone(), &injected, op), policy);
+                let bad_redacted = redact_fixture(&make_plan(id.clone(), &injected, op), policy);
                 assert_eq!(bad_redacted.root.index, None);
                 assert_eq!(
                     bad_redacted.root.names.index, None,
@@ -2511,7 +2514,7 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
         };
 
         for kept in ["14_sensor_readings_pkey", "2026orders", "1a", "42idx", "1e10", "0xDEADBEEF", "0b1010", "0o755"] {
-            let redacted = culprit_plans::redact::redact_portable_plan(&make_slot_plan(kept), policy);
+            let redacted = redact_fixture(&make_slot_plan(kept), policy);
             assert_eq!(redacted.root.index.as_deref(), Some(kept), "{id:?} name slot must keep {kept:?}");
             assert_eq!(
                 redacted.root.names.index.as_ref().map(SqlIdent::as_str),
@@ -2520,7 +2523,7 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
             );
         }
 
-        let at_limit = culprit_plans::redact::redact_portable_plan(&make_slot_plan(&max_valid_digit_name), policy);
+        let at_limit = redact_fixture(&make_slot_plan(&max_valid_digit_name), policy);
         assert_eq!(
             at_limit.root.index.as_deref(),
             Some(max_valid_digit_name.as_str()),
@@ -2532,7 +2535,7 @@ fn round43b_h6_h7_position_decides_digit_leading_plan_names_and_masks_numbers_in
             "{id:?} 128-char digit-leading names.index token must be kept"
         );
 
-        let over_limit = culprit_plans::redact::redact_portable_plan(&make_slot_plan(&overlong_digit_name), policy);
+        let over_limit = redact_fixture(&make_slot_plan(&overlong_digit_name), policy);
         assert_eq!(over_limit.root.index, None, "{id:?} 129-char digit-leading name slot token must be withheld");
         assert_eq!(
             over_limit.root.names.index, None,
@@ -3012,7 +3015,7 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                         insights: None,
                         view: None,
                     };
-                    let once = culprit_plans::redact::redact_portable_plan(&plan, policy);
+                    let once = redact_fixture(&plan, policy);
                     let pred_once = once.root.predicate.as_deref().unwrap_or("");
                     assert!(
                         !pred_once.contains("canary_db")
@@ -3052,7 +3055,7 @@ fn round44a_h3_h4_qualifier_cutting_matrix_across_all_positions_quotes_comments_
                             "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) withheld instead of preserving {leaf:?}: {qualifier_output:?}"
                         );
                     }
-                    let twice = culprit_plans::redact::redact_portable_plan(&once, policy);
+                    let twice = redact_fixture(&once, policy);
                     assert_eq!(
                         twice.root.predicate, once.root.predicate,
                         "{id:?} portable {pos} ({quote_mode}, comment={comment_mode}) not idempotent: {pred_once:?}"
@@ -3319,7 +3322,7 @@ fn round44b_h1_class1_and_class2_reject_cc_and_cf_format_chars() {
                 view: None,
             };
 
-            let redacted = culprit_plans::redact::redact_portable_plan(&plan, policy);
+            let redacted = redact_fixture(&plan, policy);
             assert!(redacted.root.names.relation.is_none(), "{id:?} must withhold bad relation {bad:?}");
             assert!(redacted.root.names.index.is_none(), "{id:?} must withhold bad index {bad:?}");
             assert!(redacted.root.names.alias.is_none(), "{id:?} must withhold bad alias {bad:?}");
@@ -3727,8 +3730,8 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 view: None,
             };
 
-            let redacted = culprit_plans::redact::redact_portable_plan(&plan, policy);
-            let again = culprit_plans::redact::redact_portable_plan(&redacted, policy);
+            let redacted = redact_fixture(&plan, policy);
+            let again = redact_fixture(&redacted, policy);
             assert_eq!(
                 serde_json::to_string(&again).unwrap(),
                 serde_json::to_string(&redacted).unwrap(),
@@ -3954,16 +3957,10 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             wire_plan_b.root.self_cost = 2_000.0;
             let wire_a = culprit_portable_roster::BuiltinPlan::from_parts(wire_plan_a.clone(), None).unwrap();
             let wire_b = culprit_portable_roster::BuiltinPlan::from_parts(wire_plan_b.clone(), None).unwrap();
-            let wire_a_redacted = culprit_portable_roster::BuiltinPlan::from_parts(
-                culprit_plans::redact::redact_portable_plan(&wire_plan_a, policy),
-                None,
-            )
-            .unwrap();
-            let wire_b_redacted = culprit_portable_roster::BuiltinPlan::from_parts(
-                culprit_plans::redact::redact_portable_plan(&wire_plan_b, policy),
-                None,
-            )
-            .unwrap();
+            let wire_a_redacted =
+                culprit_portable_roster::BuiltinPlan::from_parts(redact_fixture(&wire_plan_a, policy), None).unwrap();
+            let wire_b_redacted =
+                culprit_portable_roster::BuiltinPlan::from_parts(redact_fixture(&wire_plan_b, policy), None).unwrap();
             let diff = culprit_plans::compare_in(
                 (&wire_a_redacted, "Before"),
                 (&wire_b_redacted, "After"),
@@ -4444,13 +4441,13 @@ fn round47a_h2_m1_l1_and_round46b_m1_m2_r46a_m4_predicate_qualifiers_and_backsla
                 insights: None,
                 view: None,
             };
-            let once = culprit_plans::redact::redact_portable_plan(&plan, policy);
+            let once = redact_fixture(&plan, policy);
             let pred = once.root.predicate.as_deref().unwrap_or("");
             assert!(
                 !pred.contains("prod_db"),
                 "{id:?} backslash-ambiguous literal leaked prod_db in {pred:?} (from {tricky:?})"
             );
-            let twice = culprit_plans::redact::redact_portable_plan(&once, policy);
+            let twice = redact_fixture(&once, policy);
             assert_eq!(twice.root.predicate, once.root.predicate, "{id:?} not idempotent on {pred:?}");
         }
     }
