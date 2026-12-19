@@ -293,10 +293,20 @@ impl<'a, 's, P: SourceLabelPolicy> SourceLabels<'a, 's, P> {
     }
 
     pub fn try_read<T>(&mut self, project: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        let start = self.detached.checkpoint();
-        let result = project(self);
+        Self::try_read_with_owner(self, |labels| labels, project)
+    }
+
+    /// Project through a host's row adapter. Borrow its labels only for the checkpoint
+    /// and rollback so the adapter can use them normally while projecting the read.
+    pub fn try_read_with_owner<Owner, T>(
+        owner: &mut Owner,
+        labels: impl Fn(&mut Owner) -> &mut Self,
+        project: impl FnOnce(&mut Owner) -> Result<T>,
+    ) -> Result<T> {
+        let start = labels(owner).detached.checkpoint();
+        let result = project(owner);
         if result.is_err() {
-            self.detached.rollback(start);
+            labels(owner).detached.rollback(start);
         }
         result
     }

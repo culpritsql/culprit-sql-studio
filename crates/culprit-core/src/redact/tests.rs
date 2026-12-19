@@ -1,10 +1,10 @@
 use super::{
-    Finding, add_finding_evidence_grammars, redact_finding_for_profile, redact_finding_in, redact_identity,
-    redact_identity_with, redact_measurement_with, redact_plan_in_roster, redact_snapshot_in, redact_snapshot_with,
-    stamp_snapshot_for_test, visit,
+    Finding, add_finding_evidence_grammars, redact_finding_for_profile, redact_finding_in, redact_plan_in_roster,
+    redact_snapshot_in, redact_snapshot_with, stamp_snapshot_for_test, visit,
 };
 use crate::SnapshotDraft;
 use culprit_model::plan::is_measurement;
+use culprit_model::redact::{redact_identity, redact_identity_with, redact_measurement_with};
 use culprit_model::reports::digest::PlanBaseline;
 use culprit_model::sql::{
     ProseSource, redact_expression_for_grammar, redact_prose_for_grammar, redact_sql_for_grammar,
@@ -210,6 +210,25 @@ fn snapshot_with_foreign_plans() -> SnapshotDraft {
 }
 
 #[test]
+fn each_snapshot_projects_identically_with_only_its_declared_owner() {
+    let installed = culprit_portable_roster::builtin_roster();
+    for engine in policy::all_engines() {
+        let fixture = format!("{}/../../fixtures/{engine}-demo.json", env!("CARGO_MANIFEST_DIR"));
+        let mut snapshot: SnapshotDraft = serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
+        stamp_snapshot_for_test(&mut snapshot);
+        let before = serde_json::to_vec(&snapshot).unwrap();
+        let scoped = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
+        let project = |roster| {
+            let checked = crate::ResolvedSnapshot::resolve(&snapshot, roster).unwrap();
+            serde_json::to_vec(&redact_snapshot_in(&checked).unwrap()).unwrap()
+        };
+        let expected = project(&installed);
+        assert!(project(&scoped) == expected, "sharing depends on an unrelated owner for {engine}");
+        assert!(serde_json::to_vec(&snapshot).unwrap() == before, "sharing changed the {engine} original");
+    }
+}
+
+#[test]
 fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
     let mut snapshot = snapshot_with_foreign_plans();
     stamp_snapshot_for_test(&mut snapshot);
@@ -369,6 +388,30 @@ fn scoped_finding_redaction_refuses_referenced_plans_excluded_by_the_roster() {
             assert!(!bytes.contains(marker));
         }
     }
+}
+
+#[test]
+fn a_missing_retained_plan_owner_stops_projection_after_the_current_plan() {
+    use culprit_portable_roster::engine_ids::{MYSQL, SQLITE};
+    let mut snapshot = snapshot_with_foreign_plans();
+    let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+    let current = queries.iter().skip(1).find_map(|query| query.plan.clone()).unwrap();
+    queries[0].plan = Some(current);
+    let before = serde_json::to_vec(&snapshot).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[SQLITE]).unwrap();
+    let owner = roster.require(&SQLITE).unwrap();
+    let visited = std::cell::RefCell::new(Vec::new());
+    let error = redact_snapshot_with(&snapshot, owner, |plan| {
+        visited.borrow_mut().push(plan.engine.clone());
+        redact_plan_in_roster(plan, &roster)
+    })
+    .unwrap_err();
+    assert_eq!(visited.into_inner(), [SQLITE, MYSQL]);
+    assert_eq!(
+        serde_json::to_value(error).unwrap(),
+        serde_json::to_value(roster.require(&MYSQL).unwrap_err()).unwrap()
+    );
+    assert!(serde_json::to_vec(&snapshot).unwrap() == before);
 }
 
 #[test]

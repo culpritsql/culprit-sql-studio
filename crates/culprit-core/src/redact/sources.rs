@@ -75,15 +75,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
         &mut self,
         project: impl FnOnce(&mut Self) -> culprit_model::error::Result<T>,
     ) -> culprit_model::error::Result<T> {
-        let mut inner_fn = Some(project);
-        // Delegate checkpoint/rollback through the underlying protocol SourceLabels.
-        let ptr = self as *mut Self;
-        self.inner.try_read(|_| {
-            let project = inner_fn.take().expect("invoked once");
-            // SAFETY: `try_read` saves a checkpoint before and rolls back after `project` returns;
-            // the outer closure does not access `self.inner` concurrently.
-            project(unsafe { &mut *ptr })
-        })
+        ProtocolSourceLabels::try_read_with_owner(self, |owner| &mut owner.inner, project)
     }
 
     pub(super) fn statement_error(&self, profile: &culprit_model::Profile, error: &str) -> String {
