@@ -169,6 +169,7 @@ async fn cancelled_upload_keeps_its_native_worker_and_open_file_owned_until_comp
     assert!(upload.await.is_err_and(|error| error.is_cancelled()));
     drop(file);
     assert_eq!(transport.requests.available_permits(), MAX_PARALLEL_REQUESTS - 1);
+    assert!(!transport.native_reads_settled());
     release.send(()).unwrap();
     let permit =
         tokio::time::timeout(Duration::from_secs(5), transport.requests.acquire_many(MAX_PARALLEL_REQUESTS as u32))
@@ -176,6 +177,7 @@ async fn cancelled_upload_keeps_its_native_worker_and_open_file_owned_until_comp
             .unwrap()
             .unwrap();
     drop(permit);
+    assert!(transport.native_reads_settled());
     assert!(server.join().unwrap().ends_with(b"owned-native-payload"));
 }
 

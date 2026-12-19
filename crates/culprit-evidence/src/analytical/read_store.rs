@@ -22,6 +22,11 @@ pub struct AnalyticalReadPage {
 
 #[async_trait]
 pub trait AnalyticalReadStore: Send + Sync {
+    /// Once the owner has stopped dispatch, can it retire this revision's native query resources?
+    /// An implementation without a settlement signal remains pinned after cancellation.
+    fn native_reads_settled(&self) -> bool {
+        false
+    }
     fn destination(&self) -> &str;
     fn catalog(&self) -> Arc<dyn ProjectionCatalog>;
     /// Restore logical nulls, timestamp units and JSON containers using the native physical schema.

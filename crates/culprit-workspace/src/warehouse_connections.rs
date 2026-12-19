@@ -35,10 +35,15 @@ const MAX_READ_HANDLES: usize = 128;
 pub(crate) struct WarehouseConnections {
     storage: storage::Storage,
     runtime: Arc<EvidenceRuntime>,
-    // Retain the real transport/credential owners across cancelled/replaced UI calls. No proof/body cache.
-    // Retired revisions remain bounded, since dropping a caller does not prove its native HTTP worker ended.
+    // Keep each transport owner across cancelled UI calls until both adapters confirm settlement.
     handles: Arc<Mutex<BTreeMap<String, Arc<EvidenceService>>>>,
 }
+
+fn can_retire(service: &mut Arc<EvidenceService>) -> bool {
+    // Exclusive access excludes future dispatch by an existing caller. Native workers can outlive that caller.
+    Arc::get_mut(service).is_some_and(EvidenceService::can_retire)
+}
+
 impl WarehouseConnections {
     pub fn new(config: PathBuf, roster: Arc<Roster>) -> Self {
         Self {
@@ -65,15 +70,19 @@ impl WarehouseConnections {
         let mut handles = self.handles.lock().map_err(|_| capacity())?;
         // The worker can wait behind another revision's preparation after its caller has ended.
         check(cancellation, deadline)?;
-        let saved = self.storage.current(reference)?;
+        let catalog = self.storage.load()?;
+        let saved = catalog.current(reference)?;
         check(cancellation, deadline)?;
         if let Some(service) = handles.get(&reference.revision) {
             return Ok(service.clone());
         }
+        // The metadata can also change in another process. Retire only revisions absent from this same snapshot.
+        let current = catalog.revisions()?;
+        handles.retain(|revision, handle| current.contains(revision) || !can_retire(handle));
         if handles.len() >= MAX_READ_HANDLES {
             return Err(capacity());
         }
-        let (config, credentials) = credentials::compose(&saved, secrets)?;
+        let (config, credentials) = credentials::compose(saved, secrets)?;
         check(cancellation, deadline)?;
         let service = Arc::new(self.runtime_configured(config, credentials)?);
         // Existing production factories construct clients only. Already-started HTTP work is never
@@ -102,7 +111,12 @@ impl Workspace {
         self.warehouse.storage.add(input, self.secrets.as_ref())
     }
     pub fn remove_warehouse_connection(&self, reference: &WarehouseConnectionRef) -> Result<()> {
-        self.warehouse.storage.remove(reference, self.secrets.as_ref())
+        self.warehouse.storage.remove(reference, self.secrets.as_ref())?;
+        // Never block removal behind a credential prompt. The next preparation retries any deferred retirement.
+        if let Ok(mut handles) = self.warehouse.handles.try_lock() {
+            handles.retain(|revision, handle| revision != &reference.revision || !can_retire(handle));
+        }
+        Ok(())
     }
     pub async fn warehouse_resources(
         &self,

@@ -135,6 +135,9 @@ impl InsertData {
 }
 #[async_trait]
 pub trait QueryTransport: Send + Sync {
+    fn native_reads_settled(&self) -> bool {
+        false
+    }
     fn destination(&self) -> &str;
     async fn query(&self, request: QueryRequest) -> Result<QueryTable>;
 }
@@ -165,6 +168,9 @@ impl ClickHouseClient {
 }
 #[async_trait]
 impl QueryTransport for ClickHouseClient {
+    fn native_reads_settled(&self) -> bool {
+        self.requests.available_permits() == MAX_PARALLEL_REQUESTS
+    }
     fn destination(&self) -> &str {
         &self.destination
     }

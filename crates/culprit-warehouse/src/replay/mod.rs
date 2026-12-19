@@ -72,6 +72,11 @@ impl<D: ArchiveDomain> culprit_protocol::WarehouseReplay<EvidenceReader, Arc<dyn
 }
 
 impl<D: ArchiveDomain> EvidenceService<D> {
+    /// Called only after taking exclusive ownership. A dropped future may still have native work in either adapter.
+    pub fn can_retire(&mut self) -> bool {
+        self.reader.native_reads_settled() && self.recovery.native_reads_settled()
+    }
+
     pub fn roster(&self) -> &Roster {
         &self.roster
     }

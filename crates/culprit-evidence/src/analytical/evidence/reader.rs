@@ -95,6 +95,10 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
 }
 
 impl EvidenceReader {
+    pub fn native_reads_settled(&self) -> bool {
+        self.store.native_reads_settled()
+    }
+
     pub fn new(store: Arc<dyn AnalyticalReadStore>, indexes: Arc<ProjectionIndexes>) -> Self {
         Self { store, indexes }
     }

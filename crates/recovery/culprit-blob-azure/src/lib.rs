@@ -122,6 +122,9 @@ impl ObjectTransport for AzureBlobTransport {
 }
 #[async_trait]
 impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport for AzureBlobTransport {
+    fn native_reads_settled(&self) -> bool {
+        self.requests.available_permits() == MAX_PARALLEL_REQUESTS
+    }
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         let path = self.endpoint.path(key)?;
         let request = http::BlobRequest::new(self.endpoint.clone(), path, self.authorization().await?);

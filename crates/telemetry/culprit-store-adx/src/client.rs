@@ -89,6 +89,9 @@ fn parameter_name(name: &str) -> bool {
 
 #[async_trait]
 pub trait QueryTransport: Send + Sync {
+    fn native_reads_settled(&self) -> bool {
+        false
+    }
     fn destination(&self) -> &str;
     async fn query(&self, request: QueryRequest) -> Result<QueryTable>;
 }
@@ -110,6 +113,9 @@ impl AdxClient {
 }
 #[async_trait]
 impl QueryTransport for AdxClient {
+    fn native_reads_settled(&self) -> bool {
+        self.service.native_reads_settled()
+    }
     fn destination(&self) -> &str {
         &self.destination
     }

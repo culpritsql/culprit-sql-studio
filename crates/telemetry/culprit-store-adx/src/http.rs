@@ -11,7 +11,7 @@ use ring::rand::SecureRandom;
 use serde_json::Value;
 use std::sync::Arc;
 use std::{sync::OnceLock, time::Duration};
-use tokio::sync::{OnceCell, Semaphore};
+use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore};
 use zeroize::Zeroizing;
 
 #[cfg(test)]
@@ -55,13 +55,20 @@ impl Service {
     pub(crate) fn https_only(&self) -> bool {
         self.https_only
     }
-    async fn audience(&self) -> Result<&Audience> {
+    pub(crate) fn native_reads_settled(&self) -> bool {
+        self.requests.available_permits() == MAX_PARALLEL_REQUESTS
+    }
+
+    async fn audience(&self, request: &Arc<OwnedSemaphorePermit>) -> Result<&Audience> {
         self.audience
             .get_or_try_init(|| async {
                 let origin = self.origin.clone();
                 let https_only = self.https_only;
                 let permit = METADATA_REQUESTS.acquire().await.map_err(|_| DeliveryProblem::Transport.error())?;
+                let request = request.clone();
                 tokio::task::spawn_blocking(move || {
+                    // Discovery belongs to this client even when cancelled before the query is submitted.
+                    let _request = request;
                     let _permit = permit;
                     discover(&origin, https_only)
                 })
@@ -74,8 +81,9 @@ impl Service {
         &self,
         work: impl FnOnce(&str, bool, &culprit_auth::Secret) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let permit = self.requests.clone().acquire_owned().await.map_err(|_| DeliveryProblem::Transport.error())?;
-        let token = self.credential.bearer_token(self.audience().await?.resource()).await?;
+        let permit =
+            Arc::new(self.requests.clone().acquire_owned().await.map_err(|_| DeliveryProblem::Transport.error())?);
+        let token = self.credential.bearer_token(self.audience(&permit).await?.resource()).await?;
         let origin = self.origin.clone();
         let https_only = self.https_only;
         tokio::task::spawn_blocking(move || {

@@ -38,6 +38,9 @@ impl ObjectTransport for Blobs {
 }
 #[async_trait]
 impl ObjectReadTransport for Blobs {
+    fn native_reads_settled(&self) -> bool {
+        true
+    }
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         Ok(self.objects.lock().unwrap().get(key).cloned().map(|bytes| ObjectRead {
             etag: "fixture".into(),

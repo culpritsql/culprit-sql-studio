@@ -84,6 +84,9 @@ impl ObjectTransport for S3Transport {
 }
 #[async_trait]
 impl culprit_evidence::delivery::object_store::transport::ObjectReadTransport for S3Transport {
+    fn native_reads_settled(&self) -> bool {
+        self.requests.available_permits() == MAX_PARALLEL_REQUESTS
+    }
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>> {
         let path = self.endpoint.path(key)?;
         let credentials = self.credentials.access_keys().await?;

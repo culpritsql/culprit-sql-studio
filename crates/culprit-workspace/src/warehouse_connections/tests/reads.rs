@@ -23,6 +23,7 @@ use culprit_evidence::delivery::recovery::reopen;
 use serde_json::{Map, Value};
 struct Store {
     inner: Arc<dyn AnalyticalReadStore>,
+    native: tokio::sync::Semaphore,
     publication: Vec<Value>,
     artifact_reference: culprit_protocol::DiagnosticEvidenceRef,
     after_query: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
@@ -30,6 +31,9 @@ struct Store {
 }
 #[async_trait::async_trait]
 impl AnalyticalReadStore for Store {
+    fn native_reads_settled(&self) -> bool {
+        self.native.available_permits() == 1
+    }
     fn destination(&self) -> &str {
         self.inner.destination()
     }
@@ -166,6 +170,7 @@ async fn configured_with_secrets_and_roster(
     let publication = schema.columns().iter().map(|column| encoded[&column.name].clone()).collect();
     let store = Arc::new(Store {
         inner: fixture.store.clone(),
+        native: tokio::sync::Semaphore::new(1),
         publication,
         artifact_reference,
         after_query: Mutex::new(None),
@@ -187,6 +192,52 @@ async fn configured_with_secrets_and_roster(
     let saved = ws.add_warehouse_connection(input("archive")).unwrap();
     (ws, saved, store, configured)
 }
+
+#[tokio::test]
+async fn sequential_archive_replacements_can_exceed_the_live_handle_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ws, mut saved, _, builds) = configured(dir.path()).await;
+    let token = CancellationToken::new();
+    for generation in 0..=MAX_READ_HANDLES {
+        let service = ws
+            .warehouse
+            .prepare(&saved.reference, ws.secrets.clone(), &token, Instant::now() + Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(builds.load(Ordering::SeqCst), generation + 1);
+        drop(service);
+        ws.remove_warehouse_connection(&saved.reference).unwrap();
+        assert!(ws.warehouse.handles.lock().unwrap().is_empty());
+        saved = ws.add_warehouse_connection(input("archive")).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn retired_archive_waits_for_the_cancelled_native_worker_and_cannot_answer_for_a_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ws, saved, store, builds) = configured(dir.path()).await;
+    let worker = store.native.acquire().await.unwrap();
+    let token = CancellationToken::new();
+    let cancel = token.clone();
+    *store.after_query.lock().unwrap() = Some(Box::new(move || cancel.cancel()));
+    let request = PublishedResourceRequest::default();
+    let error = ws.warehouse_resources(&saved.reference, &request, &token).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::Cancelled);
+    ws.remove_warehouse_connection(&saved.reference).unwrap();
+    let current = ws.add_warehouse_connection(input("archive")).unwrap();
+    let token = CancellationToken::new();
+    assert!(ws.warehouse_resources(&saved.reference, &request, &token).await.is_err());
+    ws.warehouse_resources(&current.reference, &request, &token).await.unwrap();
+    assert_eq!(builds.load(Ordering::SeqCst), 2);
+    assert!(ws.warehouse.handles.lock().unwrap().contains_key(&saved.reference.revision));
+
+    drop(worker);
+    let additional = ws.add_warehouse_connection(input("additional")).unwrap();
+    ws.warehouse_resources(&additional.reference, &request, &token).await.unwrap();
+    assert!(!ws.warehouse.handles.lock().unwrap().contains_key(&saved.reference.revision));
+    ws.warehouse_resources(&current.reference, &request, &token).await.unwrap();
+    assert_eq!(builds.load(Ordering::SeqCst), 3, "the current revision retained its existing client");
+}
+
 #[tokio::test]
 async fn saved_archive_resources_then_around_incident_use_one_real_read_handle_and_canonical_proof_without_native_connection()
  {

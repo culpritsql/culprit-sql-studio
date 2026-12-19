@@ -32,6 +32,9 @@ pub fn new(query: Arc<dyn QueryTransport>, indexes: Arc<ProjectionIndexes>) -> R
 }
 #[async_trait]
 impl AnalyticalReadStore for ClickHouseReadStore {
+    fn native_reads_settled(&self) -> bool {
+        self.query.native_reads_settled()
+    }
     fn destination(&self) -> &str {
         self.query.destination()
     }

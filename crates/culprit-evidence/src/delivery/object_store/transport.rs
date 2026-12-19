@@ -25,6 +25,10 @@ pub enum ObjectWrite {
 /// A write whose acknowledgement is lost returns an error; callers reconcile durable state before retrying.
 #[async_trait]
 pub trait ObjectReadTransport: Send + Sync {
+    /// True only once all native work has finished, including downloads whose caller was cancelled.
+    fn native_reads_settled(&self) -> bool {
+        false
+    }
     async fn get(&self, key: &str) -> Result<Option<ObjectRead>>;
 }
 

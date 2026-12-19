@@ -15,12 +15,16 @@ const MAX_CONNECTIONS: usize = 64;
 const MAX_METADATA_BYTES: u64 = 1024 * 1024;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct File {
+pub(super) struct File {
     format: u32,
     connections: BTreeMap<String, Stored>,
 }
 impl File {
-    fn current(&self, reference: &WarehouseConnectionRef) -> Result<&Stored> {
+    pub(super) fn revisions(&self) -> Result<std::collections::BTreeSet<String>> {
+        self.connections.iter().map(|(name, connection)| Ok(connection.reference(name)?.revision)).collect()
+    }
+
+    pub(super) fn current(&self, reference: &WarehouseConnectionRef) -> Result<&Stored> {
         crate::store::validate_name(&reference.name)?;
         if !valid_digest(&reference.revision) {
             return Err(invalid());
@@ -83,7 +87,7 @@ impl Storage {
     pub fn new(config: PathBuf) -> Self {
         Self { file: config.join("warehouse-connections.toml") }
     }
-    fn load(&self) -> Result<File> {
+    pub(super) fn load(&self) -> Result<File> {
         let file = match crate::private_fs::open_regular(&self.file) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(File::default()),
