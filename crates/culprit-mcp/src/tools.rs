@@ -9,7 +9,6 @@ use culprit_model::{
     Severity,
     error::{Error, ErrorCode, Result},
     finding::Category,
-    snapshot_options::SnapshotOptions,
 };
 use culprit_workspace::{
     AgentAccess, ApprovalOutcome,
@@ -24,9 +23,10 @@ use serde_json::{Value, json};
 
 use crate::CulpritMcp;
 use crate::view;
+mod activity;
 mod arguments;
 pub(crate) use arguments::{AuditFields, CallArguments, ToolFailure};
-use arguments::{ToolResult, args, validate_argument, validate_timestamp};
+use arguments::{ToolResult, WaitSelection, args, validate_argument};
 mod artifacts;
 #[cfg(test)]
 mod contract_tests;
@@ -38,12 +38,17 @@ pub(crate) use native_events::{NATIVE_EVENTS_TOOL, NATIVE_EVENTS_XEL_TOOL};
 pub(crate) fn is_native_events_tool(tool: &str) -> bool {
     ToolId::find(tool).is_some_and(|entry| entry.policy() == Policy::Document)
 }
+mod plans;
 mod registry;
 pub(crate) use registry::{Policy, ToolId};
 mod resources;
 pub(crate) mod response;
+mod route;
+use route::ToolRead;
 #[cfg(test)]
 mod scan_route_tests;
+mod scans;
+mod timeline;
 mod warehouse;
 mod warehouse_plans;
 mod windows;
@@ -345,11 +350,6 @@ pub struct PlanInsightsArgs {
     pub plan_id: Option<String>,
     /// Instead of query_id: one SQL statement to plan (estimated; not executed) and check.
     pub sql: Option<String>,
-}
-
-enum PlanSelector {
-    Saved { id: String, plan: Option<String> },
-    Sql(String),
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -857,339 +857,106 @@ impl CulpritMcp {
                 tool_task(move || async move { self.analyze_capture(&connections, input, operation).await })
             }
             Some(ToolId::Scan) => Box::pin(async move {
-                let (a, window) = input.checked(with_window!(ScanArgs))?;
-                let source = match self.start_agent_read(&connections, &a.connection) {
-                    Ok(source) => source,
+                let (args, window) = input.checked(with_window!(ScanArgs))?;
+                let route = match self.start_agent_read(&connections, &args.connection) {
+                    Ok(route) => route,
                     Err(error) => return Ok(ToolOutput::HiddenScan(error)),
                 };
-                #[cfg(test)]
-                scan_route_tests::after_grant();
-                let defaults = SnapshotOptions::default();
-                let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()))?;
-                let observation = provider_observation
-                    .ok_or_else(|| culprit_model::error_detail::DeliveryProblem::Integrity.error())?;
-                let (call, successor) = match source.scan(&options, observation).await {
-                    Ok(result) => result,
-                    Err(error) => {
-                        if culprit_workspace::store::is_connection_store_failure(&error) {
-                            return Ok(ToolOutput::HiddenScan(self.store_unavailable()));
-                        }
-                        if let Err(hidden) = self.publication_connection(&source, &a.connection) {
-                            return Ok(ToolOutput::HiddenScan(hidden));
-                        }
-                        return Err(error.into());
-                    }
-                };
-                let policy = match self.publication_sql(&successor, &a.connection) {
-                    Ok(policy) => policy,
-                    Err(hidden) => return Ok(ToolOutput::HiddenScan(hidden)),
-                };
-                let engine = self.roster().require(&successor.engine())?;
-                let masker = successor.identity_masker()?;
-                Ok(ToolOutput::ProviderScan(call?.map(move |report| {
-                    let masker = masker.with_findings(&report.findings);
-                    view::findings(&report, engine, None, Severity::Low, 30, policy, &masker)
-                })))
+                route.scan(window, provider_observation).await
             }),
             Some(ToolId::Dashboard) => tool_task(move || async move {
-                let (a, window) = input.checked(with_window!(DashboardArgs))?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
-                let result = source.dashboard(window, a.live.unwrap_or(true)).await;
-                let selected = self.authorized_result(&source, &a.connection, result)?;
-                let engine = selected.engine();
-                let policy = self.publication_sql(&source, &a.connection)?.for_owner(engine);
-                let mut dashboard = selected.present(policy, || source.identity_masker())?;
-                for tile in &mut dashboard.tiles {
-                    tile.next = next_tool(tile, engine.spec()).map(|tool| tool.name().to_owned());
-                }
-                Ok(culprit_model::with_presentation(policy.advice_presentation(), || response::value(&dashboard))?)
+                let (args, window) = input.checked(with_window!(DashboardArgs))?;
+                let route = self.start_agent_read(&connections, &args.connection)?;
+                route.dashboard(window, args.live.unwrap_or(true)).await
             }),
             Some(ToolId::QueryPlan) => tool_task(move || async move {
-                let a: QueryPlanArgs = input.decode()?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
-                let result = source.query_plan(&a.query_id, a.plan_id.as_deref()).await;
-                let plan = self.authorized_result(&source, &a.connection, result)?;
-                Ok(view::prepared_plan(&plan, self.publication_sql(&source, &a.connection)?))
-            }),
-            Some(ToolId::PlanInsights) => tool_task(move || async move {
-                let ((connection, selector), receipt) = input.prepare(|a: PlanInsightsArgs| {
-                    let selector = match (a.query_id, a.plan_id, a.sql) {
-                        (Some(id), plan, None) => PlanSelector::Saved { id, plan },
-                        (None, None, Some(sql)) => PlanSelector::Sql(sql),
-                        _ => {
-                            return Err(ToolFailure::InvalidArguments(
-                                Error::invalid(culprit_model::t!("mcp.error.plan_insights_args"))
-                                    .with_hint(culprit_model::t!("mcp.error.plan_insights_args_hint")),
-                            ));
-                        }
-                    };
-                    Ok((a.connection, selector))
-                })?;
-                let admitted = receipt.admit()?;
-                let (plan, policy) = match selector {
-                    PlanSelector::Saved { id, plan } => {
-                        let source = self.start_agent_read(&connections, &connection)?;
-                        let plan = source.query_plan(&id, plan.as_deref()).await;
-                        let plan = self.authorized_result(&source, &connection, plan)?;
-                        return view::prepared_plan_insights(&plan, self.publication_sql(&source, &connection)?)
-                            .map_err(ToolFailure::from);
-                    }
-                    PlanSelector::Sql(text) => {
-                        let source = self.start_agent_read(&connections, &connection)?;
-                        let (statement, ()) = admitted.statement(
-                            &source,
-                            self.roster().require(&source.engine())?,
-                            &text,
-                            &[],
-                            |_, _| (),
-                        )?;
-                        let plan = source.explain_admitted(statement, &[]).await;
-                        let policy = self.publication_sql(&source, &connection)?;
-                        (plan?, policy)
-                    }
-                };
-                view::plan_insights_in(self.ws.plan_view(&plan)?, policy).map_err(ToolFailure::from)
+                let args: QueryPlanArgs = input.decode()?;
+                let route = self.start_agent_read(&connections, &args.connection)?;
+                let result = route.read.query_plan(&args.query_id, args.plan_id.as_deref()).await;
+                route.prepared_plan(result)
             }),
             Some(ToolId::LastActualPlan) => tool_task(move || async move {
-                let a: QueryPlanArgs = input.decode()?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
-                let result = source.last_actual_plan(&a.query_id, a.plan_id.as_deref()).await;
-                let plan = self.authorized_result(&source, &a.connection, result)?;
-                Ok(view::prepared_plan(&plan, self.publication_sql(&source, &a.connection)?))
+                let args: QueryPlanArgs = input.decode()?;
+                let route = self.start_agent_read(&connections, &args.connection)?;
+                let result = route.read.last_actual_plan(&args.query_id, args.plan_id.as_deref()).await;
+                route.prepared_plan(result)
             }),
-            Some(ToolId::QueryProgress) => tool_task(move || async move {
-                let (a, receipt) = input.prepare::<ProgressArgs, _>(Ok)?;
+            Some(ToolId::PlanInsights) => tool_task(move || async move {
+                let ((connection, selector), receipt) = input.prepare(PlanInsightsArgs::selection)?;
                 let admitted = receipt.admit()?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
-                let policy = self.publication_sql(&source, &a.connection)?;
-                let resolved_session = if policy.allows_original() {
-                    let engine = self.roster().require(&source.engine())?;
-                    admitted.session_in(engine.spec(), &a.session)?;
-                    a.session.clone()
-                } else if let Ok(requested) = culprit_model::RedactionToken::parse(&a.session) {
-                    let live = source.live().await;
-                    if let Err(error) = &live
-                        && culprit_workspace::store::is_connection_store_failure(error)
-                    {
-                        return Err(error.clone().into());
-                    }
-                    let live = self.authorized_result(&source, &a.connection, live)?;
-                    let masker = source.identity_masker()?;
-                    let mut matched: Option<String> = None;
-                    for session in &live.sessions {
-                        let candidate = masker.mask(culprit_model::SensitiveKind::SessionId, &session.id);
-                        if culprit_model::RedactionToken::parse(&candidate).is_ok_and(|token| token.ct_eq(&requested)) {
-                            matched = Some(session.id.clone());
-                        }
-                    }
-                    let Some(resolved) = matched else {
-                        return Err(session_not_found(&a.connection).into());
-                    };
-                    let engine = self.roster().require(&source.engine())?;
-                    admitted.session_in(engine.spec(), &resolved)?;
-                    resolved
-                } else {
-                    // A Stats selector is only a token. Never expose the native session grammar or probe a raw id.
-                    return Err(session_not_found(&a.connection).into());
-                };
-                Ok(self.probe_progress(&source, &a.connection, &resolved_session).await?)
-            }),
-            Some(ToolId::WhatChanged) => tool_task(move || async move {
-                let (connection, request) = input.checked(|a: WhatChangedArgs| {
-                    let request = culprit_workspace::changes::ChangeRequest {
-                        workload_population: a.workload_population.map(culprit_model::identity::NativeIdentity::new),
-                        since: a.since,
-                        recent_hours: a.recent_hours,
-                        min_executions: a.min_runs,
-                        ..Default::default()
-                    };
-                    validate_argument(request.validate())?;
-                    validate_timestamp(request.since.as_deref())?;
-                    Ok((a.connection, request))
-                })?;
-                let source = self.start_agent_read(&connections, &connection)?;
-                let policy = self.publication_sql(&source, &connection)?;
-                if !policy.allows_original() && request.workload_population.is_some() {
-                    return Err(culprit_model::error::Error::new(
-                        culprit_model::error::ErrorCode::PermissionDenied,
-                        culprit_model::message!("mcp.error.population_requires_query"),
-                    )
-                    .into());
-                }
-                let result = source.changes(&request).await;
-                let result = self.authorized_result(&source, &connection, result)?;
-                let policy = self.publication_sql(&source, &connection)?;
-                if !policy.allows_original() && request.workload_population.is_some() {
-                    return Err(culprit_model::error::Error::new(
-                        culprit_model::error::ErrorCode::PermissionDenied,
-                        culprit_model::message!("mcp.error.population_requires_query"),
-                    )
-                    .into());
-                }
-                let masker = source.identity_masker()?;
-                Ok(view::changes(&result, policy, &masker, self.roster())?)
-            }),
-            Some(ToolId::Events) => tool_task(move || async move {
-                let (connection, request) = input.checked(|a: EventsArgs| {
-                    let request = culprit_workspace::EventsRequest {
-                        start: a.since,
-                        end: a.until,
-                        hours: a.hours,
-                        ..Default::default()
-                    };
-                    validate_argument(request.range())?;
-                    Ok((a.connection, request))
-                })?;
-                let source = self.start_agent_read(&connections, &connection)?;
-                let result = source.events(&request).await;
-                let result = self.authorized_result(&source, &connection, result)?;
-                let policy = self.publication_sql(&source, &connection)?;
-                let masker = source.identity_masker()?;
-                Ok(view::events(&result, policy, &masker))
-            }),
-            Some(ToolId::CloudMetrics) => tool_task(move || async move {
-                let (connection, request) = input.checked(|a: EventsArgs| {
-                    let request = culprit_workspace::EventsRequest {
-                        hours: a.hours.or((a.since.is_none()).then_some(24.0)),
-                        start: a.since,
-                        end: a.until,
-                        ..Default::default()
-                    };
-                    validate_argument(request.range())?;
-                    Ok((a.connection, request))
-                })?;
-                let source = self.start_agent_read(&connections, &connection)?;
-                let result = source.cloud_metrics(&request).await;
-                let result = self.authorized_result(&source, &connection, result)?;
-                let policy = self.publication_sql(&source, &connection)?;
-                let masker = source.identity_masker()?;
-                Ok(view::cloud(&result, policy, &masker))
+                let route = self.start_agent_read(&connections, &connection)?;
+                route.plan_insights(selector, admitted).await
             }),
             Some(ToolId::Explain) => tool_task(move || async move {
-                let (a, receipt) = input.prepare::<ExplainArgs, _>(Ok)?;
+                let (args, receipt) = input.prepare::<ExplainArgs, _>(Ok)?;
                 let admitted = receipt.admit()?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
-                let indexes = a.with_indexes.unwrap_or_default();
-                let (statement, ()) = admitted.statement(
-                    &source,
-                    self.roster().require(&source.engine())?,
-                    &a.sql,
-                    &indexes,
-                    |_, _| (),
-                )?;
-                let plan = source.explain_admitted(statement, &indexes).await;
-                let policy = self.publication_sql(&source, &a.connection)?;
-                view::plan_in(self.ws.plan_view(&plan?)?, policy).map_err(ToolFailure::from)
+                let route = self.start_agent_read(&connections, &args.connection)?;
+                route.explain(&args.sql, args.with_indexes.as_deref().unwrap_or_default(), admitted).await
+            }),
+            Some(ToolId::QueryProgress) => tool_task(move || async move {
+                let (args, receipt) = input.prepare::<ProgressArgs, _>(Ok)?;
+                let admitted = receipt.admit()?;
+                let route = self.start_agent_read(&connections, &args.connection)?;
+                route.progress(args.session, admitted).await
+            }),
+            Some(ToolId::WhatChanged) => tool_task(move || async move {
+                let (connection, request) = input.checked(WhatChangedArgs::request)?;
+                let route = self.start_agent_read(&connections, &connection)?;
+                route.changes(request).await
+            }),
+            Some(ToolId::Events) => tool_task(move || async move {
+                let (connection, request) = input.checked(EventsArgs::events)?;
+                let route = self.start_agent_read(&connections, &connection)?;
+                let events = route.read.events(&request).await;
+                route.timeline(events, view::events)
+            }),
+            Some(ToolId::CloudMetrics) => tool_task(move || async move {
+                let (connection, request) = input.checked(EventsArgs::cloud_metrics)?;
+                let route = self.start_agent_read(&connections, &connection)?;
+                let metrics = route.read.cloud_metrics(&request).await;
+                route.timeline(metrics, view::cloud)
             }),
             Some(ToolId::Live) => tool_task(move || async move {
-                let a: ConnectionArgs = input.decode()?;
-                let (live, policy, masker) = self.agent_live(&connections, &a.connection).await?;
-                Ok(view::live(&live, policy, &masker))
+                let args: ConnectionArgs = input.decode()?;
+                let route = self.start_agent_read(&connections, &args.connection)?;
+                route.live(view::live).await
             }),
             Some(ToolId::Blocking) => tool_task(move || async move {
-                let a: ConnectionArgs = input.decode()?;
-                let (live, policy, masker) = self.agent_live(&connections, &a.connection).await?;
-                Ok(crate::locks::blocking(&live, policy, &masker))
+                let args: ConnectionArgs = input.decode()?;
+                let route = self.start_agent_read(&connections, &args.connection)?;
+                route.live(crate::locks::blocking).await
             }),
             Some(ToolId::Deadlocks) => tool_task(move || async move {
-                let (connection, since_hours) = input.checked(|a: DeadlocksArgs| {
-                    let hours = a.since_hours.unwrap_or(24.0);
-                    validate_argument(culprit_workspace::window::validate_since_hours(hours))?;
-                    Ok((a.connection, hours))
-                })?;
-                let source = self.start_agent_read(&connections, &connection)?;
-                let result = source.deadlocks(since_hours).await;
-                let result = self.authorized_result(&source, &connection, result)?;
-                let engine = self.roster().require(&source.engine())?;
-                let policy = self.publication_sql(&source, &connection)?;
-                let report = if policy.allows_original() {
-                    None
-                } else {
-                    self.authorized_result(&source, &connection, source.report(None, None))
-                        .map_err(|error| saved_report_error(&connection, error))?
-                };
-                let masker = source.identity_masker()?;
-                let known = report.map(|report| {
-                    let report_masker = IdentityMasker::for_report(&report);
-                    report
-                        .findings
-                        .iter()
-                        .map(|finding| {
-                            let public = culprit_workspace::presentation::mask::mask_finding_id_for_redaction(
-                                finding,
-                                &report_masker,
-                            );
-                            (finding.id.to_string(), public)
-                        })
-                        .collect()
-                });
-                Ok(crate::locks::deadlocks(&result, engine, policy, &masker, known.as_ref())?)
+                let (connection, hours) = input.checked(DeadlocksArgs::period)?;
+                let route = self.start_agent_read(&connections, &connection)?;
+                route.deadlocks(hours).await
             }),
             Some(ToolId::Waits) => tool_task(move || async move {
-                let ((a, window, seconds), receipt) = input.prepare(|a: WaitsArgs| {
-                    let window = window_minutes(a.window.as_deref(), a.window_days)?;
-                    let seconds = a
-                        .seconds
-                        .map(|seconds| {
-                            validate_argument(culprit_workspace::window::WaitSampleDuration::agent(seconds))
-                                .map(|duration| duration.seconds())
-                        })
-                        .transpose()?;
-                    Ok((a, window, seconds))
-                })?;
-                if a.now.unwrap_or(false) {
-                    receipt.admit()?;
-                    let source = self.start_agent_read(&connections, &a.connection)?;
-                    let sample = source.wait_sample(seconds.unwrap_or(10)).await;
-                    let sample = self.authorized_result(&source, &a.connection, sample)?;
-                    let engine = self.roster().require(&source.engine())?;
-                    let sample = culprit_workspace::presentation::waits::wire::LiveSample::new(&sample, engine)?;
-                    let policy = self.publication_sql(&source, &a.connection)?;
-                    let published = sample.compact_json_with(policy);
-                    return Ok(self.authorized_result(&source, &a.connection, Ok(published))?);
+                let ((connection, selection), receipt) = input.prepare(WaitsArgs::selection)?;
+                match selection {
+                    WaitSelection::Live { seconds } => {
+                        receipt.admit()?;
+                        let route = self.start_agent_read(&connections, &connection)?;
+                        route.sample_waits(seconds).await
+                    }
+                    WaitSelection::Saved { window, report_id } => {
+                        // Only the worker that accepted this replay can release its audit receipt.
+                        let server = self.clone();
+                        self.blocking
+                            .run(move || {
+                                receipt.admit().map_err(ToolFailure::into_error)?;
+                                let route = server.start_agent_read(&connections, &connection)?;
+                                route.saved_waits(window, report_id.as_deref())
+                            })
+                            .await
+                            .map_err(Into::into)
+                    }
                 }
-                let server = self.clone();
-                self.blocking
-                    .run(move || {
-                        receipt.admit().map_err(ToolFailure::into_error)?;
-                        let source = server.start_agent_read(&connections, &a.connection)?;
-                        let report = server.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
-                        let report = culprit_workspace::resolve_report(&report, server.roster())?;
-                        let policy = server.publication_sql(&source, &a.connection)?;
-                        let masker = IdentityMasker::for_report(report.wire());
-                        let projected =
-                            culprit_workspace::presentation::waits::wire::report_in_with(&report, policy, &masker);
-                        #[cfg(test)]
-                        if let Some(probe) = &server.saved_report_probe {
-                            probe();
-                        }
-                        server.authorized_result(&source, &a.connection, projected)
-                    })
-                    .await
-                    .map_err(Into::into)
             }),
             Some(ToolId::Verify) => tool_task(move || async move {
-                let a: VerifyArgs = input.decode()?;
-                let source = self.start_agent_read(&connections, &a.connection)?;
-                #[cfg(test)]
-                scan_route_tests::after_grant();
-                let (result, successor) = match source.verify(&a.finding_ids.unwrap_or_default()).await {
-                    Ok(settled) => settled,
-                    Err(error) => {
-                        self.publication_connection(&source, &a.connection)?;
-                        return Err(error.into());
-                    }
-                };
-                let mut verified = self.authorized_result(&successor, &a.connection, result)?;
-                let policy = self.publication_sql(&successor, &a.connection)?;
-                let masker = successor.identity_masker()?;
-                culprit_workspace::presentation::disclosure::verification(
-                    &mut verified.verification,
-                    Some(&verified.identities),
-                    policy,
-                    &masker,
-                );
-                Ok(response::value(&verified.verification)?)
+                let args: VerifyArgs = input.decode()?;
+                let route = self.start_agent_read(&connections, &args.connection)?;
+                route.verify(args.finding_ids.as_deref().unwrap_or_default()).await
             }),
             Some(ToolId::RunQuery) => tool_task(move || async move {
                 let (a, receipt) = input.prepare::<SqlArgs, _>(Ok)?;
@@ -1227,8 +994,8 @@ impl CulpritMcp {
                 if let Some(probe) = &self.saved_report_probe {
                     probe();
                 }
-                let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
-                let engine = self.roster().require(&source.engine())?;
+                let report = source.report(window, a.report_id.as_deref())?;
+                let engine = self.roster().require(&source.read.engine())?;
                 let masker = IdentityMasker::for_report(&report);
                 Ok(view::findings(
                     &report,
@@ -1236,32 +1003,32 @@ impl CulpritMcp {
                     a.category,
                     a.min_severity.unwrap_or(Severity::Low),
                     a.limit.unwrap_or(30).clamp(1, 100),
-                    self.publication_sql(&source, &a.connection)?,
+                    source.policy()?,
                     &masker,
                 ))
             }
             Some(ToolId::Finding) => {
                 let (a, window) = input.checked(with_window!(FindingArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let missing = missing_finding(&source, &a.connection, &a.id)
+                let missing = missing_finding(&source.read, source.name, &a.id)
                     .with_hint(culprit_model::t!("mcp.error.no_finding_hint"));
-                let result = source.select_report_finding(window, a.report_id.as_deref(), &a.id, missing);
-                self.publication_connection(&source, &a.connection)?;
+                let result = source.read.select_report_finding(window, a.report_id.as_deref(), &a.id, missing);
+                source.current()?;
                 let (mut report, index) = result
                     .map_err(|error| saved_report_error(&a.connection, error))?
                     .ok_or_else(|| not_scanned(&a.connection))?;
-                report.snapshot.environment = source.environment();
+                report.snapshot.environment = source.read.environment();
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
-                let policy = self.publication_sql(&source, &a.connection)?;
+                let policy = source.policy()?;
                 let masker = IdentityMasker::for_report(&report);
                 Ok(view::finding_in(&admitted, &report.findings[index], policy, &masker)?)
             }
             Some(ToolId::TopQueries) => {
                 let (a, window) = input.checked(with_window!(TopArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
-                let engine = self.roster().require(&source.engine())?;
-                let policy = self.publication_sql(&source, &a.connection)?;
+                let report = source.report(window, a.report_id.as_deref())?;
+                let engine = self.roster().require(&source.read.engine())?;
+                let policy = source.policy()?;
                 let masker = IdentityMasker::for_report(&report);
                 Ok(view::top_queries(
                     &report,
@@ -1275,19 +1042,19 @@ impl CulpritMcp {
             Some(ToolId::Query) => {
                 let (a, window) = input.checked(with_window!(QueryArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let result = source.select_report_query(
+                let result = source.read.select_report_query(
                     window,
                     a.report_id.as_deref(),
                     &a.query_id,
-                    view::missing_query(source.access().selector_for_error(&a.query_id)),
+                    view::missing_query(source.read.access().selector_for_error(&a.query_id)),
                     view::no_query_history(),
                 );
-                let current = self.publication_connection(&source, &a.connection)?;
+                let current = source.current()?;
                 let (mut report, ()) = result
                     .map_err(|error| saved_report_error(&a.connection, error))?
                     .ok_or_else(|| not_scanned(&a.connection))?;
-                report.snapshot.environment = source.environment();
-                let engine = self.roster().require(&source.engine())?;
+                report.snapshot.environment = source.read.environment();
+                let engine = self.roster().require(&source.read.engine())?;
                 let policy = crate::disclosure::for_current_grant(engine, &current);
                 let masker = IdentityMasker::for_report(&report);
                 Ok(view::query_at_publication(&report, &a.query_id, policy, self.roster(), &masker)?)
@@ -1302,7 +1069,7 @@ impl CulpritMcp {
                 if let Some(probe) = &self.mark_probe {
                     probe(false);
                 }
-                let mark = source.checked_mark(&a.text, a.at.as_deref(), client);
+                let mark = source.read.checked_mark(&a.text, a.at.as_deref(), client);
                 #[cfg(test)]
                 if let Some(probe) = &self.mark_probe {
                     probe(true);
@@ -1310,17 +1077,17 @@ impl CulpritMcp {
                 if matches!(&mark, Err(AgentRouteReadError::Store(_))) {
                     return Err(self.store_unavailable().into());
                 }
-                self.publication_connection(&source, &a.connection)?;
+                source.current()?;
                 let mark = mark.map_err(|error| self.agent_route_error(error, &a.connection))?;
                 Ok(json!({ "marked": mark, "compare_since": mark.at }))
             }
             Some(ToolId::Schema) => {
                 let (a, window) = input.checked(with_window!(SchemaArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
-                let policy = self.publication_sql(&source, &a.connection)?;
+                let report = source.report(window, a.report_id.as_deref())?;
+                let policy = source.policy()?;
                 let masker = IdentityMasker::for_report(&report);
-                let owner = self.roster().require(&source.engine())?;
+                let owner = self.roster().require(&source.read.engine())?;
                 match a.table.as_deref() {
                     Some(table) => Ok(view::table_at_publication(&report, table, owner, policy, &masker)?),
                     None => Ok(view::tables(&report, owner, policy, &masker)),
@@ -1329,11 +1096,11 @@ impl CulpritMcp {
             Some(ToolId::IndexAdvice) => {
                 let a: ConnectionArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let report = self.report_for(&source, &a.connection, None, None)?;
+                let report = source.report(None, None)?;
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 let mut advice = culprit_workspace::index_advice_in(&admitted);
                 let masker = IdentityMasker::for_report(&report);
-                let policy = self.publication_sql(&source, &a.connection)?;
+                let policy = source.policy()?;
                 culprit_workspace::presentation::disclosure::index_advice(
                     &mut advice,
                     policy,
@@ -1348,14 +1115,11 @@ impl CulpritMcp {
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let redact = a.redact.unwrap_or(true);
                 if !redact {
-                    require_query_grant(
-                        &a.connection,
-                        self.publication_connection(&source, &a.connection)?.agent_access,
-                    )?;
+                    require_query_grant(&a.connection, source.current()?.agent_access)?;
                 }
-                let missing = missing_finding(&source, &a.connection, &a.finding_id);
-                let selected = source.select_report_finding(None, None, &a.finding_id, missing);
-                let current = self.publication_connection(&source, &a.connection)?;
+                let missing = missing_finding(&source.read, source.name, &a.finding_id);
+                let selected = source.read.select_report_finding(None, None, &a.finding_id, missing);
+                let current = source.current()?;
                 if !redact {
                     require_query_grant(&a.connection, current.agent_access)?;
                 }
@@ -1373,7 +1137,7 @@ impl CulpritMcp {
                 let markdown =
                     crate::disclosure::finding_markdown(&report, &report.wire().findings[index], policy, &masker)?;
                 if policy.allows_original() {
-                    let current = self.publication_connection(&source, &a.connection)?;
+                    let current = source.current()?;
                     require_query_grant(&a.connection, current.agent_access)?;
                 }
                 Ok(json!({ "markdown": markdown, "redacted": !policy.allows_original() }))
@@ -1381,7 +1145,7 @@ impl CulpritMcp {
             Some(ToolId::LintSql) => {
                 let a: SqlArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                let report = self.report_for(&source, &a.connection, None, None)?;
+                let report = source.report(None, None)?;
                 let findings = self.lint_report(&report, &a.sql);
                 #[cfg(test)]
                 if let Some(probe) = &self.saved_report_probe {
@@ -1397,11 +1161,11 @@ impl CulpritMcp {
                 })?;
                 let left = self.start_agent_read(&connections, &a.a)?;
                 let right = self.start_agent_read(&connections, &a.b)?;
-                let ra = self.report_for(&left, &a.a, None, None)?;
-                let rb = self.report_for(&right, &a.b, None, None)?;
+                let ra = left.report(None, None)?;
+                let rb = right.report(None, None)?;
                 let mut drift = culprit_workspace::drift_reports_in(&ra, &rb, self.roster())?;
-                let left_policy = self.publication_sql(&left, &a.a)?;
-                let right_policy = self.publication_sql(&right, &a.b)?;
+                let left_policy = left.policy()?;
+                let right_policy = right.policy()?;
                 let left_masker = IdentityMasker::for_report(&ra);
                 let right_masker = IdentityMasker::for_report(&rb);
                 crate::disclosure::drift(
@@ -1416,34 +1180,6 @@ impl CulpritMcp {
             }
             _ => Err(unknown_tool(tool).into()),
         }
-    }
-
-    fn authorized_result<T>(&self, source: &AgentRead<'_>, name: &str, result: Result<T>) -> Result<T> {
-        if result.as_ref().is_err_and(culprit_workspace::store::is_connection_store_failure) {
-            return result;
-        }
-        self.publication_connection(source, name)?;
-        result
-    }
-
-    async fn probe_progress(&self, source: &AgentRead<'_>, name: &str, session: &str) -> Result<Value> {
-        let progress = source.query_progress(session).await;
-        #[cfg(test)]
-        if let Some(after) = &self.before_progress_publication {
-            after();
-        }
-        if let Err(error) = &progress
-            && culprit_workspace::store::is_connection_store_failure(error)
-        {
-            return Err(error.clone());
-        }
-        let current = self.publication_connection(source, name)?;
-        let progress = progress?;
-        let plan = progress.plan.as_ref().map(|plan| self.ws.plan_view(plan)).transpose()?;
-        let engine = self.roster().require(&source.engine())?;
-        let policy = crate::disclosure::for_current_grant(engine, &current);
-        let masker = source.identity_masker()?;
-        view::progress_at_publication(&progress, plan, policy, &masker, self.roster())
     }
 
     fn list_connections(&self, connections: &AgentConnections) -> Result<Value> {
@@ -1503,7 +1239,7 @@ impl CulpritMcp {
             && (self.options.connections.is_empty() || self.options.connections.iter().any(|n| n == name))
     }
 
-    fn start_agent_read<'a>(&self, connections: &'a AgentConnections, name: &str) -> Result<AgentRead<'a>> {
+    fn start_agent_read<'a>(&'a self, connections: &'a AgentConnections, name: &'a str) -> Result<ToolRead<'a>> {
         let source = connections
             .read_if(name, |access| self.grant_visible(name, access))
             .ok()
@@ -1513,7 +1249,7 @@ impl CulpritMcp {
         if let Some(after_selection) = &self.after_agent_route_selected {
             after_selection();
         }
-        Ok(source)
+        Ok(ToolRead { server: self, name, read: source })
     }
 
     fn agent_route_error(&self, error: AgentRouteReadError, requested_name: &str) -> Error {
@@ -1522,17 +1258,6 @@ impl CulpritMcp {
             AgentRouteReadError::Revision(_) => hidden_connection(requested_name),
             AgentRouteReadError::Operation(error) => error,
         }
-    }
-
-    fn publication_connection(
-        &self,
-        source: &AgentRead<'_>,
-        requested_name: &str,
-    ) -> Result<culprit_workspace::agent::AgentConnectionMetadata> {
-        source
-            .checked_current_grant_if(|name, access| self.grant_visible(name, access))
-            .map_err(|error| self.agent_route_error(error, requested_name))?
-            .ok_or_else(|| hidden_connection(requested_name))
     }
 
     /// A grant determines which fragments may be published. Eligibility and rank
@@ -1544,23 +1269,24 @@ impl CulpritMcp {
 
     fn publish_lint_sql(
         &self,
-        original: &AgentRead<'_>,
+        original: &ToolRead<'_>,
         args: &SqlArgs,
         report: &Report,
         findings: Result<Vec<culprit_core::Finding>>,
     ) -> Result<Value> {
-        let name = &args.connection;
-        let publish = |source: &AgentRead<'_>,
+        let name = original.name;
+        let publish = |source: &ToolRead<'_>,
                        report: &Report,
                        findings: Result<Vec<culprit_core::Finding>>,
                        current: &culprit_workspace::agent::AgentConnectionMetadata| {
-            let engine = self.roster().require(&source.engine())?;
+            let engine = self.roster().require(&source.read.engine())?;
             let policy = crate::disclosure::for_current_grant(engine, current);
             let projected =
                 findings.and_then(|rows| view::lint_sql(report, &rows, policy, &IdentityMasker::for_report(report)));
-            self.authorized_result(source, name, projected)
+            source.authorized(projected)
         };
         if let Some(current) = original
+            .read
             .checked_current_grant_if(|alias, access| self.grant_visible(alias, access))
             .map_err(|error| self.agent_route_error(error, name))?
         {
@@ -1571,55 +1297,13 @@ impl CulpritMcp {
         // connection may retry, once. Never carry the previous rows across the edit.
         let current = self.ws.agent_connection_snapshot().map_err(|_| self.store_unavailable())?;
         let source = self.start_agent_read(&current, name)?;
-        if !source.is_grant_change_from(original) {
+        if !source.read.is_grant_change_from(&original.read) {
             return Err(hidden_connection(name));
         }
-        let report = self.report_for(&source, name, None, None)?;
+        let report = source.report(None, None)?;
         let findings = self.lint_report(&report, &args.sql);
-        let current = self.publication_connection(&source, name)?;
+        let current = source.current()?;
         publish(&source, &report, findings, &current)
-    }
-
-    fn publication_sql(
-        &self,
-        source: &AgentRead<'_>,
-        requested_name: &str,
-    ) -> Result<culprit_model::disclosure::SqlDisclosure> {
-        let current = self.publication_connection(source, requested_name)?;
-        let engine = self.roster().require(&source.engine())?;
-        Ok(crate::disclosure::for_current_grant(engine, &current))
-    }
-
-    async fn agent_live(
-        &self,
-        connections: &AgentConnections,
-        name: &str,
-    ) -> ToolResult<(culprit_core::LiveState, culprit_model::disclosure::SqlDisclosure, IdentityMasker<'static>)> {
-        let source = self.start_agent_read(connections, name)?;
-        let live = source.live_admitted().await;
-        let policy = self.publication_sql(&source, name)?;
-        let masker = source.identity_masker()?;
-        let mut live = live?;
-        if !policy.allows_original() {
-            view::redact_live_statements(&mut live, policy);
-        }
-        Ok((live, policy, masker))
-    }
-
-    fn report_for(
-        &self,
-        source: &AgentRead<'_>,
-        name: &str,
-        window_minutes: Option<u32>,
-        report_id: Option<&str>,
-    ) -> Result<Report> {
-        let report = source.report(window_minutes, report_id);
-        let mut report = self
-            .authorized_result(source, name, report)
-            .map_err(|error| saved_report_error(name, error))?
-            .ok_or_else(|| not_scanned(name))?;
-        report.snapshot.environment = source.environment();
-        Ok(report)
     }
 
     async fn run_query(
@@ -1631,17 +1315,17 @@ impl CulpritMcp {
         admitted: arguments::EngineAdmission,
     ) -> ToolResult<Value> {
         let source = self.start_agent_read(connections, name)?;
-        let access = source.access();
+        let access = source.read.access();
         let statement = (|| {
             admitted.statement(
-                &source,
-                self.roster().require(&source.engine())?,
+                &source.read,
+                self.roster().require(&source.read.engine())?,
                 text,
                 &[],
                 culprit_model::sql::reads_only_for_grammar,
             )
         })();
-        self.publication_connection(&source, name)?;
+        source.current()?;
         let (statement, read_only) = statement?;
         require_query_grant(name, access)?;
         if !read_only {
@@ -1650,13 +1334,13 @@ impl CulpritMcp {
                 .into());
         }
         let approval =
-            source.request_read_approval("run_query", statement, client, self.options.approval_timeout).await;
+            source.read.request_read_approval("run_query", statement, client, self.options.approval_timeout).await;
         if let Err(error) = &approval
             && culprit_workspace::store::is_connection_store_failure(error)
         {
             return Err(error.clone().into());
         }
-        self.require_current_query_grant(&source, name)?;
+        source.require_current_query_grant()?;
         let (outcome, token) = approval?;
         if outcome != ApprovalOutcome::Approved {
             return Err(outcome.error(name).into());
@@ -1666,14 +1350,14 @@ impl CulpritMcp {
         let result = tokio::select! {
             biased;
             () = deadline => Err(()),
-            result = source.run_approved_read(statement, RUN_ROWS, &token) => Ok(result),
+            result = source.read.run_approved_read(statement, RUN_ROWS, &token) => Ok(result),
         };
         if let Ok(Err(failure)) = &result
             && culprit_workspace::store::is_connection_store_failure(failure.error())
         {
             return Err(failure.error().clone().into());
         }
-        if let Err(error) = self.require_current_query_grant(&source, name) {
+        if let Err(error) = source.require_current_query_grant() {
             culprit_workspace::RequestOperation::withhold_dispatched_statement();
             return Err(error.into());
         }
@@ -1682,14 +1366,6 @@ impl CulpritMcp {
                 .with_hint(culprit_model::t!("mcp.error.timeout_hint"))
         })?;
         Ok(view::result_set(&result?))
-    }
-
-    fn require_current_query_grant(&self, source: &AgentRead<'_>, name: &str) -> Result<()> {
-        if self.publication_connection(source, name)?.agent_access == AgentAccess::Query {
-            Ok(())
-        } else {
-            Err(hidden_connection(name))
-        }
     }
 }
 
@@ -1736,6 +1412,41 @@ fn unknown_tool(name: &str) -> Error {
 mod tests {
     use super::*;
     use culprit_model::reports::dashboard::{TileKey, TileStatus};
+
+    #[test]
+    fn timeline_defaults_and_explicit_windows_follow_the_selected_tool() {
+        let input = || args::<EventsArgs>(json!({"connection": "shop"})).unwrap();
+        assert_eq!(input().events().unwrap().1.hours, None);
+        assert_eq!(input().cloud_metrics().unwrap().1.hours, Some(24.0));
+
+        let mut recent = input();
+        recent.hours = Some(2.5);
+        assert_eq!(recent.cloud_metrics().unwrap().1.hours, Some(2.5));
+        let mut period = input();
+        period.since = Some("2026-04-01T12:00:00Z".into());
+        period.until = Some("2026-04-01T13:00:00Z".into());
+        let (_, request) = period.cloud_metrics().unwrap();
+        assert!(request.hours.is_none());
+        assert_eq!(request.start.as_deref(), Some("2026-04-01T12:00:00Z"));
+    }
+
+    #[test]
+    fn both_wait_modes_validate_the_entire_request_before_admission() {
+        let waits = |input| args::<WaitsArgs>(input).unwrap().selection();
+        assert!(matches!(
+            waits(json!({"connection":"shop", "now":true})),
+            Ok((_, WaitSelection::Live { seconds: 10 }))
+        ));
+        assert!(matches!(
+            waits(json!({"connection":"shop", "window":"2h", "report_id":"scan"})),
+            Ok((_, WaitSelection::Saved { window:Some(120), report_id:Some(id) })) if id == "scan"
+        ));
+        for input in
+            [json!({"connection":"shop", "seconds":0}), json!({"connection":"shop", "now":true, "window":"invalid"})]
+        {
+            assert!(matches!(waits(input), Err(ToolFailure::InvalidArguments(_))));
+        }
+    }
 
     #[test]
     fn promised_argument_spellings_select_the_same_finding_and_window() {

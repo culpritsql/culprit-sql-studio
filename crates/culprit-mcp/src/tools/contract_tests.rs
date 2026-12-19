@@ -1307,7 +1307,7 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
         let grant = server.start_agent_read(&connections, alias).unwrap();
         store.put(alias, replacement.clone()).unwrap();
 
-        let error = server.probe_progress(&grant, alias, "42").await.unwrap_err();
+        let error = grant.probe_progress("42").await.unwrap_err();
         outcomes.push((error.code, error.hint, opens.load(Ordering::SeqCst)));
         let tool = server
             .handle(

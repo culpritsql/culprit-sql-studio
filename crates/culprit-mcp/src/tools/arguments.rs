@@ -291,3 +291,95 @@ impl EngineAdmission {
         validate_argument(profile.validate_session_id(session))
     }
 }
+
+/// A selector is ready for route admission only after all mutually exclusive input fields agree.
+pub(super) enum PlanSelector {
+    Saved { id: String, plan: Option<String> },
+    Sql(String),
+}
+
+impl PlanInsightsArgs {
+    pub(super) fn selection(self) -> ToolResult<(String, PlanSelector)> {
+        let selector = match (self.query_id, self.plan_id, self.sql) {
+            (Some(id), plan, None) => PlanSelector::Saved { id, plan },
+            (None, None, Some(sql)) => PlanSelector::Sql(sql),
+            _ => {
+                return Err(ToolFailure::InvalidArguments(
+                    Error::invalid(culprit_model::t!("mcp.error.plan_insights_args"))
+                        .with_hint(culprit_model::t!("mcp.error.plan_insights_args_hint")),
+                ));
+            }
+        };
+        Ok((self.connection, selector))
+    }
+}
+
+impl WhatChangedArgs {
+    pub(super) fn request(self) -> ToolResult<(String, culprit_workspace::changes::ChangeRequest)> {
+        let request = culprit_workspace::changes::ChangeRequest {
+            workload_population: self.workload_population.map(culprit_model::identity::NativeIdentity::new),
+            since: self.since,
+            recent_hours: self.recent_hours,
+            min_executions: self.min_runs,
+            ..Default::default()
+        };
+        validate_argument(request.validate())?;
+        validate_timestamp(request.since.as_deref())?;
+        Ok((self.connection, request))
+    }
+}
+
+impl EventsArgs {
+    pub(super) fn events(self) -> ToolResult<(String, culprit_workspace::EventsRequest)> {
+        let request = culprit_workspace::EventsRequest {
+            start: self.since,
+            end: self.until,
+            hours: self.hours,
+            ..Default::default()
+        };
+        validate_argument(request.range())?;
+        Ok((self.connection, request))
+    }
+
+    pub(super) fn cloud_metrics(mut self) -> ToolResult<(String, culprit_workspace::EventsRequest)> {
+        const DEFAULT_CLOUD_HOURS: f64 = 24.0;
+        if self.since.is_none() {
+            self.hours.get_or_insert(DEFAULT_CLOUD_HOURS);
+        }
+        self.events()
+    }
+}
+
+impl DeadlocksArgs {
+    pub(super) fn period(self) -> ToolResult<(String, f64)> {
+        const DEFAULT_DEADLOCK_HOURS: f64 = 24.0;
+        let hours = self.since_hours.unwrap_or(DEFAULT_DEADLOCK_HOURS);
+        validate_argument(culprit_workspace::window::validate_since_hours(hours))?;
+        Ok((self.connection, hours))
+    }
+}
+
+pub(super) enum WaitSelection {
+    Live { seconds: u32 },
+    Saved { window: Option<u32>, report_id: Option<String> },
+}
+
+impl WaitsArgs {
+    pub(super) fn selection(self) -> ToolResult<(String, WaitSelection)> {
+        const DEFAULT_SAMPLE_SECONDS: u32 = 10;
+        let window = window_minutes(self.window.as_deref(), self.window_days)?;
+        let seconds = self
+            .seconds
+            .map(|seconds| {
+                validate_argument(culprit_workspace::window::WaitSampleDuration::agent(seconds))
+                    .map(|duration| duration.seconds())
+            })
+            .transpose()?;
+        let selection = if self.now.unwrap_or(false) {
+            WaitSelection::Live { seconds: seconds.unwrap_or(DEFAULT_SAMPLE_SECONDS) }
+        } else {
+            WaitSelection::Saved { window, report_id: self.report_id }
+        };
+        Ok((self.connection, selection))
+    }
+}

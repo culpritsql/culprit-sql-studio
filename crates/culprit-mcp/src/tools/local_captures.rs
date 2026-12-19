@@ -51,9 +51,9 @@ impl CulpritMcp {
         check_operation(&operation)?;
         receipt.admit()?;
         let source = self.start_agent_read(connections, &args.connection)?;
-        let policy = self.publication_sql(&source, &args.connection)?;
+        let policy = source.policy()?;
         culprit_workspace::presentation::local_capture::check_analysis_grant(args.analysis, policy)?;
-        let masker = source.identity_masker()?;
+        let masker = source.read.identity_masker()?;
         let resolved_observation_id = if policy.allows_original() {
             args.observation_id.clone()
         } else {
@@ -61,7 +61,7 @@ impl CulpritMcp {
                 return Err(hidden_connection(&args.connection).into());
             };
             let ids = reader
-                .list_scoped_observation_ids(source.local_capture_scope_request(operation.clone()))
+                .list_scoped_observation_ids(source.read.local_capture_scope_request(operation.clone()))
                 .await
                 .map_err(|error| {
                     if culprit_workspace::capture_scope_denied(&error) {
@@ -70,7 +70,7 @@ impl CulpritMcp {
                         error
                     }
                 });
-            let ids = self.authorized_result(&source, &args.connection, ids)?;
+            let ids = source.authorized(ids)?;
             check_operation(&operation)?;
             let mut matched: Option<String> = None;
             for id in ids {
@@ -85,7 +85,7 @@ impl CulpritMcp {
             resolved
         };
         let result = reader
-            .analyze_authorized(source.local_capture_request(
+            .analyze_authorized(source.read.local_capture_request(
                 &resolved_observation_id,
                 args.analysis,
                 operation.clone(),
@@ -98,20 +98,20 @@ impl CulpritMcp {
                     error
                 }
             });
-        let analysis = self.authorized_result(&source, &args.connection, result)?;
+        let analysis = source.authorized(result)?;
         if analysis.kind() != args.analysis {
             return Err(DeliveryProblem::InvalidContract.error().into());
         }
         // An installed reader may override analyze_authorized. The host owns the final route check.
-        analysis.admit_in(self.roster(), Some(&source.engine()))?;
+        analysis.admit_in(self.roster(), Some(&source.read.engine()))?;
         check_operation(&operation)?;
-        let policy = self.publication_sql(&source, &args.connection)?;
+        let policy = source.policy()?;
         culprit_workspace::presentation::local_capture::check_analysis_grant(args.analysis, policy)?;
-        let masker = source.identity_masker()?;
+        let masker = source.read.identity_masker()?;
         let value = culprit_workspace::presentation::local_capture::public_json_with(analysis, policy, &masker)?;
         let value = super::response::bounded(value)?;
         check_operation(&operation)?;
-        self.authorized_result(&source, &args.connection, Ok(value)).map_err(Into::into)
+        source.authorized(Ok(value)).map_err(Into::into)
     }
 }
 
