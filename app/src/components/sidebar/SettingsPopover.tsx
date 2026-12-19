@@ -1,6 +1,6 @@
 import { Monitor, Moon, Settings, Sun } from "lucide-react";
 import { chooseLanguage } from "../../lib/language-choice";
-import { languages, t, useLanguage } from "../../lib/i18n";
+import { languages, t, useLanguageChoice } from "../../lib/i18n";
 import { useTheme } from "../../lib/theme";
 import { Popover } from "../ui/Popover";
 
@@ -38,11 +38,11 @@ function ThemeChoice() {
 }
 
 function LanguageChoice() {
-  const language = useLanguage();
+  const { selected } = useLanguageChoice();
   return (
     <label className="sidebar-setting">
       {t("ui.sidebar.language")}
-      <select className="language-select" value={language} onChange={(event) => chooseLanguage(event.target.value)}>
+      <select className="language-select" value={selected} onChange={(event) => chooseLanguage(event.target.value)}>
         {languages().map((choice) => (
           <option key={choice.code} value={choice.code} lang={choice.code}>{choice.name}</option>
         ))}

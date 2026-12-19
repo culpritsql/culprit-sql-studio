@@ -5,7 +5,7 @@ import { engineFacts } from "../lib/engines";
 import { useFocusTrap } from "../lib/focus";
 import { rowCount } from "../lib/format";
 import { chooseLanguage } from "../lib/language-choice";
-import { languages, t, useLanguage } from "../lib/i18n";
+import { languages, t, useLanguageChoice } from "../lib/i18n";
 import { useTheme } from "../lib/theme";
 import { EngineBadge } from "./EngineBadge";
 import { isArchiveWeb } from "../lib/api";
@@ -86,7 +86,7 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
   }, [active, saved]);
   const [index, setIndex] = useState(0);
   const [theme, , setTheme] = useTheme();
-  const language = useLanguage();
+  const { active: language, selected } = useLanguageChoice();
   const update = useUpdate();
   const autoCheck = useAutoCheck();
   const panel = useRef<HTMLDivElement>(null);
@@ -125,7 +125,7 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
       icon: icon(dark ? <Sun size={13} /> : <Moon size={13} />),
       run: () => (setTheme(dark ? "light" : "dark"), close()),
     });
-    for (const l of languages().filter((l) => l.code !== language)) {
+    for (const l of languages().filter((l) => l.code !== selected)) {
       list.push({ id: `language-${l.code}`, section: actions, title: t("ui.palette.show_in", { language: l.name }), hint: l.englishName, icon: icon(<Languages size={13} />), run: () => (chooseLanguage(l.code), close()), searched: true });
     }
     if (nativeWorkspace) {
@@ -174,7 +174,7 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
       list.push({ id: `q:${q.id}`, section: t("ui.palette.section.queries"), title: queryLabel(q) ?? t("ui.palette.query", { id: q.id }), keywords: `${q.id} ${q.text}`, icon: icon(<TextSearch size={13} />), run: () => openQuery(q.id) });
     });
     return list;
-  }, [connections, archives, report, active, target, saved, theme, setTheme, update, autoCheck, language, openDeadlocks]);
+  }, [connections, archives, report, active, target, saved, theme, setTheme, update, autoCheck, language, selected, openDeadlocks]);
 
   const results = useMemo(() => {
     const scored = items

@@ -34,13 +34,38 @@ test("reselecting the displayed language retires a slow success or failure", asy
     const french = catalog("French");
     languages.register({ fr: { meta: french._meta, load: () => pending.promise } });
     const slow = languages.choose("fr");
+    expect(languages.pendingCode).toBe("fr");
+    const readers = languages.pending;
     await languages.choose("en");
+    await Promise.all([slow, readers]);
+    expect(languages.pendingCode).toBeUndefined();
     if (fails) pending.reject(new Error("offline"));
     else pending.resolve(french);
-    await slow;
+    await Promise.resolve();
     expect(languages.code).toBe("en");
     expect(events).toEqual([]);
   }
+});
+
+test("a stalled catalog releases startup and readers, and a late import cannot undo a retry", async () => {
+  const events: string[] = [];
+  const languages: LanguageCatalogs = new LanguageCatalogs(catalog("English"), (code) => events.push(code),
+    () => events.push(languages.pendingCode ?? "idle"), 10);
+  const old = Promise.withResolvers<Catalog>();
+  let attempts = 0;
+  const french = catalog("French");
+  languages.register({ fr: { meta: french._meta, load: async () => ++attempts === 1 ? old.promise : french } });
+  const first = languages.choose("fr", false);
+  const waiting = languages.pending;
+  await expect(first).rejects.toThrow("timed out");
+  await waiting;
+  expect(languages.code).toBe("en");
+  expect(languages.pendingCode).toBeUndefined();
+  await languages.choose("fr");
+  old.resolve(catalog("stale"));
+  await old.promise;
+  expect(languages.catalog).toBe(french);
+  expect(events).toEqual(["fr", "idle", "fr", "fr", "idle"]);
 });
 
 test("a failed catalog keeps the displayed language and leaves a retry available", async () => {

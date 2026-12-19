@@ -9,6 +9,7 @@ export type { Catalog, CatalogSource, Language, LanguageMeta } from "./language-
 const KEY = "culprit.language";
 const ENGLISH = english as unknown as Catalog;
 const listeners = new Set<() => void>();
+const pendingListeners = new Set<() => void>();
 const catalogs = new LanguageCatalogs(ENGLISH, (code, remember) => {
   if (remember) {
     try {
@@ -18,7 +19,7 @@ const catalogs = new LanguageCatalogs(ENGLISH, (code, remember) => {
     }
   }
   for (const listener of listeners) listener();
-});
+}, () => { for (const listener of pendingListeners) listener(); });
 
 export function registerCatalogs(found: Record<string, CatalogSource>): Promise<void> {
   const available = catalogs.register(found);
@@ -54,6 +55,20 @@ export function key<K extends string>(k: K): K {
 /** The app's language, re-rendering the component when it changes. */
 export function useLanguage(): string {
   return useSyncExternalStore(subscribe, language, language);
+}
+
+function subscribePending(listener: () => void): () => void {
+  pendingListeners.add(listener);
+  return () => pendingListeners.delete(listener);
+}
+
+function pendingCode(): string | undefined { return catalogs.pendingCode; }
+
+/** Show the pending choice so the user can reselect the active language while messages load. */
+export function useLanguageChoice() {
+  const active = useLanguage();
+  const pending = useSyncExternalStore(subscribePending, pendingCode, pendingCode);
+  return { active, selected: pending ?? active };
 }
 
 /** Be told when the language changes (to re-render, or tell the desktop app). */

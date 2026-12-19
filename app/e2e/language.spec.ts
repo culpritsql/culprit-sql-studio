@@ -61,7 +61,7 @@ async function observeScanLanguage(page: Page, emptyCache = false) {
   }, { path: "/src/lib/api.ts", emptyCache });
 }
 
-test("Opening a connection during a catalog load keeps its first scan", async ({ page }) => {
+async function holdFrenchCatalog(page: Page) {
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   await page.route((url) => url.pathname.endsWith("/locales/fr.json") && !url.searchParams.has("language-meta"), async (route) => {
@@ -69,16 +69,44 @@ test("Opening a connection during a catalog load keeps its first scan", async ({
     await release.promise;
     await route.continue();
   });
+  return { started: started.promise, release: release.resolve };
+}
+
+test("A pending language can be cancelled in Settings without waiting for its download", async ({ page }) => {
+  const catalog = await holdFrenchCatalog(page);
+  await page.goto("/");
+  await openSettings(page);
+  const picker = page.locator(".language-select");
+  try {
+    await picker.selectOption("fr");
+    await catalog.started;
+    await expect(picker).toHaveValue("fr");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await picker.selectOption("en");
+    await expect(picker).toHaveValue("en");
+    await expect.poll(() => page.evaluate(async (path) => {
+      const language = await import(path) as typeof import("../src/lib/i18n");
+      return !language.pendingLanguage();
+    }, "/src/lib/i18n.ts")).toBe(true);
+  } finally {
+    catalog.release();
+  }
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.locator(".toast")).toHaveCount(0);
+});
+
+test("Opening a connection during a catalog load keeps its first scan", async ({ page }) => {
+  const catalog = await holdFrenchCatalog(page);
   await page.goto("/");
   await openSettings(page);
   await observeScanLanguage(page, true);
   try {
     await chooseLanguage(page, "fr");
-    await started.promise;
+    await catalog.started;
     await page.getByRole("complementary").getByRole("button", { name: /^pg-demo / }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Dashboard");
   } finally {
-    release.resolve();
+    catalog.release();
   }
   await expect(page.locator("html")).toHaveAttribute("lang", "fr");
   await expect(page.locator("body")).toHaveAttribute("data-scans", "fr");
