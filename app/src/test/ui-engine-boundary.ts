@@ -1,10 +1,9 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { root, sourcePaths } from "./ui-sources";
 import { parseSync, Visitor } from "vite";
 import engines from "../gen/engines.json";
 
-export const root = fileURLToPath(new URL("../../../", import.meta.url));
 export const classes = ["a", "b", "c", "d", "e", "f", "g"] as const;
 type SiteClass = (typeof classes)[number];
 export type Counts = Partial<Record<SiteClass, number>>;
@@ -177,13 +176,10 @@ export function violations(file: string, actual: Counts, allowed: Counts): strin
 
 /** Read tracked working-tree files and new files before they are added. */
 export function inventory(): Record<string, Counts> {
-  const files = Bun.spawnSync(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.ts", "*.tsx", "*.mts", "*.cts"], { cwd: root });
-  if (files.exitCode !== 0) throw new Error(files.stderr.toString());
-  const sources = [...new Set(files.stdout.toString().split("\0"))].filter(isGenericSource).sort();
+  const sources = sourcePaths().filter(isGenericSource);
   const counts: Record<string, Counts> = {};
   for (const file of sources) {
     const fullPath = join(root, file);
-    if (!existsSync(fullPath)) continue;
     const found = countSites(file, readFileSync(fullPath, "utf8"));
     if (Object.keys(found).length) counts[file] = found;
   }
