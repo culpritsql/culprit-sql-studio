@@ -114,8 +114,6 @@ export default function Overview({ report }: { report: Report }) {
     ArrowDown: () => move(1),
     ArrowUp: () => move(-1),
     "/": () => searchRef.current?.focus(),
-    // `c` copies the selected finding's fix; `v` reads "recent vs baseline".
-    ...(can(report.snapshot.server.engine, "periods") ? { v: () => openChanges() } : {}),
   }, !waits && !changes);
 
   useEffect(() => {

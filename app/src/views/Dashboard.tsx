@@ -69,8 +69,7 @@ export default function Dashboard({ report, connection }: { report: Report; conn
     if (document.activeElement && document.activeElement !== document.body) return;
     gridRef.current?.querySelector<HTMLElement>("[data-tile]")?.focus();
   };
-  const periods = can(connection.engine, "periods");
-  useHotkeys({ ...(periods ? { v: () => openChanges() } : {}), j: enter, ArrowDown: enter }, !waits);
+  useHotkeys({ j: enter, ArrowDown: enter }, !waits);
 
   if (loaded.status === "error") {
     return (

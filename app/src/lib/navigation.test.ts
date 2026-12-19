@@ -3,7 +3,7 @@ import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import type { Report } from "../gen/Report";
 import { partial } from "../test/fixtures";
 import {
-  canOpenDeadlocks, canOpenView, compareRange, connectionTarget, openChanges, openDeadlockGraphs, openEditor, openFinding, openLive, openQuery,
+  canComparePeriods, canOpenDeadlocks, canOpenView, compareRange, connectionTarget, openChanges, openDeadlockGraphs, openEditor, openFinding, openLive, openQuery,
   openSchema, openView, rescanCurrent, setPalette, takeEditorRequest, takeSchemaRequest,
 } from "./navigation";
 import { queryLinks } from "./query-navigation";
@@ -14,7 +14,7 @@ import { getState, openArchive, setState, showConnections, switchToConnection, w
 const shop = partial<ConnectionInfo>({ name: "shop", host: "db", engine: "postgres", preference_scope: "first" });
 const report = partial<Report>({
   snapshot: {
-    id: "original", connection: shop.name,
+    id: "original", connection: shop.name, server: { engine: shop.engine },
     workload: { queries: [{ id: "q", plan_id: "one", plans: [] }, { id: "next", plans: [] }] },
   },
   findings: [{ id: "f" }, { id: "another" }],
@@ -43,6 +43,18 @@ test("Live tab navigation updates the current view and refuses unavailable desti
   openDeadlockGraphs();
   openLive("sessions");
   expect(getState()).toBe(denied);
+});
+
+test("period comparison is offered only for the open report and never replaces an active comparison", () => {
+  const state = getState();
+  expect(canComparePeriods(state)).toBe(true);
+  expect(canComparePeriods({ ...state, view: "overview" })).toBe(true);
+  expect(canComparePeriods({ ...state, view: "queries" })).toBe(false);
+  expect(canComparePeriods({ ...state, view: "archives" })).toBe(false);
+  expect(canComparePeriods({ ...state, active: "other" })).toBe(false);
+  expect(canComparePeriods({ ...state, report: { status: "none" } })).toBe(false);
+  openChanges();
+  expect(canComparePeriods(getState())).toBe(false);
 });
 
 test("opening a finding closes comparisons and the palette while view changes preserve the active scan", () => {

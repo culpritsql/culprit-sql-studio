@@ -21,7 +21,7 @@ import { environmentLabel } from "./lib/environments";
 import { useHotkeys } from "./lib/hotkeys";
 import { installPlanPaste } from "./lib/plans";
 import { currentReport, getState, loadArchives, loadConnections, notifyError, onScanFailureDisplay, openConnection, scan, showConnections, useStore, type View } from "./lib/store";
-import { openView, rescanCurrent, setPalette } from "./lib/navigation";
+import { canComparePeriods, openChanges, openView, rescanCurrent, setPalette } from "./lib/navigation";
 import { Spinner } from "./components/ui/Spinner";
 import { Connections } from "./views/Connections";
 import { EditConnectionButton } from "./views/connections/ConnectionSettingsDialog";
@@ -76,6 +76,7 @@ export function App() {
   const environment = useStore((s) => s.connections.find((c) => c.name === s.active)?.environment);
   const unsupportedEngine = useStore((s) => s.report.status === "unsupported-engine" ? s.report.engine : null);
   const palette = useStore((s) => s.palette);
+  const comparePeriods = useStore(canComparePeriods);
   const toast = useStore((s) => s.toast);
   const [scanFailure, setScanFailure] = useState<ScanErrorDisplay | null>(null);
   useEffect(() => onScanFailureDisplay(setScanFailure), []);
@@ -107,6 +108,7 @@ export function App() {
   useHotkeys({
     "mod+k": () => setPalette(!getState().palette),
     "mod+r": rescanCurrent,
+    ...(comparePeriods ? { v: () => openChanges() } : {}),
     ...Object.fromEntries(CONNECTION_VIEWS.map((item) => [item.key, () => openView(item.view)])),
     [PLANS_KEY]: () => openView("plans"),
   });

@@ -1,7 +1,7 @@
 import type { ChangeRequest } from "../gen/ChangeRequest";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import { isArchiveWeb } from "./api";
-import { can, engineFacts } from "./engines";
+import { admitEngine, can, engineFacts } from "./engines";
 import { DEADLOCK_GRAPHS_TAB, type LiveTab, rememberLiveTab } from "./live-tabs";
 import { askForPlanRead, retirePlanRead } from "./query-plan-reads";
 import { type DetailTab, initialQueryPlanId, rememberQueryTab } from "./query-tabs";
@@ -18,8 +18,7 @@ export function connectionTarget(state: State): ConnectionInfo | null {
   return state.connections.find((row) => row.name === state.active) ?? null;
 }
 
-function reportTarget() {
-  const state = getState();
+function reportTarget(state = getState()) {
   const report = currentReport(state);
   return report && connectionTarget(state)?.name === report.snapshot.connection ? report : null;
 }
@@ -98,6 +97,13 @@ export function openQuery(id: string, tab?: DetailTab | "history"): boolean {
   // The transition retires the previous one-use request. History selects a tab without starting a plan read.
   if (tab === "plan") askForPlanRead([report.snapshot.connection, report.snapshot.id, id, initialQueryPlanId(query), "plan"]);
   return true;
+}
+
+/** The shortcut belongs to navigation so it also works while a report screen is loading. */
+export function canComparePeriods(state: State): boolean {
+  if (state.view !== "dashboard" && (state.view !== "overview" || state.changes)) return false;
+  const report = reportTarget(state);
+  return !!report && !!admitEngine(report.snapshot.server.engine)?.abilities.periods;
 }
 
 export function openChanges(fields: Partial<ChangeRequest> = {}): void {
