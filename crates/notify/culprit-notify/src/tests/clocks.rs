@@ -153,6 +153,54 @@ fn same_instant_copies_route_identically_regardless_of_input_order() {
 }
 
 #[test]
+fn finding_recovery_preserves_the_observation_that_opened_the_alert_across_restart() {
+    let evaluator = fixture_evaluator();
+    let mut windows = findings(&[BEFORE, NOON, LATER]);
+    for index in [0, 2] {
+        let other = &mut windows.findings[index];
+        other.connection_alias = "orders-stage".into();
+        other.environment = Some("staging".into());
+        other.database_name = None;
+        other.title = "preliminary".into();
+    }
+
+    let mut state = DeduplicationState::default();
+    let opened = evaluator.evaluate(&windows, &mut state).unwrap();
+    assert_eq!(opened.len(), 1);
+    let opening = &opened[0];
+    assert_eq!(opening.transition, AlertTransition::Triggered);
+    assert_eq!(opening.observed_at, NOON);
+    assert_eq!(opening.environment.as_deref(), Some("production"));
+    assert!(opening.database_name.is_some());
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &evaluator).unwrap();
+    store.save(&state).unwrap();
+    let mut restored = store.load().unwrap().state;
+    let tracked = &restored.findings["res-1"][&windows.findings[1].finding_id];
+    assert_eq!(tracked.last_window_until, LATER);
+    assert_eq!(tracked.consecutive_windows, 3);
+    assert_eq!(tracked.resource_alias, windows.findings[1].connection_alias);
+    assert_eq!(tracked.headline, windows.findings[1].title);
+
+    let cleared = AlertBatchInput {
+        evaluated_at: "2026-11-25T12:05:00Z".into(),
+        assessed_finding_resources: ["res-1".into()].into(),
+        ..Default::default()
+    };
+    let closed = evaluator.evaluate(&cleared, &mut restored).unwrap();
+    assert_eq!(closed.len(), 1);
+    let recovery = &closed[0];
+    assert_eq!(recovery.transition, AlertTransition::Resolved);
+    assert_eq!(recovery.observed_at, cleared.evaluated_at);
+    assert_eq!(recovery.dedup_key, opening.dedup_key);
+    assert_eq!(recovery.environment, opening.environment);
+    assert_eq!(recovery.database_name, opening.database_name);
+    assert_eq!(recovery.engine, opening.engine);
+    assert!(recovery.culprit_query.is_none());
+}
+
+#[test]
 fn an_unrelated_finding_cannot_make_an_old_inactive_observation_current() {
     let evaluator = fixture_evaluator();
     let mut state = DeduplicationState::default();

@@ -1572,6 +1572,10 @@ finding wins a tie with an inactive copy, and a degraded reading wins a tie with
 A healthy reading must be strictly newer to clear a degradation. A repeated regression keeps its earliest
 observation in the batch, including when a later copy falls inside the notification horizon.
 
+For a finding that needs several windows to trigger, the triggering window supplies the engine,
+environment and database presence for both the alert and its resolution. Later observations advance
+the clock without replacing those details. A resolution never carries the opening query.
+
 A complete assessment records the latest time it covered for each resource. This lets a restart reject
 older findings even after a resolution removed the last active finding. The
 [notification journal](../crates/notify/culprit-notify/src/store.rs) reads `culprit.notify.v4` and

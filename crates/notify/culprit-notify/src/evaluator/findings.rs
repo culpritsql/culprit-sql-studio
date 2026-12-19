@@ -1,5 +1,5 @@
 //! Evaluate windows in observation order. A complete assessment remains a watermark even after the last resolution.
-use super::{AlertBatchInput, AlertEvaluator, finding_dedup_key, finding_resolution, parse_utc, timestamp};
+use super::{AlertBatchInput, AlertEvaluator, finding_dedup_key, parse_utc, timestamp};
 use crate::{
     AlertCategory, AlertSeverity, AlertTransition, FindingAlertInput, SanitizedAlertEvent,
     event::AlertFacts,
@@ -35,6 +35,49 @@ impl<'a> Window<'a> {
 
     fn key(&self) -> (&'a str, &'a str) {
         (&self.finding.resource_id, &self.finding.finding_id)
+    }
+
+    fn tracking(&self, count: u32, minimum: u32) -> TrackedFinding {
+        let finding = self.finding;
+        TrackedFinding {
+            delivered: false,
+            consecutive_windows: count,
+            last_window_until: timestamp(self.until),
+            alerted: count >= minimum,
+            engine: finding.engine.clone(),
+            resource_alias: finding.connection_alias.clone(),
+            database_name: finding.database_name.clone(),
+            environment: finding.environment.clone(),
+            headline: finding.title.clone(),
+        }
+    }
+}
+
+enum FindingChange<'a> {
+    Triggered { query: Option<&'a str> },
+    Resolved { at: &'a str },
+}
+
+impl TrackedFinding {
+    /// A recovery describes the same opening, including when a later capture used a different label.
+    fn event<'a>(&'a self, (resource, id): (&str, &str), change: FindingChange<'a>) -> AlertFacts<'a> {
+        let (transition, severity, observed_at, culprit_query) = match change {
+            FindingChange::Triggered { query } => {
+                (AlertTransition::Triggered, AlertSeverity::High, self.last_window_until.as_str(), query)
+            }
+            FindingChange::Resolved { at } => (AlertTransition::Resolved, AlertSeverity::Info, at, None),
+        };
+        AlertFacts {
+            dedup_key: finding_dedup_key(resource, id),
+            category: AlertCategory::HighFinding,
+            transition,
+            severity,
+            engine: self.engine.as_ref(),
+            has_database: self.database_name.is_some(),
+            environment: self.environment.as_deref(),
+            observed_at,
+            culprit_query,
+        }
     }
 }
 
@@ -137,7 +180,8 @@ impl AlertEvaluator {
             return Ok(());
         }
         if tracked.alerted {
-            emitted.push(finding_resolution(self, resource, id, tracked, &timestamp(until)));
+            let at = timestamp(until);
+            emitted.push(self.publish(tracked.event((resource, id), FindingChange::Resolved { at: &at })));
         }
         records.remove(id);
         if records.is_empty() {
@@ -154,38 +198,25 @@ impl AlertEvaluator {
     ) -> Result<()> {
         let finding = window.finding;
         let records = state.findings.entry(finding.resource_id.clone()).or_default();
-        let entry = records.entry(finding.finding_id.clone()).or_insert_with(|| TrackedFinding {
-            delivered: false,
-            consecutive_windows: 0,
-            last_window_until: String::new(),
-            alerted: false,
-            engine: finding.engine.clone(),
-            resource_alias: finding.connection_alias.clone(),
-            database_name: finding.database_name.clone(),
-            environment: finding.environment.clone(),
-            headline: finding.title.clone(),
-        });
-        if entry.retention_time()?.is_some_and(|last| last >= window.until) {
-            return Ok(());
+        let mut count = 1;
+        if let Some(tracked) = records.get_mut(&finding.finding_id) {
+            if tracked.retention_time()?.is_some_and(|last| last >= window.until) {
+                return Ok(());
+            }
+            count = tracked.consecutive_windows.saturating_add(1);
+            if tracked.alerted {
+                // Advance the clock without changing the observation that the receiver saw.
+                tracked.consecutive_windows = count;
+                tracked.last_window_until = timestamp(window.until);
+                return Ok(());
+            }
         }
-        entry.consecutive_windows = entry.consecutive_windows.saturating_add(1);
-        entry.last_window_until = timestamp(window.until);
-        entry.engine = finding.engine.clone();
-        entry.headline = finding.title.clone();
-        if !entry.alerted && entry.consecutive_windows >= self.policy.min_consecutive_windows {
-            entry.alerted = true;
-            emitted.push(self.publish(AlertFacts {
-                dedup_key: finding_dedup_key(&finding.resource_id, &finding.finding_id),
-                category: AlertCategory::HighFinding,
-                transition: AlertTransition::Triggered,
-                severity: AlertSeverity::High,
-                engine: finding.engine.as_ref(),
-                has_database: finding.database_name.is_some(),
-                environment: finding.environment.as_deref(),
-                culprit_query: finding.query_sql.as_deref(),
-                observed_at: &entry.last_window_until,
-            }));
+        let tracked = window.tracking(count, self.policy.min_consecutive_windows);
+        if tracked.alerted {
+            let opening = FindingChange::Triggered { query: finding.query_sql.as_deref() };
+            emitted.push(self.publish(tracked.event(window.key(), opening)));
         }
+        records.insert(finding.finding_id.clone(), tracked);
         Ok(())
     }
 }

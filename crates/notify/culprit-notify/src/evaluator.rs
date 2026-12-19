@@ -1,7 +1,7 @@
 use crate::{
     AlertCategory, AlertSeverity, AlertTransition, SanitizedAlertEvent, deterministic_dedup_key,
     event::AlertFacts,
-    store::{DeduplicationState, IncidentIdentity, TrackedFinding, valid_history_key},
+    store::{DeduplicationState, IncidentIdentity, valid_history_key},
 };
 use chrono::{DateTime, Duration, Utc};
 use culprit_model::{EngineRefusal, Result, Roster, t};
@@ -371,26 +371,6 @@ pub(crate) fn regression_dedup_key(resource_id: &str, regression_id: &str) -> St
 
 pub(crate) fn finding_dedup_key(resource_id: &str, finding_id: &str) -> String {
     deterministic_dedup_key(AlertCategory::HighFinding, &[resource_id, finding_id])
-}
-
-fn finding_resolution(
-    evaluator: &AlertEvaluator,
-    resource_id: &str,
-    finding_id: &str,
-    tracked: &TrackedFinding,
-    evaluated_at: &str,
-) -> SanitizedAlertEvent {
-    evaluator.publish(AlertFacts {
-        dedup_key: finding_dedup_key(resource_id, finding_id),
-        category: AlertCategory::HighFinding,
-        transition: AlertTransition::Resolved,
-        severity: AlertSeverity::Info,
-        engine: tracked.engine.as_ref(),
-        has_database: tracked.database_name.is_some(),
-        environment: tracked.environment.as_deref(),
-        culprit_query: None,
-        observed_at: evaluated_at,
-    })
 }
 
 fn availability_event(
