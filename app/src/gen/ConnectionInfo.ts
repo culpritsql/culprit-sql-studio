@@ -8,7 +8,11 @@ import type { Environment } from "./Environment";
 import type { ReportSummary } from "./ReportSummary";
 import type { SshConfig } from "./SshConfig";
 
-export type ConnectionInfo = { name: string, engine: Engine, environment: Environment, host: string, port: number | null, database: string | null, user: string | null, auth: AuthKind, 
+export type ConnectionInfo = { name: string, 
+/**
+ * Opaque device preference key. Stable across a rename, unrelated to authorization or route revisions.
+ */
+preference_scope: string, engine: Engine, environment: Environment, host: string, port: number | null, database: string | null, user: string | null, auth: AuthKind, 
 /**
  * A password is available (keychain or environment variable). Only meaningful for password authentication.
  */
