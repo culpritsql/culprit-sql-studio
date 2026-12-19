@@ -3,6 +3,44 @@ use crate::plan::test_support::{parse, parse_statement};
 use culprit_model::plan::actual_summary_for;
 
 #[test]
+fn operator_properties_and_facts_exclude_nested_operators() {
+    let source = r#"<RelOp NodeId="10" PhysicalOp="Nested Loops" LogicalOp="Cross Join">
+        <OutputList><ColumnReference Column="[outer]"/><ColumnReference Column="[other]"/></OutputList>
+        <Warnings><ColumnsWithNoStatistics><ColumnReference Column="[missing]"/></ColumnsWithNoStatistics></Warnings>
+        <NestedLoops>
+          <UserDefinedFunction FunctionName="[db].[dbo].[outer_fn]"/>
+          <RelOp NodeId="7" PhysicalOp="Index Seek">
+            <OutputList/>
+            <IndexScan>
+              <SeekPredicates><UserDefinedFunction FunctionName="[app].[inner_fn]"/></SeekPredicates>
+            </IndexScan>
+          </RelOp>
+          <RelOp NodeId="3" PhysicalOp="Constant Scan"><ConstantScan/></RelOp>
+        </NestedLoops>
+    </RelOp>"#;
+    let node = crate::plan::xml::read(source, |document| {
+        parse_relop(document.unwrap().root_element(), 1, &mut MssqlPlanFacts::default()).unwrap()
+    });
+    assert_eq!(node.facts.inner_join, Some(false));
+    assert_eq!(node.facts.join_kind, None);
+    assert_eq!(node.facts.output_columns.as_ref().unwrap(), &["[outer]", "[other]"]);
+    assert_eq!(node.props["OutputList"], "[outer], [other]");
+    assert_eq!(node.facts.columns_without_statistics, ["missing"]);
+    assert_eq!(node.props["ColumnsWithNoStatistics"], "missing");
+    assert_eq!(node.facts.user_functions, ["dbo.outer_fn"]);
+    assert_eq!(node.props["UserDefinedFunctions"], "dbo.outer_fn");
+    assert_eq!(node.facts.functions_in_seek_only, Some(false));
+    assert_eq!(node.children.iter().map(|child| child.id).collect::<Vec<_>>(), [7, 3]);
+    let seek = &node.children[0];
+    assert_eq!(seek.facts.output_columns, Some(Vec::new()));
+    assert!(!seek.props.contains_key("OutputList"));
+    assert_eq!(seek.facts.user_functions, ["app.inner_fn"]);
+    assert_eq!(seek.facts.functions_in_seek_only, Some(true));
+    assert_eq!(seek.props[culprit_model::plan::UDF_IN_SEEK_ONLY], "true");
+    assert_eq!(node.children[1].facts.functions_in_seek_only, None);
+}
+
+#[test]
 fn estimated_cpu_share_requires_two_valid_costs_and_a_positive_total() {
     let source = r#"EstimateIO="0" EstimateCPU="0.0002""#;
     for (attributes, expected) in [

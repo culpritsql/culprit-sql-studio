@@ -6,7 +6,6 @@ use culprit_model::plan::{
     PlanWarning, PortablePlan,
 };
 use culprit_model::{Error, Properties, Result};
-use culprit_model::{PlanJoinKind, PlanNodeNames, PlanRelationKind};
 use roxmltree::{Document, Node};
 
 use super::{MssqlPlanFacts, invalid_data, page_server_io::PlanPageServerIo};
@@ -17,6 +16,7 @@ use super::OwnerPlan;
 mod hash_join;
 mod memory_feedback;
 mod names;
+mod operator;
 mod page_server_io;
 mod parameters;
 mod relational_inputs;
@@ -39,25 +39,6 @@ pub use statement_input::{OriginalNamespace, StatementInput, StatementOrigin};
 const EXCHANGE_SPILL: &str = "ExchangeSpill";
 
 use super::shape::RELOP_METADATA;
-
-/// RelOp attributes worth showing in the node detail panel.
-const RELOP_PROPS: &[&str] = &[
-    "PhysicalOp",
-    "LogicalOp",
-    "EstimateRows",
-    "EstimateRowsWithoutRowGoal",
-    "EstimatedRowsRead",
-    "TableCardinality",
-    "EstimateIO",
-    "EstimateCPU",
-    "AvgRowSize",
-    "EstimatedTotalSubtreeCost",
-    "EstimateRebinds",
-    "EstimateRewinds",
-    "EstimatedExecutionMode",
-    "Parallel",
-    "Partitioned",
-];
 
 const STATEMENT_PROPS: &[&str] = &[
     "StatementOptmLevel",
@@ -426,233 +407,19 @@ fn parse_relop(relop: Node, depth: usize, native: &mut MssqlPlanFacts) -> Result
     if depth > culprit_model::plan::MAX_PLAN_DEPTH {
         return Err(culprit_model::plan::too_deep());
     }
-    let physical = relop.attribute("PhysicalOp").unwrap_or("Unknown").to_string();
-    let logical = relop.attribute("LogicalOp").unwrap_or_default().to_string();
     let operator = operator_element(relop);
-    let is_lookup =
-        operator.and_then(|o| o.attribute("Lookup")).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-    let op =
-        if is_lookup && physical.contains("Clustered Index") { "Key Lookup".to_string() } else { physical.clone() };
-
-    let mut props = Properties::new();
-    copy_attrs(relop, RELOP_PROPS, &mut props);
-    if let Some(o) = operator {
-        for attr in [
-            "Ordered",
-            "ScanDirection",
-            "ForcedIndex",
-            "ForceSeek",
-            "ForceScan",
-            "NoExpandHint",
-            "Storage",
-            "ManyToMany",
-        ] {
-            if let Some(v) = o.attribute(attr) {
-                props.insert(attr.into(), v.into());
-            }
-        }
-    }
-    if let Some(output) = child(relop, "OutputList") {
-        let columns: Vec<&str> = children(output, "ColumnReference").filter_map(|c| c.attribute("Column")).collect();
-        if !columns.is_empty() {
-            props.insert("OutputList".into(), columns.join(", "));
-        }
-    }
-
-    // Scalar functions this operator calls (not those of operators below it): each one runs once per row, except in a
-    // seek's keys, which are worked out once per seek.
-    let calls: Vec<(String, bool)> = relop
-        .descendants()
-        .filter(|n| n.has_tag_name_local("UserDefinedFunction"))
-        .filter(|n| n.ancestors().skip(1).find(|a| a.has_tag_name_local("RelOp")) == Some(relop))
-        .filter_map(|n| {
-            let in_seek = n
-                .ancestors()
-                .skip(1)
-                .take_while(|a| *a != relop)
-                .any(|a| a.has_tag_name_local("SeekPredicates") || a.has_tag_name_local("SeekPredicateNew"));
-            Some((n.attribute("FunctionName")?, in_seek))
-        })
-        .map(|(name, in_seek)| {
-            // [db].[schema].[function] → schema.function
-            let parts: Vec<String> = name.split("].[").map(unbracket).collect();
-            (parts[parts.len().saturating_sub(2)..].join("."), in_seek)
-        })
-        .collect();
-    if !calls.is_empty() {
-        let functions: Vec<&str> = calls.iter().map(|(f, _)| f.as_str()).collect();
-        props.insert("UserDefinedFunctions".into(), truncate(functions.join(", ")));
-        if calls.iter().all(|(_, in_seek)| *in_seek) {
-            props.insert(culprit_model::plan::UDF_IN_SEEK_ONLY.into(), "true".into());
-        }
-    }
-    if let Some(w) = child(relop, "Warnings") {
-        // Pages a spill wrote to tempdb (8 KB each), summed over sort, hash and exchange spills.
-        let pages: f64 = w
-            .children()
-            .filter(|d| matches!(d.tag_name().name(), "SortSpillDetails" | "HashSpillDetails" | "ExchangeSpillDetails"))
-            .map(|d| attr_f64(d, "WritesToTempDb"))
-            .sum();
-        if pages > 0.0 {
-            props.insert("TempdbWritesPages".into(), pages.to_string());
-        }
-        // An exchange spills its buffers to resolve a deadlock between parallel threads, not for lack of memory.
-        if child(w, "ExchangeSpillDetails").is_some() {
-            props.insert(EXCHANGE_SPILL.into(), "true".into());
-        }
-    }
-    if let Some(columns) = child(relop, "Warnings").and_then(|w| child(w, "ColumnsWithNoStatistics")) {
-        let names: Vec<String> = children(columns, "ColumnReference").map(column_name).map(|c| unbracket(&c)).collect();
-        if !names.is_empty() {
-            props.insert("ColumnsWithNoStatistics".into(), names.join(", "));
-        }
-    }
-
-    let (object, index) = operator.and_then(object_of).unwrap_or((None, None));
-    let native_object = operator.and_then(|operator| {
-        let mut objects = children(operator, "Object");
-        let object = objects.next()?;
-        objects.next().is_none().then_some(object)
-    });
-    let names = native_object.map(names::operator).unwrap_or_default();
-    let seek_predicate = operator.and_then(seek_predicate_of);
-    let predicate = operator.and_then(predicate_of);
-
-    let est_rows = attr_f64(relop, "EstimateRows");
-    let est_executions = 1.0 + attr_f64(relop, "EstimateRebinds") + attr_f64(relop, "EstimateRewinds");
-    let table_rows = relop.attribute("TableCardinality").and_then(|v| v.parse().ok());
-
-    let execution_population = scan_completion::read(relop);
-    let mut facts = culprit_model::plan::PlanNodeFacts {
-        index_spool: (physical == "Index Spool" && logical == "Eager Spool")
-            .then_some(culprit_model::plan_facts::PlanIndexSpool::Eager),
-        parallel_operator: relop.attribute("Parallel").and_then(native_boolean),
-        estimated_cpu_share: estimated_cpu_share(relop),
-        relational_input: operator.and_then(relational_inputs::from_operator),
-        hash_build_input: hash_join::build_input(relop),
-        serial_execution_count: execution_population
-            .as_ref()
-            .and_then(|population| scan_completion::serial_execution_count(relop, population)),
-        inner_join: match logical.as_str() {
-            "Inner Join" => Some(true),
-            "Left Outer Join"
-            | "Right Outer Join"
-            | "Full Outer Join"
-            | "Left Semi Join"
-            | "Right Semi Join"
-            | "Left Anti Semi Join"
-            | "Right Anti Semi Join"
-            | "Cross Join" => Some(false),
-            _ => None,
-        },
-        join_kind: match logical.as_str() {
-            "Inner Join" => Some(PlanJoinKind::Inner),
-            "Left Outer Join" => Some(PlanJoinKind::Left),
-            "Right Outer Join" => Some(PlanJoinKind::Right),
-            "Full Outer Join" => Some(PlanJoinKind::Full),
-            "Left Semi Join" | "Right Semi Join" => Some(PlanJoinKind::Semi),
-            "Left Anti Semi Join" | "Right Anti Semi Join" => Some(PlanJoinKind::Anti),
-            _ => None,
-        },
-        estimated_row_bytes: relop
-            .attribute("AvgRowSize")
-            .and_then(|v| v.parse::<f64>().ok())
-            .and_then(culprit_model::plan_facts::nonnegative),
-        output_columns: child(relop, "OutputList").map(|o| {
-            children(o, "ColumnReference").filter_map(|c| c.attribute("Column")).map(str::to_string).collect()
-        }),
-        storage: operator.and_then(|o| o.attribute("Storage")).map(str::to_string),
-        relation_kind: native_object.and_then(|object| original_index_parent_kind(object, &names)),
-        conversions: child(relop, "Warnings")
-            .map(|w| {
-                children(w, "PlanAffectingConvert")
-                    .map(|w| culprit_model::plan::PlanConversion {
-                        issue: culprit_model::plan::PlanConversionIssue::from_source(
-                            w.attribute("ConvertIssue").unwrap_or("Convert"),
-                        ),
-                        expression: w.attribute("Expression").unwrap_or("").into(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
-        many_to_many: operator.and_then(|o| o.attribute("ManyToMany")).map(is_true),
-        table_alias: operator.and_then(|o| child(o, "Object")).and_then(|o| o.attribute("Alias")).map(unbracket),
-        user_functions: calls.iter().map(|(name, _)| name.clone()).collect(),
-        functions_in_seek_only: (!calls.is_empty()).then(|| calls.iter().all(|(_, seek)| *seek)),
-        columns_without_statistics: child(relop, "Warnings")
-            .and_then(|w| child(w, "ColumnsWithNoStatistics"))
-            .map(|cols| children(cols, "ColumnReference").map(column_name).map(|c| unbracket(&c)).collect())
-            .unwrap_or_default(),
-        estimated_execution_mode: relop
-            .attribute("EstimatedExecutionMode")
-            .map(culprit_model::plan::PlanExecutionMode::from_source),
-        estimated_rows_without_goal: relop
-            .attribute("EstimateRowsWithoutRowGoal")
-            .and_then(|v| v.parse::<f64>().ok())
-            .and_then(culprit_model::plan_facts::nonnegative),
-        exchange_spill: child(relop, "Warnings").and_then(|w| child(w, "ExchangeSpillDetails")).map(|_| true),
-        ..Default::default()
-    };
-    let Counters {
-        rows: act_rows,
-        executions: act_executions,
-        elapsed_ms: act_time_ms,
-        rows_read,
-        actual_rows_read,
-        mut runtime,
-        page_server_io: remote_io,
-    } = child(relop, "RunTimeInformation").map(|rt| runtime_counters(rt, &mut props, &mut facts)).unwrap_or_default();
-    // Sort/hash/exchange spill details say how many pages went to tempdb.
-    let spilled: f64 = child(relop, "Warnings")
-        .map(|w| {
-            w.descendants().filter_map(|d| d.attribute("WritesToTempDb")).filter_map(|v| v.parse::<f64>().ok()).sum()
-        })
-        .unwrap_or(0.0);
-    if spilled > 0.0 {
-        runtime.get_or_insert_with(NodeRuntime::default).spill_pages = Some(spilled);
-    }
-
-    let warnings = child(relop, "Warnings").map(warnings_of).unwrap_or_default();
-    let mut child_ops = Vec::new();
-    if let Some(o) = operator {
-        collect_relops(o, &mut child_ops);
-    }
-    let estimated_read = relop.attribute("EstimatedRowsRead").and_then(|v| v.parse::<f64>().ok());
-    facts.access_rows = culprit_model::plan_facts::PlanAccessRows::new(estimated_read, actual_rows_read);
-    facts.scan_completion =
-        operator.filter(|operator| operator.has_tag_name_local("TableScan")).and(execution_population);
-
-    let id = relop.attribute("NodeId").and_then(|v| v.parse().ok());
+    let operator::Projection { mut node, id, remote_io, rows_read, estimated_read } =
+        operator::project(relop, operator);
     if let Some(io) = remote_io
         && native.page_server_io.insert(id.ok_or_else(invalid_data)?, io).is_some()
     {
         return Err(invalid_data());
     }
-    let mut node = PlanNode {
-        facts,
-        id: id.unwrap_or(0),
-        names,
-        kind: node_kind(&op, &logical),
-        detail: (!logical.is_empty() && logical != physical && logical != op).then_some(logical),
-        op,
-        object,
-        index,
-        seek_predicate,
-        predicate,
-        est_rows,
-        est_executions,
-        act_rows,
-        act_executions,
-        rows_read: None,
-        table_rows,
-        subtree_cost: attr_f64(relop, "EstimatedTotalSubtreeCost"),
-        self_cost: 0.0,
-        act_time_ms,
-        runtime,
-        warnings,
-        props,
-        children: child_ops.into_iter().map(|child| parse_relop(child, depth + 1, native)).collect::<Result<_>>()?,
-    };
+    let mut child_ops = Vec::new();
+    if let Some(o) = operator {
+        collect_relops(o, &mut child_ops);
+    }
+    node.children = child_ops.into_iter().map(|child| parse_relop(child, depth + 1, native)).collect::<Result<_>>()?;
     if let Some((join, lookup)) = operator.and_then(|op| prefetched_lookup(op, &node, id))
         && native.prefetched_lookups.insert(join, lookup).is_some()
     {
@@ -749,28 +516,6 @@ fn node_kind(op: &str, logical: &str) -> NodeKind {
         return NodeKind::Compute;
     }
     NodeKind::Other
-}
-
-/// Direct native ownership only. Missing/general/unknown kinds do not establish an ordinary table.
-fn original_index_parent_kind(object: Node, names: &PlanNodeNames) -> Option<PlanRelationKind> {
-    names.relation.as_ref()?;
-    names.index.as_ref()?;
-    match object.attribute("IndexKind")? {
-        "ViewClustered" | "ViewNonClustered" => Some(PlanRelationKind::IndexedView),
-        _ => None,
-    }
-}
-
-fn object_of(operator: Node) -> Option<(Option<String>, Option<String>)> {
-    let object = child(operator, "Object")?;
-    let schema = object.attribute("Schema").map(unbracket);
-    let table = object.attribute("Table").map(unbracket);
-    let qualified = match (schema, table) {
-        (Some(s), Some(t)) => Some(format!("{s}.{t}")),
-        (None, Some(t)) => Some(t),
-        _ => None,
-    };
-    Some((qualified, object.attribute("Index").map(unbracket)))
 }
 
 fn seek_predicate_of(operator: Node) -> Option<String> {

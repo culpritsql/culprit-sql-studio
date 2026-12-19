@@ -9,6 +9,9 @@ use culprit_model::plan::{
 };
 use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 
+mod vocabulary;
+use vocabulary::{AttrClass, classify_showplan_attr, is_showplan_root};
+
 use super::parameter_types;
 use super::redaction;
 use super::xml::{MAX_DEPTH as MAX_XML_DEPTH, MAX_XML_ATTRS_PER_ELEMENT, MAX_XML_TOTAL_ATTRS};
@@ -37,412 +40,6 @@ pub enum ShowplanRedactionError {
     NoMarkup,
 }
 
-#[derive(Clone, Copy)]
-enum AttrClass {
-    TextSql,
-    TextExpr,
-    Database,
-    Server,
-    Boundary,
-    ParameterType,
-    MemoryFeedback,
-    SqlIdent,
-    SqlIdentStripDb,
-    SqlType,
-    Number,
-    SignedInt,
-    Bool,
-    HexHash,
-    Version,
-    Timestamp,
-    Enum(&'static [&'static str]),
-    Mask,
-}
-
-const STATEMENT_TYPES: &[&str] = &[
-    "ALTER FUNCTION",
-    "ALTER INDEX",
-    "ALTER PROCEDURE",
-    "ALTER TABLE",
-    "ALTER VIEW",
-    "ASSIGN",
-    "BACKUP",
-    "BEGIN CATCH",
-    "BEGIN TRAN",
-    "BEGIN TRY",
-    "BULK INSERT",
-    "CHECKPOINT",
-    "CLOSE CURSOR",
-    "COMMIT TRAN",
-    "COND",
-    "COND WITH QUERY",
-    "CREATE FUNCTION",
-    "CREATE INDEX",
-    "CREATE PROCEDURE",
-    "CREATE STATISTICS",
-    "CREATE TABLE",
-    "CREATE VIEW",
-    "DBCC",
-    "DEALLOCATE CURSOR",
-    "DECLARE",
-    "DELETE",
-    "DROP FUNCTION",
-    "DROP INDEX",
-    "DROP PROCEDURE",
-    "DROP TABLE",
-    "DROP VIEW",
-    "END CATCH",
-    "END TRY",
-    "EXEC",
-    "EXECUTE PROC",
-    "FETCH",
-    "GOTO",
-    "INSERT",
-    "INSERT EXEC",
-    "MERGE",
-    "OPEN CURSOR",
-    "PRINT",
-    "RAISERROR",
-    "RECEIVE",
-    "RESTORE",
-    "RETURN",
-    "ROLLBACK TRAN",
-    "SAVE TRAN",
-    "SELECT",
-    "SELECT INTO",
-    "SEND",
-    "SET ON/OFF",
-    "SET OPTION",
-    "THROW",
-    "TRUNCATE TABLE",
-    "UPDATE",
-    "UPDATE STATISTICS",
-    "USE DATABASE",
-    "WAITFOR",
-];
-
-const INDEX_KINDS: &[&str] = &[
-    "Clustered",
-    "ClusteredColumnStore",
-    "Heap",
-    "NonClustered",
-    "NonClusteredColumnStore",
-    "NonClusteredHash",
-    "PrimaryXML",
-    "SecondaryXML",
-    "Spatial",
-    "ViewClustered",
-    "ViewNonClustered",
-    "XML",
-];
-
-const COMPARE_OPS: &[&str] =
-    &["BINARY IS", "BINARY IS NOT", "EQ", "GE", "GT", "IS", "IS NOT", "LE", "LIKE", "LT", "NE"];
-const LOGICAL_OPERATIONS: &[&str] = &["AND", "IS NOT NULL", "IS NULL", "NOT", "OR"];
-const SCAN_TYPES: &[&str] = &["EQ", "GE", "GT", "IS", "IS NOT", "LE", "LT", "NE"];
-const AGG_TYPES: &[&str] = &[
-    "ANY",
-    "AVG",
-    "CHECKSUM_AGG",
-    "COUNT",
-    "COUNT*",
-    "COUNT_BIG",
-    "COUNT_BIG*",
-    "MAX",
-    "MIN",
-    "STDEV",
-    "STDEVP",
-    "STRING_AGG",
-    "SUM",
-    "VAR",
-    "VARP",
-    "XMLAGG",
-];
-const PARTITIONING_TYPES: &[&str] = &["Broadcast", "Demand", "Hash", "Range", "RoundRobin"];
-const ESTIMATED_JOIN_TYPES: &[&str] = &["Hash Match", "Merge Join", "Nested Loops"];
-const CLONE_ACCESS_SCOPES: &[&str] = &["Both", "Local", "None", "Primary", "Secondary"];
-const WAIT_TYPES: &[&str] = &[
-    "ASYNC_IO_COMPLETION",
-    "ASYNC_NETWORK_IO",
-    "BPSORT",
-    "CMEMTHREAD",
-    "CXCONSUMER",
-    "CXPACKET",
-    "CXSYNC_CONSUMER",
-    "CXSYNC_PORT",
-    "EXECSYNC",
-    "IO_COMPLETION",
-    "LATCH_EX",
-    "LATCH_SH",
-    "LATCH_UP",
-    "LCK_M_IS",
-    "LCK_M_IX",
-    "LCK_M_S",
-    "LCK_M_SCH_M",
-    "LCK_M_SCH_S",
-    "LCK_M_U",
-    "LCK_M_X",
-    "MEMORY_ALLOCATION_EXT",
-    "OLEDB",
-    "PAGEIOLATCH_EX",
-    "PAGEIOLATCH_SH",
-    "PAGEIOLATCH_UP",
-    "PAGELATCH_EX",
-    "PAGELATCH_SH",
-    "PAGELATCH_UP",
-    "PREEMPTIVE_OS_WRITEFILEGATHER",
-    "RESERVED_MEMORY_ALLOCATION_EXT",
-    "RESOURCE_SEMAPHORE",
-    "RESOURCE_SEMAPHORE_QUERY_COMPILE",
-    "SLEEP_TASK",
-    "SOS_SCHEDULER_YIELD",
-    "SOS_WORK_DISPATCHER",
-    "THREADPOOL",
-    "WRITELOG",
-];
-
-fn classify_showplan_attr(element: &str, attr: &str) -> AttrClass {
-    match (element, attr) {
-        ("ShowPlanXML", "Version" | "Build") => AttrClass::Version,
-
-        (
-            "StmtSimple" | "StmtCond" | "StmtUseDb" | "StmtReceive" | "StmtCursor",
-            "StatementText" | "ParameterizedText",
-        ) => AttrClass::TextSql,
-        (
-            "StmtSimple" | "StmtCond" | "StmtUseDb" | "StmtReceive" | "StmtCursor",
-            "StatementId"
-            | "StatementCompId"
-            | "StatementSubTreeCost"
-            | "StatementEstRows"
-            | "StatementParameterizationType"
-            | "QueryVariantID"
-            | "CardinalityEstimationModelVersion"
-            | "DatabaseContextSettingsId"
-            | "ParentObjectId"
-            | "ObjectID"
-            | "MAX_GRANT_PERCENT"
-            | "MIN_GRANT_PERCENT",
-        ) => AttrClass::Number,
-        ("StmtSimple" | "StmtCond" | "StmtUseDb" | "StmtReceive" | "StmtCursor", "StatementType") => {
-            AttrClass::Enum(STATEMENT_TYPES)
-        }
-        ("StmtSimple" | "StmtCond" | "StmtUseDb" | "StmtReceive" | "StmtCursor", "StatementOptmLevel") => {
-            AttrClass::Enum(&["FULL", "TRIVIAL"])
-        }
-        ("StmtSimple" | "StmtCond" | "StmtUseDb" | "StmtReceive" | "StmtCursor", "StatementOptmEarlyAbortReason") => {
-            AttrClass::Enum(redaction::EARLY_ABORT_REASONS)
-        }
-        (
-            "StmtSimple" | "StmtCond" | "StmtUseDb" | "StmtReceive" | "StmtCursor",
-            "QueryHash" | "QueryPlanHash" | "StatementSqlHandle" | "BatchSqlHandle",
-        ) => AttrClass::HexHash,
-        (
-            "StmtSimple" | "StmtCond" | "StmtUseDb" | "StmtReceive" | "StmtCursor",
-            "RetrievedFromCache" | "SecurityPolicyApplied" | "BatchModeOnRowStoreUsed" | "ContainsInlineScalarTsqlUdfs",
-        ) => AttrClass::Bool,
-
-        (
-            "QueryPlan",
-            "CachedPlanSize"
-            | "CompileTime"
-            | "CompileCPU"
-            | "CompileMemory"
-            | "DegreeOfParallelism"
-            | "EffectiveDOP"
-            | "MemoryGrant"
-            | "QueryVariantID"
-            | "MAX_GRANT_PERCENT"
-            | "MIN_GRANT_PERCENT",
-        ) => AttrClass::Number,
-        ("QueryPlan", "NonParallelPlanReason") => AttrClass::Enum(redaction::NON_PARALLEL_REASONS),
-        ("QueryPlan", "RetrievedFromCache" | "BatchModeOnRowStoreUsed" | "ContainsInlineScalarTsqlUdfs") => {
-            AttrClass::Bool
-        }
-
-        (
-            "OptimizerHardwareDependentProperties",
-            "EstimatedAvailableMemoryGrant"
-            | "EstimatedPagesCached"
-            | "EstimatedAvailableDegreeOfParallelism"
-            | "MaxCompileMemory"
-            | "MaxQueryMemory",
-        ) => AttrClass::Number,
-
-        (
-            "MemoryGrantInfo",
-            "SerialRequiredMemory"
-            | "SerialDesiredMemory"
-            | "RequiredMemory"
-            | "DesiredMemory"
-            | "RequestedMemory"
-            | "GrantedMemory"
-            | "MaxUsedMemory"
-            | "GrantWaitTime"
-            | "LastRequestedMemory"
-            | "InputMemoryGrant"
-            | "OutputMemoryGrant"
-            | "UsedMemoryGrant",
-        ) => AttrClass::Number,
-        ("MemoryGrantInfo", "IsMemoryGrantFeedbackAdjusted") => AttrClass::MemoryFeedback,
-        ("MemoryGrantWarning", "GrantWarningKind") => AttrClass::Enum(redaction::MEMORY_GRANT_WARNINGS),
-        ("MemoryGrantWarning", "RequestedMemory" | "GrantedMemory" | "MaxUsedMemory") => AttrClass::Number,
-        ("MemoryFractions", "Input" | "Output") => AttrClass::Number,
-
-        ("QueryTimeStats", "CpuTime" | "ElapsedTime" | "UdfCpuTime" | "UdfElapsedTime") => AttrClass::Number,
-        ("ThreadStat", "Branches" | "UsedThreads" | "ReservedThreads") => AttrClass::Number,
-        ("Wait", "WaitType") => AttrClass::Enum(WAIT_TYPES),
-        ("Wait", "WaitTimeMs" | "WaitCount") => AttrClass::Number,
-
-        (
-            "StatementSetOptions",
-            "ANSI_NULLS"
-            | "ANSI_PADDING"
-            | "ANSI_WARNINGS"
-            | "ARITHABORT"
-            | "CONCAT_NULL_YIELDS_NULL"
-            | "NUMERIC_ROUNDABORT"
-            | "QUOTED_IDENTIFIER",
-        ) => AttrClass::Bool,
-
-        ("RelOp", "PhysicalOp") => AttrClass::Enum(redaction::OPERATORS),
-        ("RelOp", "LogicalOp") => AttrClass::Enum(redaction::LOGICAL_OPS),
-        (
-            "RelOp",
-            "NodeId"
-            | "EstimateRows"
-            | "EstimateRowsWithoutRowGoal"
-            | "EstimatedRowsRead"
-            | "EstimateIO"
-            | "EstimateCPU"
-            | "AvgRowSize"
-            | "EstimatedTotalSubtreeCost"
-            | "TableCardinality"
-            | "EstimateRebinds"
-            | "EstimateRewinds"
-            | "AdaptiveThresholdRows",
-        ) => AttrClass::Number,
-        ("RelOp", "Parallel" | "IsAdaptive" | "Partitioned") => AttrClass::Bool,
-        ("RelOp", "EstimatedExecutionMode" | "ActualExecutionMode") => AttrClass::Enum(&["Batch", "Row"]),
-        ("RelOp", "EstimatedJoinType") => AttrClass::Enum(ESTIMATED_JOIN_TYPES),
-
-        (
-            "IndexScan" | "TableScan" | "Update" | "Insert" | "Delete",
-            "Ordered" | "ForceScan" | "ForceSeek" | "ForcedIndex" | "NoExpandHint" | "Lookup" | "DMLRequestSort",
-        ) => AttrClass::Bool,
-        ("IndexScan" | "TableScan" | "Update" | "Insert" | "Delete", "ScanDirection") => {
-            AttrClass::Enum(&["BACKWARD", "FORWARD"])
-        }
-        ("IndexScan" | "TableScan" | "Update" | "Insert" | "Delete", "Storage") => {
-            AttrClass::Enum(redaction::STORAGE_KINDS)
-        }
-        ("Prefix" | "StartRange" | "EndRange", "ScanType") => AttrClass::Enum(SCAN_TYPES),
-        ("NestedLoops", "Optimized" | "WithOrderedPrefetch" | "WithUnorderedPrefetch") => AttrClass::Bool,
-        ("Hash", "BitmapCreator") => AttrClass::Bool,
-        ("Merge", "ManyToMany") => AttrClass::Bool,
-        ("Parallelism", "PartitioningType") => AttrClass::Enum(PARTITIONING_TYPES),
-        ("Parallelism", "StartupExpression") => AttrClass::Bool,
-        ("Sort", "Distinct" | "DMLRequestSort") => AttrClass::Bool,
-        ("Top", "RowCount" | "IsPercent" | "WithTies") => AttrClass::Bool,
-        ("Aggregate", "AggType") => AttrClass::Enum(AGG_TYPES),
-        ("Aggregate", "Distinct") => AttrClass::Bool,
-
-        ("ScalarOperator", "ScalarString" | "ConstValue") => AttrClass::TextExpr,
-        ("Const", "ConstValue") => AttrClass::TextExpr,
-        ("Compare", "CompareOp") => AttrClass::Enum(COMPARE_OPS),
-        ("Logical", "Operation") => AttrClass::Enum(LOGICAL_OPERATIONS),
-        ("Convert", "DataType") => AttrClass::SqlType,
-        ("Convert", "Length" | "Style") => AttrClass::Number,
-        ("Convert", "Implicit") => AttrClass::Bool,
-        ("Intrinsic", "FunctionName") => AttrClass::SqlIdent,
-        ("UDF", "FunctionName") | ("StoredProc", "ProcName") => AttrClass::SqlIdentStripDb,
-
-        (
-            "RemoteQuery" | "RemoteScan" | "RemoteRange" | "RemoteModify" | "RemoteInsert" | "RemoteUpdate"
-            | "RemoteDelete",
-            "RemoteSource",
-        ) => AttrClass::Server,
-        (
-            "RemoteQuery" | "RemoteScan" | "RemoteRange" | "RemoteModify" | "RemoteInsert" | "RemoteUpdate"
-            | "RemoteDelete",
-            "RemoteQuery",
-        ) => AttrClass::TextSql,
-        (
-            "RemoteQuery" | "RemoteScan" | "RemoteRange" | "RemoteModify" | "RemoteInsert" | "RemoteUpdate"
-            | "RemoteDelete",
-            "RemoteObject",
-        ) => AttrClass::TextExpr,
-
-        ("Object", "Database") => AttrClass::Database,
-        ("Object", "Server") => AttrClass::Server,
-        ("Object", "Schema" | "Table" | "Index" | "Alias") => AttrClass::SqlIdent,
-        ("Object", "IndexKind") => AttrClass::Enum(INDEX_KINDS),
-        ("Object", "Storage") => AttrClass::Enum(redaction::STORAGE_KINDS),
-        ("Object", "TableReferenceId") => AttrClass::SignedInt,
-        ("Object", "Filtered") => AttrClass::Bool,
-        ("Object", "CloneAccessScope") => AttrClass::Enum(CLONE_ACCESS_SCOPES),
-
-        ("ColumnReference", "Database") => AttrClass::Database,
-        ("ColumnReference", "Server") => AttrClass::Server,
-        ("ColumnReference", "Schema" | "Table" | "Alias" | "Column") => AttrClass::SqlIdent,
-        ("ColumnReference", "TableReferenceId") => AttrClass::SignedInt,
-        ("ColumnReference", "ParameterDataType") => AttrClass::ParameterType,
-        ("ColumnReference", "ParameterCompiledValue" | "ParameterRuntimeValue") => AttrClass::TextExpr,
-
-        ("ParameterSensitivePredicate", "LowBoundary" | "HighBoundary") => AttrClass::Boundary,
-
-        ("Warnings", "NoJoinPredicate") => AttrClass::Bool,
-        ("PlanAffectingConvert", "ConvertIssue") => AttrClass::Enum(&["Cardinality Estimate", "Seek Plan"]),
-        ("PlanAffectingConvert", "Expression") => AttrClass::TextExpr,
-        ("SpillToTempDb", "SpillLevel" | "SpilledThreadCount") => AttrClass::Number,
-        (
-            "SortSpillDetails" | "HashSpillDetails" | "ExchangeSpillDetails",
-            "GrantedMemoryKb" | "UsedMemoryKb" | "ReadsFromTempDb" | "WritesToTempDb",
-        ) => AttrClass::Number,
-
-        ("MissingIndexGroup", "Impact") => AttrClass::Number,
-        ("MissingIndex", "Database") => AttrClass::Database,
-        ("MissingIndex", "Schema" | "Table") => AttrClass::SqlIdent,
-        ("ColumnGroup", "Usage") => AttrClass::Enum(&["EQUALITY", "INCLUDE", "INEQUALITY"]),
-        ("Column", "ColumnId") => AttrClass::Number,
-        ("Column", "Name") => AttrClass::SqlIdent,
-        ("Column" | "OrderByColumn", "Ascending") => AttrClass::Bool,
-
-        ("StatisticsInfo", "Database") => AttrClass::Database,
-        ("StatisticsInfo", "Schema" | "Table" | "Statistics") => AttrClass::SqlIdent,
-        ("StatisticsInfo", "ModificationCount" | "SamplingPercent") => AttrClass::Number,
-        ("StatisticsInfo", "LastUpdate") => AttrClass::Timestamp,
-
-        (
-            "RunTimeCountersPerThread",
-            "Thread"
-            | "ActualRows"
-            | "ActualRowsRead"
-            | "ActualExecutions"
-            | "ActualEndOfScans"
-            | "ActualRebinds"
-            | "ActualRewinds"
-            | "ActualLogicalReads"
-            | "ActualPhysicalReads"
-            | "ActualReadAheads"
-            | "ActualLobLogicalReads"
-            | "ActualLobPhysicalReads"
-            | "ActualLobReadAheads"
-            | "ActualPageServerReads"
-            | "ActualPageServerReadAheads"
-            | "ActualLobPageServerReads"
-            | "ActualLobPageServerReadAheads"
-            | "ActualScans"
-            | "ActualElapsedms"
-            | "ActualCPUms"
-            | "ActualLocallyAggregatedRows"
-            | "Batches",
-        ) => AttrClass::Number,
-
-        _ => AttrClass::Mask,
-    }
-}
-
 pub static REDACTION: culprit_model::XmlPlanRedaction = culprit_model::XmlPlanRedaction {
     contains_markup: |raw| {
         ["<ShowPlanXML", "/>", "</", "<!--", "<![CDATA[", "<?xml"].into_iter().any(|marker| raw.contains(marker))
@@ -459,17 +56,16 @@ pub fn is_showplan_xml_document(xml: &str) -> bool {
     }
     let Ok(decl_end) = parse_optional_xml_decl(xml) else { return false };
     let offset = decl_end.unwrap_or(0);
-    let mut scanner = XmlScanner::new(&xml[offset..], MAX_XML_DEPTH, true);
-    scanner.scan(None, false, |_| {}).is_ok() && scanner.root_local_name == Some("ShowPlanXML")
+    let mut scanner = XmlScanner::new(&xml[offset..], ScanMode::Document);
+    scanner.scan(|_| {}).is_ok() && scanner.root_local_name == Some("ShowPlanXML")
 }
 
 #[doc(hidden)]
 pub fn test_xml_attribute(xml: &str, element: &str, attr_name: &str) -> Option<String> {
     let decl_end = parse_optional_xml_decl(xml).ok()?;
     let offset = decl_end.unwrap_or(0);
-    let mut scanner = XmlScanner::new(&xml[offset..], MAX_XML_DEPTH, false);
-    scanner.inspect = true;
-    scanner.scan(None, false, |_| {}).ok()?;
+    let mut scanner = XmlScanner::new(&xml[offset..], ScanMode::Inspect);
+    scanner.scan(|_| {}).ok()?;
     scanner.observed_attrs.into_iter().find(|(el, name, _)| *el == element && *name == attr_name).map(|(_, _, val)| val)
 }
 
@@ -477,9 +73,8 @@ pub fn test_xml_attribute(xml: &str, element: &str, attr_name: &str) -> Option<S
 pub fn test_xml_element_text(xml: &str, element: &str) -> Option<String> {
     let decl_end = parse_optional_xml_decl(xml).ok()?;
     let offset = decl_end.unwrap_or(0);
-    let mut scanner = XmlScanner::new(&xml[offset..], MAX_XML_DEPTH, false);
-    scanner.inspect = true;
-    scanner.scan(None, false, |_| {}).ok()?;
+    let mut scanner = XmlScanner::new(&xml[offset..], ScanMode::Inspect);
+    scanner.scan(|_| {}).ok()?;
     scanner.observed_texts.into_iter().find(|(el, _)| *el == element).map(|(_, val)| val)
 }
 
@@ -491,12 +86,12 @@ pub fn try_redact_showplan(xml: &str, grammar: &GrammarProfile) -> Result<String
     }
     let decl_end = parse_optional_xml_decl(xml)?;
     let offset = decl_end.unwrap_or(0);
-    // Fragment mode matches wrapping inside `<culprit>...</culprit>`, leaving `MAX_XML_DEPTH - 1` inner levels.
-    let mut scanner = XmlScanner::new(&xml[offset..], MAX_XML_DEPTH - 1, false);
-    let mut replacements = scanner.scan(Some(grammar), false, |_| {})?;
-    if !scanner.saw_markup {
+    let mut scanner = XmlScanner::new(&xml[offset..], ScanMode::Redact(grammar));
+    scanner.scan(|_| {})?;
+    if scanner.root_local_name.is_none() {
         return Err(ShowplanRedactionError::NoMarkup);
     }
+    let mut replacements = scanner.replacements;
     replacements.sort_by_key(|(range, _)| range.start);
     let mut out = String::with_capacity(xml.len().min(MAX_PLAN_BYTES) + FIXED_XML_DECL.len());
     if decl_end.is_some() {
@@ -528,44 +123,28 @@ pub fn redaction_failed() -> String {
 fn parse_optional_xml_decl(xml: &str) -> Result<Option<usize>, ShowplanRedactionError> {
     let without_bom = xml.strip_prefix('\u{feff}').unwrap_or(xml);
     let bom_len = xml.len() - without_bom.len();
-    let Some(after_xml) = without_bom.strip_prefix("<?xml") else {
+
+    let mut cursor = XmlCursor::new(without_bom);
+    if !cursor.consume("<?xml") {
         return Ok(None);
-    };
-    if !after_xml.starts_with(is_xml_whitespace) {
+    }
+    if !cursor.rest().starts_with(is_xml_whitespace) {
         return Err(ShowplanRedactionError::InvalidXmlDecl);
     }
-    let mut pos = 5usize;
-    let mut stage = 0u8; // 0 = expect version, 1 = optional encoding/standalone, 2 = optional standalone, 3 = expect ?>
+    let mut stage = 0u8; // version, optional encoding, optional standalone, end
     loop {
-        let before_ws = pos;
-        pos += without_bom[pos..].chars().take_while(|c| is_xml_whitespace(*c)).map(char::len_utf8).sum::<usize>();
-        let rest = &without_bom[pos..];
-        if rest.starts_with("?>") {
+        let separated = cursor.skip_whitespace();
+        if cursor.consume("?>") {
             if stage == 0 {
                 return Err(ShowplanRedactionError::InvalidXmlDecl);
             }
-            return Ok(Some(bom_len + pos + 2));
+            return Ok(Some(bom_len + cursor.position));
         }
-        if pos == before_ws {
+        if !separated {
             return Err(ShowplanRedactionError::InvalidXmlDecl);
         }
-        let (attr_name, next_pos) = parse_xml_name(rest).ok_or(ShowplanRedactionError::InvalidXmlDecl)?;
-        pos += next_pos;
-        pos += without_bom[pos..].chars().take_while(|c| is_xml_whitespace(*c)).map(char::len_utf8).sum::<usize>();
-        if !without_bom[pos..].starts_with('=') {
-            return Err(ShowplanRedactionError::InvalidXmlDecl);
-        }
-        pos += 1;
-        pos += without_bom[pos..].chars().take_while(|c| is_xml_whitespace(*c)).map(char::len_utf8).sum::<usize>();
-        let quote = without_bom[pos..]
-            .chars()
-            .next()
-            .filter(|c| matches!(c, '"' | '\''))
-            .ok_or(ShowplanRedactionError::InvalidXmlDecl)?;
-        pos += 1;
-        let (decoded, _, consumed) =
-            decode_attr_value(&without_bom[pos..], quote).ok_or(ShowplanRedactionError::InvalidXmlDecl)?;
-        pos += consumed;
+        let attr_name = cursor.name().ok_or(ShowplanRedactionError::InvalidXmlDecl)?;
+        let decoded = cursor.attribute(attr_name).ok_or(ShowplanRedactionError::InvalidXmlDecl)?.decoded;
         match (stage, attr_name) {
             (0, "version") if decoded == "1.0" => stage = 1,
             (1, "encoding") if ALLOWED_XML_ENCODINGS.iter().any(|enc| enc.eq_ignore_ascii_case(&decoded)) => {
@@ -588,13 +167,13 @@ pub(super) fn walk_document<'a>(xml: &'a str, visit: impl FnMut(Element<'a>)) ->
     }
     let decl_end = parse_optional_xml_decl(xml).ok()?;
     let offset = decl_end.unwrap_or(0);
-    let mut scanner = XmlScanner::new(&xml[offset..], MAX_XML_DEPTH, true);
-    scanner.scan(None, true, visit).ok().map(|_| ())
+    let mut scanner = XmlScanner::new(&xml[offset..], ScanMode::Walk);
+    scanner.scan(visit).ok()
 }
 
 struct StackFrame<'a> {
     tag: &'a str,
-    ns_bindings: usize,
+    namespace_base: usize,
     has_non_ws_text: bool,
     saw_child_or_comment: bool,
 }
@@ -612,327 +191,365 @@ struct ParsedAttr<'a> {
     val_range: Range<usize>,
 }
 
-struct XmlScanner<'a> {
+/// Every range is a byte offset into the original slice. Decoded text never advances this cursor.
+struct XmlCursor<'a> {
     input: &'a str,
-    max_depth: usize,
-    strict_document: bool,
-    root_count: usize,
+    position: usize,
+}
+
+impl<'a> XmlCursor<'a> {
+    fn new(input: &'a str) -> Self {
+        Self { input, position: 0 }
+    }
+
+    fn rest(&self) -> &'a str {
+        &self.input[self.position..]
+    }
+
+    fn consume(&mut self, prefix: &str) -> bool {
+        if !self.rest().starts_with(prefix) {
+            return false;
+        }
+        self.position += prefix.len();
+        true
+    }
+
+    fn skip_whitespace(&mut self) -> bool {
+        let rest = self.rest();
+        let skipped = rest.len() - rest.trim_start_matches(is_xml_whitespace).len();
+        self.position += skipped;
+        skipped != 0
+    }
+
+    fn name(&mut self) -> Option<&'a str> {
+        let (name, bytes) = parse_xml_name(self.rest())?;
+        self.position += bytes;
+        Some(name)
+    }
+
+    fn attribute(&mut self, name: &'a str) -> Option<ParsedAttr<'a>> {
+        self.skip_whitespace();
+        if !self.consume("=") {
+            return None;
+        }
+        self.skip_whitespace();
+        let quote = self.rest().chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        self.position += quote.len_utf8();
+        let start = self.position;
+        let (decoded, inner_len, consumed) = decode_attr_value(self.rest(), quote)?;
+        self.position += consumed;
+        Some(ParsedAttr { name, decoded, val_range: start..start + inner_len })
+    }
+
+    fn delimited(&mut self, delimiter: &str) -> Result<&'a str, ShowplanRedactionError> {
+        let rest = self.rest();
+        let end = rest.find(delimiter).ok_or(ShowplanRedactionError::MalformedXml)?;
+        self.position += end + delimiter.len();
+        Ok(&rest[..end])
+    }
+
+    fn text(&mut self) -> Result<String, ShowplanRedactionError> {
+        let rest = self.rest();
+        let raw = &rest[..rest.find('<').unwrap_or(rest.len())];
+        if raw.contains("]]>") {
+            return Err(ShowplanRedactionError::MalformedXml);
+        }
+        self.position += raw.len();
+        decode_text_node(raw).ok_or(ShowplanRedactionError::MalformedXml)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ScanMode<'g> {
+    Document,
+    Walk,
+    Inspect,
+    Redact(&'g GrammarProfile),
+}
+
+impl ScanMode<'_> {
+    fn requires_single_root(self) -> bool {
+        matches!(self, Self::Document | Self::Walk)
+    }
+
+    fn max_depth(self) -> usize {
+        // Redacting a fragment reserves a level for the implicit enclosing element.
+        if matches!(self, Self::Redact(_)) { MAX_XML_DEPTH - 1 } else { MAX_XML_DEPTH }
+    }
+}
+
+struct XmlScanner<'a, 'g> {
+    cursor: XmlCursor<'a>,
+    mode: ScanMode<'g>,
+    stack: Vec<StackFrame<'a>>,
+    namespaces: Vec<(Option<&'a str>, &'static str)>,
+    pending: Option<PendingText>,
     root_local_name: Option<&'a str>,
-    saw_markup: bool,
     total_attrs: usize,
-    inspect: bool,
+    replacements: Vec<(Range<usize>, String)>,
     observed_attrs: Vec<(&'a str, &'a str, String)>,
     observed_texts: Vec<(&'a str, String)>,
 }
 
-impl<'a> XmlScanner<'a> {
-    fn new(input: &'a str, max_depth: usize, strict_document: bool) -> Self {
+impl<'a, 'g> XmlScanner<'a, 'g> {
+    fn new(input: &'a str, mode: ScanMode<'g>) -> Self {
         Self {
-            input,
-            max_depth,
-            strict_document,
-            root_count: 0,
+            cursor: XmlCursor::new(input),
+            mode,
+            stack: Vec::new(),
+            namespaces: Vec::new(),
+            pending: None,
             root_local_name: None,
-            saw_markup: false,
             total_attrs: 0,
-            inspect: false,
+            replacements: Vec::new(),
             observed_attrs: Vec::new(),
             observed_texts: Vec::new(),
         }
     }
 
-    fn flush_text(
-        &mut self,
-        pending: &mut Option<PendingText>,
-        stack: &mut [StackFrame<'a>],
-        grammar: Option<&GrammarProfile>,
-        replacements: &mut Vec<(Range<usize>, String)>,
-    ) -> Result<(), ShowplanRedactionError> {
-        let Some(run) = pending.take() else { return Ok(()) };
-        let non_ws = !run.decoded.chars().all(is_xml_whitespace);
-        if stack.is_empty() && (non_ws || run.has_cdata) && (self.strict_document || grammar.is_some()) {
-            return Err(ShowplanRedactionError::MalformedXml);
-        }
-        if self.inspect
-            && (non_ws || run.has_cdata)
-            && let Some(frame) = stack.last()
-        {
-            self.observed_texts.push((local_xml_name(frame.tag), run.decoded.clone()));
-        }
-        if grammar.is_some() && (non_ws || run.has_cdata) {
-            if let Some(frame) = stack.last_mut() {
-                if non_ws && frame.saw_child_or_comment {
-                    return Err(ShowplanRedactionError::SplitTextElement);
-                }
-                if non_ws {
-                    frame.has_non_ws_text = true;
+    fn scan(&mut self, mut visit: impl FnMut(Element<'a>)) -> Result<(), ShowplanRedactionError> {
+        while !self.cursor.rest().is_empty() {
+            let position = self.cursor.position;
+            if !self.cursor.consume("<") {
+                let text = self.cursor.text()?;
+                self.append_text(position, text, false);
+                continue;
+            }
+            if self.cursor.consume("![CDATA[") {
+                self.cdata(position)?;
+                continue;
+            }
+
+            self.flush_text()?;
+            if self.cursor.consume("!--") {
+                self.comment(position)?;
+            } else if self.cursor.rest().starts_with("?xml") {
+                return Err(ShowplanRedactionError::InvalidXmlDecl);
+            } else if matches!(self.mode, ScanMode::Walk) && self.cursor.consume("?") {
+                self.cursor.delimited("?>")?;
+            } else if self.cursor.rest().starts_with(['?', '!']) {
+                return Err(ShowplanRedactionError::DisallowedDeclaration);
+            } else if self.cursor.consume("/") {
+                self.close_element()?;
+                visit(Element::End);
+            } else {
+                let (start, self_closing) = self.open_element(position)?;
+                visit(start);
+                if self_closing {
+                    visit(Element::End);
                 }
             }
-            // Showplan declares SQL in typed attributes. No element body is an admitted
-            // statement, even if its text or CDATA happens to start with a SQL verb.
-            let replacement = if non_ws { "…".into() } else { xml_escape(&run.decoded) };
-            replacements.push((run.start..run.end, replacement));
+        }
+        self.flush_text()?;
+        if !self.stack.is_empty() || (self.mode.requires_single_root() && self.root_local_name.is_none()) {
+            return Err(ShowplanRedactionError::MalformedXml);
         }
         Ok(())
     }
 
-    fn scan(
-        &mut self,
-        grammar: Option<&GrammarProfile>,
-        permit_processing_instructions: bool,
-        mut visit: impl FnMut(Element<'a>),
-    ) -> Result<Vec<(Range<usize>, String)>, ShowplanRedactionError> {
-        let mut pos = 0usize;
-        let mut stack: Vec<StackFrame<'a>> = Vec::new();
-        let mut ns_stack: Vec<(Option<&'a str>, &'static str)> = Vec::new();
-        let mut replacements = Vec::new();
-        let mut pending_text: Option<PendingText> = None;
-        let s = self.input;
-
-        while pos < s.len() {
-            if s[pos..].starts_with('<') {
-                let rest = &s[pos..];
-                if let Some(after_open) = rest.strip_prefix("<![CDATA[") {
-                    if stack.is_empty() && (self.strict_document || grammar.is_some()) {
-                        return Err(ShowplanRedactionError::MalformedXml);
-                    }
-                    let end_rel = after_open.find("]]>").ok_or(ShowplanRedactionError::MalformedXml)?;
-                    let raw_cdata = &after_open[..end_rel];
-                    if !raw_cdata.chars().all(is_xml_char) {
-                        return Err(ShowplanRedactionError::MalformedXml);
-                    }
-                    let end = pos + 9 + end_rel + 3;
-                    let decoded = normalize_text_newlines(raw_cdata);
-                    match &mut pending_text {
-                        Some(run) => {
-                            run.end = end;
-                            run.decoded.push_str(&decoded);
-                            run.has_cdata = true;
-                        }
-                        None => {
-                            pending_text = Some(PendingText { start: pos, end, decoded, has_cdata: true });
-                        }
-                    }
-                    pos = end;
-                    continue;
-                }
-
-                self.flush_text(&mut pending_text, &mut stack, grammar, &mut replacements)?;
-
-                if let Some(after_open) = rest.strip_prefix("<!--") {
-                    let end_rel = after_open.find("-->").ok_or(ShowplanRedactionError::MalformedXml)?;
-                    let body = &after_open[..end_rel];
-                    if body.contains("--") || body.ends_with('-') || !body.chars().all(is_xml_char) {
-                        return Err(ShowplanRedactionError::MalformedXml);
-                    }
-                    let end = pos + 4 + end_rel + 3;
-                    if grammar.is_some() {
-                        if let Some(frame) = stack.last_mut() {
-                            if frame.has_non_ws_text {
-                                return Err(ShowplanRedactionError::SplitTextElement);
-                            }
-                            frame.saw_child_or_comment = true;
-                        }
-                        replacements.push((pos..end, "<!-- … -->".to_string()));
-                    }
-                    pos = end;
-                } else if rest.starts_with("<?xml") {
-                    return Err(ShowplanRedactionError::InvalidXmlDecl);
-                } else if permit_processing_instructions && let Some(body) = rest.strip_prefix("<?") {
-                    pos += 2 + body.find("?>").ok_or(ShowplanRedactionError::MalformedXml)? + 2;
-                } else if rest.starts_with("<?") || rest.starts_with("<!") {
-                    return Err(ShowplanRedactionError::DisallowedDeclaration);
-                } else if let Some(after_close) = rest.strip_prefix("</") {
-                    let (tag, name_len) = parse_xml_name(after_close).ok_or(ShowplanRedactionError::MalformedXml)?;
-                    let mut p = pos + 2 + name_len;
-                    p += s[p..].chars().take_while(|c| is_xml_whitespace(*c)).map(char::len_utf8).sum::<usize>();
-                    let frame = stack.pop().ok_or(ShowplanRedactionError::MalformedXml)?;
-                    if !s[p..].starts_with('>') || frame.tag != tag {
-                        return Err(ShowplanRedactionError::MalformedXml);
-                    }
-                    let new_ns_len = ns_stack.len().saturating_sub(frame.ns_bindings);
-                    ns_stack.truncate(new_ns_len);
-                    pos = p + 1;
-                    visit(Element::End);
-                } else {
-                    let (tag, name_len) = parse_xml_name(&rest[1..]).ok_or(ShowplanRedactionError::MalformedXml)?;
-                    if stack.len() >= self.max_depth {
-                        return Err(ShowplanRedactionError::TooDeep);
-                    }
-                    if grammar.is_some()
-                        && let Some(parent) = stack.last_mut()
-                    {
-                        if parent.has_non_ws_text {
-                            return Err(ShowplanRedactionError::SplitTextElement);
-                        }
-                        parent.saw_child_or_comment = true;
-                    }
-                    if stack.is_empty() {
-                        // Captures also contain standalone statements and operator fragments.
-                        // Validate every sibling before admitting it as a Showplan root.
-                        if grammar.is_some() && !is_showplan_root(local_xml_name(tag)) {
-                            return Err(ShowplanRedactionError::MalformedXml);
-                        }
-                        self.root_count += 1;
-                        if self.strict_document && self.root_count > 1 {
-                            return Err(ShowplanRedactionError::MalformedXml);
-                        }
-                        if self.root_local_name.is_none() {
-                            self.root_local_name = Some(local_xml_name(tag));
-                        }
-                    }
-                    self.saw_markup = true;
-                    let mut p = pos + 1 + name_len;
-                    let mut seen_raw_attrs = BTreeSet::new();
-                    let mut parsed_attrs = Vec::new();
-                    let position = pos;
-                    let self_closing;
-                    loop {
-                        let ws_bytes: usize =
-                            s[p..].chars().take_while(|c| is_xml_whitespace(*c)).map(char::len_utf8).sum();
-                        p += ws_bytes;
-                        if s[p..].starts_with("/>") {
-                            pos = p + 2;
-                            self_closing = true;
-                            break;
-                        }
-                        if s[p..].starts_with('>') {
-                            pos = p + 1;
-                            self_closing = false;
-                            break;
-                        }
-                        if ws_bytes == 0 {
-                            return Err(ShowplanRedactionError::MalformedXml);
-                        }
-                        let (attr_name, attr_len) =
-                            parse_xml_name(&s[p..]).ok_or(ShowplanRedactionError::MalformedXml)?;
-                        if !seen_raw_attrs.insert(attr_name) {
-                            return Err(ShowplanRedactionError::DuplicateAttribute);
-                        }
-                        if parsed_attrs.len() >= MAX_XML_ATTRS_PER_ELEMENT || self.total_attrs >= MAX_XML_TOTAL_ATTRS {
-                            return Err(ShowplanRedactionError::TooManyAttributes);
-                        }
-                        self.total_attrs += 1;
-                        p += attr_len;
-                        p += s[p..].chars().take_while(|c| is_xml_whitespace(*c)).map(char::len_utf8).sum::<usize>();
-                        if !s[p..].starts_with('=') {
-                            return Err(ShowplanRedactionError::MalformedXml);
-                        }
-                        p += 1;
-                        p += s[p..].chars().take_while(|c| is_xml_whitespace(*c)).map(char::len_utf8).sum::<usize>();
-                        let quote = s[p..]
-                            .chars()
-                            .next()
-                            .filter(|c| matches!(c, '"' | '\''))
-                            .ok_or(ShowplanRedactionError::MalformedXml)?;
-                        p += 1;
-                        let val_start = p;
-                        let (decoded, inner_len, consumed) =
-                            decode_attr_value(&s[p..], quote).ok_or(ShowplanRedactionError::MalformedXml)?;
-                        let val_end = val_start + inner_len;
-                        p += consumed;
-                        parsed_attrs.push(ParsedAttr { name: attr_name, decoded, val_range: val_start..val_end });
-                    }
-
-                    // 1. Validate and apply namespace declarations on this start tag before resolving prefixes.
-                    let mut ns_bindings = 0usize;
-                    for attr in &parsed_attrs {
-                        if attr.name == "xmlns" {
-                            if attr.decoded != SHOWPLAN_NAMESPACE {
-                                return Err(ShowplanRedactionError::DisallowedNamespace);
-                            }
-                            ns_stack.push((None, SHOWPLAN_NAMESPACE));
-                            ns_bindings += 1;
-                        } else if let Some(prefix) = attr.name.strip_prefix("xmlns:") {
-                            if prefix.is_empty()
-                                || matches!(prefix, "xml" | "xmlns")
-                                || attr.decoded != SHOWPLAN_NAMESPACE
-                            {
-                                return Err(ShowplanRedactionError::DisallowedNamespace);
-                            }
-                            ns_stack.push((Some(prefix), SHOWPLAN_NAMESPACE));
-                            ns_bindings += 1;
-                        }
-                    }
-
-                    // 2. Validate element prefix binding.
-                    if let Some((prefix, _)) = split_xml_qname(tag)
-                        && lookup_ns(&ns_stack, prefix).is_none()
-                    {
-                        return Err(ShowplanRedactionError::UnboundPrefix);
-                    }
-
-                    // 3. Deduplicate attributes by resolved `(namespace_uri, local_name)` and redact.
-                    let local_tag = local_xml_name(tag);
-                    let mut seen_resolved = BTreeSet::new();
-                    let mut statement_cost = 0.0;
-                    for attr in parsed_attrs {
-                        if attr.name == "xmlns" || attr.name.starts_with("xmlns:") {
-                            continue;
-                        }
-                        let (resolved_ns, local_attr) = match split_xml_qname(attr.name) {
-                            Some((prefix, local)) => {
-                                let uri = lookup_ns(&ns_stack, prefix).ok_or(ShowplanRedactionError::UnboundPrefix)?;
-                                (Some(uri), local)
-                            }
-                            None => (None, attr.name),
-                        };
-                        if !seen_resolved.insert((resolved_ns, local_attr)) {
-                            return Err(ShowplanRedactionError::DuplicateAttribute);
-                        }
-                        if self.inspect {
-                            self.observed_attrs.push((local_tag, local_attr, attr.decoded.clone()));
-                        }
-                        if matches!(local_tag, "StmtSimple" | "StmtCond") && local_attr == "StatementSubTreeCost" {
-                            statement_cost = attr.decoded.parse().unwrap_or(0.0);
-                        }
-                        let Some(grammar) = grammar else { continue };
-                        if let Some(replacement) = redact_attr_value(local_tag, local_attr, &attr.decoded, grammar) {
-                            replacements.push((attr.val_range, replacement));
-                        }
-                    }
-
-                    if self_closing {
-                        let new_ns_len = ns_stack.len().saturating_sub(ns_bindings);
-                        ns_stack.truncate(new_ns_len);
-                        visit(Element::Start { tag: local_tag, position, statement_cost });
-                        visit(Element::End);
-                    } else {
-                        stack.push(StackFrame {
-                            tag,
-                            ns_bindings,
-                            has_non_ws_text: false,
-                            saw_child_or_comment: false,
-                        });
-                        visit(Element::Start { tag: local_tag, position, statement_cost });
-                    }
-                }
-            } else {
-                let next_lt = s[pos..].find('<').map_or(s.len(), |rel| pos + rel);
-                let raw_text = &s[pos..next_lt];
-                if raw_text.contains("]]>") {
-                    return Err(ShowplanRedactionError::MalformedXml);
-                }
-                let decoded = decode_text_node(raw_text).ok_or(ShowplanRedactionError::MalformedXml)?;
-                match &mut pending_text {
-                    Some(run) => {
-                        run.end = next_lt;
-                        run.decoded.push_str(&decoded);
-                    }
-                    None => {
-                        pending_text = Some(PendingText { start: pos, end: next_lt, decoded, has_cdata: false });
-                    }
-                }
-                pos = next_lt;
-            }
+    fn append_text(&mut self, start: usize, decoded: String, has_cdata: bool) {
+        let end = self.cursor.position;
+        if let Some(run) = &mut self.pending {
+            run.end = end;
+            run.decoded.push_str(&decoded);
+            run.has_cdata |= has_cdata;
+        } else {
+            self.pending = Some(PendingText { start, end, decoded, has_cdata });
         }
+    }
 
-        self.flush_text(&mut pending_text, &mut stack, grammar, &mut replacements)?;
-
-        if !stack.is_empty() || (self.strict_document && self.root_count != 1) {
+    fn cdata(&mut self, position: usize) -> Result<(), ShowplanRedactionError> {
+        if self.stack.is_empty() && !matches!(self.mode, ScanMode::Inspect) {
             return Err(ShowplanRedactionError::MalformedXml);
         }
-        Ok(replacements)
+        let raw = self.cursor.delimited("]]>")?;
+        if !raw.chars().all(is_xml_char) {
+            return Err(ShowplanRedactionError::MalformedXml);
+        }
+        self.append_text(position, normalize_text_newlines(raw), true);
+        Ok(())
+    }
+
+    fn flush_text(&mut self) -> Result<(), ShowplanRedactionError> {
+        let Some(run) = self.pending.take() else { return Ok(()) };
+        let non_ws = !run.decoded.chars().all(is_xml_whitespace);
+        if !non_ws && !run.has_cdata {
+            return Ok(());
+        }
+        let Some(frame) = self.stack.last_mut() else {
+            return if matches!(self.mode, ScanMode::Inspect) {
+                Ok(())
+            } else {
+                Err(ShowplanRedactionError::MalformedXml)
+            };
+        };
+        match self.mode {
+            ScanMode::Inspect => self.observed_texts.push((local_xml_name(frame.tag), run.decoded)),
+            ScanMode::Redact(_) => {
+                if non_ws && frame.saw_child_or_comment {
+                    return Err(ShowplanRedactionError::SplitTextElement);
+                }
+                frame.has_non_ws_text |= non_ws;
+                // Only typed attributes can hold SQL. Text and CDATA always form one replacement run.
+                let replacement = if non_ws { "…".into() } else { xml_escape(&run.decoded) };
+                self.replacements.push((run.start..run.end, replacement));
+            }
+            ScanMode::Document | ScanMode::Walk => {}
+        }
+        Ok(())
+    }
+
+    fn mark_child_or_comment(&mut self) -> Result<(), ShowplanRedactionError> {
+        if matches!(self.mode, ScanMode::Redact(_))
+            && let Some(parent) = self.stack.last_mut()
+        {
+            if parent.has_non_ws_text {
+                return Err(ShowplanRedactionError::SplitTextElement);
+            }
+            parent.saw_child_or_comment = true;
+        }
+        Ok(())
+    }
+
+    fn comment(&mut self, position: usize) -> Result<(), ShowplanRedactionError> {
+        let body = self.cursor.delimited("-->")?;
+        if body.contains("--") || body.ends_with('-') || !body.chars().all(is_xml_char) {
+            return Err(ShowplanRedactionError::MalformedXml);
+        }
+        self.mark_child_or_comment()?;
+        if matches!(self.mode, ScanMode::Redact(_)) {
+            self.replacements.push((position..self.cursor.position, "<!-- … -->".to_string()));
+        }
+        Ok(())
+    }
+
+    fn open_element(&mut self, position: usize) -> Result<(Element<'a>, bool), ShowplanRedactionError> {
+        let tag = self.cursor.name().ok_or(ShowplanRedactionError::MalformedXml)?;
+        if self.stack.len() >= self.mode.max_depth() {
+            return Err(ShowplanRedactionError::TooDeep);
+        }
+        self.mark_child_or_comment()?;
+        let local = local_xml_name(tag);
+        if self.stack.is_empty() {
+            // Validate every sibling of a fragment before admitting it as a Showplan root.
+            if (matches!(self.mode, ScanMode::Redact(_)) && !is_showplan_root(local))
+                || (self.mode.requires_single_root() && self.root_local_name.is_some())
+            {
+                return Err(ShowplanRedactionError::MalformedXml);
+            }
+            self.root_local_name.get_or_insert(local);
+        }
+
+        let (attributes, self_closing) = self.attributes()?;
+        let namespace_base = self.namespaces.len();
+        self.bind_namespaces(tag, &attributes)?;
+        let statement_cost = self.resolve_attributes(local, attributes)?;
+        if self_closing {
+            self.namespaces.truncate(namespace_base);
+        } else {
+            self.stack.push(StackFrame { tag, namespace_base, has_non_ws_text: false, saw_child_or_comment: false });
+        }
+        Ok((Element::Start { tag: local, position, statement_cost }, self_closing))
+    }
+
+    fn close_element(&mut self) -> Result<(), ShowplanRedactionError> {
+        let tag = self.cursor.name().ok_or(ShowplanRedactionError::MalformedXml)?;
+        self.cursor.skip_whitespace();
+        let frame = self.stack.pop().ok_or(ShowplanRedactionError::MalformedXml)?;
+        if !self.cursor.consume(">") || frame.tag != tag {
+            return Err(ShowplanRedactionError::MalformedXml);
+        }
+        self.namespaces.truncate(frame.namespace_base);
+        Ok(())
+    }
+
+    fn attributes(&mut self) -> Result<(Vec<ParsedAttr<'a>>, bool), ShowplanRedactionError> {
+        let mut names = BTreeSet::new();
+        let mut attributes = Vec::new();
+        loop {
+            let separated = self.cursor.skip_whitespace();
+            if self.cursor.consume("/>") {
+                return Ok((attributes, true));
+            }
+            if self.cursor.consume(">") {
+                return Ok((attributes, false));
+            }
+            if !separated {
+                return Err(ShowplanRedactionError::MalformedXml);
+            }
+            let name = self.cursor.name().ok_or(ShowplanRedactionError::MalformedXml)?;
+            if !names.insert(name) {
+                return Err(ShowplanRedactionError::DuplicateAttribute);
+            }
+            if attributes.len() >= MAX_XML_ATTRS_PER_ELEMENT || self.total_attrs >= MAX_XML_TOTAL_ATTRS {
+                return Err(ShowplanRedactionError::TooManyAttributes);
+            }
+            self.total_attrs += 1;
+            attributes.push(self.cursor.attribute(name).ok_or(ShowplanRedactionError::MalformedXml)?);
+        }
+    }
+
+    /// The tag and all its attributes see every declaration on this tag, including later ones.
+    fn bind_namespaces(&mut self, tag: &str, attributes: &[ParsedAttr<'a>]) -> Result<(), ShowplanRedactionError> {
+        for attr in attributes {
+            let prefix = if attr.name == "xmlns" {
+                None
+            } else if let Some(prefix) = attr.name.strip_prefix("xmlns:") {
+                if prefix.is_empty() || matches!(prefix, "xml" | "xmlns") {
+                    return Err(ShowplanRedactionError::DisallowedNamespace);
+                }
+                Some(prefix)
+            } else {
+                continue;
+            };
+            if attr.decoded != SHOWPLAN_NAMESPACE {
+                return Err(ShowplanRedactionError::DisallowedNamespace);
+            }
+            self.namespaces.push((prefix, SHOWPLAN_NAMESPACE));
+        }
+        if let Some((prefix, _)) = split_xml_qname(tag)
+            && lookup_ns(&self.namespaces, prefix).is_none()
+        {
+            return Err(ShowplanRedactionError::UnboundPrefix);
+        }
+        Ok(())
+    }
+
+    fn resolve_attributes(
+        &mut self,
+        tag: &'a str,
+        attributes: Vec<ParsedAttr<'a>>,
+    ) -> Result<f64, ShowplanRedactionError> {
+        let mut seen = BTreeSet::new();
+        let mut statement_cost = 0.0;
+        for attr in attributes {
+            if attr.name == "xmlns" || attr.name.starts_with("xmlns:") {
+                continue;
+            }
+            let (namespace, local) = match split_xml_qname(attr.name) {
+                Some((prefix, local)) => {
+                    let uri = lookup_ns(&self.namespaces, prefix).ok_or(ShowplanRedactionError::UnboundPrefix)?;
+                    (Some(uri), local)
+                }
+                None => (None, attr.name),
+            };
+            if !seen.insert((namespace, local)) {
+                return Err(ShowplanRedactionError::DuplicateAttribute);
+            }
+            if matches!(tag, "StmtSimple" | "StmtCond") && local == "StatementSubTreeCost" {
+                statement_cost = attr.decoded.parse().unwrap_or(0.0);
+            }
+            match self.mode {
+                ScanMode::Inspect => self.observed_attrs.push((tag, local, attr.decoded)),
+                ScanMode::Redact(grammar) => {
+                    if let Some(replacement) = redact_attr_value(tag, local, &attr.decoded, grammar) {
+                        self.replacements.push((attr.val_range, replacement));
+                    }
+                }
+                ScanMode::Document | ScanMode::Walk => {}
+            }
+        }
+        Ok(statement_cost)
     }
 }
 
@@ -942,31 +559,6 @@ fn lookup_ns(ns_stack: &[(Option<&str>, &'static str)], prefix: &str) -> Option<
 
 fn split_xml_qname(name: &str) -> Option<(&str, &str)> {
     name.split_once(':')
-}
-
-fn is_showplan_root(tag: &str) -> bool {
-    matches!(
-        tag,
-        "ShowPlanXML"
-            | "BatchSequence"
-            | "Batch"
-            | "Statements"
-            | "StmtSimple"
-            | "StmtCond"
-            | "StmtUseDb"
-            | "StmtReceive"
-            | "StmtCursor"
-            | "QueryPlan"
-            | "RelOp"
-            | "ScalarOperator"
-            | "Object"
-            | "ColumnReference"
-            | "ParameterList"
-            | "UDF"
-            | "StoredProc"
-            | "MissingIndex"
-            | "StatisticsInfo"
-    )
 }
 
 fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &GrammarProfile) -> Option<String> {
@@ -1249,6 +841,68 @@ fn xml_escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redaction_and_walk_keep_original_utf8_locations_after_the_declaration() {
+        let body = format!(
+            "<p:ShowPlanXML xmlns:p='{SHOWPLAN_NAMESPACE}' Version='1.0'>\r\n<!-- été -->\
+             <p:StmtCond StatementSubTreeCost='1&#x2e;5' Private='α&amp;π'>té&amp;<![CDATA[字]]>x</p:StmtCond>\
+             <p:RelOp NodeId='4' /></p:ShowPlanXML>"
+        );
+        let xml = format!("\u{feff}<?xml version = '1.0' encoding='utf-8'?>{body}");
+        assert!(is_showplan_xml_document(&xml));
+        let shared = try_redact_showplan(&xml, &crate::GRAMMAR).unwrap();
+        assert_eq!(
+            shared,
+            format!(
+                "{FIXED_XML_DECL}<p:ShowPlanXML xmlns:p='{SHOWPLAN_NAMESPACE}' Version='1.0'>\r\n<!-- … -->\
+                 <p:StmtCond StatementSubTreeCost='1&#x2e;5' Private='…'>…</p:StmtCond>\
+                 <p:RelOp NodeId='4' /></p:ShowPlanXML>"
+            )
+        );
+        let mut events = Vec::new();
+        walk_document(&xml, |element| {
+            events.push(match element {
+                Element::Start { tag, position, statement_cost } => Some((tag, position, statement_cost)),
+                Element::End => None,
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            events,
+            [
+                Some(("ShowPlanXML", 0, 0.0)),
+                Some(("StmtCond", body.find("<p:StmtCond").unwrap(), 1.5)),
+                None,
+                Some(("RelOp", body.find("<p:RelOp").unwrap(), 0.0)),
+                None,
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn declaration_scope_and_processing_instructions_follow_the_scan_mode() {
+        let tag = format!("<a:StmtSimple a:StatementId='1' xmlns:a='{SHOWPLAN_NAMESPACE}'/>");
+        assert_eq!(try_redact_showplan(&tag, &crate::GRAMMAR).unwrap(), tag);
+        let unbound = format!("<ShowPlanXML>{tag}<a:StmtSimple/></ShowPlanXML>");
+        assert_eq!(try_redact_showplan(&unbound, &crate::GRAMMAR), Err(ShowplanRedactionError::UnboundPrefix));
+        let xml = "<ShowPlanXML><?trace internal?></ShowPlanXML>";
+        assert!(walk_document(xml, |_| {}).is_some());
+        assert!(!is_showplan_xml_document(xml));
+        assert_eq!(try_redact_showplan(xml, &crate::GRAMMAR), Err(ShowplanRedactionError::DisallowedDeclaration));
+    }
+
+    #[test]
+    fn the_attribute_vocabulary_is_scoped_to_the_exact_element() {
+        let xml = "<StmtCursor StatementType='SELECT' Lookup='1'><IndexScan StatementType='SELECT' Lookup='1'/>\
+                   <RemoteDelete Lookup='1'/><StmtCustom StatementType='SELECT'/></StmtCursor>";
+        assert_eq!(
+            try_redact_showplan(xml, &crate::GRAMMAR).unwrap(),
+            "<StmtCursor StatementType='SELECT' Lookup='…'><IndexScan StatementType='…' Lookup='1'/>\
+             <RemoteDelete Lookup='…'/><StmtCustom StatementType='…'/></StmtCursor>"
+        );
+    }
 
     #[test]
     fn try_redact_showplan_returns_typed_errors_for_every_refusal_category() {
