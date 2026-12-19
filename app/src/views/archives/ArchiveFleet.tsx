@@ -12,7 +12,7 @@ import { t } from "../../lib/i18n";
 
 const text = (value: string) => nativeTextPreview(value, 256);
 
-const CHIPS: FleetChip[] = ["attention", "incidents", "regressions", "high-findings", "collector-health", "all"];
+const CHIPS: FleetChip[] = ["attention", "incidents", "regressions", "changes", "high-findings", "collector-health", "all"];
 
 function chipLabel(chip: FleetChip): string {
   switch (chip) {
@@ -20,6 +20,8 @@ function chipLabel(chip: FleetChip): string {
       return t("ui.archives.fleet.filter.attention");
     case "incidents":
       return t("ui.archives.fleet.filter.incidents");
+    case "changes":
+      return t("ui.archives.fleet.filter.changes");
     case "regressions":
       return t("ui.archives.fleet.filter.regressions");
     case "high-findings":
@@ -212,6 +214,14 @@ export function ArchiveFleet({
                           {t("ui.archives.fleet.metric.actionable", {
                             n: row.actionable_findings,
                             count: count(row.actionable_findings),
+                          })}
+                        </span>
+                      )}
+                      {row.recent_regressions > 0 && (
+                        <span className="archive-pill warn">
+                          {t("ui.archives.fleet.metric.regressions", {
+                            n: row.recent_regressions,
+                            count: count(row.recent_regressions),
                           })}
                         </span>
                       )}

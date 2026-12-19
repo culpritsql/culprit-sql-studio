@@ -3,7 +3,7 @@ import type { WarehouseFleetReport } from "../gen/WarehouseFleetReport";
 import type { WarehouseFleetRequest } from "../gen/WarehouseFleetRequest";
 import type { WarehouseFleetRow } from "../gen/WarehouseFleetRow";
 
-export type FleetChip = "attention" | "incidents" | "regressions" | "high-findings" | "collector-health" | "all";
+export type FleetChip = "attention" | "incidents" | "changes" | "regressions" | "high-findings" | "collector-health" | "all";
 
 function sameFleetCursor(a: WarehouseFleetCursor | null, b: WarehouseFleetCursor | null): boolean {
   if (a == null || b == null) return a === b;
@@ -42,22 +42,22 @@ export function rowNeedsAttention(row: WarehouseFleetRow): boolean {
   );
 }
 
+function matchesChip(row: WarehouseFleetRow, chip: FleetChip): boolean {
+  switch (chip) {
+    case "all": return true;
+    case "attention": return rowNeedsAttention(row);
+    case "incidents": return row.active_incidents > 0 || row.uncertain_incidents > 0;
+    case "changes": return row.recent_changes > 0;
+    case "regressions": return row.recent_regressions > 0;
+    case "high-findings": return row.high_findings > 0;
+    case "collector-health": return row.freshness !== "observed" || !row.input_read_complete;
+  }
+}
+
 export function filterFleetRows(rows: WarehouseFleetRow[], chip: FleetChip, search: string): WarehouseFleetRow[] {
   const needle = search.trim().toLowerCase();
   return rows.filter((row) => {
-    const chipMatches =
-      chip === "all"
-        ? true
-        : chip === "attention"
-          ? rowNeedsAttention(row)
-          : chip === "incidents"
-            ? row.active_incidents > 0 || row.uncertain_incidents > 0
-            : chip === "regressions"
-              ? row.recent_regressions > 0 || row.recent_changes > 0
-              : chip === "high-findings"
-                ? row.high_findings > 0
-                : row.freshness !== "observed" || !row.input_read_complete;
-    if (!chipMatches) return false;
+    if (!matchesChip(row, chip)) return false;
     if (!needle) return true;
     const haystack = [
       row.database_name,

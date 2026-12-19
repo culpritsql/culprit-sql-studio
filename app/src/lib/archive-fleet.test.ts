@@ -39,6 +39,16 @@ function sampleRow(overrides: Partial<WarehouseFleetRow> = {}): WarehouseFleetRo
 }
 
 describe("archive fleet triage", () => {
+  test("ordinary changes stay visible without becoming regressions or attention items", () => {
+    const ordinary = sampleRow({ recent_changes: 1 });
+    const worse = sampleRow({ database_name: "billing", recent_changes: 2, recent_regressions: 1 });
+    const rows = [ordinary, worse, sampleRow({ database_name: "stable" })];
+    expect(filterFleetRows(rows, "changes", "")).toEqual([ordinary, worse]);
+    expect(filterFleetRows(rows, "regressions", "")).toEqual([worse]);
+    expect(filterFleetRows(rows, "attention", "")).toEqual([worse]);
+  });
+
+
   test("validates request/report consistency fence", () => {
     const request: WarehouseFleetRequest = {
       as_of: "2026-04-01T12:00:00Z",
