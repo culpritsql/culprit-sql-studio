@@ -32,6 +32,7 @@ pub struct Read {
 /// A bounded history stream and its decoder share the same validated layout and time window.
 pub struct HistoryRead<'a> {
     window: &'a super::Window,
+    bounds: [SqlParameter; 2],
     layout: &'a Layout,
     limit: u32,
 }
@@ -45,7 +46,7 @@ impl<'a> HistoryRead<'a> {
             return Err(CollectionStop::RowLimit.error());
         }
 
-        Ok(Self { window, layout, limit })
+        Ok(Self { window, bounds: window.parameters()?, layout, limit })
     }
     pub fn stream(&self) -> crate::session::StreamQuery {
         crate::session::StreamQuery { sql: self.sql(), parameters: self.parameters(), row_limit: self.row_limit() }
@@ -54,17 +55,14 @@ impl<'a> HistoryRead<'a> {
         sql::samples(self.layout, &instance_point_columns(InstancePointClock::ManagedInstanceRead))
     }
     pub fn parameters(&self) -> Vec<SqlParameter> {
-        vec![
-            SqlParameter::Text(self.window.from.to_rfc3339()),
-            SqlParameter::Text(self.window.until.to_rfc3339()),
-            SqlParameter::Integer(i64::from(self.limit) + 1),
-        ]
+        let [from, until] = self.bounds.clone();
+        vec![from, until, SqlParameter::Integer(i64::from(self.limit) + 1)]
     }
     pub fn row_limit(&self) -> usize {
         self.limit as usize + 1
     }
     pub fn finish(self, rows: Vec<crate::row::NativeRow>, owner: &instance::Context) -> Result<Read> {
-        let Self { window, layout, limit } = self;
+        let Self { window, layout, limit, .. } = self;
         if rows.is_empty() || rows.len() > limit as usize + 1 {
             return Err(invalid_data());
         }

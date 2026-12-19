@@ -9,6 +9,32 @@ use culprit_model::{
 use culprit_mssql_knowledge::resources::readable_history::MssqlResourceReplicaRole;
 
 #[tokio::test]
+async fn native_tick_resource_bounds_match_inventory_pages_and_preserve_the_receipt() {
+    let from = culprit_model::parse_utc_instant("2020-01-01T07:59:59.999999912+02:00").unwrap();
+    let until = culprit_model::parse_utc_instant("2020-01-01T06:00:30.000000001Z").unwrap();
+    let window = Window::new(from, until).unwrap();
+    let mut io =
+        FakeRead::new(vec![Ok(vec![super::test_support::inventory_row()]), Ok(vec![row("2020-01-01T06:00:30Z")])]);
+    let inventory = super::inventory(&mut io, &window).await.unwrap();
+    assert_eq!(inventory.history.from, from.to_rfc3339());
+    assert_eq!(inventory.history.until, until.to_rfc3339());
+    let samples =
+        windowed(&mut io, &window, Some("2020-01-01T08:00:15+02:00"), 10).await.map_err(ReadError::into_error).unwrap();
+    assert_eq!(samples.len(), 1);
+    assert_eq!(
+        io.calls[0].parameters,
+        vec![
+            Parameter::Text("2020-01-01T06:00:00.0000000Z".into()),
+            Parameter::Text("2020-01-01T06:00:30.0000001Z".into()),
+        ]
+    );
+    assert_eq!(&io.calls[1].parameters[1..3], &io.calls[0].parameters[..]);
+    assert_eq!(io.calls[1].parameters[3], Parameter::Text("2020-01-01T06:00:15.0000000Z".into()));
+    assert!(windowed(&mut io, &window, Some("2020-01-01T06:00:15.000000001Z"), 10).await.is_err());
+    assert_eq!(io.calls.len(), 2);
+}
+
+#[tokio::test]
 async fn snapshot_and_export_keep_the_same_native_values_precision_and_scopes() {
     let raw = row("2020-01-01T06:00:15.1533333Z");
     let mut snapshot_reader = FakeRead::new(vec![Ok(vec![raw.clone()])]);

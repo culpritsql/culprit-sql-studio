@@ -2,6 +2,7 @@
 use crate::row::{invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
+use crate::sql_time::UtcPredicate;
 use culprit_model::Result;
 use culprit_model::time::{TelemetryInterval, canonical_time};
 use culprit_protocol::CollectionStop;
@@ -41,13 +42,14 @@ pub async fn exact<R: SqlServerSession>(
     bounds: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),
 ) -> Result<TelemetryInterval> {
     let (from, until) = bounds;
-    let rows = reader.query(
-        &select("start_time=CONVERT(datetimeoffset,@P2,127) AND end_time=CONVERT(datetimeoffset,@P3,127) AND end_time<=SYSDATETIMEOFFSET()"),
-        vec![SqlParameter::Integer(2),SqlParameter::Text(from.to_rfc3339()),SqlParameter::Text(until.to_rfc3339())],2,
-    ).await.map_err(ReadError::into_error)?;
-    let [row] = rows.as_slice() else {
-        return Err(culprit_model::Error::invalid(culprit_model::t!("collection.exact_closed_interval")));
-    };
+    let unavailable = || culprit_model::Error::invalid(culprit_model::t!("collection.exact_closed_interval"));
+    let endpoint = |at| UtcPredicate::Equal.parameter(at).map_err(|_| unavailable());
+    let sql = select(
+        "start_time=CONVERT(datetimeoffset,@P2,127) AND end_time=CONVERT(datetimeoffset,@P3,127) AND end_time<=SYSDATETIMEOFFSET()",
+    );
+    let parameters = vec![SqlParameter::Integer(2), endpoint(from)?, endpoint(until)?];
+    let rows = reader.query(&sql, parameters, 2).await.map_err(ReadError::into_error)?;
+    let [row] = rows.as_slice() else { return Err(unavailable()) };
     decode(row)
 }
 pub async fn clock<R: SqlServerSession>(reader: &mut R) -> Result<(String, Option<String>)> {
@@ -68,16 +70,16 @@ pub async fn page<R: SqlServerSession>(
     let (from, until) = request.bounds()?;
     let mut parameters = vec![
         SqlParameter::Integer(i64::from(request.limit) + 1),
-        SqlParameter::Text(from.to_rfc3339()),
-        SqlParameter::Text(until.to_rfc3339()),
-        SqlParameter::Text(canonical_time(at)?),
+        UtcPredicate::After.parameter(from)?,
+        UtcPredicate::AtOrBefore.parameter(until)?,
+        UtcPredicate::AtOrBefore.text_parameter(at)?,
     ];
     let predicate = "end_time>CONVERT(datetimeoffset,@P2,127) AND end_time<=CONVERT(datetimeoffset,@P3,127) AND end_time<=CONVERT(datetimeoffset,@P4,127)";
     let predicate = if let Some(after) = after {
         if !after.is_valid() {
             return Err(invalid_data());
         }
-        parameters.extend([SqlParameter::Text(after.end.clone()), SqlParameter::Integer(after.id)]);
+        parameters.extend([UtcPredicate::Equal.text_parameter(&after.end)?, SqlParameter::Integer(after.id)]);
         format!(
             "{predicate} AND (end_time>CONVERT(datetimeoffset,@P5,127) OR (end_time=CONVERT(datetimeoffset,@P5,127) AND runtime_stats_interval_id>@P6))"
         )

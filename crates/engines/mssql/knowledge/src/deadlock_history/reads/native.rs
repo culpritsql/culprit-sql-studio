@@ -2,6 +2,7 @@
 use crate::row::{NativeRow, integer, invalid_data, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
+use crate::sql_time::UtcPredicate;
 
 use culprit_model::Deadlock;
 use culprit_model::plan::digest;
@@ -68,8 +69,8 @@ pub async fn read_file<R: SqlServerSession>(
 ) -> EventRead<Vec<Event>> {
     let parameters = vec![
         SqlParameter::Integer(limit as i64),
-        SqlParameter::Text(from.into()),
-        SqlParameter::Text(until.into()),
+        UtcPredicate::AtOrAfter.text_parameter(from)?,
+        UtcPredicate::Before.text_parameter(until)?,
         SqlParameter::Text(pattern.into()),
     ];
     let rows = io.query(&read_sql(newest_first), parameters, limit).await.map_err(ReadError::into_error)?;

@@ -165,7 +165,8 @@ async fn one_selected_window_query_preserves_native_interval_totals_and_exact_de
     assert_eq!(result.records[0].cpu_metric().value, Some(12.34));
     let call = &reader.buffered.calls[0];
     assert_eq!(call.limit, 3);
-    assert!(matches!(&call.parameters[0],Parameter::Text(value) if value=="2020-01-01T06:00:00+00:00"));
+    assert_eq!(call.parameters[0], Parameter::Text("2020-01-01T06:00:00.0000000Z".into()));
+    assert_eq!(call.parameters[1], Parameter::Text("2020-01-01T06:01:00.0000000Z".into()));
     assert!(matches!(call.parameters[2], Parameter::Integer(3)));
     assert!(call.sql.contains("TOP (@P3)"));
     assert!(call.sql.contains("master.sys.server_resource_stats"));

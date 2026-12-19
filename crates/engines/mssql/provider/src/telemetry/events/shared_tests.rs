@@ -110,6 +110,37 @@ async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_
 }
 
 #[tokio::test]
+async fn native_tick_xel_parameters_preserve_the_original_window_through_recheck() {
+    use crate::read::Parameter;
+    use culprit_model::parse_utc_instant;
+    let from = "2020-01-01T08:00:01.123456701+02:00";
+    let until = "2020-01-01T06:00:01.123456801Z";
+    let selected = vec![rows().remove(1)];
+    let mut source = fixture(
+        replies(selected.clone(), selected, vec![configuration()], metadata()),
+        &subject(),
+        from,
+        until,
+        &budget(),
+        "unused".into(),
+        1433,
+    )
+    .unwrap();
+    let (header, records) = consume(&mut source).await;
+    assert_eq!(parse_utc_instant(&header.history.from).unwrap(), parse_utc_instant(from).unwrap());
+    assert_eq!(parse_utc_instant(&header.history.until).unwrap(), parse_utc_instant(until).unwrap());
+    assert_eq!(records.len(), 1);
+    assert!(header.history.accepts(&records[0].at));
+    assert!(!header.history.accepts("2020-01-01T06:00:01.1234567Z"));
+    assert!(source.recheck().await.unwrap());
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    for read in &source.read.session().calls[3..=4] {
+        assert_eq!(read.parameters[1], Parameter::Text("2020-01-01T06:00:01.1234568Z".into()));
+        assert_eq!(read.parameters[2], Parameter::Text("2020-01-01T06:00:01.1234569Z".into()));
+    }
+}
+
+#[tokio::test]
 async fn current_process_and_xe_witness_do_not_relabel_the_generation_of_an_older_rollover_event() {
     let at = "2019-01-01T06:00:01Z";
     let rows = vec![file_row(at, &event(at))];

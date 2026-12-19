@@ -6,6 +6,7 @@ use crate::row::NativeRow;
 use crate::row::{invalid_data, text};
 use crate::session::{ReadError, ReadResult, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
+use crate::sql_time::UtcPredicate;
 use chrono::{DateTime, Utc};
 use culprit_model::Result;
 use culprit_model::resources::DataIoAccounting;
@@ -32,19 +33,15 @@ impl Window {
         let at = DateTime::parse_from_rfc3339(at).map_err(|_| invalid_data())?;
         Ok(at >= self.from && at < self.until)
     }
+    fn parameters(&self) -> Result<[SqlParameter; 2]> {
+        Ok([UtcPredicate::AtOrAfter.parameter(self.from)?, UtcPredicate::Before.parameter(self.until)?])
+    }
 }
 pub async fn inventory<R: SqlServerSession>(io: &mut R, window: &Window) -> Result<Inventory> {
     Inventory::decode(&inventory_row(io, window, &sql::DATABASE.inventory()).await?, window)
 }
 pub async fn inventory_row<R: SqlServerSession>(io: &mut R, window: &Window, query: &str) -> Result<NativeRow> {
-    let rows = io
-        .query(
-            query,
-            vec![SqlParameter::Text(window.from.to_rfc3339()), SqlParameter::Text(window.until.to_rfc3339())],
-            1,
-        )
-        .await
-        .map_err(ReadError::into_error)?;
+    let rows = io.query(query, window.parameters()?.into(), 1).await.map_err(ReadError::into_error)?;
     if rows.len() != 1 {
         return Err(invalid_data());
     }
@@ -121,17 +118,14 @@ async fn windowed_rows<R: SqlServerSession>(
     {
         return Err(invalid_data().into());
     }
+    let [from, until] = window.parameters()?;
+    // The cursor names the last native sample. It cannot fall between native ticks.
+    let cursor = match &after {
+        Some(at) => UtcPredicate::Equal.text_parameter(at)?,
+        None => SqlParameter::Text(String::new()),
+    };
     let rows = io
-        .query(
-            query,
-            vec![
-                SqlParameter::Integer(i64::from(limit) + 1),
-                SqlParameter::Text(window.from.to_rfc3339()),
-                SqlParameter::Text(window.until.to_rfc3339()),
-                SqlParameter::Text(after.clone().unwrap_or_default()),
-            ],
-            limit as usize + 1,
-        )
+        .query(query, vec![SqlParameter::Integer(i64::from(limit) + 1), from, until, cursor], limit as usize + 1)
         .await?;
     if rows.len() > limit as usize + 1 {
         return Err(invalid_data().into());
