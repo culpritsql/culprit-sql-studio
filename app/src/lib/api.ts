@@ -10,7 +10,7 @@ import type { ActivityApi } from "./api/activity";
 import type { TimelineApi } from "./api/timeline";
 import type { EditorApi } from "./api/editor";
 import type { FilesApi } from "./api/files";
-import type { ApprovalsApi } from "./api/approvals";
+import type { ApprovalQueueApi, ApprovalsApi } from "./api/approvals";
 import type { UpdatesApi } from "./api/updates";
 import { LanguageApplications, type LocalizationApi } from "./api/localization";
 export type { UpdateInfo, UpdateProgress } from "./api/updates";
@@ -100,22 +100,38 @@ export function confirmedApiLanguage(): string {
   return languages.confirmed;
 }
 
+async function loadedHost(signal?: AbortSignal): Promise<HostApi> {
+  signal?.throwIfAborted();
+  return waitForShared(loadApi(), signal);
+}
+
 /** A retired read must not start an operation after waiting for module or language loading. */
 export async function hostApi(signal?: AbortSignal): Promise<HostApi> {
-  signal?.throwIfAborted();
-  const client = await waitForShared(loadApi(), signal);
+  const client = await loadedHost(signal);
   await languages.ready(signal);
   signal?.throwIfAborted();
   return client;
 }
 
 /** Native and demo workspaces support live operations. The archive host has no such service. */
-export async function api(signal?: AbortSignal): Promise<Api> {
-  const client = await hostApi(signal);
+function requireWorkspace(client: HostApi): Api {
   if (client.kind === "archive-web") {
     throw { code: "permission_denied", message: t("archive_web.http.read_only"), hint: null } satisfies ApiError;
   }
   return client;
+}
+
+export async function api(signal?: AbortSignal): Promise<Api> {
+  return requireWorkspace(await hostApi(signal));
+}
+
+type DialogApi = AuthenticationApi & ApprovalQueueApi;
+
+/** Sign-in cancellation and approval deadlines cannot wait on translated report messages. */
+export async function dialogApi(signal?: AbortSignal): Promise<DialogApi> {
+  const client = await loadedHost(signal);
+  signal?.throwIfAborted();
+  return requireWorkspace(client);
 }
 
 export async function copyText(text: string): Promise<void> {

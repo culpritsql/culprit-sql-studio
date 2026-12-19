@@ -1,12 +1,14 @@
 import { Clock, RotateCcw, ShieldAlert, ShieldCheck, UserRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ApprovalRequest } from "../gen/ApprovalRequest";
-import { api, errorMessage } from "../lib/api";
+import { dialogApi, errorMessage } from "../lib/api";
+import type { ApprovalQueueApi } from "../lib/api/approvals";
 import { environmentLabel } from "../lib/environments";
 import { t } from "../lib/i18n";
 import { admitEngine } from "../lib/engines";
 import { EngineRefusal } from "./EngineBoundary";
 import { getState, useStore } from "../lib/store";
+import { pollResource } from "../lib/use-resource";
 import { EngineBadge } from "./EngineBadge";
 import { Sql } from "@culpritsql/plan-viewer";
 import { keys } from "../lib/keys";
@@ -15,39 +17,42 @@ import "./approval-dialog.css";
 
 const POLL_MS = 1000;
 
+/** Reuse the queue's client for both its heartbeat and time-sensitive decisions. */
+function useApprovalQueue() {
+  const [queue, setQueue] = useState<{ client: ApprovalQueueApi; requests: ApprovalRequest[] }>();
+  useEffect(() => {
+    let client: ApprovalQueueApi | undefined;
+    return pollResource({
+      intervalMs: POLL_MS,
+      load: async (_, signal) => {
+        client ??= await dialogApi(signal);
+        signal.throwIfAborted();
+        return { client, requests: await client.pendingApprovals() };
+      },
+      classify: errorMessage,
+      publish: (result) => {
+        // A failed initialization or heartbeat keeps the last queue visible until the next poll.
+        if (result.status === "ready") setQueue(result.value);
+        return "repeat";
+      },
+    });
+  }, []);
+  return queue;
+}
+
 /**
  * Statements coding agents want to run through `culprit mcp`, one at a time. Polling also tells the MCP server someone
  * is here to answer; without the app open, agents are told to ask the person to open it. Deny is the default action.
  */
 export default function ApprovalDialog() {
-  const [pending, setPending] = useState<ApprovalRequest[]>([]);
+  const queue = useApprovalQueue();
   const [answered, setAnswered] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const connections = useStore((s) => s.connections);
   const deny = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    let alive = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const tick = async () => {
-      const client = await api();
-      try {
-        const list = await client.pendingApprovals();
-        if (alive) setPending(list);
-      } catch {
-        // The queue is best-effort; the agent times out and says so.
-      }
-      if (alive) timer = setTimeout(tick, POLL_MS);
-    };
-    tick();
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, []);
-
-  const waiting = pending.filter((r) => !answered.has(r.id));
+  const waiting = queue?.requests.filter((r) => !answered.has(r.id)) ?? [];
   const request = waiting[0] ?? null;
   const requestId = request?.id ?? null;
 
@@ -58,15 +63,14 @@ export default function ApprovalDialog() {
   }, [requestId]);
 
   const decide = async (approved: boolean) => {
-    if (!request) return;
+    if (!request || !queue) return;
     try {
-      const client = await api();
       if (approved) {
         const target = getState().connections.find((connection) => connection.name === request.connection);
         if (!target || !admitEngine(target.engine) || Date.parse(request.expires_at) <= Date.now()) return;
       }
       setAnswered((s) => new Set(s).add(request.id));
-      await client.decideApproval(request.id, request.hash, approved);
+      await queue.client.decideApproval(request.id, request.hash, approved);
       setError(null);
     } catch (e) {
       setError(errorMessage(e).message);

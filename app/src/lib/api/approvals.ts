@@ -4,8 +4,11 @@ import type { ApprovalRequest } from "../../gen/ApprovalRequest";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import type { Invoke } from "../owned-requests";
 
-export interface ApprovalsApi {
+export interface ApprovalsApi extends ApprovalQueueApi {
   setAgentAccess(target: SavedConnectionTarget, access: AgentAccess): Promise<ConnectionInfo>;
+}
+
+export interface ApprovalQueueApi {
   pendingApprovals(): Promise<ApprovalRequest[]>;
   decideApproval(id: string, hash: string, approved: boolean): Promise<void>;
 }
