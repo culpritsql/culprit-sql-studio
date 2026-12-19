@@ -42,3 +42,43 @@ fn a_null_bucket_never_qualifies_and_zero_measured_totals_do() {
     timeline.unknown = Some(vec![true]);
     assert_eq!(timeline.statement_bucket(&trend, 0), None);
 }
+
+#[test]
+fn explicit_coverage_only_qualifies_the_buckets_it_describes() {
+    let trend = QueryTrend { executions: vec![Some(1.0); 2], time_ms: vec![Some(2.0); 2] };
+    let mut timeline = Timeline {
+        starts: vec!["2026-01-01T10:00:00Z".into(), "2026-01-01T11:00:00Z".into()],
+        end: "2026-01-01T12:00:00Z".into(),
+        time_ms: trend.time_ms.clone(),
+        executions: trend.executions.clone(),
+        unknown: Some(vec![false]),
+        ..Default::default()
+    };
+    assert_eq!(timeline.statement_bucket(&trend, 0), Some((2.0, 1.0)));
+    assert_eq!(timeline.totals(1), Some((2.0, 1.0)));
+    assert_eq!(timeline.complete_totals(1), None);
+    assert_eq!(timeline.statement_bucket(&trend, 1), None);
+    timeline.unknown = None;
+    assert_eq!(timeline.statement_bucket(&trend, 1), Some((2.0, 1.0)));
+}
+
+#[test]
+fn invalid_components_cannot_qualify_a_database_or_statement_bucket() {
+    let timeline = Timeline {
+        starts: vec!["2026-01-01T10:00:00Z".into()],
+        end: "2026-01-01T11:00:00Z".into(),
+        time_ms: vec![Some(1.0)],
+        executions: vec![Some(1.0)],
+        ..Default::default()
+    };
+    let trend = QueryTrend { time_ms: timeline.time_ms.clone(), executions: timeline.executions.clone() };
+    for invalid in [None, Some(-1.0), Some(f64::NAN), Some(f64::INFINITY)] {
+        for (time, runs) in [(invalid, Some(1.0)), (Some(1.0), invalid)] {
+            let database = Timeline { time_ms: vec![time], executions: vec![runs], ..timeline.clone() };
+            assert_eq!(database.complete_totals(0), None);
+            assert_eq!(database.statement_bucket(&trend, 0), None);
+            let statement = QueryTrend { time_ms: vec![time], executions: vec![runs] };
+            assert_eq!(timeline.statement_bucket(&statement, 0), None);
+        }
+    }
+}

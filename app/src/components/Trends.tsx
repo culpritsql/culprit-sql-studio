@@ -16,12 +16,29 @@ export function planColor(index: number): string {
   return PLAN_COLORS[index % PLAN_COLORS.length]!;
 }
 
+type Measurements = Pick<Timeline, "time_ms" | "executions">;
+const MIN_BASELINE_BUCKETS = 4;
+const PARTIAL_START_FRACTION = 0.35;
+const COUNTER_ROUNDING_TOLERANCE = 0.5;
+
+function measuredBucket(source: Measurements, i: number): [number, number] | null {
+  const time = source.time_ms[i];
+  const runs = source.executions[i];
+  if (time == null || runs == null || !Number.isFinite(time) || !Number.isFinite(runs) || time < 0 || runs < 0) return null;
+  return [time, runs];
+}
+
+function completeTotals(t: Timeline, i: number): [number, number] | null {
+  // An omitted vector means all buckets were complete. An explicit one needs a flag for every bucket.
+  return t.unknown != null && t.unknown[i] !== false ? null : measuredBucket(t, i);
+}
+
 function bucketsOf(t: Timeline, windowStart?: string | null): Bucket[] {
   const end = Date.parse(t.end);
   const start = windowStart ? Date.parse(windowStart) : NaN;
   return t.starts.map((s, i) => {
     const next = t.starts[i + 1];
-    const b: Bucket = { start: Date.parse(s), end: next ? Date.parse(next) : end, unknown: t.unknown?.[i] === true };
+    const b: Bucket = { start: Date.parse(s), end: next ? Date.parse(next) : end, unknown: completeTotals(t, i) == null };
     // The window can begin inside the first bucket: that bucket only holds part of its time.
     if (i === 0 && Number.isFinite(start) && start > b.start && start < b.end) b.covered = (b.end - start) / (b.end - b.start);
     return b;
@@ -30,13 +47,37 @@ function bucketsOf(t: Timeline, windowStart?: string | null): Bucket[] {
 
 /** Per hour when buckets are at least an hour wide, per minute otherwise: a rate never stretches a sliver into an hour. */
 function rateUnit(b: Bucket[]): { ms: number; unit: "hour" | "minute" } {
-  const widths = b.map((x) => x.end - x.start).sort((a, c) => a - c);
+  const widths = b.filter((x) => !x.unknown).map((x) => x.end - x.start).sort((a, c) => a - c);
   const median = widths[Math.floor(widths.length / 2)] ?? 0;
   return median >= 3_600_000 ? { ms: 3_600_000, unit: "hour" } : { ms: 60_000, unit: "minute" };
 }
 
 function coveredMs(b: Bucket): number {
   return (b.end - b.start) * (b.covered ?? 1);
+}
+
+/** Only complete measurements can set the scale, the peak or the baseline for a partial first bucket. */
+export function workloadSeries(timeline: Timeline, windowStart?: string | null) {
+  const buckets = bucketsOf(timeline, windowStart);
+  const unit = rateUnit(buckets);
+  const rate = buckets.map((bucket, i) => {
+    // Explicit lower bounds can still be drawn dashed. Missing measurements leave a gap.
+    if (bucket.unknown && timeline.unknown?.[i] !== true) return null;
+    const measured = measuredBucket(timeline, i);
+    if (!measured) return null;
+    const value = (measured[0] / Math.max(coveredMs(bucket), 1000)) * unit.ms;
+    if (Number.isFinite(value)) return value;
+    bucket.unknown = true;
+    return null;
+  });
+  const known = rate.map((value, i) => (buckets[i]?.unknown ? null : value));
+  const rest = known.slice(1).filter((value): value is number => value != null).sort((a, b) => a - b);
+  if (rest.length >= MIN_BASELINE_BUCKETS && buckets[0] && !isPartial(buckets[0]) && known[0] != null) {
+    const median = rest[Math.floor(rest.length / 2)]!;
+    if (known[0] < median * PARTIAL_START_FRACTION) buckets[0].partial = true;
+  }
+  const max = Math.max(...known.map((value) => value ?? 0), 1e-9);
+  return { buckets, unit, rate, max, peakIndex: known.indexOf(max) };
 }
 
 /** Why there is no trend, in one sentence. */
@@ -78,23 +119,8 @@ type WorkloadTrendProps = {
 
 /** Database time across the window as steps, each bucket exactly as wide as the time it covers. */
 export function WorkloadTrend({ timeline, windowStart, flags, onSelect, selection, onCompare, events, actions }: WorkloadTrendProps) {
-  const b = useMemo(() => bucketsOf(timeline, windowStart).map((bucket, index) =>
-    timeline.time_ms[index] == null || timeline.executions[index] == null ? { ...bucket, unknown: true } : bucket),
-  [timeline, windowStart]);
-  const unit = useMemo(() => rateUnit(b), [b]);
-  const rate = useMemo(() => b.map((x, i) => ((timeline.time_ms[i] ?? 0) / Math.max(coveredMs(x), 1000)) * unit.ms), [b, timeline, unit]);
-  // Data that starts mid-bucket: the first bucket far below the rest is a partial one, not a quiet hour.
-  const buckets = useMemo(() => {
-    if (b.length <= 4 || !b[0] || isPartial(b[0])) return b;
-    const rest = [...rate.slice(1)].sort((p, q) => p - q);
-    const median = rest[Math.floor(rest.length / 2)] ?? 0;
-    return (rate[0] ?? 0) < median * 0.35 ? [{ ...b[0], partial: true }, ...b.slice(1)] : b;
-  }, [b, rate]);
+  const { buckets, unit, rate, max, peakIndex } = useMemo(() => workloadSeries(timeline, windowStart), [timeline, windowStart]);
   if (buckets.length < 2) return null;
-  // A bucket the source can't account for in full is no measurement: never the scale's top or the peak.
-  const known = rate.map((r, i) => (buckets[i]?.unknown ? null : r));
-  const max = Math.max(...known.map((r) => r ?? 0), 1e-9);
-  const peakIndex = known.indexOf(max);
   const shown = (i: number) => Math.min(rate[i] ?? 0, max);
   return (
     <div className="trend">
@@ -142,8 +168,7 @@ export function WorkloadTrend({ timeline, windowStart, flags, onSelect, selectio
         }
       >
         {({ x, y }) => {
-          // Partial edge buckets and buckets not known in full are drawn dashed and left out of the area, so they
-          // don't read as a cliff or a peak; one not known in full is drawn no higher than the chart's top.
+          // Partial edges and measured lower bounds use dashes clipped to the chart. Missing data leaves a gap.
           const dashed = (i: number) => buckets[i]!.unknown === true || (isPartial(buckets[i]!) && (i === 0 || i === buckets.length - 1));
           // Each stretch of solid buckets is its own line and area: nothing is drawn across a bucket not known in full.
           const stretches: { bucket: Bucket; i: number }[][] = [];
@@ -171,7 +196,7 @@ export function WorkloadTrend({ timeline, windowStart, flags, onSelect, selectio
                   );
                 })}
               {buckets.map((bucket, i) =>
-                dashed(i) ? <path key={bucket.start} className="trend-line partial" d={`M${x(bucket.start)},${y(shown(i))}L${x(bucket.end)},${y(shown(i))}`} /> : null,
+                dashed(i) && rate[i] != null ? <path key={bucket.start} className="trend-line partial" d={`M${x(bucket.start)},${y(shown(i))}L${x(bucket.end)},${y(shown(i))}`} /> : null,
               )}
             </>
           );
@@ -183,14 +208,14 @@ export function WorkloadTrend({ timeline, windowStart, flags, onSelect, selectio
 
 /** What a statement ran in bucket `i`, `[time ms, runs]`, where the bucket accounts for it: null where it wasn't
  * tracked, in a bucket the source can't account for in full, and where it ran more than the whole database did (a
- * counter misread, not a run). Mirrors culprit_core::model::Timeline::statement_bucket. */
+ * counter misread). Mirrors culprit_model::Timeline::statement_bucket. */
 export function statementBucket(t: Timeline, q: QueryStat, i: number): [number, number] | null {
-  const time = q.trend?.time_ms[i];
-  const runs = q.trend?.executions[i];
-  const allTime = t.time_ms[i];
-  const allRuns = t.executions[i];
-  if (time == null || runs == null || allTime == null || allRuns == null || t.unknown?.[i] === true) return null;
-  return time <= allTime + 0.5 && runs <= allRuns + 0.5 ? [time, runs] : null;
+  const statement = q.trend && measuredBucket(q.trend, i);
+  const totals = completeTotals(t, i);
+  if (!statement || !totals) return null;
+  const [time, runs] = statement;
+  const [allTime, allRuns] = totals;
+  return time <= allTime + COUNTER_ROUNDING_TOLERANCE && runs <= allRuns + COUNTER_ROUNDING_TOLERANCE ? statement : null;
 }
 
 /** Average duration per run, bucket by bucket; gaps where the query didn't run or the source can't tell. */
@@ -198,7 +223,9 @@ function meanPoints(q: QueryStat, t: Timeline, b: Bucket[]): (number | null)[] {
   if (!q.trend) return [];
   return b.map((_, i) => {
     const known = statementBucket(t, q, i);
-    return known && known[1] > 0 ? known[0] / known[1] : null;
+    if (!known || known[1] === 0) return null;
+    const mean = known[0] / known[1];
+    return Number.isFinite(mean) ? mean : null;
   });
 }
 
@@ -233,7 +260,7 @@ export function Sparkline({ query, timeline, alert }: { query: QueryStat; timeli
   if (known.length < 3) return <span className="spark-empty">—</span>;
   const from = b[0]!.start;
   const to = b[b.length - 1]!.end;
-  const max = Math.max(...known);
+  const max = Math.max(...known) || 1;
   const x = (t: number) => ((t - from) / (to - from)) * VW;
   const y = (v: number) => VH - 8 - (v / max) * (VH - 16);
   return (

@@ -559,10 +559,7 @@ impl<P, C, V, W> Workload<P, C, V, W> {
         if self.scans_of(q).is_some() && t.statement_bucket(trend, i).is_some() {
             return None;
         }
-        let (time_ms, runs) = ((*trend.time_ms.get(i)?)?, (*trend.executions.get(i)?)?);
-        if !time_ms.is_finite() || !runs.is_finite() || time_ms < 0.0 || runs <= 0.0 {
-            return None;
-        }
+        let (time_ms, runs) = measured_bucket(&trend.time_ms, &trend.executions, i).filter(|(_, runs)| *runs > 0.0)?;
         // In a complete bucket an entry cannot outrun the database. Unknown buckets have no usable denominator.
         let incomplete = t.complete_totals(i).is_none();
         if !incomplete && t.statement_bucket(trend, i).is_none() {
@@ -1120,6 +1117,12 @@ pub struct Timeline {
     pub unknown: Option<Vec<bool>>,
 }
 
+fn measured_bucket(time_ms: &[Option<f64>], executions: &[Option<f64>], i: usize) -> Option<(f64, f64)> {
+    let time = (*time_ms.get(i)?)?;
+    let runs = (*executions.get(i)?)?;
+    (time.is_finite() && time >= 0.0 && runs.is_finite() && runs >= 0.0).then_some((time, runs))
+}
+
 impl Timeline {
     pub fn len(&self) -> usize {
         self.starts.len()
@@ -1137,15 +1140,13 @@ impl Timeline {
 
     /// Whether bucket `i` holds only part of what ran in it (see [`Timeline::unknown`]).
     pub fn is_unknown(&self, i: usize) -> bool {
-        self.unknown.as_ref().and_then(|u| u.get(i).copied()).unwrap_or(false)
+        // An omitted vector means all buckets were complete. In an explicit vector each needs its own flag.
+        self.unknown.as_ref().is_some_and(|flags| flags.get(i) != Some(&false))
     }
 
     /// Both measured components of the bucket. A null component cannot be used as a denominator.
     pub fn totals(&self, i: usize) -> Option<(f64, f64)> {
-        let time_ms = (*self.time_ms.get(i)?)?;
-        let executions = (*self.executions.get(i)?)?;
-        (time_ms.is_finite() && time_ms >= 0.0 && executions.is_finite() && executions >= 0.0)
-            .then_some((time_ms, executions))
+        measured_bucket(&self.time_ms, &self.executions, i)
     }
 
     /// Complete database measurements for a comparison. A lower bound can describe activity
@@ -1160,10 +1161,9 @@ impl Timeline {
     /// of a statement's trend (its rate over Culprit's scans, a regression, the app's charts) takes its buckets from
     /// here; the app mirrors it (`statementBucket` in `app/src/components/Trends.tsx`).
     pub fn statement_bucket(&self, trend: &QueryTrend, i: usize) -> Option<(f64, f64)> {
-        let time = (*trend.time_ms.get(i)?)?;
-        let runs = (*trend.executions.get(i)?)?;
+        let (time, runs) = measured_bucket(&trend.time_ms, &trend.executions, i)?;
         let (all_time, all_runs) = self.complete_totals(i)?;
-        (time >= 0.0 && runs >= 0.0 && time <= all_time + 0.5 && runs <= all_runs + 0.5).then_some((time, runs))
+        (time <= all_time + 0.5 && runs <= all_runs + 0.5).then_some((time, runs))
     }
 }
 
