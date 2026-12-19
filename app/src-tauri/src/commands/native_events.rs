@@ -2,17 +2,11 @@
 use super::localization::AppLang;
 use super::workspace::Ws;
 use crate::requests;
-use culprit_model::{
-    error::Result,
-    error_detail::CollectionStop,
-    limits::{OperationGuard, OperationHandle},
-    plan::NativeLogLimits,
-};
-use culprit_workspace::native_logs::formats;
-use culprit_workspace::{NativeLogAnalysis, NativeLogFormat};
+use culprit_model::{error::Result, error_detail::CollectionStop, plan::NativeLogLimits};
+use culprit_workspace::NativeLogFormat;
+use culprit_workspace::native_logs::{LOG_IMPORT_TIMEOUT, formats};
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
-use tokio::sync::OwnedSemaphorePermit;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) struct EventImports(pub(crate) requests::WindowRequests);
@@ -72,14 +66,20 @@ pub(crate) async fn open_native_events(
                     let Some(picked) = picked else { return Ok(None) };
                     let path = picked.into_path().map_err(|_| unreadable())?;
                     let format = format_for_path(&path)?;
-                    let analysis = settle_import(ws.blocking(), permit, &cancellation, move |operation| {
-                        culprit_workspace::native_logs::analyze_file_with(
-                            &path,
-                            format,
-                            NativeLogLimits::default(),
-                            operation,
-                        )
-                    })
+                    let analysis = requests::settle_import(
+                        ws.blocking(),
+                        permit,
+                        &cancellation,
+                        LOG_IMPORT_TIMEOUT,
+                        move |operation| {
+                            culprit_workspace::native_logs::analyze_file_with(
+                                &path,
+                                format,
+                                NativeLogLimits::default(),
+                                operation,
+                            )
+                        },
+                    )
                     .await?;
                     let (analysis, target) = culprit_workspace::native_logs::prepare_presentation(
                         analysis,
@@ -94,31 +94,6 @@ pub(crate) async fn open_native_events(
         .await
 }
 
-/// The SAME request slot follows admitted CPU/file work through settlement, including caller drop.
-async fn settle_import(
-    blocking: &culprit_workspace::BlockingPool,
-    permit: Option<OwnedSemaphorePermit>,
-    cancellation: &CancellationToken,
-    read: impl FnOnce(&OperationHandle) -> Result<NativeLogAnalysis> + Send + 'static,
-) -> Result<NativeLogAnalysis> {
-    let guard = OperationGuard::new(culprit_workspace::native_logs::LOG_IMPORT_TIMEOUT)?;
-    let operation = guard.handle();
-    let language = culprit_model::i18n::LanguageContext::current();
-    let work = blocking.run(move || {
-        let _permit = permit;
-        operation.check()?;
-        language.run(|| read(&operation))
-    });
-    tokio::pin!(work);
-    tokio::select! { biased;
-        _ = cancellation.cancelled() => {
-            drop(guard);
-            let _ = work.await;
-            Err(CollectionStop::Cancelled.error())
-        },
-        result = &mut work => result,
-    }
-}
 pub(crate) fn format_for_path(path: &std::path::Path) -> Result<NativeLogFormat> {
     path.extension().and_then(|ext| ext.to_str()).and_then(formats::event_format).ok_or_else(unreadable)
 }

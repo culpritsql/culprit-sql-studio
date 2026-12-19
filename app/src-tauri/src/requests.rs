@@ -4,6 +4,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use culprit_model::error::{Error, ErrorCode, Result};
+use culprit_model::error_detail::CollectionStop;
+use culprit_model::limits::{OperationGuard, OperationHandle};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
@@ -82,7 +84,7 @@ impl WindowRequests {
         tokio::select! {
             biased;
             _ = signal.notified() => Err(canceled()),
-            result = work => result,
+            result = work => owner.publish(result, None),
         }
     }
     /// Warehouse analysis cooperatively settles admitted work. The callback can transfer the SAME owned slot
@@ -120,15 +122,40 @@ impl WindowRequests {
                 let _ = work.await;
                 Err(canceled())
             }
-            result = &mut work => {
-                if !owner.is_current() || cancellation.is_cancelled() {
-                    cancellation.cancel();
-                    Err(canceled())
-                } else {
-                    result
-                }
-            }
+            result = &mut work => owner.publish(result, Some(cancellation)),
         }
+    }
+}
+
+/// Move the window's slot into the actual reader. BlockingPool carries the request language to its worker.
+pub(crate) async fn settle_import<T: Send + 'static>(
+    blocking: &culprit_workspace::BlockingPool,
+    permit: Option<OwnedSemaphorePermit>,
+    cancellation: &CancellationToken,
+    timeout: std::time::Duration,
+    read: impl FnOnce(&OperationHandle) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    if cancellation.is_cancelled() {
+        return Err(CollectionStop::Cancelled.error());
+    }
+    let guard = OperationGuard::new(timeout)?;
+    let operation = guard.handle();
+    let work = blocking.run(move || {
+        let _permit = permit;
+        operation.check()?;
+        let value = read(&operation)?;
+        operation.check()?;
+        Ok(value)
+    });
+    tokio::pin!(work);
+    tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => {
+            drop(guard);
+            let _ = work.await;
+            Err(CollectionStop::Cancelled.error())
+        },
+        result = &mut work => result,
     }
 }
 
@@ -139,6 +166,17 @@ struct Owner<'a> {
 }
 
 impl Owner<'_> {
+    /// A callback may replace its owner in the same poll in which it finishes.
+    fn publish<T>(&self, result: Result<T>, cancellation: Option<&CancellationToken>) -> Result<T> {
+        if self.is_current() && !cancellation.is_some_and(CancellationToken::is_cancelled) {
+            return result;
+        }
+        if let Some(token) = cancellation {
+            token.cancel();
+        }
+        Err(canceled())
+    }
+
     fn is_current(&self) -> bool {
         self.requests
             .active
@@ -166,6 +204,46 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
     use tokio::sync::{Semaphore, oneshot};
+
+    #[tokio::test]
+    async fn import_worker_inherits_language_and_respects_cancellation_before_admission() {
+        let blocking = culprit_workspace::BlockingPool::default();
+        let cancellation = CancellationToken::new();
+        let timeout = Duration::from_secs(2);
+        let language = culprit_model::i18n::scope_async(
+            "fr",
+            settle_import(&blocking, None, &cancellation, timeout, |_| {
+                Ok(culprit_model::i18n::current().code.to_owned())
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(language, "fr");
+        cancellation.cancel();
+        let error =
+            settle_import::<()>(&blocking, None, &cancellation, timeout, |_| panic!("canceled before admission"))
+                .await
+                .unwrap_err();
+        assert_eq!(error.detail, CollectionStop::Cancelled.error().detail);
+    }
+
+    #[tokio::test]
+    async fn a_search_replaced_in_its_final_poll_cannot_publish_success_or_failure() {
+        let requests = WindowRequests::serialized();
+        for result in [Ok("obsolete"), Err(Error::internal("old error"))] {
+            requests.begin("main", "old".into()).unwrap();
+            let old = requests
+                .run("main", "old", async {
+                    requests.begin("main", "new".into()).unwrap();
+                    result
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(old.message, canceled().message);
+            assert_eq!(requests.run("main", "new", async { Ok("active") }).await.unwrap(), "active");
+            assert!(requests.active.lock().unwrap().is_empty());
+        }
+    }
 
     #[tokio::test]
     async fn replacement_drops_slow_work_and_releases_its_search_slot() {

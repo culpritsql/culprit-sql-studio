@@ -4,7 +4,6 @@ use crate::requests;
 use culprit_model::{
     error::{Error, Result},
     error_detail::CollectionStop,
-    limits::OperationGuard,
 };
 use culprit_protocol::reports::incident_history_report::IncidentHistoryReport;
 use tauri::State;
@@ -66,24 +65,13 @@ pub(crate) async fn open_incident_history(
                     let path = picked
                         .into_path()
                         .map_err(|_| Error::invalid(culprit_model::t!("view.incident_history.import.unreadable")))?;
-                    let guard = OperationGuard::new(culprit_workspace::incident_history::HISTORY_IMPORT_TIMEOUT)?;
-                    let operation = guard.handle();
-                    let worker_language = language.clone();
-                    let work = ws.blocking().run(move || {
-                        let _permit = permit;
-                        operation.check()?;
-                        worker_language.run(|| culprit_workspace::incident_history::import_file(&path, &operation))
-                    });
-                    tokio::pin!(work);
-                    tokio::select! {
-                        biased;
-                        _ = cancellation.cancelled() => {
-                            drop(guard);
-                            let _ = work.await;
-                            Err(CollectionStop::Cancelled.error())
-                        }
-                        result = &mut work => result.map(Some),
-                    }
+                    requests::settle_import(
+                        ws.blocking(),
+                        permit,
+                        &cancellation,
+                        culprit_workspace::incident_history::HISTORY_IMPORT_TIMEOUT,
+                        move |operation| culprit_workspace::incident_history::import_file(&path, operation),
+                    ).await.map(Some)
                 })
                 .await
         })
