@@ -15,7 +15,7 @@ import type { TableStat } from "../gen/TableStat";
 export type TableSignalProps = { report: Report; table: TableStat };
 export type FindingEvidenceProps = { report: Report; finding: Finding };
 import { IoHeader, IoRow, TableFact } from "./EvidenceLayout";
-import { SignalTile } from "./Health";
+import { SignalTile } from "./SignalTile";
 import { InfoTip } from "./ui/InfoTip";
 import { ReplicationEvidence } from "./ReplicationEvidence";
 

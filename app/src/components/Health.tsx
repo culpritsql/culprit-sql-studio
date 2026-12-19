@@ -13,34 +13,18 @@ import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
 import { sectionBody } from "../lib/report-sections";
 import { svgPoint } from "../lib/svg";
-import { SIGNAL_SCOPE, isHistoricalSignalScope, signalValue } from "../lib/waits";
+import { isHistoricalSignalScope } from "../lib/waits";
 import { Replication, StorageLatency } from "./BeyondTime";
 import { HealthEvidence, type HealthPresentation, hasSharedEvidence, hasSharedReadIssue, readSharedHealth } from "./HealthEvidence";
 import { IncidentHistoryImport } from "./IncidentHistory";
 import { portableSections } from "./ReportSections";
+import { SignalTile } from "./SignalTile";
 import { InfoTip } from "./ui/InfoTip";
 import "./health.css";
 
 type ResourceSample = Snapshot["resources"][number];
 
 const RANK: Record<Signal["status"], number> = { bad: 0, watch: 1, good: 2, info: 3 };
-
-/** A signal: label, value, when it was measured, and what healthy looks like, in words. */
-export function SignalTile({ signal }: { signal: Signal }) {
-  return (
-    <div className={`signal-tile ${signal.status}`}>
-      <div className="signal-head">
-        <span className="signal-label" title={signal.label}>{signal.label}</span>
-        {signal.status !== "info" && <i className={`sig-dot ${signal.status}`} title={signal.status === "good" ? t("ui.health.status.good") : signal.status === "watch" ? t("ui.health.status.watch") : t("ui.health.status.bad")} />}
-      </div>
-      <div className="signal-value">{signalValue(signal)}</div>
-      <div className="signal-meta">
-        <span className="scope">{SIGNAL_SCOPE[signal.scope]}</span>
-        {signal.healthy && <span className="healthy" title={signal.healthy}>{signal.healthy}</span>}
-      </div>
-    </div>
-  );
-}
 
 function OpenTransactionCard({ txn, status }: { txn: OpenTransaction; status: SignalStatus }) {
   // A replication slot has no start time: how far it holds the horizon back is what tells.
