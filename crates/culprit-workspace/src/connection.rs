@@ -22,6 +22,8 @@ use crate::{
 };
 mod discovery;
 mod route;
+mod selection;
+pub use selection::{PasswordPrompt, SelectedConnection};
 #[cfg(test)]
 mod security_tests;
 #[cfg(feature = "collector")]
@@ -365,7 +367,7 @@ impl Connections<'_> {
     /// Validate that `name` exists, is admitted on the roster, has an installed driver, and uses password auth
     /// before prompting for or reading a secret.
     pub fn validate_password_target(&self, name: &str) -> Result<()> {
-        self.password_target(name).map(|_| ())
+        self.password_prompt(name).map(|_| ())
     }
 
     /// Keep the presentation metadata and the probe on the same captured connection.
@@ -675,31 +677,7 @@ impl Connections<'_> {
 
     /// Store the password for a password-authenticated connection in the OS keychain.
     pub fn set_password(&self, name: &str, password: &Secret) -> Result<ConnectionInfo> {
-        let (mut stored, target) = self.password_target(name)?;
-        if password.is_empty() {
-            return Err(Error::invalid(t!("engine.connection.empty_password")));
-        }
-        let revision = self.revision_for(name, &stored)?;
-        let _password_edit = self.store.lock_password_edits()?;
-        if self.route_revision(name)? != revision {
-            return Err(culprit_protocol::SessionActionTarget::changed());
-        }
-        let account =
-            self.stage_password(&target, password, &stored.id, &Store::password_destination(&stored.spec())?, false)?;
-        stored.password_account = Some(account.clone());
-        stored.password_env = None;
-        match self.publish_edit(name, &revision, stored) {
-            Ok(info) => {
-                if info.save_warning.is_none() {
-                    self.clean_unclaimed_passwords(None);
-                }
-                Ok(info)
-            }
-            Err(error) => {
-                let warning = self.clean_unclaimed_passwords(Some(&account));
-                Err(with_password_cleanup_warning(error, warning.as_deref()))
-            }
-        }
+        self.password_prompt(name)?.save(password)
     }
 
     /// Establish a target in strict order: roster admission -> driver installed -> profile supports auth kind.
@@ -713,14 +691,6 @@ impl Connections<'_> {
         let registration = self.registration_in(engine)?;
         self.validate_supported_auth(engine, auth)?;
         Ok(EstablishedTarget { engine, registration })
-    }
-
-    /// Establish a saved target in strict order:
-    /// existence -> roster admission -> driver installed -> profile supports auth kind.
-    fn establish_saved_target(&self, name: &str) -> Result<(StoredConnection, EstablishedTarget)> {
-        let stored = self.store.get(name)?;
-        let target = self.establish_target(&stored.engine, &stored.auth)?;
-        Ok((stored, target))
     }
 
     /// Parse draft identity and establish its target before password-vs-kind, TLS/security, or SSH checks.
@@ -759,31 +729,12 @@ impl Connections<'_> {
         Ok(())
     }
 
-    fn password_target(&self, name: &str) -> Result<(StoredConnection, EstablishedTarget)> {
-        let (stored, target) = self.establish_saved_target(name)?;
-        if !stored.auth.is_password() {
-            return Err(Error::invalid(t!("engine.connection.not_password_auth", name = name)));
-        }
-        Ok((stored, target))
-    }
-
     /// Forget the connection. Keep its credentials and reports intact if the removal may be lost on restart.
     ///
     /// Intentionally cleans up the keychain even when the connection's engine is no longer admitted by the roster
     /// or has no driver installed, so removing an orphaned connection never leaves stale secrets behind.
     pub fn remove(&self, name: &str) -> Result<ConnectionRemoval> {
-        let removal = self.store.publish_remove(name)?;
-        self.evict_cached_provider(name);
-        if removal.directory_sync.is_err() {
-            return Ok(ConnectionRemoval {
-                warning: Some(t!("engine.store.sync_unconfirmed")),
-                report_retirement: Ok(()),
-            });
-        }
-        let stored = removal.value;
-        let warning = stored.password_account.as_deref().and_then(|account| self.try_clean_passwords(Some(account)));
-        let report_retirement = self.retire_reports_for_id(name, &stored.id);
-        Ok(ConnectionRemoval { warning, report_retirement })
+        self.named(name)?.remove()
     }
 
     /// Persist the cleanup record before writing any secret. The caller holds the separate password-edit lock
@@ -907,16 +858,7 @@ impl Connections<'_> {
         name: &str,
         edits: impl IntoIterator<Item = ConnectionEdit<'a>>,
     ) -> Result<ConnectionInfo> {
-        let mut stored = self.store.get(name)?;
-        let mut edits = edits.into_iter().peekable();
-        if edits.peek().is_none() {
-            return self.info(name, &stored);
-        }
-        let revision = self.revision_for(name, &stored)?;
-        for edit in edits {
-            self.stage_edit(&mut stored, edit)?;
-        }
-        self.publish_edit(name, &revision, stored)
+        self.named(name)?.apply_edits(edits)
     }
 
     fn stage_edit(&self, stored: &mut StoredConnection, edit: ConnectionEdit<'_>) -> Result<()> {
@@ -963,14 +905,7 @@ impl Connections<'_> {
     /// Rename (re-alias) a connection. Keychain secrets and report folders are keyed by the connection's immutable
     /// internal ID, so renaming is an atomic metadata update in `connections.toml` with no secret or directory moves.
     pub fn rename(&self, old: &str, new: &str) -> Result<ConnectionInfo> {
-        store::validate_name(new)?;
-        let current = self.store.get(old)?;
-        let mut info = self.info(new, &current)?;
-        let published = self.store.rename_if_current(old, new, Some(&current))?;
-        self.evict_cached_provider(old);
-        self.evict_cached_provider(new);
-        info.save_warning = self.finish_save(new, None, &published.directory_sync);
-        Ok(info)
+        self.named(old)?.rename(new)
     }
 
     /// Connections other tools on this machine keep (all tools when `source` is `None`), marked with the saved connection that
@@ -1406,6 +1341,15 @@ impl Connections<'_> {
         request: ProbeRequest<'_>,
         observation: crate::ProviderOperationObservation,
     ) -> Result<crate::ProviderCall<ServerInfo>> {
+        self.probe_for_target(request, None, observation).await
+    }
+
+    pub(crate) async fn probe_for_target(
+        &self,
+        request: ProbeRequest<'_>,
+        preference_scope: Option<&str>,
+        observation: crate::ProviderOperationObservation,
+    ) -> Result<crate::ProviderCall<ServerInfo>> {
         let (name, probe) = match request {
             ProbeRequest::Draft(draft) => return self.probe_draft(draft, observation).await,
             ProbeRequest::Saved(name) => (name, SavedProbe::Current),
@@ -1414,6 +1358,9 @@ impl Connections<'_> {
         };
         observation.require_kind(culprit_protocol::provider_observation::ProviderReadKind::Probe)?;
         let route = self.saved_route(name)?;
+        if let Some(expected) = preference_scope {
+            route.stored.require_scope(expected)?;
+        }
         self.probe_saved_route(route, probe, observation).await
     }
 

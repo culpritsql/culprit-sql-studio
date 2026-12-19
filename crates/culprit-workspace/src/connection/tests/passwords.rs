@@ -266,6 +266,40 @@ fn password_fixture() -> (tempfile::TempDir, crate::Workspace, std::sync::Arc<Re
 }
 
 #[test]
+fn replacing_a_displayed_connection_invalidates_a_prompt_before_keychain_io() {
+    let (_home, workspace, keychain) = password_fixture();
+    let connections = workspace.connections();
+    let old = connections.get("orders").unwrap();
+    let prompt = connections.displayed(&old.name, &old.preference_scope).unwrap().password_prompt().unwrap();
+    connections.replace(connection("orders", false)).unwrap();
+    let replacement = workspace.store.get("orders").unwrap();
+    *keychain.after_set.lock().unwrap() = Some(Box::new(|| panic!("obsolete prompt reached the keychain")));
+
+    let error = prompt.save(&"password-for-previous-host".into()).unwrap_err();
+    assert_eq!(error.detail, culprit_protocol::SessionActionTarget::changed().detail);
+    assert!(connections.displayed(&old.name, &old.preference_scope).is_err());
+    assert_eq!(workspace.store.get("orders").unwrap(), replacement);
+    assert!(keychain.after_set.lock().unwrap().is_some());
+}
+
+#[tokio::test]
+async fn testing_settings_never_resolves_a_replacement_connections_password() {
+    let (_home, workspace, keychain) = password_fixture();
+    let connections = workspace.connections();
+    let old = connections.get("orders").unwrap();
+    connections.replace(connection("orders", true)).unwrap();
+    let reads = keychain.reads.load(Ordering::SeqCst);
+    let observation = workspace.begin_provider_read(ProviderReadKind::Probe).unwrap();
+    let settings = crate::ConnectionSettings { environment: Environment::Local, security: None };
+    let request = crate::ProbeRequest::Settings { name: &old.name, settings: &settings };
+    let result =
+        connections.probe_for_target(request, Some(&old.preference_scope), observation.operation().unwrap()).await;
+    let error = result.err().expect("replaced target must be refused");
+    assert_eq!(error.detail, culprit_model::error_detail::CollectionStop::SourceChanged.error().detail);
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), reads);
+}
+
+#[test]
 fn replacing_a_connection_defers_old_credential_cleanup_when_durability_is_unknown() {
     let (_home, workspace, secrets) = password_fixture();
     let account = workspace.store.get("orders").unwrap().password_account.unwrap();

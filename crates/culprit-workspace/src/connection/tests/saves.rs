@@ -33,6 +33,27 @@ fn preferences_follow_a_saved_connection_across_rename_and_restart_but_never_a_r
 }
 
 #[test]
+fn a_replacement_between_selection_and_commit_is_not_edited_renamed_or_removed() {
+    let (_home, workspace) = workspace();
+    let connections = workspace.connections();
+    let old = connections.add(draft("first")).unwrap();
+    let selected = || connections.displayed(&old.name, &old.preference_scope).unwrap();
+    let (edit, rename, remove) = (selected(), selected(), selected());
+    let (new, _) = connections.replace(draft("first")).unwrap();
+    let replacement = workspace.store.get(&new.name).unwrap();
+
+    assert!(connections.displayed(&old.name, &old.preference_scope).is_err());
+    assert!(edit.apply_edits([crate::ConnectionEdit::AgentAccess(crate::AgentAccess::Off)]).is_err());
+    assert!(rename.rename("new-name").is_err());
+    assert!(remove.remove().is_err());
+    assert_eq!(workspace.store.get(&new.name).unwrap(), replacement);
+    assert!(connections.get("new-name").is_err());
+    let removed = connections.displayed(&new.name, &new.preference_scope).unwrap().remove().unwrap();
+    removed.report_retirement.unwrap();
+    assert!(connections.list().unwrap().is_empty());
+}
+
+#[test]
 fn explicit_query_log_is_part_of_the_connection_commit() {
     let (home, ws) = workspace();
     let connections = ws.connections();

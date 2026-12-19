@@ -92,10 +92,12 @@ impl crate::Workspace {
         alias: &str,
         preference_scope: &str,
     ) -> Result<crate::connection::SavedRoute> {
-        self.connections()
+        let route = self
+            .connections()
             .optional_saved_route(alias)?
-            .filter(|route| route.stored.preference_scope() == preference_scope)
-            .ok_or_else(|| culprit_model::error_detail::CollectionStop::SourceChanged.error())
+            .ok_or_else(|| culprit_model::error_detail::CollectionStop::SourceChanged.error())?;
+        route.stored.require_scope(preference_scope)?;
+        Ok(route)
     }
 
     /// Only a latest selection may return no report. An exact selection requires the named report.

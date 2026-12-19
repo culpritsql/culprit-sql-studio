@@ -322,13 +322,14 @@ where
     F: FnOnce(String) -> Fut,
     Fut: std::future::Future<Output = culprit_model::error::Result<password::PasswordInput>>,
 {
-    ws.connections().validate_password_target(name)?;
+    let connections = ws.connections();
+    let destination = connections.password_prompt(name)?;
     let prompt = culprit_model::t!("cli.password_prompt", name = name);
     let password = match read_password(prompt).await? {
         password::PasswordInput::Line(password) => password,
         password::PasswordInput::Interrupted(status) => return Ok(status),
     };
-    let info = ws.connections().set_password(name, &password)?;
+    let info = destination.save(&password)?;
     out.connection_updated(&info, &culprit_model::t!("cli.password_stored", name = &info.name));
     Ok(0)
 }
@@ -626,6 +627,29 @@ mod tests {
             0,
             "refused --password-stdin draft must never read stdin"
         );
+    }
+
+    #[tokio::test]
+    async fn a_password_prompt_cannot_follow_the_alias_to_a_replacement() {
+        let home = crate::test_home::home("password-alias-reused");
+        let ws = super::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        let draft = |host: &str| super::NewConnection {
+            name: "orders".into(),
+            input: format!("postgres://reader@{host}.invalid/orders"),
+            ..Default::default()
+        };
+        ws.connections().add(draft("first")).unwrap();
+        let out = crate::output::Out::new(crate::output::Format::Json);
+        let error = super::run_set_password(&ws, "orders", &out, |_| async {
+            ws.connections().replace(draft("second"))?;
+            Ok(super::password::PasswordInput::Line("first-password".into()))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error.detail, culprit_protocol::SessionActionTarget::changed().detail);
+        let replacement = ws.connections().get("orders").unwrap();
+        assert_eq!(replacement.host, "second.invalid");
+        assert!(!replacement.has_secret);
     }
 
     #[tokio::test]

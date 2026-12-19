@@ -81,6 +81,13 @@ impl StoredConnection {
         culprit_model::Digest::sha256(target.to_string().as_bytes()).into_string()
     }
 
+    pub(crate) fn require_scope(&self, expected: &str) -> Result<()> {
+        if self.preference_scope() != expected {
+            return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
+        }
+        Ok(())
+    }
+
     pub fn spec(&self) -> ConnectionSpec {
         ConnectionSpec {
             engine: Some(self.engine.clone()),
@@ -800,13 +807,20 @@ impl Store {
     }
 
     pub fn remove(&self, name: &str) -> Result<StoredConnection> {
-        self.publish_remove(name)?.require_sync(&self.file)
+        self.remove_if_current(name, None)?.require_sync(&self.file)
     }
 
-    pub(crate) fn publish_remove(&self, name: &str) -> Result<Published<StoredConnection>> {
+    pub(crate) fn remove_if_current(
+        &self,
+        name: &str,
+        expected: Option<&StoredConnection>,
+    ) -> Result<Published<StoredConnection>> {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         let mut file = self.load_locked()?;
         let removed = file.connections.remove(name).ok_or_else(|| connection_not_found(name))?;
+        if expected.is_some_and(|row| row != &removed) {
+            return Err(culprit_protocol::SessionActionTarget::changed());
+        }
         Ok(self.publish(&mut file, BTreeSet::new())?.with_value(removed))
     }
 }

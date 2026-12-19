@@ -181,10 +181,24 @@ impl crate::Workspace {
     where
         F: Future<Output = culprit_model::error::Result<ProviderCall<ServerInfo>>>,
     {
+        self.observed_probe_for_target(request, None, schedule).await
+    }
+
+    /// Check the displayed endpoint inside the scheduled operation, before resolving any credentials.
+    pub async fn observed_probe_for_target<'a, F>(
+        &'a self,
+        request: ProbeRequest<'a>,
+        preference_scope: Option<&'a str>,
+        schedule: impl FnOnce(ProbeTask<'a>) -> F,
+    ) -> culprit_model::error::Result<ObservedProbeAttempt>
+    where
+        F: Future<Output = culprit_model::error::Result<ProviderCall<ServerInfo>>>,
+    {
         let observation = self.begin_provider_read(ProviderReadKind::Probe)?;
         let operation = observation.operation()?;
         let editing_settings = matches!(&request, ProbeRequest::Settings { .. });
-        let task = Box::pin(async move { self.connections().probe(request, operation).await });
+        let task =
+            Box::pin(async move { self.connections().probe_for_target(request, preference_scope, operation).await });
         let result = schedule(task).await;
         // A disappearing connection invalidates the settings editor itself.
         let missing = result

@@ -144,7 +144,7 @@ pub use provider_registration::{RecipeQualificationFactory, RecipeQualificationI
 pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 #[cfg(feature = "collector")]
 mod qualification_bindings;
-pub use connection::{Connections, ProbeRequest};
+pub use connection::{Connections, PasswordPrompt, ProbeRequest, SelectedConnection};
 pub use event_context::Timeline;
 pub use execution::validate_dashboard_live;
 pub use execution::{Execution, PreparedDashboard, PreparedLive, PreparedPlan, QueryPlanRequest};
