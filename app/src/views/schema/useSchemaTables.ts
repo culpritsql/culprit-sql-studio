@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Report } from "../../gen/Report";
-import { useHotkeys } from "../../lib/hotkeys";
 import { takeSchemaRequest } from "../../lib/navigation";
 import { remember, rememberedChoice } from "../../lib/prefs";
 import { useStore } from "../../lib/store";
@@ -54,21 +53,10 @@ export function useSchemaTables(report: Report) {
   }
 
   const showAdvisor = () => setAdvising(true);
-  // The advisor owns these movement keys while it is open.
-  useHotkeys({
-    j: () => move(1),
-    k: () => move(-1),
-    ArrowDown: () => move(1),
-    ArrowUp: () => move(-1),
-  }, !advising);
-  useHotkeys({
-    a: showAdvisor,
-    ...(advising ? { Escape: () => setAdvising(false) } : {}),
-  });
-
+  const hideAdvisor = () => setAdvising(false);
   return {
     catalog, results, current, advising, activeKey: results.ordered[visibleIndex]?.key,
-    setQuery, chooseSort, chooseTable, openTable, acceptSearch, move, showAdvisor,
+    setQuery, chooseSort, chooseTable, openTable, acceptSearch, move, showAdvisor, hideAdvisor,
   };
 }
 

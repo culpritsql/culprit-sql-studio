@@ -1,5 +1,6 @@
+import { usePaneResize } from "../../lib/use-pane-resize";
 import type { EditorView } from "@codemirror/view";
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { Finding } from "../../gen/Finding";
 import { api } from "../../lib/api";
 import { t } from "../../lib/i18n";
@@ -85,58 +86,32 @@ export function splitAfterKey(key: string, split: number): number | null {
     Home: MIN_SPLIT,
     End: MAX_SPLIT,
   };
-  return key in to ? clampSplit(to[key]!) : null;
+  return Object.hasOwn(to, key) ? clampSplit(to[key]!) : null;
 }
 
-/** A captured pointer owns its preview. Only releasing that pointer commits the preference. */
-export function splitGesture(pointerId: number, box: Pick<DOMRect, "top" | "height">, initial: number) {
-  let latest = initial;
-  return {
-    pointerId,
-    move(clientY: number) {
-      latest = clampSplit((clientY - box.top) / box.height);
-      return latest;
-    },
-    finish(type: string) {
-      return type === "pointerup" ? latest : initial;
-    },
-  };
+export function splitAt(box: Pick<DOMRect, "top" | "height">, clientY: number) {
+  return clampSplit((clientY - box.top) / box.height);
 }
 
-/** The splitter owns pointer capture, so leaving the editor also retires a drag. */
 export function useSplit() {
   const [split, setSplit] = useState(() => rememberedAs(SPLIT_KEY, (v) => clampSplit(Number(v) || 0.45), 0.45));
   const body = useRef<HTMLDivElement>(null);
-  const drag = useRef<ReturnType<typeof splitGesture> | null>(null);
-  const start = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const box = body.current?.getBoundingClientRect();
-    if (drag.current || !box || box.height <= 0) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = splitGesture(event.pointerId, box, split);
-  };
-  const move = (event: ReactPointerEvent) => {
-    const active = drag.current;
-    if (active && active.pointerId === event.pointerId) setSplit(active.move(event.clientY));
-  };
-  const finish = (event: ReactPointerEvent) => {
-    const active = drag.current;
-    if (!active || active.pointerId !== event.pointerId) return;
-    drag.current = null;
-    const value = active.finish(event.type);
-    setSplit(value);
-    if (event.type === "pointerup") remember(SPLIT_KEY, String(value));
-  };
-  const keys = (event: ReactKeyboardEvent) => {
-    const next = splitAfterKey(event.key, split);
-    if (next === null) return;
-    event.preventDefault();
-    event.stopPropagation();
+  const save = (next: number) => {
     setSplit(next);
     remember(SPLIT_KEY, String(next));
   };
-  return {
-    split, body, keys,
-    pointers: { onPointerDown: start, onPointerMove: move, onPointerUp: finish, onPointerCancel: finish, onLostPointerCapture: finish },
+  const drag = usePaneResize(split, () => {
+    const box = body.current?.getBoundingClientRect();
+    if (!box || box.height <= 0) return null;
+    return ({ clientY }) => splitAt(box, clientY);
+  }, save);
+  const keys = (event: ReactKeyboardEvent) => {
+    const next = splitAfterKey(event.key, drag.size);
+    if (next === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    drag.cancel();
+    save(next);
   };
+  return { split: drag.size, body, keys, pointers: drag.pointers };
 }

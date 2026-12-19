@@ -32,6 +32,7 @@
   position: relative;
   z-index: 3;
   cursor: col-resize;
+  touch-action: none;
 }
 
 .schema-resizer::before {
@@ -40,6 +41,7 @@
   inset: 0 -3px;
 }
 
+.schema-resizer:focus-visible::after,
 .schema-resizer:hover::after {
   content: "";
   position: absolute;
@@ -48,7 +50,7 @@
   opacity: 0.6;
 }
 
-body.resizing {
+body:has(.schema-resizer[data-resizing]) {
   cursor: col-resize;
   user-select: none;
 }

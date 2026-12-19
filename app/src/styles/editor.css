@@ -223,6 +223,7 @@
   position: relative;
   z-index: 2;
   cursor: row-resize;
+  touch-action: none;
 }
 
 .editor-splitter::after {

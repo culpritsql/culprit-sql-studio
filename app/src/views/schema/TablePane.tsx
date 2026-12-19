@@ -1,5 +1,6 @@
+import { usePaneResize } from "../../lib/use-pane-resize";
 import { PanelLeftOpen } from "lucide-react";
-import { type CSSProperties, type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useHotkeys } from "../../lib/hotkeys";
 import { t } from "../../lib/i18n";
 import { remember, rememberedAs } from "../../lib/prefs";
@@ -38,12 +39,6 @@ type TablePaneProps = {
   children: ReactNode;
 };
 
-type Drag = { pointerId: number; startX: number; startWidth: number; direction: 1 | -1 };
-
-function draggedWidth(drag: Drag, clientX: number) {
-  return boundedWidth(drag.startWidth + drag.direction * (clientX - drag.startX));
-}
-
 function useTableSearch(collapsed: boolean, toggle: () => void) {
   const search = useRef<HTMLInputElement>(null);
   const focusFrame = useRef<number | null>(null);
@@ -67,58 +62,54 @@ function useTableSearch(collapsed: boolean, toggle: () => void) {
   return search;
 }
 
+const WIDTH_STEP = 10;
+
 function useListResize({ width, saveWidth }: TablePaneProps["pane"]) {
-  const drag = useRef<Drag | null>(null);
-  const [preview, setPreview] = useState<number | null>(null);
-  const release = useCallback(() => {
-    if (!drag.current) return;
-    drag.current = null;
-    document.body.classList.remove("resizing");
-  }, []);
-  useEffect(() => release, [release]);
+  const drag = usePaneResize(width, (event) => {
+    const startX = event.clientX;
+    const direction = getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
+    return ({ clientX }) => boundedWidth(width + direction * (clientX - startX));
+  }, saveWidth);
 
-  function clearPreview() {
-    release();
-    setPreview(null);
-  }
-
-  // Pointer capture keeps the drag on the handle. Only a completed gesture changes the preference.
-  function startResize(event: PointerEvent<HTMLDivElement>) {
-    if (drag.current) return;
+  function keyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const direction = getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
+    const step = direction * WIDTH_STEP;
+    let next: number;
+    switch (event.key) {
+      case "Home": next = MIN_WIDTH; break;
+      case "End": next = MAX_WIDTH; break;
+      case "ArrowLeft": next = drag.size - step; break;
+      case "ArrowRight": next = drag.size + step; break;
+      default: return;
+    }
     event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startWidth: width,
-      direction: getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1,
-    };
-    document.body.classList.add("resizing");
+    drag.cancel();
+    saveWidth(boundedWidth(next));
   }
 
-  function resize(event: PointerEvent<HTMLDivElement>) {
-    const active = drag.current;
-    if (active && active.pointerId === event.pointerId) setPreview(draggedWidth(active, event.clientX));
-  }
-
-  function finishResize(event: PointerEvent<HTMLDivElement>) {
-    const active = drag.current;
-    if (!active || active.pointerId !== event.pointerId) return;
-    clearPreview();
-    if (event.type === "pointerup") saveWidth(draggedWidth(active, event.clientX));
-  }
-
-  return { width: preview ?? width, startResize, resize, finishResize, clearPreview };
+  return { width: drag.size, cancel: drag.cancel, pointers: drag.pointers, keyDown };
 }
 
 export function TablePane({ pane, tables, onCompare, children }: TablePaneProps) {
-  const { width, startResize, resize, finishResize, clearPreview } = useListResize(pane);
+  const { width, pointers, keyDown, cancel } = useListResize(pane);
   const { collapsed, saveWidth } = pane;
   function toggle() {
-    clearPreview();
+    cancel();
     pane.toggle();
   }
   const search = useTableSearch(collapsed, toggle);
+  const { advising, move, showAdvisor, hideAdvisor } = tables;
+  // The advisor owns these movement keys while it is open.
+  useHotkeys({
+    j: () => move(1),
+    k: () => move(-1),
+    ArrowDown: () => move(1),
+    ArrowUp: () => move(-1),
+  }, !advising);
+  useHotkeys({
+    a: showAdvisor,
+    ...(advising ? { Escape: hideAdvisor } : {}),
+  });
 
   return (
     <div className={`schema ${collapsed ? "collapsed" : ""}`} style={{ "--list-w": `${width}px` } as CSSProperties}>
@@ -133,11 +124,11 @@ export function TablePane({ pane, tables, onCompare, children }: TablePaneProps)
           <TableList tables={tables} searchRef={search} onCollapse={toggle} onCompare={onCompare} />
           <div
             className="schema-resizer"
-            onPointerDown={startResize}
-            onPointerMove={resize}
-            onPointerUp={finishResize}
-            onPointerCancel={finishResize}
-            onLostPointerCapture={finishResize}
+            {...pointers}
+            role="separator" tabIndex={0} aria-orientation="vertical"
+            aria-label={t("ui.schema.tables")} aria-valuenow={Math.round(width)}
+            aria-valuemin={MIN_WIDTH} aria-valuemax={MAX_WIDTH}
+            onKeyDown={keyDown}
             onDoubleClick={() => saveWidth(DEFAULT_WIDTH)}
             title={t("ui.common.drag_to_resize")}
           />
