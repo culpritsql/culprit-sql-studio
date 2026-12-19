@@ -48,6 +48,43 @@ test("An unavailable language leaves the current choice intact and can be retrie
   expect(requests).toBe(2);
 });
 
+async function observeScanLanguage(page: Page, emptyCache = false) {
+  await page.evaluate(async ({ path, emptyCache }) => {
+    const client = await (await import(path) as typeof import("../src/lib/api")).api();
+    if (emptyCache) client.latestReport = async () => null;
+    const scan = client.scan;
+    client.scan = async (...args) => {
+      const language = (window as ProbeWindow).languageProbe?.backend ?? document.documentElement.lang;
+      document.body.dataset.scans = (document.body.dataset.scans ?? "") + language;
+      return scan(...args);
+    };
+  }, { path: "/src/lib/api.ts", emptyCache });
+}
+
+test("Opening a connection during a catalog load keeps its first scan", async ({ page }) => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route((url) => url.pathname.endsWith("/locales/fr.json") && !url.searchParams.has("language-meta"), async (route) => {
+    started.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  await page.goto("/");
+  await openSettings(page);
+  await observeScanLanguage(page, true);
+  try {
+    await chooseLanguage(page, "fr");
+    await started.promise;
+    await page.getByRole("complementary").getByRole("button", { name: /^pg-demo / }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Dashboard");
+  } finally {
+    release.resolve();
+  }
+  await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+  await expect(page.locator("body")).toHaveAttribute("data-scans", "fr");
+  await waitForReport(page);
+});
+
 // Every catalog the build found, each read as the app shows it: the sidebar's own words come from that file.
 for (const code of catalogCodes.filter((c) => c !== "en")) {
   test(`The app reads in ${code} once it is picked`, async ({ page }) => {
@@ -145,6 +182,21 @@ async function settleLanguage(page: Page, code: string, fail = false): Promise<v
     else pending.finish();
   }, { code, fail });
 }
+
+test("A language rollback cannot supersede a scan requested while the host was applying it", async ({ page }) => {
+  await controlledAdvice(page);
+  await observeScanLanguage(page);
+  await chooseLanguage(page, "fr");
+  await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+  await page.evaluate(async (path) => {
+    const { scan } = await import(path) as typeof import("../src/lib/store");
+    void scan("pg-demo");
+  }, "/src/lib/store.ts");
+  await settleLanguage(page, "fr", true);
+  await settleLanguage(page, "en");
+  await expect(page.locator("body")).toHaveAttribute("data-scans", "en");
+  await waitForReport(page);
+});
 
 test("Advice waits for language application and skips superseded language choices", async ({ page }) => {
   await controlledAdvice(page);

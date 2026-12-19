@@ -14,7 +14,7 @@ import { removeEditorTabs, renameLegacyEditorTabs } from "./editor-tabs";
 import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
 import { LatestRequest } from "./requests";
 import { retirePlanRead } from "./query-plan-reads";
-import { language, t } from "./i18n";
+import { t } from "./i18n";
 import { admitEngine, unsupportedEngineMessage } from "./engines";
 import { samePopulation, type ReportSelection } from "./report-selection";
 import {
@@ -191,7 +191,7 @@ const reports = new ReportRequests({ presentFailure: (failure) => {
   if (!owner || owner.name !== adopted.name || windowMinutes !== adopted.windowMinutes) return;
   rememberReportView(owner, adopted.population, windowMinutes);
   setState({ ...next, workloadPopulation: adopted.population, query: null, changes: null });
-}, collected: loadConnections, language });
+}, collected: loadConnections });
 
 export function invalidateReportRequests(): void {
   reports.invalidate();

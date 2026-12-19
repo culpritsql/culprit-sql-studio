@@ -67,7 +67,6 @@ test("scan replies show native text only for the current foreground request", as
     publish: ({ report }) => { retained = report; },
     presentFailure: (failure) => shown.push(failure),
     collected: async () => {},
-    language: () => "en",
   });
   const selection = { name: "shop", windowMinutes: 60, population: null };
   await requests.scan(selection, true);

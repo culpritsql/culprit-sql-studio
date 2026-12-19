@@ -48,9 +48,9 @@ export async function chooseLanguage(page: Page, code: string) {
  */
 export async function changeLanguageUnderDialog(page: Page, code: string) {
   await page.evaluate(async ({ path, code }) => {
-    const { setLanguage } = (await import(path)) as typeof import("../src/lib/i18n");
-    setLanguage(code);
-  }, { path: "/src/lib/i18n.ts", code });
+    const { chooseLanguage } = (await import(path)) as typeof import("../src/lib/language-choice");
+    chooseLanguage(code);
+  }, { path: "/src/lib/language-choice.ts", code });
   await expect(page.locator("html")).toHaveAttribute("lang", code);
 }
 

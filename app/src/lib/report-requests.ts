@@ -68,7 +68,6 @@ export class ReportRequests {
     publish: (update: Update) => void;
     presentFailure?: (failure: ScanErrorDisplay | null) => void;
     collected: () => Promise<unknown>;
-    language: () => string;
   }) {}
 
   invalidate(): void {
@@ -86,11 +85,10 @@ export class ReportRequests {
     const connection = displayedConnection(this.options.read(), selection.name);
     if (!connection) return null;
     const target = { ...selection, connection, population: selection.population === null ? null : structuredClone(selection.population) };
-    const code = this.options.language();
     const matches = () => {
       const current = this.options.read();
       return stillDisplayed(current, connection) && current.windowMinutes === target.windowMinutes
-        && samePopulation(current.workloadPopulation, target.population) && this.options.language() === code;
+        && samePopulation(current.workloadPopulation, target.population);
     };
     if (!matches()) return null;
     this.pendingScan.invalidate();
@@ -122,10 +120,9 @@ export class ReportRequests {
   /** A delayed credential save cannot acquire a newer scan's place, even after returning to the same target. */
   prepareScan(selection: ReportSelection, foreground: () => boolean, retry?: ScanRecoveryRoute): () => Promise<void> {
     const current = this.pendingScan.start();
-    const language = this.options.language();
     const connection = displayedConnection(this.options.read(), selection.name);
     return async () => {
-      if (!current() || this.options.language() !== language || !connection) return;
+      if (!current() || !connection) return;
       if (!stillDisplayed(this.options.read(), connection)) return;
       this.pendingScan.invalidate();
       await this.scan(selection, foreground(), retry);

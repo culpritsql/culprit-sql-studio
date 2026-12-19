@@ -30,7 +30,6 @@ const report = (id: string, windowMinutes = 60, population: NativeIdentity | nul
 
 type Client = Pick<Api, "latestReport" | "scan"> & Partial<Pick<Api, "reportAt">>;
 function harness(client: () => Promise<Client>, collected: () => Promise<unknown> = async () => {}) {
-  let code = "en";
   let state: { connections: SavedConnectionTarget[]; active: string | null; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null } = {
     connections: [{ name: "a", preference_scope: "first" }], active: "a", windowMinutes: 60, workloadPopulation: null, report: { status: "loading" }, finding: null,
   };
@@ -41,14 +40,13 @@ function harness(client: () => Promise<Client>, collected: () => Promise<unknown
     publish: (update) => {
       const { selection, ...next } = update;
       state = { ...state, ...next, ...(selection ? { active: selection.name, windowMinutes: selection.windowMinutes, workloadPopulation: selection.population } : {}) };
-    }, collected, language: () => code });
+    }, collected });
   return { requests, read: () => state,
     target(name: string, minutes = 60, population: NativeIdentity | null = null) {
       requests.invalidate();
       state = { ...state, connections: [{ name, preference_scope: "first" }], active: name, windowMinutes: minutes, workloadPopulation: population, report: { status: "loading" }, finding: null };
     },
     replaceAlias() { state.connections = [{ name: "a", preference_scope: "second" }]; },
-    language(next: string) { requests.invalidate(); code = next; },
     seed(value: Report) { state.report = { status: "ready", report: value, scanning: false, scanError: null }; },
     select(id: string) { state.finding = id; },
     visible() {
@@ -161,8 +159,7 @@ test("a prepared scan runs once and cannot displace a later intent after an asyn
   await displaced();
   expect(h.visible()).toEqual(["latest", false, null]);
   const staleLocale = prepare();
-  h.language("de");
-  h.language("en");
+  h.requests.invalidate();
   await staleLocale();
   const superseded = prepare();
   const current = prepare();
@@ -290,7 +287,6 @@ test("API initialization retries after failure; retired cache continuations laun
         reportAt: async () => { throw new Error("unexpected exact report read"); } }),
       publish: (update) => { state = { ...state, ...update }; requests.invalidate(); state.active = "b"; },
       collected: async () => {},
-      language: () => "en",
     });
     await requests.open({ name: "a", windowMinutes: 60, population: null }, "refresh");
     equal(scans, 0, "A retired cache continuation started another scan");
@@ -422,19 +418,19 @@ test("A missing or mismatched cache never turns a language reread into source wo
   }
 });
 
-test("Language ownership retires pending cache and native results before backend language application finishes", async () => {
+test("Invalidation retires pending cache and native results even when the target stays the same", async () => {
   const old = deferred<Report | null>(); let scans = 0;
   const h = harness(async () => ({ latestReport: () => old.promise,
     scan: async () => { scans++; return report("wrong language"); } }));
   const pending = h.requests.open({ name: "a", windowMinutes: 60, population: null }, "refresh"); await tick();
-  h.language("fr");
+  h.requests.invalidate();
   old.resolve(report("retired English")); await pending;
   equal([h.read().report.status, scans], ["loading", 0], "A retired language cache published or launched a scan during language setup");
 
   const first = deferred<Report>(), current = deferred<Report>(); const queue = [first, current];
   const native = harness(async () => ({ latestReport: async () => null, scan: () => queue.shift()!.promise }));
   const english = native.requests.scan({ name: "a", windowMinutes: 60, population: null }); await tick();
-  native.language("fr"); native.language("en");
+  native.requests.invalidate();
   const newEnglish = native.requests.scan({ name: "a", windowMinutes: 60, population: null }); await tick();
   current.resolve(report("current English")); await newEnglish;
   first.reject(new Error("retired English failure")); await english;
