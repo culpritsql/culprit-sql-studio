@@ -206,7 +206,7 @@ impl Observation {
     ) -> culprit_model::OwnerWalkResult {
         if let ObservationBody::CounterSet(counters) = &self.body
             && let Some(owner) =
-                <dyn crate::engines::NativeEngineSpec>::claimed_counter_set_owner(counters, &self.source)
+                <dyn crate::engines::NativeEngineSpec>::claimed_counter_set_owner(counters, &self.source)?
         {
             visitor.claim(&owner)?;
         }
@@ -407,8 +407,7 @@ impl ObservationBody {
             return false;
         }
         if let Self::CounterSet(counters) = self
-            && <dyn crate::engines::NativeEngineSpec>::claimed_counter_set_owner(counters, sample.source)
-                .is_some_and(|owner| owner != *engine)
+            && !<dyn crate::engines::NativeEngineSpec>::counter_set_fits_owner(counters, sample.source, engine)
         {
             return false;
         }

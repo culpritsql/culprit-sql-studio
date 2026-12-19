@@ -39,8 +39,6 @@ pub(super) fn builtin() -> &'static Registry<'static> {
     REGISTRY.get_or_init(|| Registry::new(ENTRIES).expect("native engine registrations must have unique IDs"))
 }
 
-pub(super) struct AmbiguousClaim;
-
 impl<'a> Registry<'a> {
     fn new(entries: &'a [Registration]) -> Result<Self, RosterBuildError> {
         let policies = AnalysisPolicies::new(entries.iter().map(|entry| entry.policy))?;
@@ -59,10 +57,10 @@ impl<'a> Registry<'a> {
     pub(super) fn claimant(
         &self,
         claims: impl Fn(&dyn NativeEngineSpec) -> bool,
-    ) -> Result<Option<&'a Registration>, AmbiguousClaim> {
+    ) -> culprit_model::OwnerWalkResult<Option<&'a Registration>> {
         let mut candidates = self.entries().filter(|entry| claims(entry.spec));
         let first = candidates.next();
-        if candidates.next().is_some() { Err(AmbiguousClaim) } else { Ok(first) }
+        if candidates.next().is_some() { Err(culprit_model::OwnerWalkError::InvalidContext) } else { Ok(first) }
     }
 }
 

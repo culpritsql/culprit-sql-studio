@@ -524,8 +524,11 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
         return Ok(true);
     }
     if let ObservationBody::CounterSet(sample) = &row.body
-        && <dyn crate::engines::NativeEngineSpec>::claimed_counter_set_owner(sample, row.source.as_str())
-            .is_some_and(|owner| owner != source.target.engine())
+        && !<dyn crate::engines::NativeEngineSpec>::counter_set_fits_owner(
+            sample,
+            row.source.as_str(),
+            &source.target.engine(),
+        )
     {
         return Ok(false);
     }
@@ -535,11 +538,7 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
         return Ok(accepted);
     }
     Ok(match &row.body {
-        ObservationBody::CounterSet(sample) => {
-            sample.is_valid()
-                && <dyn crate::engines::NativeEngineSpec>::claimed_counter_set_owner(sample, row.source.as_str())
-                    .is_none_or(|owner| owner == source.target.engine())
-        }
+        ObservationBody::CounterSet(sample) => sample.is_valid(),
         ObservationBody::OperationalSpace(_) => false,
         ObservationBody::Sequence(_) => {
             matches!(dataset, Some(SnapshotDataset::Operational | SnapshotDataset::Sequences))

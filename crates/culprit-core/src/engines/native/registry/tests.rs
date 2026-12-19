@@ -66,3 +66,39 @@ fn duplicate_ids_and_ambiguous_source_claims_are_distinct_from_absence() {
     assert!(matches!(builtin().claimant(|_| false), Ok(None)));
     assert!(builtin().claimant(|_| true).is_err());
 }
+
+#[test]
+fn a_mixed_counter_set_is_invalid_during_owner_collection_even_before_sample_validation() {
+    use culprit_model::{
+        MeasurementScope, OwnerVisitor, OwnerWalkError,
+        identity::NativeIdentity,
+        native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
+    };
+
+    let scope = MeasurementScope::Server;
+    let counters = NativeCounterSet {
+        ratios: Vec::new(),
+        ratio_gaps: Vec::new(),
+        identity: NativeIdentity::new("sample"),
+        scope,
+        counters: vec![NativeCounterSample::gauge(
+            "active",
+            1,
+            CounterUnit::Count,
+            scope,
+            "sys.dm_os_schedulers",
+            "active",
+        )],
+        properties: Default::default(),
+    };
+    let mut observation = crate::Observation::sample(
+        "independent",
+        counters.key().unwrap(),
+        crate::ObservationBody::CounterSet(Box::new(counters)),
+    );
+    let owners = OwnerVisitor::collect(&observation).unwrap();
+    assert_eq!(owners.owners(), &[culprit_portable_roster::engine_ids::MSSQL]);
+    observation.source = culprit_mysql_knowledge::thread_pool::MARIADB_THREAD_POOL_GROUPS.into();
+    assert!(matches!(OwnerVisitor::collect(&observation), Err(OwnerWalkError::InvalidContext)));
+    assert!(!observation.is_valid_sample());
+}

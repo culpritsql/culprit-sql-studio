@@ -60,7 +60,7 @@ fn explain_rows<'a>(
 fn single_claimed_source_owner(sources: &[culprit_model::StateSourceCoverage]) -> Option<EngineId> {
     let mut single: Option<EngineId> = None;
     for source in sources {
-        let claimed = <dyn crate::NativeEngineSpec>::claimed_replication_view_owner(&source.source)?;
+        let claimed = <dyn crate::NativeEngineSpec>::claimed_replication_view_owner(&source.source).ok()??;
         if let Some(existing) = &single {
             if *existing != claimed {
                 return None;
@@ -76,7 +76,7 @@ fn row_owner(target_owner: Option<&EngineId>, row: &ReplicationObservation) -> O
     if let Some(owner) = target_owner {
         return Some(owner.clone());
     }
-    if let Some(owner) = <dyn crate::NativeEngineSpec>::claimed_replication_view_owner(&row.source) {
+    if let Some(owner) = <dyn crate::NativeEngineSpec>::claimed_replication_view_owner(&row.source).ok()? {
         return Some(owner);
     }
     let claims = OwnerVisitor::collect(&row.fact).ok()?;

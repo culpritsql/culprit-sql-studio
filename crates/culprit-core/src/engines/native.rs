@@ -959,12 +959,12 @@ impl dyn NativeEngineSpec {
         registry::builtin().entries().any(|owner| owner.spec.claims_scoped_sample_history_source(source))
     }
 
-    pub(crate) fn claimed_replication_view_owner(source: &str) -> Option<culprit_model::EngineId> {
+    pub(crate) fn claimed_replication_view_owner(
+        source: &str,
+    ) -> culprit_model::OwnerWalkResult<Option<culprit_model::EngineId>> {
         registry::builtin()
             .claimant(|spec| spec.claims_replication_view(source))
-            .ok()
-            .flatten()
-            .map(|entry| entry.id().clone())
+            .map(|owner| owner.map(|entry| entry.id().clone()))
     }
 
     pub(crate) fn any_engine_requires_replication_fact(source: &str) -> bool {
@@ -994,12 +994,18 @@ impl dyn NativeEngineSpec {
     pub(crate) fn claimed_counter_set_owner(
         sample: &culprit_model::native_counters::NativeCounterSet,
         source: &str,
-    ) -> Option<culprit_model::EngineId> {
+    ) -> culprit_model::OwnerWalkResult<Option<culprit_model::EngineId>> {
         registry::builtin()
             .claimant(|spec| spec.claims_counter_set(sample, source))
-            .ok()
-            .flatten()
-            .map(|entry| entry.id().clone())
+            .map(|owner| owner.map(|entry| entry.id().clone()))
+    }
+
+    pub(crate) fn counter_set_fits_owner(
+        sample: &culprit_model::native_counters::NativeCounterSet,
+        source: &str,
+        expected: &culprit_model::EngineId,
+    ) -> bool {
+        Self::claimed_counter_set_owner(sample, source).is_ok_and(|owner| owner.is_none_or(|id| id == *expected))
     }
 
     pub(crate) fn portable_counter_set_is_valid(
