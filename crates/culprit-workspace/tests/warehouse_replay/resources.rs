@@ -266,6 +266,22 @@ fn request() -> PublishedResourceRequest {
 }
 
 #[tokio::test]
+async fn discovery_resizes_the_metadata_page_to_the_remaining_response_bytes() {
+    let archive = Archive::single().await;
+    let expected = archive.read().await.unwrap();
+    let bytes = expected.archive_work.response_bytes;
+    let cancellation = &archive.store.cancellation;
+    let budget = EvidenceReadBudget { max_bytes: bytes, page_bytes: bytes.try_into().unwrap(), ..Default::default() };
+    let exact = archive.service.resources(&request(), budget, cancellation).await.unwrap();
+    assert_eq!(exact.resources.len(), 1);
+    assert_eq!(exact.archive_work.response_bytes, bytes);
+
+    let short = EvidenceReadBudget { max_bytes: bytes - 1, page_bytes: budget.page_bytes - 1, ..budget };
+    let error = archive.service.resources(&request(), short, cancellation).await.unwrap_err();
+    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+}
+
+#[tokio::test]
 async fn resources_paginate_real_originals_without_merging_native_members_epochs_or_incarnations() {
     let mut cases = crate::capture_fixtures::source_partitions::replica_activity_evidence_cases();
     cases.truncate(3);

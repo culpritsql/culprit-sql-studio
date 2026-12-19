@@ -1,7 +1,7 @@
 //! List authenticated published observations without a source database, native factory or current identity.
 use super::{
-    ArchiveDomain, EvidenceService, EvidenceSession, capacity,
-    session::{MetadataAccounting, ReadFence, SessionUsage, add_metrics, deduct},
+    ArchiveDomain, EvidenceService, EvidenceSession,
+    session::{MetadataAccounting, ReadFence, SessionUsage},
     target,
 };
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
@@ -112,8 +112,7 @@ async fn discover<D: ArchiveDomain>(
     };
     fence.check()?;
     let page = service.reader.resource_candidates(&service.contract, &request, budget).await?;
-    let mut remaining = deduct(budget, &page.metrics)?;
-    let mut metrics = page.metrics;
+    let mut usage = SessionUsage { metrics: page.metrics, candidate_rows: page.charged_candidate_rows };
     let mut resources = Vec::new();
     let mut selected_metadata = Vec::new();
     let mut gaps = Vec::new();
@@ -141,16 +140,10 @@ async fn discover<D: ArchiveDomain>(
             gaps.push(PublishedResourceGap::AcquisitionClockBoundary);
             continue;
         }
-        let mut metadata_budget = remaining;
-        metadata_budget.max_proof_bytes = metadata_budget
-            .max_proof_bytes
-            .checked_sub(accounting.work()?.bytes)
-            .filter(|bytes| *bytes > 0)
-            .ok_or_else(capacity)?;
+        let metadata_budget = usage.next_read(budget, &accounting)?;
         fence.check()?;
         let metadata = service.reader.read_metadata(&range, metadata_budget).await?;
-        remaining = deduct(remaining, metadata.metrics())?;
-        add_metrics(&mut metrics, metadata.metrics())?;
+        usage.record(metadata.metrics())?;
         if !metadata.is_read_complete() {
             gaps.push(PublishedResourceGap::NotPublished);
             continue;
@@ -162,7 +155,7 @@ async fn discover<D: ArchiveDomain>(
         gaps.push(PublishedResourceGap::MoreCandidates);
     }
     let metadata_work = accounting.work()?;
-    metrics.proof_bytes = metrics.proof_bytes.checked_add(metadata_work.bytes).ok_or_else(capacity)?;
+    usage.include_metadata(metadata_work.bytes)?;
     let report = PublishedResources {
         as_of: selection.as_of.clone(),
         window: selection.window.clone(),
@@ -170,14 +163,11 @@ async fn discover<D: ArchiveDomain>(
         next: page.next,
         discovery_complete: gaps.is_empty(),
         gaps,
-        candidate_rows: page.charged_candidate_rows,
-        archive_work: read_metrics(&metrics),
+        candidate_rows: usage.candidate_rows,
+        archive_work: read_metrics(&usage.metrics),
         recovery_metadata_reads: metadata_work.reads,
     };
-    Ok((
-        SelectedPublications { report, metadata: selected_metadata },
-        SessionUsage { metrics, candidate_rows: page.charged_candidate_rows },
-    ))
+    Ok((SelectedPublications { report, metadata: selected_metadata }, usage))
 }
 fn project<D: ArchiveDomain>(
     hint: &PublishedResourceHint,

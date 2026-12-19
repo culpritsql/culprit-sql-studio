@@ -2,7 +2,7 @@
 use super::{
     ArchiveDomain, EvidenceReadPermit, EvidenceService, EvidenceSession, capacity, integrity as invalid,
     resources::native_bounds,
-    session::{MetadataAccounting, ReadFence, SessionUsage, add_metrics, deduct},
+    session::{MetadataAccounting, ReadFence, SessionUsage},
     target,
 };
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -150,8 +150,7 @@ async fn evaluate_fleet<D: ArchiveDomain>(
     }
     fence.check()?;
     let page = service.reader.fleet_candidates(&service.contract, &query, budget).await?;
-    let mut remaining = deduct(budget, &page.metrics)?;
-    let mut metrics = page.metrics;
+    let mut usage = SessionUsage { metrics: page.metrics, candidate_rows: page.charged_candidate_rows };
     let mut originals = Vec::new();
     let mut gaps = Vec::new();
 
@@ -172,19 +171,13 @@ async fn evaluate_fleet<D: ArchiveDomain>(
             gaps.push(WarehouseFleetGap::AcquisitionClockBoundary);
             continue;
         }
-        let mut step_budget = remaining;
-        step_budget.max_proof_bytes = step_budget
-            .max_proof_bytes
-            .checked_sub(accounting.work()?.bytes)
-            .filter(|bytes| *bytes > 0)
-            .ok_or_else(capacity)?;
+        let step_budget = usage.next_read(budget, &accounting)?;
         fence.check()?;
         let original = if range.manifest().source.observation_envelope().diagnosis().is_some() {
             let families =
                 [EvidenceFamily::DerivedIncidents, EvidenceFamily::DerivedFindings, EvidenceFamily::DerivedChanges];
             let capture = service.reader.read_capture(&range, &families, step_budget, None).await?;
-            remaining = deduct(remaining, capture.metrics())?;
-            add_metrics(&mut metrics, capture.metrics())?;
+            usage.record(capture.metrics())?;
             if capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::NotPublished) {
                 gaps.push(WarehouseFleetGap::NotPublished);
                 continue;
@@ -198,8 +191,7 @@ async fn evaluate_fleet<D: ArchiveDomain>(
             FleetOriginal::Derived(capture)
         } else {
             let metadata = service.reader.read_metadata(&range, step_budget).await?;
-            remaining = deduct(remaining, metadata.metrics())?;
-            add_metrics(&mut metrics, metadata.metrics())?;
+            usage.record(metadata.metrics())?;
             if !metadata.is_read_complete() {
                 gaps.push(WarehouseFleetGap::NotPublished);
                 continue;
@@ -221,8 +213,7 @@ async fn evaluate_fleet<D: ArchiveDomain>(
     if page.next.is_some() {
         gaps.push(WarehouseFleetGap::MoreCandidates);
     }
-    let metadata_work = accounting.work()?;
-    metrics.proof_bytes = metrics.proof_bytes.checked_add(metadata_work.bytes).ok_or_else(capacity)?;
+    usage.include_metadata(accounting.work()?.bytes)?;
 
     let mut owners = OriginalOwners::default();
     for (_, _, original) in &originals {
@@ -255,8 +246,8 @@ async fn evaluate_fleet<D: ArchiveDomain>(
         next: page.next,
         discovery_complete: gaps.is_empty(),
         gaps,
-        candidate_rows: page.charged_candidate_rows,
-        archive_work: read_metrics(&metrics),
+        candidate_rows: usage.candidate_rows,
+        archive_work: read_metrics(&usage.metrics),
         qualifications,
         collector_targets: None,
     };
@@ -265,7 +256,7 @@ async fn evaluate_fleet<D: ArchiveDomain>(
         JsonSizeError::Serialization => DeliveryProblem::Integrity.error(),
     })?;
     fence.check()?;
-    Ok((report, SessionUsage { metrics, candidate_rows: page.charged_candidate_rows }))
+    Ok((report, usage))
 }
 
 fn project_derived<D: ArchiveDomain>(

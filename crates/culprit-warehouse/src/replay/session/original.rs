@@ -51,12 +51,7 @@ impl<'a, D: ArchiveDomain> OriginalRead<'a, D> {
         F: FnOnce(&'a EvidenceService<D>, CommittedRange<D>, TypedRecoveryReader<D>, EvidenceReadBudget) -> Reading,
         Reading: Future<Output = Result<(T, EvidenceReadMetrics)>>,
     {
-        let mut budget = self.budget;
-        budget.max_proof_bytes = budget
-            .max_proof_bytes
-            .checked_sub(self.accounting.work()?.bytes)
-            .filter(|remaining| *remaining > 0)
-            .ok_or_else(capacity)?;
+        let budget = super::prepare_budget(self.budget, self.accounting.work()?.bytes)?;
         self.fence.check()?;
         let range = self.range.ok_or_else(|| DeliveryProblem::NotReady.error())?;
         let (result, mut metrics) = read(self.service, range, self.recovery, budget).await?;

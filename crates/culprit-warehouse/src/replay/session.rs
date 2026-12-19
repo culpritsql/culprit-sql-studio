@@ -260,10 +260,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         Reading: Future<Output = std::result::Result<(T, SessionUsage), E>>,
     {
         // Failed or cancelled work may have consumed an unreturned response. Its allowance cannot be renewed.
-        let mut budget = self.remaining.take().ok_or_else(capacity)?;
-        budget.page_rows = budget.page_rows.min(budget.max_rows);
-        budget.page_bytes = u64::from(budget.page_bytes).min(budget.max_bytes) as u32;
-        budget.validate()?;
+        let budget = prepare_budget(self.remaining.take().ok_or_else(capacity)?, 0)?;
         validate(budget)?;
         if Instant::now() >= self.deadline {
             return Err(CollectionStop::TimedOut.error().into());
@@ -284,8 +281,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         if self.cancellation.is_cancelled() {
             return Err(CollectionStop::Cancelled.error().into());
         }
-        let mut remaining = deduct(budget, &used.metrics)?;
-        remaining.max_rows = remaining.max_rows.checked_sub(used.candidate_rows).ok_or_else(capacity)?;
+        let remaining = used.remaining(budget)?;
         add_metrics(&mut self.metrics, &used.metrics)?;
         self.remaining = Some(remaining);
         Ok(result)
@@ -314,19 +310,49 @@ pub(super) struct SessionUsage {
     pub(super) candidate_rows: u32,
 }
 
-pub(super) fn deduct(mut budget: EvidenceReadBudget, used: &EvidenceReadMetrics) -> Result<EvidenceReadBudget> {
-    budget.max_rows = budget.max_rows.checked_sub(used.selected_rows).ok_or_else(capacity)?;
-    budget.max_queries = budget.max_queries.checked_sub(used.queries).ok_or_else(capacity)?;
-    budget.max_bytes = budget.max_bytes.checked_sub(used.response_bytes).ok_or_else(capacity)?;
-    budget.max_proof_bytes = budget.max_proof_bytes.checked_sub(used.proof_bytes).ok_or_else(capacity)?;
-    if let Some(recovery) = &mut budget.recovery_payloads {
-        recovery.max_objects = recovery.max_objects.checked_sub(used.recovery_objects).ok_or_else(capacity)?;
-        recovery.max_bytes = recovery.max_bytes.checked_sub(used.recovery_bytes).ok_or_else(capacity)?;
+impl SessionUsage {
+    fn remaining(&self, mut budget: EvidenceReadBudget) -> Result<EvidenceReadBudget> {
+        let used = &self.metrics;
+        let rows = used.selected_rows.checked_add(self.candidate_rows).ok_or_else(capacity)?;
+        budget.max_rows = budget.max_rows.checked_sub(rows).ok_or_else(capacity)?;
+        budget.max_queries = budget.max_queries.checked_sub(used.queries).ok_or_else(capacity)?;
+        budget.max_bytes = budget.max_bytes.checked_sub(used.response_bytes).ok_or_else(capacity)?;
+        budget.max_proof_bytes = budget.max_proof_bytes.checked_sub(used.proof_bytes).ok_or_else(capacity)?;
+        if let Some(recovery) = &mut budget.recovery_payloads {
+            recovery.max_objects = recovery.max_objects.checked_sub(used.recovery_objects).ok_or_else(capacity)?;
+            recovery.max_bytes = recovery.max_bytes.checked_sub(used.recovery_bytes).ok_or_else(capacity)?;
+        }
+        Ok(budget)
     }
+
+    /// Discovery includes the look-ahead candidate. Every following read shares what remains of this action.
+    pub(super) fn next_read(
+        &self,
+        budget: EvidenceReadBudget,
+        accounting: &MetadataAccounting,
+    ) -> Result<EvidenceReadBudget> {
+        prepare_budget(self.remaining(budget)?, accounting.work()?.bytes)
+    }
+
+    pub(super) fn record(&mut self, metrics: &EvidenceReadMetrics) -> Result<()> {
+        add_metrics(&mut self.metrics, metrics)
+    }
+
+    pub(super) fn include_metadata(&mut self, bytes: u64) -> Result<()> {
+        self.metrics.proof_bytes = self.metrics.proof_bytes.checked_add(bytes).ok_or_else(capacity)?;
+        Ok(())
+    }
+}
+
+fn prepare_budget(mut budget: EvidenceReadBudget, metadata_bytes: u64) -> Result<EvidenceReadBudget> {
+    budget.page_rows = budget.page_rows.min(budget.max_rows);
+    budget.page_bytes = u64::from(budget.page_bytes).min(budget.max_bytes) as u32;
+    budget.max_proof_bytes = budget.max_proof_bytes.checked_sub(metadata_bytes).ok_or_else(capacity)?;
+    budget.validate()?;
     Ok(budget)
 }
 
-pub(super) fn add_metrics(total: &mut EvidenceReadMetrics, used: &EvidenceReadMetrics) -> Result<()> {
+fn add_metrics(total: &mut EvidenceReadMetrics, used: &EvidenceReadMetrics) -> Result<()> {
     macro_rules! add { ($($field:ident),+) => { $(total.$field = total.$field.checked_add(used.$field).ok_or_else(capacity)?;)+ }; }
     add!(selected_rows, queries, pages, returned_rows, response_bytes, proof_bytes, recovery_objects, recovery_bytes);
     Ok(())

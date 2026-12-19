@@ -46,6 +46,7 @@ pub struct ReadOnlyStore {
     publications: BTreeMap<String, Vec<Value>>,
     fleet_lookahead: Option<Vec<Value>>,
     fleet_queries: AtomicUsize,
+    row_queries: AtomicUsize,
 }
 impl<F: FixtureBinding> ReadOnlyFixture<F> {
     /// Build a deliberately misbound original for rejection tests only.
@@ -275,6 +276,7 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
                 publications,
                 fleet_lookahead: None,
                 fleet_queries: AtomicUsize::new(0),
+                row_queries: AtomicUsize::new(0),
             }),
         }
     }
@@ -296,6 +298,9 @@ impl<F: FixtureBinding> ReadOnlyFixture<F> {
 impl ReadOnlyStore {
     pub fn fleet_queries(&self) -> usize {
         self.fleet_queries.load(Ordering::SeqCst)
+    }
+    pub fn row_queries(&self) -> usize {
+        self.row_queries.load(Ordering::SeqCst)
     }
 }
 
@@ -327,6 +332,7 @@ impl AnalyticalReadStore for ReadOnlyStore {
         until: usize,
         _: usize,
     ) -> Result<AnalyticalReadPage> {
+        self.row_queries.fetch_add(1, Ordering::SeqCst);
         let rows = self.rows.get(batch).unwrap()[after..until].to_vec();
         let response_bytes = serde_json::to_vec(&rows).unwrap().len();
         Ok(AnalyticalReadPage { rows, response_bytes })

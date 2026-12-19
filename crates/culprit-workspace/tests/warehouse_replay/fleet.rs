@@ -138,6 +138,28 @@ async fn fleet_admits_the_typed_claims_of_an_admitted_derived_header() {
 }
 
 #[tokio::test]
+async fn fleet_charges_candidates_and_resizes_the_page_before_fetching_derived_rows() {
+    let (source, records) = derived_diagnosis_evidence_cases().remove(0);
+    let selected = records.len() as u32;
+    let fixture =
+        ReadOnlyFixture::capture_at(source, records, 880_014, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
+    let service = service(&fixture, culprit_portable_roster::builtin_roster());
+    let request = WarehouseFleetRequest { as_of: "2020-01-01T12:10:00Z".into(), ..Default::default() };
+    let cancellation = CancellationToken::new();
+    let budget = EvidenceReadBudget { max_rows: selected, ..EvidenceService::fleet_budget() };
+    let error = service.fleet(&request, budget, &cancellation).await.unwrap_err();
+    assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+    assert_eq!(fixture.store.fleet_queries(), 1);
+    assert_eq!(fixture.store.row_queries(), 0, "a candidate already used one of the selected rows");
+
+    let fits = EvidenceReadBudget { max_rows: selected + 1, max_bytes: u64::from(budget.page_bytes), ..budget };
+    let report = service.fleet(&request, fits, &cancellation).await.unwrap();
+    assert_eq!(report.candidate_rows, 1);
+    assert_eq!(report.archive_work.selected_rows, selected);
+    assert!(fixture.store.row_queries() > 0);
+}
+
+#[tokio::test]
 async fn fleet_authenticates_derived_diagnoses_and_detects_staleness() {
     let (source, records) = derived_diagnosis_evidence_cases().remove(0);
     let fixture =
