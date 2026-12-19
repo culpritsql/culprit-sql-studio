@@ -12,7 +12,10 @@ import type { SignInEvent } from "../src/gen/SignInEvent";
 type Call = { command: string; args: Record<string, unknown> };
 type Harness = { calls: Call[]; unexpected: string[]; approvals: ApprovalRequest[]; signIn: (event: SignInEvent) => number };
 declare global {
-  interface Window { desktopTransport: Harness }
+  interface Window {
+    desktopTransport: Harness;
+    waitForSavedConnections?: () => Promise<void>;
+  }
 }
 
 function fixture<T>(path: string): T {
@@ -70,7 +73,10 @@ async function openDesktop(page: Page, options: { environment?: ConnectionInfo["
           callbacks.delete(Number(args.eventId));
           return;
         case "set_language": return true;
-        case "connections": return [connection];
+        case "connections":
+          await window.waitForSavedConnections?.();
+          return [connection];
+        case "parse_connection": throw { code: "invalid_input", message: "Incomplete draft", hint: null };
         case "pending_approvals":
           if (failHeartbeat) {
             failHeartbeat = false;
@@ -156,6 +162,33 @@ test("Desktop startup loads the selected report and removes a mark through its o
   expect(first("dashboard")).toEqual({ name, reportId: snapshot.id, windowMinutes: 10080 });
   expect(first("dashboard_live")).toEqual({ name, reportId: snapshot.id, binding: "saved binding" });
   expect(first("unmark")).toEqual({ name, id: "Deploy:Blue" });
+  await verifyDesktop();
+});
+
+test("An untouched desktop restores the last selected connection after a restart", async ({ page }) => {
+  const verifyDesktop = await openDesktop(page);
+  await page.reload();
+  await expect(page.locator('[data-tile="now"]')).toBeVisible();
+  expect(await page.evaluate(() => window.desktopTransport.calls.filter(({ command }) => command === "scan"))).toHaveLength(1);
+  await verifyDesktop();
+});
+
+test("A late startup connection list cannot replace a new draft or start an unwanted scan", async ({ page }) => {
+  const verifyDesktop = await openDesktop(page);
+  const saved = Promise.withResolvers<void>();
+  await page.exposeFunction("waitForSavedConnections", () => saved.promise);
+  const input = page.getByLabel("Connection string", { exact: true });
+  try {
+    await page.reload();
+    await page.getByRole("button", { name: /^Connect a database/ }).click();
+    await input.fill("orders");
+    await expect(page.getByText("Incomplete draft")).toBeVisible();
+  } finally {
+    saved.resolve();
+  }
+  await expect(page.getByRole("complementary").getByRole("button", { name: /^mssql-demo \d+$/ })).toBeVisible();
+  await expect(input).toHaveValue("orders");
+  expect(await page.evaluate(() => window.desktopTransport.calls.map(({ command }) => command))).not.toContain("scan");
   await verifyDesktop();
 });
 

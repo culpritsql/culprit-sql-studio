@@ -1,4 +1,4 @@
-import { admitEngine, evidencePresentation } from "./lib/engines";
+import { evidencePresentation } from "./lib/engines";
 import { deferredView } from "./components/deferredView";
 import { EngineBoundary, EngineRefusal } from "./components/EngineBoundary";
 import { t, useLanguage } from "./lib/i18n";
@@ -15,13 +15,13 @@ import { WindowPicker } from "./components/WindowPicker";
 import { PopulationPicker } from "./components/PopulationPicker";
 import { editorScope } from "./lib/editor-tabs";
 import { connectionDraftKey } from "./lib/saved-target";
-import { lastConnection } from "./lib/report-preferences";
+import { startWorkspace } from "./lib/workspace-startup";
 import { ago, when, windowSpan } from "./lib/format";
 import { keys } from "./lib/keys";
 import { environmentLabel } from "./lib/environments";
 import { useHotkeys } from "./lib/hotkeys";
 import { installPlanPaste } from "./lib/plans";
-import { currentReport, getState, loadArchives, loadConnections, notifyError, onScanFailureDisplay, openConnection, scan, showConnections, useStore, type View } from "./lib/store";
+import { currentReport, getState, notifyError, onScanFailureDisplay, scan, showConnections, useStore, type View } from "./lib/store";
 import { canComparePeriods, openChanges, openView, rescanCurrent, setPalette } from "./lib/navigation";
 import { Spinner } from "./components/ui/Spinner";
 import { Connections } from "./views/Connections";
@@ -40,9 +40,15 @@ const Queries = deferredView(() => import("./views/Queries"));
 const Schema = deferredView(() => import("./views/Schema"));
 const Editor = deferredView(() => import("./views/Editor"));
 // Where a connection opens; its skeleton (and stylesheet) are in the main bundle so the grid never jumps.
-const Dashboard = deferredView(() => import("./views/Dashboard"));
+const loadDashboard = () => import("./views/Dashboard");
+const Dashboard = deferredView(loadDashboard);
 const Archives = deferredView(() => import("./views/Archives"));
 const Plans = deferredView(() => import("./views/Plans"));
+
+// Preload alongside the saved report. The deferred view owns retry and failure presentation.
+function preloadDashboard() {
+  void loadDashboard().catch(() => {});
+}
 
 function viewTitle(view: View): string {
   switch (view) {
@@ -83,25 +89,11 @@ export function App() {
   useEffect(() => installPlanPaste(() => getState().view), []);
   useEffect(() => isArchiveWeb() ? undefined : startUpdateChecks(), []);
   useEffect(() => {
-    // Archive web starts in Archives, whose directory read also populates the sidebar.
-    if (isArchiveWeb()) return;
-    void loadArchives();
-    let cancelled = false;
-    loadConnections().then(() => {
-      if (cancelled || getState().active !== null || getState().view !== "connections") return;
-      const connection = lastConnection(getState().connections);
-      if (connection) {
-        // The dashboard is where it opens: fetch its code alongside the cached report, not after it.
-        if (admitEngine(connection.engine)) void import("./views/Dashboard").catch(() => {});
-        return openConnection(connection.name);
-      }
-    }, (error) => {
-      const failure = errorMessage(error);
-      if (!cancelled && !failure.hint) notifyError(failure);
-    }).catch((error) => {
-      if (!cancelled) notifyError(errorMessage(error));
+    const startup = new AbortController();
+    void startWorkspace(startup.signal, preloadDashboard).catch((error) => {
+      if (!startup.signal.aborted) notifyError(errorMessage(error));
     });
-    return () => { cancelled = true; };
+    return () => startup.abort();
   }, []);
 
   useHotkeys({

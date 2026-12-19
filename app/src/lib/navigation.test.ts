@@ -9,7 +9,7 @@ import {
 import { queryLinks } from "./query-navigation";
 import { takePlanRead } from "./query-plan-reads";
 import { savedConnectionRouteKey } from "./saved-connection-route";
-import { getState, openArchive, setState, showConnections, switchToConnection, workspaceOf } from "./store";
+import { closeConnectionsPanel, getState, openArchive, setState, showConnections, switchToConnection, workspaceOf } from "./store";
 
 const shop = partial<ConnectionInfo>({ name: "shop", host: "db", engine: "postgres", preference_scope: "first" });
 const report = partial<Report>({
@@ -28,6 +28,20 @@ beforeEach(() => {
   });
 });
 afterEach(() => setState(before));
+
+test("sidebar and home share one form and a late close cannot dismiss another form or reopen Connections", () => {
+  showConnections("new");
+  showConnections();
+  expect(getState().connectionsPanel).toBe("new");
+  showConnections("aws");
+  closeConnectionsPanel("new");
+  expect(getState().connectionsPanel).toBe("aws");
+  openView("plans");
+  closeConnectionsPanel("aws");
+  expect(getState()).toMatchObject({ view: "plans", connectionsPanel: null });
+  showConnections();
+  expect(getState().connectionsPanel).toBeNull();
+});
 
 test("Live tab navigation updates the current view and refuses unavailable destinations", () => {
   openLive("sessions");

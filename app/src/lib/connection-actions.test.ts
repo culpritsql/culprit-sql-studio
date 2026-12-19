@@ -11,8 +11,9 @@ import { connectionDraftKey, savedConnectionTarget } from "./saved-target";
 import { DEFAULT_WINDOW, forgetReportPreferences, lastConnection, rememberedPopulation, rememberedWindow, rememberLast, rememberReportView } from "./report-preferences";
 import { DemoSshTargets } from "./demo-ssh";
 import { dismissalScope } from "./dismissals";
-import { editorScope } from "./editor-tabs";
-import { getState, currentReport, loadConnections, prepareScan, recordConnectionRename, recordSsh, removeConnection, renameConnection, reread, setState, showCommittedEdit } from "./store";
+import { EditorTabStorage, editorScope } from "./editor-tabs";
+import { startWorkspace } from "./workspace-startup";
+import { closeConnectionsPanel, getState, currentReport, loadConnections, openArchive, prepareScan, recordConnectionRename, recordSsh, removeConnection, renameConnection, reread, setState, showCommittedEdit, showConnections } from "./store";
 
 const shop = partial<ConnectionInfo>({
   name: "shop", host: "db", engine: "postgres", preference_scope: "first",
@@ -240,6 +241,31 @@ test("saved edits and probes send only the selected alias and scope as their tar
   ]);
 });
 
+test("a superseded empty list cannot confirm a failed removal or erase the open editor", async () => {
+  const client = await api();
+  const original = { removeConnection: client.removeConnection, connections: client.connections };
+  const lookup = Promise.withResolvers<void>();
+  const stale = Promise.withResolvers<ConnectionInfo[]>();
+  const editor = new EditorTabStorage(shop, "select 'draft'");
+  expect(editor.write(editor.initial)).toBeNull();
+  rememberLast(shop);
+  try {
+    client.removeConnection = async () => { throw new Error("removal failed"); };
+    client.connections = () => { lookup.resolve(); return stale.promise; };
+    const pending = removeConnection(shop);
+    await lookup.promise;
+    client.connections = async () => [shop];
+    await loadConnections();
+    stale.resolve([]);
+    await expect(pending).rejects.toThrow("removal failed");
+    expect(getState().active).toBe(shop.name);
+    expect(lastConnection([shop])).toBe(shop);
+    expect(new EditorTabStorage(shop, "").initial).toEqual(editor.initial);
+  } finally {
+    Object.assign(client, original);
+  }
+});
+
 test("a delayed removal or rename cannot retire the new owner of a reused alias", async () => {
   const client = await api();
   const original = { removeConnection: client.removeConnection, renameConnection: client.renameConnection, connections: client.connections };
@@ -273,6 +299,45 @@ test("a delayed removal or rename cannot retire the new owner of a reused alias"
     Object.assign(client, original);
   }
 });
+
+const updated = { ...shop, display: "Updated" };
+const interruptedRestores = [
+  { when: "the app unmounts", act: (startup: AbortController) => startup.abort(), expected: shop },
+  { when: "the user visits Archives and returns", act: () => { openArchive(null); showConnections(); }, expected: shop },
+  { when: "the user opens and closes a form", act: () => { showConnections("import"); closeConnectionsPanel("import"); }, expected: shop },
+  { when: "a newer list arrived", act: () => loadConnections(), expected: updated },
+  { when: "the old read fails after a newer list arrived", act: () => loadConnections(), expected: updated, fail: true },
+];
+
+for (const { when, act, expected, fail } of interruptedRestores) {
+  test(`startup leaves the current sidebar selection intact when ${when}`, async () => {
+    const client = await api();
+    const original = client.connections;
+    const requested = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<ConnectionInfo[]>();
+    const startup = new AbortController();
+    let preloads = 0;
+    try {
+      rememberLast(shop);
+      setState({ active: null, connections: [], view: "connections", report: { status: "none" } });
+      client.connections = () => { requested.resolve(); return pending.promise; };
+      const restore = startWorkspace(startup.signal, () => { preloads++; });
+      await requested.promise;
+      client.connections = async () => [updated];
+      await act(startup);
+      if (fail) pending.reject(new Error("superseded"));
+      else pending.resolve([shop]);
+      await restore;
+      expect(preloads).toBe(0);
+      expect(getState()).toMatchObject({
+        active: null, view: "connections", connectionListFailure: null, connectionsPanel: null, toast: null,
+        connections: [expected],
+      });
+    } finally {
+      client.connections = original;
+    }
+  });
+}
 
 test("the startup selection, execution group and windows follow a saved endpoint across renames only", () => {
   const group = { id: "18", qualifiers: { role: "secondary" } };

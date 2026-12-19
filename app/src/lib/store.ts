@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { ChangeRequest } from "../gen/ChangeRequest";
+import type { Cloud } from "../gen/Cloud";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import type { NativeIdentity } from "../gen/NativeIdentity";
 import type { Report } from "../gen/Report";
@@ -32,8 +33,8 @@ export type View = "dashboard" | "overview" | "queries" | "live" | "schema" | "e
 /** How an open archive is browsed: its databases' triage, or the raw published observations. */
 export type ArchiveMode = "fleet" | "publications";
 
-/** A form the Connections home opens on arrival (the sidebar's and the switcher's "Add archive"). */
-export type ConnectionsPanel = "new" | "archive";
+/** The visible form belongs to the Connections home. Its fields stay local to the form. */
+export type ConnectionsPanel = "new" | "archive" | "import" | Cloud;
 
 export type EditorInput =
   | { kind: "new" }
@@ -120,7 +121,13 @@ export function getState(): State {
   return state;
 }
 
-let scanViewVersion = 0;
+let selectionRevision = 0;
+
+/** Leaving and returning to the same screen still retires work started for the earlier selection. */
+export function trackWorkspaceSelection(): () => boolean {
+  const origin = selectionRevision;
+  return () => selectionRevision === origin;
+}
 
 export function setState(patch: Partial<State> | ((s: State) => Partial<State>)): void {
   let next = typeof patch === "function" ? patch(state) : patch;
@@ -147,10 +154,8 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
   // Navigation retires unclaimed effects, not the underlying report refresh or selection history.
   if (viewChanged) next = { palette: false, connectionsPanel: null, ...next };
   if (viewChanged || activeChanged) next = { editorRequest: null, ...next };
-  if (viewChanged || scopeChanged) {
-    next = { schemaRequest: null, ...next };
-    scanViewVersion++;
-  }
+  if (viewChanged || scopeChanged) next = { schemaRequest: null, ...next };
+  if (viewChanged || scopeChanged || next.connectionsPanel !== undefined) selectionRevision++;
   if (scopeChanged) reports.invalidate();
   else if (viewChanged) reports.retireDisplay();
   if (viewChanged
@@ -300,23 +305,26 @@ function sameConnectionTarget(a: ConnectionInfo, b: ConnectionInfo): boolean {
     && a.user === b.user && a.auth === b.auth;
 }
 
-export async function loadConnections(onRefreshFailure?: (error: unknown) => void): Promise<ConnectionInfo[]> {
+/** A superseded read or a handled failure has no fresh list to authorize follow-up actions. */
+export async function loadConnections(onRefreshFailure?: (error: unknown) => void): Promise<ConnectionInfo[] | null> {
   const owns = connectionRequests.start();
   let refreshed: ConnectionInfo[];
   try {
     refreshed = await (await api()).connections();
   } catch (error) {
-    if (owns()) setState({ connectionListFailure: errorMessage(error) });
+    if (!owns()) return null;
+    setState({ connectionListFailure: errorMessage(error) });
     if (!onRefreshFailure) throw error;
     if (owns()) onRefreshFailure(error);
-    return getState().connections;
+    return null;
   }
+  if (!owns()) return null;
   const warnedConnections = new Map(getState().connections.filter((row) => row.save_warning).map((row) => [row.name, row]));
   const connections = refreshed.map((row) => {
     const warned = warnedConnections.get(row.name);
     return warned && sameConnectionTarget(warned, row) ? { ...row, save_warning: warned.save_warning } : row;
   });
-  if (owns()) setState({ connections, connectionListFailure: null });
+  setState({ connections, connectionListFailure: null });
   return connections;
 }
 
@@ -450,9 +458,9 @@ function showsScanFailure(view: View): boolean {
 /** Capture the scan's display owner when the user acts, including when a preflight must finish first. */
 export function prepareScan(name: string, retry?: ScanRecoveryRoute): () => Promise<void> {
   if (isArchiveWeb()) return () => Promise.resolve();
-  const origin = scanViewVersion;
+  const current = trackWorkspaceSelection();
   const visible = showsScanFailure(getState().view);
-  return reports.prepareScan(selection(name), () => visible && origin === scanViewVersion, retry);
+  return reports.prepareScan(selection(name), () => visible && current(), retry);
 }
 
 /** Refresh only the current report session; a stale view cannot start work for a different connection. */
@@ -534,8 +542,8 @@ export function openArchive(archive: WarehouseConnectionRef | null): void {
   setState({ view: "archives", archive, palette: false });
 }
 
-/** Open the Connections home with one of its forms (New connection, Add archive) already open. */
-export function showConnections(panel: ConnectionsPanel | null = null): void {
+/** Choosing the current home again preserves a draft unless a different form was requested. */
+export function showConnections(panel: ConnectionsPanel | null = state.connectionsPanel): void {
   if (isArchiveWeb()) return;
   setState({ view: "connections", connectionsPanel: panel, palette: false });
 }
@@ -546,10 +554,8 @@ export function reselectConnection(): void {
   void loadConnections().catch(() => {});
 }
 
-export function takeConnectionsPanel(panel: ConnectionsPanel): boolean {
-  if (state.view !== "connections" || state.connectionsPanel !== panel) return false;
-  setState({ connectionsPanel: null });
-  return true;
+export function closeConnectionsPanel(panel: ConnectionsPanel): void {
+  if (state.view === "connections" && state.connectionsPanel === panel) setState({ connectionsPanel: null });
 }
 
 export function currentReport(s: State): Report | null {

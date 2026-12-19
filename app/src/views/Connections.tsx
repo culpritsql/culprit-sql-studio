@@ -1,13 +1,12 @@
 import { Archive, Bot, Cloud, Database, Import, LockKeyhole, Plus, Search, ShieldCheck } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Logo } from "../components/Logo";
-import type { Cloud as CloudKind } from "../gen/Cloud";
 import type { ConnectionSaveWarning } from "../gen/ConnectionSaveWarning";
 import { serverName } from "../lib/engines";
 import { environmentLabel, groupByEnvironment } from "../lib/environments";
 import { t } from "../lib/i18n";
 import { connectionDraftKey } from "../lib/saved-target";
-import { useStore, type ConnectionsPanel, takeConnectionsPanel } from "../lib/store";
+import { closeConnectionsPanel, showConnections, useStore, type ConnectionsPanel } from "../lib/store";
 import { AddArchive } from "./archives/AddArchive";
 import { SavedArchives } from "./connections/SavedArchives";
 import { ConnectionCard } from "./connections/ConnectionCard";
@@ -25,13 +24,11 @@ function saveWarning(warning: ConnectionSaveWarning): string {
 
 export function Connections() {
   const connections = useStore((s) => s.connections);
-  const [panel, setPanel] = useState<Panel>("none");
-  const active = panel;
-  // The sidebar's "+" and the switcher's "Add archive" arrive with the form to open.
-  const requested = useStore((s) => s.connectionsPanel);
-  useEffect(() => {
-    if (requested && takeConnectionsPanel(requested)) setPanel(requested);
-  }, [requested]);
+  const active = useStore((s) => s.connectionsPanel);
+  function toggle(panel: ConnectionsPanel) {
+    if (active === panel) closeConnectionsPanel(panel);
+    else showConnections(panel);
+  }
   const firstRun = connections.length === 0;
   const [filter, setFilter] = useState("");
   const q = filter.trim().toLowerCase();
@@ -47,38 +44,38 @@ export function Connections() {
             <p>{t("ui.connections.tagline")}</p>
           </div>
         </div>
-        {firstRun && <FirstRun chosen={active} onChoose={(next) => setPanel(next === active ? "none" : next)} />}
+        {firstRun && <FirstRun chosen={active} onChoose={toggle} />}
         {/* Adding comes first: with many connections, the actions and the form they open stay in view, above the list. */}
         {!firstRun && (
           <div className="conn-actions">
-            <button type="button" className={`btn ${active === "new" || connections.length === 0 ? "primary" : ""}`} onClick={() => setPanel(active === "new" ? "none" : "new")}>
+            <button type="button" className={`btn ${active === "new" ? "primary" : ""}`} onClick={() => toggle("new")}>
               <Plus size={14} /> {t("ui.connections.new")}
             </button>
-            <button type="button" className={`btn ${active === "azure" ? "primary" : ""}`} onClick={() => setPanel(active === "azure" ? "none" : "azure")} title={t("ui.connections.from_azure_title")}>
+            <button type="button" className={`btn ${active === "azure" ? "primary" : ""}`} onClick={() => toggle("azure")} title={t("ui.connections.from_azure_title")}>
               <Cloud size={14} /> {t("ui.connections.from_azure")}
             </button>
-            <button type="button" className={`btn ${active === "aws" ? "primary" : ""}`} onClick={() => setPanel(active === "aws" ? "none" : "aws")} title={t("ui.connections.from_aws_title")}>
+            <button type="button" className={`btn ${active === "aws" ? "primary" : ""}`} onClick={() => toggle("aws")} title={t("ui.connections.from_aws_title")}>
               <Cloud size={14} /> {t("ui.connections.from_aws")}
             </button>
-            <button type="button" className={`btn ${active === "import" ? "primary" : ""}`} onClick={() => setPanel(active === "import" ? "none" : "import")} title={t("ui.connections.import_title")}>
+            <button type="button" className={`btn ${active === "import" ? "primary" : ""}`} onClick={() => toggle("import")} title={t("ui.connections.import_title")}>
               <Import size={14} /> {t("ui.connections.import")}
             </button>
-            <button type="button" className={`btn ${active === "archive" ? "primary" : ""}`} onClick={() => setPanel(active === "archive" ? "none" : "archive")} title={t("ui.archives.intro")}>
+            <button type="button" className={`btn ${active === "archive" ? "primary" : ""}`} onClick={() => toggle("archive")} title={t("ui.archives.intro")}>
               <Archive size={14} /> {t("ui.archives.add")}
             </button>
           </div>
         )}
         {firstRun && active !== "archive" && (
-          <button type="button" className="btn ghost conn-add-archive" onClick={() => setPanel("archive")}>
+          <button type="button" className="btn ghost conn-add-archive" onClick={() => showConnections("archive")}>
             <Archive size={14} /> {t("ui.archives.add")}
           </button>
         )}
-        {active !== "none" && (
+        {active && (
           <div className="conn-panel">
-            {active === "new" && <NewConnectionForm onDone={() => setPanel("none")} canCancel />}
-            {(active === "azure" || active === "aws") && <DiscoverPanel key={active} cloud={active} onDone={() => setPanel("none")} />}
-            {active === "import" && <ImportPanel onDone={() => setPanel("none")} />}
-            {active === "archive" && <AddArchive onCancel={() => setPanel("none")} />}
+            {active === "new" && <NewConnectionForm onDone={() => closeConnectionsPanel(active)} canCancel />}
+            {(active === "azure" || active === "aws") && <DiscoverPanel key={active} cloud={active} onDone={() => closeConnectionsPanel(active)} />}
+            {active === "import" && <ImportPanel onDone={() => closeConnectionsPanel(active)} />}
+            {active === "archive" && <AddArchive onCancel={() => closeConnectionsPanel(active)} />}
           </div>
         )}
         {connections.map(({ name, save_warning }) => save_warning && (
@@ -109,9 +106,7 @@ export function Connections() {
   );
 }
 
-type Panel = "none" | "import" | CloudKind | ConnectionsPanel;
-
-function firstRunTiles(): { panel: Exclude<Panel, "none">; icon: ReactNode; title: string; text: string }[] {
+function firstRunTiles(): { panel: ConnectionsPanel; icon: ReactNode; title: string; text: string }[] {
   return [
     { panel: "new", icon: <Database size={18} />, title: t("ui.connections.first_run.new_title"), text: t("ui.connections.first_run.new_text") },
     { panel: "azure", icon: <Cloud size={18} />, title: t("ui.connections.first_run.azure_title"), text: t("ui.connections.first_run.azure_text") },
@@ -121,7 +116,7 @@ function firstRunTiles(): { panel: Exclude<Panel, "none">; icon: ReactNode; titl
 }
 
 /** No connections yet: four ways in, and what Culprit promises before anyone types a password. */
-function FirstRun({ chosen, onChoose }: { chosen: Panel; onChoose: (panel: Exclude<Panel, "none">) => void }) {
+function FirstRun({ chosen, onChoose }: { chosen: ConnectionsPanel | null; onChoose: (panel: ConnectionsPanel) => void }) {
   return (
     <div className="first-run">
       <div className="first-tiles">
