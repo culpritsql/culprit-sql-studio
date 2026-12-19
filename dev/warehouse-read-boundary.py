@@ -10,8 +10,9 @@ from __future__ import annotations
 import argparse
 import copy
 from pathlib import Path
-import tomllib
 import unittest
+
+from boundary_cargo import Workspace as CargoWorkspace
 
 # These services operate on the caller's runtime and do not open sockets or spawn processes.
 RUNTIME_CONSUMERS = ("culprit-admission", "culprit-core", "culprit-driver-stream", "culprit-evidence", "culprit-notify", "culprit-read",
@@ -39,52 +40,13 @@ def selected_adapters(features):
     }
 
 
-class Workspace:
+class Workspace(CargoWorkspace):
+    """Also check source crates outside the declared membership, including test fixtures."""
+
     def __init__(self, root: Path, overlay: Path | None = None):
-        self.root = root
-        self.overlay = overlay
-        workspace = self.load(Path("Cargo.toml"))["workspace"]
-        self.workspace = workspace["dependencies"]
-        self.packages = {}
-        # Include composition roots outside crates/, including the desktop app.
-        patterns = {"crates/**/Cargo.toml"} | {
-            f"{member}/Cargo.toml" for member in workspace.get("members", ())
-        }
-        paths = {
-            path.relative_to(base)
-            for base in (root, overlay) if base is not None
-            for pattern in patterns for path in base.glob(pattern) if path.is_file()
-        }
-        for rel in sorted(paths):
-            manifest = self.load(rel)
-            self.packages[manifest["package"]["name"]] = manifest
-    def load(self, path):
-        selected = self.overlay / path if self.overlay and (self.overlay / path).exists() else self.root / path
-        return tomllib.loads(selected.read_text())
-    def dependencies(self, package, *, include_dev=False):
-        kinds = ("dependencies", "build-dependencies")
-        if include_dev:
-            kinds += ("dev-dependencies",)
-        manifest = self.packages[package]
-        merged = {}
-        # Consider all target conditions. Declarations of one alias can enable different features.
-        for table in (manifest, *manifest.get("target", {}).values()):
-            for kind in kinds:
-                for alias, spec in table.get(kind, {}).items():
-                    spec = {"version": spec} if isinstance(spec, str) else dict(spec)
-                    if spec.get("workspace"):
-                        package_name = spec.get("package")
-                        key = (
-                            package_name
-                            if package_name in self.workspace
-                            else (alias if alias in self.workspace else (package_name or alias))
-                        )
-                        parent = self.workspace[key]
-                        parent = {"version": parent} if isinstance(parent, str) else dict(parent)
-                        features = parent.get("features", []) + spec.get("features", [])
-                        spec = {**parent, **spec, "features": features}
-                    merged.setdefault(alias, []).append(spec)
-        return merged
+        super().__init__(root, overlay)
+        for path in sorted(self.manifest_paths(("crates/**",)) - set(self.manifests.values())):
+            self.add_package(path)
 
     def assert_runtime_features(self):
         """Check direct requests, since a host may legitimately inherit Tokio through culprit-process."""

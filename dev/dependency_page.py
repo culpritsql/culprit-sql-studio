@@ -7,10 +7,11 @@ from pathlib import Path
 import runpy
 import sys
 
+from boundary_cargo import Workspace
+
 DEV = Path(__file__).resolve().parent
 ROOT = DEV.parent
 PAGE = Path("docs/DEPENDENCIES.md")
-Workspace = runpy.run_path(str(DEV / "warehouse-read-boundary.py"))["Workspace"]
 roster = runpy.run_path(str(DEV / "engine-roster.py"))
 
 
@@ -21,28 +22,8 @@ class Package:
     optional: frozenset[str]
 
 
-def member_manifests(workspace: Workspace) -> dict[str, Path]:
-    """Restrict the source checker's broader inventory to declared workspace members."""
-    table = workspace.load(Path("Cargo.toml"))["workspace"]
-
-    def paths(patterns):
-        return {
-            manifest.relative_to(workspace.root)
-            for pattern in patterns
-            for manifest in workspace.root.glob(f"{pattern}/Cargo.toml")
-        }
-
-    members = {}
-    for path in sorted(paths(table["members"]) - paths(table.get("exclude", []))):
-        name = workspace.load(path)["package"]["name"]
-        if name in members:
-            raise ValueError(f"duplicate package {name} in {members[name]} and {path}")
-        members[name] = path
-    return members
-
-
 def dependency_graph(workspace: Workspace) -> dict[str, Package]:
-    members = member_manifests(workspace)
+    members = workspace.manifests
     graph = {}
     for name, manifest in sorted(members.items()):
         required, optional = set(), set()

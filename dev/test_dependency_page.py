@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 import dependency_page as page
+from boundary_cargo import resolved_dependency_entries
 
 
 class DependencyPage(unittest.TestCase):
@@ -73,6 +74,33 @@ event_batch = "DemoEvents"
         path.parent.mkdir(parents=True)
         path.write_text(f'[package]\nname = "{name}"\n{declarations}')
         return path
+
+    def test_declared_members_respect_overlay_globs_exclusions_and_names(self):
+        overlay = self.root / "changes"
+        extra = Path("crates/engines/demo/provider/Cargo.toml")
+        (overlay / extra).parent.mkdir(parents=True)
+        (overlay / extra).write_text('[package]\nname = "demo-provider"\n')
+        workspace = page.Workspace(self.root, overlay)
+        self.assertEqual(workspace.manifests["demo-provider"], extra)
+        self.assertNotIn("culprit-excluded", workspace.manifests)
+        (overlay / extra).write_text('[package]\nname = "culprit-shared"\n')
+        with self.assertRaisesRegex(ValueError, "duplicate package culprit-shared"):
+            page.Workspace(self.root, overlay)
+
+    def test_path_checks_and_graph_see_the_same_inherited_alias_and_features(self):
+        with (self.root / "Cargo.toml").open("a") as out:
+            out.write('storage = { package = "culprit-shared", path = "crates/culprit-shared", features = ["base"] }\n')
+        consumer = self.package("crates/culprit-client", "culprit-client", """
+[target.'cfg(windows)'.dependencies]
+storage = { workspace = true, features = ["local"] }
+""")
+        (entry,) = resolved_dependency_entries(self.root, consumer)
+        _, _, alias, name, spec, path = entry
+        self.assertEqual(alias, "storage")
+        self.assertEqual(name, "culprit-shared")
+        self.assertEqual(path, (self.root / "crates/culprit-shared").resolve())
+        self.assertEqual(spec["features"], ["base", "local"])
+        self.assertEqual(page.Workspace(self.root).dependencies("culprit-client"), {alias: [spec]})
 
     def test_graph_combines_aliases_inherited_target_and_build_edges_without_dev_edges(self):
         graph = page.dependency_graph(page.Workspace(self.root))
