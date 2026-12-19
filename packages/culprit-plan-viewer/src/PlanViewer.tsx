@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { planEngineName, planKindLabel, type PlanInput, type PlanQueryIdentity } from "./host.js";
+import { useViewer } from "./host.js";
+import { planEngineName, type PlanInput, type PlanQueryIdentity } from "./plan.js";
 import { PlanSurface, type PlanLook } from "./PlanSurface.js";
 import { Sql } from "./Sql.js";
 import type { Plan } from "./types.js";
@@ -46,6 +47,7 @@ export function PlanViewer({
   theme,
   className,
 }: PlanViewerProps) {
+  const { planKindLabel } = useViewer();
   const [internalLook, setInternalLook] = useState<PlanLook>(defaultLook);
   const [sqlOpen, setSqlOpen] = useState(false);
   const look = controlledLook ?? internalLook;

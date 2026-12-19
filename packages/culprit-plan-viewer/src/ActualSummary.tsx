@@ -1,9 +1,11 @@
 import { Clock, Cpu, Database, Gauge, HardDrive, Scale, TriangleAlert, Users } from "lucide-react";
 import type { ReactNode } from "react";
-import { actualFacts, count, dataSize, duration, estRowsForRuns, percent, rowCount, t, tx, when } from "./host.js";
+import { useViewer } from "./host.js";
+import type { Translate } from "./messages.js";
+import { actualFacts, estRowsForRuns } from "./plan.js";
 import type { Plan } from "./types.js";
 
-function where(node: { op: string; object: string | null }): string {
+function where(t: Translate, node: { op: string; object: string | null }): string {
   const table = node.object?.split(".").pop();
   return table ? t("ui.actual_summary.op_on", { op: node.op, table }) : node.op;
 }
@@ -24,6 +26,7 @@ function Stat({ icon, value, label, title }: { icon: ReactNode; value: string; l
  * Each callout selects its operator in the diagram.
  */
 export function ActualSummary({ plan, onPick }: { plan: Plan; onPick?: (id: number) => void }) {
+  const { count, dataSize, duration, percent, rowCount, t, tx, when } = useViewer();
   const f = actualFacts(plan);
   if (!f) return null;
   const memory = f.grantedKb != null && f.grantedKb > 0 && f.usedKb != null ? { granted: f.grantedKb, used: f.usedKb } : null;
@@ -34,7 +37,7 @@ export function ActualSummary({ plan, onPick }: { plan: Plan; onPick?: (id: numb
       key: "slowest",
       tone: "hot",
       icon: <Gauge size={13} />,
-      text: <>{tx("ui.actual_summary.slowest", { time: duration(f.slowest.ms), share: percent(f.slowest.share) }, { operator: <b>{where(f.slowest.node)}</b> })}</>,
+      text: <>{tx("ui.actual_summary.slowest", { time: duration(f.slowest.ms), share: percent(f.slowest.share) }, { operator: <b>{where(t, f.slowest.node)}</b> })}</>,
       node: f.slowest.node.id,
       title: t("ui.actual_summary.slowest_hint"),
     });
@@ -51,7 +54,7 @@ export function ActualSummary({ plan, onPick }: { plan: Plan; onPick?: (id: numb
           {tx(
             "ui.actual_summary.estimate",
             { expected: rowCount(expected), factor: count(Math.abs(f.worstEstimate.factor)) },
-            { actual: <b>{count(n.act_rows ?? 0)}</b>, operator: <b>{where(n)}</b> },
+            { actual: <b>{count(n.act_rows ?? 0)}</b>, operator: <b>{where(t, n)}</b> },
           )}
         </>
       ),
@@ -64,7 +67,7 @@ export function ActualSummary({ plan, onPick }: { plan: Plan; onPick?: (id: numb
       key: "skew",
       tone: "warn",
       icon: <Users size={13} />,
-      text: <>{tx("ui.actual_summary.skew", { threads: String(f.skew.threads), share: percent(f.skew.busiest) }, { operator: <b>{where(f.skew.node)}</b> })}</>,
+      text: <>{tx("ui.actual_summary.skew", { threads: String(f.skew.threads), share: percent(f.skew.busiest) }, { operator: <b>{where(t, f.skew.node)}</b> })}</>,
       node: f.skew.node.id,
       title: t("ui.actual_summary.skew_hint"),
     });

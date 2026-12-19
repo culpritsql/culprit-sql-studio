@@ -1,6 +1,7 @@
 import { Copy, FileCode } from "lucide-react";
 import { useMemo } from "react";
-import { copyAndTell, exact, planEngineName, t } from "./host.js";
+import { useViewer } from "./host.js";
+import { planEngineName } from "./plan.js";
 import { Sql } from "./Sql.js";
 import type { Plan } from "./types.js";
 
@@ -12,6 +13,7 @@ function rawFormatLabel(raw: string): string {
 }
 
 export function PlanRaw({ plan }: { plan: Plan }) {
+  const { copyAndTell, exact, t } = useViewer();
   const raw = plan.raw;
   const formatted = useMemo(() => {
     if (!raw) return null;

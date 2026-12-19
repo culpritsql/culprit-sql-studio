@@ -1,4 +1,4 @@
-import { count, duration, t } from "../../host.js";
+import { useViewer } from "../../host.js";
 import type { Plan } from "../../types.js";
 import type { DocdbMetrics } from "./types.js";
 
@@ -13,6 +13,7 @@ export function PlanStorage({ plan, nodeId }: { plan?: Plan; nodeId?: number }) 
 
 /** Native storage entries and RPCs retain their units; they are never PostgreSQL pages or CPU utilization. */
 export function DocdbWork({ metrics, basis, runs }: { metrics?: DocdbMetrics | null; basis: "execution" | "loop" | "workload"; runs?: number }) {
+  const { count, duration, t } = useViewer();
   if (!metrics) return null;
   const divisor = basis === "workload" && runs != null && runs > 0 ? runs : 1;
   const said = basis === "workload" ? (runs != null && runs > 0 ? "per_run" : "retained") : basis === "loop" ? "per_loop" : "execution";

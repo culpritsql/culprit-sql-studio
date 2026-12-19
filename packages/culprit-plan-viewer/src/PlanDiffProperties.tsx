@@ -1,6 +1,8 @@
 import { EqualNot } from "lucide-react";
 import { useState } from "react";
-import { canPlanEstimates, comparisonCost, count, duration, estRows, percent, stepShare, t } from "./host.js";
+import { useViewer, type Viewer } from "./host.js";
+import type { Translate } from "./messages.js";
+import { canPlanEstimates, estRows, stepShare } from "./plan.js";
 import type { Plan, PlanNode } from "./types.js";
 
 function norm(value: string): string {
@@ -24,7 +26,7 @@ type PropKey =
   | "subtree_cost"
   | "warnings";
 
-function rowsFor(node: PlanNode | null, plan: Plan): Partial<Record<PropKey, string | null>> {
+function rowsFor({ comparisonCost, count, duration, percent }: Pick<Viewer, "comparisonCost" | "count" | "duration" | "percent">, node: PlanNode | null, plan: Plan): Partial<Record<PropKey, string | null>> {
   if (!node) return {};
   const est = estRows(plan, node);
   const weighed = canPlanEstimates(plan.engine) || plan.kind === "actual";
@@ -46,7 +48,7 @@ function rowsFor(node: PlanNode | null, plan: Plan): Partial<Record<PropKey, str
   };
 }
 
-function propLabel(prop: PropKey): string {
+function propLabel(t: Translate, prop: PropKey): string {
   switch (prop) {
     case "operator":
       return t("ui.plan_compare.prop.operator");
@@ -86,7 +88,7 @@ const GROUPS: { group: "does" | "rows" | "cost" | "warnings"; props: PropKey[] }
   { group: "warnings", props: ["warnings"] },
 ];
 
-function groupTitle(group: "does" | "rows" | "cost" | "warnings"): string {
+function groupTitle(t: Translate, group: "does" | "rows" | "cost" | "warnings"): string {
   switch (group) {
     case "does":
       return t("ui.plan_compare.group.does");
@@ -112,6 +114,8 @@ export function PropsCompare({
   planB: Plan;
   names: [string, string];
 }) {
+  const viewer = useViewer();
+  const { count, t } = viewer;
   const [showSame, setShowSame] = useState(false);
   if (!a && !b) {
     return (
@@ -124,13 +128,13 @@ export function PropsCompare({
       </div>
     );
   }
-  const ra = rowsFor(a, planA);
-  const rb = rowsFor(b, planB);
+  const ra = rowsFor(viewer, a, planA);
+  const rb = rowsFor(viewer, b, planB);
   const label = (n: PlanNode | null) => (n ? `${n.op}${n.object ? ` · ${n.object.split(".").pop()}` : ""}` : "—");
   const groups = GROUPS.map((g) => ({
-    title: groupTitle(g.group),
+    title: groupTitle(t, g.group),
     rows: g.props
-      .map((k): PropRow => ({ label: propLabel(k), a: ra[k] ?? null, b: rb[k] ?? null }))
+      .map((k): PropRow => ({ label: propLabel(t, k), a: ra[k] ?? null, b: rb[k] ?? null }))
       .filter((r) => r.a != null || r.b != null),
   })).filter((g) => g.rows.length > 0);
   const keys = [...new Set([...Object.keys(a?.props ?? {}), ...Object.keys(b?.props ?? {})])].sort();

@@ -1,6 +1,7 @@
 import { Info, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
-import { allNodes, canPlanEstimates, cost, planKindLabel, t } from "./host.js";
+import { useViewer } from "./host.js";
+import { allNodes, canPlanEstimates } from "./plan.js";
 import type { Plan } from "./types.js";
 
 /**
@@ -56,6 +57,7 @@ export function PlanHead({
   note?: string | null;
   actions?: ReactNode;
 }) {
+  const { cost, planKindLabel, t } = useViewer();
   const operators = plan ? allNodes(plan.root).length : 0;
   const weighed = plan != null && (canPlanEstimates(plan.engine) || plan.kind === "actual");
   const label = kindLabel ?? (plan ? planKindLabel(plan) : "");

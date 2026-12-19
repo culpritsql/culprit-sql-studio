@@ -1,7 +1,8 @@
-import { allNodes, comparisonCost, comparisonRatio, count, duration, t } from "./host.js";
+import { useViewer, type Viewer } from "./host.js";
+import { allNodes } from "./plan.js";
 import type { Plan, PlanDiff } from "./types.js";
 
-function verdict(diff: PlanDiff): { tone: "worse" | "better" | "same"; text: string } {
+function verdict({ comparisonRatio, t }: Pick<Viewer, "comparisonRatio" | "t">, diff: PlanDiff): { tone: "worse" | "better" | "same"; text: string } {
   const timed = diff.time_a_ms != null && diff.time_b_ms != null && diff.time_a_ms > 0 && diff.time_b_ms > 0;
   const r = timed ? diff.time_b_ms! / diff.time_a_ms! : diff.cost_ratio;
   if (r == null) return { tone: "same", text: diff.comparable ? t("ui.plan_compare.verdict.no_costs") : t("ui.plan_compare.verdict.different_engines") };
@@ -27,7 +28,9 @@ export function PlanDiffVerdict({ diff, a, b, names }: {
   b: Plan;
   names: [string, string];
 }) {
-  const v = verdict(diff);
+  const viewer = useViewer();
+  const { comparisonCost, count, duration, t } = viewer;
+  const v = verdict(viewer, diff);
   return (
     <section className="cmp-verdict" aria-live="polite">
       <p className="cmp-lead">

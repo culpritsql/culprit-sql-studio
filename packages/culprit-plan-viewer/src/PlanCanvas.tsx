@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { PlanDiagram, type DiagramLens, type Mark } from "./PlanDiagram.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
-import type { PlanQueryIdentity } from "./host.js";
+import type { PlanQueryIdentity } from "./plan.js";
 import type { Plan, PlanNode } from "./types.js";
 
 export type PlanCanvasProps = {

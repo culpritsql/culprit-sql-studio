@@ -1,7 +1,8 @@
 import { AlertTriangle, Clock, Copy, Flame, Search, Zap } from "lucide-react";
 import { useMemo, useState } from "react";
 import { DeadlockViewer } from "../../DeadlockViewer.js";
-import { copyAndTell, count, digits, t, useLanguage } from "../../host.js";
+import { useViewer } from "../../host.js";
+import type { Translate } from "../../messages.js";
 import type { PlanViewerTheme } from "../../PlanViewer.js";
 import { Sql } from "../../Sql.js";
 import type {
@@ -22,7 +23,7 @@ export type ExtendedEventsViewerProps = {
   className?: string;
 };
 
-function problemReason(problem: NativeLogProblem): string {
+function problemReason(t: Translate, problem: NativeLogProblem): string {
   switch (problem.kind) {
     case "record-limit":
       return t("ui.extended_events.problem.record_limit");
@@ -48,7 +49,7 @@ function formatHexOffset(location: ImportedEventLocation | undefined): string | 
   return evHex;
 }
 
-function eventTimeLabel(row: MssqlExtendedEventObservation): { text: string; title: string } {
+function eventTimeLabel(t: Translate, row: MssqlExtendedEventObservation): { text: string; title: string } {
   if (row.timestamp_utc) {
     return {
       text: t("ui.extended_events.time.utc", { time: row.timestamp_utc }),
@@ -98,7 +99,7 @@ export function ExtendedEventsViewer({
   theme,
   className,
 }: ExtendedEventsViewerProps) {
-  useLanguage();
+  const { count, t } = useViewer();
   const [filter, setFilter] = useState<ExtendedEventsFilter>(defaultFilter);
   const [query, setQuery] = useState("");
 
@@ -197,7 +198,7 @@ export function ExtendedEventsViewer({
             {batch.stopped !== null && (
               <div className="xe-banner warn">
                 <AlertTriangle size={14} />
-                <span>{t("ui.extended_events.banner.stopped", { reason: problemReason(batch.stopped) })}</span>
+                <span>{t("ui.extended_events.banner.stopped", { reason: problemReason(t, batch.stopped) })}</span>
               </div>
             )}
             {issueBreakdown.decodeIssues > 0 && issueBreakdown.firstProblem && (
@@ -207,7 +208,7 @@ export function ExtendedEventsViewer({
                   {t("ui.extended_events.banner.issues", {
                     n: issueBreakdown.decodeIssues,
                     count: count(issueBreakdown.decodeIssues),
-                    reason: problemReason(issueBreakdown.firstProblem),
+                    reason: problemReason(t, issueBreakdown.firstProblem),
                   })}
                 </span>
               </div>
@@ -313,7 +314,8 @@ function ExtendedEventCard({
   deadlocks: ImportedEventDeadlock[];
   theme: PlanViewerTheme | undefined;
 }) {
-  const time = eventTimeLabel(row);
+  const { copyAndTell, count, digits, t } = useViewer();
+  const time = eventTimeLabel(t, row);
   const offset = formatHexOffset(location);
 
   let badgeClass = "attention";

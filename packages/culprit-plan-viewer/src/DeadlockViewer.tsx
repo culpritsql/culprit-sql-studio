@@ -1,12 +1,17 @@
 import { Copy } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 import { DeadlockGraph } from "./DeadlockGraph.js";
-import { copyAndTell, dateLocale, t } from "./host.js";
+import { useViewer, type Viewer, defaultViewer } from "./host.js";
+import type { Translate } from "./messages.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
 import { Sql } from "./Sql.js";
 import type { Deadlock, DeadlockFix, DeadlockPattern, DeadlockProcess } from "./types.js";
 
 export function deadlockPatternLabel(pattern: DeadlockPattern): string {
+  return patternLabel(defaultViewer.t, pattern);
+}
+
+function patternLabel(t: Translate, pattern: DeadlockPattern): string {
   switch (pattern) {
     case "key-lookup":
       return t("ui.deadlocks.pattern.key_lookup");
@@ -24,6 +29,10 @@ export function deadlockPatternLabel(pattern: DeadlockPattern): string {
 }
 
 export function deadlockWhen(iso: string | null): { short: string; full: string } {
+  return occurrenceTime(defaultViewer, iso);
+}
+
+function occurrenceTime({ dateLocale, t }: Pick<Viewer, "dateLocale" | "t">, iso: string | null): { short: string; full: string } {
   if (!iso) return { short: t("ui.deadlocks.time_unknown"), full: t("ui.deadlocks.time_unknown_full") };
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return { short: iso, full: iso };
@@ -50,8 +59,10 @@ export type DeadlockViewerProps = {
  * plain-language explanation, numbered SQL fixes, and involved session/process cards.
  */
 export function DeadlockViewer({ deadlock, renderRelatedFinding, theme, className }: DeadlockViewerProps) {
+  const viewer = useViewer();
+  const { copyAndTell, t } = viewer;
   const rootRef = useRef<HTMLElement>(null);
-  const at = deadlockWhen(deadlock.at);
+  const at = occurrenceTime(viewer, deadlock.at);
 
   const handlePickProcess = (p: DeadlockProcess) => {
     const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -65,7 +76,7 @@ export function DeadlockViewer({ deadlock, renderRelatedFinding, theme, classNam
       data-theme={theme && theme !== "system" ? theme : undefined}
     >
       <div className="dl-detail-meta">
-        <span className="dl-pattern">{deadlockPatternLabel(deadlock.pattern)}</span>
+        <span className="dl-pattern">{patternLabel(t, deadlock.pattern)}</span>
         <span className="muted" title={at.full}>
           {deadlock.source === "pasted"
             ? deadlock.at

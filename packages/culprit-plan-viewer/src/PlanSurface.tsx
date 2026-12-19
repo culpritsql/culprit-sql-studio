@@ -1,21 +1,9 @@
 import { Database, FileCode, ListTree, Network, TableProperties } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { PlanStorage, PlanTypeSchema } from "./engines/panels.js";
-import {
-  allNodes,
-  canPlanEstimates,
-  findingNoShareReason,
-  genericPlanContextKey,
-  insightsByNode,
-  noShareReason,
-  planShares,
-  remember,
-  rememberedChoice,
-  t,
-  tabListKeys,
-  type PlanInput,
-  type PlanQueryIdentity,
-} from "./host.js";
+import { useViewer } from "./host.js";
+import { allNodes, canPlanEstimates, genericPlanContextKey, insightsByNode, type PlanInput, type PlanQueryIdentity } from "./plan.js";
+import { remember, rememberedChoice, tabListKeys } from "./interactions.js";
 import { NodeDetails } from "./NodeDetails.js";
 import { PlanDiagram } from "./PlanDiagram.js";
 import { PlanHead } from "./PlanHead.js";
@@ -39,12 +27,12 @@ export function rememberLook(look: PlanLook): void {
   remember(LOOK_KEY, look);
 }
 
-const LOOKS: { look: PlanLook; label: () => string; icon: typeof Network; hint: () => string }[] = [
-  { look: "diagram", label: () => t("ui.plan_surface.diagram"), icon: Network, hint: () => t("ui.plan_surface.diagram_hint") },
-  { look: "tree", label: () => t("ui.plan_surface.tree"), icon: ListTree, hint: () => t("ui.plan_surface.tree_hint") },
-  { look: "operations", label: () => t("ui.plan_surface.operations"), icon: TableProperties, hint: () => t("ui.plan_surface.operations_hint") },
-  { look: "objects", label: () => t("ui.plan_surface.objects"), icon: Database, hint: () => t("ui.plan_surface.objects_hint") },
-  { look: "raw", label: () => t("ui.plan_surface.raw"), icon: FileCode, hint: () => t("ui.plan_surface.raw_hint") },
+const LOOKS: { look: PlanLook; label: string; icon: typeof Network; hint: string }[] = [
+  { look: "diagram", label: "ui.plan_surface.diagram", icon: Network, hint: "ui.plan_surface.diagram_hint" },
+  { look: "tree", label: "ui.plan_surface.tree", icon: ListTree, hint: "ui.plan_surface.tree_hint" },
+  { look: "operations", label: "ui.plan_surface.operations", icon: TableProperties, hint: "ui.plan_surface.operations_hint" },
+  { look: "objects", label: "ui.plan_surface.objects", icon: Database, hint: "ui.plan_surface.objects_hint" },
+  { look: "raw", label: "ui.plan_surface.raw", icon: FileCode, hint: "ui.plan_surface.raw_hint" },
 ];
 
 /** Diagram · Tree · Operations · Tables · Raw. */
@@ -57,6 +45,7 @@ export function LookToggle({
   onChange: (look: PlanLook) => void;
   hasRaw?: boolean;
 }) {
+  const { t } = useViewer();
   const visibleLooks = hasRaw ? LOOKS : LOOKS.filter((item) => item.look !== "raw");
   return (
     <span className="seg look-toggle" role="tablist" aria-label={t("ui.plan_surface.label")} onKeyDown={tabListKeys}>
@@ -70,11 +59,11 @@ export function LookToggle({
             aria-selected={look === l.look}
             tabIndex={look === l.look ? 0 : -1}
             className={look === l.look ? "on" : ""}
-            title={l.hint()}
+            title={t(l.hint)}
             onClick={() => onChange(l.look)}
           >
             <Icon size={12} />
-            {l.label()}
+            {t(l.label)}
           </button>
         );
       })}
@@ -108,6 +97,7 @@ export function PlanSurface({
   /** The header's name for this plan, where the host knows better than its kind ("Last run"). */
   kindLabel?: string;
 }) {
+  const { t } = useViewer();
   const plan = inputPlan as Plan;
   const [selected, setSelected] = useState<number | null>(null);
   // The plan's caveats belong to its kind: an ⓘ beside the label rather than a paragraph above the plan.
@@ -154,7 +144,8 @@ function OperationsPanel({
   selected: number | null;
   onSelect: (id: number) => void;
 }) {
-  const shares = useMemo(() => planShares(plan, query), [plan, query]);
+  const { findingNoShareReason, noShareReason, planShares } = useViewer();
+  const shares = useMemo(() => planShares(plan, query), [plan, query, planShares]);
   const nodes = useMemo(() => allNodes(plan.root), [plan]);
   const flagged = useMemo(() => insightsByNode(plan), [plan]);
   const shareOf = (id: number) => shares.stated.get(id) ?? null;
@@ -192,7 +183,8 @@ function ObjectsPanel({
   selected: number | null;
   onSelect: (id: number) => void;
 }) {
-  const shares = useMemo(() => planShares(plan, query), [plan, query]);
+  const { findingNoShareReason, noShareReason, planShares } = useViewer();
+  const shares = useMemo(() => planShares(plan, query), [plan, query, planShares]);
   const nodes = useMemo(() => allNodes(plan.root), [plan]);
   const flagged = useMemo(() => insightsByNode(plan), [plan]);
   const shareOf = (id: number) => shares.stated.get(id) ?? null;

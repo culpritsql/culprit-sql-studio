@@ -5,25 +5,14 @@ export * from "./engines/index.js";
 export {
   actualFacts,
   allNodes,
-  bindPlanViewerClipboard,
-  bindPlanViewerI18n,
-  comparisonCost,
   estRows,
-  findingNoShareReason,
-  noShareReason,
   operatorView,
   planEngineName,
-  planShares,
   rowsOut,
-  sharesNote,
+  shortPredicate,
   stepShare,
-  tokenizeSql,
   type ActualFacts,
   type Shares,
-  type SqlToken,
-  PlanViewerHostProvider,
-  usePlanViewerHost,
-  type MessageArgs,
   type PlanAutomaticIndexInput,
   type PlanIndexHintInput,
   type PlanInput,
@@ -33,6 +22,21 @@ export {
   type PlanQueryIdentity,
   type PlanRuleInput,
   type PlanViewInput,
+} from "./plan.js";
+export { tokenizeSql, type SqlToken } from "./sql-text.js";
+export type { MessageArgs } from "./messages.js";
+export {
+  bindPlanViewerClipboard,
+  bindPlanViewerI18n,
+  comparisonCost,
+  findingNoShareReason,
+  noShareReason,
+  planKindLabel,
+  planShares,
+  predicateLabel,
+  sharesNote,
+  PlanViewerHostProvider,
+  usePlanViewerHost,
   type PlanViewerClipboardHandler,
   type PlanViewerHostConfig,
   type PlanViewerI18nAdapter,
@@ -48,7 +52,7 @@ export { PlanObjects } from "./PlanObjects.js";
 export { PlanOperations } from "./PlanOperations.js";
 export { PlanRaw } from "./PlanRaw.js";
 export { LookToggle, PlanSurface, rememberedLook, rememberLook, type PlanLook } from "./PlanSurface.js";
-export { NodeProps, PlanTree, PlanView, planKindLabel, predicateLabel, shortPredicate } from "./PlanView.js";
+export { NodeProps, PlanTree, PlanView } from "./PlanView.js";
 export { PlanViewer, type PlanViewerProps, type PlanViewerTheme } from "./PlanViewer.js";
 export { Prose } from "./Prose.js";
 export { Sql } from "./Sql.js";

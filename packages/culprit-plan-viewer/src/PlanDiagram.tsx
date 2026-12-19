@@ -1,31 +1,22 @@
 import { ChevronDown, ChevronUp, Flame, Map as MapIcon, Maximize2, Minus, Plus, Scan, Search, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ActualSummary } from "./ActualSummary.js";
+import { useViewer } from "./host.js";
 import {
   allNodes,
   costBasis as basis,
   canPlanEstimates,
-  cost,
-  duration,
   estRows,
   estRowsForRuns,
-  findingNoShareReason,
   insightsByNode,
   isWrapper,
   misestimate,
-  noShareReason,
   operatorView,
-  percent,
-  planKindLabel,
-  planShares,
-  predicateLabel,
-  rows,
   rowsOut,
   serverName,
-  t,
   uncostedSteps,
   type PlanQueryIdentity,
-} from "./host.js";
+} from "./plan.js";
 import { NodeDetails } from "./NodeDetails.js";
 import { OpIcon } from "./OpIcon.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
@@ -52,10 +43,10 @@ const MAX_ZOOM = 1.8;
 export type Mark = "changed" | "added" | "removed";
 export type DiagramLens = "time" | "cost" | "rows" | "reads";
 
-const MARK_LABEL: Record<Mark, () => string> = {
-  changed: () => t("ui.plan_diagram.mark_changed"),
-  added: () => t("ui.plan_diagram.mark_only_here"),
-  removed: () => t("ui.plan_diagram.mark_only_here"),
+const MARK_LABEL: Record<Mark, string> = {
+  changed: "ui.plan_diagram.mark_changed",
+  added: "ui.plan_diagram.mark_only_here",
+  removed: "ui.plan_diagram.mark_only_here",
 };
 
 export const costBasis = basis;
@@ -154,7 +145,8 @@ function nodeReadsValue(n: PlanNode): number | null {
 }
 
 export function CostStrip({ plan, query, focus, onPick }: { plan: Plan; query?: PlanQueryIdentity | null; focus?: number | null; onPick: (id: number) => void }) {
-  const shares = useMemo(() => planShares(plan, query), [plan, query]);
+  const { duration, findingNoShareReason, percent, planShares, t } = useViewer();
+  const shares = useMemo(() => planShares(plan, query), [plan, query, planShares]);
   const focused = allNodes(plan.root).find((n) => n.id === focus);
   const note = shares.basis === "cost" && focused ? findingNoShareReason(plan, focused, query) ?? shares.note : shares.note;
   if (shares.basis !== "time" && !canPlanEstimates(plan.engine)) {
@@ -237,6 +229,7 @@ export function PlanDiagram(props: {
   theme?: PlanViewerTheme;
   className?: string;
 }) {
+  const { cost, findingNoShareReason, noShareReason, percent, planKindLabel, planShares, rows, t } = useViewer();
   const {
     plan,
     query,
@@ -262,7 +255,7 @@ export function PlanDiagram(props: {
   } = props;
   const reason = (n: PlanNode) => (focus === n.id ? findingNoShareReason(plan, n, query) : noShareReason(plan, n, query));
   const total = basis(plan);
-  const shares = useMemo(() => planShares(plan, query), [plan, query]);
+  const shares = useMemo(() => planShares(plan, query), [plan, query, planShares]);
   const shareOf = (n: PlanNode) => shares.stated.get(n.id) ?? null;
   const planCost = plan.total_cost || plan.root.subtree_cost;
   const estimates = canPlanEstimates(plan.engine) || shares.basis === "time";
@@ -886,6 +879,7 @@ function ZoomControls({
   showMinimap?: boolean;
   onToggleMinimap?: () => void;
 }) {
+  const { t } = useViewer();
   return (
     <span className="zoom">
       <button type="button" className="btn icon ghost" title={t("ui.plan_diagram.zoom_out")} onClick={() => setZoom((z) => +(z - 0.15).toFixed(2))}>
@@ -935,6 +929,7 @@ function PlanCard(props: {
   estimates: boolean;
   onSelect: () => void;
 }) {
+  const { duration, predicateLabel, rows, t } = useViewer();
   const { plan, node, x, y, hot, hottest, matched, selected, mark, insights, tint, ownMs, estimates, onSelect, noShare, badgeText } = props;
   const share = props.share ?? 0;
   const mis = node.warnings.includes("misestimate") ? misestimate(plan, node) : null;
@@ -1004,7 +999,7 @@ function PlanCard(props: {
         )}
         {(ownMs ?? node.act_time_ms) != null && <span className="muted"> · {duration(ownMs ?? node.act_time_ms!)}</span>}
         {node.warnings.length > 0 && !worst && <TriangleAlert size={11} color="var(--medium-text)" style={{ marginLeft: 3 }} />}
-        {mark && <span className={`pc-mark ${mark}`}>{MARK_LABEL[mark]()}</span>}
+        {mark && <span className={`pc-mark ${mark}`}>{t(MARK_LABEL[mark])}</span>}
       </span>
       {worst && (
         <span className={`pc-flag ${worst.severity}`} title={insights!.map((i) => i.title).join("\n")}>

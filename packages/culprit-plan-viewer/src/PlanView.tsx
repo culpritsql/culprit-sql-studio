@@ -1,31 +1,19 @@
 import { ChevronDown, ChevronRight, ChevronUp, Flame, Search, TriangleAlert, X } from "lucide-react";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { ActualSummary } from "./ActualSummary.js";
+import { useViewer } from "./host.js";
 import {
   canPlanEstimates,
-  count,
   estRows,
   estRowsForRuns,
-  findingNoShareReason,
   insightsByNode,
   misestimate,
-  noShareReason,
-  percent,
-  planCost,
-  planKindLabel,
-  planShares,
-  predicateLabel,
-  rows as rowsText,
-  shortPredicate,
-  t,
   type PlanQueryIdentity,
-} from "./host.js";
+} from "./plan.js";
 import { NodeDetails } from "./NodeDetails.js";
 import { OpIcon } from "./OpIcon.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
 import type { Plan, PlanInsight, PlanNode } from "./types.js";
-
-export { planKindLabel, predicateLabel, shortPredicate };
 
 type Props = {
   plan: Plan;
@@ -46,17 +34,15 @@ type Props = {
   className?: string;
 };
 
-const WARNING_LABEL: Record<string, () => string> = {
-  "implicit-conversion": () => t("ui.plan_view.warning.implicit_conversion"),
-  spill: () => t("ui.plan_view.warning.spill"),
-  "no-join-predicate": () => t("ui.plan_view.warning.no_join_predicate"),
-  "missing-statistics": () => t("ui.plan_view.warning.missing_statistics"),
-  "memory-grant": () => t("ui.plan_view.warning.memory_grant"),
-  misestimate: () => t("ui.plan_view.warning.misestimate"),
-  "residual-predicate": () => t("ui.plan_view.warning.residual_predicate"),
+const WARNING_LABEL: Record<string, string> = {
+  "implicit-conversion": "ui.plan_view.warning.implicit_conversion",
+  spill: "ui.plan_view.warning.spill",
+  "no-join-predicate": "ui.plan_view.warning.no_join_predicate",
+  "missing-statistics": "ui.plan_view.warning.missing_statistics",
+  "memory-grant": "ui.plan_view.warning.memory_grant",
+  misestimate: "ui.plan_view.warning.misestimate",
+  "residual-predicate": "ui.plan_view.warning.residual_predicate",
 };
-
-const warningLabel = (w: string) => WARNING_LABEL[w]?.() ?? w;
 
 function walk(node: PlanNode, out: PlanNode[] = []): PlanNode[] {
   out.push(node);
@@ -96,10 +82,12 @@ export function PlanView({
   theme,
   className,
 }: Props) {
+  const { count, findingNoShareReason, noShareReason, percent, planCost, planKindLabel, planShares, predicateLabel, rows: rowsText, t } = useViewer();
   const header = headerProp ?? (showHeader ? "full" : "none");
   const nodes = useMemo(() => walk(plan.root), [plan]);
   const flagged = useMemo(() => (showInsights ? insightsByNode(plan) : new Map<number, PlanInsight[]>()), [plan, showInsights]);
-  const shares = useMemo(() => planShares(plan, query), [plan, query]);
+  const warningLabel = (w: string) => Object.hasOwn(WARNING_LABEL, w) ? t(WARNING_LABEL[w]!) : w;
+  const shares = useMemo(() => planShares(plan, query), [plan, query, planShares]);
   const reason = (n: PlanNode) => (focus === n.id ? findingNoShareReason(plan, n, query) : noShareReason(plan, n, query));
   const focused = nodes.find((n) => n.id === focus);
   const note = shares.basis === "cost" && focused ? reason(focused) ?? shares.note : shares.note;

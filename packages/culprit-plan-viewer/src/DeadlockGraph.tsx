@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { t, useLanguage } from "./host.js";
+import { useViewer } from "./host.js";
+import type { Translate } from "./messages.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
 import type { Deadlock, DeadlockProcess, DeadlockResource } from "./types.js";
 
@@ -36,11 +37,11 @@ function path(e: Edge): { d: string; mx: number; my: number } {
   return { d: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`, mx: (x1 + x2) / 2, my: (y1 + y2) / 2 };
 }
 
-function who(p: DeadlockProcess): string {
+function who(t: Translate, p: DeadlockProcess): string {
   return p.session ? t("ui.deadlock_graph.session", { session: p.session }) : t("ui.deadlock_graph.process", { process: p.id });
 }
 
-function resourceLabel(r: DeadlockResource): { title: string; sub: string } {
+function resourceLabel(t: Translate, r: DeadlockResource): { title: string; sub: string } {
   const kind = r.kind.toLowerCase();
   const scope =
     kind.includes("key") || kind === "record" || kind === "rid" || kind === "ridlock" || kind === "tuple"
@@ -55,7 +56,7 @@ function resourceLabel(r: DeadlockResource): { title: string; sub: string } {
   return { title: r.object ?? (kind === "transaction" ? r.id : r.kind), sub: [r.index, scope].filter(Boolean).join(" · ") };
 }
 
-function lockTitle(r: DeadlockResource, label: { title: string; sub: string }): string {
+function lockTitle(t: Translate, r: DeadlockResource, label: { title: string; sub: string }): string {
   const held = r.holders.map((h) => h.mode ?? "?").join(", ") || "?";
   const wanted = r.waiters.map((h) => h.mode ?? "?").join(", ") || "?";
   return label.sub
@@ -63,14 +64,14 @@ function lockTitle(r: DeadlockResource, label: { title: string; sub: string }): 
     : t("ui.deadlock_graph.lock_title", { object: label.title, held, wanted });
 }
 
-function processLabel(p: DeadlockProcess): string {
+function processLabel(t: Translate, p: DeadlockProcess): string {
   const statement = p.statement ?? t("ui.deadlock_graph.statement_unknown");
   return p.victim
-    ? t("ui.deadlock_graph.process_label_victim", { process: who(p), statement })
-    : t("ui.deadlock_graph.process_label", { process: who(p), statement });
+    ? t("ui.deadlock_graph.process_label_victim", { process: who(t, p), statement })
+    : t("ui.deadlock_graph.process_label", { process: who(t, p), statement });
 }
 
-function edgeLabel(e: Edge): string {
+function edgeLabel(t: Translate, e: Edge): string {
   const mode = shortMode(e.mode);
   return mode ? t("ui.deadlock_graph.edge_mode", { kind: e.kind, mode }) : t("ui.deadlock_graph.edge", { kind: e.kind });
 }
@@ -88,8 +89,8 @@ export function DeadlockGraph({
   theme?: PlanViewerTheme;
   className?: string;
 }) {
+  const { t } = useViewer();
   const [focus, setFocus] = useState<string | null>(null);
-  const lang = useLanguage();
 
   const layout = useMemo(() => {
     const resources = deadlock.resources.length ? deadlock.resources : [];
@@ -131,7 +132,7 @@ export function DeadlockGraph({
   const labelY = useMemo(() => {
     const boxes = layout.edges.map((e, i) => {
       const p = path(e);
-      const text = edgeLabel(e);
+      const text = edgeLabel(t, e);
       return { i, x: p.mx, half: text.length * 3.3, y: p.my + 4 };
     });
     const sorted = [...boxes].sort((a, b) => a.y - b.y);
@@ -147,7 +148,7 @@ export function DeadlockGraph({
       }
     }
     return new Map(boxes.map((b) => [b.i, b.y]));
-  }, [layout, lang]);
+  }, [layout, t]);
 
   return (
     <figure className={`culprit-pv dl-graph ${className ?? ""}`} data-theme={theme && theme !== "system" ? theme : undefined}>
@@ -164,14 +165,14 @@ export function DeadlockGraph({
               <title>{e.mode ? t("ui.deadlock_graph.edge_title_mode", { kind: e.kind, mode: e.mode }) : t("ui.deadlock_graph.edge_title", { kind: e.kind })}</title>
               <path d={p.d} markerEnd={e.kind === "wants" ? "url(#dl-arrow)" : undefined} />
               <text x={p.mx} y={labelY.get(i)} textAnchor="middle" className="dl-edge-label">
-                {edgeLabel(e)}
+                {edgeLabel(t, e)}
               </text>
             </g>
           );
         })}
         {deadlock.resources.map((r) => {
           const b = layout.resBox.get(r.id)!;
-          const label = resourceLabel(r);
+          const label = resourceLabel(t, r);
           return (
             <g
               key={r.id}
@@ -184,7 +185,7 @@ export function DeadlockGraph({
               onFocus={() => setFocus(r.id)}
               onBlur={() => setFocus(null)}
             >
-              <title>{lockTitle(r, label)}</title>
+              <title>{lockTitle(t, r, label)}</title>
               <rect x={b.x} y={b.y} width={b.w} height={b.h} rx={b.h / 2} />
               <text x={b.x + b.w / 2} y={b.y + 20} textAnchor="middle" className="dl-res-title">
                 {clip(label.title, 22)}
@@ -204,7 +205,7 @@ export function DeadlockGraph({
               className={`dl-proc ${p.victim ? "victim" : ""} ${focus && focus !== p.id && !layout.edges.some((e) => e.proc === p.id && e.res === focus) ? "dim" : ""}`}
               tabIndex={0}
               role="button"
-              aria-label={processLabel(p)}
+              aria-label={processLabel(t, p)}
               onMouseEnter={() => setFocus(p.id)}
               onMouseLeave={() => setFocus(null)}
               onFocus={() => setFocus(p.id)}
@@ -212,10 +213,10 @@ export function DeadlockGraph({
               onClick={() => onPick?.(p)}
               onKeyDown={(e) => e.key === "Enter" && onPick?.(p)}
             >
-              <title>{p.statement ?? who(p)}</title>
+              <title>{p.statement ?? who(t, p)}</title>
               <rect x={b.x} y={b.y} width={b.w} height={b.h} rx={9} />
               <text x={b.x + 12} y={b.y + 21} className="dl-proc-title">
-                {who(p)}
+                {who(t, p)}
               </text>
               {p.victim && (
                 <g className="dl-victim-tag">

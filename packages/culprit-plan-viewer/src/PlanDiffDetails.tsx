@@ -11,7 +11,9 @@ import {
   Variable,
 } from "lucide-react";
 import { useId, type ReactNode } from "react";
-import { count, t, tabListKeys } from "./host.js";
+import { useViewer } from "./host.js";
+import type { Translate } from "./messages.js";
+import { tabListKeys } from "./interactions.js";
 import { PropsCompare } from "./PlanDiffProperties.js";
 import type { ChangeKind, Plan, PlanDiff, PlanNode, Scenario, ScenarioKind } from "./types.js";
 
@@ -28,7 +30,7 @@ const CHANGE_TONE: Record<ChangeKind, string> = {
   warning: "warn",
 };
 
-function changeLabel(kind: ChangeKind): string {
+function changeLabel(t: Translate, kind: ChangeKind): string {
   switch (kind) {
     case "access":
       return t("ui.plan_compare.change.access");
@@ -59,7 +61,7 @@ const SCENARIO_ICON: Record<ScenarioKind, ReactNode> = {
   memory: <MemoryStick size={15} />,
 };
 
-function scenarioLabel(kind: ScenarioKind): string {
+function scenarioLabel(t: Translate, kind: ScenarioKind): string {
   switch (kind) {
     case "statement":
       return t("ui.plan_compare.scenario.statement");
@@ -87,6 +89,7 @@ function Changes({ diff, active, pickChange }: {
   active: number | null;
   pickChange: (index: number) => void;
 }) {
+  const { t } = useViewer();
   return diff.changes.length === 0 ? (
     <div className="cmp-empty">
       <CircleCheck size={18} />
@@ -100,7 +103,7 @@ function Changes({ diff, active, pickChange }: {
       {diff.changes.map((c, i) => (
         <li key={i}>
           <button type="button" className={`cmp-change ${active === i ? "on" : ""}`} onClick={() => pickChange(i)}>
-            <span className={`cmp-tag ${CHANGE_TONE[c.kind]}`}>{changeLabel(c.kind)}</span>
+            <span className={`cmp-tag ${CHANGE_TONE[c.kind]}`}>{changeLabel(t, c.kind)}</span>
             <span className="cmp-change-text">
               <span className="cmp-title">{c.title}</span>
               {c.detail && <span className="cmp-detail">{c.detail}</span>}
@@ -113,6 +116,7 @@ function Changes({ diff, active, pickChange }: {
 }
 
 function Scenarios({ diff, pickScenario }: { diff: PlanDiff; pickScenario: (scenario: Scenario) => void }) {
+  const { t } = useViewer();
   return diff.scenarios.length === 0 ? (
     <div className="cmp-empty">
       <CircleCheck size={18} />
@@ -129,7 +133,7 @@ function Scenarios({ diff, pickScenario }: { diff: PlanDiff; pickScenario: (scen
             {SCENARIO_ICON[s.kind]}
           </span>
           <div>
-            <div className="cmp-scenario-kind">{scenarioLabel(s.kind)}</div>
+            <div className="cmp-scenario-kind">{scenarioLabel(t, s.kind)}</div>
             <div className="cmp-title">{s.title}</div>
             {s.detail && <div className="cmp-detail wrap">{s.detail}</div>}
             {(s.a != null || s.b != null) && (
@@ -157,6 +161,7 @@ function TabButton({ id, tab, label, onPick, count: n, shortcut, panel }: {
   shortcut?: string;
   panel: string;
 }) {
+  const { count } = useViewer();
   const selected = id === tab;
   return (
     <button
@@ -187,6 +192,7 @@ type DetailsProps = {
 };
 
 export function PlanDiffDetails({ diff, tab, setTab, active, pickChange, pickScenario, a, b, nodeA, nodeB, names, shortcuts }: DetailsProps) {
+  const { t } = useViewer();
   const panel = useId();
   return (
     <section className="cmp-panel">

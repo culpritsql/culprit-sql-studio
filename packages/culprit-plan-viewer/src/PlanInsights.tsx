@@ -13,39 +13,42 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { bySeverity, canPlanEstimates, copyAndTell, percent, statedInsightShare, t } from "./host.js";
+import { useViewer, type Viewer } from "./host.js";
+import { bySeverity, canPlanEstimates, statedInsightShare } from "./plan.js";
 import { Prose } from "./Prose.js";
 import { Sql } from "./Sql.js";
 import type { InsightArea, Plan, PlanInsight, Severity } from "./types.js";
 
-const AREA: Record<InsightArea, { icon: LucideIcon; label: () => string }> = {
-  index: { icon: KeyRound, label: () => t("ui.plan_insights.area.index") },
-  query: { icon: SquareCode, label: () => t("ui.plan_insights.area.query") },
-  statistics: { icon: ChartColumn, label: () => t("ui.plan_insights.area.statistics") },
-  memory: { icon: MemoryStick, label: () => t("ui.plan_insights.area.memory") },
-  parallelism: { icon: Cpu, label: () => t("ui.plan_insights.area.parallelism") },
-  server: { icon: Server, label: () => t("ui.plan_insights.area.server") },
+const AREA: Record<InsightArea, { icon: LucideIcon; label: string }> = {
+  index: { icon: KeyRound, label: "ui.plan_insights.area.index" },
+  query: { icon: SquareCode, label: "ui.plan_insights.area.query" },
+  statistics: { icon: ChartColumn, label: "ui.plan_insights.area.statistics" },
+  memory: { icon: MemoryStick, label: "ui.plan_insights.area.memory" },
+  parallelism: { icon: Cpu, label: "ui.plan_insights.area.parallelism" },
+  server: { icon: Server, label: "ui.plan_insights.area.server" },
 };
 
-const SEVERITY_LABEL: Record<Severity, () => string> = {
-  high: () => t("ui.plan_insights.severity.high"),
-  medium: () => t("ui.plan_insights.severity.medium"),
-  low: () => t("ui.plan_insights.severity.low"),
+const SEVERITY_LABEL: Record<Severity, string> = {
+  high: "ui.plan_insights.severity.high",
+  medium: "ui.plan_insights.severity.medium",
+  low: "ui.plan_insights.severity.low",
 };
 
-const SEVERITY_COUNT: Record<Severity, (count: number) => string> = {
-  high: (n) => t("ui.plan_insights.count.high", { n, count: String(n) }),
-  medium: (n) => t("ui.plan_insights.count.medium", { n, count: String(n) }),
-  low: (n) => t("ui.plan_insights.count.low", { n, count: String(n) }),
+const SEVERITY_COUNT: Record<Severity, string> = {
+  high: "ui.plan_insights.count.high",
+  medium: "ui.plan_insights.count.medium",
+  low: "ui.plan_insights.count.low",
 };
 
 const shareOf = (plan: Plan, i: PlanInsight): number | null =>
   canPlanEstimates(plan.engine) || plan.kind === "actual" ? statedInsightShare(plan, i) : null;
 const SHOWN = 4;
 
-const insightMarkdown = (i: PlanInsight, share: number | null) => {
-  const severity = SEVERITY_LABEL[i.severity]();
-  const area = AREA[i.area].label();
+type MarkdownFormat = Pick<Viewer, "t" | "percent">;
+
+const insightMarkdown = ({ t, percent }: MarkdownFormat, i: PlanInsight, share: number | null) => {
+  const severity = t(SEVERITY_LABEL[i.severity]);
+  const area = t(AREA[i.area].label);
   return [
     share != null
       ? t("ui.plan_insights.md.heading_share", { severity, area, title: i.title, share: percent(share) })
@@ -60,14 +63,17 @@ const insightMarkdown = (i: PlanInsight, share: number | null) => {
   ].join("\n");
 };
 
-const insightsMarkdown = (plan: Plan, items: PlanInsight[]) =>
-  [
+const insightsMarkdown = (viewer: MarkdownFormat, plan: Plan, items: PlanInsight[]) => {
+  const { t } = viewer;
+  return [
     t("ui.plan_insights.md.title"),
     ...(plan.statement ? [t("ui.plan_insights.md.statement"), ["```sql", plan.statement.trim(), "```"].join("\n")] : []),
-    ...items.map((i, n) => `### ${n + 1}. ${insightMarkdown(i, shareOf(plan, i))}`),
+    ...items.map((i, n) => `### ${n + 1}. ${insightMarkdown(viewer, i, shareOf(plan, i))}`),
   ].join("\n\n");
+};
 
 function InsightCounts({ counts }: { counts: Record<Severity, number> }) {
+  const { t } = useViewer();
   return (
     <span className="ins-counts">
       {(["high", "medium", "low"] as Severity[])
@@ -75,7 +81,7 @@ function InsightCounts({ counts }: { counts: Record<Severity, number> }) {
         .map((s) => (
           <span key={s} className={`ins-count ${s}`}>
             <i />
-            {SEVERITY_COUNT[s](counts[s])}
+            {t(SEVERITY_COUNT[s], { n: counts[s], count: String(counts[s]) })}
           </span>
         ))}
     </span>
@@ -93,6 +99,8 @@ function InsightItem({ plan, insight: i, expanded, related, onToggle, onSelectNo
   /** Move focus to the previous (-1) or next (1) row. */
   onStep: (by: -1 | 1) => void;
 }) {
+  const viewer = useViewer();
+  const { copyAndTell, percent, t } = viewer;
   const area = AREA[i.area];
   const Icon = area.icon;
   const share = shareOf(plan, i);
@@ -118,7 +126,7 @@ function InsightItem({ plan, insight: i, expanded, related, onToggle, onSelectNo
         }}
       >
         <span className="ins-sev" title={t("ui.plan_insights.severity_title", { severity: i.severity })} />
-        <span className="ins-area" title={area.label()}>
+        <span className="ins-area" title={t(area.label)}>
           <Icon size={13} />
         </span>
         <span className="ins-title">{i.title}</span>
@@ -169,7 +177,7 @@ function InsightItem({ plan, insight: i, expanded, related, onToggle, onSelectNo
             <button
               type="button"
               className="btn ghost small"
-              onClick={() => copyAndTell(insightMarkdown(i, share), t("ui.plan_insights.copied_one"))}
+              onClick={() => copyAndTell(insightMarkdown(viewer, i, share), t("ui.plan_insights.copied_one"))}
               title={t("ui.plan_insights.copy_one_title")}
             >
               <Copy size={12} /> {t("ui.plan_insights.copy_one")}
@@ -186,6 +194,8 @@ function InsightItem({ plan, insight: i, expanded, related, onToggle, onSelectNo
  * list with each fix. The assessment's caveats belong to the plan's header line, not here.
  */
 export function PlanInsights({ plan, selectedNode, onSelectNode }: { plan: Plan; selectedNode?: number | null; onSelectNode: (id: number) => void }) {
+  const viewer = useViewer();
+  const { copyAndTell, t } = viewer;
   const items = useMemo(() => [...(plan.insights?.items ?? [])].sort(bySeverity), [plan]);
   const [open, setOpen] = useState<number | null>(null);
   const [all, setAll] = useState(false);
@@ -231,7 +241,7 @@ export function PlanInsights({ plan, selectedNode, onSelectNode }: { plan: Plan;
           <button
             type="button"
             className="btn ghost small ins-copy-all"
-            onClick={() => copyAndTell(insightsMarkdown(plan, items), t("ui.plan_insights.copied_all", { count: items.length }))}
+            onClick={() => copyAndTell(insightsMarkdown(viewer, plan, items), t("ui.plan_insights.copied_all", { count: items.length }))}
             title={t("ui.plan_insights.copy_all_title")}
           >
             <Copy size={12} /> {t("ui.common.copy")}

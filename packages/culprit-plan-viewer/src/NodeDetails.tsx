@@ -3,12 +3,14 @@ import { useMemo, useState } from "react";
 import { DEFAULT_ENGINES } from "./defaults.js";
 import { PageServerIoDetails, PlanStorage } from "./engines/panels.js";
 import * as projectedFields from "./engines/properties.js";
-import { cost, count, dataSize, duration, estRowsForRuns, exact, misestimate, operatorRuns, operatorView, percent, propValue, shortPredicate, t } from "./host.js";
+import { useViewer, type Viewer } from "./host.js";
+import type { Translate } from "./messages.js";
+import { estRowsForRuns, misestimate, operatorRuns, operatorView, shortPredicate } from "./plan.js";
 import { OpIcon } from "./OpIcon.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
 import type { Engine, Plan, PlanInsight, PlanNode } from "./types.js";
 
-function warningLabel(warning: string): string {
+function warningLabel(t: Translate, warning: string): string {
   switch (warning) {
     case "implicit-conversion":
       return t("ui.node_details.warning.implicit_conversion");
@@ -35,14 +37,14 @@ function pageSizeKb(engine?: Engine): number | null {
   return engine ? DEFAULT_ENGINES[engine]?.page_size_kb ?? null : null;
 }
 
-function formatPages(pages: number, engine?: Engine): string {
+function formatPages({ dataSize, exact }: Pick<Viewer, "dataSize" | "exact">, pages: number, engine?: Engine): string {
   const base = exact(pages);
   const sizeKb = pageSizeKb(engine);
   if (sizeKb == null || pages <= 0) return base;
   return `${base} (${dataSize(pages * sizeKb, "kb")})`;
 }
 
-function ratio(plan: Plan | undefined, n: PlanNode) {
+function ratio({ exact, t }: Pick<Viewer, "exact" | "t">, plan: Plan | undefined, n: PlanNode) {
   const factor = misestimate(plan, n);
   if (factor == null || Math.abs(factor) < 2) return null;
   return (
@@ -78,6 +80,8 @@ export function NodeDetails({
   theme?: PlanViewerTheme;
   className?: string;
 }) {
+  const viewer = useViewer();
+  const { cost, count, dataSize, duration, exact, percent, propValue, t } = viewer;
   const [filter, setFilter] = useState("");
   const props = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -195,7 +199,7 @@ export function NodeDetails({
                 <>
                   <dt>{t("ui.node_details.actual")}</dt>
                   <dd>
-                    {exact(node.act_rows)} {ratio(plan, node)}
+                    {exact(node.act_rows)} {ratio(viewer, plan, node)}
                   </dd>
                 </>
               )}
@@ -278,26 +282,26 @@ export function NodeDetails({
               {logicalReads != null && (
                 <>
                   <dt>{t("ui.node_details.logical_reads")}</dt>
-                  <dd>{formatPages(logicalReads, plan?.engine)}</dd>
+                  <dd>{formatPages(viewer, logicalReads, plan?.engine)}</dd>
                 </>
               )}
               {cachedReads != null && cachedReads > 0 && (
                 <>
                   <dt>{t("ui.node_details.from_cache")}</dt>
-                  <dd>{formatPages(cachedReads, plan?.engine)}</dd>
+                  <dd>{formatPages(viewer, cachedReads, plan?.engine)}</dd>
                 </>
               )}
               {physicalReads != null && physicalReads > 0 && (
                 <>
                   <dt>{t("ui.node_details.from_disk")}</dt>
-                  <dd>{formatPages(physicalReads, plan?.engine)}</dd>
+                  <dd>{formatPages(viewer, physicalReads, plan?.engine)}</dd>
                 </>
               )}
               {spillPages != null && (
                 <>
                   <dt>{t("ui.node_details.spill_pages")}</dt>
                   <dd>
-                    <span className="nd-ratio bad">{formatPages(spillPages, plan?.engine)}</span>
+                    <span className="nd-ratio bad">{formatPages(viewer, spillPages, plan?.engine)}</span>
                   </dd>
                 </>
               )}
@@ -413,7 +417,7 @@ export function NodeDetails({
             </h4>
             <ul>
               {node.warnings.map((w) => (
-                <li key={w}>{warningLabel(w)}</li>
+                <li key={w}>{warningLabel(t, w)}</li>
               ))}
             </ul>
           </section>

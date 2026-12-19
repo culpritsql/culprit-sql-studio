@@ -1,6 +1,7 @@
 import { Database, KeyRound } from "lucide-react";
 import { useMemo } from "react";
-import { allNodes, canPlanEstimates, insightsByNode, percent, planShares, rows, rowsOut, t, type PlanQueryIdentity } from "./host.js";
+import { useViewer } from "./host.js";
+import { allNodes, canPlanEstimates, insightsByNode, rowsOut, type PlanQueryIdentity } from "./plan.js";
 import type { Plan, PlanNode, Severity } from "./types.js";
 
 type TableRollup = {
@@ -35,7 +36,8 @@ export function PlanObjects({
   selectedId: number | null;
   onSelect: (id: number) => void;
 }) {
-  const shares = useMemo(() => planShares(plan, query), [plan, query]);
+  const { percent, planShares, rows, t } = useViewer();
+  const shares = useMemo(() => planShares(plan, query), [plan, query, planShares]);
   const flagged = useMemo(() => insightsByNode(plan), [plan]);
   const weighed = canPlanEstimates(plan.engine) || plan.kind === "actual";
 

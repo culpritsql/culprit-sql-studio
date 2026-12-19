@@ -1,6 +1,7 @@
 import { Link2, Unlink2 } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { planEngineName, t, type PlanQueryIdentity } from "./host.js";
+import { useViewer } from "./host.js";
+import { planEngineName, type PlanQueryIdentity } from "./plan.js";
 import { PlanDiagram, type Mark } from "./PlanDiagram.js";
 import { PlanView } from "./PlanView.js";
 import type { Plan, PlanDiff } from "./types.js";
@@ -46,6 +47,7 @@ type ViewControls = {
 };
 
 function CanvasControls({ look, setLook, sync, setSync }: ViewControls) {
+  const { t } = useViewer();
   return (
     <div className="cmp-canvas-bar">
       <div className="cmp-canvas-controls">
@@ -105,6 +107,7 @@ type Canvas = {
 };
 
 function PlanSide({ label, side, innerRef, look, zoom, setZoom }: Canvas) {
+  const { t } = useViewer();
   const { name, plan, query, selected, onSelect } = side;
   useEffect(() => {
     if (selected == null) return;

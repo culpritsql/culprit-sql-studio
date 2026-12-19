@@ -1,6 +1,7 @@
 import { ChevronDown, TableProperties } from "lucide-react";
 import { useId, type ReactNode } from "react";
-import { digits, t } from "../../host.js";
+import { useViewer } from "../../host.js";
+import type { Translate } from "../../messages.js";
 import type { Plan } from "../../types.js";
 import type { MssqlCurrentTableType } from "./types.js";
 
@@ -14,6 +15,7 @@ const MAX_NATIVE_TEXT = 256;
 
 /** The backend owns association and wording; these are separately timed current catalog fields. */
 export function PlanTypeSchema({ plan }: { plan: Plan }) {
+  const { t } = useViewer();
   const id = useId();
   const schema = plan.native?.engine === "mssql" ? plan.native.facts.current_type_schema : undefined;
   const view = plan.view?.current_type_schema;
@@ -93,6 +95,7 @@ export function PlanTypeSchema({ plan }: { plan: Plan }) {
 }
 
 function TypeSchema({ type, id }: { type: MssqlCurrentTableType; id: string }) {
+  const { digits, t } = useViewer();
   const columns = type.columns.slice(0, MAX_COLUMNS);
   let remaining = MAX_INDEX_COLUMNS;
   const indexes = type.indexes.slice(0, MAX_INDEXES).map((index) => {
@@ -107,7 +110,7 @@ function TypeSchema({ type, id }: { type: MssqlCurrentTableType; id: string }) {
       </h4>
       <dl>
         <dt>{t("ui.plan_type_schema.memory_optimized")}</dt>
-        <dd>{yesNo(type.memory_optimized)}</dd>
+        <dd>{yesNo(t, type.memory_optimized)}</dd>
       </dl>
       <TableRegion label={t("ui.plan_type_schema.columns")}>
         <table className="plan-type-schema-columns">
@@ -135,7 +138,7 @@ function TypeSchema({ type, id }: { type: MssqlCurrentTableType; id: string }) {
                 <td>{digits(String(column.max_length))}</td>
                 <td>{digits(String(column.precision))}</td>
                 <td>{digits(String(column.scale))}</td>
-                <td>{yesNo(column.nullable)}</td>
+                <td>{yesNo(t, column.nullable)}</td>
                 <td>{column.collation == null ? t("ui.common.unknown") : nativeText(column.collation)}</td>
               </tr>
             ))}
@@ -167,7 +170,7 @@ function TypeSchema({ type, id }: { type: MssqlCurrentTableType; id: string }) {
                           <code>{nativeText(index.name)}</code>
                         </td>
                         <td rowSpan={Math.max(links.length, 1)}>{nativeText(index.native_type)}</td>
-                        <td rowSpan={Math.max(links.length, 1)}>{yesNo(index.unique)}</td>
+                        <td rowSpan={Math.max(links.length, 1)}>{yesNo(t, index.unique)}</td>
                       </>
                     )}
                     {column ? (
@@ -176,8 +179,8 @@ function TypeSchema({ type, id }: { type: MssqlCurrentTableType; id: string }) {
                           <code>{nativeText(column.name)}</code>
                         </td>
                         <td>{digits(String(column.key_ordinal))}</td>
-                        <td>{yesNo(column.descending)}</td>
-                        <td>{yesNo(column.included)}</td>
+                        <td>{yesNo(t, column.descending)}</td>
+                        <td>{yesNo(t, column.included)}</td>
                       </>
                     ) : (
                       <td colSpan={4}>{t("ui.common.unknown")}</td>
@@ -202,7 +205,7 @@ function TableRegion({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-function yesNo(value: boolean): string {
+function yesNo(t: Translate, value: boolean): string {
   return t(value ? "ui.common.yes" : "ui.common.no");
 }
 

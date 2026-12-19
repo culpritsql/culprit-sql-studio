@@ -326,6 +326,136 @@ const server = createServer(async (request, response) => {
   }
 });
 
+// This function runs in the consumer page. Use only the published modules and their React peers.
+async function checkViewerHosts(xml) {
+  const viewer = await import("/pkg/index.js");
+  const parser = await import("/wasm/index.js");
+  await parser.init();
+  const { createElement, Fragment } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const plan = structuredClone(parser.parsePlan(xml, "mssql"));
+  Object.assign(plan.view.actual, { elapsed_ms: 1.5, last_run_at: null });
+
+  const copies = [];
+  function host(name, initialLanguage) {
+    let language = initialLanguage;
+    const listeners = new Set();
+    const i18n = {
+      language: () => language,
+      locale: () => language.startsWith("en")
+        ? { plural: language, decimal: ".", group: "," }
+        : { plural: language, decimal: ",", group: "." },
+      t: (key, args = {}) => key === "ui.format.duration.ms" ? `${args.value} ms` : `${language}/${key}`,
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
+    const clipboard = (text, message) => {
+      copies.push({ name, text, message });
+      return true;
+    };
+    return {
+      config: { i18n, clipboard },
+      listeners,
+      change(next) {
+        language = next;
+        for (const listener of [...listeners]) listener();
+      },
+    };
+  }
+
+  async function until(ready, description) {
+    const deadline = performance.now() + 3000;
+    while (!ready()) {
+      if (performance.now() >= deadline) throw new Error(description);
+      await new Promise(requestAnimationFrame);
+    }
+  }
+
+  function panel(raw) {
+    const node = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(node);
+    const children = createElement(
+      Fragment,
+      null,
+      createElement(viewer.ActualSummary, { plan }),
+      createElement(viewer.PlanRaw, { plan: { ...plan, raw } }),
+    );
+    return {
+      render(config) {
+        root.render(config ? createElement(viewer.PlanViewerHostProvider, config, children) : children);
+      },
+      async verify(language, time, handler) {
+        const label = language ? `${language}/ui.actual_summary.measured_run` : "Measured run";
+        const copy = language ? `${language}/ui.plan_raw.copy` : "Copy raw plan";
+        await until(
+          () =>
+            node.querySelector(".as-kicker")?.textContent === label &&
+            node.querySelector(".as-elapsed")?.textContent.trim() === time &&
+            node.querySelector(".plan-raw button")?.textContent.trim() === copy,
+          `${raw} expected ${label}, ${time}, and ${copy}`,
+        );
+        node.querySelector(".plan-raw button").click();
+        await until(() => copies.length > 0, `${raw} copy was not delivered`);
+        const receipt = copies.shift();
+        const message = language ? `${language}/ui.plan_raw.copied` : undefined;
+        if (copies.length || receipt.name !== handler || receipt.text !== raw || receipt.message !== message) {
+          throw new Error(`${raw} expected only ${handler} to receive its copy, got ${JSON.stringify(receipt)}`);
+        }
+      },
+      unmount() {
+        if (!node.isConnected) return;
+        root.unmount();
+        node.remove();
+      },
+    };
+  }
+
+  const fallback = host("global", "it");
+  const left = host("left", "fr");
+  const right = host("right", "en");
+  const first = panel("first plan");
+  const second = panel("second plan");
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  try {
+    // Explicit null should use browser defaults without touching a real clipboard.
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text) => copies.push({ name: "browser", text }) },
+    });
+    viewer.bindPlanViewerI18n(fallback.config.i18n);
+    viewer.bindPlanViewerClipboard(fallback.config.clipboard);
+    first.render(left.config);
+    second.render(right.config);
+    await first.verify("fr", "1,5 ms", "left");
+    await second.verify("en", "1.5 ms", "right");
+    await until(() => left.listeners.size && right.listeners.size, "both hosts must subscribe");
+
+    left.change("en-GB");
+    await first.verify("en-GB", "1.5 ms", "left");
+    await second.verify("en", "1.5 ms", "right");
+    first.unmount();
+    await until(() => !left.listeners.size && right.listeners.size, "unmount must release only the first host");
+    await second.verify("en", "1.5 ms", "right");
+    right.change("de");
+    await second.verify("de", "1,5 ms", "right");
+
+    second.render();
+    await second.verify("it", "1,5 ms", "global");
+    second.render({ i18n: null, clipboard: null });
+    await second.verify(null, "1.5 ms", "browser");
+    await until(() => !right.listeners.size && !fallback.listeners.size, "explicit null must detach both adapters");
+  } finally {
+    first.unmount();
+    second.unmount();
+    viewer.bindPlanViewerI18n(null);
+    viewer.bindPlanViewerClipboard(null);
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else delete navigator.clipboard;
+  }
+}
+
 let browser;
 let failure;
 let completed;
@@ -566,6 +696,8 @@ try {
     },
     { mssqlXml, pgBeforeJson, pgAfterTxt, pgDeadlockLog, sampleXelBytes },
   );
+
+  await page.evaluate(checkViewerHosts, mssqlXml);
 
   if (screenshotDir) {
     await mkdir(screenshotDir, { recursive: true });

@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { allNodes, t, type PlanInput, type PlanQueryIdentity } from "./host.js";
+import { useViewer } from "./host.js";
+import { allNodes, type PlanInput, type PlanQueryIdentity } from "./plan.js";
 import { PlanDiffDetails, type DiffShortcuts, type DiffTab } from "./PlanDiffDetails.js";
 import { comparisonSides, PlanDiffSides, type PlanDiffLook } from "./PlanDiffSides.js";
 import { PlanDiffVerdict } from "./PlanDiffVerdict.js";
@@ -90,6 +91,7 @@ export function PlanDiffViewer({
   defaultLook = "diagram", defaultSync = true, onLookChange, onSyncChange,
   toolbarStart, toolbarActions, shortcuts, theme, className,
 }: PlanDiffViewerProps) {
+  const { t } = useViewer();
   const planA = a as Plan;
   const planB = b as Plan;
   const [look, setLook] = useState(defaultLook);
